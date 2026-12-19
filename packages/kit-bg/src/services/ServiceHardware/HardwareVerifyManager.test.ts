@@ -39,8 +39,17 @@ jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
   appEventBus: { emit: jest.fn() },
 }));
 jest.mock('../../dbs/local/localDb', () => ({ __esModule: true, default: {} }));
+const mockIsFindMyCertificationBuild = jest.fn(() => false);
+jest.mock('@onekeyhq/shared/src/config/findMyTestBuild', () => ({
+  isFindMyCertificationBuild: () => mockIsFindMyCertificationBuild(),
+}));
+const mockPro2FindMyTestGet = jest.fn(async () => ({
+  skipDeviceVerify: false,
+  skipFirmwareUpdateCheck: false,
+}));
 jest.mock('../../states/jotai/atoms', () => ({
   settingsPersistAtom: { get: async () => ({ instanceId: 'test-instance' }) },
+  pro2FindMyTestPersistAtom: { get: () => mockPro2FindMyTestGet() },
 }));
 
 const SERVER_TIME = Date.parse('2030-01-01T00:00:00Z');
@@ -63,6 +72,7 @@ describe('hardware verification challenge time', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockIsFindMyCertificationBuild.mockReturnValue(false);
     getTime.mockResolvedValue(SERVER_TIME);
     controller = new AbortController();
     post = jest.fn<ReturnType<typeof post>, Parameters<typeof post>>(
@@ -139,6 +149,54 @@ describe('hardware verification challenge time', () => {
       device: { ...device, deviceType: EDeviceType.Pro2 },
     });
     expect(events).toEqual(['unlock', 'time', 'sign']);
+  });
+
+  it.each([EDeviceType.Pro2, EDeviceType.Neo])(
+    'skips %s verification when the Find My test switch is on in a certification build',
+    async (deviceType) => {
+      mockIsFindMyCertificationBuild.mockReturnValue(true);
+      mockPro2FindMyTestGet.mockResolvedValueOnce({
+        skipDeviceVerify: true,
+        skipFirmwareUpdateCheck: false,
+      });
+      const result = await manager.firmwareAuthenticate({
+        device: { ...device, deviceType },
+      });
+      expect(result.skipVerification).toBe(true);
+      expect(sign).not.toHaveBeenCalled();
+      expect(post).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([EDeviceType.Pro2, EDeviceType.Neo])(
+    'keeps verifying %s on ordinary builds even if skipDeviceVerify is true',
+    async (deviceType) => {
+      mockIsFindMyCertificationBuild.mockReturnValue(false);
+      mockPro2FindMyTestGet.mockResolvedValueOnce({
+        skipDeviceVerify: true,
+        skipFirmwareUpdateCheck: false,
+      });
+      Object.assign(manager.serviceHardware, {
+        getDeviceState: async () => ({ status: { unlocked: true } }),
+      });
+      const result = await manager.firmwareAuthenticate({
+        device: { ...device, deviceType },
+      });
+      expect(result.verified).toBe(true);
+      expect(sign).toHaveBeenCalledTimes(1);
+      expect(post).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('keeps verifying other devices when the Find My test switch is on', async () => {
+    mockIsFindMyCertificationBuild.mockReturnValue(true);
+    mockPro2FindMyTestGet.mockResolvedValueOnce({
+      skipDeviceVerify: true,
+      skipFirmwareUpdateCheck: false,
+    });
+    const result = await manager.firmwareAuthenticate({ device });
+    expect(result.verified).toBe(true);
+    expect(post).toHaveBeenCalledTimes(1);
   });
 
   it.each(['unavailable response', 'network failure', 'timeout'])(

@@ -52,13 +52,21 @@ private enum NitroModuleBridge {
     cls.perform(NSSelectorFromString("info::"), with: tag, with: message)
   }
 
+  // This branch only ships as the Find My certification TestFlight build.
+  // Never load OTA JS bundles from `x`, so killing and relaunching the app
+  // (or installing over an existing TestFlight build) stays on the built-in
+  // Find My test bundle.
+  private static let isFindMyTestBuild = true
+
   // BundleUpdateStore is @objcMembers in ReactNativeBundleUpdate
   static func currentBundleMainJSBundle() -> String? {
+    if isFindMyTestBuild { return nil }
     guard let cls = NSClassFromString("ReactNativeBundleUpdate.BundleUpdateStore") as? NSObject.Type else { return nil }
     return cls.perform(NSSelectorFromString("currentBundleMainJSBundle"))?.takeUnretainedValue() as? String
   }
 
   static func currentBundleBackgroundJSBundle() -> String? {
+    if isFindMyTestBuild { return nil }
     guard let cls = NSClassFromString("ReactNativeBundleUpdate.BundleUpdateStore") as? NSObject.Type else { return nil }
     let selector = NSSelectorFromString("currentBundleBackgroundJSBundle")
     guard cls.responds(to: selector) else { return nil }
@@ -66,6 +74,7 @@ private enum NitroModuleBridge {
   }
 
   static func currentBundleCommonJSBundle() -> String? {
+    if isFindMyTestBuild { return nil }
     guard let cls = NSClassFromString("ReactNativeBundleUpdate.BundleUpdateStore") as? NSObject.Type else { return nil }
     let selector = NSSelectorFromString("currentBundleCommonJSBundle")
     guard cls.responds(to: selector) else { return nil }
@@ -73,6 +82,7 @@ private enum NitroModuleBridge {
   }
 
   static func currentBundleVersion() -> String? {
+    if isFindMyTestBuild { return nil }
     guard let cls = NSClassFromString("ReactNativeBundleUpdate.BundleUpdateStore") as? NSObject.Type else { return nil }
     let selector = NSSelectorFromString("currentBundleVersion")
     guard cls.responds(to: selector) else { return nil }
