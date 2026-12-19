@@ -163,6 +163,27 @@ describe('SwapProTabListContainer', () => {
     expect(selectedTab()).toBe('Positions');
   });
 
+  it.each([
+    { source: 'an empty list', networks: [] },
+    {
+      source: 'a cache without TWAP flags',
+      networks: [{ networkId: 'evm--1' }],
+    },
+  ])(
+    'keeps TWAP positions visible with $source until support is known',
+    ({ networks }) => {
+      mockTab = ESwapTabSwitchType.TWAP;
+      mockPositions = [{ networkId: 'evm--1', symbol: 'ETH' }];
+      mockNetworks = networks;
+      const view = render(list());
+      expect(screen.queryByText('positions: ETH')).not.toBeNull();
+
+      mockNetworks = [{ networkId: 'evm--1', supportTwap: false }];
+      view.rerender(list());
+      expect(screen.queryByText('positions: ETH')).toBeNull();
+    },
+  );
+
   it('lists only positions TWAP can sell', () => {
     mockNetworks = [
       { networkId: 'evm--42161', supportTwap: true },

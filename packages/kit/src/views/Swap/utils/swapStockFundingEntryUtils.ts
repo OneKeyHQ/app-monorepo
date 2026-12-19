@@ -6,6 +6,7 @@ import {
   getStockFundingStablecoinFamily,
   isStockPayTokenSymbol,
 } from '@onekeyhq/shared/src/utils/stockTokenVariant';
+import { equalsIgnoreCase } from '@onekeyhq/shared/src/utils/stringUtils';
 import { isValidTokenDecimals } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type {
@@ -67,6 +68,17 @@ const WholeSourceUnits = BigNumber.clone({
   ROUNDING_MODE: BigNumber.ROUND_UP,
 });
 
+function getFundingUsdPrice(
+  token: Pick<ISwapToken, 'isNative' | 'symbol'>,
+  price?: string,
+) {
+  const value = new BigNumber(price ?? '');
+  if (value.isFinite() && value.gt(0)) return price;
+  return !token.isNative && getStockFundingStablecoinFamily(token.symbol)
+    ? '1'
+    : undefined;
+}
+
 // TWAP requests and native sources are valued in USD. Stock entries with a
 // non-native source already request its amount in token units.
 export function resolveSwapStockFundingPrefill({
@@ -89,13 +101,10 @@ export function resolveSwapStockFundingPrefill({
     }
     return amountBN.toFixed();
   }
-  const { isNative, symbol } = pricedSource;
+  const { isNative } = pricedSource;
   if (!isValidTokenDecimals(pricedSource.decimals)) return undefined;
-  const usdPrice =
-    pricedSource.price ??
-    (!isNative && getStockFundingStablecoinFamily(symbol) ? '1' : undefined);
-  const price = new BigNumber(usdPrice ?? '');
-  if (!price.isFinite() || !price.gt(0) || !balanceBN.isFinite()) {
+  const price = getFundingUsdPrice(pricedSource, pricedSource.price);
+  if (!price || !balanceBN.isFinite()) {
     return undefined;
   }
   const decimals = isNative
@@ -173,8 +182,7 @@ export function buildSwapTwapTopUpRequest({
   const fromAmount = buildSwapStockFundingAmount({
     amount: deficit,
     balance: pendingAmount ?? '0',
-    usdPrice:
-      payTokenUsdPrice ?? (isStockPayTokenSymbol(payToken.symbol) ? '1' : ''),
+    usdPrice: getFundingUsdPrice(payToken, payTokenUsdPrice) ?? '',
   });
   return {
     stockFunding: account,
@@ -196,15 +204,19 @@ export function isSwapStockTopUpOnTarget({
   params,
   swapType,
   toToken,
+  toAddress,
   recipient,
 }: {
   params?: ISwapInitParams;
   swapType: ESwapTabSwitchType;
   toToken?: ISwapToken;
+  toAddress?: string;
   recipient: { enabled?: boolean; address?: string };
 }) {
   if (!params?.stockFundingTopUp) return true;
   if (!params.importToToken) return false;
+  const target = params.stockFunding?.twapTarget;
+  if (target && !equalsIgnoreCase(toAddress, target.address)) return false;
   // The funding swap starts with the recipient switch off; an address picked
   // since may send the pay token to another wallet.
   if (recipient.address && recipient.enabled !== false) return false;

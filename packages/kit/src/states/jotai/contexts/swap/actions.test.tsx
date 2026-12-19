@@ -13322,9 +13322,17 @@ describe('TWAP form tokens', () => {
     },
   );
 
-  it('sells a token on a TWAP network', async () => {
+  it.each([
+    { source: 'an empty list', networks: [] },
+    { source: 'a cache without TWAP flags', networks: [evmSwapNetwork] },
+    {
+      source: 'a supported network',
+      networks: [{ ...evmSwapNetwork, supportTwap: true }],
+    },
+  ])('accepts a sell token with $source', async ({ networks }) => {
     const { store, result } = setupTwap();
     await act(async () => {
+      store.set(swapNetworks(), networks);
       await result.current.selectFromToken(daiToken);
     });
     expect(store.get(swapSelectFromTokenAtom())).toEqual(daiToken);

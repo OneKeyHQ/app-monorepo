@@ -666,6 +666,84 @@ describe('stock top-up source', () => {
     ).resolves.toBeUndefined();
   });
 
+  const usdt = {
+    ...usdc,
+    symbol: 'USDT',
+    contractAddress: '0xusdt',
+    isNative: false,
+  };
+  const verifiedStables = (...tokens: (typeof usdc)[]) => [
+    {
+      networkId: tokens[0].networkId,
+      results: tokens.map(({ contractAddress }) => ({
+        contractAddress,
+        isStableCoin: true,
+      })),
+    },
+  ];
+
+  it('uses verified same-chain stables only for TWAP and rechecks each target on shared holdings', async () => {
+    const { service, fetchTokens, checkStable } = createTopUpService([]);
+    const eth = { ...bnb, networkId: usdc.networkId, symbol: 'ETH' };
+    const buyToken = {
+      ...eth,
+      isNative: false,
+      symbol: 'WETH',
+      contractAddress: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2',
+    };
+    fetchTokens.mockImplementation(async ({ networkId }) =>
+      networkId === usdc.networkId ? [eth, usdc, usdt] : [],
+    );
+    checkStable.mockResolvedValue(verifiedStables(usdc, usdt));
+    const ask = (toToken: typeof usdc) =>
+      service.getStockTopUpSourceToken({ ...params, toToken, buyToken });
+    await expect(Promise.all([ask(usdc), ask(usdt)])).resolves.toEqual([
+      usdt,
+      usdc,
+    ]);
+    await expect(
+      service.getStockTopUpSourceToken({ ...params, toToken: usdc }),
+    ).resolves.toEqual(eth);
+    checkStable.mockRejectedValue(new Error('offline'));
+    await expect(ask(usdc)).resolves.toBeUndefined();
+  });
+
+  it('resolves an address-only TWAP buy on its own network before excluding its bridged variants', async () => {
+    const { service } = createService();
+    const networkId = 'evm--42161';
+    const contractAddress = '0xff970a61a04b1ca14834a43f5de4533ebddb5cc8';
+    const buyToken = {
+      ...usdc,
+      networkId,
+      contractAddress,
+      symbol: contractAddress,
+    };
+    const ask = () =>
+      service.getStockTopUpSourceToken({
+        ...params,
+        toToken: { ...usdt, networkId },
+        buyToken,
+      });
+    const details = jest.spyOn(service, 'fetchSwapTokenDetails');
+    const unrelated = { ...buyToken, symbol: 'UNI' };
+    const wrongNetwork = { ...unrelated, networkId: 'evm--1' };
+    details.mockResolvedValueOnce([
+      wrongNetwork,
+      { ...unrelated, contractAddress: '0xother' },
+      { ...buyToken, symbol: 'USDC.e' },
+    ]);
+    await expect(ask()).resolves.toBeUndefined();
+    expect(details).toHaveBeenCalledWith(
+      expect.objectContaining({ networkId, contractAddress }),
+    );
+    details.mockResolvedValueOnce([unrelated]);
+    await expect(ask()).resolves.toEqual(usdc);
+    details.mockResolvedValueOnce([buyToken, wrongNetwork]);
+    await expect(ask()).resolves.toBeUndefined();
+    details.mockRejectedValueOnce(new Error('offline'));
+    await expect(ask()).resolves.toBeUndefined();
+  });
+
   it('leaves From to the user when the pay network cannot swap in place', async () => {
     const { service, checkStable } = createService();
     checkStable.mockResolvedValue([]);
@@ -723,6 +801,35 @@ describe('stock top-up source', () => {
       await expect(
         service.getStockTopUpSourceToken({ ...params, neededUsd: '10' }),
       ).resolves.toEqual(bnb);
+    });
+
+    const localUsdt = { ...usdt, networkId: bnb.networkId };
+
+    it('does not delay a covering native balance for a pending TWAP stable check', async () => {
+      const { service, checkStable } = createPayFirstService([bnb, localUsdt]);
+      checkStable.mockImplementation(() => new Promise<never>(() => undefined));
+      const source = service.getStockTopUpSourceToken({
+        ...params,
+        neededUsd: '10',
+        buyToken: localUsdt,
+      });
+      expect(await settles(source)).toBe(true);
+      await expect(source).resolves.toEqual(bnb);
+    });
+
+    it('can settle on a verified same-chain TWAP stable before other networks answer', async () => {
+      const { service, checkStable, release } = createPayFirstService([
+        localUsdt,
+      ]);
+      checkStable.mockResolvedValue(verifiedStables(localUsdt));
+      const source = service.getStockTopUpSourceToken({
+        ...params,
+        buyToken: bnb,
+        neededUsd: '9',
+      });
+      expect(await settles(source)).toBe(true);
+      release();
+      await expect(source).resolves.toEqual(localUsdt);
     });
 
     it('waits for the other networks, however late, when one of them could cover more', async () => {

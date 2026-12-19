@@ -175,6 +175,7 @@ export interface ISwapTwapOrderState {
 // Display snapshot for the next-part warning. Never persisted with the order.
 export interface ISwapTwapOrderFunding {
   balance?: string;
+  price?: string;
   balanceDecimals?: number;
   allowance?: string;
   // The other orders sharing this allowance, excluding the selected order.

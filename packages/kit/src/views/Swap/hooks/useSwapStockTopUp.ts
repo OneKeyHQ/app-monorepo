@@ -68,11 +68,20 @@ export function useSwapStockTopUpRequest() {
  * reported, so reading the form then would be too late: the caller closes
  * over this value, and the review captures that closure when it is confirmed.
  */
-export function useSwapStockTopUpOnTarget(params?: ISwapInitParams) {
+export function useSwapStockTopUpOnTarget(
+  params?: ISwapInitParams,
+  toAddress?: string,
+) {
   const [swapType] = useSwapTypeSwitchAtom();
   const [toToken] = useSwapSelectToTokenAtom();
   const [recipient] = useSwapToAnotherAccountAddressAtom();
-  return isSwapStockTopUpOnTarget({ params, swapType, toToken, recipient });
+  return isSwapStockTopUpOnTarget({
+    params,
+    swapType,
+    toToken,
+    toAddress,
+    recipient,
+  });
 }
 
 /**

@@ -730,6 +730,15 @@ function getTwapFundingWindow(part: ISwapTwapOrderPart, nowMs: number) {
   };
 }
 
+export function getTwapBalanceAtoms(
+  balance: string | undefined,
+  decimals: number,
+) {
+  if (!balance || !isValidTokenDecimals(decimals)) return undefined;
+  const atoms = new BigNumber(balance).shiftedBy(decimals);
+  return atoms.isInteger() && atoms.gte(0) ? atoms : undefined;
+}
+
 export function evaluateTwapNextPartWarning({
   order,
   walletBalance,
@@ -769,11 +778,12 @@ export function evaluateTwapNextPartWarning({
         part.validTo > part.validFrom,
     )
     .toSorted((a, b) => a.validFrom - b.validFrom);
-  const balance = new BigNumber(walletBalance ?? '').shiftedBy(decimals);
-  const hasBalance = balance.isInteger() && balance.gte(0);
+  const balance = getTwapBalanceAtoms(walletBalance, decimals);
   const allowanceBN = new BigNumber(allowance ?? '');
-  const needsApproval =
-    !isNative && allowanceBN.isFinite() && allowanceBN.lt(partSellDecimal);
+  const allowanceAtoms =
+    !isNative && allowanceBN.isFinite()
+      ? allowanceBN.shiftedBy(decimals)
+      : undefined;
   let required = new BigNumber(0);
   let firstUncovered: ISwapTwapOrderPart | undefined;
   for (const part of parts) {
@@ -784,12 +794,12 @@ export function evaluateTwapNextPartWarning({
     if (!unfilled) return undefined;
     const isNextPart = required.isZero() && unfilled.gt(0);
     required = BigNumber.min(required.plus(unfilled), remaining);
-    if (!firstUncovered && hasBalance && balance.lt(required)) {
+    if (!firstUncovered && balance?.lt(required)) {
       firstUncovered = part;
     }
 
     // A later shortfall must not hide an approval needed for the next part.
-    if (isNextPart && !firstUncovered && needsApproval) {
+    if (isNextPart && !firstUncovered && allowanceAtoms?.lt(required)) {
       const approval = new BigNumber(unsoldAmount)
         .plus(retainedAllowance)
         .toFixed();
@@ -802,7 +812,7 @@ export function evaluateTwapNextPartWarning({
     }
     if (required.eq(remaining)) break;
   }
-  if (!firstUncovered) return undefined;
+  if (!firstUncovered || !balance) return undefined;
 
   const planned = new BigNumber(state.totalSellAmount)
     .shiftedBy(-decimals)

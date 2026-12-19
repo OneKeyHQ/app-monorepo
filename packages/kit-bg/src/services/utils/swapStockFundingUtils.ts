@@ -23,14 +23,15 @@ export const STOCK_FUNDING_SOURCE_MIN_USD = 5;
 // order.
 const STOCK_FUNDED_PAY_NETWORK_MIN_USD = 20;
 
-function getStockTopUpAssetFamily(token: ISwapToken) {
+export function getStockTopUpAssetFamily(token: ISwapToken) {
   // Recovered orders can carry the contract address in place of a symbol.
-  let symbol = (token.symbol || token.contractAddress).toUpperCase();
-  if (symbol === token.contractAddress.toUpperCase()) {
-    const known = swapPopularTokens[token.networkId]?.find((candidate) =>
-      equalTokenNoCaseSensitive({ token1: token, token2: candidate }),
-    );
-    if (known) symbol = known.symbol.toUpperCase();
+  let symbol: string | undefined = token.symbol?.trim().toUpperCase();
+  if (!symbol || symbol === token.contractAddress.toUpperCase()) {
+    symbol = swapPopularTokens[token.networkId]
+      ?.find((candidate) =>
+        equalTokenNoCaseSensitive({ token1: token, token2: candidate }),
+      )
+      ?.symbol.toUpperCase();
   }
   const wrapped = wrappedTokens.find(
     ({ networkId }) => networkId === token.networkId,
@@ -41,8 +42,9 @@ function getStockTopUpAssetFamily(token: ISwapToken) {
   ) {
     const native = networkUtils.getLocalNetworkInfo(token.networkId)?.symbol;
     if (native) return native.toUpperCase();
-    if (symbol.startsWith('W')) return symbol.slice(1);
+    if (symbol?.startsWith('W')) return symbol.slice(1);
   }
+  if (!symbol) return undefined;
   // Bridged WETH is also ETH on networks with a different native token.
   return symbol === 'WETH'
     ? 'ETH'
@@ -50,7 +52,11 @@ function getStockTopUpAssetFamily(token: ISwapToken) {
 }
 
 export function isSameStockTopUpAsset(token: ISwapToken, buyToken: ISwapToken) {
-  return getStockTopUpAssetFamily(token) === getStockTopUpAssetFamily(buyToken);
+  const family = getStockTopUpAssetFamily(buyToken);
+  return (
+    equalTokenNoCaseSensitive({ token1: token, token2: buyToken }) ||
+    (family !== undefined && getStockTopUpAssetFamily(token) === family)
+  );
 }
 
 export function getStockFundingTokenKey(
@@ -133,6 +139,7 @@ export function selectStockFundingToken({
 
 type IStockTopUpSourceKind =
   | 'sameChainNative'
+  | 'sameChainStable'
   | 'otherChainStable'
   | 'otherChainNative';
 
@@ -147,41 +154,47 @@ const STOCK_TOP_UP_SOURCE_ORDER: ReadonlyArray<{
 }> = [
   // Same network as the pay token: no bridge, so the quickest to arrive.
   { kind: 'sameChainNative', minUsd: 20 },
+  { kind: 'sameChainStable', minUsd: STOCK_FUNDING_SOURCE_MIN_USD },
   { kind: 'otherChainStable', minUsd: STOCK_FUNDING_SOURCE_MIN_USD },
   { kind: 'otherChainNative', minUsd: STOCK_FUNDING_SOURCE_MIN_USD },
 ];
 
 function getStockTopUpSourceKind({
   token,
-  targetNetworkId,
+  toToken,
+  buyToken,
   stableTokenKeys,
 }: {
   token: ISwapToken;
-  targetNetworkId: string;
+  toToken: ISwapToken;
+  buyToken?: ISwapToken;
   stableTokenKeys?: ReadonlySet<string>;
 }): IStockTopUpSourceKind | undefined {
-  const isSameChain = token.networkId === targetNetworkId;
+  const isSameChain = token.networkId === toToken.networkId;
   if (token.isNative) {
     return isSameChain ? 'sameChainNative' : 'otherChainNative';
   }
-  // The pay token's own network already offers its other stable coin in the
-  // buy panel's pay token list.
-  if (isSameChain) return undefined;
-  const isStable = stableTokenKeys
-    ? stableTokenKeys.has(getStockFundingTokenKey(token))
-    : Boolean(getStockFundingStablecoinFamily(token.symbol));
-  return isStable ? 'otherChainStable' : undefined;
+  const isStable =
+    stableTokenKeys?.has(getStockFundingTokenKey(token)) ??
+    (!isSameChain && Boolean(getStockFundingStablecoinFamily(token.symbol)));
+  if (!isStable) return undefined;
+  if (!isSameChain) return 'otherChainStable';
+  // Stocks can switch pay tokens in the buy panel. TWAP orders cannot.
+  return buyToken &&
+    !equalTokenNoCaseSensitive({ token1: token, token2: toToken })
+    ? 'sameChainStable'
+    : undefined;
 }
 
 // A kind only the pay network can supply. A network whose holdings are still
 // being read can neither add a candidate of it nor outbid one.
 function isPayNetworkOnlyKind(kind: IStockTopUpSourceKind) {
-  return kind === 'sameChainNative';
+  return kind === 'sameChainNative' || kind === 'sameChainStable';
 }
 
 type IStockTopUpSourceParams = {
   tokens: ISwapToken[];
-  targetNetworkId: string;
+  toToken: ISwapToken;
   // Same meaning as in selectStockFundingToken.
   stableTokenKeys?: ReadonlySet<string>;
   // What the buy is short of, in dollars.
@@ -198,10 +211,11 @@ export type IStockFundingNetworkHoldings = {
   stableTokenKeys?: ReadonlySet<string>;
 };
 
-// All networks' holdings as one list. A network whose stable coin check
-// failed goes by symbol; every other network only by what its check verified.
+// Keep the cross-chain symbol fallback on a classification outage. A TWAP
+// swap on the pay network requires a verified contract.
 export function mergeStockFundingHoldings(
   holdings: IStockFundingNetworkHoldings[],
+  requireVerifiedNetworkId?: string,
 ): { tokens: ISwapToken[]; stableTokenKeys: Set<string> } {
   const stableTokenKeys = new Set<string>();
   for (const { tokens, stableTokenKeys: verified } of holdings) {
@@ -210,7 +224,8 @@ export function mergeStockFundingHoldings(
       if (
         verified
           ? verified.has(key)
-          : getStockFundingStablecoinFamily(token.symbol)
+          : token.networkId !== requireVerifiedNetworkId &&
+            getStockFundingStablecoinFamily(token.symbol)
       ) {
         stableTokenKeys.add(key);
       }
@@ -237,27 +252,27 @@ export function selectStockTopUpSource(params: IStockTopUpSourceParams) {
 // kind tried up to the pick comes from the pay network alone.
 export function decideStockTopUpSource({
   tokens,
-  targetNetworkId,
+  toToken,
   stableTokenKeys,
   neededUsd,
   reserveGasByNetwork,
   buyToken,
   pendingNetworkIds = [],
+  pendingStableCheck = false,
 }: IStockTopUpSourceParams & {
   // Networks whose holdings are not among `tokens` yet.
   pendingNetworkIds?: readonly string[];
+  // Even on a single network, a stable may cover what its native cannot.
+  pendingStableCheck?: boolean;
 }): { token: ISwapToken | undefined; settled: boolean } {
-  const excludedFamily = buyToken && getStockTopUpAssetFamily(buyToken);
   const candidates = tokens.flatMap((token) => {
     const kind = getStockTopUpSourceKind({
       token,
-      targetNetworkId,
+      toToken,
+      buyToken,
       stableTokenKeys,
     });
-    if (
-      !kind ||
-      (excludedFamily && getStockTopUpAssetFamily(token) === excludedFamily)
-    )
+    if (!kind || (buyToken && isSameStockTopUpAsset(token, buyToken)))
       return [];
     const balance = new BigNumber(token.balanceParsed ?? '0');
     const value = getStockFundingTokenValue(token);
@@ -280,7 +295,7 @@ export function decideStockTopUpSource({
       onlyPayNetworkKinds &&= isPayNetworkOnlyKind(kind);
       // On the pay network nothing has to be bridged, so a balance that
       // covers the buy is enough whatever its size.
-      const min = covering && kind === 'sameChainNative' ? 0 : minUsd;
+      const min = covering && isPayNetworkOnlyKind(kind) ? 0 : minUsd;
       let best: (typeof candidates)[number] | undefined;
       for (const candidate of pool) {
         if (
@@ -308,7 +323,7 @@ export function decideStockTopUpSource({
   return {
     token,
     settled:
-      pendingNetworkIds.length === 0 ||
-      (!pendingNetworkIds.includes(targetNetworkId) && onlyPayNetworkKinds),
+      (pendingNetworkIds.length === 0 && !pendingStableCheck) ||
+      (!pendingNetworkIds.includes(toToken.networkId) && onlyPayNetworkKinds),
   };
 }

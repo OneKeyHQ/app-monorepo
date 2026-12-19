@@ -19,6 +19,7 @@ import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusName
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
+  hasTwapNetworkFlags,
   isSwapProModeActive,
   isSwapTwapSupportedNetwork,
 } from '@onekeyhq/shared/src/utils/swapTypeUtils';
@@ -108,7 +109,10 @@ const SwapProTabListContainer = memo(
     );
     // TWAP shares the Swap positions and lists only those it can sell.
     const listedPositionTokens = useMemo(() => {
-      if (swapTypeSwitch !== ESwapTabSwitchType.TWAP) {
+      if (
+        swapTypeSwitch !== ESwapTabSwitchType.TWAP ||
+        !hasTwapNetworkFlags(swapNetworks)
+      ) {
         return positionTokenList;
       }
       const twapNetworkIds = new Set(

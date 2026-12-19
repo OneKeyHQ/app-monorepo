@@ -223,6 +223,8 @@ export interface ISwapTabPrefill {
 
 export interface ISwapInitParams {
   stockFunding?: {
+    // The account that owns the order, independent of the network's current derivation.
+    twapTarget?: { accountId: string; networkId: string; address: string };
     accountKey: string;
     indexedAccountId?: string;
     otherWalletTypeAccountId?: string;

@@ -22,6 +22,7 @@ import {
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
+import { usePrevious } from '@onekeyhq/kit/src/hooks/usePrevious';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { useSwapNetworksAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -37,7 +38,7 @@ import {
   getSwapTwapOrderRetainedAllowance,
   isSwapTwapOrderEnded,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
-import { canSelectTwapNetwork } from '@onekeyhq/shared/src/utils/swapTypeUtils';
+import { isSwapTwapSupportedNetwork } from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import {
   ESwapTwapOrderStatus,
@@ -85,6 +86,7 @@ import {
   formatTwapPartTimes,
   formatTwapPriceBound,
   getNextTwapWindowTime,
+  getTwapBalanceAtoms,
   getTwapDisplayProgress,
   getTwapOrderStatusBadgeConfig,
   getTwapPartDisplayStatus,
@@ -150,20 +152,23 @@ function TwapOrderDetailContent({
   const navigation = useAppNavigation();
   const routeNavigation = useNavigation();
   const isFocused = useRouteIsFocused();
-  const fromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
   const [swapNetworks] = useSwapNetworksAtom();
 
   const [order, setOrder] = useState<ISwapTwapLocalOrder | undefined>(
     initialOrder,
   );
+  const fromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM, {
+    twapOrderNetworkId: order?.networkId,
+  });
   const [allOrders, setAllOrders] = useState<ISwapTwapLocalOrder[]>();
   const [funding, setFunding] = useState<{
     balance?: string;
     decimals?: number;
     price?: string;
-    awaitingBalance?: boolean;
+    balanceBeforeArrival?: string;
   }>({
     balance: initialFunding?.balance,
+    price: initialFunding?.price,
     decimals:
       initialFunding?.balanceDecimals ??
       (initialOrder?.accountId ? initialOrder.fromToken.decimals : undefined),
@@ -229,11 +234,26 @@ function TwapOrderDetailContent({
           resolvedAccountId || undefined,
         );
         if (generation !== requestIdRef.current) return true;
-        if (tokenRes.status === 'fulfilled') {
-          setFunding({
-            balance: tokenRes.value?.balanceParsed,
-            decimals: tokenRes.value?.decimals,
-            price: tokenRes.value?.price,
+        const token =
+          tokenRes.status === 'fulfilled' ? tokenRes.value : undefined;
+        const balanceAtoms =
+          token && getTwapBalanceAtoms(token.balanceParsed, token.decimals);
+        if (token && balanceAtoms) {
+          setFunding((prev) => {
+            // The indexer can still return a valid but unchanged balance after settlement.
+            const before = getTwapBalanceAtoms(
+              prev.balanceBeforeArrival,
+              token.decimals,
+            );
+            return {
+              balance: token.balanceParsed,
+              decimals: token.decimals,
+              price: token.price,
+              balanceBeforeArrival:
+                before && balanceAtoms.lte(before)
+                  ? prev.balanceBeforeArrival
+                  : undefined,
+            };
           });
         }
         if (allowanceRes.status === 'fulfilled') {
@@ -371,15 +391,19 @@ function TwapOrderDetailContent({
   });
   const stockFundingAccount = useSwapStockFundingAccount();
   const { accountInfo } = fromAddressInfo;
+  const targetAccountId = accountInfo?.account?.id;
   const matchesSelection = stockFundingAccount.indexedAccountId
     ? stockFundingAccount.indexedAccountId === accountInfo?.indexedAccount?.id
     : stockFundingAccount.otherWalletTypeAccountId ===
-      (accountInfo?.dbAccount?.id ?? accountInfo?.account?.id);
+      (accountInfo?.dbAccount?.id ?? targetAccountId);
   const canDeposit =
     !isEnded &&
     nextPartWarning?.kind === 'balance' &&
     matchesSelection &&
+    !!targetAccountId &&
     !!order?.userAddress &&
+    order.networkId === order.fromToken.networkId &&
+    accountInfo?.account?.addressDetail?.networkId === order.networkId &&
     equalsIgnoreCase(order.userAddress, fromAddressInfo.address);
   useSwapStockTopUpSourcePrewarm({
     enabled: canDeposit,
@@ -388,6 +412,7 @@ function TwapOrderDetailContent({
   const handleDepositPress = useSwapDepositEntryPress({
     enabled: canDeposit,
     token: order?.fromToken,
+    preserveAccountForNetwork: true,
     accountInfo,
     activeAccount: fromAddressInfo.activeAccount,
     onClose: () => {
@@ -398,23 +423,36 @@ function TwapOrderDetailContent({
       const warning = getWarning(Date.now());
       if (warning?.kind !== 'balance') return undefined;
       return buildSwapTwapTopUpRequest({
-        account: stockFundingAccount,
+        account: {
+          ...stockFundingAccount,
+          twapTarget: {
+            accountId: targetAccountId,
+            networkId: order.networkId,
+            address: order.userAddress,
+          },
+        },
         payToken: order.fromToken,
         buyToken: order.toToken,
-        deficit: funding.awaitingBalance ? undefined : warning.deficit,
+        deficit:
+          funding.balanceBeforeArrival !== undefined
+            ? undefined
+            : warning.deficit,
         pendingAmount:
           funds?.phase === 'pending' ? funds.totalAmount : undefined,
         payTokenUsdPrice: funding.price,
       });
     },
   });
-  const incomingFundsArrived = funds?.arrivedKeys.join('|');
+  const arrivals = funds?.arrivedKeys;
+  const previousArrivals = usePrevious(arrivals);
   useEffect(() => {
-    if (!incomingFundsArrived) return;
-    // The transfer has left the pending total but may not be in this balance yet.
-    setFunding((prev) => ({ ...prev, awaitingBalance: true }));
+    if (!arrivals?.some((key) => !previousArrivals?.includes(key))) return;
+    setFunding((prev) => ({
+      ...prev,
+      balanceBeforeArrival: prev.balance ?? '0',
+    }));
     void loadOrderData();
-  }, [incomingFundsArrived, loadOrderData]);
+  }, [arrivals, loadOrderData, previousArrivals]);
 
   const handleApproveMissingAllowance = useCallback(async () => {
     if (
@@ -984,7 +1022,11 @@ function TwapOrderDetailContent({
       ) : null}
       {isEnded &&
       canTradeAgain &&
-      canSelectTwapNetwork(swapNetworks, order.fromToken.networkId) ? (
+      isSwapTwapSupportedNetwork(
+        swapNetworks.find(
+          (network) => network.networkId === order.fromToken.networkId,
+        ),
+      ) ? (
         <Page.Footer
           onConfirm={handleTradeAgain}
           onConfirmText={intl.formatMessage({

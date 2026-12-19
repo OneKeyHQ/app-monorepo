@@ -572,6 +572,24 @@ describe('twapDisplayUtils', () => {
       });
     });
 
+    it('checks approval only for the unfilled amount of the first executable part', () => {
+      const partial = {
+        ...state,
+        executedSellAmount: '9000000',
+        parts: [filled, { ...current, executedSellAmount: '4000000' }, future],
+      };
+      expect(funding('1', '1', partial)).toMatchObject({
+        kind: 'balance',
+        partNumber: 3,
+        deficit: '5',
+      });
+      expect(funding('1', '0.999999', partial)).toMatchObject({
+        kind: 'allowance',
+        partNumber: 2,
+        unsoldAmount: '6',
+      });
+    });
+
     it('never rounds the displayed plan below the full shortfall', () => {
       const warning = funding('0', '12', {
         ...state,
@@ -590,9 +608,9 @@ describe('twapDisplayUtils', () => {
     });
 
     it('caps the shortfall at the unsold order amount even when less than one part remains', () => {
-      expect(
-        funding('0', '10', { ...state, executedSellAmount: '14999999' }),
-      ).toMatchObject({
+      const lastAtom = { ...state, executedSellAmount: '14999999' };
+      expect(funding('0.000001', '0.000001', lastAtom)).toBeUndefined();
+      expect(funding('0', '10', lastAtom)).toMatchObject({
         deficit: '0.000001',
         deficitDisplayAmount: '0.000001 USDC',
       });

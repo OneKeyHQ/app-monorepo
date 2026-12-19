@@ -69,6 +69,19 @@ describe('prefill held to the funding source', () => {
     },
   );
 
+  it.each(['0', '-1', 'NaN', '', 'Infinity'])(
+    'falls back to $1 for an unpriced stable source (%s)',
+    (price) => {
+      expect(
+        resolveSwapStockFundingPrefill({
+          amount: '12.4',
+          sourceBalance: '15',
+          pricedSource: { symbol: 'USDC.e', decimals: 6, price },
+        }),
+      ).toBe('12.4');
+    },
+  );
+
   describe('from a native token', () => {
     const bnb = { symbol: 'BNB', isNative: true, price: '600', decimals: 18 };
 
@@ -258,6 +271,32 @@ describe('TWAP top-up request', () => {
     ).toBe('0.95');
   });
 
+  it.each(['USDC.e', 'USDbC', 'USDT0', 'USD₮0'])(
+    'uses $1 only when %s has no valid price',
+    (symbol) => {
+      const args = {
+        ...order,
+        payToken: { ...payToken, symbol },
+        deficit: '1',
+      };
+      for (const payTokenUsdPrice of [
+        undefined,
+        '0',
+        'bad',
+        '-1',
+        'Infinity',
+      ]) {
+        expect(
+          buildSwapTwapTopUpRequest({ ...args, payTokenUsdPrice })?.fromAmount,
+        ).toBe('1.02');
+      }
+      expect(
+        buildSwapTwapTopUpRequest({ ...args, payTokenUsdPrice: '0.5' })
+          ?.fromAmount,
+      ).toBe('0.51');
+    },
+  );
+
   it('carries no amount without a price or a shortfall', () => {
     expect(
       buildSwapTwapTopUpRequest({
@@ -307,6 +346,22 @@ describe('whether a swap is still the stock top-up it was opened for', () => {
     ).toBe(true);
     // A source on another network.
     expect(onTarget({ swapType: ESwapTabSwitchType.BRIDGE })).toBe(true);
+  });
+
+  it('counts only a broadcast to the TWAP owner as a top-up', () => {
+    const twapTarget = {
+      accountId: 'pinned',
+      networkId: payToken.networkId,
+      address: '0xabcd',
+    };
+    const params = {
+      stockFundingTopUp: true,
+      stockFunding: { ...account, twapTarget },
+      importToToken: payToken,
+    };
+    expect(onTarget({ params })).toBe(false);
+    expect(onTarget({ params, toAddress: '0xdead' })).toBe(false);
+    expect(onTarget({ params, toAddress: '0xABCD' })).toBe(true);
   });
 
   it('fails once the form swaps into something else', () => {

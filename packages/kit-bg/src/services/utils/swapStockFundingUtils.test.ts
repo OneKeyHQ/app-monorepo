@@ -150,7 +150,11 @@ describe('stock top-up source selection', () => {
     tokens: ISwapToken[],
     options: Partial<Parameters<typeof selectStockTopUpSource>[0]> = {},
   ) =>
-    selectStockTopUpSource({ tokens, targetNetworkId: 'evm--56', ...options });
+    selectStockTopUpSource({
+      tokens,
+      toToken: token('USDC', '0', 'evm--56'),
+      ...options,
+    });
 
   it('tries the pay network native token, then stable coins and native tokens elsewhere', () => {
     expect(select([eth, ethUsdt, sol, bnb])).toEqual(bnb);
@@ -192,6 +196,17 @@ describe('stock top-up source selection', () => {
     expect(select([bnb, ethUsdt], { neededUsd: '25' })).toEqual(bnb);
     // Nothing covers it: back to the plain order.
     expect(select([bnb, arbUsdc], { neededUsd: '500' })).toEqual(bnb);
+  });
+
+  it('uses a verified same-chain stablecoin that covers a small TWAP shortfall', () => {
+    const local = token('USDT', '3', 'evm--56');
+    expect(
+      select([local], {
+        buyToken: bnb,
+        stableTokenKeys: new Set([getStockFundingTokenKey(local)]),
+        neededUsd: '2.5',
+      }),
+    ).toBe(local);
   });
 
   it('takes a small pay network native balance when it covers the shortfall', () => {
@@ -248,7 +263,7 @@ describe('stock top-up source decided before every network answers', () => {
   ) =>
     decideStockTopUpSource({
       tokens,
-      targetNetworkId: 'evm--56',
+      toToken: token('USDC', '0', 'evm--56'),
       pendingNetworkIds: ['evm--1', 'evm--42161'],
       ...options,
     });
@@ -287,7 +302,7 @@ describe('stock top-up source decided before every network answers', () => {
     expect(
       decideStockTopUpSource({
         tokens: [arbUsdc],
-        targetNetworkId: 'evm--56',
+        toToken: token('USDC', '0', 'evm--56'),
         pendingNetworkIds: ['evm--56'],
       }).settled,
     ).toBe(false);
@@ -333,7 +348,13 @@ describe('stock top-up source decided before every network answers', () => {
         }
       }
       const params = {
-        targetNetworkId,
+        toToken: token('USDC', '0', targetNetworkId),
+        buyToken: i % 2 ? token('UNI', '0', targetNetworkId) : undefined,
+        stableTokenKeys: new Set(
+          tokens
+            .filter((item) => item.symbol === 'USDT' || item.symbol === 'USDC')
+            .map(getStockFundingTokenKey),
+        ),
         reserveGasByNetwork,
         neededUsd: pickOne([undefined, '0', '10', '30', '75', '500']),
       };
@@ -397,7 +418,7 @@ describe('top-up source never sells what the funds will buy', () => {
   const holdings = [ethMainnet, ethArbitrum, usdtBase, usdcEArbitrum];
   // A TWAP order selling USDT on Ethereum is short of it.
   const select = (buyToken?: ISwapToken, tokens = holdings) =>
-    selectStockTopUpSource({ tokens, targetNetworkId: 'evm--1', buyToken });
+    selectStockTopUpSource({ tokens, toToken: token('USDT', '0'), buyToken });
 
   it.each([
     [
@@ -448,7 +469,7 @@ describe('top-up source never sells what the funds will buy', () => {
     expect(
       selectStockTopUpSource({
         tokens: [bnb, usdtBase],
-        targetNetworkId: 'evm--56',
+        toToken: token('USDC', '0', 'evm--56'),
         buyToken: wbnb,
       }),
     ).toEqual(usdtBase);
@@ -468,7 +489,7 @@ describe('top-up source never sells what the funds will buy', () => {
     expect(
       selectStockTopUpSource({
         tokens: [native('evm--137', '1', 'POL'), usdtBase],
-        targetNetworkId: 'evm--137',
+        toToken: token('USDT', '0', 'evm--137'),
         buyToken: wmatic,
       }),
     ).toEqual(usdtBase);
@@ -483,7 +504,7 @@ describe('top-up source never sells what the funds will buy', () => {
   it('settles early only on a holding the buy allows', () => {
     const decision = decideStockTopUpSource({
       tokens: [ethMainnet],
-      targetNetworkId: 'evm--1',
+      toToken: token('USDT', '0'),
       buyToken: native('evm--1', '0'),
       pendingNetworkIds: ['evm--42161'],
     });

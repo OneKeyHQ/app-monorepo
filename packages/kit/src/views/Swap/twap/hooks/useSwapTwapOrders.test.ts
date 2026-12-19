@@ -76,7 +76,12 @@ const mockGet = jest.fn<Promise<ISwapTwapLocalOrder[]>, [IQuery]>();
 const mockRefresh = jest.fn<Promise<ISwapTwapLocalOrder[]>, [IQuery]>();
 const mockBalances = jest.fn<
   Promise<
-    { networkId: string; contractAddress: string; balanceParsed: string }[]
+    {
+      networkId: string;
+      contractAddress: string;
+      balanceParsed: string;
+      price?: string;
+    }[]
   >,
   []
 >();
@@ -143,7 +148,9 @@ describe('TWAP order list reconciliation', () => {
   });
 
   it('shares list funding only for an open order in the same wallet, network, token and spender', async () => {
-    mockBalances.mockResolvedValue([{ ...open.fromToken, balanceParsed: '0' }]);
+    mockBalances.mockResolvedValue([
+      { ...open.fromToken, balanceParsed: '0', price: '1.01' },
+    ]);
     mockRefresh.mockResolvedValue([open]);
     const { result } = renderHook(() => useSwapTwapOrders());
     await waitFor(() =>
@@ -153,6 +160,7 @@ describe('TWAP order list reconciliation', () => {
     expect(getOrderFunding(open)).toMatchObject({
       balance: '0',
       balanceDecimals: 6,
+      price: '1.01',
     });
     expect(
       getOrderFunding({

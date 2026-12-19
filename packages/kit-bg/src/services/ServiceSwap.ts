@@ -279,6 +279,7 @@ import {
   decideStockTopUpSource,
   getStockFundingTokenKey,
   getStockFundingTokenValue,
+  getStockTopUpAssetFamily,
   isSameStockTopUpAsset,
   isStockPayNetworkFunded,
   mergeStockFundingHoldings,
@@ -2694,7 +2695,7 @@ export default class ServiceSwap extends ServiceBase {
     stockFunding,
     toToken,
     neededUsd,
-    buyToken,
+    buyToken: orderBuyToken,
   }: {
     stockFunding: NonNullable<ISwapInitParams['stockFunding']>;
     toToken: ISwapToken;
@@ -2724,13 +2725,28 @@ export default class ServiceSwap extends ServiceBase {
     );
     // An early answer leaves this read with no one waiting on it.
     void holdings.catch(() => undefined);
+    // Recovered orders can name an unfamiliar buy token by address alone.
+    // Leave From empty if we cannot rule out selling that asset.
+    let buyToken = orderBuyToken;
+    if (orderBuyToken && !getStockTopUpAssetFamily(orderBuyToken)) {
+      const details = await this.fetchSwapTokenDetails({
+        networkId: orderBuyToken.networkId,
+        contractAddress: orderBuyToken.contractAddress,
+      }).catch(() => undefined);
+      buyToken = details?.find(
+        (token) =>
+          equalTokenNoCaseSensitive({ token1: token, token2: orderBuyToken }) &&
+          getStockTopUpAssetFamily(token),
+      );
+      if (!buyToken) return undefined;
+    }
     // Whichever lands first decides: an early pick is always the one the read
     // of every network would make, so a stalled pay network read never holds
     // back a full read that is already in.
     const early = await Promise.race([
       this.decideStockTopUpSourceOnPayNetwork({
         stockFunding,
-        targetNetworkId,
+        toToken,
         neededUsd,
         buyToken,
         scan,
@@ -2751,7 +2767,10 @@ export default class ServiceSwap extends ServiceBase {
       scan,
       holdings,
     ]);
-    const { tokens, stableTokenKeys } = mergeStockFundingHoldings(read);
+    const { tokens, stableTokenKeys } = mergeStockFundingHoldings(
+      read,
+      targetNetworkId,
+    );
     // Fee reserves only weigh in when the buy says how much it is short of.
     const nativeNetworkIds = parseStockTopUpShortfall(neededUsd)
       ? Array.from(
@@ -2771,7 +2790,7 @@ export default class ServiceSwap extends ServiceBase {
     const selected = selectStockTopUpSource({
       tokens,
       stableTokenKeys,
-      targetNetworkId,
+      toToken,
       neededUsd,
       buyToken,
       reserveGasByNetwork: Object.fromEntries(
@@ -2814,22 +2833,21 @@ export default class ServiceSwap extends ServiceBase {
     }
   }
 
-  // The pick from the pay network's holdings alone. The rules make it final
-  // before the other networks answer when its native token covers the
-  // shortfall, or is worth enough when none is named (decideStockTopUpSource).
+  // The pay network can settle the choice before any bridge answers.
   private async decideStockTopUpSourceOnPayNetwork({
     stockFunding,
-    targetNetworkId,
+    toToken,
     neededUsd,
     buyToken,
     scan,
   }: {
     stockFunding: NonNullable<ISwapInitParams['stockFunding']>;
-    targetNetworkId: string;
+    toToken: ISwapToken;
     neededUsd?: string;
     buyToken?: ISwapToken;
     scan: Promise<IStockFundingScan>;
   }) {
+    const targetNetworkId = toToken.networkId;
     // One account lookup instead of every network's, so the pay network's
     // holdings are asked for at once.
     const payAccount = await this.getStockFundingNetworkAccount({
@@ -2856,26 +2874,40 @@ export default class ServiceSwap extends ServiceBase {
       scan,
     ]);
     // Only the account the full read uses for the pay network counts, so an
-    // early pick is always the one the full read would make. Without its
-    // native token the pay network cannot settle the pick on its own.
+    // early pick is always the one the full read would make.
     const scanned = accounts.find((item) => item.networkId === targetNetworkId);
     if (
       !canSwapOnTargetNetwork ||
       scanned?.accountId !== account.accountId ||
-      scanned.apiAddress !== account.apiAddress ||
-      !tokens.some((token) => token.isNative)
+      scanned.apiAddress !== account.apiAddress
     ) {
       return undefined;
     }
-    return decideStockTopUpSource({
+    const hasNative = tokens.some((token) => token.isNative);
+    if (!hasNative && !buyToken) return undefined;
+    const params = {
       tokens,
-      targetNetworkId,
+      toToken,
       neededUsd,
       buyToken,
-      reserveGasByNetwork: { [targetNetworkId]: (await reserve)?.reserveGas },
+      reserveGasByNetwork: hasNative
+        ? { [targetNetworkId]: (await reserve)?.reserveGas }
+        : undefined,
       pendingNetworkIds: accounts
         .map((item) => item.networkId)
         .filter((networkId) => networkId !== targetNetworkId),
+    };
+    const native = decideStockTopUpSource({
+      ...params,
+      pendingStableCheck: Boolean(buyToken),
+    });
+    if (!buyToken || native.settled) return native;
+    return decideStockTopUpSource({
+      ...params,
+      stableTokenKeys: await this.getStockFundingStableTokenKeys(
+        targetNetworkId,
+        tokens,
+      ),
     });
   }
 

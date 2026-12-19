@@ -170,6 +170,7 @@ export function useSwapTwapOrders({
             {
               balance: token?.balanceParsed,
               balanceDecimals: token?.decimals,
+              price: token?.price,
               allowance,
             },
           ] as const;
