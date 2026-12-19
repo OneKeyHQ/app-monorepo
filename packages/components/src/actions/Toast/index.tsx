@@ -653,6 +653,7 @@ function toastLoading(props: IToastBaseProps): IToastLoadingResult | undefined {
             defaultToastDuration({ ...result, haptic: status })) + 500;
       }
       Object.assign(toast, content);
+      toast.onVisibleDismiss = result.onVisibleDismiss;
       // Theme redraws keep the existing timeout.
       toast.restartLifetime = true;
       if (replaceCard) {

@@ -305,9 +305,12 @@ it.each(['success', 'error'] as const)(
     const detach = realToastStore.attachRenderer();
     const toastId = 'native-settlement';
     try {
+      const onVisibleDismiss = jest.fn();
       const loading = Toast.loading({ title: 'Submitting', toastId });
       const before = realToastStore.getSnapshot().items[0];
-      expect(loading?.settle(status, { title: 'Result' })).toBe(true);
+      expect(
+        loading?.settle(status, { title: 'Result', onVisibleDismiss }),
+      ).toBe(true);
 
       // Same card, new generation: the renderer redraws it and announces it.
       const items = realToastStore.getSnapshot().items;
@@ -323,6 +326,17 @@ it.each(['success', 'error'] as const)(
       });
       expect(items[0]?.generation).not.toBe(before?.generation);
       expect(mockDismiss).not.toHaveBeenCalled();
+      realToastStore.handleEvent({
+        type: 'dismiss',
+        id: toastId,
+        reason: 'swipe',
+      });
+      realToastStore.handleEvent({
+        type: 'close',
+        id: toastId,
+        reason: 'swipe',
+      });
+      expect(onVisibleDismiss).toHaveBeenCalledTimes(1);
     } finally {
       detach();
     }
