@@ -1,7 +1,10 @@
 import BigNumber from 'bignumber.js';
 
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
-import { isStockPayTokenSymbol } from '@onekeyhq/shared/src/utils/stockTokenVariant';
+import {
+  getStockFundingStablecoinFamily,
+  isStockPayTokenSymbol,
+} from '@onekeyhq/shared/src/utils/stockTokenVariant';
 import {
   equalTokenNoCaseSensitive,
   normalizeTokenContractAddress,
@@ -19,21 +22,6 @@ export const STOCK_FUNDING_SOURCE_MIN_USD = 5;
 // set aside to buy with, and must not pull the default away from the issuer
 // order.
 const STOCK_FUNDED_PAY_NETWORK_MIN_USD = 20;
-
-export function getStockFundingStablecoinFamily(symbol: string) {
-  switch (symbol.toUpperCase()) {
-    case 'USDT':
-    case 'USDT0':
-    case 'USD₮0':
-      return 'USDT';
-    case 'USDC':
-    case 'USDC.E':
-    case 'USDBC':
-      return 'USDC';
-    default:
-      return undefined;
-  }
-}
 
 function getStockTopUpAssetFamily(token: ISwapToken) {
   // Recovered orders can carry the contract address in place of a symbol.

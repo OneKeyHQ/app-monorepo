@@ -144,8 +144,15 @@ function ReceiveSelectorContent() {
     stockTopUp,
     showDoneButton,
   } = route.params ?? {};
-  const { onPress: handleStockTopUpSwapPress } =
-    useReceiveStockTopUpSwap(stockTopUp);
+  const showReceiveError = useCallback(() => {
+    Toast.error({
+      title: intl.formatMessage({ id: ETranslations.global_an_error_occurred }),
+    });
+  }, [intl]);
+  const { onPress: handleStockTopUpSwapPress } = useReceiveStockTopUpSwap(
+    stockTopUp,
+    showReceiveError,
+  );
   const hasExtraOption = Boolean(showSwapEntry || stockTopUp);
 
   // Exchanges cannot withdraw to Lightning invoices, so the
@@ -404,11 +411,7 @@ function ReceiveSelectorContent() {
               preOrderResult.withdrawWalletAddress.toLowerCase() !==
                 accountAddress.toLowerCase()
             ) {
-              Toast.error({
-                title: intl.formatMessage({
-                  id: ETranslations.global_an_error_occurred,
-                }),
-              });
+              showReceiveError();
               console.error(
                 '[BinanceConnect] Address mismatch detected — expected:',
                 accountAddress,
@@ -440,6 +443,7 @@ function ReceiveSelectorContent() {
     accountId,
     indexedAccountId,
     resolveExchangeDestination,
+    showReceiveError,
   ]);
 
   const handleExchangePress = useCallback(
@@ -514,11 +518,7 @@ function ReceiveSelectorContent() {
                   address,
                 });
               } catch (_error) {
-                Toast.error({
-                  title: intl.formatMessage({
-                    id: ETranslations.global_an_error_occurred,
-                  }),
-                });
+                showReceiveError();
               }
             }
           },
@@ -545,6 +545,7 @@ function ReceiveSelectorContent() {
       wallet?.type,
       showDoneButton,
       resolveExchangeDestination,
+      showReceiveError,
     ],
   );
 

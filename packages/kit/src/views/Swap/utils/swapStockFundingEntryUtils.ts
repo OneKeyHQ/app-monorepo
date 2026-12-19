@@ -1,9 +1,11 @@
 import BigNumber from 'bignumber.js';
 
-import { getStockFundingStablecoinFamily } from '@onekeyhq/kit-bg/src/services/utils/swapStockFundingUtils';
 import { EModalRoutes, EModalSwapRoutes } from '@onekeyhq/shared/src/routes';
 import type { IReceiveStockTopUpParams } from '@onekeyhq/shared/src/routes/receive';
-import { isStockPayTokenSymbol } from '@onekeyhq/shared/src/utils/stockTokenVariant';
+import {
+  getStockFundingStablecoinFamily,
+  isStockPayTokenSymbol,
+} from '@onekeyhq/shared/src/utils/stockTokenVariant';
 import { isValidTokenDecimals } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type {
