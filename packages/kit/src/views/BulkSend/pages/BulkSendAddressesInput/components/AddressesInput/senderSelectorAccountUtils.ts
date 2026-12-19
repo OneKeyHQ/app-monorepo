@@ -315,6 +315,29 @@ export async function buildBulkSendSenderCandidates({
   return candidates.filter(Boolean);
 }
 
+/**
+ * Moves the owners in `preferredWalletId` to the front, keeping the address
+ * index order otherwise. Several wallets can own one address (the same
+ * recovery phrase on two devices, or as both a software and a hardware
+ * wallet); a caller that takes the first owner would otherwise leave the
+ * wallet in use for whichever was added first.
+ */
+export function prioritizeBulkSendWalletAccountItems<
+  T extends { accountId: string; walletId?: string },
+>(items: T[], preferredWalletId: string | undefined): T[] {
+  if (!preferredWalletId) {
+    return items;
+  }
+  const isPreferred = (item: T) =>
+    (item.walletId ||
+      accountUtils.getWalletIdFromAccountId({ accountId: item.accountId })) ===
+    preferredWalletId;
+  return [
+    ...items.filter(isPreferred),
+    ...items.filter((item) => !isPreferred(item)),
+  ];
+}
+
 export function sortBulkSendSenderCandidates(
   candidates: IBulkSendAddressWalletCandidate[],
 ): IBulkSendAddressWalletCandidate[] {

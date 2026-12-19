@@ -10,7 +10,7 @@ import {
   SUBSIDY_PENDING_POLL_INTERVAL,
   clearSubsidyRecordsCache,
   refreshSubsidyRecords,
-  useDesktopSubsidyHistory,
+  useBufferedSubsidyHistory,
   useSubsidyHistoryPage,
   useSubsidyIdentity,
   useSubsidyRecentHistory,
@@ -215,7 +215,7 @@ describe('useSubsidyIdentity', () => {
   });
 });
 
-describe('useDesktopSubsidyHistory', () => {
+describe('useBufferedSubsidyHistory', () => {
   it('follows advancing cursors across empty batches, pausing automatic requests after three', async () => {
     for (const nextCursor of ['a', 'b', 'c']) {
       mockFetchSubsidyHistory.mockResolvedValueOnce(
@@ -223,7 +223,7 @@ describe('useDesktopSubsidyHistory', () => {
       );
     }
     mockFetchSubsidyHistory.mockResolvedValueOnce(historyResponse());
-    const { result } = renderHook(() => useDesktopSubsidyHistory('user-a'));
+    const { result } = renderHook(() => useBufferedSubsidyHistory('user-a'));
     for (const cursor of ['a', 'b', 'c']) {
       await waitFor(() => expect(result.current.data?.nextCursor).toBe(cursor));
       expect(result.current.data?.hasMore).toBe(true);
@@ -251,7 +251,7 @@ describe('useDesktopSubsidyHistory', () => {
         historyResponse({ nextCursor }),
       );
     }
-    const { result } = renderHook(() => useDesktopSubsidyHistory('user-a'));
+    const { result } = renderHook(() => useBufferedSubsidyHistory('user-a'));
     for (const cursor of ['a', 'b']) {
       await waitFor(() => expect(result.current.data?.nextCursor).toBe(cursor));
       expect(result.current.data?.hasMore).toBe(true);
@@ -266,7 +266,7 @@ describe('useDesktopSubsidyHistory', () => {
     mockFetchSubsidyHistory.mockResolvedValueOnce(
       historyResponse({ nextCursor: 'next', total: 2 }),
     );
-    const { result } = renderHook(() => useDesktopSubsidyHistory('user-a'));
+    const { result } = renderHook(() => useBufferedSubsidyHistory('user-a'));
     await waitFor(() => expect(result.current.data?.hasMore).toBe(true));
     expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(1);
     mockFetchSubsidyHistory.mockRejectedValueOnce(new Error('offline'));
@@ -372,7 +372,7 @@ describe('display currency', () => {
       historyResponse({ items: [second] }),
     );
     const { result, rerender } = renderHook(() =>
-      useDesktopSubsidyHistory('user-a'),
+      useBufferedSubsidyHistory('user-a'),
     );
     await waitFor(() => expect(result.current.data?.hasMore).toBe(true));
     act(() => result.current.loadMore());
@@ -1673,7 +1673,7 @@ describe('pending record poll', () => {
   it('polls the desktop list while it shows a pending record', async () => {
     mockFetchSubsidyHistory.mockResolvedValueOnce(pendingHistory());
     mockFetchSubsidyHistory.mockResolvedValueOnce(settledHistory());
-    const { result } = renderHook(() => useDesktopSubsidyHistory('user-a'));
+    const { result } = renderHook(() => useBufferedSubsidyHistory('user-a'));
     await flush();
     expect(result.current.data?.items[0].statusId).toBe(
       ETranslations.subsidy_settling__title,
@@ -1711,7 +1711,7 @@ describe('pending record poll', () => {
     mockFetchSubsidyHistory.mockResolvedValueOnce(
       historyResponse({ items: [older] }),
     );
-    const { result } = renderHook(() => useDesktopSubsidyHistory('user-a'));
+    const { result } = renderHook(() => useBufferedSubsidyHistory('user-a'));
     await flush();
     act(() => result.current.loadMore());
     await flush();
@@ -1764,7 +1764,7 @@ describe('pending record poll', () => {
     mockFetchSubsidyHistory.mockResolvedValueOnce(
       historyResponse({ items: [older], complete: false }),
     );
-    const { result } = renderHook(() => useDesktopSubsidyHistory('user-a'));
+    const { result } = renderHook(() => useBufferedSubsidyHistory('user-a'));
     await flush();
     act(() => result.current.loadMore());
     await flush();
@@ -1812,7 +1812,7 @@ describe('pending record poll', () => {
     mockFetchSubsidyHistory.mockResolvedValueOnce(
       historyResponse({ items: [older], nextCursor: 'b' }),
     );
-    const { result } = renderHook(() => useDesktopSubsidyHistory('user-a'));
+    const { result } = renderHook(() => useBufferedSubsidyHistory('user-a'));
     await flush();
     act(() => result.current.loadMore());
     await flush();
@@ -1849,7 +1849,7 @@ describe('pending record poll', () => {
     mockFetchSubsidyHistory.mockResolvedValueOnce(
       historyResponse({ items: [settled, pendingGaRecord], total: 2 }),
     );
-    const { result } = renderHook(() => useDesktopSubsidyHistory('user-a'));
+    const { result } = renderHook(() => useBufferedSubsidyHistory('user-a'));
     await flush();
     // Nothing is on screen until the panel has been laid out.
     expect(jest.getTimerCount()).toBe(0);
@@ -1892,7 +1892,7 @@ describe('pending record poll', () => {
     mockFetchSubsidyHistory.mockResolvedValueOnce(
       historyResponse({ items: [oldest] }),
     );
-    const { result } = renderHook(() => useDesktopSubsidyHistory('user-a'));
+    const { result } = renderHook(() => useBufferedSubsidyHistory('user-a'));
     await flush();
     act(() => result.current.loadMore());
     await flush();
@@ -1948,7 +1948,7 @@ describe('pending record poll', () => {
     mockFetchSubsidyHistory.mockResolvedValueOnce(
       historyResponse({ items: [olderPending] }),
     );
-    const { result } = renderHook(() => useDesktopSubsidyHistory('user-a'));
+    const { result } = renderHook(() => useBufferedSubsidyHistory('user-a'));
     await flush();
     act(() => result.current.loadMore());
     await flush();

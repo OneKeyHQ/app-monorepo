@@ -288,6 +288,16 @@ jest.mock('@onekeyhq/components', () => {
     useScrollContentTabBarOffset: () => 0,
   };
 });
+jest.mock('@onekeyhq/kit/src/components/TradingTabs', () => ({
+  TradingTabs: ({
+    activeTab,
+    children,
+  }: {
+    activeTab: string;
+    children: (tab: string, visible: boolean) => React.ReactNode;
+  }) => children(activeTab, true),
+}));
+jest.mock('@onekeyhq/kit/src/components/ScrollableFilterBar', () => ({}));
 jest.mock('@onekeyhq/kit/src/components/AppPager', () => ({
   AppPager: (props: IAppPagerProps) => {
     const { useImperativeHandle } =

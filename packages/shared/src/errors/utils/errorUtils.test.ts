@@ -1,4 +1,5 @@
 import { HardwareErrorCode } from '@onekeyfe/hd-shared';
+import { HardwareErrorCode as ThirdPartyHwErrorCode } from '@onekeyfe/hwk-adapter-core';
 import { CanceledError } from 'axios';
 
 import { PasswordPromptDialogCancel } from '../errors/appErrors';
@@ -7,6 +8,7 @@ import {
   UserCancel,
   UserCancelFromOutside,
 } from '../errors/hardwareErrors';
+import { ThirdPartyUserRejected } from '../errors/thirdPartyHardwareErrors';
 
 import {
   isExternalWalletRejection,
@@ -84,6 +86,10 @@ describe('wallet sign rejection', () => {
       new PasswordPromptDialogCancel(),
       new UserCancelFromOutside(),
       new UserCancel(),
+      new ThirdPartyUserRejected(),
+      new OneKeyHardwareError({
+        payload: { code: ThirdPartyHwErrorCode.UserRejected },
+      }),
       new OneKeyHardwareError({
         payload: { code: HardwareErrorCode.ActionCancelled },
       }),
@@ -112,6 +118,9 @@ describe('wallet sign rejection', () => {
     // The cancel code alone, without a hardware error, says nothing
     expect(
       isWalletSignRejection({ code: HardwareErrorCode.ActionCancelled }),
+    ).toBe(false);
+    expect(
+      isLocalSignCancellation({ code: ThirdPartyHwErrorCode.UserRejected }),
     ).toBe(false);
     expect(isWalletSignRejection(undefined)).toBe(false);
     expect(isWalletSignRejection('cancelled')).toBe(false);

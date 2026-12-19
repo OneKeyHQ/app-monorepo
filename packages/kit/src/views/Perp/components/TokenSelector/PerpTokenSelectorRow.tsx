@@ -20,6 +20,7 @@ import {
 } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { TradingModeBadge } from '@onekeyhq/kit/src/components/TradingModeBadge';
+import { useTradingTabPress } from '@onekeyhq/kit/src/components/useTradingTabPress';
 import {
   LeverageBadge,
   PerpDexBadge,
@@ -184,6 +185,7 @@ export const FavoriteButton = memo(
       [coin, isSpot, toggleFavorite],
     );
 
+    const guardedToggle = useTradingTabPress(handleToggle);
     return (
       <IconButton
         testID="perp-already-favorite-icon-btn"
@@ -199,7 +201,7 @@ export const FavoriteButton = memo(
           color: isFavorite ? '$iconActive' : '$iconSubdued',
           size: iconSize ?? (isMobile ? '$5' : '$3'),
         }}
-        onPress={handleToggle}
+        onPress={guardedToggle}
         stopPropagation
       />
     );
@@ -1025,7 +1027,8 @@ const TokenSelectorRowDesktop = memo(() => {
 TokenSelectorRowDesktop.displayName = 'TokenSelectorRowDesktop';
 
 const TokenSelectorRowMobile = memo(() => {
-  const { onPress, token } = useTokenSelectorRowContext();
+  const { onPress: selectToken, token } = useTokenSelectorRowContext();
+  const onPress = useTradingTabPress(selectToken);
 
   const content = useMemo(
     () => (

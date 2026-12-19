@@ -3,6 +3,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
   formatKytRiskFactorEntity,
   formatKytRiskFactorName,
+  formatKytRiskTagNames,
 } from './kytRiskFactorUtils';
 
 import type { IntlShape } from 'react-intl';
@@ -52,5 +53,52 @@ describe('formatKytRiskFactorName', () => {
     expect(
       formatKytRiskFactorName({ factor: { category: 'mixer' }, intl }),
     ).toBe(`t:${ETranslations.kyt_risk_factor_mixer__title}`);
+  });
+});
+
+describe('formatKytRiskTagNames', () => {
+  it('keeps the category next to a named entity', () => {
+    expect(
+      formatKytRiskTagNames({
+        factors: [
+          { entity: 'Example Exchange', category: 'sanctioned_entity' },
+        ],
+        intl,
+      }),
+    ).toEqual([
+      `t:${ETranslations.kyt_risk_factor_sanctioned_entity__title} · Example Exchange`,
+    ]);
+  });
+
+  it('shows the category alone when the entity says the same', () => {
+    expect(
+      formatKytRiskTagNames({
+        factors: [
+          { entity: 'Sanctioned Entity', category: 'sanctioned_entity' },
+          { category: 'mixer' },
+          { entity: '  ', category: 'mixer' },
+        ],
+        intl,
+      }),
+    ).toEqual([
+      `t:${ETranslations.kyt_risk_factor_sanctioned_entity__title}`,
+      `t:${ETranslations.kyt_risk_factor_mixer__title}`,
+    ]);
+  });
+
+  it('keeps distinct categories of one entity and drops repeated pairs', () => {
+    expect(
+      formatKytRiskTagNames({
+        factors: [
+          { entity: 'Example Exchange', category: 'sanctioned_entity' },
+          { entity: 'Example Exchange', category: 'risk_exchange' },
+          { entity: 'Example Exchange', category: 'sanctioned_entity' },
+        ],
+        intl,
+      }),
+    ).toEqual([
+      `t:${ETranslations.kyt_risk_factor_sanctioned_entity__title} · Example Exchange`,
+      `t:${ETranslations.kyt_risk_factor_risk_exchange__title} · Example Exchange`,
+    ]);
   });
 });

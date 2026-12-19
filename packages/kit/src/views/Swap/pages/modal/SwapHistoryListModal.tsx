@@ -114,9 +114,13 @@ const SwapHistoryListModal = ({
     openOrders: twapOpenOrders,
     historyOrders: twapHistoryOrders,
     loading: twapOrdersLoading,
+    nowMs: twapNowMs,
     warningsByOrderId: twapWarningsByOrderId,
     getOrderFunding: getTwapOrderFunding,
-  } = useSwapTwapOrders({ enabled: shouldShowTwapHistoryType });
+  } = useSwapTwapOrders({
+    enabled: shouldShowTwapHistoryType,
+    watchForNewOrders: historyType === EProtocolOfExchange.TWAP,
+  });
   const visibleHistoryType =
     (historyType === EProtocolOfExchange.LIMIT &&
       !shouldShowLimitHistoryType) ||
@@ -627,6 +631,7 @@ const SwapHistoryListModal = ({
         loading={twapOrdersLoading}
         openOrders={twapOpenOrders}
         historyOrders={twapHistoryOrders}
+        nowMs={twapNowMs}
         warningsByOrderId={twapWarningsByOrderId}
         onOrderPress={handleOpenTwapOrderDetail}
       />

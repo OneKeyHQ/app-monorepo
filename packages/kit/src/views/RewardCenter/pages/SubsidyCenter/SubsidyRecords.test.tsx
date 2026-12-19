@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
+import type { INoticeProps } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import {
@@ -92,6 +93,19 @@ jest.mock('@onekeyhq/components', () => {
     Empty: Null,
     Icon: Null,
     IconButton: Null,
+    Notice: ({ testID, title, action }: INoticeProps) => (
+      <div data-testid={testID}>
+        {title}
+        <button
+          type="button"
+          data-testid={action?.primaryTestID}
+          disabled={action?.isPrimaryLoading || action?.isPrimaryDisabled}
+          onClick={action?.onPrimaryPress}
+        >
+          {action?.primary}
+        </button>
+      </div>
+    ),
     // The symbol the formatter is given, then the raw amount.
     NumberSizeableText: ({
       children,
@@ -150,7 +164,7 @@ jest.mock('@onekeyhq/kit/src/components/NetworkAvatar', () => ({
 }));
 
 jest.mock('./useSubsidyRecords', () => ({
-  useDesktopSubsidyHistory: () => {
+  useBufferedSubsidyHistory: () => {
     const query = mockUseSubsidyHistoryPage();
     return {
       ...query,
@@ -160,7 +174,6 @@ jest.mock('./useSubsidyRecords', () => ({
       setPageRows: mockSetPageRows,
     };
   },
-  useSubsidyHistoryPage: () => mockUseSubsidyHistoryPage(),
   useSubsidyRecordsRefresh: () => undefined,
 }));
 
@@ -435,22 +448,109 @@ describe('SubsidyRecentRecords', () => {
 });
 
 describe('SubsidyRecordsPaged', () => {
-  it('fills a mobile page with same-day records and starts the next page at the top', () => {
-    mockPanelHeight = 600;
-    const items = Array.from({ length: 9 }, (_, index) => ({
+  it('shows a retry notice above mobile records and reclaims its space after recovery', () => {
+    const items = Array.from({ length: 3 }, (_, index) => ({
       ...record,
       id: String(index),
     }));
+    const query = historyQuery({ items, total: 3 }, { isRefreshError: true });
+    mockUseSubsidyHistoryPage.mockReturnValue(query);
+    mockPanelHeight = 180;
+    const { rerender } = render(<SubsidyRecordsPaged identity="user-1" />);
+    const panel = screen.getByTestId('subsidy-records-panel');
+    expect(panel.firstElementChild).toBe(
+      screen.getByTestId('subsidy-records-stale'),
+    );
+    expect(
+      screen.getByText(`en:${ETranslations.subsidy_records_failed__msg}`),
+    ).toBeTruthy();
+    expect(screen.getAllByTestId('subsidy-record-row')).toHaveLength(2);
+    fireEvent.click(screen.getByTestId(STALE_RETRY));
+    expect(query.reload).toHaveBeenCalledTimes(1);
+
     mockUseSubsidyHistoryPage.mockReturnValue(
-      historyQuery({ items, total: 18 }),
+      historyQuery({ items, total: 3 }),
+    );
+    // Simulate the layout change when the retry row and its gap disappear.
+    mockPanelHeight = 212;
+    rerender(<SubsidyRecordsPaged identity="user-1" />);
+    expect(screen.queryByTestId(STALE_RETRY)).toBeNull();
+    expect(panel.children).toHaveLength(1);
+    expect(screen.getAllByTestId('subsidy-record-row')).toHaveLength(3);
+    expect(screen.queryByTestId('subsidy-history-pagination')).toBeNull();
+  });
+
+  it.each([false, true])(
+    'keeps the partial notice above records and prevents a second retry (compact: %s)',
+    (compact) => {
+      const query = historyQuery({ isPartial: true }, { isFetching: true });
+      mockUseSubsidyHistoryPage.mockReturnValue(query);
+      render(<SubsidyRecordsPaged compact={compact} identity="user-1" />);
+      expect(
+        screen.getByTestId('subsidy-records-panel').firstElementChild,
+      ).toBe(screen.getByTestId('subsidy-records-partial'));
+      const retry = screen.getByTestId(PARTIAL_RETRY);
+      expect(retry).toHaveProperty('disabled', true);
+      fireEvent.click(retry);
+      expect(query.reload).not.toHaveBeenCalled();
+    },
+  );
+
+  it('fills a mobile page across dates and repeats the split date on the next page', () => {
+    // Two headings, one gap and three rows fit exactly.
+    mockPanelHeight = 248;
+    const items = [7, 6, 6, 6, 6].map((day, index) => ({
+      ...record,
+      id: String(index),
+      accountLabel: `Account ${index}`,
+      createdAt: new Date(2026, 11, day, 12).toISOString(),
+    }));
+    mockUseSubsidyHistoryPage.mockReturnValue(
+      historyQuery({ items, total: items.length }),
     );
     render(<SubsidyRecordsPaged identity="user-1" />);
     const pager = screen.getByTestId('subsidy-history-pagination');
     expect(pager.textContent).toBe('2');
-    const firstPage = screen.getByTestId('scroll-view');
+    expect(screen.queryByTestId('scroll-view')).toBeNull();
+    expect(screen.getByText('12/07/2026')).toBeTruthy();
+    expect(screen.getByText('12/06/2026')).toBeTruthy();
+    expect(screen.getAllByTestId('subsidy-record-row')).toHaveLength(3);
+    expect(screen.getByText('Account 2')).toBeTruthy();
     fireEvent.click(pager);
-    expect(firstPage.isConnected).toBe(false);
-    expect(screen.getByTestId('scroll-view')).toBeTruthy();
+    expect(screen.queryByText('12/07/2026')).toBeNull();
+    expect(screen.getByText('12/06/2026')).toBeTruthy();
+    expect(screen.getAllByTestId('subsidy-record-row')).toHaveLength(2);
+    expect(screen.getByText('Account 3')).toBeTruthy();
+    expect(screen.getByText('Account 4')).toBeTruthy();
+    expect(screen.queryByTestId('scroll-view')).toBeNull();
+  });
+
+  it('fills the last mobile page from the next batch before starting another page', () => {
+    mockPanelHeight = 212;
+    const items = Array.from({ length: 4 }, (_, index) => ({
+      ...record,
+      id: String(index),
+      accountLabel: `Account ${index}`,
+    }));
+    mockUseSubsidyHistoryPage.mockReturnValue(
+      historyQuery({
+        items: items.slice(0, 2),
+        hasMore: true,
+        nextCursor: 'a',
+      }),
+    );
+    const { rerender } = render(<SubsidyRecordsPaged identity="user-1" />);
+    expect(mockLoadMore).toHaveBeenCalledTimes(1);
+    mockUseSubsidyHistoryPage.mockReturnValue(
+      historyQuery({ items, total: 4 }),
+    );
+    rerender(<SubsidyRecordsPaged identity="user-1" />);
+    expect(screen.getAllByTestId('subsidy-record-row')).toHaveLength(3);
+    expect(screen.getByText('Account 2')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('subsidy-history-pagination'));
+    expect(screen.getAllByTestId('subsidy-record-row')).toHaveLength(1);
+    expect(screen.getByText('Account 3')).toBeTruthy();
+    expect(mockSetPageRows.mock.lastCall?.[0]).toEqual([items[3]]);
   });
 
   it('requests the next cursor when the first desktop batch is empty', () => {
@@ -540,6 +640,9 @@ describe('SubsidyRecordsPaged', () => {
     const query = historyQuery({}, { isRefreshError: true });
     mockUseSubsidyHistoryPage.mockReturnValue(query);
     render(<SubsidyRecordsPaged compact identity="user-1" />);
+    expect(screen.getByTestId('subsidy-records-panel').firstElementChild).toBe(
+      screen.getByTestId('subsidy-records-stale'),
+    );
     expect(screen.getAllByTestId('subsidy-record-row')).toHaveLength(1);
     fireEvent.click(screen.getByTestId(STALE_RETRY));
     expect(query.reload).toHaveBeenCalledTimes(1);

@@ -4,6 +4,7 @@ import type { PropsWithChildren } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import type { ITradingTabsProps } from '@onekeyhq/kit/src/components/MobileTradingTabBar';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
@@ -27,51 +28,60 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({ defaultLogger: {} }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
-  useSwapProEnableCurrentSymbolAtom: () => [false],
-  useSwapProSelectTokenAtom: () => [undefined],
-  useSwapSelectFromTokenAtom: () => [undefined],
-  useSwapSelectToTokenAtom: () => [undefined],
   useSwapTypeSwitchAtom: () => [mockTab],
 }));
 jest.mock('../../hooks/useSwapPro', () => ({
   useSwapProSupportNetworksTokenList: () => ({ positionTokenList: [] }),
 }));
-jest.mock('../../../Perp/layouts/PerpMobileLayout', () => ({
-  ETabName: {
-    Positions: 'Positions',
-    SwapProOpenOrders: 'SwapProOpenOrders',
-    SwapOrderHistory: 'SwapOrderHistory',
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+}));
+jest.mock('@onekeyhq/kit/src/components/MobileTradingTabBar', () => ({
+  useMobileTradingTabs: (initialTab: string) => {
+    const React = jest.requireActual<typeof import('react')>('react');
+    const [activeTab, setActiveTab] = React.useState(initialTab);
+    return { activeTab, setActiveTab, pagerProps: {} };
   },
-  TabBarItem: ({
-    name,
-    isFocused,
-    onPress,
-  }: {
-    name: string;
-    isFocused: boolean;
-    onPress: (name: string) => void;
-  }) => (
-    <button
-      type="button"
-      aria-pressed={isFocused}
-      onClick={() => onPress(name)}
-    >
-      {name}
-    </button>
-  ),
+}));
+jest.mock('@onekeyhq/kit/src/components/TradingTabs', () => ({
+  TradingTabs: ({
+    tabs,
+    activeTab,
+    onTabChange,
+    children,
+  }: ITradingTabsProps<string>) =>
+    tabs.map((tab) => (
+      <div key={tab}>
+        <button
+          type="button"
+          aria-pressed={tab === activeTab}
+          onClick={() => onTabChange(tab)}
+        >
+          {tab}
+        </button>
+        {children(tab, tab === activeTab)}
+      </div>
+    )),
 }));
 jest.mock('./LimitOrderList', () => ({
   __esModule: true,
   default: ({ type }: { type: string }) => <div>{`limit orders: ${type}`}</div>,
 }));
-jest.mock('./SwapHistoryClearButton', () => () => null);
 jest.mock('./SwapMarketHistoryList', () => ({
   __esModule: true,
-  default: ({ onLimitOrderPress }: { onLimitOrderPress?: unknown }) => (
-    <div>{onLimitOrderPress ? 'mixed history' : 'trade history'}</div>
+  default: ({
+    onLimitOrderPress,
+    clearScope,
+  }: {
+    onLimitOrderPress?: unknown;
+    clearScope?: string;
+  }) => (
+    <div>
+      {onLimitOrderPress ? 'mixed history' : 'trade history'}
+      <b>{`clear: ${clearScope ?? 'none'}`}</b>
+    </div>
   ),
 }));
-jest.mock('./SwapProCurrentSymbolEnable', () => () => null);
 jest.mock('./SwapProPositionsList', () => () => null);
 
 function list(showLimitOrders?: boolean) {
@@ -108,6 +118,7 @@ describe('SwapProTabListContainer', () => {
     ]);
     expect(screen.queryByText('limit orders: open')).not.toBeNull();
     expect(screen.queryByText('mixed history')).not.toBeNull();
+    expect(screen.queryByText('clear: swap')).not.toBeNull();
 
     // Turning from Limit to Market keeps the tab the orders are read in.
     mockTab = ESwapTabSwitchType.LIMIT;

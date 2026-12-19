@@ -5,7 +5,7 @@ import { useIntl } from 'react-intl';
 
 import {
   Badge,
-  Empty,
+  Heading,
   Notice,
   Progress,
   ScrollView,
@@ -14,18 +14,20 @@ import {
   Spinner,
   XStack,
   YStack,
+  useMedia,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { getSwapTwapOrderProgress } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { ESwapTwapOrderStatus } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 
+import { SwapOrdersEmpty } from '../../components/SwapOrdersEmpty';
 import { SwapOrderTabsPanel } from '../../components/SwapOrderTabsPanel';
 import {
   formatTwapAtomAmount,
-  formatTwapDateTime,
-  formatTwapPartTimes,
+  formatTwapNextPartWarning,
+  getTwapDisplayProgress,
   getTwapOrderStatusBadgeConfig,
+  groupTwapOrdersByDay,
   resolveTwapEffectiveOrderState,
 } from '../utils/twapDisplayUtils';
 
@@ -35,16 +37,21 @@ type ITwapOrderPanelTab = 'open' | 'history';
 
 const TwapOpenOrderCard = memo(function TwapOpenOrderCard({
   order,
+  nowMs,
   warning,
   onPress,
 }: {
   order: ISwapTwapLocalOrder;
+  nowMs?: number;
   warning?: ITwapNextPartWarning;
   onPress: (order: ISwapTwapLocalOrder) => void;
 }) {
   const intl = useIntl();
   const state = useMemo(() => resolveTwapEffectiveOrderState(order), [order]);
-  const progress = useMemo(() => getSwapTwapOrderProgress(state), [state]);
+  const progress = useMemo(
+    () => getTwapDisplayProgress(state, nowMs),
+    [state, nowMs],
+  );
   const badgeConfig = getTwapOrderStatusBadgeConfig(state.status);
 
   const progressPercent = useMemo(() => {
@@ -122,30 +129,11 @@ const TwapOpenOrderCard = memo(function TwapOpenOrderCard({
       {warning ? (
         <Notice
           type="warning"
-          title={intl.formatMessage(
-            {
-              id:
-                warning.kind === 'balance'
-                  ? ETranslations.swap_twap_insufficient_balance_for_part__title
-                  : ETranslations.swap_twap_insufficient_allowance_for_part__title,
-            },
-            {
-              token: order.fromToken.symbol,
-              number: warning.partNumber,
-            },
-          )}
-          description={intl.formatMessage(
-            {
-              id:
-                warning.kind === 'balance'
-                  ? ETranslations.swap_twap_insufficient_balance_for_part__desc
-                  : ETranslations.swap_twap_insufficient_allowance_for_part__desc,
-            },
-            {
-              amount: warning.deficitDisplayAmount,
-              time: formatTwapPartTimes([warning.validFrom])[0],
-            },
-          )}
+          {...formatTwapNextPartWarning({
+            intl,
+            warning,
+            tokenSymbol: order.fromToken.symbol,
+          })}
         />
       ) : null}
     </YStack>
@@ -219,11 +207,6 @@ const TwapHistoryOrderCard = memo(function TwapHistoryOrderCard({
     state.totalSellAmount,
   ]);
 
-  const endTimeText = useMemo(
-    () => formatTwapDateTime(state.endTime),
-    [state.endTime],
-  );
-
   return (
     <YStack
       px="$4"
@@ -247,73 +230,66 @@ const TwapHistoryOrderCard = memo(function TwapHistoryOrderCard({
             {soldSummaryText}
           </SizableText>
         </YStack>
-        <YStack gap="$0.5" alignItems="flex-end" flexShrink={0}>
-          <Badge badgeSize="sm" badgeType={badgeConfig.badgeType}>
-            {intl.formatMessage({ id: badgeConfig.labelKey })}
-          </Badge>
-          <SizableText size="$bodySm" color="$textSubdued">
-            {endTimeText}
-          </SizableText>
-        </YStack>
+        <Badge badgeSize="sm" badgeType={badgeConfig.badgeType}>
+          {intl.formatMessage({ id: badgeConfig.labelKey })}
+        </Badge>
       </XStack>
     </YStack>
   );
 });
 
-function TwapOrdersEmpty() {
-  const intl = useIntl();
-  return (
-    <Empty
-      illustration="Orders"
-      title={intl.formatMessage({
-        id: ETranslations.Limit_order_history_empty,
-      })}
-      description={intl.formatMessage({
-        id: ETranslations.Limit_order_history_empty_content,
-      })}
-    />
-  );
-}
-
 export const TwapOrderList = memo(function TwapOrderList({
   type,
   orders,
   loading,
+  nowMs,
   warningsByOrderId,
   onOrderPress,
 }: {
   type: ITwapOrderPanelTab;
   orders: ISwapTwapLocalOrder[];
   loading: boolean;
+  nowMs?: number;
   warningsByOrderId?: Record<string, ITwapNextPartWarning | undefined>;
   onOrderPress: (order: ISwapTwapLocalOrder) => void;
 }) {
+  const { gtMd } = useMedia();
+  const groups = useMemo(() => groupTwapOrdersByDay(orders), [orders]);
   if (!orders.length) {
+    if (!gtMd && !loading) return <SwapOrdersEmpty />;
     return (
       <YStack py="$8" alignItems="center" justifyContent="center">
-        {loading ? <Spinner /> : <TwapOrdersEmpty />}
+        {loading ? <Spinner /> : <SwapOrdersEmpty />}
       </YStack>
     );
   }
 
   return (
-    <YStack gap="$3">
-      {orders.map((order) =>
-        type === 'open' ? (
-          <TwapOpenOrderCard
-            key={order.id}
-            order={order}
-            warning={warningsByOrderId?.[order.id]}
-            onPress={onOrderPress}
-          />
-        ) : (
-          <TwapHistoryOrderCard
-            key={order.id}
-            order={order}
-            onPress={onOrderPress}
-          />
-        ),
-      )}
+    <YStack gap="$5">
+      {groups.map((group) => (
+        <YStack key={group.title} gap="$3">
+          <Heading size="$headingXs" color="$textSubdued">
+            {group.title}
+          </Heading>
+          {group.orders.map((order) =>
+            type === 'history' ? (
+              <TwapHistoryOrderCard
+                key={order.id}
+                order={order}
+                onPress={onOrderPress}
+              />
+            ) : (
+              <TwapOpenOrderCard
+                key={order.id}
+                order={order}
+                nowMs={nowMs}
+                warning={warningsByOrderId?.[order.id]}
+                onPress={onOrderPress}
+              />
+            ),
+          )}
+        </YStack>
+      ))}
     </YStack>
   );
 });
@@ -325,12 +301,14 @@ export const TwapOrderListDialogBody = memo(function TwapOrderListDialogBody({
   openOrders,
   historyOrders,
   loading,
+  nowMs,
   warningsByOrderId,
   onOrderPress,
 }: {
   openOrders: ISwapTwapLocalOrder[];
   historyOrders: ISwapTwapLocalOrder[];
   loading: boolean;
+  nowMs?: number;
   warningsByOrderId?: Record<string, ITwapNextPartWarning | undefined>;
   onOrderPress: (order: ISwapTwapLocalOrder) => void;
 }) {
@@ -365,12 +343,13 @@ export const TwapOrderListDialogBody = memo(function TwapOrderListDialogBody({
             type={activeTab}
             orders={orders}
             loading={loading}
+            nowMs={nowMs}
             warningsByOrderId={warningsByOrderId}
             onOrderPress={onOrderPress}
           />
         </ScrollView>
       ) : (
-        <TwapOrdersEmpty />
+        <SwapOrdersEmpty />
       )}
     </YStack>
   );
@@ -380,6 +359,7 @@ export const TwapDesktopOrderPanel = memo(function TwapDesktopOrderPanel({
   openOrders,
   historyOrders,
   loading,
+  nowMs,
   warningsByOrderId,
   onOrderPress,
   borderless,
@@ -387,6 +367,7 @@ export const TwapDesktopOrderPanel = memo(function TwapDesktopOrderPanel({
   openOrders: ISwapTwapLocalOrder[];
   historyOrders: ISwapTwapLocalOrder[];
   loading: boolean;
+  nowMs?: number;
   warningsByOrderId?: Record<string, ITwapNextPartWarning | undefined>;
   onOrderPress: (order: ISwapTwapLocalOrder) => void;
   borderless?: boolean;
@@ -403,6 +384,7 @@ export const TwapDesktopOrderPanel = memo(function TwapDesktopOrderPanel({
             type={activeTab}
             loading={loading}
             orders={activeTab === 'open' ? openOrders : historyOrders}
+            nowMs={nowMs}
             warningsByOrderId={warningsByOrderId}
             onOrderPress={onOrderPress}
           />

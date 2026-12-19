@@ -8,6 +8,7 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import { MobileTradingTabEmpty } from '@onekeyhq/kit/src/components/MobileTradingTabEmpty';
 import {
   type IPerpsActiveTwapOrder,
   useActiveTradeInstrumentAtom,
@@ -40,7 +41,6 @@ import { MobileOpenOrdersListHeader } from '../Components/MobileOpenOrdersListHe
 import { MobileTwapOpenOrdersRow } from '../Components/MobileTwapOpenOrdersRow';
 import { OpenOrdersRow } from '../Components/OpenOrdersRow';
 import { OrderInfoSubTabs } from '../Components/OrderInfoSubTabs';
-import { PerpMobileEmptyState } from '../Components/PerpMobileEmptyState';
 import { useOpenOrderActions } from '../hooks/useOpenOrderActions';
 import { canChasePerpsOrder } from '../utils';
 
@@ -475,7 +475,7 @@ function PerpOpenOrdersList({
     </YStack>
   ) : null;
   const listEmptyComponent = isMobile ? (
-    <PerpMobileEmptyState
+    <MobileTradingTabEmpty
       title={intl.formatMessage({ id: ETranslations.perp_open_order_empty })}
     />
   ) : undefined;

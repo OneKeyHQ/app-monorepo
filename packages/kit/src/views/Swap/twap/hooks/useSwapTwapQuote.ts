@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import BigNumber from 'bignumber.js';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { useIsMounted } from '@onekeyhq/kit/src/hooks/useIsMounted';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import {
   useSwapFromTokenAmountAtom,
@@ -16,7 +17,6 @@ import {
   useSwapTwapPriceProtectionConfirmedAtom,
   useSwapTwapPriceProtectionEditedAtom,
   useSwapTwapPriceProtectionPercentAtom,
-  useSwapTwapRateInvertedAtom,
   useSwapTypeSwitchAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import {
@@ -119,13 +119,14 @@ export function useSwapTwapQuote({
     useSwapTwapPriceProtectionEditedAtom();
   const [priceProtectionConfirmed, setPriceProtectionConfirmed] =
     useSwapTwapPriceProtectionConfirmedAtom();
-  const [rateInverted, setRateInverted] = useSwapTwapRateInvertedAtom();
 
   const [quoteState, setQuoteState] = useState<ITwapQuoteAnswer | undefined>(
     undefined,
   );
   const [quoteLoading, setQuoteLoading] = useState(false);
   const [quoteError, setQuoteError] = useState<string | undefined>(undefined);
+  // True while the next poll is counting down, so the refresh icon runs with it.
+  const [autoRefreshActive, setAutoRefreshActive] = useState(false);
   const [termsRetryCount, setTermsRetryCount] = useState(0);
 
   const totalDurationSeconds = useMemo(
@@ -373,6 +374,7 @@ export function useSwapTwapQuote({
       clearTimeout(pollTimerRef.current);
       pollTimerRef.current = undefined;
     }
+    setAutoRefreshActive(false);
   }, []);
 
   const clearRetryTimer = useCallback(() => {
@@ -479,6 +481,7 @@ export function useSwapTwapQuote({
           pollTimerRef.current = setTimeout(() => {
             void runFetchQuote({ silent: true });
           }, TWAP_QUOTE_POLL_MS);
+          setAutoRefreshActive(true);
         }
       }
     },
@@ -606,6 +609,15 @@ export function useSwapTwapQuote({
     toToken,
   ]);
 
+  // The refresh animation can finish after review opens or the form unmounts.
+  const isMounted = useIsMounted();
+  const quotingPausedRef = useRef(false);
+  quotingPausedRef.current = paused || !isFocused;
+  const refreshQuote = useCallback(() => {
+    if (!isMounted.current || quotingPausedRef.current) return;
+    void runFetchQuote({ silent: false });
+  }, [isMounted, runFetchQuote]);
+
   // Background refreshes replace the quote about every 20 seconds, so an old
   // one means they kept failing or the app was suspended. Returns true when the
   // quote has to be replaced: it is no longer offered for review, and a new one
@@ -649,20 +661,19 @@ export function useSwapTwapQuote({
     setIntervalSeconds,
     numberOfParts,
     setNumberOfParts,
-    totalDurationSeconds,
     protectionTier,
     priceProtectionPercent,
     handlePriceProtectionChange,
     priceProtectionConfirmed,
     setPriceProtectionConfirmed,
-    rateInverted,
-    setRateInverted,
     quote,
     displayQuote,
     displayToAmount,
     quoteLoading,
     quoteError,
     formError,
+    autoRefreshActive,
+    refreshQuote,
     refreshExpiredQuote,
   };
 }

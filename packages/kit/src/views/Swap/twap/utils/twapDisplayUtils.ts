@@ -1,15 +1,16 @@
 import BigNumber from 'bignumber.js';
-import { differenceInCalendarDays, isToday } from 'date-fns';
+import { isToday } from 'date-fns';
 
 import type { IBadgeType } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import {
-  formatBalance,
+  countLeadingZeroDecimals,
   formatLocalizedNumberString,
 } from '@onekeyhq/shared/src/utils/numberUtils';
 import {
   getSwapTwapDuration,
+  getSwapTwapOrderProgress,
   getSwapTwapTopUpAmount,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapDurationUnit } from '@onekeyhq/shared/src/utils/swapTwapUtils';
@@ -27,39 +28,25 @@ import type {
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
+import { isSwapUsdStableSymbol } from '../../utils/swapStableSymbolUtils';
+
 import type { IntlShape } from 'react-intl';
 
 export const COW_SWAP_PROVIDER_NAME = 'Cow Swap';
 export const COW_SWAP_DEFAULT_LOGO_URI =
   'https://uni.onekey-asset.com/static/logo/CowSwapLogo.png';
 
-const USD_STABLE_SYMBOLS = new Set([
-  'USDC',
-  'USDT',
-  'DAI',
-  'USDS',
-  'USDE',
-  'PYUSD',
-  'FDUSD',
-  'USDC.E',
-  'USDBC',
-]);
-
-export function isTwapUsdStableToken(symbol?: string): boolean {
-  if (!symbol) return false;
-  return USD_STABLE_SYMBOLS.has(symbol.trim().toUpperCase());
-}
-
 export function formatTwapNumber(
   value: BigNumber.Value | undefined,
   decimals = 6,
 ): string {
   const bn = new BigNumber(value ?? '');
-  if (!bn.isFinite()) return '0';
-  if (bn.isZero()) return '0';
-  const rounded = bn.decimalPlaces(decimals, BigNumber.ROUND_HALF_UP);
-  const formatted = formatBalance(rounded.toFixed());
-  return formatted.formattedValue || rounded.toFixed();
+  if (!bn.isFinite() || bn.isZero()) return '0';
+  // Keep the balance display's four digits without its separate unit suffix.
+  const digits = countLeadingZeroDecimals(bn) + Math.min(decimals, 4);
+  return formatLocalizedNumberString(
+    bn.decimalPlaces(digits, BigNumber.ROUND_HALF_UP).toFixed(),
+  );
 }
 
 export function formatTwapAtomAmount(
@@ -71,7 +58,8 @@ export function formatTwapAtomAmount(
   return formatTwapNumber(bn, displayDecimals);
 }
 
-export function resolveTwapFromToRate({
+// Keep rates as ratios until the display direction and precision are known.
+function resolveTwapRateRatio({
   fromToken,
   toToken,
   instantRate,
@@ -83,15 +71,15 @@ export function resolveTwapFromToRate({
   instantRate?: string;
   fromAmount?: string;
   toAmount?: string;
-}): BigNumber | undefined {
+}) {
   const directRate = new BigNumber(instantRate ?? '');
   if (directRate.isFinite() && directRate.gt(0)) {
-    return directRate;
+    return { numerator: directRate, denominator: new BigNumber(1) };
   }
   const fromBN = new BigNumber(fromAmount ?? '');
   const toBN = new BigNumber(toAmount ?? '');
   if (fromBN.isFinite() && fromBN.gt(0) && toBN.isFinite() && toBN.gt(0)) {
-    return toBN.dividedBy(fromBN);
+    return { numerator: toBN, denominator: fromBN };
   }
   const fromPrice = new BigNumber(fromToken?.price ?? '');
   const toPrice = new BigNumber(toToken?.price ?? '');
@@ -101,9 +89,33 @@ export function resolveTwapFromToRate({
     toPrice.isFinite() &&
     toPrice.gt(0)
   ) {
-    return fromPrice.dividedBy(toPrice);
+    return { numerator: fromPrice, denominator: toPrice };
   }
   return undefined;
+}
+
+function formatTwapRatio(
+  numerator: BigNumber,
+  denominator: BigNumber,
+  rounding: 'nearest' | 'floor' | 'cap' = 'nearest',
+  minDecimals = 4,
+): string {
+  // Keep four digits past leading zeros without first dividing. At equal
+  // exponents the numerator may already reach the denominator (1/100 vs 1/101).
+  const gap = Math.max(0, (denominator.e ?? 0) - (numerator.e ?? 0));
+  const leadingZeros =
+    gap > 0 && numerator.shiftedBy(gap).gte(denominator) ? gap - 1 : gap;
+  const decimals = Math.max(minDecimals, leadingZeros + 4);
+  const scaled = numerator.shiftedBy(decimals);
+  const units = scaled.dividedToIntegerBy(denominator);
+  const remainder = scaled.minus(units.times(denominator));
+  // A signed bound must never round inward. Ordinary rates round half up.
+  const roundUp =
+    rounding === 'cap'
+      ? remainder.gt(0)
+      : rounding === 'nearest' && remainder.times(2).gte(denominator);
+  const rounded = roundUp ? units.plus(1) : units;
+  return formatLocalizedNumberString(rounded.shiftedBy(-decimals).toFixed());
 }
 
 export function formatTwapCurrentRate({
@@ -122,25 +134,105 @@ export function formatTwapCurrentRate({
   inverted?: boolean;
 }): string | undefined {
   if (!fromToken || !toToken) return undefined;
-  const fromToRate = resolveTwapFromToRate({
+  const rate = resolveTwapRateRatio({
     fromToken,
     toToken,
     instantRate,
     fromAmount,
     toAmount,
   });
-  if (!fromToRate || !fromToRate.isFinite() || fromToRate.lte(0)) {
-    return undefined;
-  }
+  if (!rate) return undefined;
   const defaultBaseIsTo =
-    isTwapUsdStableToken(fromToken.symbol) &&
-    !isTwapUsdStableToken(toToken.symbol);
+    isSwapUsdStableSymbol(fromToken.symbol) &&
+    !isSwapUsdStableSymbol(toToken.symbol);
   const showToAsBase = inverted ? !defaultBaseIsTo : defaultBaseIsTo;
-  if (showToAsBase) {
-    const inverse = new BigNumber(1).dividedBy(fromToRate);
-    return `1 ${toToken.symbol} = ${formatTwapNumber(inverse, 6)} ${fromToken.symbol}`;
-  }
-  return `1 ${fromToken.symbol} = ${formatTwapNumber(fromToRate, 6)} ${toToken.symbol}`;
+  const { numerator, denominator } = rate;
+  return showToAsBase
+    ? `1 ${toToken.symbol} = ${formatTwapRatio(denominator, numerator)} ${fromToken.symbol}`
+    : `1 ${fromToken.symbol} = ${formatTwapRatio(numerator, denominator)} ${toToken.symbol}`;
+}
+
+type ITwapPriceToken = Pick<ISwapToken, 'symbol' | 'decimals'>;
+
+function getTwapPriceAmount(atoms: string, decimals: number) {
+  const amount = new BigNumber(atoms);
+  return amount.isInteger() && amount.gt(0)
+    ? amount.shiftedBy(-decimals)
+    : undefined;
+}
+
+// Order prices are fromToken per toToken. When only the bought token is
+// a stablecoin, flip the pair to put it on the right and show a floor.
+function getTwapPricePair(
+  fromToken: ITwapPriceToken,
+  toToken: ITwapPriceToken,
+  sellAtoms: string,
+  buyAtoms: string,
+) {
+  const sell = getTwapPriceAmount(sellAtoms, fromToken.decimals);
+  const buy = getTwapPriceAmount(buyAtoms, toToken.decimals);
+  if (!sell || !buy) return undefined;
+
+  const fromSymbol = fromToken.symbol;
+  const toSymbol = toToken.symbol;
+  const flipped =
+    isSwapUsdStableSymbol(toSymbol) && !isSwapUsdStableSymbol(fromSymbol);
+  return {
+    flipped,
+    base: flipped ? fromSymbol : toSymbol,
+    quote: flipped ? toSymbol : fromSymbol,
+    numerator: flipped ? buy : sell,
+    denominator: flipped ? sell : buy,
+  };
+}
+
+export function formatTwapPriceBound({
+  part,
+  fromToken,
+  toToken,
+  compact = false,
+}: {
+  part?: Pick<ISwapTwapOrderState, 'partSellAmount' | 'minPartLimit'>;
+  fromToken: ITwapPriceToken;
+  toToken: ITwapPriceToken;
+  compact?: boolean;
+}): string | undefined {
+  if (!part) return undefined;
+  const pair = getTwapPricePair(
+    fromToken,
+    toToken,
+    part.partSellAmount,
+    part.minPartLimit,
+  );
+  if (!pair) return undefined;
+  const { numerator, denominator, flipped, base, quote } = pair;
+  const price = formatTwapRatio(
+    numerator,
+    denominator,
+    flipped ? 'floor' : 'cap',
+    compact ? 4 : 6,
+  );
+  const bound = `${flipped ? '≥' : '≤'} ${price}`;
+  return compact ? bound : `1 ${base} ${bound} ${quote}`;
+}
+
+export function formatTwapAveragePrice({
+  state,
+  fromToken,
+  toToken,
+}: {
+  state: Pick<ISwapTwapOrderState, 'executedSellAmount' | 'executedBuyAmount'>;
+  fromToken: ITwapPriceToken;
+  toToken: ITwapPriceToken;
+}): string | undefined {
+  const pair = getTwapPricePair(
+    fromToken,
+    toToken,
+    state.executedSellAmount,
+    state.executedBuyAmount,
+  );
+  if (!pair) return undefined;
+  return `${formatTwapRatio(pair.numerator, pair.denominator)} ${pair.quote}`;
 }
 
 const TWAP_DURATION_UNIT_MESSAGE_IDS: Record<
@@ -184,6 +276,25 @@ export function getTwapDurationLabelParts(
 export function formatTwapDuration(intl: IntlShape, seconds: number): string {
   const { prefix, count, suffix } = getTwapDurationLabelParts(intl, seconds);
   return `${prefix}${count}${suffix}`;
+}
+
+export function formatTwapScheduleSummary(
+  intl: IntlShape,
+  {
+    numberOfParts,
+    intervalSeconds,
+  }: { numberOfParts: number; intervalSeconds: number },
+): string {
+  // The first part starts immediately. Only the order expiry includes the last window.
+  const lastPartOffset = (numberOfParts - 1) * intervalSeconds;
+  return intl.formatMessage(
+    { id: ETranslations.swap_twap_schedule_summary__desc },
+    {
+      count: numberOfParts,
+      interval: formatTwapDuration(intl, intervalSeconds),
+      duration: formatTwapDuration(intl, lastPartOffset),
+    },
+  );
 }
 
 export interface ITwapSchedulePreviewRow {
@@ -243,21 +354,17 @@ export function buildTwapSchedulePreviewRows({
       6,
     )} ${sellSymbol}`.trim();
 
-    let serverPartBuy: BigNumber | null = null;
     const totalBuyAtoms = new BigNumber(
       quote?.quoteResultCtx?.cowSwapQuoteToAmount ?? '',
     );
     const totalBuyDecimal = new BigNumber(quote?.toAmount ?? toAmount ?? '');
-    if (totalBuyAtoms.isFinite() && totalBuyAtoms.gt(0)) {
-      serverPartBuy = totalBuyAtoms
-        .dividedBy(serverParts)
-        .shiftedBy(-toDecimals);
-    } else if (totalBuyDecimal.isFinite() && totalBuyDecimal.gt(0)) {
-      serverPartBuy = totalBuyDecimal.dividedBy(serverParts);
-    }
+    const totalBuy =
+      totalBuyAtoms.isFinite() && totalBuyAtoms.gt(0)
+        ? totalBuyAtoms.shiftedBy(-toDecimals)
+        : totalBuyDecimal;
     const partBuyText =
-      serverPartBuy && buySymbol
-        ? `${formatTwapNumber(serverPartBuy, 6)} ${buySymbol}`
+      buySymbol && totalBuy.isFinite() && totalBuy.gt(0)
+        ? `${formatTwapRatio(totalBuy, new BigNumber(serverParts))} ${buySymbol}`
         : undefined;
 
     return Array.from({ length: serverParts }, (_, index) => ({
@@ -274,29 +381,31 @@ export function buildTwapSchedulePreviewRows({
   const validSell = totalSell.isFinite() && totalSell.gt(0) ? totalSell : null;
   const resolvedToAmount = quote?.toAmount ?? toAmount;
   const resolvedInstantRate = quote?.instantRate ?? instantRate;
-  const rate = resolveTwapFromToRate({
+  const rate = resolveTwapRateRatio({
     fromToken,
     toToken,
     instantRate: resolvedInstantRate,
     fromAmount: quote?.fromAmount ?? fromAmount,
     toAmount: resolvedToAmount,
   });
+  const parts = new BigNumber(safeParts);
   const totalBuy = new BigNumber(resolvedToAmount ?? '');
-  let resolvedTotalBuy: BigNumber | null = null;
+  let partBuy: string | undefined;
   if (totalBuy.isFinite() && totalBuy.gt(0)) {
-    resolvedTotalBuy = totalBuy;
+    partBuy = formatTwapRatio(totalBuy, parts);
   } else if (validSell && rate) {
-    resolvedTotalBuy = validSell.multipliedBy(rate);
+    partBuy = formatTwapRatio(
+      validSell.times(rate.numerator),
+      rate.denominator.times(parts),
+    );
   }
 
   const partSellText =
     validSell && sellSymbol
-      ? `${formatTwapNumber(validSell.dividedBy(safeParts), 6)} ${sellSymbol}`
+      ? `${formatTwapRatio(validSell, parts)} ${sellSymbol}`
       : `0 ${sellSymbol}`.trim();
   const partBuyText =
-    resolvedTotalBuy && buySymbol
-      ? `${formatTwapNumber(resolvedTotalBuy.dividedBy(safeParts), 6)} ${buySymbol}`
-      : undefined;
+    partBuy && buySymbol ? `${partBuy} ${buySymbol}` : undefined;
 
   return Array.from({ length: safeParts }, (_, index) => ({
     partNumber: index + 1,
@@ -321,6 +430,27 @@ export function formatTwapDateTime(unixSeconds: number): string {
   });
 }
 
+// Groups by the day an order was placed, as Swap & Bridge history does.
+export function groupTwapOrdersByDay<
+  T extends Pick<ISwapTwapLocalOrder, 'createdAt'>,
+>(orders: T[]): { title: string; orders: T[] }[] {
+  const groups = new Map<string, T[]>();
+  for (const order of orders) {
+    // Without a placed time, not the 1970 the zero would read as.
+    const title =
+      order.createdAt > 0
+        ? formatDate(new Date(order.createdAt), { hideTimeForever: true })
+        : '--';
+    const group = groups.get(title);
+    if (group) {
+      group.push(order);
+    } else {
+      groups.set(title, [order]);
+    }
+  }
+  return Array.from(groups, ([title, items]) => ({ title, orders: items }));
+}
+
 // A time without a date reads as today's. Once any part is on another day, every
 // part gets its date so that the rows stay comparable.
 export function formatTwapPartTimes(unixSeconds: number[]): string[] {
@@ -328,21 +458,16 @@ export function formatTwapPartTimes(unixSeconds: number[]): string[] {
   return unixSeconds.map(isAllToday ? formatTwapTimeHHmm : formatTwapDateTime);
 }
 
-// Only the largest unit: the clock time shown next to it carries the rest, and
-// two units overflow the cell on phones in most languages. That time has no
-// date, so days are calendar days.
-function formatTwapCountdownDuration(
-  intl: IntlShape,
-  seconds: number,
-  days: number,
-): string {
+// Only the largest unit: two units overflow the cell on phones in most
+// languages.
+function formatTwapCountdownDuration(intl: IntlShape, seconds: number): string {
   const minutes = Math.max(1, Math.ceil(seconds / 60));
   const hours = Math.round(seconds / 3600);
   let unit: ISwapTwapDurationUnit = 'minute';
   let count = minutes;
-  if (hours >= 24 && days > 0) {
+  if (hours >= 24) {
     unit = 'day';
-    count = days;
+    count = Math.round(seconds / 86_400);
   } else if (minutes >= 60) {
     unit = 'hour';
     count = hours;
@@ -353,6 +478,10 @@ function formatTwapCountdownDuration(
   );
   return seconds < 60 ? `<${label}` : label;
 }
+
+// The running part and its countdown share a label, distinct from an open order.
+const TWAP_PART_IN_PROGRESS_LABEL =
+  ETranslations.device_auth_verifying_component_label;
 
 export function formatTwapNextPartCountdown({
   intl,
@@ -366,13 +495,16 @@ export function formatTwapNextPartCountdown({
   if (!validFromSeconds || !Number.isFinite(validFromSeconds)) {
     return '--';
   }
-  const secondsLeft = Math.max(0, Math.floor(validFromSeconds - nowMs / 1000));
-  const calendarDays = differenceInCalendarDays(validFromSeconds * 1000, nowMs);
-  const countdown = intl.formatMessage(
+  // A pending part whose window has opened is in progress, not upcoming.
+  if (validFromSeconds * 1000 <= nowMs) {
+    return intl.formatMessage({ id: TWAP_PART_IN_PROGRESS_LABEL });
+  }
+  // Only the time left: each part's row already shows its time.
+  const secondsLeft = Math.floor(validFromSeconds - nowMs / 1000);
+  return intl.formatMessage(
     { id: ETranslations.swap_twap_next_part_in__desc },
-    { duration: formatTwapCountdownDuration(intl, secondsLeft, calendarDays) },
+    { duration: formatTwapCountdownDuration(intl, secondsLeft) },
   );
-  return `${formatTwapTimeHHmm(validFromSeconds)} · ${countdown}`;
 }
 
 export function getTwapOrderStatusBadgeConfig(status: ESwapTwapOrderStatus): {
@@ -409,6 +541,73 @@ export function getTwapOrderStatusBadgeConfig(status: ESwapTwapOrderStatus): {
   }
 }
 
+// The endpoint keeps a part pending until it fills, also once its window
+// opens. Past its window the outcome is the endpoint's to report, so the part
+// stays pending until it does.
+export function getTwapPartDisplayStatus(
+  part: Pick<ISwapTwapOrderPart, 'status' | 'validFrom' | 'validTo'>,
+  nowMs: number,
+): ESwapTwapPartStatus {
+  if (
+    part.status !== ESwapTwapPartStatus.PENDING &&
+    part.status !== ESwapTwapPartStatus.OPEN
+  ) {
+    return part.status;
+  }
+  return part.validFrom > 0 &&
+    part.validFrom * 1000 <= nowMs &&
+    !isTwapPartWindowClosed(part, nowMs)
+    ? ESwapTwapPartStatus.OPEN
+    : ESwapTwapPartStatus.PENDING;
+}
+
+function isTwapPartWindowClosed(
+  part: Pick<ISwapTwapOrderPart, 'validTo'>,
+  nowMs: number,
+): boolean {
+  return part.validTo > 0 && part.validTo * 1000 <= nowMs;
+}
+
+// The window determines which part to show, never how many have settled.
+function getTwapDisplayPart(state: ISwapTwapOrderState, nowMs: number) {
+  return state.parts.find(
+    (part) =>
+      (part.status === ESwapTwapPartStatus.PENDING ||
+        part.status === ESwapTwapPartStatus.OPEN) &&
+      !isTwapPartWindowClosed(part, nowMs),
+  );
+}
+
+export function getTwapDisplayProgress(
+  state: ISwapTwapOrderState,
+  nowMs = Date.now(),
+) {
+  const progress = getSwapTwapOrderProgress(state);
+  if (!state.parts.length) return progress;
+  const part = getTwapDisplayPart(state, nowMs);
+  return {
+    ...progress,
+    currentPartIndex: part?.index ?? state.numberOfParts,
+    nextPartTime: part?.validFrom || undefined,
+  };
+}
+
+export function getNextTwapWindowTime(
+  orders: ISwapTwapLocalOrder[],
+  nowMs: number,
+) {
+  let nextMs = Infinity;
+  for (const { lastState } of orders) {
+    const part = lastState && getTwapDisplayPart(lastState, nowMs);
+    if (part) {
+      const start = part.validFrom * 1000;
+      const boundary = start > nowMs ? start : part.validTo * 1000;
+      if (boundary > nowMs) nextMs = Math.min(nextMs, boundary);
+    }
+  }
+  return nextMs;
+}
+
 export function getTwapPartStatusBadgeConfig(
   status: ESwapTwapPartStatus,
   hasWarning = false,
@@ -429,8 +628,8 @@ export function getTwapPartStatusBadgeConfig(
       };
     case ESwapTwapPartStatus.OPEN:
       return {
-        badgeType: 'info',
-        labelKey: ETranslations.Limit_order_status_open,
+        badgeType: hasWarning ? 'warning' : 'info',
+        labelKey: TWAP_PART_IN_PROGRESS_LABEL,
       };
     case ESwapTwapPartStatus.CANCELLED:
       return {
@@ -449,9 +648,44 @@ export function getTwapPartStatusBadgeConfig(
 export interface ITwapNextPartWarning {
   kind: 'balance' | 'allowance';
   partNumber: number;
-  validFrom: number;
+  // Funds must arrive by then or the part is skipped.
+  deadline: number;
   deficitDisplayAmount: string;
   unsoldAmount: string;
+}
+
+// The order list and the order details word a warning the same way.
+export function formatTwapNextPartWarning({
+  intl,
+  warning,
+  tokenSymbol,
+}: {
+  intl: IntlShape;
+  warning: ITwapNextPartWarning;
+  tokenSymbol: string;
+}): { title: string; description: string } {
+  const isBalance = warning.kind === 'balance';
+  return {
+    title: intl.formatMessage(
+      {
+        id: isBalance
+          ? ETranslations.swap_twap_insufficient_balance_for_part__title
+          : ETranslations.swap_twap_insufficient_allowance_for_part__title,
+      },
+      { token: tokenSymbol, number: warning.partNumber },
+    ),
+    description: intl.formatMessage(
+      {
+        id: isBalance
+          ? ETranslations.swap_twap_insufficient_balance_for_part__desc
+          : ETranslations.swap_twap_insufficient_allowance_for_part__desc,
+      },
+      {
+        amount: warning.deficitDisplayAmount,
+        time: formatTwapPartTimes([warning.deadline])[0],
+      },
+    ),
+  };
 }
 
 export function evaluateTwapNextPartWarning({
@@ -459,24 +693,35 @@ export function evaluateTwapNextPartWarning({
   walletBalance,
   allowance,
   retainedAllowance,
+  nowMs = Date.now(),
 }: {
   order: ISwapTwapLocalOrder;
   walletBalance?: string;
   allowance?: string;
   // What other open orders still need from the same allowance.
   retainedAllowance: string;
+  nowMs?: number;
 }): ITwapNextPartWarning | undefined {
   const state = order.lastState;
   const unsoldAmount = getSwapTwapTopUpAmount(order);
   if (!state || unsoldAmount === undefined) {
     return undefined;
   }
-  const nextPendingPart: ISwapTwapOrderPart | undefined = state.parts.find(
-    (part) => part.status === ESwapTwapPartStatus.PENDING,
-  );
-  if (!nextPendingPart) {
+  // Progress can show a placeholder, but a funding deadline needs a real window.
+  const part = getTwapDisplayPart(state, nowMs);
+  if (
+    !part ||
+    !Number.isFinite(part.validFrom) ||
+    !Number.isFinite(part.validTo) ||
+    part.validFrom <= 0 ||
+    part.validTo <= part.validFrom
+  ) {
     return undefined;
   }
+  const deadline =
+    getTwapPartDisplayStatus(part, nowMs) === ESwapTwapPartStatus.OPEN
+      ? part.validTo
+      : part.validFrom;
   const decimals = order.fromToken.decimals;
   const partSellDecimal = new BigNumber(state.partSellAmount).shiftedBy(
     -decimals,
@@ -491,8 +736,8 @@ export function evaluateTwapNextPartWarning({
       const deficit = partSellDecimal.minus(BigNumber.max(balanceBN, 0));
       return {
         kind: 'balance',
-        partNumber: nextPendingPart.index,
-        validFrom: nextPendingPart.validFrom,
+        partNumber: part.index,
+        deadline,
         deficitDisplayAmount: `${formatTwapNumber(deficit, 6)} ${order.fromToken.symbol}`,
         unsoldAmount,
       };
@@ -508,8 +753,8 @@ export function evaluateTwapNextPartWarning({
     if (allowanceBN.isFinite() && allowanceBN.lt(partSellDecimal)) {
       return {
         kind: 'allowance',
-        partNumber: nextPendingPart.index,
-        validFrom: nextPendingPart.validFrom,
+        partNumber: part.index,
+        deadline,
         // An approval replaces the allowance, so it has to cover every order.
         // It is granted as shown: no rounding, no abbreviation.
         deficitDisplayAmount: `${formatLocalizedNumberString(new BigNumber(unsoldAmount).plus(retainedAllowance).toFixed())} ${order.fromToken.symbol}`,
@@ -535,16 +780,16 @@ export function resolveTwapEffectiveOrderState(
   const partAtoms = safeTotal.dividedToIntegerBy(
     Math.max(1, order.numberOfParts),
   );
-  const t0 = Math.floor(order.createdAt / 1000);
+  // createdAt predates approval and broadcast. Only the indexed order tells
+  // us when a part can execute. Zero times render as unknown until then.
   const parts: ISwapTwapOrderPart[] = Array.from(
     { length: order.numberOfParts },
     (_, idx) => ({
       index: idx + 1,
-      validFrom: t0 + idx * order.timeBetweenParts,
-      validTo: t0 + (idx + 1) * order.timeBetweenParts,
+      validFrom: 0,
+      validTo: 0,
       orderUid: '',
-      status:
-        idx === 0 ? ESwapTwapPartStatus.OPEN : ESwapTwapPartStatus.PENDING,
+      status: ESwapTwapPartStatus.PENDING,
       sellAmount: partAtoms.toFixed(0),
       buyAmount: '0',
       executedSellAmount: '0',
@@ -564,8 +809,8 @@ export function resolveTwapEffectiveOrderState(
     executedBuyAmount: '0',
     partSellAmount: partAtoms.toFixed(0),
     minPartLimit: '0',
-    t0,
-    endTime: t0 + order.numberOfParts * order.timeBetweenParts,
+    t0: 0,
+    endTime: 0,
     sellToken: order.fromToken.contractAddress,
     buyToken: order.toToken.contractAddress,
     receiver: order.userAddress,
