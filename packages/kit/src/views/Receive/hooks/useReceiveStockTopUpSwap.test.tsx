@@ -17,6 +17,7 @@ const mockNavigation = { pushModal: mockPushModal, popStack: mockPopStack };
 let mockIsFocused = true;
 const mockFetch = jest.fn<Promise<ISwapToken | undefined>, [unknown]>();
 const mockShowError = jest.fn();
+const mockDeficit = jest.fn<Promise<string | undefined>, [unknown]>();
 const mockDetails = jest.fn<Promise<ISwapToken[] | undefined>, [unknown]>();
 const mockConfirmed = jest.fn<Promise<boolean>, [string]>();
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
@@ -32,6 +33,7 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
     serviceSwap: {
       fetchSwapTokenDetails: (params: unknown) => mockDetails(params),
       getStockTopUpSourceToken: (params: unknown) => mockFetch(params),
+      getTwapTopUpDeficit: (params: unknown) => mockDeficit(params),
     },
   },
 }));
@@ -155,6 +157,68 @@ describe('TWAP funding destination', () => {
         }),
     };
   }
+
+  const arrived: IReceiveStockTopUpParams = {
+    ...twap,
+    stockFunding: {
+      ...twap.stockFunding,
+      twapTarget: {
+        address: '0xowner',
+        accountId: 'account',
+        networkId: twap.payToken.networkId,
+      },
+    },
+    twapArrivalCheck: {
+      orderId: 'twap',
+      arrivalKeys: ['a', 'b'],
+      usdPrice: '1',
+    },
+  };
+
+  it('drops a late TWAP balance proof after leaving the selector', async () => {
+    const proof = Promise.withResolvers<string>();
+    mockDetails.mockResolvedValue([destination]);
+    mockConfirmed.mockResolvedValue(true);
+    mockDeficit.mockReturnValue(proof.promise);
+    const { result, unmount } = renderHook(() =>
+      useReceiveStockTopUpSwap(arrived, mockShowError),
+    );
+    await act(async () => {
+      result.current.onPress();
+    });
+    expect(mockDeficit).toHaveBeenCalledTimes(1);
+    unmount();
+    await act(async () => proof.resolve('1'));
+    expect(mockPushModal).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['2.25', '2.3'],
+    [undefined, undefined],
+  ] as const)(
+    'uses only a verified TWAP deficit of %s for an observed arrival',
+    async (deficit, expected) => {
+      mockDetails.mockResolvedValue([
+        { ...destination, riskLevel: undefined, isPopular: true },
+      ]);
+      mockConfirmed.mockResolvedValue(true);
+      mockDeficit.mockResolvedValue(deficit);
+      const { result } = renderHook(() =>
+        useReceiveStockTopUpSwap(arrived, mockShowError),
+      );
+      await act(async () => {
+        result.current.onPress();
+      });
+      expect(mockDeficit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orderId: 'twap',
+          receiverAddress: '0xowner',
+          arrivalKeys: ['a', 'b'],
+        }),
+      );
+      expect(swapParams().fromAmount).toBe(expected);
+    },
+  );
 
   it('requires confirmation of the resolved token even if the order calls it popular', async () => {
     mockDetails.mockResolvedValue([source, destination]);

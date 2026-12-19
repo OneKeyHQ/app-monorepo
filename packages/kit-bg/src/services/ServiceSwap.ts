@@ -265,6 +265,7 @@ import {
   readTwapCreateReceipt,
   readTwapDecimals,
   readTwapRevokeEpoch,
+  readTwapTopUpDeficit,
   verifyTwapOrder,
 } from './swapTwap/swapTwapProof';
 import { getSwapHistoryStateTxIdParam } from './utils/swapHistoryStateUtils';
@@ -6773,7 +6774,7 @@ export default class ServiceSwap extends ServiceBase {
 
   private async readTwapRpc(
     networkId: string,
-    method: 'eth_getTransactionReceipt' | 'eth_call',
+    method: 'eth_getTransactionReceipt' | 'eth_call' | 'eth_getBlockByNumber',
     params: unknown[],
   ): Promise<unknown> {
     const [result] = await this.backgroundApi.serviceDApp.proxyRPCCall<unknown>(
@@ -6812,7 +6813,7 @@ export default class ServiceSwap extends ServiceBase {
     return verifyTwapOrder(order, readTwapCreateReceipt(order, receipt));
   }
 
-  private async getTwapCancelIdentity(order: ISwapTwapLocalOrder) {
+  private async getTwapOrderIdentity(order: ISwapTwapLocalOrder) {
     const local = await this.backgroundApi.simpleDb.swapTwapOrders.getOrder(
       order.id,
     );
@@ -6833,6 +6834,101 @@ export default class ServiceSwap extends ServiceBase {
     });
   }
 
+  // A bridge can settle before its balance is indexed, or be spent before
+  // the next refresh. Recompute only for this swap, without releasing later reads.
+  @backgroundMethod()
+  async getTwapTopUpDeficit({
+    orderId,
+    arrivalKeys,
+    payToken,
+    receiverAddress,
+  }: {
+    orderId: string;
+    arrivalKeys: string[];
+    payToken: ISwapToken;
+    receiverAddress: string;
+  }): Promise<string | undefined> {
+    try {
+      const order =
+        await this.backgroundApi.simpleDb.swapTwapOrders.getOrder(orderId);
+      if (
+        !order ||
+        !arrivalKeys.length ||
+        order.cancelTxId ||
+        order.lastState?.status !== ESwapTwapOrderStatus.OPEN ||
+        order.lastState.active === false ||
+        !isSameAddress(order.userAddress, receiverAddress) ||
+        !equalTokenNoCaseSensitive({
+          token1: order.fromToken,
+          token2: payToken,
+        }) ||
+        order.fromToken.decimals !== payToken.decimals
+      )
+        return undefined;
+      assertVerifiedTwapNetwork(order.networkId);
+      assertVerifiedTwapToken(order.fromToken);
+
+      const incoming = async () =>
+        filterSwapHistoryPendingList(
+          (await inAppNotificationAtom.get()).swapHistoryPendingList,
+        ).filter(
+          (item) =>
+            isSameAddress(item.txInfo.receiver, receiverAddress) &&
+            equalTokenNoCaseSensitive({
+              token1: item.baseInfo.toToken,
+              token2: payToken,
+            }),
+        );
+      const history = await incoming();
+      if (
+        history.some(
+          (item) =>
+            item.status === ESwapTxHistoryStatus.PENDING ||
+            item.status === ESwapTxHistoryStatus.DEPOSIT_SUCCESS,
+        )
+      )
+        return undefined;
+      const txIds = new Set<string>();
+      for (const key of arrivalKeys) {
+        const item = history.find((entry) => entry.swapInfo.orderId === key);
+        if (
+          !item ||
+          (item.status !== ESwapTxHistoryStatus.SUCCESS &&
+            item.status !== ESwapTxHistoryStatus.PARTIALLY_FILLED)
+        )
+          return undefined;
+        const txId =
+          item.swapOrderHash?.toTxHash ||
+          item.txInfo.receiverTransactionId ||
+          (item.baseInfo.fromToken.networkId === order.networkId
+            ? item.swapOrderHash?.fromTxHash || item.txInfo.txId
+            : undefined);
+        if (!txId || !/^0x[0-9a-f]{64}$/i.test(txId)) return undefined;
+        txIds.add(txId.toLowerCase());
+      }
+      if (txIds.size !== arrivalKeys.length) return undefined;
+
+      const [identity, decimals] = await Promise.all([
+        this.getTwapOrderIdentity(order),
+        this.readTwapTokenDecimals(order.fromToken),
+      ]);
+      assertTwapDecimalsMatch(order.fromToken, decimals);
+      const deficit = await readTwapTopUpDeficit({
+        order,
+        owner: identity.owner,
+        txIds: [...txIds],
+        read: (method, params) =>
+          this.readTwapRpc(order.networkId, method, params),
+      });
+      return deficit && isEqual(history, await incoming())
+        ? deficit
+        : undefined;
+    } catch {
+      // Failure to prove a suggestion must not prevent manual funding.
+      return undefined;
+    }
+  }
+
   @backgroundMethod()
   async buildTwapRemoveTx(
     order: ISwapTwapLocalOrder,
@@ -6840,7 +6936,7 @@ export default class ServiceSwap extends ServiceBase {
   ): Promise<ISwapTwapEvmTx> {
     try {
       assertVerifiedTwapNetwork(order.networkId);
-      const identity = await this.getTwapCancelIdentity(order);
+      const identity = await this.getTwapOrderIdentity(order);
       const cancelHash = identity.hash;
       const authEpoch = isSameAddress(identity.owner, identity.funder)
         ? undefined

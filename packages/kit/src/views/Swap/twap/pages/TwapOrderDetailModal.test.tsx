@@ -991,7 +991,9 @@ describe('TWAP order details', () => {
     mockIncomingFunds = undefined;
     rerender(<TwapOrderDetailModal />);
     expect(screen.getByText('3 USDT planned, 1.5 USDT short')).toBeTruthy();
-    expect(topUpRequest()).toBeDefined();
+    expect(topUpRequest()).toMatchObject({
+      twapArrivalCheck: { orderId: mockOrder.id, arrivalKeys: ['one', 'two'] },
+    });
     expect(topUpRequest()?.fromAmount).toBeUndefined();
   });
 

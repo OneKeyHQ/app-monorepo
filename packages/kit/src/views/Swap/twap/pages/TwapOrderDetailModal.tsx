@@ -379,7 +379,7 @@ function TwapOrderDetailContent({
   });
   const arrivals = funds?.arrivedKeys;
   const { unreconciledArrivals } = funding;
-  // Balances and fills have no shared block height to confirm these credits.
+  // The transient history row can disappear before a top-up is requested.
   useEffect(() => {
     if (!arrivals?.some((key) => !unreconciledArrivals.has(key))) return;
     setFunding((prev) => ({
@@ -425,7 +425,8 @@ function TwapOrderDetailContent({
       if (!order || !canDeposit) return undefined;
       const warning = getWarning(Date.now());
       if (warning?.kind !== 'balance') return undefined;
-      return buildSwapTwapTopUpRequest({
+      const needsCheck = arrivals?.length || unreconciledArrivals.size;
+      const request = buildSwapTwapTopUpRequest({
         account: {
           ...stockFundingAccount,
           twapTarget: {
@@ -436,14 +437,21 @@ function TwapOrderDetailContent({
         },
         payToken: order.fromToken,
         buyToken: order.toToken,
-        deficit:
-          arrivals?.length || unreconciledArrivals.size
-            ? undefined
-            : warning.deficit,
+        deficit: needsCheck ? undefined : warning.deficit,
         pendingAmount:
           funds?.phase === 'pending' ? funds.totalAmount : undefined,
         payTokenUsdPrice: funding.price,
       });
+      if (request && needsCheck && funds?.phase !== 'pending') {
+        request.twapArrivalCheck = {
+          orderId,
+          arrivalKeys: [
+            ...new Set([...unreconciledArrivals, ...(arrivals ?? [])]),
+          ],
+          usdPrice: funding.price,
+        };
+      }
+      return request;
     },
   });
   const handleApproveMissingAllowance = useCallback(async () => {

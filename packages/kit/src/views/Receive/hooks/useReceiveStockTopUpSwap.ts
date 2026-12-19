@@ -9,13 +9,17 @@ import {
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { EModalRoutes, EModalSwapRoutes } from '@onekeyhq/shared/src/routes';
 import type { IReceiveStockTopUpParams } from '@onekeyhq/shared/src/routes/receive';
+import { createTimeoutPromise } from '@onekeyhq/shared/src/utils/promiseUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { useRouteIsFocused } from '../../../hooks/useRouteIsFocused';
 import { useSwapTokenRiskCheck } from '../../Swap/hooks/useSwapTokenRiskCheck';
-import { buildSwapStockTopUpRoute } from '../../Swap/utils/swapStockFundingEntryUtils';
+import {
+  buildSwapStockTopUpRoute,
+  buildSwapTwapTopUpRequest,
+} from '../../Swap/utils/swapStockFundingEntryUtils';
 
 /**
  * Stocks and TWAP offer a swap into the pay token from the deposit page.
@@ -115,8 +119,42 @@ export function useReceiveStockTopUpSwap(
       }
       const needsConfirmation = await checkRiskToken(token);
       if (attemptRef.current !== attempt) return;
-      const resolved = { ...request, payToken: token };
+      const check = request.twapArrivalCheck;
+      const resolved = {
+        ...request,
+        payToken: token,
+        fromAmount: check ? undefined : request.fromAmount,
+      };
       if (!needsConfirmation) {
+        const target = request.stockFunding.twapTarget;
+        if (
+          check &&
+          target &&
+          target.networkId === token.networkId &&
+          request.buyToken
+        ) {
+          const deficit = await createTimeoutPromise({
+            asyncFunc: () =>
+              backgroundApiProxy.serviceSwap
+                .getTwapTopUpDeficit({
+                  orderId: check.orderId,
+                  arrivalKeys: check.arrivalKeys,
+                  receiverAddress: target.address,
+                  payToken: token,
+                })
+                .catch(() => undefined),
+            timeout: 3000,
+            timeoutResult: undefined,
+          });
+          if (attemptRef.current !== attempt) return;
+          resolved.fromAmount = buildSwapTwapTopUpRequest({
+            account: request.stockFunding,
+            payToken: token,
+            buyToken: request.buyToken,
+            deficit,
+            payTokenUsdPrice: check.usdPrice,
+          })?.fromAmount;
+        }
         attemptRef.current = undefined;
         openSwap(resolved);
         return;
