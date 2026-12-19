@@ -9,6 +9,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
   COMPOSABLE_COW_POLLER_ADDRESS,
   COW_VAULT_RELAYER_ADDRESS,
+  ESwapTwapOrderStatus,
   ESwapTwapPartStatus,
   type ISwapTwapEvmTx,
   type ISwapTwapLocalOrder,
@@ -71,7 +72,16 @@ let mockIncomingFunds:
 jest.mock('@onekeyhq/components', () => {
   const Box = ({ children }: PropsWithChildren) => <div>{children}</div>;
   return {
-    Page: Object.assign(Box, { Body: Box, Footer: Box, Header: () => null }),
+    Page: Object.assign(Box, {
+      Body: Box,
+      Footer: ({
+        children,
+        onConfirmText,
+      }: PropsWithChildren<{ onConfirmText?: string }>) => (
+        <div>{children ?? onConfirmText}</div>
+      ),
+      Header: () => null,
+    }),
     Dialog: {
       show: ({
         renderContent,
@@ -207,6 +217,10 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   EJotaiContextStoreNames: { swap: 'swap' },
   useSettingsPersistAtom: () => [{ currencyInfo: mockCurrency }],
 }));
+let mockNetworks: { networkId: string; supportTwap: boolean }[] = [];
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
+  useSwapNetworksAtom: () => [mockNetworks],
+}));
 jest.mock('../../hooks/useSwapAccount', () => ({
   useSwapAddressInfo: () => ({}),
 }));
@@ -320,6 +334,7 @@ describe('TWAP order details', () => {
     mockGtMd = true;
     mockOffline = false;
     mockOtherOrders = [];
+    mockNetworks = [];
     mockIncomingFunds = undefined;
     mockPrepareApproval.mockResolvedValue({ amount: '0' });
     mockBuildRemoveTx.mockResolvedValue({
@@ -574,6 +589,49 @@ describe('TWAP order details', () => {
     ).toBeNull();
   });
 
+  it('does not offer a partial trade-again prefill on a disabled TWAP network', async () => {
+    mockInitialOrder = {
+      ...mockOrder,
+      lastState: {
+        ...confirmedSchedule(mockOrder),
+        status: ESwapTwapOrderStatus.FILLED,
+      },
+    };
+    mockSnapshot = mockInitialOrder;
+    mockNetworks = [{ networkId: mockOrder.networkId, supportTwap: true }];
+    const view = render(<TwapOrderDetailModal />);
+    await act(async () => {});
+    expect(
+      screen.getByText(ETranslations.swap_button_trade_again),
+    ).toBeTruthy();
+    mockNetworks = [{ networkId: mockOrder.networkId, supportTwap: false }];
+    view.rerender(<TwapOrderDetailModal />);
+    expect(
+      screen.queryByText(ETranslations.swap_button_trade_again),
+    ).toBeNull();
+  });
+
+  it('does not prefill a recovered order using unconfirmed or conflicting token decimals', async () => {
+    mockInitialOrder = {
+      ...mockOrder,
+      accountId: undefined,
+      fromToken: { ...mockOrder.fromToken, decimals: 3 },
+      lastState: confirmedSchedule(mockOrder),
+    };
+    mockSnapshot = mockInitialOrder;
+    mockInitialFunding = { balance: '0', retainedAllowance: '0' };
+    const topUpAmount = () => {
+      const { getStockTopUp } = mockDepositEntry.mock.lastCall?.[0] as {
+        getStockTopUp: () => { fromAmount?: string } | undefined;
+      };
+      return getStockTopUp()?.fromAmount;
+    };
+    render(<TwapOrderDetailModal />);
+    expect(topUpAmount()).toBeUndefined();
+    await act(async () => {});
+    expect(topUpAmount()).toBeUndefined();
+  });
+
   it('offers a swap into the sold token that never starts from what the order buys', async () => {
     mockInitialOrder = {
       ...mockOrder,
@@ -621,6 +679,34 @@ describe('TWAP order details', () => {
       await act(async () => {});
     },
   );
+
+  it('refreshes once for a new arrival while another transfer is still pending', async () => {
+    mockInitialOrder = {
+      ...mockOrder,
+      lastState: confirmedSchedule(mockOrder),
+    };
+    mockSnapshot = mockInitialOrder;
+    mockIncomingFunds = { phase: 'pending', totalAmount: '2', arrivedKeys: [] };
+    const refresh = jest.spyOn(
+      backgroundApiProxy.serviceSwap,
+      'refreshTwapOrders',
+    );
+    const view = render(<TwapOrderDetailModal />);
+    await act(async () => {});
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    mockIncomingFunds = {
+      phase: 'pending',
+      totalAmount: '1',
+      arrivedKeys: ['one'],
+    };
+    view.rerender(<TwapOrderDetailModal />);
+    await act(async () => {});
+    mockIncomingFunds = { ...mockIncomingFunds, arrivedKeys: ['one'] };
+    view.rerender(<TwapOrderDetailModal />);
+    await act(async () => {});
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
 
   it('keeps the full shortfall and top-up action visible until the balance refresh confirms it is covered', async () => {
     mockInitialOrder = {

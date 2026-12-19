@@ -84,6 +84,7 @@ import { buildSwapSelectedTokensColdStartAccountKey } from '@onekeyhq/shared/src
 import { getSwapDefaultCounterpartToken } from '@onekeyhq/shared/src/utils/swapEntryUtils';
 import {
   canNetworkEnterSwap,
+  canSelectTwapNetwork,
   getVisibleSwapTabSwitchType,
   isSwapProModeActive,
   isSwapTwapSupportedNetwork,
@@ -1245,17 +1246,9 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       skipCheckEqualToken?: boolean,
     ) => {
       const swapTypeSwitchValue = get(swapTypeSwitchAtom());
-      const loadedSwapNetworks = get(swapNetworks());
-      // TWAP trades on its own networks only. A token from anywhere else would
-      // empty the pair instead of starting an order, so it leaves the form as is.
       if (
         swapTypeSwitchValue === ESwapTabSwitchType.TWAP &&
-        loadedSwapNetworks.length > 0 &&
-        !loadedSwapNetworks.some(
-          (net) =>
-            net.networkId === token.networkId &&
-            isSwapTwapSupportedNetwork(net),
-        )
+        !canSelectTwapNetwork(get(swapNetworks()), token.networkId)
       ) {
         return;
       }

@@ -50,3 +50,15 @@ export function isSwapTwapSupportedNetwork(
 ) {
   return Boolean(network?.supportTwap);
 }
+
+export function canSelectTwapNetwork(
+  networks: readonly ISwapNetworkBase[],
+  networkId: string,
+) {
+  return (
+    !networks.length ||
+    networks.some(
+      (net) => net.networkId === networkId && isSwapTwapSupportedNetwork(net),
+    )
+  );
+}

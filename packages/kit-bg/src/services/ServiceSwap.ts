@@ -2700,7 +2700,6 @@ export default class ServiceSwap extends ServiceBase {
     toToken: ISwapToken;
     // What the buy is short of, when it said so.
     neededUsd?: string;
-    // What the topped-up funds are to buy; never sold to fund it.
     buyToken?: ISwapToken;
   }): Promise<ISwapToken | undefined> {
     const { indexedAccountId, otherWalletTypeAccountId } = stockFunding;
@@ -2787,32 +2786,19 @@ export default class ServiceSwap extends ServiceBase {
     const native =
       tokens.find(
         (token) => token.isNative && token.networkId === targetNetworkId,
-      ) ??
-      (await this.fetchStockFundingNative({
-        indexedAccountId,
-        otherWalletTypeAccountId,
-        networkId: targetNetworkId,
-      }));
-    // Not even as the last resort: the user picks From instead.
+      ) ?? (await this.fetchStockFundingNative(stockFunding, targetNetworkId));
     return native && buyToken && isSameStockTopUpAsset(native, buyToken)
       ? undefined
       : native;
   }
 
-  // A native token the account holds none of is not among its holdings.
-  private async fetchStockFundingNative({
-    indexedAccountId,
-    otherWalletTypeAccountId,
-    networkId,
-  }: {
-    indexedAccountId?: string;
-    otherWalletTypeAccountId?: string;
-    networkId: string;
-  }) {
+  private async fetchStockFundingNative(
+    stockFunding: NonNullable<ISwapInitParams['stockFunding']>,
+    networkId: string,
+  ) {
     try {
       const account = await this.getStockFundingNetworkAccount({
-        indexedAccountId,
-        otherWalletTypeAccountId,
+        ...stockFunding,
         networkId,
       });
       const details = await this.fetchSwapTokenDetails({
@@ -2847,8 +2833,7 @@ export default class ServiceSwap extends ServiceBase {
     // One account lookup instead of every network's, so the pay network's
     // holdings are asked for at once.
     const payAccount = await this.getStockFundingNetworkAccount({
-      indexedAccountId: stockFunding.indexedAccountId,
-      otherWalletTypeAccountId: stockFunding.otherWalletTypeAccountId,
+      ...stockFunding,
       networkId: targetNetworkId,
     });
     const account: IStockFundingScanAccount = {

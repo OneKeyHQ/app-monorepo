@@ -225,6 +225,28 @@ describe('TWAP top-up request', () => {
     ).toBe('20.4');
   });
 
+  it.each([
+    ['0.0025', '15.3'],
+    ['0.01', undefined],
+    ['0.011', undefined],
+    ['-1', undefined],
+    ['NaN', undefined],
+  ])(
+    'deducts %s in transit before converting the WETH shortfall to dollars',
+    (pendingAmount, expected) => {
+      expect(
+        buildSwapTwapTopUpRequest({
+          ...order,
+          payToken: weth,
+          buyToken: payToken,
+          deficit: '0.01',
+          pendingAmount,
+          payTokenUsdPrice: '2000',
+        })?.fromAmount,
+      ).toBe(expected);
+    },
+  );
+
   it('counts a stable coin as a dollar until its price loads', () => {
     expect(
       buildSwapTwapTopUpRequest({ ...order, payTokenUsdPrice: undefined })

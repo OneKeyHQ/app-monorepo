@@ -150,7 +150,16 @@ describe('TWAP order list reconciliation', () => {
       expect(result.current.warningsByOrderId[open.id]?.kind).toBe('balance'),
     );
     const { getOrderFunding } = result.current;
-    expect(getOrderFunding(open)?.balance).toBe('0');
+    expect(getOrderFunding(open)).toMatchObject({
+      balance: '0',
+      balanceDecimals: 6,
+    });
+    expect(
+      getOrderFunding({
+        ...open,
+        fromToken: { ...open.fromToken, decimals: 3 },
+      }),
+    ).toBeUndefined();
     expect(getOrderFunding({ ...open, userAddress: '0xdef' })).toBeUndefined();
     expect(getOrderFunding({ ...open, networkId: 'evm--10' })).toBeUndefined();
     expect(

@@ -15,7 +15,16 @@ import {
 
 import { resolveSwapMaxAmountWithGasReserve } from './swapAmountUtils';
 
-import type { ISwapStockFundingAccount } from './swapStockFundedNetworks';
+export type ISwapStockFundingAccount = NonNullable<
+  ISwapInitParams['stockFunding']
+>;
+
+export function hasStockFundingAccount(account: ISwapStockFundingAccount) {
+  return Boolean(
+    account.accountKey &&
+    (account.indexedAccountId || account.otherWalletTypeAccountId),
+  );
+}
 
 // Bridging takes a fee out of what arrives. Asking for exactly the missing
 // amount would land a few cents short of the order the user typed.
@@ -27,19 +36,19 @@ const STOCK_FUNDING_AMOUNT_BUFFER = 1.02;
 export function buildSwapStockFundingAmount({
   amount,
   balance,
+  usdPrice = '1',
 }: {
   amount?: string;
   balance?: string;
+  usdPrice?: string;
 }) {
   if (!amount || !balance) return undefined;
-  const amountBN = new BigNumber(amount);
   const balanceBN = new BigNumber(balance);
-  if (!amountBN.isFinite() || !balanceBN.isFinite() || balanceBN.lt(0)) {
-    return undefined;
-  }
-  const missing = amountBN.minus(balanceBN);
-  if (!missing.gt(0)) return undefined;
-  return missing
+  const missing = new BigNumber(amount).minus(balanceBN);
+  if (balanceBN.lt(0) || !missing.gt(0)) return undefined;
+  const usd = missing.times(usdPrice);
+  if (!usd.isFinite() || !usd.gt(0)) return undefined;
+  return usd
     .times(STOCK_FUNDING_AMOUNT_BUFFER)
     .decimalPlaces(2, BigNumber.ROUND_UP)
     .toFixed();
@@ -115,8 +124,7 @@ export function buildSwapStockTopUpRequest({
     payToken.isNative ||
     !buyToken?.isStock ||
     !isStockPayTokenSymbol(payToken.symbol) ||
-    !account.accountKey ||
-    (!account.indexedAccountId && !account.otherWalletTypeAccountId)
+    !hasStockFundingAccount(account)
   ) {
     return undefined;
   }
@@ -128,9 +136,6 @@ export function buildSwapStockTopUpRequest({
   };
 }
 
-// The same offer for a TWAP order short of the token it sells. Whatever that
-// token is, the swap never starts from what the order buys, so topping up does
-// not sell back what is being bought.
 export function buildSwapTwapTopUpRequest({
   account,
   payToken,
@@ -147,21 +152,14 @@ export function buildSwapTwapTopUpRequest({
   pendingAmount?: string;
   payTokenUsdPrice?: string;
 }): IReceiveStockTopUpParams | undefined {
-  if (
-    payToken.isNative ||
-    !account.accountKey ||
-    (!account.indexedAccountId && !account.otherWalletTypeAccountId)
-  ) {
+  if (payToken.isNative || !hasStockFundingAccount(account)) {
     return undefined;
   }
-  // The swap asks for the shortfall in dollars. A stable coin whose price has
-  // not loaded yet is still worth about a dollar.
-  const price =
-    payTokenUsdPrice ??
-    (isStockPayTokenSymbol(payToken.symbol) ? '1' : undefined);
   const fromAmount = buildSwapStockFundingAmount({
-    amount: new BigNumber(deficit ?? '').times(price ?? '').toFixed(),
-    balance: new BigNumber(pendingAmount ?? '0').times(price ?? '').toFixed(),
+    amount: deficit,
+    balance: pendingAmount ?? '0',
+    usdPrice:
+      payTokenUsdPrice ?? (isStockPayTokenSymbol(payToken.symbol) ? '1' : ''),
   });
   return {
     stockFunding: account,

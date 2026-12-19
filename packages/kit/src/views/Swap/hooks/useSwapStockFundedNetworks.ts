@@ -10,7 +10,7 @@ import {
   refreshStockFundedNetworkIds,
 } from '../utils/swapStockFundedNetworks';
 
-import type { ISwapStockFundingAccount } from '../utils/swapStockFundedNetworks';
+import type { ISwapStockFundingAccount } from '../utils/swapStockFundingEntryUtils';
 
 // The account stock funding and funded-network lookups are keyed on: the
 // selected account of the surrounding account selector.

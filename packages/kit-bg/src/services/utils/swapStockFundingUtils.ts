@@ -1,5 +1,6 @@
 import BigNumber from 'bignumber.js';
 
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { isStockPayTokenSymbol } from '@onekeyhq/shared/src/utils/stockTokenVariant';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenUtils';
 import { wrappedTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
@@ -28,24 +29,26 @@ export function getStockFundingStablecoinFamily(symbol: string) {
   }
 }
 
-// The asset a token is a form of on any network: a wrapped native token is
-// the native one (WETH is ETH everywhere, bridged copies included), and a
-// bridged stable coin its stable coin.
 function getStockTopUpAssetFamily(token: ISwapToken) {
   const symbol = token.symbol.toUpperCase();
-  const stableFamily = getStockFundingStablecoinFamily(symbol);
-  if (stableFamily) return stableFamily;
-  if (symbol === 'WETH') return 'ETH';
-  const contractAddress = token.contractAddress.toLowerCase();
-  const isWrappedNative = wrappedTokens.some(
-    ({ networkId, address }) =>
-      networkId === token.networkId &&
-      address.toLowerCase() === contractAddress,
+  // Recovered orders can carry the contract address in place of a symbol.
+  const wrapped = wrappedTokens.find(
+    ({ networkId }) => networkId === token.networkId,
   );
-  return isWrappedNative && symbol.startsWith('W') ? symbol.slice(1) : symbol;
+  if (
+    wrapped &&
+    wrapped.address.toLowerCase() === token.contractAddress.toLowerCase()
+  ) {
+    const native = networkUtils.getLocalNetworkInfo(token.networkId)?.symbol;
+    if (native) return native.toUpperCase();
+    if (symbol.startsWith('W')) return symbol.slice(1);
+  }
+  // Bridged WETH is also ETH on networks with a different native token.
+  return symbol === 'WETH'
+    ? 'ETH'
+    : (getStockFundingStablecoinFamily(symbol) ?? symbol);
 }
 
-// Whether selling `token` would sell what the topped-up funds are to buy.
 export function isSameStockTopUpAsset(token: ISwapToken, buyToken: ISwapToken) {
   return getStockTopUpAssetFamily(token) === getStockTopUpAssetFamily(buyToken);
 }
@@ -185,8 +188,6 @@ type IStockTopUpSourceParams = {
   neededUsd?: string;
   // What each network keeps back of its native token for fees.
   reserveGasByNetwork?: Readonly<Record<string, number | undefined>>;
-  // What the topped-up funds are to buy. The same asset is never sold for
-  // them, or the top-up would undo the buy.
   buyToken?: ISwapToken;
 };
 
@@ -246,23 +247,21 @@ export function decideStockTopUpSource({
   // Networks whose holdings are not among `tokens` yet.
   pendingNetworkIds?: readonly string[];
 }): { token: ISwapToken | undefined; settled: boolean } {
+  const excludedFamily = buyToken && getStockTopUpAssetFamily(buyToken);
   const candidates = tokens.flatMap((token) => {
     const kind = getStockTopUpSourceKind({
       token,
       targetNetworkId,
       stableTokenKeys,
     });
-    const balance = new BigNumber(token.balanceParsed ?? '0');
-    const value = getStockFundingTokenValue(token);
     if (
       !kind ||
-      !balance.gt(0) ||
-      !value.isFinite() ||
-      !value.gt(0) ||
-      (buyToken && isSameStockTopUpAsset(token, buyToken))
-    ) {
+      (excludedFamily && getStockTopUpAssetFamily(token) === excludedFamily)
+    )
       return [];
-    }
+    const balance = new BigNumber(token.balanceParsed ?? '0');
+    const value = getStockFundingTokenValue(token);
+    if (!balance.gt(0) || !value.isFinite() || !value.gt(0)) return [];
     // A native token cannot all be swapped away: part of it pays the fee.
     const reserve = new BigNumber(
       (token.isNative ? reserveGasByNetwork?.[token.networkId] : 0) ?? 0,

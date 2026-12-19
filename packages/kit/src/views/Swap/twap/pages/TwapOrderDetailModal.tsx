@@ -23,8 +23,8 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
+import { useSwapNetworksAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
@@ -36,10 +36,9 @@ import {
   getSwapTwapOrderRetainedAllowance,
   isSwapTwapOrderEnded,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
-import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
+import { canSelectTwapNetwork } from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import {
-  COMPOSABLE_COW_POLLER_ADDRESS,
   ESwapTwapOrderStatus,
   ESwapTwapPartStatus,
 } from '@onekeyhq/shared/types/swap/twapTypes';
@@ -49,7 +48,6 @@ import type {
   ISwapTwapOrderPart,
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import {
-  EProtocolOfExchange,
   ESwapDirectionType,
   ESwapTxHistoryStatus,
 } from '@onekeyhq/shared/types/swap/types';
@@ -67,6 +65,10 @@ import { SwapProviderMirror } from '../../pages/SwapProviderMirror';
 import { buildTwapOrderTradeAgainParams } from '../../utils/swapHistoryTradeAgain';
 import { buildSwapTwapTopUpRequest } from '../../utils/swapStockFundingEntryUtils';
 import { showTwapCancelDialog } from '../dialogs/TwapCancelDialog';
+import {
+  fetchTwapOrderFunding,
+  getTwapOrderSpender,
+} from '../hooks/useSwapTwapOrders';
 import {
   getSafeTwapErrorToastTitle,
   isTwapUserCancelledError,
@@ -91,10 +93,6 @@ import {
 import type { RouteProp } from '@react-navigation/core';
 
 const DETAIL_POLL_MS = 15_000;
-
-function getOrderSpender(order: ISwapTwapLocalOrder) {
-  return order.allowanceTarget || COMPOSABLE_COW_POLLER_ADDRESS;
-}
 
 function hasCancelEvidence(order: ISwapTwapLocalOrder) {
   if (order.accountId && order.twapSalt && order.twapStaticInput) return true;
@@ -151,18 +149,31 @@ function TwapOrderDetailContent({
   const routeNavigation = useNavigation();
   const isFocused = useRouteIsFocused();
   const fromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
+  const [swapNetworks] = useSwapNetworksAtom();
 
   const [order, setOrder] = useState<ISwapTwapLocalOrder | undefined>(
     initialOrder,
   );
   const [allOrders, setAllOrders] = useState<ISwapTwapLocalOrder[]>();
-  const [walletBalance, setWalletBalance] = useState(initialFunding?.balance);
-  const [fromTokenUsdPrice, setFromTokenUsdPrice] = useState<string>();
+  const [funding, setFunding] = useState<{
+    balance?: string;
+    decimals?: number;
+    price?: string;
+  }>({
+    balance: initialFunding?.balance,
+    decimals:
+      initialFunding?.balanceDecimals ??
+      (initialOrder?.accountId ? initialOrder.fromToken.decimals : undefined),
+  });
+  const walletBalance =
+    funding.decimals === order?.fromToken.decimals
+      ? funding.balance
+      : undefined;
   const [allowanceCheck, setAllowanceCheck] = useState<{
     spender: string;
     value?: string;
   }>();
-  const spender = order && getOrderSpender(order);
+  const spender = order && getTwapOrderSpender(order);
   const allowance =
     allowanceCheck?.spender === spender ? allowanceCheck?.value : undefined;
   const [approvingNextPart, setApprovingNextPart] = useState(false);
@@ -210,43 +221,21 @@ function TwapOrderDetailContent({
         setAllOrders(refreshedOrders);
         setOrder(currentOrder);
         setLoadPhase('ready');
-        const [tokenDetailsRes, allowanceRes] = await Promise.allSettled([
-          backgroundApiProxy.serviceSwap.fetchSwapTokenDetails({
-            networkId: currentOrder.networkId,
-            contractAddress: currentOrder.fromToken.contractAddress,
-            accountAddress: currentOrder.userAddress,
-            accountId: resolvedAccountId || undefined,
-            protocol: EProtocolOfExchange.TWAP,
-            // Priced in dollars for the top-up swap's amount.
-            currency: USD_CURRENCY_ID,
-          }),
-          currentOrder.fromToken.isNative ||
-          !currentOrder.fromToken.contractAddress
-            ? Promise.resolve(undefined)
-            : backgroundApiProxy.serviceSwap.fetchApproveAllowanceForDisplay({
-                networkId: currentOrder.networkId,
-                tokenAddress: currentOrder.fromToken.contractAddress,
-                spenderAddress: getOrderSpender(currentOrder),
-                walletAddress: currentOrder.userAddress,
-                accountId: resolvedAccountId || undefined,
-                amount: '0',
-              }),
-        ]);
-
+        const [tokenRes, allowanceRes] = await fetchTwapOrderFunding(
+          currentOrder,
+          resolvedAccountId || undefined,
+        );
         if (generation !== requestIdRef.current) return true;
-        if (tokenDetailsRes.status === 'fulfilled') {
-          const matchedToken = tokenDetailsRes.value?.find((candidate) =>
-            equalTokenNoCaseSensitive({
-              token1: candidate,
-              token2: currentOrder.fromToken,
-            }),
-          );
-          setWalletBalance(matchedToken?.balanceParsed);
-          setFromTokenUsdPrice(matchedToken?.price);
+        if (tokenRes.status === 'fulfilled') {
+          setFunding({
+            balance: tokenRes.value?.balanceParsed,
+            decimals: tokenRes.value?.decimals,
+            price: tokenRes.value?.price,
+          });
         }
         if (allowanceRes.status === 'fulfilled') {
           setAllowanceCheck({
-            spender: getOrderSpender(currentOrder),
+            spender: getTwapOrderSpender(currentOrder),
             value: allowanceRes.value?.approveAmounted,
           });
         }
@@ -340,7 +329,9 @@ function TwapOrderDetailContent({
 
   // List data can show a warning, but only a detail check can enable approval.
   const displayAllowance =
-    !allowanceCheck && initialOrder && getOrderSpender(initialOrder) === spender
+    !allowanceCheck &&
+    initialOrder &&
+    getTwapOrderSpender(initialOrder) === spender
       ? initialFunding?.allowance
       : allowance;
   const displayRetainedAllowance =
@@ -361,16 +352,15 @@ function TwapOrderDetailContent({
     [displayAllowance, displayRetainedAllowance, nowMs, order, walletBalance],
   );
 
-  // A top-up swap still on its way, often across networks.
-  const incomingFunds = useSwapStockIncomingFunds({
+  const { funds, onOpen } = useSwapStockIncomingFunds({
     token: isEnded ? undefined : order?.fromToken,
     receiverAddress: order?.userAddress,
   });
   const stockFundingAccount = useSwapStockFundingAccount();
-  // Without the bought asset the lookup reads every network, which takes
-  // seconds from cold, so it starts while the shortfall is on screen.
+  const deficit =
+    nextPartWarning?.kind === 'balance' ? nextPartWarning.deficit : undefined;
   useSwapStockTopUpSourcePrewarm({
-    enabled: !isEnded && nextPartWarning?.kind === 'balance',
+    enabled: !isEnded && !!deficit,
     payToken: order?.fromToken,
   });
   const handleDepositPress = useSwapDepositEntryPress({
@@ -386,21 +376,15 @@ function TwapOrderDetailContent({
             account: stockFundingAccount,
             payToken: order.fromToken,
             buyToken: order.toToken,
-            deficit:
-              nextPartWarning?.kind === 'balance'
-                ? nextPartWarning.deficit
-                : undefined,
+            deficit,
             pendingAmount:
-              incomingFunds.funds?.phase === 'pending'
-                ? incomingFunds.funds.totalAmount
-                : undefined,
-            payTokenUsdPrice: fromTokenUsdPrice,
+              funds?.phase === 'pending' ? funds.totalAmount : undefined,
+            payTokenUsdPrice: funding.price,
           })
         : undefined,
   });
-  const incomingFundsArrived = incomingFunds.funds?.arrivedKeys.join('|');
+  const incomingFundsArrived = funds?.arrivedKeys.join('|');
   useEffect(() => {
-    // Funds that landed change what the next part is short of.
     if (incomingFundsArrived) void loadOrderData();
   }, [incomingFundsArrived, loadOrderData]);
 
@@ -421,7 +405,7 @@ function TwapOrderDetailContent({
           orderId: order.id,
           accountId: resolvedAccountId,
           expectedToken: order.fromToken.contractAddress,
-          expectedSpender: getOrderSpender(order),
+          expectedSpender: getTwapOrderSpender(order),
           retainedAmount: retainedAllowance,
           additionalSellAmount: nextPartWarning.unsoldAmount,
         });
@@ -626,7 +610,7 @@ function TwapOrderDetailContent({
     return (
       <YStack
         borderWidth={1}
-        borderColor={incomingFunds.funds ? '$borderSubdued' : '$bgStrong'}
+        borderColor={funds ? '$borderSubdued' : '$bgStrong'}
         borderRadius="$3"
         overflow="hidden"
       >
@@ -653,14 +637,14 @@ function TwapOrderDetailContent({
             {intl.formatMessage({ id: ETranslations.global_top_up })}
           </Button>
         </XStack>
-        {incomingFunds.funds ? (
+        {funds ? (
           <>
             <Divider />
             <SwapStockIncomingFunds
               layout="row"
               token={order.fromToken}
-              funds={incomingFunds.funds}
-              onOpen={incomingFunds.onOpen}
+              funds={funds}
+              onOpen={onOpen}
             />
           </>
         ) : null}
@@ -969,7 +953,9 @@ function TwapOrderDetailContent({
           </YStack>
         </Page.Footer>
       ) : null}
-      {isEnded && canTradeAgain ? (
+      {isEnded &&
+      canTradeAgain &&
+      canSelectTwapNetwork(swapNetworks, order.fromToken.networkId) ? (
         <Page.Footer
           onConfirm={handleTradeAgain}
           onConfirmText={intl.formatMessage({

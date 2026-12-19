@@ -436,6 +436,26 @@ describe('top-up source never sells what the funds will buy', () => {
     ).toEqual(usdtBase);
   });
 
+  it('excludes ETH when a recovered WETH order uses its address as the symbol', () => {
+    const address = '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2';
+    expect(select(erc20(address, 'evm--1', address))).toEqual(usdcEArbitrum);
+  });
+
+  it('recognizes the Polygon wrapped native contract even with its former symbol', () => {
+    const wmatic = erc20(
+      'WMATIC',
+      'evm--137',
+      '0x0d500B1d8E8eF31E21C99d1Db9A6444d3ADf1270',
+    );
+    expect(
+      selectStockTopUpSource({
+        tokens: [native('evm--137', '1', 'POL'), usdtBase],
+        targetNetworkId: 'evm--137',
+        buyToken: wmatic,
+      }),
+    ).toEqual(usdtBase);
+  });
+
   it('keeps the usual choice when buying something else', () => {
     expect(select(erc20('UNI', 'evm--1', '0x1f98'))).toEqual(ethMainnet);
     // Staked ETH is a different token from ETH.

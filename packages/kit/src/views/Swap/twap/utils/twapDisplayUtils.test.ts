@@ -572,6 +572,23 @@ describe('twapDisplayUtils', () => {
       });
     });
 
+    it('never rounds the displayed plan below the full shortfall', () => {
+      const warning = funding('0', '12', {
+        ...state,
+        totalSellAmount: '10000002',
+        executedSellAmount: '0',
+        partSellAmount: '5000001',
+        parts: [current, future].map((part) => ({
+          ...part,
+          sellAmount: '5000001',
+        })),
+      });
+      expect(warning).toMatchObject({
+        plannedDisplayAmount: '10.000002 USDC',
+        deficitDisplayAmount: '10.000002 USDC',
+      });
+    });
+
     it('caps the shortfall at the unsold order amount even when less than one part remains', () => {
       expect(
         funding('0', '10', { ...state, executedSellAmount: '14999999' }),

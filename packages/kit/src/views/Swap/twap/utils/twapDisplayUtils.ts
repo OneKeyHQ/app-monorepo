@@ -569,14 +569,17 @@ function isTwapPartWindowClosed(
   return part.validTo > 0 && part.validTo * 1000 <= nowMs;
 }
 
+function isRemainingTwapPart(part: ISwapTwapOrderPart, nowMs: number) {
+  return (
+    (part.status === ESwapTwapPartStatus.PENDING ||
+      part.status === ESwapTwapPartStatus.OPEN) &&
+    !isTwapPartWindowClosed(part, nowMs)
+  );
+}
+
 // The window determines which part to show, never how many have settled.
 function getTwapDisplayPart(state: ISwapTwapOrderState, nowMs: number) {
-  return state.parts.find(
-    (part) =>
-      (part.status === ESwapTwapPartStatus.PENDING ||
-        part.status === ESwapTwapPartStatus.OPEN) &&
-      !isTwapPartWindowClosed(part, nowMs),
-  );
+  return state.parts.find((part) => isRemainingTwapPart(part, nowMs));
 }
 
 export function getTwapDisplayProgress(
@@ -651,7 +654,6 @@ interface ITwapNextPartWarningBase {
   // Funds must arrive by then or the part is skipped.
   deadline: number;
   deficitDisplayAmount: string;
-  unsoldAmount: string;
 }
 
 export type ITwapNextPartWarning =
@@ -661,7 +663,7 @@ export type ITwapNextPartWarning =
       plannedDisplayAmount: string;
       deficit: string;
     })
-  | (ITwapNextPartWarningBase & { kind: 'allowance' });
+  | (ITwapNextPartWarningBase & { kind: 'allowance'; unsoldAmount: string });
 
 // The order list and the order details word a warning the same way.
 export function formatTwapNextPartWarning({
@@ -760,18 +762,18 @@ export function evaluateTwapNextPartWarning({
   const parts = state.parts
     .filter(
       (part) =>
-        (part.status === ESwapTwapPartStatus.PENDING ||
-          part.status === ESwapTwapPartStatus.OPEN) &&
+        isRemainingTwapPart(part, nowMs) &&
         Number.isFinite(part.validFrom) &&
         Number.isFinite(part.validTo) &&
         part.validFrom > 0 &&
-        part.validTo > part.validFrom &&
-        !isTwapPartWindowClosed(part, nowMs),
+        part.validTo > part.validFrom,
     )
     .toSorted((a, b) => a.validFrom - b.validFrom);
   const balance = new BigNumber(walletBalance ?? '').shiftedBy(decimals);
   const hasBalance = balance.isInteger() && balance.gte(0);
   const allowanceBN = new BigNumber(allowance ?? '');
+  const needsApproval =
+    !isNative && allowanceBN.isFinite() && allowanceBN.lt(partSellDecimal);
   let required = new BigNumber(0);
   let firstUncovered: ISwapTwapOrderPart | undefined;
   for (const part of parts) {
@@ -787,19 +789,14 @@ export function evaluateTwapNextPartWarning({
     }
 
     // A later shortfall must not hide an approval needed for the next part.
-    if (
-      isNextPart &&
-      !firstUncovered &&
-      !isNative &&
-      allowanceBN.isFinite() &&
-      allowanceBN.lt(partSellDecimal)
-    ) {
+    if (isNextPart && !firstUncovered && needsApproval) {
+      const approval = new BigNumber(unsoldAmount)
+        .plus(retainedAllowance)
+        .toFixed();
       return {
         kind: 'allowance',
         ...getTwapFundingWindow(part, nowMs),
-        // An approval replaces the allowance, so it has to cover every order.
-        // It is granted as shown: no rounding, no abbreviation.
-        deficitDisplayAmount: `${formatLocalizedNumberString(new BigNumber(unsoldAmount).plus(retainedAllowance).toFixed())} ${symbol}`,
+        deficitDisplayAmount: `${formatLocalizedNumberString(approval)} ${symbol}`,
         unsoldAmount,
       };
     }
@@ -807,14 +804,16 @@ export function evaluateTwapNextPartWarning({
   }
   if (!firstUncovered) return undefined;
 
+  const planned = new BigNumber(state.totalSellAmount)
+    .shiftedBy(-decimals)
+    .toFixed();
   const deficit = required.minus(balance).shiftedBy(-decimals).toFixed();
   return {
     kind: 'balance',
     ...getTwapFundingWindow(firstUncovered, nowMs),
-    plannedDisplayAmount: `${formatTwapAtomAmount(state.totalSellAmount, decimals)} ${symbol}`,
+    plannedDisplayAmount: `${formatLocalizedNumberString(planned)} ${symbol}`,
     deficitDisplayAmount: `${formatLocalizedNumberString(deficit)} ${symbol}`,
     deficit,
-    unsoldAmount,
   };
 }
 

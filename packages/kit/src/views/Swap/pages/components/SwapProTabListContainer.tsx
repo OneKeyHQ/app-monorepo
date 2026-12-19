@@ -113,7 +113,7 @@ const SwapProTabListContainer = memo(
       }
       const twapNetworkIds = new Set(
         swapNetworks
-          .filter((net) => isSwapTwapSupportedNetwork(net))
+          .filter(isSwapTwapSupportedNetwork)
           .map((net) => net.networkId),
       );
       return positionTokenList.filter((token) =>
