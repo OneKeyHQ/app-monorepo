@@ -28,10 +28,6 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({ defaultLogger: {} }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
-  useSwapProEnableCurrentSymbolAtom: () => [false],
-  useSwapProSelectTokenAtom: () => [undefined],
-  useSwapSelectFromTokenAtom: () => [undefined],
-  useSwapSelectToTokenAtom: () => [undefined],
   useSwapTypeSwitchAtom: () => [mockTab],
 }));
 jest.mock('../../hooks/useSwapPro', () => ({
@@ -86,7 +82,6 @@ jest.mock('./SwapMarketHistoryList', () => ({
     </div>
   ),
 }));
-jest.mock('./SwapProCurrentSymbolEnable', () => () => null);
 jest.mock('./SwapProPositionsList', () => () => null);
 
 function list(showLimitOrders?: boolean) {

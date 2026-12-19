@@ -10,13 +10,7 @@ import {
   tabNameToTranslationKey,
 } from '@onekeyhq/kit/src/components/tradingTabNames';
 import { TradingTabs } from '@onekeyhq/kit/src/components/TradingTabs';
-import {
-  useSwapProEnableCurrentSymbolAtom,
-  useSwapProSelectTokenAtom,
-  useSwapSelectFromTokenAtom,
-  useSwapSelectToTokenAtom,
-  useSwapTypeSwitchAtom,
-} from '@onekeyhq/kit/src/states/jotai/contexts/swap';
+import { useSwapTypeSwitchAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -37,7 +31,6 @@ import { useSwapProSupportNetworksTokenList } from '../../hooks/useSwapPro';
 
 import LimitOrderList from './LimitOrderList';
 import SwapMarketHistoryList from './SwapMarketHistoryList';
-import SwapProCurrentSymbolEnable from './SwapProCurrentSymbolEnable';
 import SwapProPositionsList from './SwapProPositionsList';
 
 interface ISwapProTabListContainerProps {
@@ -95,11 +88,7 @@ const SwapProTabListContainer = memo(
     customOrderHistoryContent,
     showLimitOrders,
   }: ISwapProTabListContainerProps) => {
-    const [swapProTokenSelect] = useSwapProSelectTokenAtom();
-    const [swapFromToken] = useSwapSelectFromTokenAtom();
-    const [swapCurrentSymbolEnable] = useSwapProEnableCurrentSymbolAtom();
     const [swapTypeSwitch] = useSwapTypeSwitchAtom();
-    const [swapToToken] = useSwapSelectToTokenAtom();
     const [shouldRenderLists, setShouldRenderLists] = useState(false);
     const {
       positionLoadError,
@@ -134,21 +123,6 @@ const SwapProTabListContainer = memo(
     const intl = useIntl();
     const { activeTab, setActiveTab, pagerProps } =
       useMobileTradingTabs<ETabName>(ETabName.Positions);
-    const filterToken = useMemo(() => {
-      if (!swapCurrentSymbolEnable) {
-        return undefined;
-      }
-      if (focusSwapPro) {
-        return swapProTokenSelect ? [swapProTokenSelect] : [];
-      }
-      return [swapFromToken, swapToToken].filter((t) => t !== undefined);
-    }, [
-      swapCurrentSymbolEnable,
-      focusSwapPro,
-      swapFromToken,
-      swapToToken,
-      swapProTokenSelect,
-    ]);
     const shouldRenderListContent = shouldRenderLists;
     const shouldRenderPositionsContent =
       shouldRenderListContent || positionTokenList.length > 0;
@@ -255,45 +229,25 @@ const SwapProTabListContainer = memo(
               return renderOrderHistoryContent();
             if (tab === ETabName.SwapProOpenOrders) {
               return (
-                customOpenOrdersContent || (
-                  <>
-                    <SwapProCurrentSymbolEnable
-                      analyticsTab={ESwapProAnalyticsTab.OPEN_ORDERS}
-                    />
-                    {shouldRenderListContent && onOpenOrdersClick ? (
-                      <LimitOrderList
-                        onClickCell={onOpenOrdersClick}
-                        type="open"
-                        filterToken={filterToken}
-                      />
-                    ) : (
-                      <SwapProTabListSkeleton />
-                    )}
-                  </>
-                )
-              );
-            }
-            return (
-              <>
-                <SwapProCurrentSymbolEnable
-                  analyticsTab={
-                    focusSwapPro ? ESwapProAnalyticsTab.POSITIONS : undefined
-                  }
-                />
-                {shouldRenderPositionsContent ? (
-                  <SwapProPositionsList
-                    onTokenPress={onTokenPress}
-                    onSearchClick={onSearchClick}
-                    filterToken={filterToken}
-                    positionTokenList={positionTokenList}
-                    positionLoadError={positionLoadError}
-                    positionLoading={positionLoading}
-                    onRetry={retryPositions}
-                  />
+                customOpenOrdersContent ||
+                (shouldRenderListContent && onOpenOrdersClick ? (
+                  <LimitOrderList onClickCell={onOpenOrdersClick} type="open" />
                 ) : (
                   <SwapProTabListSkeleton />
-                )}
-              </>
+                ))
+              );
+            }
+            return shouldRenderPositionsContent ? (
+              <SwapProPositionsList
+                onTokenPress={onTokenPress}
+                onSearchClick={onSearchClick}
+                positionTokenList={positionTokenList}
+                positionLoadError={positionLoadError}
+                positionLoading={positionLoading}
+                onRetry={retryPositions}
+              />
+            ) : (
+              <SwapProTabListSkeleton />
             );
           }}
         </TradingTabs>
