@@ -6,6 +6,7 @@ import { appApiClient } from '@onekeyhq/shared/src/appApiClient/appApiClient';
 import type {
   IAppUpdateInfo,
   IFeaturedChangelog,
+  IFeaturedChangelogsByVersion,
   IPendingInstallTask,
   IResponseAppUpdateInfo,
 } from '@onekeyhq/shared/src/appUpdate';
@@ -18,10 +19,14 @@ import {
   EPendingInstallTaskType,
   EUpdateFileType,
   EUpdateStrategy,
+  buildFeaturedChangelogs,
+  getFeaturedChangelogKey,
+  getFeaturedChangelogPriorityKeys,
   getUpdateFileType,
   isAutoUpdateStrategy,
   isFirstLaunchAfterUpdated,
   isLegalAppUpdateTransition,
+  migrateLegacyFeaturedChangelogBeforeBundleReset,
   normalizeFeaturedChangelog,
   resolveUpdateDecision,
 } from '@onekeyhq/shared/src/appUpdate';
@@ -342,6 +347,38 @@ function normalizeOptionalNumber(value: unknown): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
+// /app-update decides the cards of the target it selects. It is not
+// authoritative for the running app: it can select a hot release of the
+// installed version and omit cards, so the installed package's cards are only
+// refreshed through refreshCurrentFeaturedChangelog. Writing `null` for another
+// target keeps an already open post-install dialog intact, and an OTA target
+// without cards falls back to the plain update preview.
+function buildReleaseFeaturedChangelogs(
+  prev: IAppUpdateInfo,
+  releaseInfo: IResponseAppUpdateInfo,
+  targetJsBundleVersion: string | undefined,
+): IFeaturedChangelogsByVersion {
+  const priorityKeys = getFeaturedChangelogPriorityKeys(
+    releaseInfo.version
+      ? { version: releaseInfo.version, jsBundleVersion: targetJsBundleVersion }
+      : { version: prev.latestVersion, jsBundleVersion: prev.jsBundleVersion },
+  );
+  const [installedKey, installedBundleKey] = priorityKeys;
+  const targetKey = getFeaturedChangelogKey(
+    releaseInfo.version,
+    targetJsBundleVersion,
+  );
+  const updates: IFeaturedChangelogsByVersion = {};
+  if (targetKey) {
+    if (releaseInfo.featuredChangelog) {
+      updates[targetKey] = releaseInfo.featuredChangelog;
+    } else if (targetKey !== installedKey && targetKey !== installedBundleKey) {
+      updates[targetKey] = null;
+    }
+  }
+  return buildFeaturedChangelogs(prev, updates, priorityKeys);
+}
+
 @backgroundClass()
 class ServiceAppUpdate extends ServiceBase {
   private appShellTargetMutex = new Mutex();
@@ -499,6 +536,8 @@ class ServiceAppUpdate extends ServiceBase {
   updateAt = 0;
 
   cachedUpdateInfo: IResponseAppUpdateInfo | undefined;
+
+  private featuredChangelogCacheGeneration = 0;
 
   private downloadAttemptBudget: IDownloadAttemptBudgetRecord | undefined;
 
@@ -1615,8 +1654,17 @@ class ServiceAppUpdate extends ServiceBase {
 
   @backgroundMethod()
   public async refreshCurrentFeaturedChangelog() {
-    const installedVersion = String(platformEnv.version);
+    const installedVersion = platformEnv.version;
+    if (!installedVersion) return;
+    const cacheGeneration = this.featuredChangelogCacheGeneration;
     try {
+      const current = await appUpdatePersistAtom.get();
+      if (
+        current.latestVersion !== installedVersion ||
+        current.jsBundleVersion
+      ) {
+        return;
+      }
       const client = await this.getClient(EServiceEndpointEnum.Utility);
       // Read the full-release cards directly: version-info can select a hot
       // release for the installed bundle and omit Featured Changelog.
@@ -1635,10 +1683,27 @@ class ServiceAppUpdate extends ServiceBase {
       );
       // Preserve cached content on malformed responses; an absent payload is a
       // valid empty result (e.g. platform filtering removed every card).
-      if (data.featuredChangelog && !featuredChangelog) return;
+      if (
+        data.featuredChangelog !== null &&
+        data.featuredChangelog !== undefined &&
+        !featuredChangelog
+      ) {
+        return;
+      }
       await appUpdatePersistAtom.set((prev) =>
-        prev.latestVersion === installedVersion && !prev.jsBundleVersion
-          ? { ...prev, featuredChangelog }
+        cacheGeneration === this.featuredChangelogCacheGeneration
+          ? {
+              ...prev,
+              featuredChangelog: null,
+              featuredChangelogs: buildFeaturedChangelogs(
+                prev,
+                { [installedVersion]: featuredChangelog ?? null },
+                getFeaturedChangelogPriorityKeys({
+                  version: prev.latestVersion,
+                  jsBundleVersion: prev.jsBundleVersion,
+                }),
+              ),
+            }
           : prev,
       );
     } catch {
@@ -1788,20 +1853,25 @@ class ServiceAppUpdate extends ServiceBase {
       );
       // Snapshot before the reset below clears jsBundleVersion
       this.reportOtaTelemetry({ event: 'INSTALL_SUCCESS', appInfo });
-      await appUpdatePersistAtom.set((prev) => ({
-        ...prev,
-        updateAt: 0,
-        updateStrategy: EUpdateStrategy.manual,
-        errorText: undefined,
-        updateError: undefined,
-        status: EAppUpdateStatus.done,
-        jsBundleVersion: undefined,
-        jsBundle: undefined,
-        isRollbackTarget: undefined,
-        downloadedEvent: undefined,
-        readyAt: undefined,
-        installSource: undefined,
-      }));
+      await appUpdatePersistAtom.set((prev) =>
+        isFirstLaunchAfterUpdated(prev)
+          ? {
+              ...prev,
+              ...migrateLegacyFeaturedChangelogBeforeBundleReset(prev),
+              updateAt: 0,
+              updateStrategy: EUpdateStrategy.manual,
+              errorText: undefined,
+              updateError: undefined,
+              status: EAppUpdateStatus.done,
+              jsBundleVersion: undefined,
+              jsBundle: undefined,
+              isRollbackTarget: undefined,
+              downloadedEvent: undefined,
+              readyAt: undefined,
+              installSource: undefined,
+            }
+          : prev,
+      );
     } else if (
       ServiceAppUpdate.FAILED_STATUSES.includes(appInfo.status) &&
       appInfo.updateError &&
@@ -3074,6 +3144,7 @@ class ServiceAppUpdate extends ServiceBase {
   }
 
   private async resetUnlocked() {
+    this.featuredChangelogCacheGeneration += 1;
     clearTimeout(syncTimerId);
     clearTimeout(downloadTimeoutId);
     clearTimeout(failedRecoveryTimerId);
@@ -3097,6 +3168,9 @@ class ServiceAppUpdate extends ServiceBase {
       isRollbackTarget: undefined,
       downloadedEvent: undefined,
       lastUpdateDialogShownAt: 0,
+      // `null`, not omitted: see IAppUpdateInfo.featuredChangelogs.
+      featuredChangelog: null,
+      featuredChangelogs: null,
     });
     await this.backgroundApi.serviceApp.resetLaunchTimesAfterUpdate();
     // Schedule an immediate check so that if a newer version was released
@@ -3378,6 +3452,7 @@ class ServiceAppUpdate extends ServiceBase {
           ...prev,
           ...(scheduled
             ? {
+                ...migrateLegacyFeaturedChangelogBeforeBundleReset(prev),
                 status: EAppUpdateStatus.done,
                 jsBundleVersion: undefined,
                 jsBundle: undefined,
@@ -3461,6 +3536,7 @@ class ServiceAppUpdate extends ServiceBase {
           ...prev,
           ...(scheduled
             ? {
+                ...migrateLegacyFeaturedChangelogBeforeBundleReset(prev),
                 status: EAppUpdateStatus.done,
                 jsBundleVersion: undefined,
                 jsBundle: undefined,
@@ -3769,6 +3845,10 @@ class ServiceAppUpdate extends ServiceBase {
           const nextStatus = shouldTransitionToNotify
             ? EAppUpdateStatus.notify
             : prev.status;
+          const shouldKeepUpdateStrategy =
+            !isDifferentTarget &&
+            (prev.updateStrategy === EUpdateStrategy.force ||
+              (isUpdating && isAutoUpdateStrategy(prev.updateStrategy)));
 
           defaultLogger.app.appUpdate.pendingTaskUpsertDecision({
             traceId,
@@ -3789,6 +3869,11 @@ class ServiceAppUpdate extends ServiceBase {
           return {
             ...prev,
             ...releaseInfo,
+            updateStrategy:
+              releaseInfo.updateStrategy ??
+              (shouldKeepUpdateStrategy
+                ? prev.updateStrategy
+                : EUpdateStrategy.manual),
             // Explicitly clear stale URLs when server no longer returns them
             // (e.g. switch from App Store update to jsBundle update).
             storeUrl: releaseInfo.storeUrl || undefined,
@@ -3800,6 +3885,12 @@ class ServiceAppUpdate extends ServiceBase {
             jsBundleVersion: effectiveJsBundleVersion,
             jsBundle: effectiveJsBundle,
             summary: releaseInfo?.summary || '',
+            featuredChangelog: null,
+            featuredChangelogs: buildReleaseFeaturedChangelogs(
+              prev,
+              releaseInfo,
+              effectiveJsBundleVersion,
+            ),
             latestVersion: releaseInfo.version || prev.latestVersion,
             updateAt: Date.now(),
             errorText:
