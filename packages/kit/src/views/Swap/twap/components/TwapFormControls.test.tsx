@@ -1,9 +1,11 @@
 /** @jest-environment jsdom */
 import { useState } from 'react';
-import type { PropsWithChildren } from 'react';
+import type { ButtonHTMLAttributes, PropsWithChildren, ReactNode } from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 
+import mockMessages from '@onekeyhq/shared/src/locale/json/zh_CN.json';
 import { ESwapTwapFormError } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapQuoteResult } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
@@ -15,14 +17,45 @@ import {
   TwapScheduleControls,
 } from './TwapFormControls';
 
+// Keep the real IconButton's keyboard handling, including its hotKey default.
+jest.mock('../../../../../../components/src/primitives', () => ({
+  ButtonFrame: ({
+    'aria-label': label,
+    onKeyDown,
+    onPress,
+    testID,
+  }: ButtonHTMLAttributes<HTMLButtonElement> & {
+    onPress?: () => void;
+    testID?: string;
+  }) => (
+    <button
+      type="button"
+      aria-label={label}
+      data-testid={testID}
+      onKeyDown={onKeyDown}
+      onClick={onPress}
+    />
+  ),
+  getSharedButtonStyles: () => ({}),
+  Icon: () => null,
+}));
+jest.mock(
+  '../../../../../../components/src/primitives/Button/GlassHeaderContext',
+  () => ({ useInGlassHeader: () => false }),
+);
+
 jest.mock('@onekeyhq/components', () => {
-  const { forwardRef } = jest.requireActual<typeof import('react')>('react');
+  const { forwardRef, useState: useMockState } =
+    jest.requireActual<typeof import('react')>('react');
+  const { IconButton } = jest.requireActual<
+    typeof import('../../../../../../components/src/actions/IconButton')
+  >('../../../../../../components/src/actions/IconButton');
   function MockBox({
     children,
     onPress,
   }: PropsWithChildren<{ onPress?: () => void }>) {
     return onPress ? (
-      <div role="button" tabIndex={0} onClick={onPress} onKeyDown={onPress}>
+      <div role="presentation" onClick={onPress}>
         {children}
       </div>
     ) : (
@@ -52,16 +85,23 @@ jest.mock('@onekeyhq/components', () => {
     );
   });
   function MockTooltip({
-    triggerProps,
+    triggerProps: { testID, ...triggerProps },
+    renderContent,
   }: {
-    triggerProps?: { testID?: string };
+    triggerProps: { testID: string; 'aria-label'?: string; hotKey?: boolean };
+    renderContent: ReactNode;
   }) {
+    const [open, setOpen] = useMockState(false);
     return (
-      <button
-        type="button"
-        aria-label="info"
-        data-testid={triggerProps?.testID}
-      />
+      <>
+        <IconButton
+          icon="InfoCircleOutline"
+          testID={testID}
+          {...triggerProps}
+          onPress={() => setOpen(true)}
+        />
+        {open ? renderContent : null}
+      </>
     );
   }
   function MockSelect({
@@ -92,7 +132,8 @@ jest.mock('@onekeyhq/components', () => {
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({
-    formatMessage: ({ id }: { id: string }) => id,
+    formatMessage: ({ id }: { id: string }) =>
+      id === 'swap_twap_price_protection__title' ? mockMessages[id] : id,
     formatNumber: (value: number) => String(value),
   }),
 }));
@@ -311,7 +352,10 @@ describe('TwapScheduleControls parts input', () => {
 });
 
 describe('TwapPriceProtectionCard', () => {
-  it('edits from anywhere on the row, except the info icon', () => {
+  const title = mockMessages.swap_twap_price_protection__title;
+  const description = 'swap_twap_price_protection__desc';
+
+  function renderCard() {
     render(
       <TwapPriceProtectionCard
         priceProtectionPercent={5}
@@ -321,12 +365,33 @@ describe('TwapPriceProtectionCard', () => {
         onPriceProtectionConfirmedChange={jest.fn()}
       />,
     );
-    const input = screen.getByTestId('swap-twap-protection-input');
+    return screen.getByTestId('swap-twap-protection-input');
+  }
 
+  it.each(['{Enter}', '[Space]'])(
+    'opens the localized explanation with %s without focusing the field',
+    async (key) => {
+      const user = userEvent.setup();
+      const input = renderCard();
+      const onFocus = jest.fn();
+      input.addEventListener('focus', onFocus);
+      const trigger = screen.getByRole('button', { name: title });
+      await user.tab();
+      expect(document.activeElement).toBe(trigger);
+      expect(screen.queryByText(description)).toBeNull();
+      await user.keyboard(key);
+      expect(await screen.findByText(description)).toBeTruthy();
+      expect(onFocus).not.toHaveBeenCalled();
+    },
+  );
+
+  it('edits from anywhere on the row, except the info icon and popover', async () => {
+    const input = renderCard();
     fireEvent.click(screen.getByTestId('swap-twap-protection-info'));
+    fireEvent.click(await screen.findByText(description));
     expect(document.activeElement).not.toBe(input);
 
-    fireEvent.click(screen.getByText('swap_twap_price_protection__title'));
+    fireEvent.click(screen.getByText(title));
     expect(document.activeElement).toBe(input);
   });
 });

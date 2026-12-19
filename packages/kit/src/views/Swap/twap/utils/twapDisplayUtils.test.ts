@@ -29,6 +29,7 @@ import {
   formatTwapNumber,
   formatTwapPartTimes,
   formatTwapPriceBound,
+  formatTwapScheduleSummary,
   getNextTwapWindowTime,
   getTwapDisplayProgress,
   getTwapDurationLabelParts,
@@ -58,6 +59,20 @@ const wbtcToken: ISwapToken = {
 };
 
 describe('twapDisplayUtils', () => {
+  it.each([
+    [2, 300, '2 份 · 每隔 5 分钟 · 约 5 分钟'],
+    [6, 300, '6 份 · 每隔 5 分钟 · 约 25 分钟'],
+    [2, 86_400, '2 份 · 每隔 1 天 · 约 1 天'],
+  ])(
+    'summarizes time to the last of %i parts spaced %i seconds apart',
+    (numberOfParts, intervalSeconds, expected) => {
+      const intl = createIntl({ locale: 'zh-CN', messages: zhMessages });
+      expect(
+        formatTwapScheduleSummary(intl, { numberOfParts, intervalSeconds }),
+      ).toBe(expected);
+    },
+  );
+
   it('localizes durations with each language spacing', () => {
     const en = createIntl({ locale: 'en', messages: enMessages });
     const zh = createIntl({ locale: 'zh-CN', messages: zhMessages });
