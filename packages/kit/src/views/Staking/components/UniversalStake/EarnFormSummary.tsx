@@ -51,6 +51,11 @@ import {
 } from '../ProtocolDetails/EarnAmountText';
 import { EarnTooltip } from '../ProtocolDetails/EarnTooltip';
 
+import { EarnFormFold, ROWS_HEIGHT_MS } from './EarnFormFold';
+
+// The fold has a file of its own; the forms keep taking it from here
+export { EarnFormFold };
+
 const TABULAR_NUMS: ['tabular-nums'] = ['tabular-nums'];
 const FADE_IN = { opacity: 0 } as const;
 const FADE_OUT = { opacity: 0 } as const;
@@ -59,8 +64,6 @@ const FADE_OUT = { opacity: 0 } as const;
 const VISIBLE_ROW_LIMIT = 4;
 // Folded, the rows above "Details"
 export const SHOWN_ROWS_WHEN_FOLDED = VISIBLE_ROW_LIMIT - 1;
-// When a row comes or goes, the rows below move in this long
-const ROWS_HEIGHT_MS = 200;
 // A figure being worked out again stays at this opacity until the new one
 const STALE_OPACITY = 0.4;
 const DETAILS_KEY = 'earn-form-details';
@@ -909,54 +912,6 @@ export function EarnFormRow({
         valueLine
       )}
     </XStack>
-  );
-}
-
-/**
- * A part of a form that is there only while it has something to show (the
- * result, the fee over the button). It opens and closes with a height ease
- * and stays drawn while its space closes; closed, it is gone, so nothing in
- * it can take the keyboard's focus. Its own padding goes inside, so that
- * closes with it
- */
-export function EarnFormFold({
-  shows,
-  duration = ROWS_HEIGHT_MS,
-  children,
-}: {
-  shows: boolean;
-  duration?: number;
-  children: ReactNode;
-}) {
-  // There as the form opens, it shows at once; later, it opens
-  const [isThereAtOpen] = useState(shows);
-  const lastRef = useRef<ReactNode>(shows ? children : null);
-  if (shows) {
-    lastRef.current = children;
-  }
-  const [isGone, setIsGone] = useState(!shows);
-  useEffect(() => {
-    if (shows) {
-      setIsGone(false);
-      return;
-    }
-    const timer = setTimeout(() => setIsGone(true), duration + 50);
-    return () => clearTimeout(timer);
-  }, [duration, shows]);
-  let content: ReactNode = null;
-  if (shows) {
-    content = children;
-  } else if (!isGone) {
-    content = lastRef.current;
-  }
-  return (
-    <HeightTransition
-      hide={!shows}
-      duration={duration}
-      skipInitialAnimation={isThereAtOpen}
-    >
-      {content ? <YStack aria-hidden={!shows}>{content}</YStack> : null}
-    </HeightTransition>
   );
 }
 
