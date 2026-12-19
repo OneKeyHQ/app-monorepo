@@ -35,6 +35,7 @@ export const SwapTestIDs = {
   slippageCustomInput: 'swap-slippage-custom-input',
 
   // Provider
+  unavailableProvidersToggle: 'swap-unavailable-providers-toggle',
   providerSelector: 'swap-provider-selector',
   quoteDetailsToggle: 'swap-quote-details-toggle',
   providerItem: (name: string) => `swap-provider-${name}`,
