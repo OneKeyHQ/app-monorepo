@@ -261,6 +261,28 @@ describe('useSignGuardFindingDetails', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
+  it('keeps the ends plain only for an address a finding warns about', () => {
+    const features = [High, Medium, Security, Unknown].map((level, index) => ({
+      level,
+      code: level,
+      title: level,
+      address: `0x${String(index).repeat(40)}`,
+    }));
+    render(
+      <Harness
+        lines={[PRIME_LINE]}
+        transactionSecurityInfo={{
+          ...PRIME,
+          detail: { ...PRIME.detail, features },
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByText('Address flagged'));
+    expect(
+      features.map(({ address }) => screen.getByText(address).dataset.flagged),
+    ).toEqual(['true', 'true', 'false', 'false']);
+  });
+
   it("opens Prime's line on each thing it found, with its address", () => {
     render(<Harness lines={[PRIME_LINE]} transactionSecurityInfo={PRIME} />);
     fireEvent.click(screen.getByRole('button'));

@@ -310,8 +310,8 @@ function PrimeDetails({
       <Rule />
       <YStack gap="$4">
         {features.map((feature, index) => {
-          const mark =
-            SIGN_GUARD_MARK[FEATURE_TONE[feature.level] ?? 'neutral'];
+          const tone = FEATURE_TONE[feature.level] ?? 'neutral';
+          const mark = SIGN_GUARD_MARK[tone];
           return (
             <XStack
               key={`${feature.code}-${index}`}
@@ -330,7 +330,8 @@ function PrimeDetails({
                   <AddressText
                     address={feature.address}
                     align="left"
-                    isFlagged
+                    // As on its row: only a red or amber finding warns.
+                    isFlagged={tone !== 'neutral'}
                   />
                 ) : null}
               </YStack>
