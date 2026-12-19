@@ -470,11 +470,35 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       'uses live fill %s and pinned balance %s without relying on net growth',
       async (filled, balance, expected) => {
         const { service } = await setup({ filled, balance });
-        await expect(service.getTwapTopUpDeficit(query)).resolves.toBe(
-          expected,
-        );
+        await expect(service.getTwapTopUpDeficit(query)).resolves.toEqual({
+          deficit: expected,
+          blockNumber: 8,
+        });
       },
     );
+
+    it('rechecks a settled order at or above its verified block without old receipts', async () => {
+      const { service, history, notification, proxyRPCCall } = await setup();
+      history.mockResolvedValue({
+        ...notification,
+        swapHistoryPendingList: [],
+      });
+      const verified = { ...query, arrivalKeys: [], minBlock: 8 };
+      await expect(service.getTwapTopUpDeficit(verified)).resolves.toEqual({
+        deficit: '2.5',
+        blockNumber: 8,
+      });
+      await expect(
+        service.getTwapTopUpDeficit({ ...verified, minBlock: 9 }),
+      ).resolves.toBeUndefined();
+      expect(proxyRPCCall).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          request: expect.objectContaining({
+            method: 'eth_getTransactionReceipt',
+          }),
+        }),
+      );
+    });
 
     it('refuses a duplicate destination transaction or a missing arrival', async () => {
       const {

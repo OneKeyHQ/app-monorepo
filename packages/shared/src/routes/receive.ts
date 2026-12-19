@@ -71,6 +71,8 @@ export type IReceiveStockTopUpParams = {
   twapArrivalCheck?: {
     orderId: string;
     arrivalKeys: string[];
+    minBlock?: number;
+    onVerified: (blockNumber: number) => void;
     usdPrice?: string;
   };
 };

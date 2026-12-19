@@ -17,7 +17,9 @@ const mockNavigation = { pushModal: mockPushModal, popStack: mockPopStack };
 let mockIsFocused = true;
 const mockFetch = jest.fn<Promise<ISwapToken | undefined>, [unknown]>();
 const mockShowError = jest.fn();
-const mockDeficit = jest.fn<Promise<string | undefined>, [unknown]>();
+type IProof = { deficit?: string; blockNumber: number };
+const mockDeficit = jest.fn<Promise<IProof | undefined>, [unknown]>();
+const mockVerified = jest.fn();
 const mockDetails = jest.fn<Promise<ISwapToken[] | undefined>, [unknown]>();
 const mockConfirmed = jest.fn<Promise<boolean>, [string]>();
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
@@ -171,12 +173,13 @@ describe('TWAP funding destination', () => {
     twapArrivalCheck: {
       orderId: 'twap',
       arrivalKeys: ['a', 'b'],
+      onVerified: mockVerified,
       usdPrice: '1',
     },
   };
 
   it('drops a late TWAP balance proof after leaving the selector', async () => {
-    const proof = Promise.withResolvers<string>();
+    const proof = Promise.withResolvers<IProof>();
     mockDetails.mockResolvedValue([destination]);
     mockConfirmed.mockResolvedValue(true);
     mockDeficit.mockReturnValue(proof.promise);
@@ -188,7 +191,8 @@ describe('TWAP funding destination', () => {
     });
     expect(mockDeficit).toHaveBeenCalledTimes(1);
     unmount();
-    await act(async () => proof.resolve('1'));
+    await act(async () => proof.resolve({ deficit: '1', blockNumber: 8 }));
+    expect(mockVerified).not.toHaveBeenCalled();
     expect(mockPushModal).not.toHaveBeenCalled();
   });
 
@@ -202,7 +206,9 @@ describe('TWAP funding destination', () => {
         { ...destination, riskLevel: undefined, isPopular: true },
       ]);
       mockConfirmed.mockResolvedValue(true);
-      mockDeficit.mockResolvedValue(deficit);
+      mockDeficit.mockResolvedValue(
+        deficit ? { deficit, blockNumber: 8 } : undefined,
+      );
       const { result } = renderHook(() =>
         useReceiveStockTopUpSwap(arrived, mockShowError),
       );
@@ -217,6 +223,8 @@ describe('TWAP funding destination', () => {
         }),
       );
       expect(swapParams().fromAmount).toBe(expected);
+      if (deficit) expect(mockVerified).toHaveBeenCalledWith(8);
+      else expect(mockVerified).not.toHaveBeenCalled();
     },
   );
 

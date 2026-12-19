@@ -22,6 +22,7 @@ import {
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
+import { usePrevious } from '@onekeyhq/kit/src/hooks/usePrevious';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { useSwapNetworksAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -164,9 +165,10 @@ function TwapOrderDetailContent({
     balance?: string;
     decimals?: number;
     price?: string;
-    unreconciledArrivals: ReadonlySet<string>;
+    arrivalKeys: string[];
+    minBlock?: number;
   }>({
-    unreconciledArrivals: new Set(),
+    arrivalKeys: [],
     balance: initialFunding?.balance,
     price: initialFunding?.price,
     decimals:
@@ -378,19 +380,19 @@ function TwapOrderDetailContent({
     receiverAddress: order?.userAddress,
   });
   const arrivals = funds?.arrivedKeys;
-  const { unreconciledArrivals } = funding;
-  // The transient history row can disappear before a top-up is requested.
+  const previousArrivals = usePrevious(arrivals);
+  const firstSeen = useMemo(
+    () => arrivals?.filter((key) => !previousArrivals?.includes(key)),
+    [arrivals, previousArrivals],
+  );
   useEffect(() => {
-    if (!arrivals?.some((key) => !unreconciledArrivals.has(key))) return;
+    if (!firstSeen?.length) return;
     setFunding((prev) => ({
       ...prev,
-      unreconciledArrivals: new Set([
-        ...prev.unreconciledArrivals,
-        ...arrivals,
-      ]),
+      arrivalKeys: [...new Set([...prev.arrivalKeys, ...firstSeen])],
     }));
     void loadOrderData();
-  }, [arrivals, loadOrderData, unreconciledArrivals]);
+  }, [firstSeen, loadOrderData]);
 
   const stockFundingAccount = useSwapStockFundingAccount();
   const { accountInfo } = fromAddressInfo;
@@ -425,7 +427,10 @@ function TwapOrderDetailContent({
       if (!order || !canDeposit) return undefined;
       const warning = getWarning(Date.now());
       if (warning?.kind !== 'balance') return undefined;
-      const needsCheck = arrivals?.length || unreconciledArrivals.size;
+      const arrivalKeys = [
+        ...new Set([...funding.arrivalKeys, ...(firstSeen ?? [])]),
+      ];
+      const needsCheck = arrivalKeys.length || funding.minBlock;
       const request = buildSwapTwapTopUpRequest({
         account: {
           ...stockFundingAccount,
@@ -445,9 +450,17 @@ function TwapOrderDetailContent({
       if (request && needsCheck && funds?.phase !== 'pending') {
         request.twapArrivalCheck = {
           orderId,
-          arrivalKeys: [
-            ...new Set([...unreconciledArrivals, ...(arrivals ?? [])]),
-          ],
+          arrivalKeys,
+          minBlock: funding.minBlock,
+          // Later taps must not fall back to an independently indexed balance.
+          onVerified: (blockNumber) =>
+            setFunding((prev) => ({
+              ...prev,
+              minBlock: Math.max(prev.minBlock ?? 0, blockNumber),
+              arrivalKeys: prev.arrivalKeys.filter(
+                (key) => !arrivalKeys.includes(key),
+              ),
+            })),
           usdPrice: funding.price,
         };
       }

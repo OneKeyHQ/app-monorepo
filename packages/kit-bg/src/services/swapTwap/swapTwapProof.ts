@@ -311,8 +311,8 @@ export async function readTwapTopUpDeficit({
     method: 'eth_getBlockByNumber' | 'eth_call' | 'eth_getTransactionReceipt',
     params: unknown[],
   ) => Promise<unknown>;
-}): Promise<string | undefined> {
-  if (!txIds.length || !order.twapStaticInput) return undefined;
+}): Promise<{ blockNumber: number; deficit?: string } | undefined> {
+  if (!order.twapStaticInput) return undefined;
   const plan = decodeTwapStaticInput(order.twapStaticInput);
   const { t0, t, n } = plan;
   if (
@@ -389,7 +389,10 @@ export async function readTwapTopUpDeficit({
     .times(n - index)
     .minus(sold)
     .minus(balance);
-  return deficit.gt(0)
-    ? deficit.shiftedBy(-order.fromToken.decimals).toFixed()
-    : undefined;
+  return {
+    blockNumber: height,
+    deficit: deficit.gt(0)
+      ? deficit.shiftedBy(-order.fromToken.decimals).toFixed()
+      : undefined,
+  };
 }

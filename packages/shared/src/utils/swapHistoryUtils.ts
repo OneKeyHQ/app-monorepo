@@ -1,4 +1,5 @@
 import BigNumber from 'bignumber.js';
+import orderBy from 'lodash/orderBy';
 
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
 import { EOnChainHistoryTxType } from '@onekeyhq/shared/types/history';
@@ -16,7 +17,9 @@ import {
 } from '@onekeyhq/shared/types/swap/types';
 import { EDecodedTxStatus } from '@onekeyhq/shared/types/tx';
 
+import { equalsIgnoreCase } from './stringUtils';
 import tokenRebaseUtils from './tokenRebaseUtils';
+import { equalTokenNoCaseSensitive } from './tokenUtils';
 
 const PRIVATE_SEND_FAILED_DISPLAY_STATUSES = new Set<ESwapTxHistoryStatus>([
   ESwapTxHistoryStatus.FAILED,
@@ -262,6 +265,69 @@ export function isPrivateSendSwapHistoryItem(
   return (
     item?.protocol === EProtocolOfExchange.PRIVATE_SEND ||
     item?.swapInfo?.provider?.provider === privateSendProvider
+  );
+}
+
+export function isSwapMarketHistoryItem(item: ISwapTxHistory) {
+  return (
+    item.protocol !== EProtocolOfExchange.LIMIT &&
+    item.protocol !== EProtocolOfExchange.TWAP &&
+    !isPrivateSendSwapHistoryItem(item)
+  );
+}
+
+// Funds heading to an account: Swap/Bridge orders whose received token and
+// recipient match a balance shown elsewhere (e.g. the Stock pay token after a
+// top-up). Canceling/canceled orders are left out: the user stopped them.
+export type ISwapIncomingFundsPhase = 'pending' | 'arrived' | 'failed';
+
+const SWAP_INCOMING_FUNDS_PHASE_BY_STATUS: Partial<
+  Record<ESwapTxHistoryStatus, ISwapIncomingFundsPhase>
+> = {
+  [ESwapTxHistoryStatus.PENDING]: 'pending',
+  [ESwapTxHistoryStatus.DEPOSIT_SUCCESS]: 'pending',
+  [ESwapTxHistoryStatus.SUCCESS]: 'arrived',
+  [ESwapTxHistoryStatus.PARTIALLY_FILLED]: 'arrived',
+  [ESwapTxHistoryStatus.FAILED]: 'failed',
+  [ESwapTxHistoryStatus.REFUNDED]: 'failed',
+  [ESwapTxHistoryStatus.EXPIRED]: 'failed',
+};
+
+export function getSwapIncomingFundsPhase(item: ISwapTxHistory) {
+  return SWAP_INCOMING_FUNDS_PHASE_BY_STATUS[item.status];
+}
+
+// The Swap history detail screen looks orders up by `swapInfo.orderId`.
+export function getSwapHistoryOrderKey(item: ISwapTxHistory) {
+  return item.swapInfo.orderId ?? '';
+}
+
+export function selectSwapIncomingOrders({
+  swapHistoryPendingList,
+  token,
+  receiverAddress,
+}: {
+  swapHistoryPendingList: (ISwapTxHistory | null | undefined)[];
+  token?: { networkId?: string; contractAddress?: string };
+  receiverAddress?: string;
+}): ISwapTxHistory[] {
+  if (!token?.networkId || !receiverAddress) {
+    return [];
+  }
+  return orderBy(
+    swapHistoryPendingList.filter(
+      (item): item is ISwapTxHistory =>
+        !!item &&
+        Boolean(getSwapHistoryOrderKey(item)) &&
+        isSwapMarketHistoryItem(item) &&
+        equalsIgnoreCase(item.txInfo.receiver, receiverAddress) &&
+        equalTokenNoCaseSensitive({
+          token1: item.baseInfo.toToken,
+          token2: token,
+        }),
+    ),
+    (item) => item.date.created,
+    'desc',
   );
 }
 

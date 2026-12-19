@@ -133,12 +133,13 @@ export function useReceiveStockTopUpSwap(
           target.networkId === token.networkId &&
           request.buyToken
         ) {
-          const deficit = await createTimeoutPromise({
+          const snapshot = await createTimeoutPromise({
             asyncFunc: () =>
               backgroundApiProxy.serviceSwap
                 .getTwapTopUpDeficit({
                   orderId: check.orderId,
                   arrivalKeys: check.arrivalKeys,
+                  minBlock: check.minBlock,
                   receiverAddress: target.address,
                   payToken: token,
                 })
@@ -147,13 +148,16 @@ export function useReceiveStockTopUpSwap(
             timeoutResult: undefined,
           });
           if (attemptRef.current !== attempt) return;
-          resolved.fromAmount = buildSwapTwapTopUpRequest({
-            account: request.stockFunding,
-            payToken: token,
-            buyToken: request.buyToken,
-            deficit,
-            payTokenUsdPrice: check.usdPrice,
-          })?.fromAmount;
+          if (snapshot) {
+            check.onVerified(snapshot.blockNumber);
+            resolved.fromAmount = buildSwapTwapTopUpRequest({
+              account: request.stockFunding,
+              payToken: token,
+              buyToken: request.buyToken,
+              deficit: snapshot.deficit,
+              payTokenUsdPrice: check.usdPrice,
+            })?.fromAmount;
+          }
         }
         attemptRef.current = undefined;
         openSwap(resolved);

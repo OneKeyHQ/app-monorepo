@@ -89,11 +89,14 @@ import type {
 import {
   getSwapHistoryDisplayFromAmount,
   getSwapHistoryDisplayToAmount,
+  getSwapHistoryOrderKey,
+  getSwapIncomingFundsPhase,
   getSwapProviderOrderIdFromContext,
   isPrivateSendSwapHistoryItem,
   isSamePrivateSendSwapHistoryItem,
   isSwapHistoryTerminalStatus,
   matchesPrivateSendHistorySource,
+  selectSwapIncomingOrders,
   shouldDeleteSwapHistoryItem,
 } from '@onekeyhq/shared/src/utils/swapHistoryUtils';
 import {
@@ -6840,20 +6843,22 @@ export default class ServiceSwap extends ServiceBase {
   async getTwapTopUpDeficit({
     orderId,
     arrivalKeys,
+    minBlock,
     payToken,
     receiverAddress,
   }: {
     orderId: string;
     arrivalKeys: string[];
+    minBlock?: number;
     payToken: ISwapToken;
     receiverAddress: string;
-  }): Promise<string | undefined> {
+  }) {
     try {
       const order =
         await this.backgroundApi.simpleDb.swapTwapOrders.getOrder(orderId);
       if (
         !order ||
-        !arrivalKeys.length ||
+        (!arrivalKeys.length && !minBlock) ||
         order.cancelTxId ||
         order.lastState?.status !== ESwapTwapOrderStatus.OPEN ||
         order.lastState.active === false ||
@@ -6869,33 +6874,21 @@ export default class ServiceSwap extends ServiceBase {
       assertVerifiedTwapToken(order.fromToken);
 
       const incoming = async () =>
-        filterSwapHistoryPendingList(
-          (await inAppNotificationAtom.get()).swapHistoryPendingList,
-        ).filter(
-          (item) =>
-            isSameAddress(item.txInfo.receiver, receiverAddress) &&
-            equalTokenNoCaseSensitive({
-              token1: item.baseInfo.toToken,
-              token2: payToken,
-            }),
-        );
+        selectSwapIncomingOrders({
+          swapHistoryPendingList: (await inAppNotificationAtom.get())
+            .swapHistoryPendingList,
+          token: payToken,
+          receiverAddress,
+        });
       const history = await incoming();
-      if (
-        history.some(
-          (item) =>
-            item.status === ESwapTxHistoryStatus.PENDING ||
-            item.status === ESwapTxHistoryStatus.DEPOSIT_SUCCESS,
-        )
-      )
+      if (history.some((item) => getSwapIncomingFundsPhase(item) === 'pending'))
         return undefined;
       const txIds = new Set<string>();
       for (const key of arrivalKeys) {
-        const item = history.find((entry) => entry.swapInfo.orderId === key);
-        if (
-          !item ||
-          (item.status !== ESwapTxHistoryStatus.SUCCESS &&
-            item.status !== ESwapTxHistoryStatus.PARTIALLY_FILLED)
-        )
+        const item = history.find(
+          (entry) => getSwapHistoryOrderKey(entry) === key,
+        );
+        if (!item || getSwapIncomingFundsPhase(item) !== 'arrived')
           return undefined;
         const txId =
           item.swapOrderHash?.toTxHash ||
@@ -6913,15 +6906,17 @@ export default class ServiceSwap extends ServiceBase {
         this.readTwapTokenDecimals(order.fromToken),
       ]);
       assertTwapDecimalsMatch(order.fromToken, decimals);
-      const deficit = await readTwapTopUpDeficit({
+      const snapshot = await readTwapTopUpDeficit({
         order,
         owner: identity.owner,
         txIds: [...txIds],
         read: (method, params) =>
           this.readTwapRpc(order.networkId, method, params),
       });
-      return deficit && isEqual(history, await incoming())
-        ? deficit
+      return snapshot &&
+        snapshot.blockNumber >= (minBlock ?? 0) &&
+        isEqual(history, await incoming())
+        ? snapshot
         : undefined;
     } catch {
       // Failure to prove a suggestion must not prevent manual funding.

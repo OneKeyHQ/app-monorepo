@@ -6,6 +6,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import type { IReceiveStockTopUpParams } from '@onekeyhq/shared/src/routes/receive';
 import {
   COMPOSABLE_COW_POLLER_ADDRESS,
   COW_VAULT_RELAYER_ADDRESS,
@@ -719,7 +720,7 @@ describe('TWAP order details', () => {
 
   function topUpRequest() {
     const { getStockTopUp } = mockDepositEntry.mock.lastCall?.[0] as {
-      getStockTopUp: () => { fromAmount?: string } | undefined;
+      getStockTopUp: () => IReceiveStockTopUpParams | undefined;
     };
     return getStockTopUp();
   }
@@ -991,10 +992,34 @@ describe('TWAP order details', () => {
     mockIncomingFunds = undefined;
     rerender(<TwapOrderDetailModal />);
     expect(screen.getByText('3 USDT planned, 1.5 USDT short')).toBeTruthy();
-    expect(topUpRequest()).toMatchObject({
-      twapArrivalCheck: { orderId: mockOrder.id, arrivalKeys: ['one', 'two'] },
+    const check = topUpRequest()?.twapArrivalCheck;
+    expect(check).toMatchObject({
+      orderId: mockOrder.id,
+      arrivalKeys: ['one', 'two'],
     });
     expect(topUpRequest()?.fromAmount).toBeUndefined();
+    act(() => check?.onVerified(8));
+    expect(topUpRequest()?.twapArrivalCheck).toMatchObject({
+      arrivalKeys: [],
+      minBlock: 8,
+    });
+    mockIncomingFunds = {
+      phase: 'arrived',
+      totalAmount: '1',
+      arrivedKeys: ['three'],
+    };
+    rerender(<TwapOrderDetailModal />);
+    await act(async () => {});
+    act(() => check?.onVerified(7));
+    expect(topUpRequest()?.twapArrivalCheck).toMatchObject({
+      arrivalKeys: ['three'],
+      minBlock: 8,
+    });
+    act(() => topUpRequest()?.twapArrivalCheck?.onVerified(9));
+    expect(topUpRequest()?.twapArrivalCheck).toMatchObject({
+      arrivalKeys: [],
+      minBlock: 9,
+    });
   });
 
   it('keeps the full shortfall and top-up action visible until the balance refresh confirms it is covered', async () => {
