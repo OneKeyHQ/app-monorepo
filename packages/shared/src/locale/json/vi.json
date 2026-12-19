@@ -6819,6 +6819,7 @@
   "swap_twap_history_sold_partial__desc": "Đã bán {sold}/{total} → {received}",
   "swap_twap_insufficient_allowance_for_part__desc": "Chấp nhận {amount} trước {time}, nếu không phần này sẽ bị bỏ qua.",
   "swap_twap_insufficient_allowance_for_part__title": "Hạn mức {token} không đủ cho Phần {number}",
+  "swap_twap_insufficient_balance__desc": "Bạn dự định bán {plannedAmount}. Hãy nạp thêm {amount} để lệnh được thực hiện theo kế hoạch.",
   "swap_twap_insufficient_balance_for_part__desc": "Nạp {amount} trước {time}, nếu không phần này sẽ bị bỏ qua.",
   "swap_twap_insufficient_balance_for_part__title": "Không đủ {token} cho Phần {number}",
   "swap_twap_interval_hour_unit__title": "giờ",

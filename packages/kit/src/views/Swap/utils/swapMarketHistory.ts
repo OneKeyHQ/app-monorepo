@@ -3,13 +3,15 @@ import orderBy from 'lodash/orderBy';
 
 import { filterSwapHistoryPendingList } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { equalsIgnoreCase } from '@onekeyhq/shared/src/utils/stringUtils';
+import type { ISwapIncomingFundsPhase } from '@onekeyhq/shared/src/utils/swapHistoryUtils';
 import {
   getSwapHistoryDisplayToAmount,
-  isPrivateSendSwapHistoryItem,
+  getSwapHistoryOrderKey,
+  getSwapIncomingFundsPhase,
   isStockSwapHistoryItem,
+  isSwapMarketHistoryItem,
+  selectSwapIncomingOrders,
 } from '@onekeyhq/shared/src/utils/swapHistoryUtils';
-import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import { maxRecentTokenPairs } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import type {
   IFetchLimitOrderRes,
@@ -84,17 +86,13 @@ export function getSwapLimitOpenOrderCount(items: IFetchLimitOrderRes[]) {
   return items.filter(isSwapLimitOpenOrder).length;
 }
 
-export function isSwapMarketHistoryItem(item: ISwapTxHistory) {
-  return (
-    item.protocol !== EProtocolOfExchange.LIMIT &&
-    item.protocol !== EProtocolOfExchange.TWAP &&
-    !isPrivateSendSwapHistoryItem(item)
-  );
-}
-
-// Re-exported from shared so the history clear logic (kit-bg) reuses the exact
-// same stock detection as the list display.
-export { isStockSwapHistoryItem };
+export type { ISwapIncomingFundsPhase };
+export {
+  getSwapHistoryOrderKey,
+  isStockSwapHistoryItem,
+  isSwapMarketHistoryItem,
+  selectSwapIncomingOrders,
+};
 
 // Maps a swap-history type to its modal title translation id. Shared by the
 // history modal header and its lazy-load fallback so the two never drift.
@@ -238,23 +236,6 @@ export function buildSwapRecentTokenPairsFromHistory({
   return recentTokenPairs;
 }
 
-// Funds heading to an account: Swap/Bridge orders whose received token and
-// recipient match a balance shown elsewhere (e.g. the Stock pay token after a
-// top-up). Canceling/canceled orders are left out: the user stopped them.
-export type ISwapIncomingFundsPhase = 'pending' | 'arrived' | 'failed';
-
-const SWAP_INCOMING_FUNDS_PHASE_BY_STATUS: Partial<
-  Record<ESwapTxHistoryStatus, ISwapIncomingFundsPhase>
-> = {
-  [ESwapTxHistoryStatus.PENDING]: 'pending',
-  [ESwapTxHistoryStatus.DEPOSIT_SUCCESS]: 'pending',
-  [ESwapTxHistoryStatus.SUCCESS]: 'arrived',
-  [ESwapTxHistoryStatus.PARTIALLY_FILLED]: 'arrived',
-  [ESwapTxHistoryStatus.FAILED]: 'failed',
-  [ESwapTxHistoryStatus.REFUNDED]: 'failed',
-  [ESwapTxHistoryStatus.EXPIRED]: 'failed',
-};
-
 export type ISwapIncomingFunds = {
   phase: ISwapIncomingFundsPhase;
   // Newest first.
@@ -264,43 +245,6 @@ export type ISwapIncomingFunds = {
   // failed order, so each leaves on its own clock instead of piling up.
   arrivedKeys: string[];
 };
-
-function getSwapIncomingFundsPhase(item: ISwapTxHistory) {
-  return SWAP_INCOMING_FUNDS_PHASE_BY_STATUS[item.status];
-}
-
-// The Swap history detail screen looks orders up by `swapInfo.orderId`.
-export function getSwapHistoryOrderKey(item: ISwapTxHistory) {
-  return item.swapInfo.orderId ?? '';
-}
-
-export function selectSwapIncomingOrders({
-  swapHistoryPendingList,
-  token,
-  receiverAddress,
-}: {
-  swapHistoryPendingList: (ISwapTxHistory | null | undefined)[];
-  token?: { networkId?: string; contractAddress?: string };
-  receiverAddress?: string;
-}): ISwapTxHistory[] {
-  if (!token?.networkId || !receiverAddress) {
-    return [];
-  }
-  return orderBy(
-    filterSwapHistoryPendingList(swapHistoryPendingList).filter(
-      (item) =>
-        Boolean(getSwapHistoryOrderKey(item)) &&
-        isSwapMarketHistoryItem(item) &&
-        equalsIgnoreCase(item.txInfo.receiver, receiverAddress) &&
-        equalTokenNoCaseSensitive({
-          token1: item.baseInfo.toToken,
-          token2: token,
-        }),
-    ),
-    (item) => item.date.created,
-    'desc',
-  );
-}
 
 // Pending wins over a failure, a failure over an arrival. Settled orders only
 // count when this surface watched them while pending (`watchedKeys`), so the

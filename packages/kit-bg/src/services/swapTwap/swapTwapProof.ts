@@ -3,8 +3,15 @@ import { AddressZero, HashZero } from '@ethersproject/constants';
 import BigNumber from 'bignumber.js';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { parseNetworkId } from '@onekeyhq/shared/src/utils/networkIdUtils';
 import { isValidTokenDecimals } from '@onekeyhq/shared/src/utils/swapTwapUtils';
-import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
+import {
+  type ISwapTwapLocalOrder,
+  SWAP_TWAP_MAX_INTERVAL_SECONDS,
+  SWAP_TWAP_MAX_PARTS,
+  SWAP_TWAP_MIN_INTERVAL_SECONDS,
+  SWAP_TWAP_MIN_PARTS,
+} from '@onekeyhq/shared/types/swap/twapTypes';
 
 import {
   COMPOSABLE_COW_ADDRESS,
@@ -34,7 +41,11 @@ export function getTwapScheduleRead(funder: string, salt: string) {
   };
 }
 
-const erc20 = new Interface(['function decimals() view returns (uint8)']);
+const erc20 = new Interface([
+  'function decimals() view returns (uint8)',
+  'function balanceOf(address) view returns (uint256)',
+  'event Transfer(address indexed from, address indexed to, uint256 value)',
+]);
 
 export function getTwapDecimalsRead(tokenAddress: string) {
   return { to: tokenAddress, data: erc20.encodeFunctionData('decimals') };
@@ -198,7 +209,7 @@ export function verifyTwapOrder(order: ISwapTwapLocalOrder, proof: ITwapProof) {
         state.t0 !== plan.t0))
   )
     return rejectOrder();
-  return { hash, owner, salt: twapSalt, funder: userAddress };
+  return { hash, owner, salt: twapSalt, funder: userAddress, plan };
 }
 
 // The RPC result determines whether to require a revoke and which epoch it can consume.
@@ -225,4 +236,161 @@ export function readTwapRevokeEpoch(
   )
     return rejectOrder();
   return String(slot.authEpoch);
+}
+
+// The same settlement contract serves the supported CoW TWAP chains.
+const SETTLEMENT = '0x9008D19f58AAbD9eD0D60971565AA8510560ab41';
+const settlement = new Interface([
+  'function filledAmount(bytes) view returns (uint256)',
+]);
+
+function isWord(value: unknown): value is string {
+  return typeof value === 'string' && /^0x[0-9a-fA-F]{64}$/.test(value);
+}
+
+function readQuantity(value: unknown) {
+  return typeof value === 'string' && /^0x[0-9a-f]+$/i.test(value)
+    ? Number(value)
+    : Number.NaN;
+}
+
+function hasTwapCredit(
+  receipt: unknown,
+  txId: string,
+  order: ISwapTwapLocalOrder,
+  block: { height: number; hash: string },
+) {
+  if (
+    !isRecord(receipt) ||
+    receipt.status !== '0x1' ||
+    !isWord(receipt.transactionHash) ||
+    receipt.transactionHash.toLowerCase() !== txId.toLowerCase() ||
+    !Array.isArray(receipt.logs)
+  )
+    return false;
+  const height = readQuantity(receipt.blockNumber);
+  if (
+    !Number.isSafeInteger(height) ||
+    height > block.height ||
+    (height === block.height &&
+      (!isWord(receipt.blockHash) ||
+        receipt.blockHash.toLowerCase() !== block.hash.toLowerCase()))
+  )
+    return false;
+  const [transfer, , destination] = erc20.encodeFilterTopics('Transfer', [
+    null,
+    order.userAddress,
+  ]);
+  const logs: unknown[] = receipt.logs;
+  return logs.some(
+    (log) =>
+      isRecord(log) &&
+      !log.removed &&
+      isSameAddress(log.address, order.fromToken.contractAddress) &&
+      Array.isArray(log.topics) &&
+      log.topics.length === 3 &&
+      log.topics[0] === transfer &&
+      isWord(log.topics[1]) &&
+      isWord(log.topics[2]) &&
+      log.topics[2].toLowerCase() === destination &&
+      isWord(log.data) &&
+      log.data !== HashZero,
+  );
+}
+
+export async function readTwapTopUpDeficit({
+  order,
+  identity: { owner, plan },
+  txIds,
+  read,
+}: {
+  order: ISwapTwapLocalOrder;
+  identity: ReturnType<typeof verifyTwapOrder>;
+  txIds: string[];
+  read: (
+    method: 'eth_getBlockByNumber' | 'eth_call' | 'eth_getTransactionReceipt',
+    params: unknown[],
+  ) => Promise<unknown>;
+}): Promise<{ blockNumber: number; deficit?: string } | undefined> {
+  const { t0, t, n } = plan;
+  if (
+    plan.span !== 0 ||
+    !t0 ||
+    t < SWAP_TWAP_MIN_INTERVAL_SECONDS ||
+    t > SWAP_TWAP_MAX_INTERVAL_SECONDS ||
+    n < SWAP_TWAP_MIN_PARTS ||
+    n > SWAP_TWAP_MAX_PARTS
+  )
+    return undefined;
+
+  const [head, { computeOrderUid, domain, OrderKind }] = await Promise.all([
+    read('eth_getBlockByNumber', ['latest', false]),
+    import('@cowprotocol/contracts'),
+  ]);
+  if (!isRecord(head) || !isWord(head.hash)) return undefined;
+  const height = readQuantity(head.number);
+  const timestamp = readQuantity(head.timestamp);
+  if (!Number.isSafeInteger(height) || !Number.isSafeInteger(timestamp))
+    return undefined;
+
+  // The handler gives each non-partial sell a unique inclusive expiry.
+  // Expired parts cannot spend again and their fills may be pruned by CoW.
+  const index = Math.floor((timestamp - t0) / t);
+  if (index < 0 || index >= n) return undefined;
+  const validTo = t0 + (index + 1) * t - 1;
+  const { chainId } = parseNetworkId(order);
+  const uid = computeOrderUid(
+    domain(Number(chainId), SETTLEMENT),
+    {
+      sellToken: plan.sellToken,
+      buyToken: plan.buyToken,
+      receiver: plan.receiver === AddressZero ? undefined : plan.receiver,
+      sellAmount: plan.partSellAmount,
+      buyAmount: plan.minPartLimit,
+      validTo,
+      appData: plan.appData,
+      feeAmount: '0',
+      kind: OrderKind.SELL,
+      partiallyFillable: false,
+    },
+    owner,
+  );
+
+  const block = { height, hash: head.hash };
+  const at = { blockHash: head.hash, requireCanonical: true };
+  const balanceData = erc20.encodeFunctionData('balanceOf', [
+    order.userAddress,
+  ]);
+  const fillData = settlement.encodeFunctionData('filledAmount', [uid]);
+  const [balance, filled, ...receipts] = await Promise.all([
+    read('eth_call', [{ to: plan.sellToken, data: balanceData }, at]),
+    read('eth_call', [{ to: SETTLEMENT, data: fillData }, at]),
+    ...txIds.map((id) => read('eth_getTransactionReceipt', [id])),
+  ]);
+
+  const now = Math.floor(Date.now() / 1000);
+  if (
+    !receipts.every((receipt, i) =>
+      hasTwapCredit(receipt, txIds[i], order, block),
+    ) ||
+    !isWord(balance) ||
+    !isWord(filled) ||
+    Math.abs(now - timestamp) > 60 ||
+    now < t0 + index * t ||
+    now > validTo
+  )
+    return undefined;
+  const part = new BigNumber(plan.partSellAmount);
+  const sold = new BigNumber(filled);
+  if (!sold.isZero() && !sold.eq(part)) return undefined;
+  const deficit = part
+    .times(n - index)
+    .minus(sold)
+    .minus(balance);
+  return {
+    blockNumber: height,
+    deficit: deficit.gt(0)
+      ? deficit.shiftedBy(-order.fromToken.decimals).toFixed()
+      : undefined,
+  };
 }

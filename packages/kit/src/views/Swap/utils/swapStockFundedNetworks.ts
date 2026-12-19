@@ -2,11 +2,10 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { isStockTokenVariantTradable } from '@onekeyhq/shared/src/utils/stockTokenVariant';
 import { resolveBeforeTimeout } from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IMarketStockTokenVariant } from '@onekeyhq/shared/types/marketV2';
-import type { ISwapInitParams } from '@onekeyhq/shared/types/swap/types';
 
-export type ISwapStockFundingAccount = NonNullable<
-  ISwapInitParams['stockFunding']
->;
+import { hasStockFundingAccount } from './swapStockFundingEntryUtils';
+
+import type { ISwapStockFundingAccount } from './swapStockFundingEntryUtils';
 
 // Answers a default-variant choice needs about where the account can already
 // pay. `peek` is what is known right now; `resolve` waits a bounded time for
@@ -33,13 +32,6 @@ const fundedNetworksByAccount = new Map<
   Map<string, IFundedNetworkEntry>
 >();
 const pendingRequests = new Map<string, Promise<void>>();
-
-export function hasStockFundingAccount(account: ISwapStockFundingAccount) {
-  return Boolean(
-    account.accountKey &&
-    (account.indexedAccountId || account.otherWalletTypeAccountId),
-  );
-}
 
 // Who pays for a stock, whichever network the account selector sits on. The
 // account key ends in a derive type that follows the selected network, so

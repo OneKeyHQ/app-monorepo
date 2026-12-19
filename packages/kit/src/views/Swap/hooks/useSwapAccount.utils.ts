@@ -6,6 +6,7 @@ import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import {
   ESwapDirectionType,
   ESwapTabSwitchType,
+  type ISwapInitParams,
 } from '@onekeyhq/shared/types/swap/types';
 
 import type { IAccountSelectorActiveAccountInfo } from '../../../states/jotai/contexts/accountSelector';
@@ -144,6 +145,20 @@ type IGetSwapRecipientActionStateParams = {
   isAddressInfoReady: boolean;
   providerSupportReceiveAddress?: boolean;
 };
+
+export function matchesTwapFundingAccount(
+  account: INetworkAccount | undefined,
+  target: NonNullable<
+    NonNullable<ISwapInitParams['stockFunding']>['twapTarget']
+  >,
+) {
+  return (
+    !!target.address &&
+    account?.id === target.accountId &&
+    account.addressDetail?.networkId === target.networkId &&
+    equalsIgnoreCase(account.addressDetail.address, target.address)
+  );
+}
 
 export async function resolveSwapTargetNetworkAccount<TAccount>({
   getDeriveType,

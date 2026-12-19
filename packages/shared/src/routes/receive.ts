@@ -64,6 +64,17 @@ export type IReceiveStockTopUpParams = {
   payToken: ISwapToken;
   // What the buy is short of; the swap starts on it when given.
   fromAmount?: string;
+  // What the buy is for, when it is not the stock itself. The swap never
+  // starts from the same asset, or it would sell what is being bought.
+  buyToken?: ISwapToken;
+  // An observed TWAP credit needs a fresh destination-chain check at swap time.
+  twapArrivalCheck?: {
+    orderId: string;
+    arrivalKeys: string[];
+    minBlock?: number;
+    onVerified: (blockNumber: number) => void;
+    usdPrice?: string;
+  };
 };
 
 export type IModalReceiveParamList = {

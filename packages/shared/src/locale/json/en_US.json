@@ -6819,6 +6819,7 @@
   "swap_twap_history_sold_partial__desc": "Sold {sold} of {total} → {received}",
   "swap_twap_insufficient_allowance_for_part__desc": "Approve {amount} before {time}, or this part will be skipped.",
   "swap_twap_insufficient_allowance_for_part__title": "Not enough {token} allowance for Part {number}",
+  "swap_twap_insufficient_balance__desc": "You planned to sell {plannedAmount}. Top up {amount} to keep the order on track.",
   "swap_twap_insufficient_balance_for_part__desc": "Top up {amount} before {time}, or this part will be skipped.",
   "swap_twap_insufficient_balance_for_part__title": "Not enough {token} for Part {number}",
   "swap_twap_interval_hour_unit__title": "h",

@@ -4,6 +4,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { usePrevious } from '@onekeyhq/kit/src/hooks/usePrevious';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { useSwapTwapOrdersAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
+import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import {
   getCurrentVisibilityState,
   onVisibilityStateChange,
@@ -41,13 +42,55 @@ type IOrderLoad =
   | { address: string; phase: 'local'; orders?: ISwapTwapLocalOrder[] }
   | { address: string; phase: 'ready' };
 
+export function getTwapOrderSpender(order: ISwapTwapLocalOrder) {
+  return order.allowanceTarget || COMPOSABLE_COW_POLLER_ADDRESS;
+}
+
+export function fetchTwapOrderFunding(
+  order: ISwapTwapLocalOrder,
+  accountId?: string,
+  address = order.userAddress,
+) {
+  return Promise.allSettled([
+    backgroundApiProxy.serviceSwap
+      .fetchSwapTokenDetails({
+        networkId: order.networkId,
+        contractAddress: order.fromToken.contractAddress,
+        accountAddress: address,
+        accountId,
+        protocol: EProtocolOfExchange.TWAP,
+        currency: USD_CURRENCY_ID,
+      })
+      .then((tokens) =>
+        tokens?.find(
+          (token) =>
+            token.decimals === order.fromToken.decimals &&
+            equalTokenNoCaseSensitive({
+              token1: token,
+              token2: order.fromToken,
+            }),
+        ),
+      ),
+    order.fromToken.isNative || !order.fromToken.contractAddress
+      ? Promise.resolve(undefined)
+      : backgroundApiProxy.serviceSwap.fetchApproveAllowanceForDisplay({
+          networkId: order.networkId,
+          tokenAddress: order.fromToken.contractAddress,
+          spenderAddress: getTwapOrderSpender(order),
+          walletAddress: address,
+          accountId,
+          amount: '0',
+        }),
+  ]);
+}
+
 function buildOrderFundingKey(order: ISwapTwapLocalOrder) {
-  const spender = order.allowanceTarget || COMPOSABLE_COW_POLLER_ADDRESS;
   return [
     order.userAddress.toLowerCase(),
     order.networkId,
     order.fromToken.contractAddress.toLowerCase(),
-    spender.toLowerCase(),
+    order.fromToken.decimals,
+    getTwapOrderSpender(order).toLowerCase(),
   ].join('__');
 }
 
@@ -105,69 +148,32 @@ export function useSwapTwapOrders({
         return;
       }
 
-      const uniqueTokens = new Map<
-        string,
-        {
-          networkId: string;
-          contractAddress: string;
-          spenderAddress: string;
-          isNative?: boolean;
-        }
-      >();
-      for (const item of openItems) {
-        const key = buildOrderFundingKey(item);
-        if (!uniqueTokens.has(key)) {
-          uniqueTokens.set(key, {
-            networkId: item.networkId,
-            contractAddress: item.fromToken.contractAddress,
-            spenderAddress:
-              item.allowanceTarget || COMPOSABLE_COW_POLLER_ADDRESS,
-            isNative: item.fromToken.isNative,
-          });
-        }
-      }
-
+      const uniqueOrders = new Map(
+        openItems.map((order) => [buildOrderFundingKey(order), order]),
+      );
       const entries = await Promise.all(
-        Array.from(uniqueTokens.entries()).map(async ([key, token]) => {
-          const [tokenDetailsRes, allowanceRes] = await Promise.allSettled([
-            backgroundApiProxy.serviceSwap.fetchSwapTokenDetails({
-              networkId: token.networkId,
-              contractAddress: token.contractAddress,
-              accountAddress: targetAddress,
-              accountId: targetAccountId,
-              protocol: EProtocolOfExchange.TWAP,
-            }),
-            token.isNative || !token.contractAddress
-              ? Promise.resolve(undefined)
-              : backgroundApiProxy.serviceSwap.fetchApproveAllowanceForDisplay({
-                  networkId: token.networkId,
-                  tokenAddress: token.contractAddress,
-                  spenderAddress: token.spenderAddress,
-                  walletAddress: targetAddress,
-                  accountId: targetAccountId,
-                  amount: '0',
-                }),
-          ]);
-
-          const matchedToken =
-            tokenDetailsRes.status === 'fulfilled'
-              ? tokenDetailsRes.value?.find((candidate) =>
-                  equalTokenNoCaseSensitive({
-                    token1: candidate,
-                    token2: {
-                      networkId: token.networkId,
-                      contractAddress: token.contractAddress,
-                    },
-                  }),
-                )
-              : undefined;
-          const balance = matchedToken?.balanceParsed;
+        Array.from(uniqueOrders, async ([key, order]) => {
+          const [tokenRes, allowanceRes] = await fetchTwapOrderFunding(
+            order,
+            targetAccountId,
+            targetAddress,
+          );
+          const token =
+            tokenRes.status === 'fulfilled' ? tokenRes.value : undefined;
           const allowance =
             allowanceRes.status === 'fulfilled'
               ? allowanceRes.value?.approveAmounted
               : undefined;
 
-          return [key, { balance, allowance }] as const;
+          return [
+            key,
+            {
+              balance: token?.balanceParsed,
+              balanceDecimals: token?.decimals,
+              price: token?.price,
+              allowance,
+            },
+          ] as const;
         }),
       );
 
