@@ -1081,4 +1081,111 @@ describe('DesktopApiBundleUpdate incremental diff OTA', () => {
     expect(mockDownloadNodeFile).toHaveBeenCalledTimes(1);
     statSpy.mockRestore();
   });
+
+  test('clearDownload resets SDK in-memory diffFallbackTargets so a repaired diff runs in the same process while preserving installed bundles', async () => {
+    const fixture = buildDiffAndFullFixture();
+    const installedDir = getBundleExtractDir({
+      appVersion: fixture.appVersion,
+      bundleVersion: '100',
+    });
+    writeLocalBuildFiles(installedDir, fixture.reusedFiles);
+    mockStore.getUpdateBundleData.mockReturnValue({
+      appVersion: fixture.appVersion,
+      bundleVersion: '100',
+      signature: 'active-sig',
+    });
+
+    const fullUrl = 'https://cdn.onekey.test/full.zip';
+    const diffUrl = 'https://cdn.onekey.test/diff.zip';
+    const events: string[] = [];
+
+    mockDownloadNodeFile.mockImplementation(async (opts) => {
+      if (opts.url === fullUrl) {
+        events.push('full-offline');
+        throw createUpdateError({
+          code: EUpdateErrorCode.networkError,
+          step: 'download',
+        });
+      }
+      events.push('diff');
+      if (opts.expectedSha256 !== fixture.diffZipSha256) {
+        throw createUpdateError({
+          code: EUpdateErrorCode.integrityFailed,
+          step: 'download',
+        });
+      }
+      fs.mkdirSync(path.dirname(opts.targetPath), { recursive: true });
+      fs.writeFileSync(opts.targetPath, fixture.diffZipBuffer);
+      return {
+        filePath: opts.targetPath,
+        totalBytes: fixture.diffZipBuffer.length,
+      };
+    });
+
+    const baseParams = {
+      latestVersion: fixture.appVersion,
+      bundleVersion: fixture.targetBundleVersion,
+      downloadUrl: fullUrl,
+      fileSize: fixture.fullZipBuffer.length,
+      sha256: fixture.fullZipSha256,
+      signature: 'SIG_METADATA',
+      diffDownloadUrl: diffUrl,
+      diffFileSize: fixture.diffZipBuffer.length,
+      diffSha256: fixture.diffZipSha256,
+      diffSignature: 'SIG_DIFF_MANIFEST',
+    };
+
+    // 1. Corrupted diff triggers fallback to full archive (which is offline),
+    // poisoning both the persisted diff descriptor and SDK in-memory diffFallbackTargets.
+    const firstErr = await api
+      .downloadBundle({ ...baseParams, diffSha256: '0'.repeat(64) })
+      .catch((e: unknown) => e);
+    expect(getUpdateError(firstErr, 'download').code).toBe(
+      EUpdateErrorCode.networkError,
+    );
+    expect(events).toEqual(['diff', 'full-offline']);
+
+    // 2. clearDownload cleans the download cache and refreshes the SDK instance
+    // without touching installed bundles.
+    await api.clearDownload();
+    expect(fs.existsSync(installedDir)).toBe(true);
+    expect(await api.listLocalBundles()).toContainEqual({
+      appVersion: fixture.appVersion,
+      bundleVersion: '100',
+    });
+
+    // 3. Re-running on the SAME DesktopApiBundleUpdate instance with the
+    // repaired diff attempts ONLY the repaired diff and succeeds (full remains offline).
+    events.length = 0;
+    const downloadedEvent = await api.downloadBundle(baseParams);
+    expect(events).toEqual(['diff']);
+    expect(downloadedEvent).toBeDefined();
+    if (!downloadedEvent) {
+      return;
+    }
+    expect(downloadedEvent.diffSha256).toBe(fixture.diffZipSha256);
+
+    jest
+      .spyOn(openpgp, 'readCleartextMessage')
+      .mockImplementation(async ({ cleartextMessage }) => {
+        if (cleartextMessage === 'SIG_DIFF_MANIFEST') {
+          return makeSignedCleartextMock({
+            fileName: 'diff-manifest.json',
+            sha256: fixture.diffManifestSha256,
+            appVersion: fixture.appVersion,
+            bundleVersion: fixture.targetBundleVersion,
+          });
+        }
+        return makeSignedCleartextMock({
+          fileName: 'metadata.json',
+          sha256: fixture.metadataSha256,
+          appVersion: fixture.appVersion,
+          bundleVersion: fixture.targetBundleVersion,
+        });
+      });
+
+    await expect(api.verifyBundleASC(downloadedEvent)).resolves.toBeUndefined();
+    expect(events).toEqual(['diff']);
+    expect(fs.existsSync(installedDir)).toBe(true);
+  });
 });

@@ -59,7 +59,11 @@ export interface IUpdateProgressUpdate {
 class DesktopApiAppBundleUpdate {
   desktopApi: IDesktopApi;
 
-  private readonly bundleUpdate: BundleUpdateNode;
+  private bundleUpdate: BundleUpdateNode;
+
+  private pendingClear?: Promise<void>;
+
+  private activeOperations = 0;
 
   constructor({
     desktopApi,
@@ -68,7 +72,11 @@ class DesktopApiAppBundleUpdate {
     stallTimeoutMs?: number;
   }) {
     this.desktopApi = desktopApi;
-    this.bundleUpdate = new BundleUpdateNode({
+    this.bundleUpdate = this.createBundleUpdate();
+  }
+
+  private createBundleUpdate(): BundleUpdateNode {
+    return new BundleUpdateNode({
       userDataDir: () => app.getPath('userData'),
       appVersion: () => app.getVersion(),
       buildNumber: () => process.env.BUILD_NUMBER ?? '',
@@ -91,6 +99,56 @@ class DesktopApiAppBundleUpdate {
       },
       onDownloadStateChange: () => clearWindowProgressBar(this.getMainWindow()),
       isDevelopmentVerificationOverrideEnabled: () => this.isSkipGPGAllowed(),
+    });
+  }
+
+  private async runManagedOperation<T>(
+    operation: (sdk: BundleUpdateNode) => Promise<T>,
+  ): Promise<T> {
+    while (this.pendingClear) {
+      // eslint-disable-next-line no-await-in-loop
+      await this.pendingClear.catch(() => undefined);
+    }
+    const sdk = this.bundleUpdate;
+    this.activeOperations += 1;
+    try {
+      return await this.withUpdateError(() => operation(sdk));
+    } finally {
+      this.activeOperations -= 1;
+    }
+  }
+
+  private runClearBarrier<T>(
+    clearOp: (sdk: BundleUpdateNode) => Promise<T>,
+  ): Promise<T> {
+    const prev = this.pendingClear;
+    const execute = async (): Promise<T> => {
+      const current = this.bundleUpdate;
+      const result = await this.withUpdateError(() => clearOp(current));
+      // SDK 6.9.0-18 clearDownload() removes the persisted diff descriptor but
+      // retains in-memory diffFallbackTargets on the BundleUpdateNode instance.
+      // Recreate the adapter's SDK instance once the barrier finishes idle so a
+      // repaired diff can run in the same process without affecting installed
+      // bundles or active operations.
+      if (
+        this.bundleUpdate === current &&
+        this.activeOperations === 0 &&
+        !current.isDownloading
+      ) {
+        this.bundleUpdate = this.createBundleUpdate();
+      }
+      return result;
+    };
+    const run = prev ? prev.catch(() => undefined).then(execute) : execute();
+    const barrier = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.pendingClear = barrier;
+    return run.finally(() => {
+      if (this.pendingClear === barrier) {
+        this.pendingClear = undefined;
+      }
     });
   }
 
@@ -137,23 +195,19 @@ class DesktopApiAppBundleUpdate {
   }
 
   downloadBundle(params: IDownloadPackageParams) {
-    return this.withUpdateError(() => this.bundleUpdate.downloadBundle(params));
+    return this.runManagedOperation((sdk) => sdk.downloadBundle(params));
   }
 
   verifyBundle(params: IUpdateOperationParams) {
-    return this.withUpdateError(() => this.bundleUpdate.verifyBundle(params));
+    return this.runManagedOperation((sdk) => sdk.verifyBundle(params));
   }
 
   downloadBundleASC(params: IUpdateOperationParams) {
-    return this.withUpdateError(() =>
-      this.bundleUpdate.downloadBundleASC(params),
-    );
+    return this.runManagedOperation((sdk) => sdk.downloadBundleASC(params));
   }
 
   verifyBundleASC(params: IUpdateOperationParams) {
-    return this.withUpdateError(() =>
-      this.bundleUpdate.verifyBundleASC(params),
-    );
+    return this.runManagedOperation((sdk) => sdk.verifyBundleASC(params));
   }
 
   isBundleExists(appVersion: string, bundleVersion: string) {
@@ -173,21 +227,17 @@ class DesktopApiAppBundleUpdate {
     bundleVersion: string,
     signature?: string,
   ) {
-    return this.withUpdateError(() =>
-      this.bundleUpdate.verifyExtractedBundle(
-        appVersion,
-        bundleVersion,
-        signature,
-      ),
+    return this.runManagedOperation((sdk) =>
+      sdk.verifyExtractedBundle(appVersion, bundleVersion, signature),
     );
   }
 
   installBundle(params: IUpdateOperationParams) {
-    return this.withUpdateError(() => this.bundleUpdate.installBundle(params));
+    return this.runManagedOperation((sdk) => sdk.installBundle(params));
   }
 
   clearDownload() {
-    return this.withUpdateError(() => this.bundleUpdate.clearDownload());
+    return this.runClearBarrier((sdk) => sdk.clearDownload());
   }
 
   getFallbackUpdateBundleData() {
@@ -205,7 +255,7 @@ class DesktopApiAppBundleUpdate {
   }
 
   clearBundle() {
-    return this.bundleUpdate.clearBundle();
+    return this.runClearBarrier((sdk) => sdk.clearBundle());
   }
 
   resetToBuiltInBundle() {
@@ -213,7 +263,7 @@ class DesktopApiAppBundleUpdate {
   }
 
   clearAllJSBundleData() {
-    return this.withUpdateError(() => this.bundleUpdate.clearAllJSBundleData());
+    return this.runClearBarrier((sdk) => sdk.clearAllJSBundleData());
   }
 
   // Single choke point for "restart the app to load the just-written bundle".

@@ -3730,12 +3730,20 @@ class ServiceAppUpdate extends ServiceBase {
             hasJsBundleDiffRepair(prevSnapshot, effectiveJsBundle)
           ) {
             const ignoredEntry = prevSnapshot.ignoredTargets?.[targetKey];
-            if (ignoredEntry?.reason !== 'BOOT_FAILED') {
-              if (
-                ignoredEntry?.reason === 'DOWNLOAD_RETRY_EXHAUSTED' ||
-                prevSnapshot.downloadRetryExhausted ||
-                prevSnapshot.freezeUntil
-              ) {
+            const isDownloadRetryExhausted =
+              ignoredEntry?.reason === 'DOWNLOAD_RETRY_EXHAUSTED' ||
+              Boolean(prevSnapshot.downloadRetryExhausted);
+            const isBlockedByOtherFreeze =
+              Boolean(
+                prevSnapshot.freezeUntil &&
+                prevSnapshot.freezeUntil > Date.now(),
+              ) && !isDownloadRetryExhausted;
+            if (
+              !isBlockedByOtherFreeze &&
+              (!ignoredEntry ||
+                ignoredEntry.reason === 'DOWNLOAD_RETRY_EXHAUSTED')
+            ) {
+              if (isDownloadRetryExhausted) {
                 failedRecoveryRetryCount.delete(targetKey);
                 await appUpdatePersistAtom.set((prev) => {
                   const nextIgnored = prev.ignoredTargets
@@ -3759,6 +3767,14 @@ class ServiceAppUpdate extends ServiceBase {
                   };
                 });
               }
+              await BundleUpdate.clearDownload?.().catch(
+                (clearError: unknown) => {
+                  const classified = getUpdateError(clearError, 'cleanup');
+                  defaultLogger.app.appUpdate.log(
+                    `fetchAppUpdateInfo: diff repair clearDownload failed code=${classified.code}`,
+                  );
+                },
+              );
               await this.resetDownloadAttemptBudget({
                 targetKey: `${releaseInfo.version}:${effectiveJsBundleVersion}`,
               });

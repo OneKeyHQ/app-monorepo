@@ -247,8 +247,11 @@ function getDiffFallbackTargetKey(
   latestVersion?: string,
   bundleVersion?: string,
   sha256?: string,
+  diffSha256?: string,
 ): string {
-  return `${latestVersion ?? ''}:${bundleVersion ?? ''}:${sha256 ?? ''}`;
+  return `${latestVersion ?? ''}:${bundleVersion ?? ''}:${sha256 ?? ''}:${
+    diffSha256 ?? ''
+  }`;
 }
 
 export function resetDiffFallbackTargetsForTest() {
@@ -281,6 +284,7 @@ async function markDiffFallbackIfPackageMissing({
       params?.latestVersion ?? appUpdateInfo?.latestVersion,
       params?.bundleVersion ?? appUpdateInfo?.jsBundleVersion,
       params?.sha256 ?? appUpdateInfo?.jsBundle?.sha256,
+      params?.diffSha256 ?? appUpdateInfo?.jsBundle?.diffSha256,
     );
     diffFallbackTargets.add(targetKey);
     defaultLogger.app.appUpdate.log(
@@ -1044,6 +1048,7 @@ export const useDownloadPackage = () => {
             asOptionalString(latestVersion),
             asOptionalString(jsBundleVersion),
             asOptionalString(jsBundle?.sha256),
+            asOptionalString(jsBundle?.diffSha256),
           );
           const allowDiff =
             isJsBundle && !diffFallbackTargets.has(diffTargetKey);

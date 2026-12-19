@@ -7740,8 +7740,15 @@ describe('update self-healing and startup self-check', () => {
         },
       });
 
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const { BundleUpdate: mockedBundleUpdate } =
+        require('@onekeyhq/shared/src/modules3rdParty/auto-update') as {
+          BundleUpdate: { clearDownload: jest.Mock };
+        };
+      mockedBundleUpdate.clearDownload.mockClear();
       const reopened = await service.fetchAppUpdateInfo(true);
       expect(reopened.status).toBe(EAppUpdateStatus.notify);
+      expect(mockedBundleUpdate.clearDownload).toHaveBeenCalledTimes(1);
       expect(reopened.downloadRetryExhausted).toBeUndefined();
       expect(reopened.freezeUntil).toBeUndefined();
       expect(reopened.ignoredTargets?.['1.0.0:60']).toBeUndefined();
@@ -7750,6 +7757,37 @@ describe('update self-healing and startup self-check', () => {
         (await service.getDownloadAttemptBudget({ targetKey: '1.0.0:60' }))
           .givenUp,
       ).toBe(false);
+
+      // An unrelated install-retry freeze (without DOWNLOAD_RETRY_EXHAUSTED)
+      // must NOT be cleared by a diff metadata change.
+      resetAtom({
+        ...reopened,
+        status: EAppUpdateStatus.verifyASCFailed,
+        freezeUntil: future,
+        ignoredTargets: {
+          '1.0.0:59': {
+            reason: 'INSTALL_RETRY_EXHAUSTED',
+            createdAt: Date.now(),
+            expiresAt: future,
+          },
+        },
+      });
+      jest.spyOn(service, 'fetchConfig').mockResolvedValueOnce({
+        version: '1.0.0',
+        jsBundleVersion: '60',
+        updateStrategy: EUpdateStrategy.seamless,
+        jsBundle: {
+          downloadUrl: 'https://cdn.onekey.so/full-60.zip',
+          sha256: fullSha,
+          signature: 'full-sig',
+        },
+      });
+      const keptInstallFreeze = await service.fetchAppUpdateInfo(true);
+      expect(keptInstallFreeze.status).toBe(EAppUpdateStatus.verifyASCFailed);
+      expect(keptInstallFreeze.freezeUntil).toBe(future);
+      expect(keptInstallFreeze.ignoredTargets?.['1.0.0:59']?.reason).toBe(
+        'INSTALL_RETRY_EXHAUSTED',
+      );
 
       // BOOT_FAILED on the same target must NEVER be cleared by a diff repair.
       resetAtom({
