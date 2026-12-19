@@ -65,7 +65,7 @@ const mockClose = jest.fn<void, [ICloseInfo?]>();
 const mockPrepareApproval = jest.fn<Promise<{ amount: string }>, [unknown]>();
 let mockOtherOrders: ISwapTwapLocalOrder[] = [];
 let mockIncomingFunds:
-  | { totalAmount: string; arrivedKeys: string[] }
+  | { phase: 'pending' | 'failed'; totalAmount: string; arrivedKeys: string[] }
   | undefined;
 
 jest.mock('@onekeyhq/components', () => {
@@ -168,10 +168,14 @@ jest.mock('react-intl', () => ({
       values?: {
         fee?: string;
         amount?: string;
+        plannedAmount?: string;
         time?: string;
         current?: number;
       },
     ) => {
+      if (id === ETranslations.swap_twap_insufficient_balance__desc) {
+        return `${values?.plannedAmount} planned, ${values?.amount} short`;
+      }
       if (id === ETranslations.swap_twap_part_progress__desc) {
         return `Part ${values?.current}`;
       }
@@ -556,7 +560,7 @@ describe('TWAP order details', () => {
     render(<TwapOrderDetailModal />);
     expect(
       screen.getByText(
-        ETranslations.swap_twap_insufficient_balance_for_part__title,
+        ETranslations.swap_page_toast_insufficient_balance_title,
       ),
     ).toBeTruthy();
     const progress = screen.getByRole('progressbar');
@@ -565,7 +569,7 @@ describe('TWAP order details', () => {
     await act(async () => refresh.resolve([mockOrder]));
     expect(
       screen.queryByText(
-        ETranslations.swap_twap_insufficient_balance_for_part__title,
+        ETranslations.swap_page_toast_insufficient_balance_title,
       ),
     ).toBeNull();
   });
@@ -594,6 +598,30 @@ describe('TWAP order details', () => {
     );
   });
 
+  it.each([
+    ['pending', '1', '1.53'],
+    ['pending', '2.5', undefined],
+    ['failed', '2.5', '2.55'],
+  ] as const)(
+    'accounts for a %s transfer of %s only in the prefill',
+    async (phase, totalAmount, expected) => {
+      mockInitialOrder = {
+        ...mockOrder,
+        lastState: confirmedSchedule(mockOrder),
+      };
+      mockSnapshot = mockInitialOrder;
+      mockInitialFunding = { balance: '0.5', retainedAllowance: '0' };
+      mockIncomingFunds = { phase, totalAmount, arrivedKeys: [] };
+      render(<TwapOrderDetailModal />);
+      const { getStockTopUp } = mockDepositEntry.mock.lastCall?.[0] as {
+        getStockTopUp: () => { fromAmount?: string };
+      };
+      expect(screen.getByText('3 USDT planned, 2.5 USDT short')).toBeTruthy();
+      expect(getStockTopUp().fromAmount).toBe(expected);
+      await act(async () => {});
+    },
+  );
+
   it('keeps the full shortfall and top-up action visible until the balance refresh confirms it is covered', async () => {
     mockInitialOrder = {
       ...mockOrder,
@@ -609,9 +637,13 @@ describe('TWAP order details', () => {
     });
     expect(screen.queryByText('incoming 0.3')).toBeNull();
 
-    mockIncomingFunds = { totalAmount: '0.3', arrivedKeys: [] };
+    mockIncomingFunds = {
+      phase: 'pending',
+      totalAmount: '0.3',
+      arrivedKeys: [],
+    };
     rerender(<TwapOrderDetailModal />);
-    expect(screen.getByText(/^0\.5 USDT before /)).toBeTruthy();
+    expect(screen.getByText('3 USDT planned, 3 USDT short')).toBeTruthy();
     expect(screen.getByText('incoming 0.3')).toBeTruthy();
     expect(
       screen.getByRole('button', { name: ETranslations.global_top_up }),
@@ -666,7 +698,11 @@ describe('TWAP order details', () => {
     mockSnapshot = mockInitialOrder;
     mockInitialFunding = { allowance: '0', retainedAllowance: '12' };
     mockOtherOrders = [{ ...mockOrder, id: 'order-2', fromTokenAmount: '12' }];
-    mockIncomingFunds = { totalAmount: '0.3', arrivedKeys: [] };
+    mockIncomingFunds = {
+      phase: 'pending',
+      totalAmount: '0.3',
+      arrivedKeys: [],
+    };
     const allowance = Promise.withResolvers<{
       approveAmounted: string;
       allowanceTarget: string;

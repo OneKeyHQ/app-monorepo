@@ -136,13 +136,15 @@ export function buildSwapTwapTopUpRequest({
   payToken,
   buyToken,
   deficit,
+  pendingAmount,
   payTokenUsdPrice,
 }: {
   account: ISwapStockFundingAccount;
   payToken: ISwapToken;
   buyToken: ISwapToken;
-  // What the next part is short of, in the sold token.
+  // The order shortfall uses confirmed funds. Pending transfers only reduce the prefill.
   deficit?: string;
+  pendingAmount?: string;
   payTokenUsdPrice?: string;
 }): IReceiveStockTopUpParams | undefined {
   if (
@@ -157,10 +159,9 @@ export function buildSwapTwapTopUpRequest({
   const price =
     payTokenUsdPrice ??
     (isStockPayTokenSymbol(payToken.symbol) ? '1' : undefined);
-  const deficitUsd = new BigNumber(deficit ?? '').times(price ?? '');
   const fromAmount = buildSwapStockFundingAmount({
-    amount: deficitUsd.isFinite() ? deficitUsd.toFixed() : undefined,
-    balance: '0',
+    amount: new BigNumber(deficit ?? '').times(price ?? '').toFixed(),
+    balance: new BigNumber(pendingAmount ?? '0').times(price ?? '').toFixed(),
   });
   return {
     stockFunding: account,

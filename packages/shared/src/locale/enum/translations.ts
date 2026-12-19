@@ -6824,6 +6824,7 @@ export enum ETranslations {
   swap_twap_history_sold_partial__desc = 'swap_twap_history_sold_partial__desc',
   swap_twap_insufficient_allowance_for_part__desc = 'swap_twap_insufficient_allowance_for_part__desc',
   swap_twap_insufficient_allowance_for_part__title = 'swap_twap_insufficient_allowance_for_part__title',
+  swap_twap_insufficient_balance__desc = 'swap_twap_insufficient_balance__desc',
   swap_twap_insufficient_balance_for_part__desc = 'swap_twap_insufficient_balance_for_part__desc',
   swap_twap_insufficient_balance_for_part__title = 'swap_twap_insufficient_balance_for_part__title',
   swap_twap_interval_hour_unit__title = 'swap_twap_interval_hour_unit__title',

@@ -361,6 +361,11 @@ function TwapOrderDetailContent({
     [displayAllowance, displayRetainedAllowance, nowMs, order, walletBalance],
   );
 
+  // A top-up swap still on its way, often across networks.
+  const incomingFunds = useSwapStockIncomingFunds({
+    token: isEnded ? undefined : order?.fromToken,
+    receiverAddress: order?.userAddress,
+  });
   const stockFundingAccount = useSwapStockFundingAccount();
   // Without the bought asset the lookup reads every network, which takes
   // seconds from cold, so it starts while the shortfall is on screen.
@@ -385,14 +390,13 @@ function TwapOrderDetailContent({
               nextPartWarning?.kind === 'balance'
                 ? nextPartWarning.deficit
                 : undefined,
+            pendingAmount:
+              incomingFunds.funds?.phase === 'pending'
+                ? incomingFunds.funds.totalAmount
+                : undefined,
             payTokenUsdPrice: fromTokenUsdPrice,
           })
         : undefined,
-  });
-  // A top-up swap still on its way, often across networks.
-  const incomingFunds = useSwapStockIncomingFunds({
-    token: isEnded ? undefined : order?.fromToken,
-    receiverAddress: order?.userAddress,
   });
   const incomingFundsArrived = incomingFunds.funds?.arrivedKeys.join('|');
   useEffect(() => {

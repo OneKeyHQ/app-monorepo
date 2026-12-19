@@ -6819,6 +6819,7 @@
   "swap_twap_history_sold_partial__desc": "{total}-এর মধ্যে {sold} বিক্রি হয়েছে → {received}",
   "swap_twap_insufficient_allowance_for_part__desc": "{time}-এর আগে {amount} অনুমোদন করুন, নইলে এই অংশটি বাদ পড়বে।",
   "swap_twap_insufficient_allowance_for_part__title": "অংশ {number}-এর জন্য {token} অনুমোদন যথেষ্ট নয়",
+  "swap_twap_insufficient_balance__desc": "আপনি {plannedAmount} বিক্রির পরিকল্পনা করেছিলেন। অর্ডারটি চালিয়ে যেতে আরও {amount} যোগ করুন।",
   "swap_twap_insufficient_balance_for_part__desc": "{time}-এর আগে {amount} টপ আপ করুন, নইলে এই অংশটি বাদ পড়বে।",
   "swap_twap_insufficient_balance_for_part__title": "অংশ {number}-এর জন্য যথেষ্ট {token} নেই",
   "swap_twap_interval_hour_unit__title": "ঘণ্টা",

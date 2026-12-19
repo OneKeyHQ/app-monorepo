@@ -6819,6 +6819,7 @@
   "swap_twap_history_sold_partial__desc": "已賣出 {sold}/{total} → {received}",
   "swap_twap_insufficient_allowance_for_part__desc": "請在 {time} 前授權 {amount}，否則這一份將被略過",
   "swap_twap_insufficient_allowance_for_part__title": "{token} 授權額度不足以執行第 {number} 份",
+  "swap_twap_insufficient_balance__desc": "原計劃賣出 {plannedAmount}，需再補充 {amount}，確保訂單順利執行。",
   "swap_twap_insufficient_balance_for_part__desc": "請在 {time} 前儲值 {amount}，否則這一份將被略過",
   "swap_twap_insufficient_balance_for_part__title": "{token} 餘額不足以執行第 {number} 份",
   "swap_twap_interval_hour_unit__title": "小時",
