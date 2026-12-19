@@ -105,4 +105,63 @@ describe('AppUpdateScene log redaction', () => {
       'https://cdn.onekey.so/diff.zip?sig=diff-secret',
     );
   });
+
+  it('redacts nested URLs and persisted headers in startInstallPackage and startManualInstallPackage', () => {
+    const scene = new AppUpdateScene();
+    const downloadedEvent = {
+      latestVersion: '6.9.0',
+      bundleVersion: '302',
+      downloadUrl: 'https://cdn.onekey.so/full.zip?sig=install-full-secret',
+      diffDownloadUrl: 'https://cdn.onekey.so/diff.zip?sig=install-diff-secret',
+      headers: {
+        Authorization: 'Bearer install-secret-token',
+      },
+    };
+    const installPayload = {
+      fileType: 'jsBundle',
+      data: {
+        latestVersion: '6.9.0',
+        downloadUrl: 'https://cdn.onekey.so/app.dmg?sig=app-secret',
+        jsBundle: {
+          downloadUrl: 'https://cdn.onekey.so/jb-full.zip?sig=jb-full-secret',
+          diffDownloadUrl:
+            'https://cdn.onekey.so/jb-diff.zip?sig=jb-diff-secret',
+        },
+        downloadedEvent,
+      },
+    };
+
+    const [installLogged] = scene.startInstallPackage(
+      installPayload,
+    ) as unknown as [typeof installPayload];
+    const [manualLogged] = scene.startManualInstallPackage(
+      downloadedEvent,
+    ) as unknown as [typeof downloadedEvent];
+
+    const serialized = JSON.stringify([installLogged, manualLogged]);
+    expect(serialized).not.toContain('install-full-secret');
+    expect(serialized).not.toContain('install-diff-secret');
+    expect(serialized).not.toContain('install-secret-token');
+    expect(serialized).not.toContain('app-secret');
+    expect(serialized).not.toContain('jb-full-secret');
+    expect(serialized).not.toContain('jb-diff-secret');
+    expect(installLogged.data.jsBundle.diffDownloadUrl).toBe(
+      'https://cdn.onekey.so/jb-diff.zip?[REDACTED]',
+    );
+    expect(installLogged.data.downloadedEvent.headers).toEqual({
+      Authorization: '[REDACTED]',
+    });
+    expect(manualLogged.diffDownloadUrl).toBe(
+      'https://cdn.onekey.so/diff.zip?[REDACTED]',
+    );
+    expect(manualLogged.headers).toEqual({ Authorization: '[REDACTED]' });
+
+    // Caller payloads must remain untouched.
+    expect(downloadedEvent.diffDownloadUrl).toBe(
+      'https://cdn.onekey.so/diff.zip?sig=install-diff-secret',
+    );
+    expect(downloadedEvent.headers.Authorization).toBe(
+      'Bearer install-secret-token',
+    );
+  });
 });

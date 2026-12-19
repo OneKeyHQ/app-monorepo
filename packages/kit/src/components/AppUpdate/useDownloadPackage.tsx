@@ -55,7 +55,7 @@ import {
   getUpdateAttemptId,
   rotateUpdateAttemptId,
 } from './updateAnalytics';
-import { withDownloadMutex } from './updateMutex';
+import { retainDownloadMutexUntil, withDownloadMutex } from './updateMutex';
 import { DownloadGaveUpError, runDownloadWithRetry } from './updateRetry';
 import { isShowToastError } from './updateStrategy';
 
@@ -753,11 +753,16 @@ export const useDownloadPackage = () => {
         ...params,
         skipGPGVerification,
       };
+      let activeVerifyCall: Promise<unknown> | undefined;
       await withForegroundStageTimeout(
         Promise.all([
           fileType === EUpdateFileType.jsBundle
             ? runDownloadWithRetry(
-                () => BundleUpdate.verifyBundleASC(activeVerifyParams),
+                () => {
+                  activeVerifyCall =
+                    BundleUpdate.verifyBundleASC(activeVerifyParams);
+                  return activeVerifyCall;
+                },
                 'verifyASC',
                 {
                   step: 'verifyASC',
@@ -789,10 +794,14 @@ export const useDownloadPackage = () => {
         fileType === EUpdateFileType.jsBundle
           ? {
               onTimeout: () => {
-                // Abort the retry loop without calling clearDownload(), which
-                // would wipe accumulated resumable partial bytes and the
-                // persisted diff fallback descriptor before a retryable timeout.
+                // Abort further retries without calling clearDownload() so
+                // resumable partial bytes and diff fallback metadata stay
+                // intact, and retain mutex ownership until any in-flight
+                // verifyBundleASC bridge call settles so resumes cannot collide.
                 stageAbortController.abort();
+                if (activeVerifyCall) {
+                  retainDownloadMutexUntil(activeVerifyCall);
+                }
               },
               awaitOperationOnTimeout: true,
             }

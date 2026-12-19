@@ -459,7 +459,15 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                 });
               }
             })
-            .catch(() => undefined)
+            .catch((syncError: unknown) => {
+              defaultLogger.app.appUpdate.log(
+                `cold-start background sync failed while paused: ${
+                  syncError instanceof Error
+                    ? syncError.message
+                    : String(syncError)
+                }`,
+              );
+            })
             .finally(releaseStartup);
           return;
         }

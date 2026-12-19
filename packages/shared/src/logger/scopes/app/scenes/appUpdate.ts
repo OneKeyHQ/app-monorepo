@@ -27,6 +27,13 @@ export interface ISoftwareUpdateParams {
 export type IAppUpdateAuditPayload = Record<string, unknown>;
 
 const REDACTED_PLACEHOLDER = '[REDACTED]';
+const SENSITIVE_URL_KEYS = new Set([
+  'downloadUrl',
+  'diffDownloadUrl',
+  'storeUrl',
+  'url',
+]);
+const NESTED_PAYLOAD_KEYS = new Set(['data', 'jsBundle', 'downloadedEvent']);
 
 function redactUrlForLog(url: string | undefined): string | undefined {
   if (!url) {
@@ -56,48 +63,38 @@ function redactUrlForLog(url: string | undefined): string | undefined {
 }
 
 function redactHeadersForLog(
-  headers: Record<string, string> | undefined,
-): Record<string, string> | undefined {
-  if (!headers) {
-    return undefined;
-  }
+  headers: Record<string, unknown>,
+): Record<string, string> {
   return Object.fromEntries(
     Object.keys(headers).map((key) => [key, REDACTED_PLACEHOLDER]),
   );
 }
 
-function sanitizeDownloadPackageParamsForLog(
-  params: IDownloadPackageParams,
-): IDownloadPackageParams {
-  if (!params || typeof params !== 'object') {
-    return params;
+function sanitizeUpdateLogPayload<T>(payload: T, depth = 0): T {
+  if (
+    depth > 3 ||
+    !payload ||
+    typeof payload !== 'object' ||
+    Array.isArray(payload)
+  ) {
+    return payload;
   }
-  return {
-    ...params,
-    downloadUrl: redactUrlForLog(params.downloadUrl),
-    diffDownloadUrl: redactUrlForLog(params.diffDownloadUrl),
-    headers: redactHeadersForLog(params.headers),
-  };
-}
-
-function sanitizeResponseAppUpdateInfoForLog(
-  updateInfo: IResponseAppUpdateInfo | undefined,
-): IResponseAppUpdateInfo | undefined {
-  if (!updateInfo || typeof updateInfo !== 'object') {
-    return updateInfo;
+  const source = payload as Record<string, unknown>;
+  const sanitized: Record<string, unknown> = { ...source };
+  for (const [key, value] of Object.entries(source)) {
+    if (key === 'headers' && value && typeof value === 'object') {
+      sanitized[key] = redactHeadersForLog(value as Record<string, unknown>);
+    } else if (SENSITIVE_URL_KEYS.has(key) && typeof value === 'string') {
+      sanitized[key] = redactUrlForLog(value);
+    } else if (
+      NESTED_PAYLOAD_KEYS.has(key) &&
+      value &&
+      typeof value === 'object'
+    ) {
+      sanitized[key] = sanitizeUpdateLogPayload(value, depth + 1);
+    }
   }
-  return {
-    ...updateInfo,
-    downloadUrl: redactUrlForLog(updateInfo.downloadUrl),
-    storeUrl: redactUrlForLog(updateInfo.storeUrl),
-    jsBundle: updateInfo.jsBundle
-      ? {
-          ...updateInfo.jsBundle,
-          downloadUrl: redactUrlForLog(updateInfo.jsBundle.downloadUrl),
-          diffDownloadUrl: redactUrlForLog(updateInfo.jsBundle.diffDownloadUrl),
-        }
-      : undefined,
-  };
+  return sanitized as T;
 }
 
 /**
@@ -197,7 +194,7 @@ export class AppUpdateScene extends BaseScene {
 
   @LogToLocal({ level: 'info' })
   public fetchConfig(updateInfo: IResponseAppUpdateInfo | undefined) {
-    return sanitizeResponseAppUpdateInfoForLog(updateInfo);
+    return sanitizeUpdateLogPayload(updateInfo);
   }
 
   @LogToLocal({ level: 'info' })
@@ -207,7 +204,7 @@ export class AppUpdateScene extends BaseScene {
 
   @LogToLocal({ level: 'info' })
   public startDownload(params: IDownloadPackageParams) {
-    return sanitizeDownloadPackageParamsForLog(params);
+    return sanitizeUpdateLogPayload(params);
   }
 
   // Server-side payloads on the per-step funnel events drop free-text
@@ -227,7 +224,7 @@ export class AppUpdateScene extends BaseScene {
 
   @LogToLocal({ level: 'info' })
   public startVerifyPackage(params: IDownloadPackageParams) {
-    return sanitizeDownloadPackageParamsForLog(params);
+    return sanitizeUpdateLogPayload(params);
   }
 
   @LogToServer()
@@ -238,7 +235,7 @@ export class AppUpdateScene extends BaseScene {
 
   @LogToLocal({ level: 'info' })
   public startVerifyASC(params: IDownloadPackageParams) {
-    return sanitizeDownloadPackageParamsForLog(params);
+    return sanitizeUpdateLogPayload(params);
   }
 
   @LogToServer()
@@ -249,7 +246,7 @@ export class AppUpdateScene extends BaseScene {
 
   @LogToLocal({ level: 'info' })
   public startDownloadASC(params: IDownloadPackageParams) {
-    return sanitizeDownloadPackageParamsForLog(params);
+    return sanitizeUpdateLogPayload(params);
   }
 
   @LogToServer()
@@ -260,7 +257,7 @@ export class AppUpdateScene extends BaseScene {
 
   @LogToLocal({ level: 'info' })
   public startInstallPackage(params: unknown) {
-    return params;
+    return sanitizeUpdateLogPayload(params);
   }
 
   @LogToServer()
@@ -276,7 +273,7 @@ export class AppUpdateScene extends BaseScene {
 
   @LogToLocal({ level: 'info' })
   public startManualInstallPackage(params: unknown) {
-    return params;
+    return sanitizeUpdateLogPayload(params);
   }
 
   @LogToLocal({ level: 'info' })

@@ -13,6 +13,25 @@
 // caller in any subsequent task / microtask sees the in-flight Promise.
 
 let inFlightDownloadPackage: Promise<void> | null = null;
+let pendingNativeOperation: Promise<void> | null = null;
+
+/**
+ * Retains exclusive download/verify mutex ownership until an unsettled native
+ * operation finishes (for example, after a foreground stage timeout when the
+ * underlying bridge call cannot be cancelled without wiping resume artifacts).
+ */
+export function retainDownloadMutexUntil(pending: Promise<unknown>): void {
+  const tracked = pending.then(
+    () => undefined,
+    () => undefined,
+  );
+  pendingNativeOperation = tracked;
+  void tracked.finally(() => {
+    if (pendingNativeOperation === tracked) {
+      pendingNativeOperation = null;
+    }
+  });
+}
 
 /**
  * Returns the in-flight download Promise if one exists, otherwise null.
@@ -20,7 +39,7 @@ let inFlightDownloadPackage: Promise<void> | null = null;
  * caller's outcome) instead of starting a second native download.
  */
 export function getInFlightDownloadPackage(): Promise<void> | null {
-  return inFlightDownloadPackage;
+  return inFlightDownloadPackage ?? pendingNativeOperation;
 }
 
 /**
@@ -34,6 +53,9 @@ export function withDownloadMutex(run: () => Promise<void>): Promise<void> {
   if (inFlightDownloadPackage) {
     return inFlightDownloadPackage;
   }
+  if (pendingNativeOperation) {
+    return pendingNativeOperation;
+  }
   inFlightDownloadPackage = run().finally(() => {
     inFlightDownloadPackage = null;
   });
@@ -43,4 +65,5 @@ export function withDownloadMutex(run: () => Promise<void>): Promise<void> {
 // Test-only: clears the slot between cases. Not exported from index.ts.
 export function __resetDownloadMutexForTests() {
   inFlightDownloadPackage = null;
+  pendingNativeOperation = null;
 }

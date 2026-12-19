@@ -5212,9 +5212,13 @@ describe('useDownloadPackage incremental diff orchestration', () => {
       });
       bundleUpd.clearDownload.mockClear();
       bundleUpd.verifyBundleASC.mockReset();
-      // Never-resolving slow full-bundle fallback transfer inside verifyBundleASC
+      let finishHungVerify!: () => void;
+      // Slow full-bundle fallback transfer still running when stage timeout fires
       bundleUpd.verifyBundleASC.mockImplementationOnce(
-        () => new Promise(() => undefined),
+        () =>
+          new Promise<void>((resolve) => {
+            finishHungVerify = resolve;
+          }),
       );
 
       const { result } = renderHook(() => useDownloadPackage());
@@ -5241,6 +5245,38 @@ describe('useDownloadPackage incremental diff orchestration', () => {
           step: 'verifyASC',
         }),
       );
+
+      // While the first verifyBundleASC call is still unsettled, a concurrent
+      // resume must not collide with it.
+      let blockedResume!: Promise<void>;
+      act(() => {
+        blockedResume = result.current.verifyASC();
+      });
+      await act(async () => {
+        for (let i = 0; i < 4; i += 1) {
+          // eslint-disable-next-line no-await-in-loop
+          await Promise.resolve();
+        }
+      });
+      expect(bundleUpd.verifyBundleASC).toHaveBeenCalledTimes(1);
+
+      // Once the original native call settles, mutex ownership is released and
+      // the next resume executes normally.
+      finishHungVerify();
+      await act(async () => {
+        await blockedResume;
+      });
+      bundleUpd.verifyBundleASC.mockResolvedValueOnce(undefined);
+      bundleUpd.verifyBundle.mockResolvedValueOnce(undefined);
+      let nextResume!: Promise<void>;
+      act(() => {
+        nextResume = result.current.verifyASC();
+      });
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(3500);
+        await nextResume;
+      });
+      expect(bundleUpd.verifyBundleASC).toHaveBeenCalledTimes(2);
     } finally {
       jest.useRealTimers();
     }
