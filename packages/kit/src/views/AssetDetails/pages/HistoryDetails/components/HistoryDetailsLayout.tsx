@@ -174,12 +174,14 @@ function AddressRow({
   address,
   onOpenExplorer,
   description,
+  isFlagged,
 }: {
   label: string;
   address: string;
   onOpenExplorer?: () => void;
   // Under the address, such as whose it is.
   description?: ReactNode;
+  isFlagged?: boolean;
 }) {
   return (
     <SignatureConfirmRow label={label} alignTop isValueWhole>
@@ -188,6 +190,7 @@ function AddressRow({
         address={address}
         onOpenExplorer={onOpenExplorer}
         note={description}
+        isFlagged={isFlagged}
       />
     </SignatureConfirmRow>
   );
@@ -196,10 +199,13 @@ function AddressRow({
 function EndpointRow({
   endpoint,
   onOpenAddressExplorer,
+  isFlaggedAddress,
 }: {
   endpoint: IHistoryDetailsEndpoint;
-  onOpenAddressExplorer?: (address: string) => void;
-}) {
+} & Pick<
+  IHistoryDetailsLayoutProps,
+  'onOpenAddressExplorer' | 'isFlaggedAddress'
+>) {
   const valueAlign = useSignatureConfirmValueAlign();
   if ('text' in endpoint) {
     return (
@@ -225,6 +231,7 @@ function EndpointRow({
             : undefined
         }
         description={endpoint.description}
+        isFlagged={isFlaggedAddress?.(address)}
       />
     </YStack>
   );
@@ -546,6 +553,8 @@ type IHistoryDetailsLayoutProps = {
   txid: string;
   notificationAccountId?: string;
   onOpenAddressExplorer?: (address: string) => void;
+  // Whether the server warns about an address, whose ends then stay plain as on the confirm page.
+  isFlaggedAddress?: (address: string) => boolean;
   onOpenTxExplorer?: () => void;
   // Blocks that follow the rows, such as the source of funds check.
   extra?: ReactNode;
@@ -576,6 +585,7 @@ function HistoryDetailsContent({
   txid,
   notificationAccountId,
   onOpenAddressExplorer,
+  isFlaggedAddress,
   onOpenTxExplorer,
   extra,
   moreRows,
@@ -607,6 +617,7 @@ function HistoryDetailsContent({
             key={`${endpoint.label}-${index}`}
             endpoint={endpoint}
             onOpenAddressExplorer={onOpenAddressExplorer}
+            isFlaggedAddress={isFlaggedAddress}
           />
         ))
       ) : (
@@ -701,6 +712,7 @@ function HistoryDetailsContent({
             key={`${endpoint.label}-${index}`}
             endpoint={endpoint}
             onOpenAddressExplorer={onOpenAddressExplorer}
+            isFlaggedAddress={isFlaggedAddress}
           />
         ))}
         {!endpoints && counterparty ? (
@@ -713,6 +725,7 @@ function HistoryDetailsContent({
                 : undefined
             }
             description={counterparty.description}
+            isFlagged={isFlaggedAddress?.(counterparty.address)}
           />
         ) : null}
         {notificationAccountId ? (

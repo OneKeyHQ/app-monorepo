@@ -94,7 +94,8 @@ export function AddressText({
   address: string;
   size?: ISizableTextProps['size'];
   align?: 'left' | 'right';
-  // One a security check warns about: its ends stay plain, as green beside the warning would read as cleared.
+  // One a warning comes with (a risk tag, a security check's finding): its ends stay plain, as green beside the
+  // warning would read as cleared.
   isFlagged?: boolean;
 }) {
   const isWide = useIsConfirmWide();

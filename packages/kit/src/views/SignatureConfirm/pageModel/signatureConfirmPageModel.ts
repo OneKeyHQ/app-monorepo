@@ -361,7 +361,11 @@ function toTags(
 }
 
 // An address the server flags, red or amber, is never folded under Show more.
-function isFlagged({ tags }: { tags: ISignatureConfirmPageTag[] }) {
+export function isFlaggedAddress({
+  tags,
+}: {
+  tags: ISignatureConfirmPageTag[];
+}) {
   return tags.some(({ tone }) => tone !== 'neutral');
 }
 
@@ -902,7 +906,7 @@ export function buildSignatureConfirmPageModel(
             isNavigable: row.isNavigable,
           });
         } else if (placed.place === 'contract') {
-          (isFlagged(row) ? flaggedContracts : contracts).push({
+          (isFlaggedAddress(row) ? flaggedContracts : contracts).push({
             ...row,
             role: 'contract',
           });

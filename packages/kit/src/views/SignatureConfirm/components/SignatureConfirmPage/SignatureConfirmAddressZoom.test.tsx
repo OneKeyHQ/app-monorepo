@@ -135,7 +135,13 @@ jest.mock('./SignatureConfirmRow', () => ({
 }));
 jest.mock('./SignatureConfirmValues', () => ({
   ...jest.requireActual<Record<string, unknown>>('./SignatureConfirmValues'),
-  AddressText: ({ address }: { address: string }) => <span>{address}</span>,
+  AddressText: ({
+    address,
+    isFlagged,
+  }: {
+    address: string;
+    isFlagged?: boolean;
+  }) => <span data-flagged={isFlagged}>{address}</span>,
   FromValue: () => <span>Wallet 1 / Account #1</span>,
 }));
 
@@ -193,6 +199,20 @@ describe('SignatureConfirmAddressValue', () => {
       (node) => node.textContent,
     );
     expect(ends).toEqual(['0xCD', '824b', '5686', '19']);
+  });
+
+  it('keeps the ends of an address a warning comes with plain, on its row and opened large', () => {
+    render(
+      <SignatureConfirmAddressValue label="To" address={ADDRESS} isFlagged />,
+    );
+    expect(screen.getByText(ADDRESS).dataset.flagged).toBe('true');
+    const zoom = openZoom(`To: ${ADDRESS}`);
+    const ends = Array.from(
+      zoom.querySelectorAll('[data-color="$textSubdued"] [data-color="$text"]'),
+      (node) => node.textContent,
+    );
+    expect(ends).toEqual(['0xCD', '824b', '5686', '19']);
+    expect(zoom.querySelector('[data-color="$textInteractive"]')).toBeNull();
   });
 
   it('shows it in the explorer only when the address can be looked up', () => {

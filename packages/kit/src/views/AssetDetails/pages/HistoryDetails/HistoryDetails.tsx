@@ -98,6 +98,7 @@ import { EModalAssetDetailRoutes } from '@onekeyhq/shared/src/routes/assetDetail
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { getHistoryFeeDisplayValues } from '@onekeyhq/shared/src/utils/historyFeeUtils';
 import {
+  buildAddressMapInfoKey,
   convertHistoryTxFiatCurrency,
   getHistoryNativeSymbol,
   getHistoryTxDetailInfo,
@@ -2624,6 +2625,10 @@ function HistoryDetails() {
           id: isReceived ? ETranslations.global_to : ETranslations.global_from,
         })}
         ownAddress={ownUtxoAddress}
+        isFlaggedAddress={(address) =>
+          addressMap?.[buildAddressMapInfoKey({ address, networkId })]?.type ===
+          'critical'
+        }
         txid={txid}
         notificationAccountId={notificationAccountId}
         onOpenAddressExplorer={
