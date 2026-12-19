@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkweb=self.rspackChunkweb||[]).push([[31635],{47614(e,s,i){var r=i(595838);let t=class SimpleDbEntityReceiveArrivalConfig extends r.t{constructor(...e){super(...e),this.entityName="receiveArrivalConfig",this.enableCache=!0}};i.d(s,{},{SimpleDbEntityReceiveArrivalConfig:t})}}]);
+//# sourceMappingURL=31635.66cb7cf462.chunk.js.map

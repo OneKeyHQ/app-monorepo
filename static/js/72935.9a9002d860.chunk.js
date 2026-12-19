@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkweb=self.rspackChunkweb||[]).push([[72935],{387866(s,e,t){var i=t(595838);let r=class SimpleDbEntityBrowserRiskWhiteList extends i.t{constructor(...s){super(...s),this.entityName="browserRiskWhilteList",this.enableCache=!1}};t.d(e,{},{SimpleDbEntityBrowserRiskWhiteList:r})}}]);
+//# sourceMappingURL=72935.9a9002d860.chunk.js.map

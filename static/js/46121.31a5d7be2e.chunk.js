@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkweb=self.rspackChunkweb||[]).push([[46121],{667472(s,e,t){var r=t(595838);let a=class SimpleDbEntityBrowserClosedTabs extends r.t{constructor(...s){super(...s),this.entityName="browserCloseTabs",this.enableCache=!1}};t.d(e,{},{SimpleDbEntityBrowserClosedTabs:a})}}]);
+//# sourceMappingURL=46121.31a5d7be2e.chunk.js.map

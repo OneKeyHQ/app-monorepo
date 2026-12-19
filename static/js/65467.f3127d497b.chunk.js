@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkweb=self.rspackChunkweb||[]).push([[65467],{408502(t,e,r){r.r(e);var n=r(53084),a=r(818209),l=r(922876);r.d(e,{},{default:async(t,e)=>{if(!t)return null;let r=(0,a.aD)(t),u=(0,a.SY)(r);if(!u)return null;let i=(0,n.V$)(),s=await e?.backgroundApi?.serviceNetwork?.getNetwork?.({networkId:"testnet"===u?i.tlightning:i.lightning});return{type:l.Wb.LIGHTNING_NETWORK,data:{address:r,network:s}}}})}}]);
+//# sourceMappingURL=65467.f3127d497b.chunk.js.map
