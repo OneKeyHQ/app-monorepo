@@ -12,7 +12,7 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 import { BackHandler } from 'react-native';
 
-import { useAmountEditor } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
+import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import { useAmountInputFocus } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus';
 import { buildKeyboardPressProps } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopPressable';
 import { isEarnDesktopDesignPlatform } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';

@@ -1,7 +1,7 @@
 import type { ReactElement, ReactNode } from 'react';
 
 import type { IXStackProps } from '@onekeyhq/components';
-import type { IAmountEditor } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
+import type { IAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import type { IEarnOutcome } from '@onekeyhq/kit/src/views/Staking/components/UniversalStake/EarnFormSummary';
 import type {
   EApproveType,

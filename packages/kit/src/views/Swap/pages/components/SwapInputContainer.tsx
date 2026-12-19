@@ -19,11 +19,11 @@ import {
 
 import { XStack, YStack, getFontSize } from '@onekeyhq/components';
 import type { IInputRef } from '@onekeyhq/components';
+import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import { DESKTOP_MODE_UI_PAGE_BORDER_WIDTH } from '@onekeyhq/components/src/utils/sidebar';
 import moneroSymbol from '@onekeyhq/kit/assets/monero-symbol.png';
 import { AmountInput } from '@onekeyhq/kit/src/components/AmountInput';
 import { AmountRejectShake } from '@onekeyhq/kit/src/components/AmountKeypad';
-import { useAmountEditor } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
 import { useDebounce } from '@onekeyhq/kit/src/hooks/useDebounce';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';

@@ -59,11 +59,17 @@ import {
   getTokenValue,
   useMedia,
 } from '@onekeyhq/components';
+import type { IAutoSizeExternalInput } from '@onekeyhq/components/src/forms/AutoSizeInput/AutoSizeInput.types';
+import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import { useForm } from '@onekeyhq/components/src/hooks/useForm';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { confirmCexDepositIfUnsupported } from '@onekeyhq/kit/src/components/AddressInput/confirmCexDepositIfUnsupported';
 import AddressTypeSelector from '@onekeyhq/kit/src/components/AddressTypeSelector/AddressTypeSelector';
 import AddressTypeSelectorTrigger from '@onekeyhq/kit/src/components/AddressTypeSelector/AddressTypeSelectorTrigger';
+import {
+  AutoSizeAmountInput,
+  type IAutoSizeAmountInputRef,
+} from '@onekeyhq/kit/src/components/AmountInput/AutoSizeAmountInput';
 import {
   AmountKeypad,
   AmountKeypadPanel,
@@ -72,7 +78,6 @@ import {
   parseAmountText,
   useAmountKeypadFit,
 } from '@onekeyhq/kit/src/components/AmountKeypad';
-import { useAmountEditor } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
 import { calcPercentBalance } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
 import { PrivacyRegionNotice } from '@onekeyhq/kit/src/components/PrivacyRegionNotice';
 import { useReviewControl } from '@onekeyhq/kit/src/components/ReviewControl';
@@ -212,10 +217,6 @@ import { HomeTokenListProviderMirror } from '../../../Home/components/HomeTokenL
 import { showSimilarAddressDialog } from '../../../SignatureConfirm/components/SimilarAddressDialog/SimilarAddressDialog';
 import { buildBinanceDepositSendHooks } from '../../components/BinanceDeposit/binanceDepositSendHooks';
 import CoinControlBadge from '../../components/CoinControlBadge';
-import {
-  type ISendAmountAutoSizeInputRef,
-  SendAutoSizeAmountInput,
-} from '../../components/SendAutoSizeAmountInput';
 import { SendConfirmProviderMirror } from '../../components/SendConfirmProvider/SendConfirmProviderMirror';
 
 import { AttentionPulse } from './components/AttentionPulse';
@@ -243,7 +244,6 @@ import {
   useLocalWalletSendReadiness,
 } from './useLocalWalletSendReadiness';
 
-import type { IAutoSizeExternalInput } from '../../components/SendAutoSizeAmountInput/AutoSizeInput.types';
 import type { RouteProp } from '@react-navigation/core';
 
 export const amountInputAccessoryViewID = 'send-amount-input-accessory-view';
@@ -3011,7 +3011,7 @@ function SendAmountInputContainer({
   const isScreenFocused = useIsFocused();
 
   // Ref for AmountInput to trigger button focus
-  const amountInputRef = useRef<ISendAmountAutoSizeInputRef>(null);
+  const amountInputRef = useRef<IAutoSizeAmountInputRef>(null);
 
   const dismissAmountInputKeyboardBeforeOverlayOpen = useCallback(async () => {
     if (!platformEnv.isNative) return;
@@ -5189,7 +5189,8 @@ function SendAmountInputContainer({
             onChange: handleAmountInputChange,
           }}
         >
-          <SendAutoSizeAmountInput
+          <AutoSizeAmountInput
+            inputTestID={SendTestIDs.amountInput}
             ref={amountInputRef}
             inputAnimation={amountInputAnimation}
             editor={isInAppKeypad ? amountEditor : undefined}
@@ -5300,7 +5301,8 @@ function SendAmountInputContainer({
           },
         }}
       >
-        <SendAutoSizeAmountInput
+        <AutoSizeAmountInput
+          inputTestID={SendTestIDs.amountInput}
           tokenSymbol={nft?.metadata?.name ?? nft?.collectionName}
           inputProps={{
             placeholder: '0',

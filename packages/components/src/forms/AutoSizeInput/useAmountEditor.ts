@@ -1,18 +1,19 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import {
-  AMOUNT_KEYPAD_INPUT_PROPS,
-  applyAmountKey,
-  keyStartsNewAmount,
-  parseKeypadAmount,
-} from './amountKeypadRules';
+import { AMOUNT_KEYPAD_INPUT_PROPS, editAmount } from './amountEditor';
 
 import type {
+  IAmountEdit,
+  IAmountEditOptions,
   IAmountKeyResult,
   IAmountKeypadAction,
   IAmountSelection,
-} from './amountKeypadRules';
+} from './amountEditor';
 import type { TextInputSelectionChangeEvent } from 'react-native';
+
+type IEditOptions = IAmountEditOptions & {
+  accept?: (value: string) => boolean;
+};
 
 type ISelection = IAmountSelection & { value: string };
 
@@ -85,88 +86,37 @@ export function useAmountEditor(value: string, controlSelection = false) {
     [controlSelection, value],
   );
 
-  const applyPaste = useCallback(
+  const apply = useCallback(
     (
       fallback: string,
-      pasted: string,
-      {
-        maxDecimals,
-        accept,
-        trimExcessZeros,
-      }: {
-        maxDecimals?: number;
-        accept?: (value: string) => boolean;
-        trimExcessZeros?: boolean;
-      } = {},
+      edit: IAmountEdit,
+      options?: IEditOptions,
     ): IAmountKeyResult => {
       const selection = latest.current;
       const text = selection?.value ?? fallback;
-      const start = selection?.start ?? text.length;
-      const end = selection?.end ?? text.length;
-      const fragment = parseKeypadAmount(pasted);
-      if (fragment === undefined) return { status: 'rejected' };
-      const suffix = text.slice(end);
-      const joined = (text.slice(0, start) + fragment + suffix)
-        .replace(/^\./, '0.')
-        .replace(/^0+(?=\d)/, '');
-      if (!/^\d+(?:\.\d*)?$/.test(joined)) return { status: 'rejected' };
-      let next = joined;
-      if (
-        maxDecimals !== undefined &&
-        keyStartsNewAmount(joined, maxDecimals)
-      ) {
-        // Only trailing zeros of the complete amount are redundant. Zeros
-        // inside a pasted fragment can change the value of the suffix.
-        const point = joined.indexOf('.');
-        const limit = point + 1 + maxDecimals;
-        if (!trimExcessZeros || !/^0+$/.test(joined.slice(limit)))
-          return { status: 'rejected' };
-        next = joined.slice(0, maxDecimals === 0 ? point : limit);
-      }
-      if (next !== text && accept && !accept(next))
-        return { status: 'rejected' };
-      const caret = Math.min(
-        next.length,
-        Math.max(0, joined.length - suffix.length),
-      );
-      update({ value: next, start: caret, end: caret });
-      return text === next
-        ? { status: 'unchanged', caret }
-        : { status: 'accepted', value: next };
-    },
-    [update],
-  );
-
-  const applyKey = useCallback(
-    (
-      fallback: string,
-      key: IAmountKeypadAction,
-      options?: { maxDecimals?: number; accept?: (value: string) => boolean },
-    ): IAmountKeyResult => {
-      const selection = latest.current;
-      const text = selection?.value ?? fallback;
-      const result = applyAmountKey(text, key, {
-        maxDecimals: options?.maxDecimals,
-        selection,
-      });
-      if (result.status === 'unchanged' && result.caret !== undefined) {
-        update({ value: text, start: result.caret, end: result.caret });
-      }
+      const result = editAmount(text, selection, edit, options);
       if (result.status === 'accepted') {
-        // Some forms enforce additional limits. A refused key must leave
-        // the native selection intact for the next edit.
         if (options?.accept && !options.accept(result.value))
           return { status: 'rejected' };
-        const resetAmount =
-          key !== 'backspace' && keyStartsNewAmount(text, options?.maxDecimals);
-        const suffixLength =
-          selection && !resetAmount ? text.length - selection.end : 0;
-        const caret = Math.max(0, result.value.length - suffixLength);
+        const { caret } = result;
         update({ value: result.value, start: caret, end: caret });
+        return { status: 'accepted', value: result.value };
       }
+      if (result.status === 'unchanged' && result.caret !== undefined)
+        update({ value: text, start: result.caret, end: result.caret });
       return result;
     },
     [update],
+  );
+  const applyPaste = useCallback(
+    (fallback: string, paste: string, options?: IEditOptions) =>
+      apply(fallback, { paste }, options),
+    [apply],
+  );
+  const applyKey = useCallback(
+    (fallback: string, key: IAmountKeypadAction, options?: IEditOptions) =>
+      apply(fallback, { key }, options),
+    [apply],
   );
 
   return useMemo(

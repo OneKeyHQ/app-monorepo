@@ -36,6 +36,7 @@ import {
   useIsKeyboardShown,
 } from '@onekeyhq/components';
 import type { IButtonProps } from '@onekeyhq/components';
+import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import {
   ANIMATE_ONLY_HEIGHT,
   ANIMATE_ONLY_OPACITY,
@@ -49,7 +50,6 @@ import {
   AmountKeypadShortcut,
   AmountRejectShake,
 } from '@onekeyhq/kit/src/components/AmountKeypad';
-import { useAmountEditor } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
 import {
   PercentageStageOnKeyboard,
   calcPercentBalance,

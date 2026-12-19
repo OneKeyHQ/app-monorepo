@@ -2,7 +2,7 @@ import { useLayoutEffect } from 'react';
 
 import { callback as nitroCallback } from 'react-native-nitro-modules';
 
-import { type IAmountKeypadKey, isAmountKeypadKey } from './amountKeypadRules';
+import { type IAmountKeypadKey, isAmountKeypadKey } from './amountEditor';
 
 import type { IAmountEditor } from './useAmountEditor';
 

@@ -25,7 +25,7 @@ import SwapInputContainer from './SwapInputContainer';
 import type { IResolveVerifiedSwapBalanceParams } from '../../utils/swapBalanceOwnerUtils';
 
 let mockKeypadEditor:
-  | import('@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor').IAmountEditor
+  | import('@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor').IAmountEditor
   | undefined;
 jest.mock('./SwapAmountKeypad', () => ({
   SwapAmountKeypad: ({ editor }: { editor?: typeof mockKeypadEditor }) => {

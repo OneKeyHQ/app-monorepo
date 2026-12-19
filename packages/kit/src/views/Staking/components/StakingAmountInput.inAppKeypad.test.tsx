@@ -7,7 +7,7 @@ import { act, fireEvent, render } from '@testing-library/react';
 import {
   useAmountEditor,
   useAmountInputEditor,
-} from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
+} from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { StakingAmountInput } from './StakingAmountInput';

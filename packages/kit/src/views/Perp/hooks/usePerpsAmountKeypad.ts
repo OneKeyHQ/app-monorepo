@@ -1,9 +1,9 @@
-import { useCallback, useRef } from 'react';
+import { useCallback } from 'react';
 
 import { Haptics } from '@onekeyhq/components';
+import type { IAutoSizeExternalInput } from '@onekeyhq/components/src/forms/AutoSizeInput/AutoSizeInput.types';
+import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import type { IAmountKeypadKey } from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
-import { useAmountEditor } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
-import type { IAutoSizeExternalInput } from '@onekeyhq/kit/src/views/Send/components/SendAutoSizeAmountInput/AutoSizeInput.types';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 // Simple orders and transfers validate their own precision and order limits.
@@ -15,26 +15,20 @@ export function usePerpsAmountKeypad(
   maxDecimals: number,
 ) {
   const editor = useAmountEditor(value);
-  const { applyKey, applyPaste, reset } = editor;
-  const latest = useRef(value);
-  latest.current = value;
+  const { applyKey, applyPaste } = editor;
 
   const onKeyPress = useCallback(
     (key: IAmountKeypadKey) => {
       if (!enabled) return false;
-      const result = applyKey(latest.current, key, { accept });
-      if (result.status === 'accepted') latest.current = result.value;
+      const result = applyKey(value, key, { accept });
       return result.status !== 'rejected';
     },
-    [accept, applyKey, enabled],
+    [accept, applyKey, enabled, value],
   );
 
   const onClear = useCallback(() => {
-    if (enabled && accept('')) {
-      latest.current = '';
-      reset();
-    }
-  }, [accept, enabled, reset]);
+    if (enabled) applyKey(value, 'clear', { accept });
+  }, [accept, applyKey, enabled, value]);
 
   const onExternalInput = useCallback(
     (input: IAutoSizeExternalInput) => {
@@ -43,19 +37,22 @@ export function usePerpsAmountKeypad(
         onKeyPress(input.key);
         return;
       }
-      const result = applyPaste(latest.current, input.text, {
+      const result = applyPaste(value, input.text, {
         maxDecimals,
         trimExcessZeros: true,
         accept,
       });
-      if (result.status === 'accepted') latest.current = result.value;
       if (result.status === 'rejected') Haptics.warning();
     },
-    [accept, applyPaste, enabled, maxDecimals, onKeyPress],
+    [accept, applyPaste, enabled, maxDecimals, onKeyPress, value],
   );
 
   return {
-    inputProps: platformEnv.isNative ? { editor, onExternalInput } : undefined,
+    inputProps: {
+      maxDecimals,
+      trimExcessZeros: true,
+      ...(platformEnv.isNative && { editor, onExternalInput }),
+    },
     keyProps: {
       onKeyPress,
       onClear,

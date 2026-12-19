@@ -16,6 +16,7 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import type { IAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -40,7 +41,6 @@ import type {
   IAmountKeypadAction,
   IAmountKeypadKey,
 } from './amountKeypadRules';
-import type { IAmountEditor } from './useAmountEditor';
 import type { LayoutChangeEvent } from 'react-native';
 
 // Fits the keypad to the page's room: full 64pt rows while the amount area

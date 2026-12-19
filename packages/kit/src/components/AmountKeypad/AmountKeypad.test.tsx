@@ -9,10 +9,13 @@ import {
   ImpactFeedbackStyle,
   useButtonPressHaptic,
 } from '@onekeyhq/components';
+import {
+  useAmountEditor,
+  useAmountInputEditor,
+} from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 
 import { AmountKeypad } from './AmountKeypad';
 import { AmountKeypadPanel } from './AmountKeypadPanel';
-import { useAmountEditor, useAmountInputEditor } from './useAmountEditor';
 
 import type { IAmountKeypadKeyProps } from './AmountKeypadKey.types';
 import type { TextInputSelectionChangeEvent } from 'react-native';

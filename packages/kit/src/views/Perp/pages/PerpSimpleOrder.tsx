@@ -45,6 +45,10 @@ import {
 } from '@onekeyhq/components';
 import { HeaderIconButton } from '@onekeyhq/components/src/layouts/Navigation/Header';
 import type { StackNavigationProp } from '@onekeyhq/components/src/layouts/Navigation/StackNavigator';
+import {
+  AutoSizeAmountInput,
+  type IAutoSizeAmountInputRef,
+} from '@onekeyhq/kit/src/components/AmountInput/AutoSizeAmountInput';
 import { AmountKeypadKeys } from '@onekeyhq/kit/src/components/AmountKeypad';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
@@ -58,10 +62,6 @@ import {
   getPerpsTradingUiMode,
   isPerpsSimpleModeAvailable,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/perpsTradingUiMode';
-import {
-  type ISendAmountAutoSizeInputRef,
-  SendAutoSizeAmountInput,
-} from '@onekeyhq/kit/src/views/Send/components/SendAutoSizeAmountInput';
 import {
   perpsCustomSettingsAtom,
   usePerpsActiveAccountAtom,
@@ -392,7 +392,7 @@ function SimpleOrderContent() {
       closePageDialogs();
     };
   }, [closePageDialogs]);
-  const amountInputRef = useRef<ISendAmountAutoSizeInputRef>(null);
+  const amountInputRef = useRef<IAutoSizeAmountInputRef>(null);
   const nativeNavigation =
     useNavigation<StackNavigationProp<IModalPerpParamList>>();
   const scope = useSimpleScope();
@@ -1225,7 +1225,7 @@ function SimpleOrderContent() {
               gap={compactLayout ? '$1' : '$2'}
             >
               <Animated.View style={amountShakeStyle}>
-                <SendAutoSizeAmountInput
+                <AutoSizeAmountInput
                   ref={amountInputRef}
                   testID="perps-simple-amount"
                   {...amountKeypad.inputProps}

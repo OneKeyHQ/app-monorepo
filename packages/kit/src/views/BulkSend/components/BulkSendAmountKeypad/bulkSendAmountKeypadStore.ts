@@ -13,7 +13,7 @@ import { useScrollView } from '@onekeyhq/components';
 import {
   type IAmountEditor,
   useAmountInputEditor,
-} from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
+} from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 
 import { filterNumericInput } from '../../utils';
 

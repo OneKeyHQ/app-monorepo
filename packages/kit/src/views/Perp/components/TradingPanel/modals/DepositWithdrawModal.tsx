@@ -35,6 +35,10 @@ import {
 import { PageHeader } from '@onekeyhq/components/src/layouts/Page/PageHeader';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import {
+  AutoSizeAmountInput,
+  type IAutoSizeAmountInputRef,
+} from '@onekeyhq/kit/src/components/AmountInput/AutoSizeAmountInput';
+import {
   AmountKeypadKeys,
   AmountKeypadPanel,
   AmountKeypadShortcut,
@@ -48,10 +52,6 @@ import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/h
 import { isAccountIdDeactivatedBotWallet } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
 import { showBotWalletDeactivatedWarningDialog } from '@onekeyhq/kit/src/utils/botWalletWarningDialog';
 import { validateAmountInput } from '@onekeyhq/kit/src/utils/validateAmountInput';
-import {
-  type ISendAmountAutoSizeInputRef,
-  SendAutoSizeAmountInput,
-} from '@onekeyhq/kit/src/views/Send/components/SendAutoSizeAmountInput';
 import type { IDBIndexedAccount } from '@onekeyhq/kit-bg/src/dbs/local/types';
 import { resolvePerpsDepositSelectedToken } from '@onekeyhq/kit-bg/src/services/ServiceWebviewPerp/utils/depositTokenListUtils';
 import type {
@@ -415,7 +415,7 @@ function DepositWithdrawContent({
   const [desktopDepositPage, setDesktopDepositPage] = useState<
     'form' | 'selectToken'
   >('form');
-  const amountInputRef = useRef<ISendAmountAutoSizeInputRef>(null);
+  const amountInputRef = useRef<IAutoSizeAmountInputRef>(null);
   const selectedWithdrawDestination = useMemo(
     () =>
       getUsdcWithdrawDestination(withdrawDestinationId) ??
@@ -3214,7 +3214,7 @@ function DepositWithdrawContent({
               py="$2"
               pb={isMobile ? '$2' : '$6'}
             >
-              <SendAutoSizeAmountInput
+              <AutoSizeAmountInput
                 key={depositAmountInputKey}
                 ref={amountInputRef}
                 {...amountKeypad.inputProps}
@@ -3303,7 +3303,7 @@ function DepositWithdrawContent({
               py="$2"
               pb={isMobile ? '$2' : '$6'}
             >
-              <SendAutoSizeAmountInput
+              <AutoSizeAmountInput
                 key="withdraw-usdc"
                 ref={amountInputRef}
                 {...amountKeypad.inputProps}

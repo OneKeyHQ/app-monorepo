@@ -4,11 +4,11 @@ import type { PropsWithChildren } from 'react';
 
 import { act, render, renderHook } from '@testing-library/react';
 
-import { useAmountEditor } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
+import { useAmountEditor } from './useAmountEditor';
 
 import type {
   IAutoSizeExternalInput,
-  IAutoSizeInputProps,
+  IAutoSizeFieldProps,
 } from './AutoSizeInput.types';
 import type { AutoSizeInputProps } from '@onekeyfe/react-native-auto-size-input';
 
@@ -23,9 +23,12 @@ jest.mock('@onekeyfe/react-native-auto-size-input', () => ({
 jest.mock('react-native-nitro-modules', () => ({
   callback: (fn: unknown) => fn,
 }));
-jest.mock('@onekeyhq/components', () => ({
+jest.mock('../../primitives/Haptics', () => ({
+  Haptics: { warning: jest.fn() },
+}));
+jest.mock('../../hooks/useStyle', () => ({ useThemeName: () => 'light' }));
+jest.mock('../../primitives/Stack', () => ({
   Stack: ({ children }: PropsWithChildren) => <div>{children}</div>,
-  useThemeName: () => 'light',
 }));
 jest.mock('@onekeyhq/shared/src/locale/appLocale', () => ({
   appLocale: { intl: { locale: 'en-US' }, onLocaleChange: jest.fn() },
@@ -35,7 +38,7 @@ const { AutoSizeInput } = jest.requireActual<
   typeof import('./AutoSizeInput.native')
 >('./AutoSizeInput.native');
 
-function Amount(props: Partial<IAutoSizeInputProps>) {
+function Amount(props: Partial<IAutoSizeFieldProps>) {
   return (
     <AutoSizeInput
       value="12"
@@ -57,7 +60,7 @@ function Amount(props: Partial<IAutoSizeInputProps>) {
   );
 }
 
-function renderAmount(props: Partial<IAutoSizeInputProps>) {
+function renderAmount(props: Partial<IAutoSizeFieldProps>) {
   return render(<Amount {...props} />);
 }
 

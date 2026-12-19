@@ -1,4 +1,4 @@
-import type { IAmountEditor } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
+import type { IAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 export type ISwapAmountKeypadProps = {

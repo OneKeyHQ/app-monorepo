@@ -4,6 +4,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { useIntl } from 'react-intl';
 
 import {
+  AutoSizeInput,
   Icon,
   Image,
   Input,
@@ -16,6 +17,7 @@ import {
   getFontSize,
 } from '@onekeyhq/components';
 import type {
+  IAmountEditor,
   IImageProps,
   IInputProps,
   IInputRef,
@@ -32,9 +34,12 @@ import type { NUMBER_FORMATTER } from '@onekeyhq/shared/src/utils/numberUtils';
 import { LetterAvatar } from '../LetterAvatar';
 import { SpinningIcon } from '../SpinningIcon';
 
-import { FixedAmountInput } from './FixedAmountInput';
-
-import type { IFixedAmountKeypad } from './FixedAmountInput';
+export type IFixedAmountKeypad = {
+  editor: IAmountEditor;
+  maxDecimals?: number;
+  onFocus?: () => void;
+  onBlur?: () => void;
+};
 
 export type ITokenSelectorPopoverProps = {
   title: string;
@@ -176,10 +181,12 @@ export function AmountInput({
     if (platformEnv.isNative && keypad) {
       return (
         <Stack flex={1} minWidth={0} mt="$1.5" px="$3.5">
-          <FixedAmountInput
-            keypad={keypad}
+          <AutoSizeInput
+            autoSize={false}
+            animated={false}
+            {...keypad}
             value={value ?? ''}
-            onChange={onChange}
+            onChangeText={onChange}
             autoFocus={Boolean(inputProps?.autoFocus)}
             editable={
               !inputProps?.readonly &&

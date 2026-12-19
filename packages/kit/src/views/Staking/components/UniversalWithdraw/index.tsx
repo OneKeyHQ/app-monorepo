@@ -28,6 +28,7 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import {
   AmountKeypad,
@@ -35,7 +36,6 @@ import {
   AmountKeypadShortcut,
   AmountRejectShake,
 } from '@onekeyhq/kit/src/components/AmountKeypad';
-import { useAmountEditor } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
 import {
   PercentageStageOnKeyboard,
   calcPercentBalance,

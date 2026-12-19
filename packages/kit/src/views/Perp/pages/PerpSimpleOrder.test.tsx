@@ -108,9 +108,9 @@ function setManualAmount(
     inputAmount,
   });
 }
-let externalAmountInput: import('@onekeyhq/kit/src/views/Send/components/SendAutoSizeAmountInput/AutoSizeInput.types').IAutoSizeInputProps['onExternalInput'];
+let externalAmountInput: import('@onekeyhq/components/src/forms/AutoSizeInput/AutoSizeInput.types').IAutoSizeInputProps['onExternalInput'];
 let amountEditor:
-  | import('@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor').IAmountEditor
+  | import('@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor').IAmountEditor
   | undefined;
 let pressAmountKey: (key: string) => boolean | void;
 const showOrderConfirmDialog = jest.fn(
@@ -587,8 +587,8 @@ const mocks = {
     ],
     usePerpsTradingPreferencesAtom: () => [{}, setTradingPreferences],
   },
-  '@onekeyhq/kit/src/views/Send/components/SendAutoSizeAmountInput': {
-    SendAutoSizeAmountInput: ({
+  '@onekeyhq/kit/src/components/AmountInput/AutoSizeAmountInput': {
+    AutoSizeAmountInput: ({
       onExternalInput,
       editor,
       value,
@@ -1100,6 +1100,26 @@ it('pastes over just the selected digits of a Perps order', () => {
   expect(view.getByTestId('perps-simple-amount').textContent).toBe('112393');
 });
 
+it('clears and types before a Perps form echoes the cleared amount', () => {
+  const { usePerpsAmountKeypad } = jest.requireActual<
+    typeof import('../hooks/usePerpsAmountKeypad')
+  >('../hooks/usePerpsAmountKeypad');
+  const accept = jest.fn(() => true);
+  const { result } = renderHook(() =>
+    usePerpsAmountKeypad('123', accept, true, 2),
+  );
+  act(() => {
+    result.current.inputProps.editor?.onSelection({
+      value: '123',
+      start: 1,
+      end: 1,
+    });
+    result.current.keyProps.onClear();
+    result.current.keyProps.onKeyPress('9');
+  });
+  expect(accept.mock.calls).toEqual([[''], ['9']]);
+});
+
 it('keeps the native editor attached while the order is locked', () => {
   const { usePerpsAmountKeypad } = jest.requireActual<
     typeof import('../hooks/usePerpsAmountKeypad')
@@ -1110,7 +1130,7 @@ it('keeps the native editor attached while the order is locked', () => {
     { initialProps: true },
   );
   act(() =>
-    result.current.inputProps?.editor.onSelection({
+    result.current.inputProps.editor?.onSelection({
       value: '123',
       start: 1,
       end: 1,
@@ -1119,7 +1139,7 @@ it('keeps the native editor attached while the order is locked', () => {
   rerender(false);
   expect(result.current.inputProps?.editor).toBeDefined();
   act(() =>
-    result.current.inputProps?.onExternalInput({ type: 'key', key: '8' }),
+    result.current.inputProps.onExternalInput?.({ type: 'key', key: '8' }),
   );
   expect(accept).not.toHaveBeenCalled();
   rerender(true);
