@@ -769,6 +769,76 @@ describe('TWAP order details', () => {
     expect(topUpRequest()?.fromAmount).toBe('2.55');
   });
 
+  it.each([
+    ['credit', 'fill', 'arrival'],
+    ['credit', 'arrival', 'fill'],
+    ['fill', 'credit', 'arrival'],
+    ['fill', 'arrival', 'credit'],
+    ['arrival', 'credit', 'fill'],
+    ['arrival', 'fill', 'credit'],
+  ])(
+    'reconciles a partial transfer in order: %s, %s, %s',
+    async (first, second, third) => {
+      mockIncomingFunds = {
+        phase: 'pending',
+        totalAmount: '0.25',
+        arrivedKeys: [],
+      };
+      const { rerender, balance } = openShortOrder();
+      await act(async () => {});
+      let credited = false;
+      let sold = false;
+      let arrived = false;
+      for (const event of [first, second, third]) {
+        if (event === 'arrival') {
+          arrived = true;
+          mockIncomingFunds = {
+            phase: 'arrived',
+            totalAmount: '0.25',
+            arrivedKeys: ['one'],
+          };
+          rerender(<TwapOrderDetailModal />);
+          await act(async () => {});
+          mockIncomingFunds = undefined;
+          rerender(<TwapOrderDetailModal />);
+        } else {
+          if (event === 'fill') {
+            sold = true;
+            const state = confirmedSchedule(mockOrder);
+            mockSnapshot = {
+              ...mockSnapshot,
+              lastState: {
+                ...state,
+                filledParts: 1,
+                executedSellAmount: '500000',
+                parts: state.parts.map((part, i) =>
+                  i === 0
+                    ? {
+                        ...part,
+                        status: ESwapTwapPartStatus.FILLED,
+                        executedSellAmount: '500000',
+                      }
+                    : part,
+                ),
+              },
+            };
+          } else {
+            credited = true;
+          }
+          const remaining = (sold ? 0 : 0.5) + (credited ? 0.25 : 0);
+          balance.mockResolvedValue([
+            { ...mockOrder.fromToken, balanceParsed: String(remaining) },
+          ]);
+          await poll();
+        }
+        if (arrived) {
+          // A 0.25 credit leaves 2.25 short, with the same budget before and after a fill.
+          expect(topUpRequest()?.fromAmount).toBe(credited ? '2.3' : undefined);
+        }
+      }
+    },
+  );
+
   it('holds the prefill until the post-arrival balance arrives, even after the success row disappears', async () => {
     mockIncomingFunds = {
       phase: 'pending',

@@ -16,7 +16,7 @@ import {
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 // Holdings worth less than this are change, not something to fund a buy from.
-export const STOCK_FUNDING_SOURCE_MIN_USD = 5;
+const STOCK_FUNDING_SOURCE_MIN_USD = 5;
 
 // Below this a balance is change left behind by an earlier trade, not money
 // set aside to buy with, and must not pull the default away from the issuer
@@ -65,7 +65,7 @@ export function getStockFundingTokenKey(
   return `${token.networkId}:${normalizeTokenContractAddress(token)}`;
 }
 
-export function getStockFundingTokenValue(token: ISwapToken) {
+function getStockFundingTokenValue(token: ISwapToken) {
   return new BigNumber(
     token.fiatValue ??
       new BigNumber(token.balanceParsed ?? '0')
@@ -211,11 +211,10 @@ export type IStockFundingNetworkHoldings = {
   stableTokenKeys?: ReadonlySet<string>;
 };
 
-// Keep the cross-chain symbol fallback on a classification outage. A TWAP
-// swap on the pay network requires a verified contract.
+// Only the stock flow accepts a symbol fallback on a classification outage.
 export function mergeStockFundingHoldings(
   holdings: IStockFundingNetworkHoldings[],
-  requireVerifiedNetworkId?: string,
+  requireVerified = false,
 ): { tokens: ISwapToken[]; stableTokenKeys: Set<string> } {
   const stableTokenKeys = new Set<string>();
   for (const { tokens, stableTokenKeys: verified } of holdings) {
@@ -224,8 +223,7 @@ export function mergeStockFundingHoldings(
       if (
         verified
           ? verified.has(key)
-          : token.networkId !== requireVerifiedNetworkId &&
-            getStockFundingStablecoinFamily(token.symbol)
+          : !requireVerified && getStockFundingStablecoinFamily(token.symbol)
       ) {
         stableTokenKeys.add(key);
       }
@@ -265,6 +263,7 @@ export function decideStockTopUpSource({
   // Even on a single network, a stable may cover what its native cannot.
   pendingStableCheck?: boolean;
 }): { token: ISwapToken | undefined; settled: boolean } {
+  const gasNetworks = new Set<string>();
   const candidates = tokens.flatMap((token) => {
     const kind = getStockTopUpSourceKind({
       token,
@@ -272,15 +271,28 @@ export function decideStockTopUpSource({
       buyToken,
       stableTokenKeys,
     });
-    if (!kind || (buyToken && isSameStockTopUpAsset(token, buyToken)))
-      return [];
+    if (!kind) return [];
     const balance = new BigNumber(token.balanceParsed ?? '0');
-    const value = getStockFundingTokenValue(token);
-    if (!balance.gt(0) || !value.isFinite() || !value.gt(0)) return [];
-    // A native token cannot all be swapped away: part of it pays the fee.
+    if (!balance.isFinite() || !balance.gt(0)) return [];
     const reserve = new BigNumber(
       (token.isNative ? reserveGasByNetwork?.[token.networkId] : 0) ?? 0,
     );
+    // A native holding can pay the fee even when the TWAP buys that asset.
+    if (token.isNative && balance.gte(reserve))
+      gasNetworks.add(token.networkId);
+    if (buyToken && isSameStockTopUpAsset(token, buyToken)) return [];
+    let value = getStockFundingTokenValue(token);
+    if (!value.isFinite() || !value.gt(0)) {
+      if (
+        !buyToken ||
+        token.isNative ||
+        !stableTokenKeys ||
+        !getStockFundingStablecoinFamily(token.symbol)
+      )
+        return [];
+      const price = new BigNumber(token.price ?? '');
+      value = price.isFinite() && price.gt(0) ? balance.times(price) : balance;
+    }
     const spendable =
       reserve.isFinite() && reserve.gt(0)
         ? value.times(BigNumber.max(0, balance.minus(reserve))).div(balance)
@@ -313,13 +325,24 @@ export function decideStockTopUpSource({
   // When the buy says how much it is short of, a holding that covers it wins
   // over an earlier kind that does not.
   const needed = parseStockTopUpShortfall(neededUsd);
-  const token =
+  const choose = (pool: typeof candidates) =>
     (needed &&
       pick(
-        candidates.filter((candidate) => candidate.spendable.gte(needed)),
+        pool.filter((candidate) => candidate.spendable.gte(needed)),
         true,
       )) ??
-    pick(candidates);
+    pick(pool);
+  // A fee-sponsored route might still work if no source has its own gas.
+  const token =
+    (buyToken &&
+      choose(
+        candidates.filter((item) =>
+          item.token.isNative
+            ? item.spendable.gt(0)
+            : gasNetworks.has(item.token.networkId),
+        ),
+      )) ??
+    choose(candidates);
   return {
     token,
     settled:

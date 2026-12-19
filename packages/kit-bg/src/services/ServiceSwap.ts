@@ -275,10 +275,8 @@ import {
   shouldUpdateSwapHistoryAfterTxState,
 } from './utils/swapHistoryStatusUtils';
 import {
-  STOCK_FUNDING_SOURCE_MIN_USD,
   decideStockTopUpSource,
   getStockFundingTokenKey,
-  getStockFundingTokenValue,
   getStockTopUpAssetFamily,
   isSameStockTopUpAsset,
   isStockPayNetworkFunded,
@@ -2769,7 +2767,7 @@ export default class ServiceSwap extends ServiceBase {
     ]);
     const { tokens, stableTokenKeys } = mergeStockFundingHoldings(
       read,
-      targetNetworkId,
+      Boolean(buyToken),
     );
     // Fee reserves only weigh in when the buy says how much it is short of.
     const nativeNetworkIds = parseStockTopUpShortfall(neededUsd)
@@ -3055,16 +3053,12 @@ export default class ServiceSwap extends ServiceBase {
         tokenListPriority: platformEnv.isNative ? priority : 'unqueued',
         throwOnError: true,
       });
-      const tokens = held.filter(
+      // Only the selector knows whether a small holding covers the order.
+      return held.filter(
         (token) =>
           new BigNumber(token.balanceParsed ?? '0').gt(0) &&
-          (token.isNative ||
-            (Boolean(token.contractAddress) &&
-              getStockFundingTokenValue(token).gte(
-                STOCK_FUNDING_SOURCE_MIN_USD,
-              ))),
+          (token.isNative || Boolean(token.contractAddress)),
       );
-      return tokens;
     },
     {
       max: 200,

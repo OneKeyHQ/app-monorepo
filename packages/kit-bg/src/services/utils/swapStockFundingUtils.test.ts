@@ -209,6 +209,19 @@ describe('stock top-up source selection', () => {
     ).toBe(local);
   });
 
+  it('prefers a bridge with gas to a TWAP stable below the gas reserve', () => {
+    const local = token('USDT', '50', bnb.networkId);
+    const gas = { ...bnb, balanceParsed: '0.001' };
+    const options = {
+      buyToken: bnb,
+      stableTokenKeys: new Set([getStockFundingTokenKey(local)]),
+      neededUsd: '9',
+      reserveGasByNetwork: { [bnb.networkId]: 0.01 },
+    };
+    expect(select([gas, local, eth], options)).toBe(eth);
+    expect(select([gas, local], options)).toBe(local);
+  });
+
   it('takes a small pay network native balance when it covers the shortfall', () => {
     // $18 of BNB is under the $20 asked of it, but pays for $10 in place.
     const smallBnb = { ...bnb, balanceParsed: '0.03' };

@@ -289,6 +289,11 @@ describe('useSwapAddressInfo recipient validation context', () => {
       accountId: 'order-account',
       address: '0xAbCd',
     };
+    const order = {
+      networkId: target.networkId,
+      accountId: target.accountId,
+      userAddress: target.address,
+    };
     const funding = {
       accountKey: 'wallet|index|',
       indexedAccountId: 'index',
@@ -316,6 +321,7 @@ describe('useSwapAddressInfo recipient validation context', () => {
     ) => {
       const account = buildNetworkAccount(id, address);
       account.addressDetail.networkId = networkId;
+      account.indexedAccountId = 'index';
       return account;
     };
 
@@ -331,13 +337,58 @@ describe('useSwapAddressInfo recipient validation context', () => {
       );
     });
 
-    it('resolves the selected account on the order network before enabling a top-up', async () => {
+    it.each([SOURCE_NETWORK, target.networkId])(
+      'uses the saved account after a derivation change on %s',
+      async (networkId) => {
+        mockAccounts[0] = {
+          ...mockAccounts[0],
+          network: { ...mockAccounts[0].network!, id: networkId },
+          account: resolved('preferred', '0xdead', networkId),
+        };
+        const { result, rerender } = renderHook(() =>
+          useSwapAddressInfo(ESwapDirectionType.FROM, { twapOrder: order }),
+        );
+        expect(result.current.address).toBeUndefined();
+        await act(async () => {});
+        expect(result.current.accountInfo?.account?.id).toBe(target.accountId);
+        expect(result.current.address).toBe('0xabcd');
+
+        mockAccounts[0] = {
+          ...mockAccounts[0],
+          indexedAccount: { ...mockAccounts[0].indexedAccount!, id: 'other' },
+        };
+        rerender();
+        expect(result.current.address).toBeUndefined();
+        await act(async () => {});
+        expect(result.current.accountInfo?.account).toBeUndefined();
+        expect(result.current.isAddressInfoReady).toBe(false);
+      },
+    );
+
+    it('requires the exact selected account for non-indexed orders', async () => {
+      mockAccounts[0] = buildActiveAccount('other');
+      mockGetNetworkAccount.mockResolvedValue({
+        ...resolved(target.accountId, target.address),
+        indexedAccountId: undefined,
+      });
+      const { result, rerender } = renderHook(() =>
+        useSwapAddressInfo(ESwapDirectionType.FROM, { twapOrder: order }),
+      );
+      await act(async () => {});
+      expect(result.current.address).toBeUndefined();
+      mockAccounts[0] = buildActiveAccount(target.accountId);
+      rerender();
+      await act(async () => {});
+      expect(result.current.address).toBe(target.address);
+    });
+
+    it('resolves the selected account on the order network for a recovered order', async () => {
       mockGetNetworkAccount.mockResolvedValue(
         resolved(target.accountId, target.address),
       );
       const { result } = renderHook(() =>
         useSwapAddressInfo(ESwapDirectionType.FROM, {
-          twapOrderNetworkId: target.networkId,
+          twapOrder: { ...order, accountId: undefined },
         }),
       );
       expect(result.current.address).toBeUndefined();
