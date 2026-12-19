@@ -9,8 +9,7 @@ import {
 
 import { useIntl } from 'react-intl';
 
-import { Checkbox, SizableText, XStack, YStack } from '@onekeyhq/components';
-import { MOBILE_TRADING_FILTER_CHECKBOX_PROPS } from '@onekeyhq/kit/src/components/mobileTradingFilter';
+import { SizableText, XStack, YStack } from '@onekeyhq/components';
 import { useMobileTradingTabs } from '@onekeyhq/kit/src/components/MobileTradingTabBar';
 import {
   ETabName,
@@ -18,7 +17,6 @@ import {
 } from '@onekeyhq/kit/src/components/tradingTabNames';
 import { TradingTabs } from '@onekeyhq/kit/src/components/TradingTabs';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
-import { useSwapProEnableCurrentSymbolAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { useStockDetail } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/StockDetailContext';
 import {
   buildMarketStockTokenMetadata,
@@ -185,15 +183,12 @@ export function SwapStockPositions({
   const { stockId, tokenVariants } = useStockDetail();
   const { currentStockToken } = useSwapStockTradeContext();
   const selection = useSwapStockSelection();
-  const [onlyCurrent, setOnlyCurrent] = useSwapProEnableCurrentSymbolAtom();
   const matchesListing = useCallback(
-    (token: ISwapToken, includeTicker: boolean) =>
+    (token: ISwapToken) =>
       Boolean(
         stockId &&
         (resolveMarketStockId(token) === stockId ||
-          (includeTicker &&
-            token.stock?.underlyingAssetTicker?.trim().toUpperCase() ===
-              stockId)),
+          token.stock?.underlyingAssetTicker?.trim().toUpperCase() === stockId),
       ) ||
       tokenVariants.some((variant) =>
         equalTokenNoCaseSensitive({ token1: variant, token2: token }),
@@ -212,7 +207,7 @@ export function SwapStockPositions({
       const shouldFillStockId =
         !resolveMarketStockId(token) &&
         listingId &&
-        (matchesTicket || (token.stock && matchesListing(token, true)));
+        (matchesTicket || (token.stock && matchesListing(token)));
       void selection?.selectToken(
         shouldFillStockId
           ? {
@@ -226,23 +221,20 @@ export function SwapStockPositions({
   );
   const filterToken = useMemo(
     () =>
-      lockToCurrentStock || (mobile && onlyCurrent && currentStockToken)
+      lockToCurrentStock
         ? positions?.positionTokenList.filter(
             (token) =>
               equalTokenNoCaseSensitive({
                 token1: token,
                 token2: currentStockToken,
               }) ||
-              ((!lockToCurrentStock || stockId) &&
-                matchesListing(token, Boolean(lockToCurrentStock))),
+              (Boolean(stockId) && matchesListing(token)),
           )
         : undefined,
     [
       currentStockToken,
       lockToCurrentStock,
       matchesListing,
-      mobile,
-      onlyCurrent,
       positions?.positionTokenList,
       stockId,
     ],
@@ -252,6 +244,7 @@ export function SwapStockPositions({
     <YStack
       testID={mobile ? 'swap-stock-my-positions' : 'swap-stock-all-positions'}
       p={mobile ? '$0' : '$4'}
+      pt={mobile ? '$1' : '$4'}
       borderWidth={mobile ? 0 : 1}
       borderColor="$borderSubdued"
       borderRadius={mobile ? '$0' : '$5'}
@@ -264,21 +257,6 @@ export function SwapStockPositions({
         <SizableText size="$bodyLgMedium">
           {intl.formatMessage({ id: ETranslations.title_all_positions })}
         </SizableText>
-      ) : null}
-      {mobile && !lockToCurrentStock ? (
-        <Checkbox
-          {...MOBILE_TRADING_FILTER_CHECKBOX_PROPS}
-          testID="swap-toggle-swap-pro-enable-current-symbol-checkbox"
-          label={intl.formatMessage({ id: ETranslations.stocks_current_stock })}
-          value={onlyCurrent}
-          onChange={(value) => setOnlyCurrent(value === true)}
-          containerProps={{
-            ...MOBILE_TRADING_FILTER_CHECKBOX_PROPS.containerProps,
-            pt: '$2',
-            pb: '$1',
-          }}
-          shouldStopPropagation
-        />
       ) : null}
       <SwapProPositionsList
         positionTokenList={positions.positionTokenList}
