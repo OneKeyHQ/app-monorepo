@@ -366,10 +366,13 @@ export const useRouterConfig = (seedColdStartOnboarding = false) => {
   return useMemo(() => {
     // Execute it before component mount.
     registerDeepLinking();
+    const desktopOnReady = platformEnv.isDesktop
+      ? registerDeepLinking
+      : undefined;
     return {
       routerConfig: rootRouter,
       containerProps: {
-        onReady: platformEnv.isExtensionUiExpandTab ? onReady : undefined,
+        onReady: platformEnv.isExtensionUiExpandTab ? onReady : desktopOnReady,
         documentTitle: {
           // The document title is the browser tab label on web only. On
           // desktop it becomes the native window title and on the extension

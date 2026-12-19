@@ -1,5 +1,10 @@
 import { openDB } from 'idb';
 
+import {
+  APP_RESET_CONTROL_NAME,
+  APP_RESET_PENDING_KEY as KEY,
+  APP_RESET_CONTROL_STORE as STORE,
+} from '@onekeyhq/shared/src/consts/appResetConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
 import {
@@ -8,9 +13,7 @@ import {
   listenForAppReset as listenForBrowserAppReset,
 } from './appResetBrowserEffects';
 
-export const APP_RESET_CONTROL_NAME = 'onekey-app-reset-control';
-const STORE = 'control';
-const KEY = 'pending';
+export { APP_RESET_CONTROL_NAME };
 const WALLET_CONNECT_RESET_GENERATION_KEY = 'wallet-connect-reset-generation';
 const WALLET_MIGRATION_BLOCK_KEY = 'wallet-migration-block';
 const PRIVACY_CLEANUP_KEY = 'privacy-chain-cleanup';

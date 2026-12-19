@@ -119,6 +119,39 @@ describe('ServiceBootstrap Desktop app session restore', () => {
     }
   });
 
+  it.each([false, true])(
+    'waits for reset recovery before critical initialization (restarting: %s)',
+    async (restarting) => {
+      const decision = Promise.withResolvers<boolean>();
+      const waiting = Promise.withResolvers<void>();
+      const waitForAppResetDecision = jest.fn(() => {
+        waiting.resolve();
+        return decision.promise;
+      });
+      const service = buildService();
+      service.backgroundApi = {
+        ...service.backgroundApi,
+        serviceApp: { waitForAppResetDecision },
+      } as unknown as ServiceBootstrap['backgroundApi'];
+      const restore = jest.spyOn(
+        localDb,
+        'restoreHyperLiquidAgentSecretSession',
+      );
+      const initSystemLocale = jest.spyOn(
+        service.backgroundApi.serviceSetting,
+        'initSystemLocale',
+      );
+
+      const init = service.initCritical();
+      await waiting.promise;
+      expect(restore).not.toHaveBeenCalled();
+      decision.resolve(restarting);
+      await init;
+      expect(restore).toHaveBeenCalledTimes(restarting ? 0 : 1);
+      expect(initSystemLocale).toHaveBeenCalledTimes(restarting ? 0 : 1);
+    },
+  );
+
   it('keeps Never unlocked after renderer reload without an HLE session', async () => {
     const getAppSessionUnlocked = jest.fn(async () => true);
     Object.defineProperty(globalThis, 'desktopApiProxy', {

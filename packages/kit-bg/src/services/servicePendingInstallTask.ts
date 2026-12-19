@@ -1,5 +1,6 @@
 import type {
   IAppUpdateInstallTaskPayload,
+  IIgnoredUpdateTargetInfo,
   IJsBundleSwitchTaskPayload,
   IPendingInstallTask,
   IResponseAppUpdateInfo,
@@ -11,6 +12,7 @@ import {
   EPendingInstallTaskType,
   EUpdateFileType,
   EUpdateStrategy,
+  PLACEHOLDER_SIGNATURE,
   getUpdateFileType,
   isAutoUpdateStrategy,
   resolveUpdateDecision,
@@ -44,10 +46,9 @@ import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 import { EAppSyncStorageKeys } from '@onekeyhq/shared/src/storage/syncStorageKeys';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import type { IDesktopFailedOtaBundles } from '@onekeyhq/shared/types/desktop';
 
 import { appUpdatePersistAtom } from '../states/jotai/atoms';
-
-export const PLACEHOLDER_SIGNATURE = 'dev-no-signature';
 
 export function isMatchingDownloadedRelease({
   event,
@@ -301,18 +302,109 @@ class ServicePendingInstallTask {
     return requestSeq || Date.now() * 1000 + fallbackSeq;
   }
 
-  private pruneIgnoredTargets(
-    ignoredTargets: Record<
-      string,
-      { reason: string; createdAt: number; expiresAt: number }
-    >,
-    now: number,
+  private async getQuarantineBuildNumber(): Promise<string | undefined> {
+    if (!platformEnv.isDesktop) return platformEnv.buildNumber || '';
+    try {
+      return await BundleUpdate.getNativeBuildNumber();
+    } catch {
+      // A failed IPC read cannot establish that an existing quarantine is stale.
+      return undefined;
+    }
+  }
+
+  private readFailedOtaTargets(
+    nativeBuildNumber: string | undefined,
+    includeUnconfirmedBuild = false,
   ) {
-    const entries = Object.entries(ignoredTargets)
-      .filter(([, info]) => info.expiresAt > now)
+    const matchingBuild = (build: unknown) =>
+      typeof build === 'string' &&
+      (build === nativeBuildNumber ||
+        (includeUnconfirmedBuild && nativeBuildNumber === undefined));
+    const failed = new Map<
+      string,
+      { appVersion: string; bundleVersion: string; buildNumber?: string }
+    >();
+    const shellVersion = platformEnv.version;
+    if (!shellVersion) return failed;
+    const add = (
+      appVersion: string,
+      version: unknown,
+      buildNumber?: string,
+    ) => {
+      if (
+        typeof version === 'string' &&
+        /^[A-Za-z0-9._-]+$/.test(version) &&
+        !version.includes('..')
+      ) {
+        failed.set(
+          this.getTargetKey({
+            targetAppVersion: appVersion,
+            targetBundleVersion: version,
+          }),
+          { appVersion, bundleVersion: version, buildNumber },
+        );
+      }
+    };
+    const legacy = appStorage.syncStorage.getObject<{
+      appVersion?: string;
+      bundleVersion?: unknown;
+      buildNumber?: string;
+    }>(EAppSyncStorageKeys.onekey_failed_ota_bundle);
+    if (
+      legacy &&
+      legacy.appVersion === shellVersion &&
+      (legacy.buildNumber === undefined || matchingBuild(legacy.buildNumber))
+    ) {
+      add(legacy.appVersion, legacy.bundleVersion, legacy.buildNumber);
+    }
+    const recorded = platformEnv.isDesktop
+      ? appStorage.syncStorage.getObject<Partial<IDesktopFailedOtaBundles>>(
+          EAppSyncStorageKeys.onekey_failed_ota_bundles,
+        )
+      : undefined;
+    if (
+      recorded &&
+      recorded.appVersion === shellVersion &&
+      typeof recorded.buildNumber === 'string' &&
+      matchingBuild(recorded.buildNumber) &&
+      Array.isArray(recorded.bundleVersions)
+    ) {
+      for (const version of recorded.bundleVersions) {
+        add(recorded.appVersion, version, recorded.buildNumber);
+      }
+    }
+    return failed;
+  }
+
+  private isCurrentIgnoredTarget(
+    info: IIgnoredUpdateTargetInfo,
+    now: number,
+    nativeBuildNumber: string | undefined,
+  ): boolean {
+    return (
+      info.expiresAt > now &&
+      (info.nativeBuildNumber === undefined ||
+        nativeBuildNumber === undefined ||
+        info.nativeBuildNumber === nativeBuildNumber)
+    );
+  }
+
+  private pruneIgnoredTargets(
+    ignoredTargets: Record<string, IIgnoredUpdateTargetInfo>,
+    now: number,
+    nativeBuildNumber: string | undefined,
+  ) {
+    const entries = Object.entries(ignoredTargets).filter(([, info]) =>
+      this.isCurrentIgnoredTarget(info, now, nativeBuildNumber),
+    );
+    const quarantined = entries.filter(
+      ([, info]) => info.reason === 'BOOT_FAILED',
+    );
+    const ignored = entries
+      .filter(([, info]) => info.reason !== 'BOOT_FAILED')
       .toSorted((a, b) => b[1].createdAt - a[1].createdAt)
       .slice(0, MAX_IGNORED_TARGETS);
-    return Object.fromEntries(entries);
+    return Object.fromEntries([...quarantined, ...ignored]);
   }
 
   private pruneFullFlowRetryByTarget(
@@ -337,30 +429,15 @@ class ServicePendingInstallTask {
     processStartedAt?: number;
   } = {}) {
     const now = Date.now();
-    const failedTarget = appStorage.syncStorage.getObject<{
-      appVersion?: unknown;
-      bundleVersion?: unknown;
-    }>(EAppSyncStorageKeys.onekey_failed_ota_bundle);
-    const failedAppVersion = failedTarget?.appVersion;
-    const failedBundleVersion = failedTarget?.bundleVersion;
-    const failedTargetKey =
-      typeof failedAppVersion === 'string' &&
-      failedAppVersion === platformEnv.version &&
-      typeof failedBundleVersion === 'string' &&
-      /^[A-Za-z0-9._-]+$/.test(failedBundleVersion) &&
-      !failedBundleVersion.includes('..')
-        ? this.getTargetKey({
-            targetAppVersion: failedAppVersion,
-            targetBundleVersion: failedBundleVersion,
-          })
-        : undefined;
+    const nativeBuildNumber = await this.getQuarantineBuildNumber();
+    const failedTargets = this.readFailedOtaTargets(nativeBuildNumber);
     const activeTraceId = traceId || 'n/a';
     const activeRequestSeq = requestSeq ?? null;
     const activeProcessStartedAt = processStartedAt ?? now;
     let updaterInvoked = false;
     // The native rollback marker persists across launches; only the first
     // quarantine of a target is a new startup rollback worth reporting.
-    let isNewQuarantine = false;
+    const newQuarantines = new Set<string>();
     this.logPendingTaskTrace({
       traceId: activeTraceId,
       requestSeq: activeRequestSeq,
@@ -369,27 +446,30 @@ class ServicePendingInstallTask {
     });
     await appUpdatePersistAtom.set((prev) => {
       updaterInvoked = true;
+      newQuarantines.clear();
       const ignoredTargets = this.pruneIgnoredTargets(
         prev.ignoredTargets || {},
         now,
+        nativeBuildNumber,
       );
-      if (failedTargetKey) {
-        // A target ignored for another reason (e.g. retry exhaustion) has not
-        // been reported as a startup rollback yet.
-        isNewQuarantine =
-          ignoredTargets[failedTargetKey]?.reason !== 'BOOT_FAILED';
-        // Keep a crashed target quarantined for this native app version.
-        ignoredTargets[failedTargetKey] = {
+      for (const [key, target] of failedTargets) {
+        const previous = ignoredTargets[key];
+        if (previous?.reason !== 'BOOT_FAILED') newQuarantines.add(key);
+        ignoredTargets[key] = {
           reason: 'BOOT_FAILED',
-          createdAt: ignoredTargets[failedTargetKey]?.createdAt ?? now,
+          createdAt: previous?.createdAt ?? now,
           expiresAt: Number.MAX_SAFE_INTEGER,
+          nativeBuildNumber: target.buildNumber ?? previous?.nativeBuildNumber,
         };
       }
       const isFailedBundle =
-        failedTargetKey &&
-        prev.latestVersion === failedAppVersion &&
-        prev.jsBundleVersion === failedBundleVersion &&
-        getUpdateFileType(prev) === EUpdateFileType.jsBundle;
+        getUpdateFileType(prev) === EUpdateFileType.jsBundle &&
+        failedTargets.has(
+          this.getTargetKey({
+            targetAppVersion: prev.latestVersion || '',
+            targetBundleVersion: prev.jsBundleVersion || '',
+          }),
+        );
       return {
         ...prev,
         ...(isFailedBundle
@@ -416,33 +496,38 @@ class ServicePendingInstallTask {
         ),
       };
     });
-    if (failedTargetKey) {
-      const parsedFailedBundle = Number(failedBundleVersion);
-      if (
-        isNewQuarantine &&
-        typeof failedAppVersion === 'string' &&
-        Number.isFinite(parsedFailedBundle) &&
-        parsedFailedBundle > 0
-      ) {
+    for (const key of newQuarantines) {
+      const target = failedTargets.get(key);
+      const bundleVersion = Number(target?.bundleVersion);
+      if (target && Number.isFinite(bundleVersion) && bundleVersion > 0) {
         this.reportInstallFailure({
           category: 'hotUpdate',
-          targetVersion: failedAppVersion,
-          bundleVersion: parsedFailedBundle,
+          targetVersion: target.appVersion,
+          bundleVersion,
           errorCode: 'STARTUP_ROLLBACK',
           errorSample: 'BOOT_FAILED',
         });
       }
+    }
+    if (failedTargets.size) {
       // Read and delete synchronously so a different task cannot replace it
       // between the target check and the storage mutation.
       const task = appStorage.syncStorage.getObject<IPendingInstallTask>(
         EAppSyncStorageKeys.onekey_pending_install_task,
       );
-      if (
-        task?.type === EPendingInstallTaskType.jsBundleSwitch &&
-        task.targetAppVersion === failedAppVersion &&
-        task.targetBundleVersion === failedBundleVersion
-      ) {
-        await clearPendingInstallTask();
+      if (task?.type === EPendingInstallTaskType.jsBundleSwitch) {
+        const target = failedTargets.get(this.getTargetKey(task));
+        if (
+          target &&
+          task.action === PENDING_ACTION_SWITCH_BUNDLE &&
+          task.scheduledEnvAppVersion === target.appVersion &&
+          (target.buildNumber === undefined ||
+            task.scheduledEnvBuildNumber === target.buildNumber) &&
+          task.payload?.appVersion === target.appVersion &&
+          task.payload.bundleVersion === target.bundleVersion
+        ) {
+          await clearPendingInstallTask();
+        }
       }
     }
     this.logPendingTaskTrace({
@@ -457,7 +542,9 @@ class ServicePendingInstallTask {
   private async resetTargetControlState(targetKey: string) {
     await appUpdatePersistAtom.set((prev) => {
       const nextIgnoredTargets = { ...prev.ignoredTargets };
-      delete nextIgnoredTargets[targetKey];
+      if (nextIgnoredTargets[targetKey]?.reason !== 'BOOT_FAILED') {
+        delete nextIgnoredTargets[targetKey];
+      }
       const nextFullFlowRetryByTarget = { ...prev.fullFlowRetryByTarget };
       delete nextFullFlowRetryByTarget[targetKey];
       delete nextFullFlowRetryByTarget[
@@ -497,22 +584,28 @@ class ServicePendingInstallTask {
     traceId: string,
   ) {
     const now = Date.now();
+    const nativeBuildNumber = await this.getQuarantineBuildNumber();
     await appUpdatePersistAtom.set((prev) => {
-      const ignoredTargets = this.pruneIgnoredTargets(
-        {
-          ...prev.ignoredTargets,
-          [targetKey]: {
-            reason,
-            createdAt: now,
-            expiresAt: now + IGNORED_TARGET_TTL_MS,
-          },
-        },
-        now,
-      );
+      const ignoredTargets = { ...prev.ignoredTargets };
+      const previous = ignoredTargets[targetKey];
+      if (
+        previous?.reason !== 'BOOT_FAILED' ||
+        !this.isCurrentIgnoredTarget(previous, now, nativeBuildNumber)
+      ) {
+        ignoredTargets[targetKey] = {
+          reason,
+          createdAt: now,
+          expiresAt: now + IGNORED_TARGET_TTL_MS,
+        };
+      }
       return {
         ...prev,
         freezeUntil: now + TASK_FUSE_DURATION_MS,
-        ignoredTargets,
+        ignoredTargets: this.pruneIgnoredTargets(
+          ignoredTargets,
+          now,
+          nativeBuildNumber,
+        ),
       };
     });
     defaultLogger.app.appUpdate.updateControlFrozenOrIgnored(
@@ -748,6 +841,7 @@ class ServicePendingInstallTask {
     options?: { isForceUpdate?: boolean },
   ) {
     const now = Date.now();
+    const nativeBuildNumber = await this.getQuarantineBuildNumber();
     const appInfo = await appUpdatePersistAtom.get();
     if (!options?.isForceUpdate && (appInfo.freezeUntil || 0) > now) {
       if (emitLog) {
@@ -764,9 +858,11 @@ class ServicePendingInstallTask {
     }
     const ignored = appInfo.ignoredTargets?.[targetKey];
     if (
-      ignored &&
-      ignored.expiresAt > now &&
-      (!options?.isForceUpdate || ignored.reason === 'BOOT_FAILED')
+      (ignored &&
+        this.isCurrentIgnoredTarget(ignored, now, nativeBuildNumber) &&
+        (!options?.isForceUpdate || ignored.reason === 'BOOT_FAILED')) ||
+      (platformEnv.isDesktop &&
+        this.readFailedOtaTargets(nativeBuildNumber, true).has(targetKey))
     ) {
       if (emitLog) {
         defaultLogger.app.appUpdate.pendingTaskUpsertDecision({
@@ -2030,6 +2126,16 @@ class ServicePendingInstallTask {
         return;
       }
 
+      if (
+        platformEnv.isDesktop &&
+        task.type === EPendingInstallTaskType.jsBundleSwitch &&
+        task.status === EPendingInstallTaskStatus.pending &&
+        task.nextRetryAt &&
+        task.nextRetryAt > now
+      ) {
+        return;
+      }
+
       if (task.status === EPendingInstallTaskStatus.appliedWaitingVerify) {
         const aligned = this.isTaskTargetAligned(task);
         // If target is already aligned, clear immediately — no grace period
@@ -2195,6 +2301,16 @@ class ServicePendingInstallTask {
           clearReason: 'scheduled_env_mismatch',
           level: 'warn',
         });
+        return;
+      }
+
+      if (
+        platformEnv.isDesktop &&
+        task.type === EPendingInstallTaskType.jsBundleSwitch &&
+        this.readFailedOtaTargets(nativeBuildNumber).has(targetKey)
+      ) {
+        // A legacy task without a build stamp can be ineligible for cleanup.
+        // It must still never reactivate a quarantined target.
         return;
       }
 

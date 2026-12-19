@@ -7,6 +7,10 @@ on:
         description: 'PR number to build (optional, builds from PR head ref)'
         required: false
         type: string
+      desktop_target_run_id:
+        description: 'Successful release-desktop-all run ID for the native shell targeted by a desktop bundle (required for PR and bundle-dev)'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -479,14 +483,45 @@ jobs:
         if: always() && steps.dependencies.outcome != 'skipped'
         run: python3 .github/scripts/ci-dependencies.py cleanup
 
-  desktop-bundle:
+  resolve-desktop-target:
     needs: prepare-params
-    if: ${{ !cancelled() && !failure() }}
+    if: >-
+      ${{ needs.prepare-params.result == 'success' &&
+        (inputs.pr_number || inputs.desktop_target_run_id || needs.prepare-params.outputs.build_source == 'bundle-dev') }}
+    runs-on: ubuntu-24.04
+    outputs:
+      app_version: ${{ steps.target.outputs.app_version }}
+      build_number: ${{ steps.target.outputs.build_number }}
+    steps:
+      - name: Checkout protected dispatch source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Resolve native desktop build
+        id: target
+        uses: ./.github/actions/resolve-desktop-bundle-target
+        with:
+          token: ${{ github.token }}
+          target_run_id: ${{ inputs.desktop_target_run_id }}
+          fixed_build_number: ${{ needs.prepare-params.outputs.build_source == 'bundle-release' && needs.prepare-params.outputs.build_number || '' }}
+
+  desktop-bundle:
+    needs: [prepare-params, resolve-desktop-target]
+    if: >-
+      ${{ !cancelled() && needs.prepare-params.result == 'success' &&
+        ((needs.resolve-desktop-target.result == 'success' &&
+          needs.resolve-desktop-target.outputs.app_version && needs.resolve-desktop-target.outputs.build_number) ||
+          (needs.resolve-desktop-target.result == 'skipped' && needs.prepare-params.outputs.build_source == 'bundle-release' &&
+            !inputs.pr_number && !inputs.desktop_target_run_id)) }}
     uses: ./.github/workflows/release-desktop-bundle.yml
     with:
       build_number: ${{ needs.prepare-params.outputs.build_number }}
       build_bundle_version: ${{ needs.prepare-params.outputs.build_bundle_version }}
       build_source: ${{ needs.prepare-params.outputs.build_source }}
+      target_app_version: ${{ needs.resolve-desktop-target.outputs.app_version }}
+      target_build_number: ${{ needs.resolve-desktop-target.outputs.build_number }}
       branch: ${{ needs.prepare-params.outputs.branch }}
       commit: ${{ needs.prepare-params.outputs.commit }}
       checkout_ref: ${{ needs.prepare-params.outputs.commit }}

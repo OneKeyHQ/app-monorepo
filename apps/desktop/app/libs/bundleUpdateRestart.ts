@@ -34,7 +34,7 @@ export function relaunchDesktopApp(
 }
 
 // Single choke point for "restart the app to load the just-written bundle".
-// The active bundle pointer (store.setUpdateBundleData) must already be
+// The active bundle pointer (store.activateOtaBundle) must already be
 // written before calling this.
 // - Normal builds: hard restart (destroy renderer + relaunch process).
 // - MAS / Mac App Store builds: app.relaunch() is forbidden by the sandbox,

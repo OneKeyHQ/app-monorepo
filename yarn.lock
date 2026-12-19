@@ -11074,6 +11074,7 @@ __metadata:
     electron-store: "npm:^8.2.0"
     esbuild: "npm:0.27.2"
     glob: "npm:^7.2.0"
+    parse5: "npm:7.1.2"
     rimraf: "npm:3.0.2"
     semver: "npm:7.5.4"
   languageName: unknown
@@ -41836,7 +41837,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"parse5@npm:^7.0.0, parse5@npm:^7.1.1":
+"parse5@npm:7.1.2, parse5@npm:^7.0.0, parse5@npm:^7.1.1":
   version: 7.1.2
   resolution: "parse5@npm:7.1.2"
   dependencies:

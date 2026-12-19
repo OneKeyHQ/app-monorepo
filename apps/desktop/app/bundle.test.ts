@@ -45,6 +45,7 @@ jest.mock('./libs/store', () => ({
   setFallbackUpdateBundleData: jest.fn(),
 }));
 
+import { app } from 'electron';
 import * as openpgp from 'openpgp';
 
 import {
@@ -52,10 +53,10 @@ import {
   calculateSHA256,
   checkFileHash,
   checkFileSha512,
-  getBundleIndexHtmlPath,
   getMetadata,
   lastSHA256FailureReason,
   parseMetadataBuffer,
+  readDesktopMetadataFileSha256,
   readMetadataFileSha256,
   readVerifiedBundleFile,
   testExtractedSha256FromVerifyAscFile,
@@ -67,9 +68,17 @@ import {
   clearUpdateBundleData,
   getDevSettingsEnabled,
   getSkipGPGVerification,
-  setNativeVersion,
 } from './libs/store';
 import { createVerifiedFileCache } from './libs/verifiedFileCache';
+
+const originalBuildNumber = process.env.BUILD_NUMBER;
+beforeEach(() => {
+  process.env.BUILD_NUMBER = '2026032032';
+});
+afterEach(() => {
+  if (originalBuildNumber === undefined) delete process.env.BUILD_NUMBER;
+  else process.env.BUILD_NUMBER = originalBuildNumber;
+});
 
 // --- Helpers ---
 
@@ -277,6 +286,7 @@ describe('testExtractedSha256FromVerifyAscFile', () => {
       }),
     ).rejects.toThrow('Signed metadata appVersion mismatch');
 
+    jest.spyOn(app, 'getVersion').mockReturnValueOnce('6.1.0');
     await expect(
       verifyMetadataFileSha256({
         appVersion: '6.1.0',
@@ -364,7 +374,7 @@ describe('testExtractedSha256FromVerifyAscFile', () => {
   });
 });
 
-test('checkFileHash clears update bundle data when tampered or missing file is detected', () => {
+test('checkFileHash rejects a missing file without mutating the OTA pointer', () => {
   jest.mocked(clearUpdateBundleData).mockClear();
   expect(() =>
     checkFileHash({
@@ -373,8 +383,8 @@ test('checkFileHash clears update bundle data when tampered or missing file is d
       driveLetter: '',
       url: 'index.html',
     }),
-  ).toThrow('File index.html sha512 mismatch');
-  expect(clearUpdateBundleData).toHaveBeenCalled();
+  ).toThrow(/ENOENT/);
+  expect(clearUpdateBundleData).not.toHaveBeenCalled();
 });
 
 test.each(['constructor', 'toString', 'valueOf', '__proto__'])(
@@ -482,16 +492,6 @@ describe('checkFileHash Windows file URL regression (#13329)', () => {
   });
 });
 
-test('getBundleIndexHtmlPath clears bundle data when appVersion mismatches currentAppVersion', () => {
-  jest.mocked(clearUpdateBundleData).mockClear();
-  jest.mocked(setNativeVersion).mockClear();
-  expect(
-    getBundleIndexHtmlPath({ appVersion: '2.0.0', bundleVersion: '10' }),
-  ).toBeUndefined();
-  expect(clearUpdateBundleData).toHaveBeenCalledTimes(1);
-  expect(setNativeVersion).toHaveBeenCalledWith('1.0.0');
-});
-
 test('getMetadata enforces GPG verification unless both build env and devSetting skipGPG are enabled', async () => {
   const prevEnv = process.env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION;
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bundle-meta-'));
@@ -564,6 +564,7 @@ test('getMetadata reads metadata.json once and parses the verified buffer withou
           sha256: expectedSha256,
           appVersion: '1.0.0',
           bundleVersion: '7701116',
+          buildNumber: '2026032032',
           appType: 'electron',
         }),
     } as unknown as openpgp.CleartextMessage);
@@ -591,6 +592,83 @@ test('getMetadata reads metadata.json once and parses the verified buffer withou
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test.each(['EACCES', 'EPERM', 'EBUSY', 'EMFILE'])(
+  'exposes %s from a signed resource read while preserving the boolean check',
+  (code) => {
+    const filePath = createTempFile('signed resource');
+    const sha512 = crypto
+      .createHash('sha512')
+      .update('signed resource')
+      .digest('hex');
+    const fileName = path.basename(filePath);
+    const open = fs.openSync;
+    const spy = jest
+      .spyOn(fs, 'openSync')
+      .mockImplementation((file, ...args) => {
+        if (file === filePath)
+          throw Object.assign(new Error('fixture read failed'), { code });
+        return open(file, ...args);
+      });
+    try {
+      expect(() =>
+        readVerifiedBundleFile({
+          bundleDirPath: path.dirname(filePath),
+          metadata: { [fileName]: sha512 },
+          driveLetter: '',
+          url: fileName,
+        }),
+      ).toThrow(`Could not read bundle: ${code}`);
+      expect(checkFileSha512(filePath, sha512)).toBe(false);
+    } finally {
+      spy.mockRestore();
+      fs.unlinkSync(filePath);
+    }
+  },
+);
+
+test.each(['missing', 'directory', 'file symlink', 'parent symlink'])(
+  'reports a signed resource with a %s as a structural failure',
+  (replacement) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bundle-structure-'));
+    try {
+      const bundleDirPath = path.join(root, 'build');
+      const assetDir = path.join(bundleDirPath, 'static');
+      const content = 'signed bytes';
+      const filePath = path.join(assetDir, 'script.js');
+      fs.mkdirSync(assetDir, { recursive: true });
+      fs.writeFileSync(filePath, content);
+      const params = {
+        bundleDirPath,
+        metadata: {
+          'static/script.js': crypto
+            .createHash('sha512')
+            .update(content)
+            .digest('hex'),
+        },
+        driveLetter: '',
+        url: 'static/script.js',
+      };
+      expect(readVerifiedBundleFile(params).buffer.toString()).toBe(content);
+      const alternateDir = path.join(root, 'alternate');
+      fs.mkdirSync(alternateDir);
+      fs.writeFileSync(path.join(alternateDir, 'script.js'), content);
+      fs.rmSync(filePath);
+      if (replacement === 'directory') fs.mkdirSync(filePath);
+      if (replacement === 'file symlink')
+        fs.symlinkSync(path.join(alternateDir, 'script.js'), filePath);
+      if (replacement === 'parent symlink') {
+        fs.rmdirSync(assetDir);
+        fs.symlinkSync(alternateDir, assetDir, 'junction');
+      }
+      expect(() => readVerifiedBundleFile(params)).toThrow(
+        expect.objectContaining({ kind: 'structure' }),
+      );
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test('readVerifiedBundleFile reads file once and returns the verified buffer', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bundle-read-once-'));
@@ -747,19 +825,32 @@ test('readMetadataFileSha256 rejects empty expected appVersion or bundleVersion'
   ).rejects.toThrow('Signed metadata bundleVersion mismatch');
 });
 
-test.each(['../outside', 'bad/version', 'a..b'])(
-  'falls back to the built-in bundle for an invalid persisted pointer %s',
-  (bundleVersion) => {
-    jest.mocked(clearUpdateBundleData).mockClear();
-    const exists = jest.spyOn(fs, 'existsSync');
-    try {
-      expect(
-        getBundleIndexHtmlPath({ appVersion: '1.0.0', bundleVersion }),
-      ).toBeUndefined();
-      expect(clearUpdateBundleData).toHaveBeenCalledTimes(1);
-      expect(exists).not.toHaveBeenCalled();
-    } finally {
-      exists.mockRestore();
-    }
-  },
-);
+test('requires signed proof of the native build when explicitly requested', async () => {
+  const expected = {
+    appVersion: '6.1.0',
+    bundleVersion: '7701116',
+    buildNumber: '2026032032',
+  };
+  await expect(readMetadataFileSha256(TEST_SIGNATURE, expected)).resolves.toBe(
+    'bf3734ac6e59388fe23c40ce2960b6fd197c596af05dd08b3ccc8b201b78c52b',
+  );
+  await expect(
+    readMetadataFileSha256(TEST_SIGNATURE, {
+      ...expected,
+      buildNumber: '2026032033',
+    }),
+  ).rejects.toThrow('Signed metadata buildNumber mismatch');
+});
+
+it('rejects an otherwise valid desktop signature from another native build', async () => {
+  const identity = { appVersion: '6.1.0', bundleVersion: '7701116' };
+  jest.spyOn(app, 'getVersion').mockReturnValueOnce(identity.appVersion);
+  await expect(
+    readDesktopMetadataFileSha256(TEST_SIGNATURE, identity),
+  ).resolves.toMatch(/^[a-f0-9]{64}$/);
+  process.env.BUILD_NUMBER = '2026032033';
+  jest.spyOn(app, 'getVersion').mockReturnValueOnce(identity.appVersion);
+  await expect(
+    readDesktopMetadataFileSha256(TEST_SIGNATURE, identity),
+  ).rejects.toThrow('Signed metadata buildNumber mismatch');
+});

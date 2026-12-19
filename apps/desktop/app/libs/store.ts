@@ -6,20 +6,30 @@ import logger from 'electron-log/main';
 import Store from 'electron-store';
 import semver from 'semver';
 
+import { PLACEHOLDER_SIGNATURE } from '@onekeyhq/shared/src/appUpdate/type';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   SECURE_STORAGE_PERMANENT_READ_ERROR_NAME,
   buildSecureStoragePermanentReadErrorMessage,
 } from '@onekeyhq/shared/src/storage/secureStorage/types';
+import { EAppSyncStorageKeys } from '@onekeyhq/shared/src/storage/syncStorageKeys';
 import { EDesktopStoreKeys } from '@onekeyhq/shared/types/desktop';
 import type {
+  IDesktopBootAttempt,
+  IDesktopFailedOtaBundles,
   IDesktopStoreFallbackUpdateBundleData,
   IDesktopStoreMap,
   IDesktopStoreNetworkThrottle,
   IDesktopStoreUpdateBundleData,
 } from '@onekeyhq/shared/types/desktop';
 
-import { assertSafeBundleVersion } from './bundlePaths';
+import { DESKTOP_BOOT_FAIL_THRESHOLD } from './bootFailRecovery';
+import {
+  assertSafeBundleVersion,
+  getBundleCacheRoot,
+  parseOtaBundleData,
+  resolveBundleExtractDir,
+} from './bundlePaths';
 
 // OneKey.json is frozen: do not add fields. Put new state in a dedicated store.
 // Keep existing preferences, encrypted data, and instance metadata here.
@@ -58,12 +68,16 @@ const storeByKey = {
   [EDesktopStoreKeys.UpdateBuildNumber]: updateStateStore,
   [EDesktopStoreKeys.UpdateBundleData]: updateStateStore,
   [EDesktopStoreKeys.FallbackUpdateBundleData]: updateStateStore,
+  [EDesktopStoreKeys.FailedOtaBundles]: updateStateStore,
+  [EDesktopStoreKeys.EvictedOtaBundles]: updateStateStore,
   [EDesktopStoreKeys.NativeVersion]: updateStateStore,
   [EDesktopStoreKeys.NativeBuildNumber]: updateStateStore,
   [EDesktopStoreKeys.GPUCrashCount]: runtimeStateStore,
   [EDesktopStoreKeys.LastGPUCrashTime]: runtimeStateStore,
   [EDesktopStoreKeys.ConsecutiveBootFailCount]: runtimeStateStore,
   [EDesktopStoreKeys.BootFailAppVersion]: runtimeStateStore,
+  [EDesktopStoreKeys.BootAttempt]: runtimeStateStore,
+  [EDesktopStoreKeys.WindowInitializationAttempt]: runtimeStateStore,
 } satisfies Record<EDesktopStoreKeys, Store<IDesktopStoreMap>>;
 
 export const getStoreForKey = (key: keyof IDesktopStoreMap) => storeByKey[key];
@@ -235,19 +249,8 @@ export const clearUpdateBuildNumber = () => {
   updateStateStore.delete(EDesktopStoreKeys.UpdateBuildNumber);
 };
 
-export const setUpdateBundleData = (
-  updateBundleData: IDesktopStoreUpdateBundleData,
-) => {
-  assertSafeBundleVersion(updateBundleData.appVersion);
-  assertSafeBundleVersion(updateBundleData.bundleVersion);
-  updateStateStore.set(EDesktopStoreKeys.UpdateBundleData, updateBundleData);
-};
-
 export const getUpdateBundleData = () =>
-  updateStateStore.get(
-    EDesktopStoreKeys.UpdateBundleData,
-    {} as IDesktopStoreUpdateBundleData,
-  );
+  parseOtaBundleData(updateStateStore.get(EDesktopStoreKeys.UpdateBundleData));
 
 export const clearUpdateBundleData = () => {
   updateStateStore.delete(EDesktopStoreKeys.UpdateBundleData);
@@ -266,29 +269,60 @@ export const setFallbackUpdateBundleData = (
   );
 };
 
-export const getFallbackUpdateBundleData = () =>
-  updateStateStore.get(
+export const getFallbackUpdateBundleData = () => {
+  const entries: unknown = updateStateStore.get(
     EDesktopStoreKeys.FallbackUpdateBundleData,
-    [] as IDesktopStoreFallbackUpdateBundleData,
   );
+  if (!Array.isArray(entries)) return [];
+  return entries.map(parseOtaBundleData).filter((entry) => entry !== undefined);
+};
 
 export const clearFallbackUpdateBundleData = () => {
   updateStateStore.delete(EDesktopStoreKeys.FallbackUpdateBundleData);
 };
 
-export const setNativeVersion = (nativeVersion: string) => {
-  updateStateStore.set(EDesktopStoreKeys.NativeVersion, nativeVersion);
-};
-
 export const getNativeVersion = () =>
   updateStateStore.get(EDesktopStoreKeys.NativeVersion, '');
 
-export const setNativeBuildNumber = (buildNumber: string) => {
-  updateStateStore.set(EDesktopStoreKeys.NativeBuildNumber, buildNumber);
-};
-
 export const getNativeBuildNumber = () =>
   updateStateStore.get(EDesktopStoreKeys.NativeBuildNumber, '');
+
+export const MAX_OTA_HISTORY = 3;
+
+export const hasCompatibleOtaNativeVersion = () => {
+  const appVersion = app.getVersion();
+  const buildNumber = process.env.BUILD_NUMBER ?? '';
+  const previousVersion = getNativeVersion();
+  return (
+    typeof previousVersion === 'string' &&
+    semver.valid(previousVersion) !== null &&
+    semver.eq(previousVersion, appVersion) &&
+    getNativeBuildNumber() === buildNumber
+  );
+};
+
+export const readOtaStartupState = () => {
+  const rawActive: unknown = updateStateStore.get(
+    EDesktopStoreKeys.UpdateBundleData,
+  );
+  return {
+    hasActive: rawActive !== undefined,
+    active: parseOtaBundleData(rawActive),
+    history: getFallbackUpdateBundleData(),
+    compatible: hasCompatibleOtaNativeVersion(),
+    legacyBuild:
+      getNativeVersion() === app.getVersion() && getNativeBuildNumber() === ''
+        ? process.env.BUILD_NUMBER || undefined
+        : undefined,
+  };
+};
+
+export const clearIncompatibleOtaState = () => {
+  const next = updateStateStore.store;
+  Reflect.deleteProperty(next, EDesktopStoreKeys.UpdateBundleData);
+  Reflect.deleteProperty(next, EDesktopStoreKeys.FallbackUpdateBundleData);
+  updateStateStore.store = next;
+};
 
 // ==================== GPU Crash Statistics ====================
 // Functions for tracking GPU crash events
@@ -311,21 +345,80 @@ export const clearGPUCrashStats = () => {
   logger.info('GPU crash statistics cleared');
 };
 
+const getOtaShell = () => ({
+  appVersion: app.getVersion(),
+  buildNumber: process.env.BUILD_NUMBER ?? '',
+});
+
 // ==================== Boot Recovery ====================
-export const getConsecutiveBootFailCount = () =>
-  runtimeStateStore.get(EDesktopStoreKeys.ConsecutiveBootFailCount, 0);
+function isBootFailCount(count: unknown): count is number {
+  return typeof count === 'number' && Number.isSafeInteger(count) && count >= 0;
+}
 
-export const incrementConsecutiveBootFailCount = () => {
-  const newCount = getConsecutiveBootFailCount() + 1;
-  runtimeStateStore.set(EDesktopStoreKeys.ConsecutiveBootFailCount, newCount);
-  return newCount;
-};
+export function getBootAttempt(): IDesktopBootAttempt | undefined {
+  const attempt = runtimeStateStore.get(EDesktopStoreKeys.BootAttempt);
+  if (
+    attempt?.appVersion !== app.getVersion() ||
+    attempt.buildNumber !== (process.env.BUILD_NUMBER ?? '') ||
+    !isBootFailCount(attempt.count)
+  ) {
+    return undefined;
+  }
+  if (attempt.bundleVersion !== null) {
+    try {
+      assertSafeBundleVersion(attempt.bundleVersion);
+    } catch {
+      return undefined;
+    }
+  }
+  return attempt;
+}
 
-export const resetConsecutiveBootFailCount = () =>
-  runtimeStateStore.set(EDesktopStoreKeys.ConsecutiveBootFailCount, 0);
+export function recordBootAttempt(bundleVersion: string | null, count: number) {
+  const next = runtimeStateStore.store;
+  next[EDesktopStoreKeys.BootAttempt] = {
+    ...getOtaShell(),
+    bundleVersion,
+    count,
+  };
+  Reflect.deleteProperty(next, EDesktopStoreKeys.WindowInitializationAttempt);
+  runtimeStateStore.store = next;
+}
 
-export const setConsecutiveBootFailCount = (count: number) =>
-  runtimeStateStore.set(EDesktopStoreKeys.ConsecutiveBootFailCount, count);
+export function getWindowInitializationAttempts() {
+  const attempt = runtimeStateStore.get(
+    EDesktopStoreKeys.WindowInitializationAttempt,
+  );
+  if (
+    attempt?.appVersion === app.getVersion() &&
+    attempt.buildNumber === (process.env.BUILD_NUMBER ?? '') &&
+    isBootFailCount(attempt.count)
+  ) {
+    return attempt.count;
+  }
+  return 0;
+}
+
+export function beginWindowInitialization() {
+  const count = Math.min(
+    getWindowInitializationAttempts() + 1,
+    DESKTOP_BOOT_FAIL_THRESHOLD,
+  );
+  runtimeStateStore.set(EDesktopStoreKeys.WindowInitializationAttempt, {
+    ...getOtaShell(),
+    count,
+  });
+  return count;
+}
+
+function getLegacyBootFailCount() {
+  if (runtimeStateStore.get(EDesktopStoreKeys.BootAttempt) !== undefined)
+    return 0;
+  const count = runtimeStateStore.get(
+    EDesktopStoreKeys.ConsecutiveBootFailCount,
+  );
+  return isBootFailCount(count) ? count : 0;
+}
 
 export const getBootFailAppVersion = () =>
   runtimeStateStore.get(EDesktopStoreKeys.BootFailAppVersion, '');
@@ -333,7 +426,50 @@ export const getBootFailAppVersion = () =>
 export const setBootFailAppVersion = (version: string) =>
   runtimeStateStore.set(EDesktopStoreKeys.BootFailAppVersion, version);
 
+export const getConsecutiveBootFailCount = () =>
+  getBootAttempt()?.count ?? getLegacyBootFailCount();
+
+export function setConsecutiveBootFailCount(count: number) {
+  if (!isBootFailCount(count)) return;
+  const attempt = getBootAttempt();
+  if (attempt) {
+    runtimeStateStore.set(EDesktopStoreKeys.BootAttempt, { ...attempt, count });
+  } else {
+    runtimeStateStore.set(EDesktopStoreKeys.ConsecutiveBootFailCount, count);
+  }
+}
+
+export function resetWindowInitializationAttempts() {
+  runtimeStateStore.delete(EDesktopStoreKeys.WindowInitializationAttempt);
+}
+
+export function resetConsecutiveBootFailCount() {
+  const attempt = getBootAttempt();
+  if (attempt) {
+    recordBootAttempt(attempt.bundleVersion, 0);
+  } else {
+    const next = runtimeStateStore.store;
+    Reflect.deleteProperty(next, EDesktopStoreKeys.WindowInitializationAttempt);
+    next[EDesktopStoreKeys.ConsecutiveBootFailCount] = 0;
+    runtimeStateStore.store = next;
+  }
+}
+
+export const incrementConsecutiveBootFailCount = () => {
+  const count = Math.min(
+    Number.MAX_SAFE_INTEGER,
+    getConsecutiveBootFailCount() + 1,
+  );
+  setConsecutiveBootFailCount(count);
+  return count;
+};
+
 // ==================== MMKV Persistent Store ====================
+const OTA_FILE_RETRY_DELAY_MS = 30_000;
+const PENDING_INSTALL_TASK_KEY = 'onekey_pending_install_task';
+const FAILED_OTA_BUNDLE_KEY = EAppSyncStorageKeys.onekey_failed_ota_bundle;
+const FAILED_OTA_BUNDLES_KEY = EAppSyncStorageKeys.onekey_failed_ota_bundles;
+
 const mmkvAppSettingStore = new Store({ name: 'mmkv-onekey-app-setting' });
 const mmkvDevSettingStore = new Store({ name: 'mmkv-onekey-app-dev-setting' });
 
@@ -358,44 +494,203 @@ export const getSkipGPGVerification = (): boolean =>
   mmkvDevSettingStore.get('onekey_bundle_skip_gpg_verification') === true;
 
 export const clearMmkvRecoveryKeys = () => {
-  mmkvAppSettingStore.delete('onekey_pending_install_task');
+  mmkvAppSettingStore.delete(PENDING_INSTALL_TASK_KEY);
   mmkvAppSettingStore.delete('onekey_whats_new_shown');
   mmkvAppSettingStore.delete('last_valid_server_time');
   mmkvAppSettingStore.delete('last_valid_local_time');
 };
 
+type IPendingOtaFields = {
+  status?: unknown;
+  type?: unknown;
+  action?: unknown;
+  targetAppVersion?: unknown;
+  targetBundleVersion?: unknown;
+  scheduledEnvAppVersion?: unknown;
+  scheduledEnvBuildNumber?: unknown;
+  scheduledEnvBundleVersion?: unknown;
+  expiresAt?: unknown;
+  nextRetryAt?: unknown;
+  runningStartedAt?: unknown;
+  payload?: unknown;
+};
+
+function readStoredBundleSwitch(taskJson: unknown) {
+  if (typeof taskJson !== 'string') return undefined;
+  const task = JSON.parse(taskJson) as IPendingOtaFields | null;
+  if (task?.type !== 'jsbundle-switch' || task.action !== 'switch-bundle') {
+    return undefined;
+  }
+  const bundle = parseOtaBundleData(task.payload);
+  if (
+    !bundle ||
+    task.targetAppVersion !== bundle.appVersion ||
+    task.targetBundleVersion !== bundle.bundleVersion ||
+    (bundle.bundleVersion === '0' && bundle.signature === PLACEHOLDER_SIGNATURE)
+  ) {
+    return undefined;
+  }
+  return { task, bundle };
+}
+
+function readPendingOtaSwitch(taskJson: unknown) {
+  const pending = readStoredBundleSwitch(taskJson);
+  if (!pending) return undefined;
+  const { task, bundle } = pending;
+  if (
+    !bundle.signature ||
+    (task.status !== 'pending' && task.status !== 'applied_waiting_verify') ||
+    task.scheduledEnvAppVersion !== app.getVersion() ||
+    task.scheduledEnvBuildNumber !== (process.env.BUILD_NUMBER ?? '')
+  ) {
+    return undefined;
+  }
+  return pending;
+}
+
+export function getUnexpiredPendingOtaSwitch(originBundleVersion: string) {
+  try {
+    const pending = readPendingOtaSwitch(
+      mmkvAppSettingStore.get(PENDING_INSTALL_TASK_KEY),
+    );
+    if (
+      typeof pending?.task.expiresAt === 'number' &&
+      Number.isFinite(pending.task.expiresAt) &&
+      pending.task.expiresAt > Date.now() &&
+      pending.task.status === 'pending' &&
+      pending.task.scheduledEnvBundleVersion === originBundleVersion
+    ) {
+      return pending.bundle;
+    }
+  } catch (error) {
+    logger.warn('[OTA startup] could not read pending switch:', error);
+  }
+  return undefined;
+}
+
 export const revokePendingSwitchForFailedBundle = (
   appVersion: string,
   bundleVersion: string,
+  signature?: string,
 ): boolean => {
   try {
-    const taskJson = mmkvAppSettingStore.get('onekey_pending_install_task');
-    if (typeof taskJson !== 'string') return false;
-    const task = JSON.parse(taskJson) as {
-      status?: string;
-      type?: string;
-      action?: string;
-      targetAppVersion?: string;
-      targetBundleVersion?: string;
-      payload?: { appVersion?: string; bundleVersion?: string };
-    };
+    const pending = readPendingOtaSwitch(
+      mmkvAppSettingStore.get(PENDING_INSTALL_TASK_KEY),
+    );
     if (
-      task.status !== 'pending' ||
-      task.type !== 'jsbundle-switch' ||
-      task.action !== 'switch-bundle' ||
-      task.targetAppVersion !== appVersion ||
-      task.targetBundleVersion !== bundleVersion ||
-      task.payload?.appVersion !== appVersion ||
-      task.payload?.bundleVersion !== bundleVersion
+      pending?.bundle.appVersion !== appVersion ||
+      pending.bundle.bundleVersion !== bundleVersion ||
+      (signature !== undefined && pending.bundle.signature !== signature)
     ) {
       return false;
     }
-    mmkvAppSettingStore.delete('onekey_pending_install_task');
+    mmkvAppSettingStore.delete(PENDING_INSTALL_TASK_KEY);
     return true;
-  } catch {
+  } catch (error) {
+    logger.warn('[OTA startup] could not revoke pending switch:', error);
     return false;
   }
 };
+
+export function deferPendingSwitchForUnavailableBundle(
+  bundle: IDesktopStoreUpdateBundleData,
+): void {
+  try {
+    const pending = readPendingOtaSwitch(
+      mmkvAppSettingStore.get(PENDING_INSTALL_TASK_KEY),
+    );
+    if (
+      pending?.bundle.appVersion === bundle.appVersion &&
+      pending.bundle.bundleVersion === bundle.bundleVersion &&
+      pending.bundle.signature === bundle.signature
+    ) {
+      const { task } = pending;
+      task.status = 'pending';
+      task.nextRetryAt = Math.max(
+        typeof task.nextRetryAt === 'number' &&
+          Number.isFinite(task.nextRetryAt)
+          ? task.nextRetryAt
+          : 0,
+        Date.now() + OTA_FILE_RETRY_DELAY_MS,
+      );
+      delete task.runningStartedAt;
+      mmkvAppSettingStore.set(PENDING_INSTALL_TASK_KEY, JSON.stringify(task));
+    }
+  } catch (error) {
+    logger.warn('[OTA startup] could not defer pending switch:', error);
+  }
+}
+
+let failedBundlesInProcess: IDesktopFailedOtaBundles | undefined;
+
+function readOtaShellBundleVersions(value: unknown): string[] {
+  const failed = value as Partial<IDesktopFailedOtaBundles> | null | undefined;
+  const shell = getOtaShell();
+  if (
+    failed?.appVersion !== shell.appVersion ||
+    failed.buildNumber !== shell.buildNumber ||
+    !Array.isArray(failed.bundleVersions)
+  ) {
+    return [];
+  }
+  return failed.bundleVersions.filter((version) => typeof version === 'string');
+}
+
+function readFailedOtaBundles({ requirePersisted = false } = {}) {
+  const failed = new Set(
+    requirePersisted ? [] : readOtaShellBundleVersions(failedBundlesInProcess),
+  );
+  try {
+    for (const version of readOtaShellBundleVersions(
+      updateStateStore.get(EDesktopStoreKeys.FailedOtaBundles),
+    )) {
+      failed.add(version);
+    }
+  } catch (error) {
+    if (requirePersisted) throw error;
+    logger.warn('[OTA startup] could not read update-state failures:', error);
+  }
+  try {
+    const value = mmkvAppSettingStore.get(FAILED_OTA_BUNDLES_KEY);
+    if (typeof value === 'string') {
+      for (const version of readOtaShellBundleVersions(JSON.parse(value))) {
+        failed.add(version);
+      }
+    }
+  } catch (error) {
+    if (requirePersisted) throw error;
+    logger.warn('[OTA startup] could not read MMKV failures:', error);
+  }
+  return failed;
+}
+
+export const isFailedOtaBundle = (
+  bundle: Pick<IDesktopStoreUpdateBundleData, 'appVersion' | 'bundleVersion'>,
+) =>
+  bundle.appVersion === app.getVersion() &&
+  readFailedOtaBundles().has(bundle.bundleVersion);
+
+export function shouldRepairPendingOtaOnly(previous?: IDesktopBootAttempt) {
+  if (previous) return previous.count > 0;
+  // A legacy count can restrict prelaunch work on a compatible active OTA.
+  // It cannot prove which bundle the renderer actually ran.
+  if (
+    getBootFailAppVersion() !== app.getVersion() ||
+    getLegacyBootFailCount() === 0
+  ) {
+    return false;
+  }
+  try {
+    const { active, compatible } = readOtaStartupState();
+    return (
+      compatible &&
+      active?.appVersion === app.getVersion() &&
+      !isFailedOtaBundle(active)
+    );
+  } catch {
+    return false;
+  }
+}
 
 export const recordFailedOtaBundle = (
   appVersion: string,
@@ -403,113 +698,275 @@ export const recordFailedOtaBundle = (
 ) => {
   assertSafeBundleVersion(appVersion);
   assertSafeBundleVersion(bundleVersion);
-  mmkvAppSettingStore.set(
-    'onekey_failed_ota_bundle',
-    JSON.stringify({ appVersion, bundleVersion }),
+  const shell = getOtaShell();
+  if (appVersion !== shell.appVersion) return;
+  const versions = readFailedOtaBundles();
+  versions.add(bundleVersion);
+  const failed = { ...shell, bundleVersions: [...versions] };
+  failedBundlesInProcess = failed;
+  try {
+    updateStateStore.set(EDesktopStoreKeys.FailedOtaBundles, failed);
+  } catch (error) {
+    logger.warn('[OTA startup] could not persist update-state failure:', error);
+  }
+  try {
+    const next = mmkvAppSettingStore.store;
+    next[FAILED_OTA_BUNDLES_KEY] = JSON.stringify(failed);
+    next[FAILED_OTA_BUNDLE_KEY] = JSON.stringify({
+      ...shell,
+      bundleVersion,
+    });
+    mmkvAppSettingStore.store = next;
+  } catch (error) {
+    logger.warn('[OTA startup] could not persist MMKV failure:', error);
+  }
+};
+
+export function cleanEvictedOtaDirectories() {
+  try {
+    const shell = getOtaShell();
+    const { appVersion } = shell;
+    // Cleanup requires readable persisted state. In-process quarantine alone
+    // keeps a failed renderer out of selection if both stores failed to write.
+    const failed = readFailedOtaBundles({ requirePersisted: true });
+    const evicted = new Set(
+      readOtaShellBundleVersions(
+        updateStateStore.get(EDesktopStoreKeys.EvictedOtaBundles),
+      ),
+    );
+    const candidates = new Set([...evicted, ...failed]);
+    if (!candidates.size) return;
+
+    const root = getBundleCacheRoot();
+    if (!fs.lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) return;
+    const realRoot = fs.realpathSync.native(root);
+    const { active, history } = readOtaStartupState();
+    const pending = readStoredBundleSwitch(
+      mmkvAppSettingStore.get(PENDING_INSTALL_TASK_KEY),
+    );
+    const protectedDirs = new Set(
+      history
+        .filter(
+          (entry) =>
+            entry.appVersion !== appVersion || !failed.has(entry.bundleVersion),
+        )
+        .map(resolveBundleExtractDir),
+    );
+    for (const entry of [active, pending?.bundle]) {
+      if (entry) protectedDirs.add(resolveBundleExtractDir(entry));
+    }
+    const runningIndex =
+      globalThis.$desktopMainAppFunctions?.getBundleIndexHtmlPath?.();
+    if (runningIndex) protectedDirs.add(path.resolve(runningIndex, '..', '..'));
+    const protectedRealDirs = new Set<string>();
+    for (const dir of protectedDirs) {
+      if (fs.lstatSync(dir, { throwIfNoEntry: false })) {
+        protectedRealDirs.add(fs.realpathSync.native(dir));
+      }
+    }
+
+    const removedDirs = new Set<string>();
+    const evictionCount = evicted.size;
+    for (const bundleVersion of candidates) {
+      try {
+        const dir = resolveBundleExtractDir({ appVersion, bundleVersion });
+        if (!protectedDirs.has(dir)) {
+          const entry = fs.lstatSync(dir, { throwIfNoEntry: false });
+          if (!entry?.isDirectory()) {
+            evicted.delete(bundleVersion);
+          } else {
+            const realDir = fs.realpathSync.native(dir);
+            const isReferenced = [...protectedRealDirs].some(
+              (reference) =>
+                reference === realDir ||
+                reference.startsWith(`${realDir}${path.sep}`),
+            );
+            if (path.dirname(realDir) === realRoot && !isReferenced) {
+              if (!removedDirs.has(realDir)) {
+                fs.rmSync(dir, { recursive: true, force: true });
+                removedDirs.add(realDir);
+              }
+              evicted.delete(bundleVersion);
+            }
+          }
+        }
+      } catch (error) {
+        logger.warn('[OTA activation] could not remove evicted bundle:', error);
+      }
+    }
+    if (evicted.size !== evictionCount) {
+      updateStateStore.set(EDesktopStoreKeys.EvictedOtaBundles, {
+        ...shell,
+        bundleVersions: [...evicted],
+      });
+    }
+  } catch (error) {
+    logger.warn(
+      '[OTA activation] could not resolve cleanup references:',
+      error,
+    );
+  }
+}
+
+export const activateOtaBundle = (
+  bundle: IDesktopStoreUpdateBundleData,
+  verifiedLegacyHistory: IDesktopStoreFallbackUpdateBundleData = [],
+) => {
+  assertSafeBundleVersion(bundle.appVersion);
+  assertSafeBundleVersion(bundle.bundleVersion);
+  const failedBundles = readFailedOtaBundles();
+  if (
+    bundle.appVersion !== app.getVersion() ||
+    failedBundles.has(bundle.bundleVersion)
+  ) {
+    throw new OneKeyLocalError('OTA bundle cannot be activated on this shell');
+  }
+  const { active, history, compatible } = readOtaStartupState();
+  const nextHistory = (compatible ? history : verifiedLegacyHistory).filter(
+    (entry) =>
+      entry.appVersion === bundle.appVersion &&
+      entry.bundleVersion !== bundle.bundleVersion &&
+      (entry.bundleVersion !== active?.bundleVersion ||
+        entry.signature !== active?.signature) &&
+      !failedBundles.has(entry.bundleVersion),
   );
+  if (
+    compatible &&
+    active?.appVersion === bundle.appVersion &&
+    active.bundleVersion !== bundle.bundleVersion &&
+    active.signature &&
+    !failedBundles.has(active.bundleVersion)
+  ) {
+    nextHistory.push(active);
+  }
+  const evicted = nextHistory.splice(
+    0,
+    Math.max(0, nextHistory.length - MAX_OTA_HISTORY),
+  );
+  const next = updateStateStore.store;
+  next[EDesktopStoreKeys.UpdateBundleData] = bundle;
+  next[EDesktopStoreKeys.FallbackUpdateBundleData] = nextHistory;
+  next[EDesktopStoreKeys.NativeVersion] = app.getVersion();
+  next[EDesktopStoreKeys.NativeBuildNumber] = process.env.BUILD_NUMBER ?? '';
+  if (evicted.length) {
+    next[EDesktopStoreKeys.EvictedOtaBundles] = {
+      ...getOtaShell(),
+      bundleVersions: [
+        ...new Set([
+          ...readOtaShellBundleVersions(
+            next[EDesktopStoreKeys.EvictedOtaBundles],
+          ),
+          ...evicted.map(({ bundleVersion }) => bundleVersion),
+        ]),
+      ],
+    };
+  }
+  // Conf persists the whole object with one atomic replacement.
+  updateStateStore.store = next;
+  cleanEvictedOtaDirectories();
+  return evicted;
 };
 
 /**
- * Checks MMKV for a pending bundle-switch task and applies it before JS bundle loads.
- * Only handles the happy path (status=pending, bundle exists, env matches).
- * All complex logic (retry, download, error handling) remains in JS layer.
+ * Verifies a pending bundle before activating it. If update-state already
+ * contains the exact target, repair MMKV without rotating bundle history.
  */
-export const processPreLaunchPendingTask = (): boolean => {
+export const processPreLaunchPendingTask = async (
+  verify: (
+    bundle: IDesktopStoreUpdateBundleData,
+    allowMissingDirectory: boolean,
+  ) => Promise<void | false>,
+  {
+    repairOnly = false,
+    onVerificationFailure,
+  }: {
+    repairOnly?: boolean;
+    onVerificationFailure?: (
+      bundle: IDesktopStoreUpdateBundleData,
+      error: unknown,
+    ) => void;
+  } = {},
+): Promise<boolean> => {
   try {
-    const taskJson = mmkvAppSettingStore.get('onekey_pending_install_task') as
-      | string
-      | undefined;
-    if (!taskJson || typeof taskJson !== 'string') return false;
-
-    const task = JSON.parse(taskJson);
-    if (task.status !== 'pending') return false;
-    if (task.action !== 'switch-bundle') return false;
-    if (task.type !== 'jsbundle-switch') return false;
-
+    const taskJson = mmkvAppSettingStore.get(PENDING_INSTALL_TASK_KEY);
+    const pending = readPendingOtaSwitch(taskJson);
+    if (!pending) return false;
+    const { task, bundle } = pending;
     const now = Date.now();
-    if (typeof task.expiresAt !== 'number' || task.expiresAt <= now)
-      return false;
-    if (task.nextRetryAt && task.nextRetryAt > now) return false;
-
-    // Verify scheduledEnv matches current state (including buildNumber)
-    const currentAppVersion = app.getVersion();
-    if (task.scheduledEnvAppVersion !== currentAppVersion) return false;
-
-    const scheduledBuildNumber = task.scheduledEnvBuildNumber ?? '';
-    const currentBuildNumber = process.env.BUILD_NUMBER ?? '';
     if (
-      scheduledBuildNumber &&
-      currentBuildNumber &&
-      scheduledBuildNumber !== currentBuildNumber
+      typeof task.expiresAt !== 'number' ||
+      !Number.isFinite(task.expiresAt) ||
+      task.expiresAt <= now ||
+      (task.nextRetryAt !== undefined &&
+        (typeof task.nextRetryAt !== 'number' ||
+          !Number.isFinite(task.nextRetryAt) ||
+          task.nextRetryAt > now)) ||
+      bundle.appVersion !== app.getVersion() ||
+      isFailedOtaBundle(bundle)
     ) {
-      logger.info(
-        'processPreLaunchPendingTask: buildNumber changed from',
-        scheduledBuildNumber,
-        'to',
-        currentBuildNumber,
-        ', skipping stale task',
-      );
       return false;
     }
 
-    const currentBundleData = getUpdateBundleData();
-    const currentBundleVersion =
-      currentBundleData?.bundleVersion || process.env.BUNDLE_VERSION || '';
-    if (task.scheduledEnvBundleVersion !== currentBundleVersion) return false;
+    const { active, compatible, hasActive } = readOtaStartupState();
+    const alreadyActive =
+      compatible &&
+      active?.appVersion === bundle.appVersion &&
+      active.bundleVersion === bundle.bundleVersion &&
+      active.signature === bundle.signature;
+    if (!alreadyActive) {
+      if (repairOnly) return false;
+      let origin = process.env.BUNDLE_VERSION ?? '';
+      if (hasActive) {
+        if (!compatible || active?.appVersion !== app.getVersion()) {
+          return false;
+        }
+        origin = active.bundleVersion;
+      }
+      if (
+        task.status !== 'pending' ||
+        task.scheduledEnvBundleVersion !== origin
+      ) {
+        return false;
+      }
+    }
 
-    // Extract payload
-    const { appVersion, bundleVersion, signature } = task.payload || {};
-    if (!appVersion || !bundleVersion || !signature) return false;
-    assertSafeBundleVersion(appVersion);
-    assertSafeBundleVersion(bundleVersion);
-    if (
-      !semver.valid(appVersion) ||
-      !semver.eq(appVersion, currentAppVersion)
-    ) {
-      logger.warn(
-        'processPreLaunchPendingTask: payload appVersion mismatch, clearing pending task',
-        appVersion,
-        currentAppVersion,
+    const isCurrent = () => {
+      if (mmkvAppSettingStore.get(PENDING_INSTALL_TASK_KEY) !== taskJson)
+        return false;
+      const current = readOtaStartupState();
+      return (
+        current.hasActive === hasActive &&
+        current.compatible === compatible &&
+        current.active?.appVersion === active?.appVersion &&
+        current.active?.bundleVersion === active?.bundleVersion &&
+        current.active?.signature === active?.signature &&
+        !isFailedOtaBundle(bundle)
       );
-      mmkvAppSettingStore.delete('onekey_pending_install_task');
-      return false;
+    };
+    try {
+      // The task engine handles uninstalled targets, including downgrade fallback.
+      if ((await verify(bundle, !alreadyActive)) === false) return false;
+    } catch (error) {
+      if (isCurrent()) onVerificationFailure?.(bundle, error);
+      throw error;
     }
-
-    // Verify bundle directory and entry file exist
-    const bundleDirName = path.join(app.getPath('userData'), 'onekey-bundle');
-    const extractDir = path.join(
-      bundleDirName,
-      `${appVersion}-${bundleVersion}`,
-    );
-    if (!fs.existsSync(extractDir)) return false;
-    const indexHtmlPath = path.join(extractDir, 'build', 'index.html');
-    if (!fs.existsSync(indexHtmlPath)) return false;
-
-    // Apply: set new bundle data
-    setUpdateBundleData({ appVersion, bundleVersion, signature });
-    setNativeVersion(currentAppVersion);
-    if (currentBuildNumber) {
-      setNativeBuildNumber(currentBuildNumber);
+    // Renderer writes can happen while signature verification is in flight.
+    if (!isCurrent()) return false;
+    if (!alreadyActive) {
+      activateOtaBundle(bundle);
     }
-
-    // Update MMKV task status → applied_waiting_verify
-    // Do NOT set runningStartedAt — a falsy value lets JS skip the
-    // 10-minute grace period and verify alignment immediately on boot.
-    task.status = 'applied_waiting_verify';
-    delete task.runningStartedAt;
-    mmkvAppSettingStore.set(
-      'onekey_pending_install_task',
-      JSON.stringify(task),
-    );
-
-    logger.info(
-      'processPreLaunchPendingTask: switched to',
-      appVersion,
-      bundleVersion,
-    );
+    if (task.status === 'pending' || task.runningStartedAt !== undefined) {
+      task.status = 'applied_waiting_verify';
+      delete task.runningStartedAt;
+      mmkvAppSettingStore.set(PENDING_INSTALL_TASK_KEY, JSON.stringify(task));
+    }
+    logger.info('[OTA startup] applied pending switch', {
+      bundleVersion: bundle.bundleVersion,
+      alreadyActive,
+    });
     return true;
-  } catch (e) {
-    logger.error('processPreLaunchPendingTask failed:', e);
+  } catch (error) {
+    logger.warn('[OTA startup] pending switch could not be applied:', error);
     return false;
   }
 };

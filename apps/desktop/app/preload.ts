@@ -11,6 +11,8 @@ import { OAUTH_CALLBACK_DESKTOP_CHANNEL } from '@onekeyhq/shared/src/consts/auth
 import type { IFetchStreamRequest } from '@onekeyhq/shared/types/fetchStream';
 
 import { WALLET_SHELL_PRELOAD_ARGUMENT, ipcMessageKeys } from './config';
+import { createDeepLinkInbox } from './libs/deepLinkInbox';
+import { createDeepLinkStartup } from './libs/deepLinkStartup';
 import { createNativeQrScannerBridge } from './libs/nativeQrScannerPreload';
 import {
   installShellSelectAll,
@@ -116,7 +118,9 @@ export type IDesktopEventUnSubscribe = () => void;
 // --- Internal state (preload world, not accessible from renderer) ---
 
 let desktopGlobals: { sdkConnectSrc: string } | undefined;
-const deepLinks: any[] = [];
+const deepLinks = createDeepLinkInbox((id, kind) => {
+  ipcRenderer.send(ipcMessageKeys.ACK_DEEP_LINK_URL, id, kind);
+});
 
 ipcRenderer.on(
   ipcMessageKeys.SET_ONEKEY_DESKTOP_GLOBALS,
@@ -124,14 +128,6 @@ ipcRenderer.on(
     desktopGlobals = globals;
   },
 );
-
-ipcRenderer.on(ipcMessageKeys.OPEN_DEEP_LINK_URL, (_event, data) => {
-  deepLinks.push(data);
-  // Keep only last 5
-  if (deepLinks.length > 5) {
-    deepLinks.splice(0, deepLinks.length - 5);
-  }
-});
 
 // --- Channel whitelist for event subscriptions ---
 
@@ -186,12 +182,84 @@ const isTrayWindow =
   new URLSearchParams(location.search).get('render') === 'tray';
 
 // Renderer-created about:blank windows can inherit the wallet's arguments.
-if (
+const isWalletShell =
   process.isMainFrame &&
   !isTrayWindow &&
   globalThis.window.opener === null &&
-  process.argv.includes(WALLET_SHELL_PRELOAD_ARGUMENT)
-) {
+  process.argv.includes(WALLET_SHELL_PRELOAD_ARGUMENT);
+
+let bootDocumentId: number | undefined;
+let pendingBootSuccess = false;
+const deepLinkStartup = createDeepLinkStartup(ipcRenderer, (cutoff) =>
+  deepLinks.discardThrough(cutoff),
+);
+let resetPromptWaiting = false;
+let hasExplicitResetPromptState = false;
+let legacyResetPromptObserver: MutationObserver | undefined;
+
+function reportBootSuccess(id: number) {
+  ipcRenderer.send(ipcMessageKeys.MARK_BOOT_SUCCESS, id);
+  deepLinkStartup.bootSuccess();
+}
+
+function reportResetPromptWaiting(waiting: boolean) {
+  if (resetPromptWaiting === waiting) return;
+  resetPromptWaiting = waiting;
+  if (bootDocumentId !== undefined) {
+    ipcRenderer.send(
+      ipcMessageKeys.BOOT_RESET_PROMPT_WAITING,
+      bootDocumentId,
+      waiting,
+    );
+  } else if (waiting) {
+    deepLinkStartup.requestDocument();
+  }
+}
+
+function watchLegacyResetPrompt() {
+  // Older signed bundles already expose these reset controls but do not send
+  // the pause signal. Stop inspecting the DOM once the renderer reports state.
+  const update = () => {
+    const choice = document.querySelector(
+      '[data-testid="interrupted-reset-cancel"], [data-testid="interrupted-reset-retry"]',
+    );
+    reportResetPromptWaiting(Boolean(choice));
+  };
+  legacyResetPromptObserver = new MutationObserver(update);
+  legacyResetPromptObserver.observe(document.body, {
+    childList: true,
+    subtree: true,
+  });
+  update();
+}
+
+if (isWalletShell) {
+  ipcRenderer.on(
+    ipcMessageKeys.BOOT_DOCUMENT_READY,
+    (
+      _event,
+      id: number,
+      isOta: boolean,
+      resetOperationId?: string,
+      cutoff = 0,
+    ) => {
+      if (bootDocumentId !== undefined) return;
+      bootDocumentId = id;
+      deepLinkStartup.connect(id, resetOperationId, cutoff);
+      if (resetPromptWaiting) {
+        ipcRenderer.send(ipcMessageKeys.BOOT_RESET_PROMPT_WAITING, id, true);
+      }
+      if (pendingBootSuccess) {
+        reportBootSuccess(id);
+        pendingBootSuccess = false;
+      } else if (isOta && !hasExplicitResetPromptState && document.body) {
+        watchLegacyResetPrompt();
+      }
+    },
+  );
+  ipcRenderer.on(ipcMessageKeys.EVENT_OPEN_URL, (_event, data) => {
+    if (deepLinkStartup.acceptsLinks()) deepLinks.receive(data);
+  });
   const selectAll = installShellSelectAll(document, {
     isMac: platformInfo.platform === 'darwin',
     selectInWebview: () => {
@@ -251,10 +319,12 @@ const desktopApi = {
   channel: platformInfo.channel,
   ready: () => ipcRenderer.send(ipcMessageKeys.APP_READY),
   addIpcEventListener: (event: string, listener: (...args: any[]) => void) => {
+    if (event === ipcMessageKeys.EVENT_OPEN_URL && isWalletShell) {
+      return deepLinks.subscribe(listener);
+    }
     // TRAY_* channels are scoped per window so neither renderer can sniff
     // or impersonate the other's half of the tray pipeline.
     const validIpcEventChannels = new Set([
-      ipcMessageKeys.EVENT_OPEN_URL,
       ipcMessageKeys.WEBVIEW_NEW_WINDOW,
       ipcMessageKeys.APP_STATE,
       ipcMessageKeys.APP_SHORTCUT,
@@ -537,7 +607,42 @@ const desktopApi = {
     ipcRenderer.invoke(ipcMessageKeys.SYSTEM_GET_MEMORY_USAGE),
   appVersion: process.env.VERSION || '',
   // Boot Recovery
-  markBootSuccess: () => ipcRenderer.send(ipcMessageKeys.MARK_BOOT_SUCCESS),
+  markBootSuccess: () => {
+    if (!isWalletShell) return;
+    legacyResetPromptObserver?.disconnect();
+    if (bootDocumentId === undefined) {
+      pendingBootSuccess = true;
+    } else {
+      reportBootSuccess(bootDocumentId);
+    }
+  },
+  setBootResetPromptWaiting: (waiting: boolean) => {
+    if (!isWalletShell || typeof waiting !== 'boolean') return;
+    hasExplicitResetPromptState = true;
+    legacyResetPromptObserver?.disconnect();
+    reportResetPromptWaiting(waiting);
+  },
+  retryAppResetDeepLinkStartup: isWalletShell
+    ? deepLinkStartup.requestRecovery
+    : undefined,
+  discardAppResetDeepLinks: isWalletShell
+    ? (operationId: string) => deepLinkStartup.beginReset(operationId, true)
+    : undefined,
+  setAppResetDeepLinkIsolation: isWalletShell
+    ? async (operationId: string, active: boolean) => {
+        if (
+          typeof active !== 'boolean' ||
+          typeof operationId !== 'string' ||
+          !operationId
+        )
+          return;
+        if (active) {
+          await deepLinkStartup.beginReset(operationId);
+        } else {
+          deepLinkStartup.finishReset(operationId);
+        }
+      }
+    : undefined,
   setConsecutiveBootFailCount: (count: number) =>
     ipcRenderer.send(ipcMessageKeys.SET_CONSECUTIVE_BOOT_FAIL_COUNT, count),
   recoveryExportLogs: () =>
@@ -613,8 +718,14 @@ if (!isTrayWindow) {
 
 // Expose getters for globals managed by IPC events
 exposeToMainWorld('ONEKEY_DESKTOP_GLOBALS_GETTER', () => desktopGlobals);
-exposeToMainWorld('ONEKEY_DESKTOP_DEEP_LINKS_GETTER', () => [...deepLinks]);
-// Drain the deep link queue after the renderer has consumed them
-exposeToMainWorld('ONEKEY_DESKTOP_DEEP_LINKS_CLEAR', () => {
-  deepLinks.length = 0;
-});
+if (isWalletShell) {
+  exposeToMainWorld('ONEKEY_DESKTOP_DEEP_LINKS_GETTER', () =>
+    deepLinkStartup.acceptsLinks() ? deepLinks.peek() : [],
+  );
+  exposeToMainWorld('ONEKEY_DESKTOP_DEEP_LINKS_CLEAR', deepLinks.clear);
+  exposeToMainWorld('ONEKEY_DESKTOP_DEEP_LINKS_ACK', deepLinks.acknowledge);
+  exposeToMainWorld(
+    'ONEKEY_DESKTOP_DEEP_LINKS_SUBSCRIBE',
+    deepLinks.subscribeForCompletion,
+  );
+}

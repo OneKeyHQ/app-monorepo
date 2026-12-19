@@ -19,6 +19,7 @@ const INITIAL_APP_UPDATE_VALUE: IAppUpdateInfo = {
 
 let appUpdateState: IAppUpdateInfo = { ...INITIAL_APP_UPDATE_VALUE };
 let pendingTaskValue: any;
+let failedOtaTargets: unknown;
 let failedOtaTarget: unknown;
 
 const appUpdatePersistAtom = {
@@ -50,9 +51,11 @@ jest.mock('../states/jotai/atoms/devSettings', () => ({
 
 const appStorageMock = {
   syncStorage: {
-    getObject: jest.fn((key: string) =>
-      key === 'onekey_failed_ota_bundle' ? failedOtaTarget : pendingTaskValue,
-    ),
+    getObject: jest.fn((key: string) => {
+      if (key === 'onekey_failed_ota_bundle') return failedOtaTarget;
+      if (key === 'onekey_failed_ota_bundles') return failedOtaTargets;
+      return pendingTaskValue;
+    }),
     setObject: jest.fn(async (_key: string, task: any) => {
       pendingTaskValue = task;
       return pendingTaskValue;
@@ -311,6 +314,7 @@ describe('ServiceAppUpdate pendingInstallTask scheduling', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     failedOtaTarget = undefined;
+    failedOtaTargets = undefined;
     const platformEnvMock = require('@onekeyhq/shared/src/platformEnv').default;
     platformEnvMock.version = '1.0.0';
     platformEnvMock.bundleVersion = '1';
@@ -574,6 +578,7 @@ describe('processPendingInstallTask', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     failedOtaTarget = undefined;
+    failedOtaTargets = undefined;
     jest.setSystemTime(new Date('2026-03-12T00:00:00.000Z'));
     const platformEnvMock = require('@onekeyhq/shared/src/platformEnv').default;
     platformEnvMock.version = '1.0.0';
@@ -625,6 +630,78 @@ describe('processPendingInstallTask', () => {
     expect(appUpdateState.ignoredTargets?.['1.0.0:2']?.reason).toBe(
       'BOOT_FAILED',
     );
+  });
+
+  test('clears only a pending switch matching the environment and payload of a quarantined bundle', async () => {
+    failedOtaTargets = {
+      appVersion: '1.0.0',
+      buildNumber: '100',
+      bundleVersions: ['2', '3'],
+    };
+    failedOtaTarget = {
+      appVersion: '1.0.0',
+      buildNumber: '100',
+      bundleVersion: '3',
+    };
+    const getBuild =
+      autoUpdate.BundleUpdate.getNativeBuildNumber.mockResolvedValue('100');
+    try {
+      const pending = service.backgroundApi.servicePendingInstallTask;
+      for (const task of [
+        makeSwitchTask({ scheduledEnvBuildNumber: '101' }),
+        makeSwitchTask({
+          scheduledEnvBuildNumber: '100',
+          payload: { appVersion: '1.0.0', bundleVersion: '3' },
+        }),
+        makeSwitchTask({
+          scheduledEnvBuildNumber: '100',
+          scheduledEnvAppVersion: '2.0.0',
+        }),
+        makeSwitchTask({
+          scheduledEnvBuildNumber: '100',
+          targetBundleVersion: '4',
+        }),
+      ]) {
+        resetPendingTask(task);
+        await pending.cleanupUpdateControlState();
+        expect(pendingTaskValue).toBe(task);
+      }
+      resetPendingTask(makeSwitchTask({ scheduledEnvBuildNumber: '100' }));
+      await pending.cleanupUpdateControlState();
+      expect(pendingTaskValue).toBeUndefined();
+    } finally {
+      getBuild.mockResolvedValue('');
+    }
+  });
+
+  test('blocks a legacy pending switch to a quarantined build even when cleanup cannot match its build stamp', async () => {
+    failedOtaTargets = {
+      appVersion: '1.0.0',
+      buildNumber: '100',
+      bundleVersions: ['2'],
+    };
+    const task = makeSwitchTask({ scheduledEnvBuildNumber: undefined });
+    resetPendingTask(task);
+    const getBuild =
+      autoUpdate.BundleUpdate.getNativeBuildNumber.mockResolvedValue('100');
+    try {
+      await service.processPendingInstallTask();
+      expect(pendingTaskValue).toBe(task);
+      expect(autoUpdate.BundleUpdate.switchBundle).not.toHaveBeenCalled();
+    } finally {
+      getBuild.mockResolvedValue('');
+    }
+  });
+
+  test('preserves a deferred OTA switch while it waits for a temporary read failure to clear', async () => {
+    const task = makeSwitchTask({
+      scheduledEnvBundleVersion: '4',
+      nextRetryAt: Date.now() + 30_000,
+    });
+    resetPendingTask(task);
+    await service.processPendingInstallTask();
+    expect(pendingTaskValue).toBe(task);
+    expect(autoUpdate.BundleUpdate.switchBundle).not.toHaveBeenCalled();
   });
 
   test('allows a different pending bundle after quarantining the crashed target', async () => {

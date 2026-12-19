@@ -1,15 +1,25 @@
 /* cspell:ignore Infini */
+import type { IDesktopDeepLinkAcknowledgement } from '@onekeyhq/desktop/app/libs/deepLinkHandler';
+import { createDeepLinkHandler } from '@onekeyhq/desktop/app/libs/deepLinkHandler';
+import { createDeepLinkInbox } from '@onekeyhq/desktop/app/libs/deepLinkInbox';
+import deepLinkBackgroundApi from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { reportInstallAttribution } from '@onekeyhq/kit/src/components/LastActivityTracker/installAttribution';
+import { connectWalletConnectToDapp as walletConnectPair } from '@onekeyhq/kit/src/components/WalletConnect/connectWalletConnectToDapp';
+import { whenAppUnlocked } from '@onekeyhq/kit/src/utils/passwordUtils';
+import { urlAccountNavigation } from '@onekeyhq/kit/src/views/Home/pages/urlAccount/urlAccountUtils';
+import { showRedemptionCenterDialog } from '@onekeyhq/kit/src/views/Redemption/components';
 import {
   closeWcPayDialog,
   getWcPayDialogState,
   openWcPayDialog,
   setWcPayDialogGuarded,
+  subscribeWcPayDialog,
 } from '@onekeyhq/kit/src/views/WalletConnectPay/dialog/wcPayDialogStore';
 import { openWebView as openWebViewOverlay } from '@onekeyhq/kit/src/views/WebView/utils/webViewNavigation';
 import { perpsCommonConfigPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
 import { EOneKeyDeepLinkPath } from '@onekeyhq/shared/src/consts/deeplinkConsts';
+import { InvalidAddress, OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   EMarketHomeEntrySource,
@@ -25,8 +35,15 @@ import {
   ETabSwapRoutes,
 } from '@onekeyhq/shared/src/routes';
 import { EPrimePages } from '@onekeyhq/shared/src/routes/prime';
+import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 
-import { handleDeepLinkUrl, isSupportedColdStartDeepLinkUrl } from '..';
+import {
+  handleDeepLinkUrl,
+  isSupportedColdStartDeepLinkUrl,
+  registerDeepLinking,
+} from '..';
+import { registerHandler } from '../handler';
+import { registerHandler as registerDesktopHandler } from '../handler.desktop';
 import { handleMarketWidgetLink } from '../marketWidgetLink';
 import {
   handleReferralLandingUrl,
@@ -54,6 +71,8 @@ jest.mock('@onekeyhq/shared/src/utils/cacheUtils', () => ({
 jest.mock('../marketWidgetLink', () => ({
   handleMarketWidgetLink: jest.fn(async () => undefined),
 }));
+
+jest.mock('../handler', () => ({ registerHandler: jest.fn() }));
 
 jest.mock(
   '../../../../components/WalletConnect/connectWalletConnectToDapp',
@@ -134,6 +153,10 @@ jest.mock('../../../../utils/passwordUtils', () => ({
   whenAppUnlocked: jest.fn(async () => {}),
 }));
 
+jest.mock('../../../../views/Redemption/components', () => ({
+  showRedemptionCenterDialog: jest.fn(),
+}));
+
 jest.mock('../referralLandingLink', () => ({
   handleReferralLandingUrl: jest.fn(async () => false),
   isValidReferralCode: jest.fn(
@@ -162,6 +185,345 @@ async function flushAsyncTasks() {
   await Promise.resolve();
   await Promise.resolve();
 }
+
+function deliverDesktopDeepLink(url: string) {
+  registerDeepLinking();
+  const handle = jest.mocked(registerHandler).mock.lastCall?.[0];
+  if (!handle)
+    throw new OneKeyLocalError('Desktop deep link handler is unavailable');
+  return handle({ url });
+}
+
+describe('desktop route completion', () => {
+  const originalDesktop = platformEnv.isDesktop;
+  const originalNavigation = appGlobals.$rootAppNavigation;
+  const originalNavigationRef = appGlobals.$navigationRef;
+  const isReady = jest.fn(() => false);
+  beforeEach(() => {
+    platformEnv.isDesktop = true;
+    appGlobals.$rootAppNavigation = undefined;
+    isReady.mockReturnValue(false);
+    appGlobals.$navigationRef = {
+      current: { isReady },
+    } as unknown as typeof appGlobals.$navigationRef;
+    jest.useFakeTimers();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+    platformEnv.isDesktop = originalDesktop;
+    appGlobals.$rootAppNavigation = originalNavigation;
+    appGlobals.$navigationRef = originalNavigationRef;
+  });
+
+  it.each([
+    'https://app.onekey.so/market',
+    `onekey-wallet://${EOneKeyDeepLinkPath.prime_dashboard}`,
+  ])(
+    'keeps %s pending while desktop navigation is unavailable',
+    async (url) => {
+      const navigate = jest.fn();
+      const pushModal = jest.fn();
+      const done = jest.fn();
+      const routing = Promise.resolve(deliverDesktopDeepLink(url)).then(done);
+      appGlobals.$rootAppNavigation = {
+        navigate,
+        pushModal,
+      } as unknown as typeof appGlobals.$rootAppNavigation;
+      await jest.advanceTimersByTimeAsync(1499);
+      expect(done).not.toHaveBeenCalled();
+      expect(navigate).not.toHaveBeenCalled();
+      expect(pushModal).not.toHaveBeenCalled();
+      isReady.mockReturnValue(true);
+      await jest.advanceTimersByTimeAsync(1);
+      await routing;
+      expect(navigate.mock.calls.length + pushModal.mock.calls.length).toBe(1);
+      expect(done).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('reports exhausted navigation retries as a retryable routing failure', async () => {
+    const routing = deliverDesktopDeepLink('https://app.onekey.so/market');
+    await Promise.all([
+      expect(routing).rejects.toThrow('Deep link navigation is unavailable'),
+      jest.advanceTimersByTimeAsync(16_500),
+    ]);
+  });
+
+  it('discards voucher links during reset and opens a fresh voucher once after completion', async () => {
+    const oldCode = 'reset-fixture';
+    const newCode = 'fresh-fixture';
+    const voucher = (code: string) =>
+      `onekey-wallet://${EOneKeyDeepLinkPath.redeem_bitcoin_voucher}?code=${code}`;
+    const unlock = Promise.withResolvers<void>();
+    const waitForUnlock = Promise.withResolvers<void>();
+    jest.mocked(whenAppUnlocked).mockImplementationOnce(async () => {
+      waitForUnlock.resolve();
+      await unlock.promise;
+    });
+    jest.mocked(showRedemptionCenterDialog).mockClear();
+    appGlobals.$rootAppNavigation = {} as typeof appGlobals.$rootAppNavigation;
+    isReady.mockReturnValue(true);
+
+    const acknowledge = jest.fn<
+      void,
+      [number, IDesktopDeepLinkAcknowledgement]
+    >();
+    const inbox = createDeepLinkInbox(acknowledge);
+    const links = createDeepLinkHandler({
+      getReadyWindow: () => ({
+        webContents: { id: 1, send: (_channel, data) => inbox.receive(data) },
+      }),
+      logger: { info: jest.fn(), warn: jest.fn() },
+      showMainWindow: jest.fn(),
+    });
+    acknowledge.mockImplementation((id, kind) =>
+      links.acknowledge(1, id, kind, true),
+    );
+    inbox.subscribeForCompletion(({ deliveryId, url }) => {
+      if (!url) return;
+      void Promise.resolve(deliverDesktopDeepLink(url)).then(() => {
+        inbox.acknowledge(deliveryId);
+      });
+    });
+
+    links.handleDeepLinkUrl(null, voucher(oldCode));
+    await jest.advanceTimersByTimeAsync(0);
+    await waitForUnlock.promise;
+    resetUtils.startResetting();
+    try {
+      inbox.discardThrough(links.beginAppReset('reset-fixture') ?? 0);
+      links.handleDeepLinkUrl(null, voucher('during-reset'));
+      unlock.resolve();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(inbox.peek()).toEqual([]);
+      expect(showRedemptionCenterDialog).not.toHaveBeenCalled();
+      links.finishAppReset('reset-fixture');
+    } finally {
+      unlock.resolve();
+      resetUtils.endResetting();
+    }
+
+    links.handleDeepLinkUrl(null, voucher(newCode));
+    await jest.advanceTimersByTimeAsync(0);
+    links.resetWindowDocument(1);
+    links.deliver();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(inbox.peek()).toEqual([]);
+    expect(jest.mocked(showRedemptionCenterDialog).mock.calls).toEqual([
+      [{ initialCode: newCode, source: 'deeplink' }],
+    ]);
+  });
+
+  it.each([
+    [
+      'expired',
+      'Expired. pair() URI has expired. Please try again with a new connection URI.',
+    ],
+    [
+      'already used',
+      `Pairing already exists: ${'a'.repeat(64)}. Please try again with a new connection URI.`,
+    ],
+  ])(
+    'consumes a pairing failure for an %s WalletConnect URI without logging it',
+    async (_reason, message) => {
+      const url = 'wc:pairing-fixture@2?relay-protocol=irn&symKey=fixture';
+      const pair = jest.mocked(walletConnectPair);
+      pair.mockClear();
+      pair.mockRejectedValueOnce(new Error(message));
+      const log = jest.spyOn(defaultLogger.app.error, 'log').mockReturnValue({
+        errorMessage: '',
+        stacktrace: '',
+      });
+      try {
+        await expect(deliverDesktopDeepLink(url)).resolves.toBeUndefined();
+        expect(pair.mock.calls).toEqual([[url]]);
+        expect(log.mock.calls).toEqual([
+          ['WalletConnect deep link pairing failed'],
+        ]);
+      } finally {
+        log.mockRestore();
+      }
+    },
+  );
+
+  const pairingTopic = 'a'.repeat(64);
+  const malformedUri = 'wc://[invalid?relay-protocol=irn&symKey=fixture';
+
+  it.each([
+    [
+      'missing symKey',
+      `wc:${pairingTopic}@2?relay-protocol=irn`,
+      'Missing or invalid. pair() uri#symKey',
+    ],
+    [
+      'missing relay-protocol',
+      `wc:${pairingTopic}@2?symKey=fixture`,
+      'Missing or invalid. pair() uri#relay-protocol',
+    ],
+    [
+      'malformed URL',
+      malformedUri,
+      `Missing or invalid. pair() uri: ${malformedUri}`,
+    ],
+  ])(
+    'acknowledges a wrapped WalletConnect URI with %s across registration and reload',
+    async (_reason, uri, message) => {
+      const url = `onekey-wallet://wc?uri=${encodeURIComponent(uri)}`;
+      const pair = jest.mocked(walletConnectPair);
+      pair.mockClear();
+      pair.mockRejectedValueOnce(new Error(message));
+      const log = jest.spyOn(defaultLogger.app.error, 'log').mockReturnValue({
+        errorMessage: '',
+        stacktrace: '',
+      });
+      const saved = {
+        ONEKEY_DESKTOP_DEEP_LINKS_GETTER:
+          globalThis.ONEKEY_DESKTOP_DEEP_LINKS_GETTER,
+        ONEKEY_DESKTOP_DEEP_LINKS_ACK: globalThis.ONEKEY_DESKTOP_DEEP_LINKS_ACK,
+        ONEKEY_DESKTOP_DEEP_LINKS_SUBSCRIBE:
+          globalThis.ONEKEY_DESKTOP_DEEP_LINKS_SUBSCRIBE,
+      };
+      const windowId = 1;
+      const acknowledge = jest.fn<
+        void,
+        [number, IDesktopDeepLinkAcknowledgement]
+      >();
+      let inbox = createDeepLinkInbox(acknowledge);
+      const handler = createDeepLinkHandler({
+        getReadyWindow: () => ({
+          webContents: {
+            id: windowId,
+            send: (_channel, data) => inbox.receive(data),
+          },
+        }),
+        logger: { info: jest.fn(), warn: jest.fn() },
+        showMainWindow: jest.fn(),
+      });
+      acknowledge.mockImplementation((id, kind) =>
+        handler.acknowledge(windowId, id, kind, false),
+      );
+      const registerDocument = () => {
+        Object.assign(globalThis, {
+          ONEKEY_DESKTOP_DEEP_LINKS_GETTER: inbox.peek,
+          ONEKEY_DESKTOP_DEEP_LINKS_ACK: inbox.acknowledge,
+          ONEKEY_DESKTOP_DEEP_LINKS_SUBSCRIBE: inbox.subscribeForCompletion,
+        });
+        jest
+          .mocked(registerHandler)
+          .mockImplementationOnce(registerDesktopHandler);
+        registerDeepLinking();
+      };
+
+      try {
+        registerDocument();
+        handler.handleDeepLinkUrl(null, url);
+        await jest.advanceTimersByTimeAsync(0);
+        expect(acknowledge.mock.calls).toEqual([[1, 'completed']]);
+        expect(inbox.peek()).toEqual([]);
+
+        registerDocument();
+        inbox = createDeepLinkInbox(acknowledge);
+        registerDocument();
+        handler.resetWindowDocument(windowId);
+        handler.deliver();
+        await jest.advanceTimersByTimeAsync(0);
+        expect(inbox.peek()).toEqual([]);
+        expect(pair.mock.calls).toEqual([[uri]]);
+        expect(acknowledge.mock.calls).toEqual([[1, 'completed']]);
+        expect(log.mock.calls).toEqual([
+          ['WalletConnect deep link pairing failed'],
+        ]);
+      } finally {
+        Object.assign(globalThis, saved);
+        log.mockRestore();
+      }
+    },
+  );
+
+  it('consumes an account route failure after navigation is ready', async () => {
+    const url = `onekey-wallet://${EOneKeyDeepLinkPath.url_account}?networkCode=eth&address=fixture`;
+    appGlobals.$rootAppNavigation = {} as typeof appGlobals.$rootAppNavigation;
+    isReady.mockReturnValue(true);
+    const push = jest.spyOn(
+      urlAccountNavigation,
+      'pushUrlAccountPageFromDeeplink',
+    );
+    push.mockRejectedValueOnce(new InvalidAddress());
+    const log = jest.spyOn(defaultLogger.app.error, 'log').mockReturnValue({
+      errorMessage: '',
+      stacktrace: '',
+    });
+    try {
+      await expect(deliverDesktopDeepLink(url)).resolves.toBeUndefined();
+      expect(log.mock.calls).toEqual([['Account deep link processing failed']]);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it.each(['Relay unavailable', 'web3Wallet is not initialized'])(
+    'keeps retryable pairing failures pending (%s)',
+    async (message) => {
+      const url = 'wc:retry-fixture@2?relay-protocol=irn&symKey=fixture';
+      const pair = jest.mocked(walletConnectPair);
+      const failure = new Error(message);
+      pair.mockRejectedValueOnce(failure);
+      await expect(deliverDesktopDeepLink(url)).rejects.toBe(failure);
+      await expect(deliverDesktopDeepLink(url)).resolves.toBeUndefined();
+    },
+  );
+
+  it('stops routing after the Prime dashboard handoff', async () => {
+    const url = `onekey-wallet://${EOneKeyDeepLinkPath.prime_dashboard}`;
+    const pushModal = jest.fn();
+    const settings = jest.spyOn(
+      deepLinkBackgroundApi.serviceDevSetting,
+      'getDevSetting',
+    );
+    const payment = jest.spyOn(
+      deepLinkBackgroundApi.serviceWalletConnectPay,
+      'isPaymentLink',
+    );
+    settings.mockClear();
+    payment.mockClear();
+    appGlobals.$rootAppNavigation = {
+      pushModal,
+    } as unknown as typeof appGlobals.$rootAppNavigation;
+    isReady.mockReturnValue(true);
+
+    await deliverDesktopDeepLink(url);
+    expect(pushModal).toHaveBeenCalledTimes(1);
+    expect(settings).not.toHaveBeenCalled();
+    expect(payment).not.toHaveBeenCalled();
+  });
+
+  it('keeps a failed Prime dashboard handoff pending for window recovery', async () => {
+    const url = `onekey-wallet://${EOneKeyDeepLinkPath.prime_dashboard}`;
+    const handoffError = new Error('Prime dashboard could not open');
+    appGlobals.$rootAppNavigation = {
+      pushModal: jest.fn(() => {
+        throw handoffError;
+      }),
+    } as unknown as typeof appGlobals.$rootAppNavigation;
+    isReady.mockReturnValue(true);
+
+    await expect(deliverDesktopDeepLink(url)).rejects.toBe(handoffError);
+  });
+
+  it('handles routing failures for desktop callers outside the delivery bridge', async () => {
+    const log = jest
+      .spyOn(defaultLogger.app.error, 'log')
+      .mockReturnValue({ errorMessage: '', stacktrace: '' });
+    try {
+      const url = 'https://app.onekey.so/market';
+      expect(handleDeepLinkUrl({ url })).toBeUndefined();
+      await jest.advanceTimersByTimeAsync(16_500);
+      expect(log.mock.calls).toEqual([['Deep link processing failed']]);
+    } finally {
+      log.mockRestore();
+    }
+  });
+});
 
 describe('handleDeepLinkUrl', () => {
   beforeEach(() => {
@@ -1174,6 +1536,321 @@ describe('walletconnect pay deep links', () => {
       paymentLink: payUrl,
     });
   });
+
+  it('keeps desktop payment delivery pending until the unlocked dialog opens', async () => {
+    const originalDesktop = platformEnv.isDesktop;
+    const unlock = Promise.withResolvers<void>();
+    mockedWhenAppUnlocked.mockReturnValue(unlock.promise);
+    platformEnv.isDesktop = true;
+    try {
+      const completed = jest.fn();
+      const routing = Promise.resolve(deliverDesktopDeepLink(payUrl)).then(
+        completed,
+      );
+      await flushDeepAsyncTasks();
+      expect(mockedWhenAppUnlocked).toHaveBeenCalledTimes(1);
+      expect(completed).not.toHaveBeenCalled();
+      expect(getWcPayDialogState().isOpen).toBe(false);
+
+      unlock.resolve();
+      await routing;
+      expect(getWcPayDialogState().isOpen).toBe(true);
+      expect(completed).toHaveBeenCalledTimes(1);
+    } finally {
+      platformEnv.isDesktop = originalDesktop;
+    }
+  });
+
+  function createDesktopPaymentDelivery() {
+    const originalDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    const saved = {
+      ONEKEY_DESKTOP_DEEP_LINKS_GETTER:
+        globalThis.ONEKEY_DESKTOP_DEEP_LINKS_GETTER,
+      ONEKEY_DESKTOP_DEEP_LINKS_ACK: globalThis.ONEKEY_DESKTOP_DEEP_LINKS_ACK,
+      ONEKEY_DESKTOP_DEEP_LINKS_SUBSCRIBE:
+        globalThis.ONEKEY_DESKTOP_DEEP_LINKS_SUBSCRIBE,
+    };
+    const acknowledge = jest.fn<
+      void,
+      [number, IDesktopDeepLinkAcknowledgement]
+    >();
+    let inbox = createDeepLinkInbox(acknowledge);
+    const links = createDeepLinkHandler({
+      getReadyWindow: () => ({
+        webContents: { id: 1, send: (_channel, data) => inbox.receive(data) },
+      }),
+      logger: { info: jest.fn(), warn: jest.fn() },
+      showMainWindow: jest.fn(),
+    });
+    acknowledge.mockImplementation((id, kind) =>
+      links.acknowledge(1, id, kind, true),
+    );
+    const registerDocument = () => {
+      Object.assign(globalThis, {
+        ONEKEY_DESKTOP_DEEP_LINKS_GETTER: inbox.peek,
+        ONEKEY_DESKTOP_DEEP_LINKS_ACK: inbox.acknowledge,
+        ONEKEY_DESKTOP_DEEP_LINKS_SUBSCRIBE: inbox.subscribeForCompletion,
+      });
+      jest
+        .mocked(registerHandler)
+        .mockImplementationOnce(registerDesktopHandler);
+      registerDeepLinking();
+    };
+    return {
+      acknowledge,
+      links,
+      registerDocument,
+      getInbox: () => inbox,
+      replaceDocument: () => {
+        inbox = createDeepLinkInbox(acknowledge);
+        registerDocument();
+        links.resetWindowDocument(1);
+      },
+      restore: () => {
+        Object.assign(globalThis, saved);
+        platformEnv.isDesktop = originalDesktop;
+      },
+    };
+  }
+
+  it.each(['same link', 'different links', 'first delivery evicted'] as const)(
+    'waits for unlock and acknowledges current desktop deliveries separately for %s',
+    async (scenario) => {
+      jest.useFakeTimers();
+      const fixture = createDesktopPaymentDelivery();
+      const { acknowledge, links, getInbox, registerDocument } = fixture;
+      const unlock = Promise.withResolvers<void>();
+      mockedWhenAppUnlocked.mockReturnValue(unlock.promise);
+      const otherPayUrl = 'wc:pay-2@2?relay-protocol=irn&symKey=def';
+      const nextUrl = scenario === 'different links' ? otherPayUrl : payUrl;
+      mockedIsPaymentLink.mockImplementation(
+        async ({ uri }: { uri: string }) =>
+          uri === payUrl || uri === otherPayUrl,
+      );
+      const dialogChanged = jest.fn();
+      const unsubscribe = subscribeWcPayDialog(dialogChanged);
+      try {
+        registerDocument();
+        links.handleDeepLinkUrl(null, payUrl);
+        links.handleDeepLinkUrl(null, nextUrl);
+        await jest.advanceTimersByTimeAsync(0);
+        const opens = scenario === 'different links' ? 2 : 1;
+        expect(mockedWhenAppUnlocked).toHaveBeenCalledTimes(opens);
+        expect(
+          getInbox()
+            .peek()
+            .map(({ deliveryId }) => deliveryId),
+        ).toEqual([1, 2]);
+        expect(acknowledge).not.toHaveBeenCalled();
+        expect(dialogChanged).not.toHaveBeenCalled();
+
+        if (scenario === 'first delivery evicted') {
+          for (let i = 0; i < 4; i += 1) {
+            links.handleDeepLinkUrl(null, `onekey-wallet://invalidated-${i}`);
+          }
+          await jest.advanceTimersByTimeAsync(0);
+          expect(
+            getInbox()
+              .peek()
+              .map(({ deliveryId }) => deliveryId),
+          ).toEqual([2]);
+          acknowledge.mockClear();
+        }
+        unlock.resolve();
+        await jest.advanceTimersByTimeAsync(0);
+        expect(dialogChanged).toHaveBeenCalledTimes(opens);
+        expect(getWcPayDialogState()).toMatchObject({
+          isOpen: true,
+          paymentLink: nextUrl,
+        });
+        expect(acknowledge.mock.calls).toEqual(
+          scenario === 'first delivery evicted'
+            ? [[2, 'completed']]
+            : [
+                [1, 'completed'],
+                [2, 'completed'],
+              ],
+        );
+        expect(getInbox().peek()).toEqual([]);
+
+        if (scenario === 'same link') {
+          closeWcPayDialog();
+          dialogChanged.mockClear();
+          links.handleDeepLinkUrl(null, payUrl);
+          await jest.advanceTimersByTimeAsync(0);
+          expect(dialogChanged).toHaveBeenCalledTimes(1);
+          expect(acknowledge).toHaveBeenLastCalledWith(3, 'completed');
+        }
+      } finally {
+        unlock.resolve();
+        unsubscribe();
+        fixture.restore();
+      }
+    },
+  );
+
+  it('reopens a desktop payment after a shared attempt fails', async () => {
+    jest.useFakeTimers();
+    const fixture = createDesktopPaymentDelivery();
+    const { acknowledge, links, registerDocument } = fixture;
+    const unlock = Promise.withResolvers<void>();
+    const retryUnlock = Promise.withResolvers<void>();
+    mockedWhenAppUnlocked
+      .mockReturnValueOnce(unlock.promise)
+      .mockReturnValueOnce(retryUnlock.promise);
+    const dialogChanged = jest.fn();
+    const unsubscribe = subscribeWcPayDialog(dialogChanged);
+    try {
+      registerDocument();
+      links.handleDeepLinkUrl(null, payUrl);
+      links.handleDeepLinkUrl(null, payUrl);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(mockedWhenAppUnlocked).toHaveBeenCalledTimes(1);
+      unlock.reject(new OneKeyLocalError('Unlock unavailable'));
+      await jest.advanceTimersByTimeAsync(0);
+      expect(acknowledge).not.toHaveBeenCalled();
+      expect(dialogChanged).not.toHaveBeenCalled();
+
+      fixture.replaceDocument();
+      links.deliver();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(mockedWhenAppUnlocked).toHaveBeenCalledTimes(2);
+      retryUnlock.resolve();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(dialogChanged).toHaveBeenCalledTimes(1);
+      expect(acknowledge.mock.calls).toEqual([
+        [3, 'completed'],
+        [4, 'completed'],
+      ]);
+      expect(fixture.getInbox().peek()).toEqual([]);
+    } finally {
+      unlock.resolve();
+      retryUnlock.resolve();
+      unsubscribe();
+      fixture.restore();
+    }
+  });
+
+  it('shares payment recognition and the capability check across locked desktop deliveries', async () => {
+    jest.useFakeTimers();
+    const fixture = createDesktopPaymentDelivery();
+    const { acknowledge, links, registerDocument } = fixture;
+    const unlock = Promise.withResolvers<void>();
+    const slowCapability = Promise.withResolvers<boolean>();
+    mockedWhenAppUnlocked.mockReturnValue(unlock.promise);
+    mockedSupportsDurableProgress
+      .mockResolvedValueOnce(true)
+      .mockReturnValueOnce(slowCapability.promise);
+    const dialogChanged = jest.fn();
+    const unsubscribe = subscribeWcPayDialog(dialogChanged);
+    try {
+      registerDocument();
+      links.handleDeepLinkUrl(null, payUrl);
+      await jest.advanceTimersByTimeAsync(0);
+      links.handleDeepLinkUrl(null, payUrl);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(acknowledge).not.toHaveBeenCalled();
+
+      unlock.resolve();
+      await jest.advanceTimersByTimeAsync(150);
+      slowCapability.resolve(true);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(dialogChanged).toHaveBeenCalledTimes(1);
+      expect(mockedIsPaymentLink).toHaveBeenCalledTimes(1);
+      expect(mockedSupportsDurableProgress).toHaveBeenCalledTimes(1);
+      expect(acknowledge.mock.calls).toEqual([
+        [1, 'completed'],
+        [2, 'completed'],
+      ]);
+      expect(fixture.getInbox().peek()).toEqual([]);
+    } finally {
+      mockedSupportsDurableProgress.mockReset().mockResolvedValue(true);
+      unlock.resolve();
+      slowCapability.resolve(true);
+      unsubscribe();
+      fixture.restore();
+    }
+  });
+
+  it.each(['reset', 'eviction', 'new document'] as const)(
+    'drops a locked desktop payment after %s and opens a fresh delivery of the same URL once',
+    async (invalidation) => {
+      jest.useFakeTimers();
+      const fixture = createDesktopPaymentDelivery();
+      const { acknowledge, links, getInbox, registerDocument } = fixture;
+      const oldUnlock = Promise.withResolvers<void>();
+      const freshUnlock = Promise.withResolvers<void>();
+      mockedWhenAppUnlocked
+        .mockReturnValueOnce(oldUnlock.promise)
+        .mockReturnValueOnce(freshUnlock.promise);
+      mockedIsPaymentLink.mockImplementation(
+        async ({ uri }: { uri: string }) => uri === payUrl,
+      );
+      const dialogChanged = jest.fn();
+      const unsubscribe = subscribeWcPayDialog(dialogChanged);
+      try {
+        registerDocument();
+        links.handleDeepLinkUrl(null, payUrl);
+        await jest.advanceTimersByTimeAsync(0);
+        expect(mockedWhenAppUnlocked).toHaveBeenCalledTimes(1);
+        expect(
+          getInbox()
+            .peek()
+            .map(({ deliveryId }) => deliveryId),
+        ).toEqual([1]);
+        expect(acknowledge).not.toHaveBeenCalled();
+
+        if (invalidation === 'reset') {
+          resetUtils.startResetting();
+          getInbox().discardThrough(links.beginAppReset('reset-fixture') ?? 0);
+          links.finishAppReset('reset-fixture');
+          resetUtils.endResetting();
+        } else if (invalidation === 'eviction') {
+          for (let i = 0; i < 5; i += 1) {
+            links.handleDeepLinkUrl(null, `onekey-wallet://fixture-${i}`);
+          }
+          await jest.advanceTimersByTimeAsync(0);
+        } else {
+          fixture.replaceDocument();
+        }
+
+        if (invalidation === 'new document') links.deliver();
+        else links.handleDeepLinkUrl(null, payUrl);
+        await jest.advanceTimersByTimeAsync(0);
+        expect(mockedWhenAppUnlocked).toHaveBeenCalledTimes(2);
+        const fresh = getInbox()
+          .peek()
+          .find(({ url }) => url === payUrl);
+        expect(fresh?.deliveryId).toBe(invalidation === 'eviction' ? 7 : 2);
+
+        oldUnlock.resolve();
+        await jest.advanceTimersByTimeAsync(0);
+        expect(dialogChanged).not.toHaveBeenCalled();
+        expect(getWcPayDialogState().isOpen).toBe(false);
+        expect(getInbox().peek()).toEqual([fresh]);
+        expect(acknowledge.mock.calls.map(([id]) => id)).not.toContain(1);
+
+        freshUnlock.resolve();
+        await jest.advanceTimersByTimeAsync(0);
+        expect(dialogChanged).toHaveBeenCalledTimes(1);
+        expect(getWcPayDialogState()).toMatchObject({
+          isOpen: true,
+          paymentLink: payUrl,
+        });
+        expect(acknowledge).toHaveBeenLastCalledWith(
+          fresh?.deliveryId,
+          'completed',
+        );
+        expect(getInbox().peek()).toEqual([]);
+      } finally {
+        oldUnlock.resolve();
+        freshUnlock.resolve();
+        unsubscribe();
+        fixture.restore();
+      }
+    },
+  );
 
   it('refuses a second pay link while the flow is entry-guarded', async () => {
     // an in-flight, non-dismissible payment sets the entry guard; a new

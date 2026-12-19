@@ -1,5 +1,8 @@
-import type { IDesktopOpenUrlEventData } from '@onekeyhq/desktop/app/app';
+import type { IDesktopOpenUrlEventData } from '@onekeyhq/desktop/app/libs/deepLinkHandler';
 
 export type IRegisterHandler = (
-  handler: (data: IDesktopOpenUrlEventData) => void,
+  handler: (
+    data: IDesktopOpenUrlEventData,
+    isCurrentDelivery?: () => boolean,
+  ) => void | Promise<void>,
 ) => void;

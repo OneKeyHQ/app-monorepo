@@ -136,6 +136,13 @@ export type IDesktopApiLegacy = IDesktopApiGlobal & {
   }>;
   appVersion: string;
   markBootSuccess: () => void;
+  setBootResetPromptWaiting?: (waiting: boolean) => void;
+  retryAppResetDeepLinkStartup?: () => void;
+  discardAppResetDeepLinks?: (operationId: string) => Promise<void>;
+  setAppResetDeepLinkIsolation?: (
+    operationId: string,
+    active: boolean,
+  ) => Promise<void>;
   setConsecutiveBootFailCount: (count: number) => void;
   recoveryExportLogs: () => Promise<{ error?: string }>;
   recoveryTryAgain: () => Promise<{
@@ -193,6 +200,8 @@ export enum EDesktopStoreKeys {
   UpdateBuildNumber = 'updateBuildNumber',
   UpdateBundleData = 'updateBundleData',
   FallbackUpdateBundleData = 'fallbackUpdateBundleData',
+  FailedOtaBundles = 'failedOtaBundles',
+  EvictedOtaBundles = 'evictedOtaBundles',
   NativeVersion = 'nativeVersion',
   NativeBuildNumber = 'nativeBuildNumber',
   AppInstanceMetaBackup = INSTANCE_META_BACKUP_KEY,
@@ -202,8 +211,16 @@ export enum EDesktopStoreKeys {
   // Boot Recovery
   ConsecutiveBootFailCount = 'consecutiveBootFailCount',
   BootFailAppVersion = 'bootFailAppVersion',
+  BootAttempt = 'bootAttempt',
+  WindowInitializationAttempt = 'windowInitializationAttempt',
   NetworkThrottle = 'networkThrottle',
 }
+
+export type IDesktopFailedOtaBundles = {
+  appVersion: string;
+  buildNumber: string;
+  bundleVersions: string[];
+};
 
 export type IDesktopStoreUpdateBundleData = {
   appVersion: string;
@@ -232,17 +249,32 @@ export type IDesktopStoreMap = {
   };
   [EDesktopStoreKeys.ASCFile]: string;
   [EDesktopStoreKeys.UpdateBuildNumber]: string;
+  [EDesktopStoreKeys.NativeVersion]: string;
   [EDesktopStoreKeys.NativeBuildNumber]: string;
   [EDesktopStoreKeys.AppInstanceMetaBackup]: IInstanceMetaBackup;
   [EDesktopStoreKeys.UpdateBundleData]: IDesktopStoreUpdateBundleData;
   [EDesktopStoreKeys.FallbackUpdateBundleData]: IDesktopStoreFallbackUpdateBundleData;
+  [EDesktopStoreKeys.FailedOtaBundles]: IDesktopFailedOtaBundles;
+  [EDesktopStoreKeys.EvictedOtaBundles]: IDesktopFailedOtaBundles;
   // GPU Crash Statistics
   [EDesktopStoreKeys.GPUCrashCount]: number;
   [EDesktopStoreKeys.LastGPUCrashTime]: number;
   // Boot Recovery
   [EDesktopStoreKeys.ConsecutiveBootFailCount]: number;
   [EDesktopStoreKeys.BootFailAppVersion]: string;
+  [EDesktopStoreKeys.BootAttempt]: IDesktopBootAttempt;
+  [EDesktopStoreKeys.WindowInitializationAttempt]: Omit<
+    IDesktopBootAttempt,
+    'bundleVersion'
+  >;
   [EDesktopStoreKeys.NetworkThrottle]: IDesktopStoreNetworkThrottle;
+};
+
+export type IDesktopBootAttempt = {
+  appVersion: string;
+  buildNumber: string;
+  bundleVersion: string | null;
+  count: number;
 };
 
 export type IMenuItemType = 'normal' | 'separator' | 'submenu';

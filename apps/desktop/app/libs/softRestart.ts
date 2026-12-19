@@ -20,7 +20,6 @@ type IStoreLike = {
         bundleVersion?: string;
       }
     | undefined;
-  resetConsecutiveBootFailCount: () => void;
 };
 
 export interface ISoftRestartRendererDeps {
@@ -51,11 +50,7 @@ export interface ISoftRestartRenderer {
 // MAS / Mac App Store builds cannot call `app.relaunch()` (sandbox forbids it),
 // so a JS bundle update there cannot hard-restart. Instead we "soft restart":
 // destroy the renderer and recreate it in-process. createMainWindow() re-runs
-// processPreLaunchPendingTask() + getUpdateBundleData() + getBundleIndexHtmlPath()
-// and (after the P0-1 uninterceptProtocol fix) rebinds the file:// interceptor to
-// the new bundle, so the recreated window loads the freshly-installed bundle.
-// The active bundle pointer was already written to the main-process store
-// (store.setUpdateBundleData) before this runs, so no extra path wiring is needed.
+// startup OTA verification and rebinds the file protocol to the selection.
 export function createSoftRestartRenderer(
   deps: ISoftRestartRendererDeps,
 ): ISoftRestartRenderer {
@@ -78,14 +73,6 @@ export function createSoftRestartRenderer(
       hadTrayWindow: !!deps.getTrayWindow(),
     });
     try {
-      // Give the newly installed bundle a fresh boot-fail budget (the bundle-level
-      // analog of createMainWindow's app-version-change reset). createMainWindow
-      // then increments to 1 — the soft restart still COUNTS, so a new bundle that
-      // crashes on boot accumulates toward the recovery page just like a cold boot,
-      // while repeated SUCCESSFUL soft restarts can't trip recovery (each resets
-      // here, then markBootSuccess clears it). This keeps the crash self-heal /
-      // auto-rollback path alive on MAS where app.relaunch() is unavailable.
-      deps.store.resetConsecutiveBootFailCount();
       // destroy() force-terminates the old renderer process (same as today's hard
       // restart), giving the recreated window a clean customElements registry and
       // killing any in-flight JS in the old renderer so it cannot re-trigger.
