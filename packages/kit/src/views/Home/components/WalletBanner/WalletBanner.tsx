@@ -2499,27 +2499,38 @@ function WalletBanner({ hidden = false }: { hidden?: boolean } = {}) {
     referralBannerItem,
   ]);
 
-  const handleDismiss = useCallback(async (item: IWalletBanner) => {
-    if (item.closeable) {
-      closedBanners[item.id] = true;
-      setClosedForeverBanners((prev) => ({
-        ...prev,
-        [item.id]: true,
-      }));
-      defaultLogger.wallet.walletBanner.walletBannerClicked({
-        bannerId: item.id,
-        type: 'close',
-      });
-      if (item.closeForever) {
-        await backgroundApiProxy.serviceWalletBanner.updateClosedForeverBanners(
-          {
-            bannerId: item.id,
-            closedForever: true,
-          },
-        );
+  const bannersRef = useRef(banners);
+  bannersRef.current = banners;
+  const handleDismiss = useCallback(
+    async (item: IWalletBanner) => {
+      if (item.closeable) {
+        closedBanners[item.id] = true;
+        setClosedForeverBanners((prev) => ({
+          ...prev,
+          [item.id]: true,
+        }));
+        // It leaves the list together with its card. The filter above takes it
+        // out only a render later, and not at all while the banners can't be
+        // fetched; until then its card would be drawn again.
+        updateWalletTopBanners({
+          banners: bannersRef.current.filter(({ id }) => id !== item.id),
+        });
+        defaultLogger.wallet.walletBanner.walletBannerClicked({
+          bannerId: item.id,
+          type: 'close',
+        });
+        if (item.closeForever) {
+          await backgroundApiProxy.serviceWalletBanner.updateClosedForeverBanners(
+            {
+              bannerId: item.id,
+              closedForever: true,
+            },
+          );
+        }
       }
-    }
-  }, []);
+    },
+    [updateWalletTopBanners],
+  );
 
   const initLocalBanners = useCallback(async () => {
     const walletBannerRawData =
