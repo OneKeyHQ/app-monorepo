@@ -24,9 +24,11 @@ export type { IAcceptInvitePrefetch } from './acceptInvitePrefetch';
 // (`takeAcceptInvitePrefetch`), so the header is final when it appears.
 export function showAcceptInviteDialog({
   referralCode,
+  isPerpsInvite,
   prefetched: { lookup, postConfig },
 }: {
   referralCode: string;
+  isPerpsInvite: boolean;
   prefetched: IAcceptInvitePrefetch;
 }) {
   if (lookup.validity === 'invalid') {
@@ -49,6 +51,7 @@ export function showAcceptInviteDialog({
       >
         <AcceptInviteDialogContent
           referralCode={referralCode}
+          isPerpsInvite={isPerpsInvite}
           lookup={lookup}
           initialPostConfig={postConfig}
           closeGuard={closeGuard}
