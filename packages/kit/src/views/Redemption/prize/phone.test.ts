@@ -10,11 +10,9 @@ const PHONE_FIELD: IPrizeClaimField = {
   required: true,
 };
 
-// Typed as the user would, through the input's own cleanup.
+// The input stores the text as typed; parsing cleans it.
 function submitted(country: string, dialCode: string, typed: string) {
-  const answers = {
-    phone: { country, dialCode, number: cleanPhoneInput(typed) },
-  };
+  const answers = { phone: { country, dialCode, number: typed } };
   return toSubmitAnswers([PHONE_FIELD], answers).phone;
 }
 
@@ -41,11 +39,7 @@ describe('prize claim phone numbers', () => {
     ],
     ['XK parses with its own plan', 'XK', '+383', '44123456', '+38344123456'],
   ])('%s', (_name, country, dialCode, typed, e164) => {
-    const parsed = parsePrizePhone({
-      country,
-      dialCode,
-      number: cleanPhoneInput(typed),
-    });
+    const parsed = parsePrizePhone({ country, dialCode, number: typed });
     expect(parsed?.number).toBe(e164);
     expect(parsed?.isPossible()).toBe(true);
     expect(submitted(country, dialCode, typed)).toBe(e164);
@@ -60,7 +54,7 @@ describe('prize claim phone numbers', () => {
     ['no dial code', 'CN', '', '13800001111'],
   ])('rejects %s', (_name, country, dialCode, typed) => {
     expect(
-      parsePrizePhone({ country, dialCode, number: cleanPhoneInput(typed) }),
+      parsePrizePhone({ country, dialCode, number: typed }),
     ).toBeUndefined();
     expect(submitted(country, dialCode, typed)).toBeUndefined();
   });
@@ -74,9 +68,27 @@ describe('prize claim phone numbers', () => {
     ['030 12345678#9', '03012345678'],
     ['030 12345678;ext=9', '03012345678'],
     ['030 12345678,9', '03012345678'],
+    ['Tel/Fax 030 12345678', '03012345678'],
+    ['030 12345678, ext. 9', '03012345678'],
+    ['030 12345678-x9', '03012345678'],
+    ['Tel:\n+49 30 12345678 x9', '+493012345678'],
+    ['Tel/Fax 030 12345678 x9', '03012345678'],
   ])('reads the main number from %s', (typed, cleaned) => {
     expect(cleanPhoneInput(typed)).toBe(cleaned);
     expect(submitted('DE', '+49', typed)).toBe('+493012345678');
+  });
+
+  it('keeps # and , that separate digit groups', () => {
+    expect(cleanPhoneInput('030,1234,5678')).toBe('03012345678');
+    expect(cleanPhoneInput('030#1234#5678')).toBe('03012345678');
+  });
+
+  it('reads an extension typed key by key once it is complete', () => {
+    const typed = '03012345678x9';
+    // Every intermediate value is what the input holds while typing.
+    for (let i = 11; i <= typed.length; i += 1) {
+      expect(submitted('DE', '+49', typed.slice(0, i))).toBe('+493012345678');
+    }
   });
 
   it('ignores a stray letter instead of cutting the number', () => {

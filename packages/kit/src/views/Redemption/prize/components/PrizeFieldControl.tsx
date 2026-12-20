@@ -22,7 +22,7 @@ import type {
 } from '@onekeyhq/shared/src/referralCode/prizeClaim';
 
 import { RedemptionTestIDs } from '../../testIDs';
-import { cleanPhoneInput, parsePrizePhone } from '../phone';
+import { parsePrizePhone } from '../phone';
 import { isCityOptional, isLargeToSmallAddress } from '../utils';
 
 import type { IntlShape } from 'react-intl';
@@ -263,7 +263,9 @@ function PhoneInput({
           accessibilityLabel={label}
           error={hasError}
           value={current.number}
-          onChangeText={(text) => set({ number: cleanPhoneInput(text) })}
+          // Kept as typed, so an extension is read whole once it is
+          // complete; parsing cleans it.
+          onChangeText={(text) => set({ number: text })}
         />
       </Stack>
     </XStack>

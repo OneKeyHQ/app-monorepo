@@ -67,13 +67,28 @@ export function splitShippingLabel<T extends { key: string }>(
   };
 }
 
-/** The country matching the app language, else the first one offered. */
+// The region part sits right after the language (and optional script):
+// zh-Hans-CN, pt_BR; extension keys such as de-u-ca-gregory are not one.
+function regionOf(languageTag: string): string | undefined {
+  return languageTag
+    .match(/^[a-z]{2,3}(?:[-_][a-z]{4})?[-_]([a-z]{2})(?:[-_]|$)/i)?.[1]
+    .toUpperCase();
+}
+
+/**
+ * The country of the app language when it names one (zh-CN, pt-BR), else
+ * the device's region (an app in `de` on a phone set to de-AT gives AT),
+ * else the first one offered.
+ */
 export function pickDefaultCountry(
   countries: IPrizeCountry[],
   locale: string,
+  systemLocale = '',
 ): IPrizeCountry | undefined {
-  const region = locale.split('-')[1]?.toUpperCase();
-  const guess = region ?? (locale.startsWith('zh') ? 'CN' : 'US');
+  const guess =
+    regionOf(locale) ??
+    regionOf(systemLocale) ??
+    (locale.startsWith('zh') ? 'CN' : 'US');
   return countries.find((c) => c.code === guess) ?? countries[0];
 }
 

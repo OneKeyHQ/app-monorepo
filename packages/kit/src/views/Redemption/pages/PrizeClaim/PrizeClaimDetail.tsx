@@ -199,7 +199,7 @@ function ClaimCard({
         )}
         <YStack flex={1} gap="$0.5">
           <SizableText size="$bodyLgMedium" numberOfLines={2}>
-            {prize.name ?? record.campaignTitle}
+            {prize.name || record.campaignTitle}
           </SizableText>
           {prize.name ? (
             <SizableText size="$bodyMd" color="$textSubdued" numberOfLines={1}>

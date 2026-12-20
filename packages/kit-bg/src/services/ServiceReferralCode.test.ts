@@ -1881,7 +1881,7 @@ describe('ServiceReferralCode prize claim API', () => {
   });
 
   const submitParams = {
-    code: 'OKG-2YKUV-WLLHG',
+    code: 'OKG-TEST0-TEST0',
     configVersion: 9,
     answers: { recipientName: 'Test User', phone: '+8613800001111' },
     idempotencyKey: 'key-1',
@@ -1910,7 +1910,7 @@ describe('ServiceReferralCode prize claim API', () => {
     expect(post).toHaveBeenCalledWith(
       '/rebate/v1/prize/claim/submit',
       {
-        code: 'OKG-2YKUV-WLLHG',
+        code: 'OKG-TEST0-TEST0',
         configVersion: 9,
         answers: { recipientName: 'Test User', phone: '+8613800001111' },
       },

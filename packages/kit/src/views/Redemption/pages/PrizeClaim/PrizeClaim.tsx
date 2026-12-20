@@ -18,6 +18,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useIsMounted } from '@onekeyhq/kit/src/hooks/useIsMounted';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import systemLocaleUtils from '@onekeyhq/shared/src/locale/systemLocale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EPrizeRedemptionErrorCode } from '@onekeyhq/shared/src/referralCode/prizeClaim';
 import type {
@@ -64,7 +65,12 @@ type IRouteParams = RouteProp<
 function useDefaultCountry(countries: IPrizeCountry[]) {
   const { locale } = useIntl();
   return useMemo(
-    () => pickDefaultCountry(countries, locale),
+    () =>
+      pickDefaultCountry(
+        countries,
+        locale,
+        systemLocaleUtils.getSystemLocale(),
+      ),
     [countries, locale],
   );
 }
@@ -258,6 +264,7 @@ function PrizeClaimPage() {
     const nextCountry = pickDefaultCountry(
       nextConfig.countries ?? [],
       intl.locale,
+      systemLocaleUtils.getSystemLocale(),
     );
     form.reset(
       Object.fromEntries(

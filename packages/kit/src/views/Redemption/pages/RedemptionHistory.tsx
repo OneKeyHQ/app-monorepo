@@ -118,7 +118,7 @@ function PrizeRecordRow({
           <RecordIconTile name="GiftOutline" />
         )
       }
-      title={record.prize.name ?? record.campaignTitle}
+      title={record.prize.name || record.campaignTitle}
       subtitle={formatDate(record.submittedAt, { hideSeconds: true })}
       drillIn
       onPress={handlePress}

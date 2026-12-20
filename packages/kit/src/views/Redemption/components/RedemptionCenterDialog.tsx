@@ -17,6 +17,7 @@ import { useForm } from '@onekeyhq/components/src/hooks/useForm';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useOneKeyAuth } from '@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
+import { useIsMounted } from '@onekeyhq/kit/src/hooks/useIsMounted';
 import { PrimeLoginDialogCancelError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -51,6 +52,8 @@ export interface IRedemptionCenterDialogProps {
   initialCode?: string;
   source?: IRedemptionCenterSource;
   onClose?: () => Promise<void> | void;
+  /** True once the dialog started closing (its exit animation included). */
+  isClosed?: () => boolean;
   onSuccess?: () => void;
 }
 
@@ -58,12 +61,21 @@ function RedemptionCenterDialogContent({
   initialCode,
   source = 'unknown',
   onClose,
+  isClosed,
   onSuccess,
 }: IRedemptionCenterDialogProps) {
   const intl = useIntl();
   const navigation = useAppNavigation();
   const { isLoggedIn, loginOneKeyId } = useOneKeyAuth();
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // Closing the dialog (or opening history) ends this content; a resolve that
+  // lands after that must not open a flow over the new screen. The content
+  // stays mounted through the exit animation, so the close start counts too.
+  const isMounted = useIsMounted();
+  const isDismissed = useCallback(
+    () => !isMounted.current || Boolean(isClosed?.()),
+    [isClosed, isMounted],
+  );
 
   const form = useForm<IRedemptionFormValues>({
     defaultValues: {
@@ -192,6 +204,7 @@ function RedemptionCenterDialogContent({
           await backgroundApiProxy.serviceReferralCode.resolveRedemptionCode({
             code,
           });
+        if (isDismissed()) return;
         stage = 'open';
         if (!result.success) {
           // Campaign-state errors are prize-only; keep them out of BTC stats.
@@ -268,6 +281,7 @@ function RedemptionCenterDialogContent({
       form,
       hasInitialCode,
       intl,
+      isDismissed,
       openBtcReward,
       openPrizeCampaign,
       redeemRebateLevel,
@@ -372,13 +386,18 @@ export function showRedemptionCenterDialog(
     hasInitialCode: Boolean(initialCode?.trim()),
   });
 
+  let closed = false;
   const dialog = Dialog.show({
     showFooter: false,
+    onCloseStart: () => {
+      closed = true;
+    },
     renderContent: (
       <RedemptionCenterDialogContent
         initialCode={initialCode}
         source={source}
         onSuccess={onSuccess}
+        isClosed={() => closed}
         onClose={async () => {
           await dialog.close();
         }}

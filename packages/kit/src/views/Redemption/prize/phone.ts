@@ -7,17 +7,32 @@ import type { IPrizePhoneValue } from '@onekeyhq/shared/src/referralCode/prizeCl
 
 import type { PhoneNumber } from 'libphonenumber-js/min';
 
-// A trailing extension: `ext. 9`, `extension 9`, `x9`, `#9`, `;ext=9`, `,9`.
-const EXTENSION = /\s*(?:;\s*ext=|ext(?:ension)?\.?|x|#|,)\s*\d+\s*$/i;
+// A trailing extension after the number: `ext. 9`, `extension 9`, `x9`,
+// `;ext=9` (punctuation such as `, ext. 9` allowed before it), or `#9` /
+// `,9`. The number must come first, so a label such as `Tel/Fax 030…` is not
+// read as one, and `#` or `,` only counts when it does not already separate
+// digit groups earlier (`030,1234,5678`).
+const WORD_EXTENSION =
+  /^([\s\S]*\d)[\s,;/-]*(?:ext(?:ension)?\.?(?:\s*=)?|x)\s*\d+\s*$/i;
+const SYMBOL_EXTENSION = /^([\s\S]*\d)\s*([#,])\s*\d+\s*$/;
+
+function stripExtension(text: string): string {
+  const word = WORD_EXTENSION.exec(text);
+  if (word) return word[1];
+  const symbol = SYMBOL_EXTENSION.exec(text);
+  if (symbol && !symbol[1].includes(symbol[2])) return symbol[1];
+  return text;
+}
 
 /**
- * Digits, keeping a `+` when the number starts with one, so a pasted
- * international number stays one. A trailing extension is dropped rather
- * than merged into the number, and other characters (`tel:`, labels,
- * separators) are ignored; the field then shows the number that is sent.
+ * The number as typed or pasted, reduced to digits: a trailing extension is
+ * dropped rather than merged into the number, other text (`tel:`, labels,
+ * separators) is ignored, and a `+` in front is kept so a pasted
+ * international number stays one. The input keeps the raw text; this runs
+ * when the number is read.
  */
 export function cleanPhoneInput(text: string): string {
-  const main = text.replace(EXTENSION, '');
+  const main = stripExtension(text);
   const digits = main.replace(/\D/g, '');
   return main[main.search(/[+\d]/)] === '+' ? `+${digits}` : digits;
 }
