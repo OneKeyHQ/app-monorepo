@@ -5580,6 +5580,35 @@ describe('UniversalWithdraw share approval continuation', () => {
       expect(screen.queryByRole('radio', { name: /content__fast/ })).toBeNull();
     });
 
+    it('leaves a way picked by hand with the stake it was picked for', async () => {
+      mockGetWithdrawWays.mockResolvedValue([
+        { withdrawType: 'instant', feeRate: '0.005' },
+        { withdrawType: 'queued', feeRate: '0', waitSeconds: 7 * 86_400 },
+      ]);
+      const stake = (identity: string) => (
+        <UniversalWithdraw
+          {...underlyingProps}
+          initialAmount=""
+          identity={identity}
+        />
+      );
+      const screen = render(stake('stake-a'));
+      const isPicked = (name: RegExp) =>
+        screen.getByRole('radio', { name }).getAttribute('aria-checked');
+      fireEvent.click(
+        await screen.findByRole('radio', { name: /global\.standard/ }),
+      );
+      await waitFor(() => expect(isPicked(/global\.standard/)).toBe('true'));
+
+      // The same stake again keeps the pick. Another stake starts from the
+      // first way, as a form opened for it did when each pick opened one
+      screen.rerender(stake('stake-a'));
+      expect(isPicked(/global\.standard/)).toBe('true');
+      screen.rerender(stake('stake-b'));
+      await waitFor(() => expect(isPicked(/content__fast/)).toBe('true'));
+      expect(isPicked(/global\.standard/)).toBe('false');
+    });
+
     it("keeps today's empty form when the server has no ways to list", async () => {
       mockGetWithdrawWays.mockResolvedValue(undefined);
       const screen = render(
