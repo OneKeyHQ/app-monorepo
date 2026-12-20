@@ -6819,6 +6819,7 @@
   "swap_twap_history_sold_partial__desc": "{total} 중 {sold} 판매 → {received}",
   "swap_twap_insufficient_allowance_for_part__desc": "{time} 전까지 {amount}을(를) 승인하지 않으면 이 회차는 건너뜁니다.",
   "swap_twap_insufficient_allowance_for_part__title": "{number}회차에 필요한 {token} 허용량이 부족합니다",
+  "swap_twap_insufficient_balance__desc": "원래 매도 예정 금액은 {plannedAmount}입니다. 주문이 계획대로 진행되려면 {amount}을(를) 더 입금하세요.",
   "swap_twap_insufficient_balance_for_part__desc": "{time} 전까지 {amount}을(를) 충전하지 않으면 이 회차는 건너뜁니다.",
   "swap_twap_insufficient_balance_for_part__title": "{number}회차에 필요한 {token}이(가) 부족합니다",
   "swap_twap_interval_hour_unit__title": "시간",

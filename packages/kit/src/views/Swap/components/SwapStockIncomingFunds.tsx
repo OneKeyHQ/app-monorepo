@@ -153,10 +153,12 @@ export function SwapStockIncomingFunds({
   token,
   funds,
   onOpen,
+  layout = 'pill',
 }: {
   token: ISwapToken;
   funds: ISwapIncomingFunds;
   onOpen: () => void;
+  layout?: 'pill' | 'row';
 }) {
   const intl = useIntl();
   const navigation =
@@ -184,48 +186,75 @@ export function SwapStockIncomingFunds({
     });
     onOpen();
   };
+  const isRow = layout === 'row';
+  const amount = (
+    <NumberSizeableText
+      size={isRow ? '$bodyMdMedium' : '$bodySmMedium'}
+      color={style.color}
+      formatter="balance"
+      formatterOptions={{
+        tokenSymbol: token.symbol,
+        showPlusMinusSigns: !isRow && phase !== 'failed',
+      }}
+    >
+      {totalAmount}
+    </NumberSizeableText>
+  );
+  const icon =
+    phase === 'pending' ? (
+      <Spinner size="small" color={style.color} />
+    ) : (
+      <Icon
+        name={phase === 'arrived' ? 'CheckRadioSolid' : 'XCircleSolid'}
+        size="$4"
+        color={style.color}
+      />
+    );
   return (
     <XStack
       testID={SwapTestIDs.stockIncomingFunds}
       role="button"
-      alignSelf="flex-end"
+      alignSelf={isRow ? 'stretch' : 'flex-end'}
       alignItems="center"
-      gap="$1"
-      px="$2"
-      py="$0.5"
-      borderRadius="$full"
-      bg={style.bg}
+      minHeight={isRow ? 44 : undefined}
+      gap={isRow ? '$2' : '$1'}
+      px={isRow ? '$4' : '$2'}
+      py={isRow ? '$3' : '$0.5'}
+      borderRadius={isRow ? 0 : '$full'}
+      bg={isRow ? '$bg' : style.bg}
       cursor="pointer"
       hoverStyle={{ opacity: 0.8 }}
       pressStyle={{ opacity: 0.6 }}
       onPress={onPress}
     >
-      {phase === 'pending' ? (
-        <Spinner size="small" color={style.color} />
+      {isRow ? (
+        <>
+          <XStack w="$5" justifyContent="center">
+            {icon}
+          </XStack>
+          <SizableText flex={1} size="$bodyMdMedium" color={style.color}>
+            {intl.formatMessage({
+              id: ETranslations.perp_account_action_transfer_in,
+            })}{' '}
+            {amount}
+          </SizableText>
+        </>
       ) : (
-        <Icon
-          name={phase === 'arrived' ? 'CheckRadioSolid' : 'XCircleSolid'}
-          size="$4"
-          color={style.color}
-        />
+        <>
+          {icon}
+          {amount}
+        </>
       )}
-      <NumberSizeableText
-        size="$bodySmMedium"
-        color={style.color}
-        formatter="balance"
-        formatterOptions={{
-          tokenSymbol: token.symbol,
-          showPlusMinusSigns: phase !== 'failed',
-        }}
-      >
-        {totalAmount}
-      </NumberSizeableText>
       <SizableText size="$bodySmMedium" color={style.color}>
         {statusText}
       </SizableText>
-      {phase === 'arrived' ? null : (
-        <Icon name="ChevronRightSmallOutline" size="$4" color={style.color} />
-      )}
+      {isRow || phase !== 'arrived' ? (
+        <Icon
+          name="ChevronRightSmallOutline"
+          size="$4"
+          color={isRow ? '$iconSubdued' : style.color}
+        />
+      ) : null}
     </XStack>
   );
 }

@@ -14,6 +14,7 @@ import {
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import type {
   ISwapTwapLocalOrder,
+  ISwapTwapOrderState,
   ISwapTwapQuoteResult,
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
@@ -26,6 +27,7 @@ import {
   formatTwapCurrentRate,
   formatTwapDuration,
   formatTwapNextPartCountdown,
+  formatTwapNextPartWarning,
   formatTwapNumber,
   formatTwapPartTimes,
   formatTwapPriceBound,
@@ -359,7 +361,7 @@ describe('twapDisplayUtils', () => {
     });
   });
 
-  describe('funding warnings for cached OPEN parts', () => {
+  describe('TWAP order funding warnings', () => {
     const baseOrder = {
       id: 'order-1',
       networkId: 'evm--1',
@@ -429,13 +431,228 @@ describe('twapDisplayUtils', () => {
         retainedAllowance: '12000',
       });
 
-    it('warns about the running OPEN part, not its pending successor', () => {
+    const state: ISwapTwapOrderState = {
+      ...lastState,
+      numberOfParts: 3,
+      filledParts: 1,
+      totalSellAmount: '15000000',
+      executedSellAmount: '5000000',
+      partSellAmount: '5000000',
+      endTime: lastState.t0 + 3 * lastState.timeBetweenParts,
+      parts: [1, 2, 3].map((index) => ({
+        ...openPart,
+        index,
+        validFrom: lastState.t0 + (index - 1) * lastState.timeBetweenParts,
+        validTo: lastState.t0 + index * lastState.timeBetweenParts,
+        status:
+          index === 1
+            ? ESwapTwapPartStatus.FILLED
+            : ESwapTwapPartStatus.PENDING,
+        sellAmount: '5000000',
+        executedSellAmount: index === 1 ? '5000000' : '0',
+      })),
+    };
+    const [filled, current, future] = state.parts;
+    const funding = (
+      walletBalance?: string,
+      allowance = '10',
+      snapshot = state,
+    ) =>
+      evaluateTwapNextPartWarning({
+        order: {
+          ...baseOrder,
+          numberOfParts: 3,
+          // The indexed plan takes precedence over the cached input.
+          fromTokenAmount: '16',
+          lastState: snapshot,
+        },
+        nowMs: current.validFrom * 1000,
+        walletBalance,
+        allowance,
+        retainedAllowance: '0',
+      });
+
+    it('shows the original plan and the full shortfall at the first uncovered part', () => {
+      const warning = funding('5');
+      expect(
+        warning &&
+          formatTwapNextPartWarning({
+            intl: createIntl({ locale: 'zh-CN', messages: zhMessages }),
+            warning,
+            tokenSymbol: 'USDC',
+          }),
+      ).toEqual({
+        title: 'USDC 余额不足',
+        description: '原计划卖出 15 USDC，需再补充 5 USDC，确保订单顺利执行。',
+      });
+      expect(warning).toMatchObject({
+        kind: 'balance',
+        partNumber: 3,
+        deadline: future.validFrom,
+        plannedDisplayAmount: '15 USDC',
+        deficit: '5',
+        deficitDisplayAmount: '5 USDC',
+      });
+      expect(funding('0')).toMatchObject({
+        kind: 'balance',
+        partNumber: 2,
+        deadline: current.validTo,
+        plannedDisplayAmount: '15 USDC',
+        deficit: '10',
+        deficitDisplayAmount: '10 USDC',
+      });
+      expect(funding('10')).toBeUndefined();
+    });
+
+    it('prioritizes the current balance, then current approval, before later funding', () => {
+      expect(funding('0', '0')).toMatchObject({
+        kind: 'balance',
+        partNumber: 2,
+      });
+      expect(funding('5', '0')).toMatchObject({
+        kind: 'allowance',
+        partNumber: 2,
+        deadline: current.validTo,
+        unsoldAmount: '10',
+        deficitDisplayAmount: '10 USDC',
+      });
+    });
+
+    it.each([
+      ESwapTwapPartStatus.SKIPPED,
+      ESwapTwapPartStatus.CANCELLED,
+      ESwapTwapPartStatus.FILLED,
+    ])('excludes a %s part even if its window has not closed', (status) => {
+      expect(
+        funding('0', '10', {
+          ...state,
+          parts: [filled, { ...current, status }, future],
+        }),
+      ).toMatchObject({
+        partNumber: 3,
+        deficit: '5',
+        plannedDisplayAmount: '15 USDC',
+      });
+    });
+
+    it('excludes a pending part as soon as its window closes', () => {
+      expect(
+        funding('0', '15', {
+          ...state,
+          filledParts: 0,
+          executedSellAmount: '0',
+          parts: [
+            {
+              ...filled,
+              status: ESwapTwapPartStatus.PENDING,
+              executedSellAmount: '0',
+            },
+            current,
+            future,
+          ],
+        }),
+      ).toMatchObject({ partNumber: 2, deficit: '10' });
+    });
+
+    it('subtracts partial fills and preserves every decimal in the displayed and prefilled deficit', () => {
+      expect(
+        funding('4', '10', {
+          ...state,
+          executedSellAmount: '6000001',
+          parts: [
+            filled,
+            { ...current, executedSellAmount: '1000001' },
+            future,
+          ],
+        }),
+      ).toMatchObject({
+        partNumber: 3,
+        deficit: '4.999999',
+        deficitDisplayAmount: '4.999999 USDC',
+      });
+    });
+
+    it('checks approval only for the unfilled amount of the first executable part', () => {
+      const partial = {
+        ...state,
+        executedSellAmount: '9000000',
+        parts: [filled, { ...current, executedSellAmount: '4000000' }, future],
+      };
+      expect(funding('1', '1', partial)).toMatchObject({
+        kind: 'balance',
+        partNumber: 3,
+        deficit: '5',
+      });
+      expect(funding('1', '0.999999', partial)).toMatchObject({
+        kind: 'allowance',
+        partNumber: 2,
+        unsoldAmount: '6',
+      });
+    });
+
+    it('never rounds the displayed plan below the full shortfall', () => {
+      const warning = funding('0', '12', {
+        ...state,
+        totalSellAmount: '10000002',
+        executedSellAmount: '0',
+        partSellAmount: '5000001',
+        parts: [current, future].map((part) => ({
+          ...part,
+          sellAmount: '5000001',
+        })),
+      });
+      expect(warning).toMatchObject({
+        plannedDisplayAmount: '10.000002 USDC',
+        deficitDisplayAmount: '10.000002 USDC',
+      });
+    });
+
+    it('caps the shortfall at the unsold order amount even when less than one part remains', () => {
+      const lastAtom = { ...state, executedSellAmount: '14999999' };
+      expect(funding('0.000001', '0.000001', lastAtom)).toBeUndefined();
+      expect(funding('0', '10', lastAtom)).toMatchObject({
+        deficit: '0.000001',
+        deficitDisplayAmount: '0.000001 USDC',
+      });
+    });
+
+    it.each([undefined, '', 'NaN', '-1', 'Infinity'])(
+      'does not assume a wallet balance of %s is zero',
+      (balance) => {
+        expect(funding(balance)).toBeUndefined();
+      },
+    );
+
+    it('avoids a speculative amount when funding data is unavailable or invalid', () => {
+      expect(funding('0', '10', { ...state, parts: [] })).toBeUndefined();
+      expect(
+        evaluateTwapNextPartWarning({
+          order: { ...baseOrder, fromToken: { ...usdcToken, decimals: 1.5 } },
+          walletBalance: '0',
+          retainedAllowance: '0',
+          nowMs: openPart.validFrom * 1000,
+        }),
+      ).toBeUndefined();
+      expect(
+        funding('0', '10', { ...state, totalSellAmount: 'NaN' }),
+      ).toBeUndefined();
+      expect(
+        funding('0', '10', {
+          ...state,
+          parts: [filled, current, { ...future, executedSellAmount: '-1' }],
+        }),
+      ).toBeUndefined();
+    });
+
+    it('keeps the running OPEN part deadline when multiple parts need funding', () => {
       const nowMs = 1_700_012_000_000;
       expect(warningAt(nowMs)).toMatchObject({
         kind: 'balance',
         partNumber: 4,
         deadline: 1_700_014_400,
-        deficitDisplayAmount: '11,760 USDC',
+        plannedDisplayAmount: '120,000 USDC',
+        deficit: '31760',
+        deficitDisplayAmount: '31,760 USDC',
       });
       expect(
         evaluateTwapNextPartWarning({
@@ -457,7 +674,7 @@ describe('twapDisplayUtils', () => {
         evaluateTwapNextPartWarning({
           order: baseOrder,
           nowMs,
-          walletBalance: '25000',
+          walletBalance: '40000',
           allowance: '20000',
           retainedAllowance: '12000',
         }),

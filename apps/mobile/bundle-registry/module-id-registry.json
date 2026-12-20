@@ -28469,6 +28469,7 @@
     "packages/kit/src/views/Swap/components/SwapTokenSelectorDesktop/SwapTokenSelectorDesktop.utils.ts": 17032,
     "packages/kit/src/views/Swap/components/SwapTokenSelectorDesktop/SwapTokenSelectorNativeList.tsx": 10899,
     "packages/kit/src/views/Swap/components/SwapTokenSelectorDesktop/index.ts": 20240,
+    "packages/kit/src/views/Swap/components/SwapTxHistoryAvatar.tsx": 21754,
     "packages/kit/src/views/Swap/components/SwapTxHistoryListCell.tsx": 13598,
     "packages/kit/src/views/Swap/components/TransactionLossNetworkFeeExceedDialog.tsx": 7797,
     "packages/kit/src/views/Swap/hooks/swapBroadcastSuccess.ts": 11528,
