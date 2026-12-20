@@ -2,7 +2,7 @@
 
 import type { ComponentType, ReactNode } from 'react';
 
-import { render, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -11,6 +11,7 @@ import {
   gateLocalWalletHistoryDetail,
   gateLocalWalletHistoryTx,
 } from '@onekeyhq/shared/src/utils/privacyChainHistoryAddressGate';
+import type { IAddressInfo } from '@onekeyhq/shared/types/address';
 import {
   EOnChainHistoryTransferType,
   type IAccountHistoryTx,
@@ -34,6 +35,10 @@ let mockAccountAddresses:
   | undefined;
 // The window is a desktop's, where the page lays out across the desktop modal.
 let mockIsWide = false;
+// A chain the wallet doesn't scan itself, as most are.
+let mockIsPlainChain = false;
+// What the server calls the addresses in the transaction.
+let mockAddressMap: Record<string, IAddressInfo> | undefined;
 
 function mockGate() {
   return buildLocalWalletHistoryAddressGate({
@@ -50,6 +55,8 @@ beforeEach(() => {
   mockTxDetails = undefined;
   mockAccountAddresses = undefined;
   mockIsWide = false;
+  mockIsPlainChain = false;
+  mockAddressMap = undefined;
 });
 
 jest.mock('react-intl', () => {
@@ -91,12 +98,14 @@ jest.mock('@onekeyhq/components', () => {
     children,
     testID,
     role,
+    color,
   }: {
     children?: ReactNode;
     testID?: string;
     role?: string;
+    color?: string;
   }) => (
-    <div data-testid={testID} role={role}>
+    <div data-testid={testID} role={role} data-color={color}>
       {children}
     </div>
   );
@@ -171,26 +180,38 @@ jest.mock('@onekeyhq/kit/src/hooks/useAccountData', () => ({
   useAccountData: () => ({
     account: { address: 'own' },
     network: { id: 'zec--0', impl: 'zec', symbol: 'ZEC', name: 'Zcash' },
-    vaultSettings: {
-      isUtxo: true,
-      hideTxUtxoListWhenPending: true,
-      localWallet: {
-        publicAddressPattern: '^t[13][1-9A-HJ-NP-Za-km-z]{33}$',
-        privateAddressPattern: '^u1[02-9ac-hj-np-z]+$',
-        pools: [
-          { id: 0, label: 'Transparent', kind: 'public', source: 'backend' },
-          {
-            id: 3,
-            label: 'Orchard',
-            kind: 'private',
-            source: 'localScan',
-            receivesFunds: false,
+    vaultSettings: mockIsPlainChain
+      ? {}
+      : {
+          isUtxo: true,
+          hideTxUtxoListWhenPending: true,
+          localWallet: {
+            publicAddressPattern: '^t[13][1-9A-HJ-NP-Za-km-z]{33}$',
+            privateAddressPattern: '^u1[02-9ac-hj-np-z]+$',
+            pools: [
+              {
+                id: 0,
+                label: 'Transparent',
+                kind: 'public',
+                source: 'backend',
+              },
+              {
+                id: 3,
+                label: 'Orchard',
+                kind: 'private',
+                source: 'localScan',
+                receivesFunds: false,
+              },
+              {
+                id: 4,
+                label: 'Ironwood',
+                kind: 'private',
+                source: 'localScan',
+              },
+            ],
+            historyOnlyPools: [{ id: 2, label: 'Sapling' }],
           },
-          { id: 4, label: 'Ironwood', kind: 'private', source: 'localScan' },
-        ],
-        historyOnlyPools: [{ id: 2, label: 'Sapling' }],
-      },
-    },
+        },
   }),
 }));
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
@@ -206,6 +227,7 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
                 )
               : undefined,
             decodedOnChainTx: undefined,
+            addressMap: mockAddressMap,
           },
     isLoading: false,
   }),
@@ -237,6 +259,9 @@ jest.mock('@onekeyhq/shared/src/utils/swrCacheUtils', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/utils/historyUtils', () => ({
   getHistoryTxDetailInfo: () => ({}),
+  hasIndexedTokenTransfers: () => false,
+  buildAddressMapInfoKey: (key: { networkId: string; address: string }) =>
+    `${key.networkId}_${key.address}`,
 }));
 jest.mock('../../utils', () => ({ getHistoryTxMeta: () => undefined }));
 jest.mock('./components/TxKYTRiskCheck', () => ({
@@ -515,4 +540,48 @@ it('shows our sending pool under its own line in the desktop modal, with nothing
     ),
   ).toBeTruthy();
   expect(result.queryByText(ETranslations.global_show_more)).toBeNull();
+});
+
+// Green ends beside a red or amber badge would read as cleared. A swap across networks receives on another one, whose
+// name for the address is the one the row shows.
+it('keeps the ends of an address plain under a warning badge of its own network', () => {
+  mockIsPlainChain = true;
+  const paid = `0xPAID${'a'.repeat(30)}1PAID1`;
+  const contract = `0xSWAP${'b'.repeat(30)}2SWAP2`;
+  const received = `0xRECV${'c'.repeat(30)}3RECV3`;
+  setZcashEndpoints({ address: paid }, { address: contract });
+  Object.assign(mockHistory.decodedTx.actions[0].assetTransfer ?? {}, {
+    isInternalSwap: true,
+    swapReceivedAddress: received,
+    swapReceivedNetworkId: 'evm--56',
+  });
+  const badge = (type: IAddressInfo['type']): IAddressInfo => ({
+    label: 'Label',
+    type,
+  });
+  const endsOf = (address: string) =>
+    within(
+      screen
+        .getAllByRole('button')
+        .find((node) => node.textContent?.includes(address)) as HTMLElement,
+    )
+      .getAllByText((_, node) => Boolean(node?.getAttribute('data-color')))
+      .map((node) => node.getAttribute('data-color'))
+      .filter((color) => color !== '$textSubdued');
+
+  mockAddressMap = {
+    [`zec--0_${paid}`]: badge('default'),
+    [`zec--0_${contract}`]: badge('warning'),
+    [`evm--56_${received}`]: badge('critical'),
+  };
+  const { unmount } = render(<HistoryDetails />);
+  expect(new Set(endsOf(paid))).toEqual(new Set(['$textInteractive']));
+  expect(new Set(endsOf(contract))).toEqual(new Set(['$text']));
+  expect(new Set(endsOf(received))).toEqual(new Set(['$text']));
+  unmount();
+
+  // The same address on the network it was paid on is another one.
+  mockAddressMap = { [`zec--0_${received}`]: badge('critical') };
+  render(<HistoryDetails />);
+  expect(new Set(endsOf(received))).toEqual(new Set(['$textInteractive']));
 });
