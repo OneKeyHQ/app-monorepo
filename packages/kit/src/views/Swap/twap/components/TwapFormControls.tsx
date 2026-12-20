@@ -452,46 +452,44 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
       testID="swap-twap-protection-card"
     >
       <YStack p="$4" gap="$2">
-        <XStack alignItems="center" justifyContent="space-between" gap="$2">
-          <XStack alignItems="center" gap="$2">
-            <DashText
-              testID="swap-twap-protection-info"
-              size="$bodyMd"
-              color="$textSubdued"
-              tabIndex={0}
-              dashOverlay
-              dashColor="$neutral8"
-              tooltipHovering
-              tooltipPlacement="top-start"
-              tooltip={intl.formatMessage(
-                { id: ETranslations.swap_twap_price_protection__desc },
-                { percent: priceProtectionPercent },
-              )}
+        <XStack alignItems="center" gap="$2">
+          <DashText
+            testID="swap-twap-protection-info"
+            size="$bodyMd"
+            color="$textSubdued"
+            tabIndex={0}
+            dashOverlay
+            dashColor="$neutral8"
+            tooltipHovering
+            tooltipPlacement="top-start"
+            tooltip={intl.formatMessage(
+              { id: ETranslations.swap_twap_price_protection__desc },
+              { percent: priceProtectionPercent },
+            )}
+          >
+            {protectionTitle}
+          </DashText>
+          {onOpenRateChart ? (
+            <Stack
+              testID="swap-twap-protection-chart-btn"
+              borderRadius="$2"
+              height={24}
+              px="$1"
+              alignItems="center"
+              justifyContent="center"
+              cursor="pointer"
+              hitSlop={{ top: 10, bottom: 10, left: 4, right: 10 }}
+              hoverStyle={{ bg: '$bgHover' }}
+              pressStyle={{ bg: '$bgActive' }}
+              onPress={onOpenRateChart}
             >
-              {protectionTitle}
-            </DashText>
-            {onOpenRateChart ? (
-              <Stack
-                testID="swap-twap-protection-chart-btn"
-                borderRadius="$2"
-                height={24}
-                px="$1"
-                alignItems="center"
-                justifyContent="center"
-                cursor="pointer"
-                hitSlop={{ top: 10, bottom: 10, left: 4, right: 10 }}
-                hoverStyle={{ bg: '$bgHover' }}
-                pressStyle={{ bg: '$bgActive' }}
-                onPress={onOpenRateChart}
-              >
-                <Icon
-                  name="TradingViewLineOutline"
-                  size="$4"
-                  color="$iconSubdued"
-                />
-              </Stack>
-            ) : null}
-          </XStack>
+              <Icon
+                name="TradingViewLineOutline"
+                size="$4"
+                color="$iconSubdued"
+              />
+            </Stack>
+          ) : null}
         </XStack>
         <XStack alignItems="flex-end" gap={narrow ? '$2' : '$3'}>
           <LimitRateInput

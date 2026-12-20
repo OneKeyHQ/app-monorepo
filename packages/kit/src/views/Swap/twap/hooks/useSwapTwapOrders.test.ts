@@ -458,14 +458,14 @@ describe('TWAP order list reconciliation', () => {
     mockRefresh.mockResolvedValueOnce([other]);
     mockAddress = '0xdef';
     rerender();
-    expect(result.current.hasOrders).toBe(false);
+    expect(result.current.openOrders).toEqual([]);
     expect(result.current.historyOrders).toEqual([]);
     await waitFor(() => expect(result.current.openOrders).toEqual([other]));
     await act(async () => old.resolve([open]));
     expect(result.current.openOrders).toEqual([other]);
     mockAddress = undefined;
     rerender();
-    expect(result.current.hasOrders).toBe(false);
+    expect(result.current.historyOrders).toEqual([]);
     expect(result.current.openOrders).toEqual([]);
   });
 

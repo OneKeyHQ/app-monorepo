@@ -114,21 +114,14 @@ export function divideMarketKLineCloses({
       .toSorted((a, b) => a[0] - b[0]);
   const sortedBase = sortCloses(base);
   const sortedQuote = sortCloses(quote);
-  const end = Math.min(
-    sortedBase.at(-1)?.[0] ?? 0,
-    sortedQuote.at(-1)?.[0] ?? 0,
-  );
-  const times = Array.from(
-    new Set([...sortedBase, ...sortedQuote].map(([t]) => t)),
-  ).toSorted((a, b) => a - b);
-
   const rates: [number, number][] = [];
   let baseCursor = 0;
   let quoteCursor = 0;
   let baseClose: number | undefined;
   let quoteClose: number | undefined;
-  for (const t of times) {
-    if (t > end) break;
+  // Each cursor points at its next close. Stop as soon as either feed ends.
+  while (baseCursor < sortedBase.length && quoteCursor < sortedQuote.length) {
+    const t = Math.min(sortedBase[baseCursor][0], sortedQuote[quoteCursor][0]);
     while (baseCursor < sortedBase.length && sortedBase[baseCursor][0] <= t) {
       baseClose = sortedBase[baseCursor][1];
       baseCursor += 1;

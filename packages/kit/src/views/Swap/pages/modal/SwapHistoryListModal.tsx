@@ -25,6 +25,7 @@ import {
   useSwapTwapPriceProtectionConfirmedAtom,
   useSwapTwapPriceProtectionEditedAtom,
   useSwapTwapPriceProtectionPercentAtom,
+  useSwapTwapProtectionDraftAtom,
   useSwapTwapProtectionRateAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import type { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -90,6 +91,7 @@ const SwapHistoryListModal = ({
   const [, setTwapIntervalSeconds] = useSwapTwapIntervalSecondsAtom();
   const [, setTwapNumberOfParts] = useSwapTwapNumberOfPartsAtom();
   const [, setTwapProtectionPercent] = useSwapTwapPriceProtectionPercentAtom();
+  const [, setTwapProtectionDraft] = useSwapTwapProtectionDraftAtom();
   const [, setTwapProtectionRate] = useSwapTwapProtectionRateAtom();
   const [, setTwapProtectionEdited] = useSwapTwapPriceProtectionEditedAtom();
   const [, setTwapProtectionConfirmed] =
@@ -556,6 +558,7 @@ const SwapHistoryListModal = ({
       setTwapNumberOfParts(prefill.numberOfParts);
       setTwapIntervalSeconds(prefill.timeBetweenParts);
       setTwapProtectionEdited(prefill.priceProtectionEdited);
+      setTwapProtectionDraft(undefined);
       setTwapProtectionRate(undefined);
       setTwapProtectionConfirmed(false);
       setTwapProtectionPercent(prefill.priceProtectionPercent);
@@ -574,6 +577,7 @@ const SwapHistoryListModal = ({
       setTwapProtectionConfirmed,
       setTwapProtectionEdited,
       setTwapProtectionPercent,
+      setTwapProtectionDraft,
       setTwapProtectionRate,
       swapTypeSwitchAction,
     ],

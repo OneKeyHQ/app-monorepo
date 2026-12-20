@@ -34,10 +34,10 @@ import { formatLocalizedNumberString } from '@onekeyhq/shared/src/utils/numberUt
 import type { IMarketTokenChart } from '@onekeyhq/shared/types/market';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
-import { useTwapDesktopRates } from '../hooks/useTwapPairRateChart';
+import { useTwapPairRateChart } from '../hooks/useTwapPairRateChart';
 import { resolveTwapMarketRate } from '../utils/twapDisplayUtils';
 
-import type { ITwapDesktopRange } from '../hooks/useTwapPairRateChart';
+import type { ITwapPairRateRange } from '../hooks/useTwapPairRateChart';
 import type { resolveTwapChartProtection } from '../utils/twapDisplayUtils';
 
 // The axis needs enough decimals for the smallest value it shows, or a rate
@@ -91,7 +91,7 @@ export function TwapPairRateChart({
         ? value.toExponential(5)
         : formatter.format(value);
   }, [intl.locale]);
-  const [range, setRange] = useState<ITwapDesktopRange>('1W');
+  const [range, setRange] = useState<ITwapPairRateRange>('1W');
   const [plotWidth, setPlotWidth] = useState(0);
   const [edgeLabelWidth, setEdgeLabelWidth] = useState(0);
   const {
@@ -99,7 +99,7 @@ export function TwapPairRateChart({
     pending,
     failed,
     retry,
-  } = useTwapDesktopRates({
+  } = useTwapPairRateChart({
     marketRate: resolveTwapMarketRate({ fromToken, toToken }),
     fromToken,
     toToken,

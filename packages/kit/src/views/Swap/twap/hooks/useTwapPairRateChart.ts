@@ -11,23 +11,14 @@ import type { TOKEN_SIMPLE_CHART_RANGES } from '@onekeyhq/kit/src/views/Market/M
 import { divideMarketKLineCloses } from '@onekeyhq/shared/src/utils/marketKLineUtils';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
+import { getTwapTokenKey } from '../utils/twapDisplayUtils';
+
 type ITwapPairRateToken = Pick<
   ISwapToken,
-  'networkId' | 'contractAddress' | 'symbol' | 'isNative'
+  'networkId' | 'contractAddress' | 'isNative'
 >;
 
-function getTwapPairRateTokenKey(token?: ITwapPairRateToken) {
-  if (!token) {
-    return '';
-  }
-  return [
-    token.networkId,
-    token.contractAddress?.toLowerCase() ?? '',
-    Boolean(token.isNative),
-  ].join(':');
-}
-
-export type ITwapDesktopRange = (typeof TOKEN_SIMPLE_CHART_RANGES)[number];
+export type ITwapPairRateRange = (typeof TOKEN_SIMPLE_CHART_RANGES)[number];
 
 // Price and balance updates must not reload the two historical series.
 function useMarketLeg(token?: ITwapPairRateToken) {
@@ -43,7 +34,7 @@ function useMarketLeg(token?: ITwapPairRateToken) {
   );
 }
 
-export function useTwapDesktopRates({
+export function useTwapPairRateChart({
   fromToken,
   toToken,
   range,
@@ -51,13 +42,13 @@ export function useTwapDesktopRates({
 }: {
   fromToken?: ITwapPairRateToken;
   toToken?: ITwapPairRateToken;
-  range: ITwapDesktopRange;
+  range: ITwapPairRateRange;
   marketRate?: number;
 }) {
   const from = useMarketLeg(fromToken);
   const to = useMarketLeg(toToken);
-  const fromKey = getTwapPairRateTokenKey(fromToken);
-  const toKey = getTwapPairRateTokenKey(toToken);
+  const fromKey = getTwapTokenKey(fromToken);
+  const toKey = getTwapTokenKey(toToken);
   const enabled = Boolean(
     from && to && fromKey !== toKey && from.networkId === to.networkId,
   );

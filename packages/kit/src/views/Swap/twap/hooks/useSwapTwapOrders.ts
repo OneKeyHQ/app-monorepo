@@ -410,7 +410,6 @@ export function useSwapTwapOrders({
   }, [getOrderFunding, nowMs, openOrders]);
 
   return {
-    hasOrders: orders.length > 0,
     openOrders,
     historyOrders,
     nowMs,

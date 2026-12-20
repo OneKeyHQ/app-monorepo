@@ -534,14 +534,13 @@ describe('useSwapTwapQuote', () => {
       })
       .mockImplementation(() => new Promise<ISwapTwapQuoteResult>(() => {}));
 
-    const { result, rerender } = renderHook(() => useSwapTwapQuote());
+    const { rerender } = renderHook(() => useSwapTwapQuote());
     await flushQuoteDebounce();
     expect(mockToTokenAmount.value).toBe('0.5');
 
     mockFromAmount = '0.000000000000000001';
     rerender();
 
-    expect(result.current.displayToAmount).not.toBe('0.5');
     expect(mockToTokenAmount.value).toBe('0');
   });
 
@@ -830,6 +829,31 @@ describe('useSwapTwapQuote', () => {
     await flushQuoteDebounce();
     await flushQuoteDebounce();
     expect(mockFetchTwapQuote).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries an interval error for a fixed rate once after the schedule changes', async () => {
+    mockFetchTwapQuote.mockResolvedValue(
+      buildErrorAnswer('twap__interval_invalid'),
+    );
+    const { result, rerender } = renderHook(() => useSwapTwapQuote());
+    act(() =>
+      result.current.handlePriceProtectionChange(5, true, {
+        rate: '1500',
+        toIsBase: true,
+      }),
+    );
+    rerender();
+    await flushQuoteDebounce();
+    expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
+    mockIntervalSeconds = 14_400;
+    rerender();
+    await flushQuoteDebounce();
+    await flushQuoteDebounce();
+    expect(mockFetchTwapQuote).toHaveBeenCalledTimes(2);
+    expect(mockFetchTwapQuote).toHaveBeenLastCalledWith(
+      expect.objectContaining({ timeBetweenParts: 14_400 }),
+    );
+    expect(result.current.quote).toBeUndefined();
   });
 
   it('sends one request when the form comes back from a pause with an error and a new interval', async () => {

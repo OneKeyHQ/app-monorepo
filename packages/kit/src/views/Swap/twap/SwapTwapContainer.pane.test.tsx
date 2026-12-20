@@ -145,16 +145,22 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
   default: () => ({}),
 }));
+let mockResetProtectionDraft: () => void;
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
   useSwapActions: () => ({ current: {} }),
   useSwapFromTokenAmountAtom: () => [{}, jest.fn()],
   useSwapToTokenAmountAtom: () => [{}, jest.fn()],
+  useSwapTwapProtectionDraftAtom: () => {
+    const { useState } = jest.requireActual<typeof import('react')>('react');
+    const draft = useState(undefined);
+    mockResetProtectionDraft = () => draft[1](undefined);
+    return draft;
+  },
   useSwapTwapRateInvertedAtom: () => {
     const { useState } = jest.requireActual<typeof import('react')>('react');
     return useState(false);
   },
 }));
-jest.mock('../components/SwapPreQuoteIntro', () => ({}));
 jest.mock('../components/SwapThirdPartyNotice', () => ({
   SwapThirdPartyNotice: () => <div data-testid="third-party-notice" />,
 }));
@@ -250,7 +256,7 @@ jest.mock(
   }),
 );
 jest.mock('./hooks/useTwapPairRateChart', () => ({
-  useTwapDesktopRates: () => ({
+  useTwapPairRateChart: () => ({
     points: [
       [100, 0.9],
       [200, 1.1],
@@ -302,7 +308,6 @@ jest.mock('./hooks/useSwapTwapOrders', () => ({
     './hooks/useSwapTwapOrders',
   ),
   useSwapTwapOrders: () => ({
-    hasOrders: mockOrders.length > 0,
     loading: false,
     getOrderFunding: jest.fn(),
     openOrders: mockOrders.filter((order) => mockOpenOrders.includes(order)),
@@ -527,6 +532,20 @@ describe('TWAP wide desktop', () => {
     expect(screen.getByTestId('desktop rate').textContent).toBe('');
     expect(screen.getByTestId('form-error').textContent).toBe(
       ESwapTwapFormError.PROTECTION_INVALID,
+    );
+  });
+
+  it('restores the form and chart when history clears an invalid draft for the same pair', () => {
+    render(container(LANDSCAPE));
+    const chart = screen.getByTestId('desktop rate');
+    const previous = chart.textContent;
+    expect(previous).not.toBe('');
+    fireEvent.click(screen.getByText('Invalid rate'));
+    expect(chart.textContent).toBe('');
+    act(() => mockResetProtectionDraft());
+    expect(chart.textContent).toBe(previous);
+    expect(screen.getByTestId('form-error').textContent).toBe(
+      ESwapTwapFormError.NONE,
     );
   });
 

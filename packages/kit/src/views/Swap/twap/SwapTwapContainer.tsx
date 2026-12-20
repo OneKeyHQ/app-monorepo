@@ -350,22 +350,6 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     onReverse: protectionInput.reverse,
   };
   const rateChart = <TwapPairRateChart {...rateChartProps} />;
-  const renderOrders = () => (
-    <TwapDesktopOrderPanel
-      rateTab={{
-        activeTab: desktopTab,
-        onChange: setDesktopTab,
-        chart: rateChart,
-      }}
-      loading={ordersLoading}
-      openOrders={openOrders}
-      historyOrders={historyOrders}
-      nowMs={nowMs}
-      warningsByOrderId={warningsByOrderId}
-      onOrderPress={handleOpenOrderDetail}
-    />
-  );
-
   const formControls = (
     <YStack gap="$3">
       <SwapQuoteInput
@@ -476,7 +460,19 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
             {thirdPartyNotice}
           </YStack>
           <YStack p="$5" flexBasis="50%">
-            {renderOrders()}
+            <TwapDesktopOrderPanel
+              rateTab={{
+                activeTab: desktopTab,
+                onChange: setDesktopTab,
+                chart: rateChart,
+              }}
+              loading={ordersLoading}
+              openOrders={openOrders}
+              historyOrders={historyOrders}
+              nowMs={nowMs}
+              warningsByOrderId={warningsByOrderId}
+              onOrderPress={handleOpenOrderDetail}
+            />
           </YStack>
         </XStack>
       </ScrollView>

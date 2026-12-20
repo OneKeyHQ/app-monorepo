@@ -70,9 +70,8 @@ export type INativeChartScene = {
     hoverZone?: {
       lineY: number;
       color: string;
-      label: string;
       labelColor: string;
-      labelWidth: number;
+      rows: { text: string; x: number }[];
     };
   };
 };
@@ -1223,6 +1222,43 @@ function drawTimeAxis(
   });
 }
 
+const ZONE_LABEL_GAP = 6;
+
+// Measure once in the scene builder. Scrubbing only positions the prepared rows.
+function getZoneLabelRows(
+  text: string,
+  left: number,
+  right: number,
+  measure: IMeasureText,
+) {
+  const rows: { text: string; x: number }[] = [];
+  const minX = left + ZONE_LABEL_GAP;
+  const fit = (value: string) => ({
+    text: value,
+    x: right - ZONE_LABEL_GAP - measure(value, 'tradingLineLabel'),
+  });
+  const single = fit(text);
+  if (single.x >= minX) {
+    return [single];
+  }
+  const spaced = text.includes(' ');
+  let row = fit('');
+  for (const part of spaced ? text.split(' ') : Array.from(text)) {
+    const next = fit(
+      row.text && spaced ? `${row.text} ${part}` : row.text + part,
+    );
+    if (next.x >= minX) {
+      row = next;
+    } else {
+      rows.push(row);
+      row = fit(part);
+      if (row.x < minX) return [];
+    }
+  }
+  rows.push(row);
+  return rows;
+}
+
 export function buildNativeChartScene({
   config,
   width,
@@ -1314,9 +1350,13 @@ export function buildNativeChartScene({
           ? {
               lineY: Math.round(refY),
               color: config.referenceLine?.color ?? zone.color,
-              label: hoverZone.label,
               labelColor: hoverZone.labelColor,
-              labelWidth: measureText(hoverZone.label, 'tradingLineLabel'),
+              rows: getZoneLabelRows(
+                hoverZone.label,
+                plot.x,
+                Math.min(plot.x + plot.width, scene.lastPoint?.x ?? plot.x),
+                measureText,
+              ),
             }
           : undefined,
     };
@@ -1645,9 +1685,11 @@ function drawScrubHoverZone(
   const width = right - scene.plot.x;
   if (width <= 0) return undefined;
   const zoneHeight = above ? line : scene.plot.height - line;
-  const labelGap = 6;
-  const labelHeight = 14;
-  const labelTop = above ? line - labelGap - labelHeight : line + labelGap;
+  const rowHeight = 14;
+  const labelHeight = rowHeight * hz.rows.length;
+  const labelTop = above
+    ? line - ZONE_LABEL_GAP - labelHeight
+    : line + ZONE_LABEL_GAP;
   overlay.customPaintStyles.hoverZoneFill = { color: hz.color, opacity: 0.08 };
   overlay.customPaintStyles.hoverZoneLabel = {
     color: hz.labelColor,
@@ -1662,22 +1704,24 @@ function drawScrubHoverZone(
     width,
     height: zoneHeight,
   });
-  const labelRight = right - labelGap;
   if (
-    labelRight > scene.plot.x &&
-    labelTop >= 0 &&
-    labelTop + labelHeight <= scene.plot.height
+    !hz.rows.length ||
+    labelTop < 0 ||
+    labelTop + labelHeight > scene.plot.height
   ) {
+    return undefined;
+  }
+  hz.rows.forEach(({ text, x }, index) => {
     overlay.commands.push({
       kind: 'text',
       paint: 'axisText',
       customPaintId: 'hoverZoneLabel',
       font: 'tradingLineLabel',
-      text: hz.label,
-      x: Math.max(scene.plot.x + labelGap, labelRight - hz.labelWidth),
-      y: labelTop + labelHeight - 2,
+      text,
+      x,
+      y: labelTop + (index + 1) * rowHeight - 2,
     });
-  }
+  });
   return { top: labelTop, bottom: labelTop + labelHeight };
 }
 

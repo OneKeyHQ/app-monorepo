@@ -256,6 +256,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => {
     jest.requireActual<typeof import('react')>('react');
   return {
     useSwapRecipientAddressSetting: () => mockRecipientSetting(),
+    useSwapTwapProtectionDraftAtom: () => useMockState(undefined),
     useSwapTwapRateInvertedAtom: () => useMockState(false),
   };
 });
@@ -822,6 +823,27 @@ describe('TwapPriceProtectionCard', () => {
     expect(percent().value).toBe('99.99');
     expect(inlineError()).toBeNull();
     expect(bound()).toBe('5');
+  });
+
+  it('rechecks an invalid rate on price changes without using the previous limit', () => {
+    const view = render(<ControlledProtection />);
+    change(rate(), '2100');
+    fireEvent.blur(rate());
+    expect(percent().value).toBe('-5');
+    expect(bound()).toBe('');
+    const refresh = (price: string) =>
+      view.rerender(<ControlledProtection fromToken={{ ...weth, price }} />);
+    refresh('1750');
+    expect(percent().value).toBe('-20');
+    expect(bound()).toBe('');
+    refresh('2200');
+    expect(inlineError()).toBeNull();
+    expect(percent().value).toBe('4.55');
+    expect(rate().value).toBe('2100');
+    expect(bound()).toBe('2100');
+    refresh('2000');
+    expect(percent().value).toBe('-5');
+    expect(bound()).toBe('');
   });
 
   it('shows the calculated percentage after a pause and lets the user correct it directly', async () => {

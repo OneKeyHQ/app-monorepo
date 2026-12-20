@@ -176,15 +176,19 @@ export function getTwapProtectionRateText(
   );
 }
 
-export function getTwapPairKey(fromToken?: ISwapToken, toToken?: ISwapToken) {
+export function getTwapTokenKey(
+  token?: Pick<ISwapToken, 'networkId' | 'contractAddress' | 'isNative'>,
+) {
+  if (!token) return '';
   return [
-    fromToken?.networkId ?? '',
-    fromToken?.contractAddress?.toLowerCase() ?? '',
-    Boolean(fromToken?.isNative),
-    toToken?.networkId ?? '',
-    toToken?.contractAddress?.toLowerCase() ?? '',
-    Boolean(toToken?.isNative),
-  ].join('|');
+    token.networkId,
+    token.contractAddress?.toLowerCase() ?? '',
+    !!token.isNative,
+  ].join(':');
+}
+
+export function getTwapPairKey(fromToken?: ISwapToken, toToken?: ISwapToken) {
+  return [getTwapTokenKey(fromToken), getTwapTokenKey(toToken)].join('|');
 }
 
 type ITwapProtectionContext = {

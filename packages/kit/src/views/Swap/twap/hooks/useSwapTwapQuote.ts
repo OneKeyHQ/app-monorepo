@@ -541,7 +541,7 @@ export function useSwapTwapQuote({
   // An error, or a minimum the app cannot recompute, only answers the terms it
   // was asked for. New terms then need a new request.
   const isAnswerForOtherTerms =
-    !protectionRate &&
+    (!protectionRate || !referenceQuote || !!referenceQuote.errorMessage) &&
     !quote &&
     quoteState?.contextKey === contextKey &&
     quoteState.termsKey !== termsKey;
@@ -699,7 +699,6 @@ export function useSwapTwapQuote({
     fromToken,
     toToken,
     fromAmount: fromTokenAmount.value,
-    verifiedBalance,
     intervalSeconds,
     setIntervalSeconds,
     numberOfParts,
@@ -713,7 +712,6 @@ export function useSwapTwapQuote({
     setPriceProtectionConfirmed,
     quote,
     displayQuote,
-    displayToAmount,
     quoteLoading,
     quoteError,
     formError,

@@ -1387,6 +1387,20 @@ export const {
 >(undefined);
 
 export const {
+  atom: swapTwapProtectionDraftAtom,
+  use: useSwapTwapProtectionDraftAtom,
+} = contextAtom<
+  | {
+      pairKey: string;
+      field: 'rate' | 'percent';
+      text: string;
+      toIsBase: boolean;
+      blurred?: boolean;
+    }
+  | undefined
+>(undefined);
+
+export const {
   atom: swapTwapPriceProtectionEditedAtom,
   use: useSwapTwapPriceProtectionEditedAtom,
 } = contextAtom<boolean>(false);

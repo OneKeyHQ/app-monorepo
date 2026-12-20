@@ -796,6 +796,45 @@ it('keeps the taller session card above the touch point in its own color', () =>
   expect(overlay.customPaintStyles.tooltipSession?.color).toBe('#8e4ec6');
 });
 
+it.each(['above', 'below'] as const)(
+  'wraps the %s no-fill label inside a narrow plot',
+  (side) => {
+    const label = 'Tidak ada eksekusi di atas nilai tukar ini';
+    const chart = scene(
+      {
+        seriesType: 'dotted-area',
+        priceZone: { price: 105, color: '#888', side },
+        referenceLine: {
+          price: 105,
+          color: '#888',
+          lineStyle: 'dashed',
+          axisLabelVisible: true,
+          hoverZone: { label, side, labelColor: '#666' },
+        },
+      },
+      240,
+    );
+    const overlay = buildNativeChartCrosshair(
+      chart,
+      chart.points[1].x,
+      side === 'above' ? 5 : chart.plot.height - 5,
+    );
+    const rows = overlay.commands.flatMap((command) =>
+      command.kind === 'text' && command.customPaintId === 'hoverZoneLabel'
+        ? [command]
+        : [],
+    );
+    expect(rows.length).toBeGreaterThan(1);
+    expect(rows.map((row) => row.text).join(' ')).toBe(label);
+    for (const row of rows) {
+      expect(row.x).toBeGreaterThanOrEqual(chart.plot.x + 6);
+      expect(row.x + row.text.length * 6).toBeLessThanOrEqual(
+        chart.points[2].x - 6,
+      );
+    }
+  },
+);
+
 describe('fitNativeScrubSessionLabels', () => {
   const scrub = (session: string) => ({
     labels: { 100: { time: '12/17 11:00', session, price: '$1' } },

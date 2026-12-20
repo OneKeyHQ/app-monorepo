@@ -4,7 +4,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { fetchStockSimpleChartPoints } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/StockSimpleChart/stockSimpleChartData';
 import type { IMarketTokenChart } from '@onekeyhq/shared/types/market';
 
-import { useTwapDesktopRates } from './useTwapPairRateChart';
+import { useTwapPairRateChart } from './useTwapPairRateChart';
 
 jest.mock('@onekeyhq/components', () => ({
   getCurrentVisibilityState: () => true,
@@ -43,7 +43,7 @@ const toToken = {
   contractAddress: '0xdef',
   symbol: 'USDC',
 };
-const initial: Parameters<typeof useTwapDesktopRates>[0] = {
+const initial: Parameters<typeof useTwapPairRateChart>[0] = {
   fromToken,
   toToken,
   range: '1D',
@@ -62,7 +62,7 @@ it('loads a new range after React reconnects the chart effects', async () => {
     if (tokenAddress === toToken.contractAddress) return prices(1);
     return prices(range === '1H' ? 2400 : 2300);
   });
-  const { result, rerender } = renderHook(useTwapDesktopRates, {
+  const { result, rerender } = renderHook(useTwapPairRateChart, {
     initialProps: initial,
     reactStrictMode: true,
   });
@@ -81,7 +81,7 @@ it('discards late responses after a network, token or range switch without refet
     .mockResolvedValueOnce(prices(1))
     .mockResolvedValueOnce(prices(2400))
     .mockResolvedValueOnce(prices(2));
-  const { result, rerender } = renderHook(useTwapDesktopRates, {
+  const { result, rerender } = renderHook(useTwapPairRateChart, {
     initialProps: initial,
   });
   await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
@@ -119,7 +119,7 @@ it('handles a failed leg, retry and missing pair without publishing stale points
   request
     .mockRejectedValueOnce(new Error('offline'))
     .mockResolvedValueOnce(prices(1));
-  const { result, rerender } = renderHook(useTwapDesktopRates, {
+  const { result, rerender } = renderHook(useTwapPairRateChart, {
     initialProps: initial,
   });
   await waitFor(() => expect(result.current.failed).toBe(true));
