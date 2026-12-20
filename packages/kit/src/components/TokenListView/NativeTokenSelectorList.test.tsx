@@ -1180,6 +1180,46 @@ it('keeps the creating address state within the installed NativeList accessory l
   }
 });
 
+// The table's 40px icons at any width are the web's and the desktop app's; a
+// native one goes by its width, as everywhere else.
+it.each([
+  { isNative: false, gtMd: true, size: 40 },
+  { isNative: true, gtMd: true, size: 32 },
+  { isNative: true, gtMd: false, size: 40 },
+])(
+  'draws $size px icons in the Home table (native: $isNative, wide: $gtMd)',
+  ({ isNative, gtMd, size }) => {
+    const wasNative = platformEnv.isNative;
+    const wasGtMd = mockGtMd;
+    platformEnv.isNative = isNative;
+    mockGtMd = gtMd;
+    try {
+      render(
+        <NativeTokenSelectorList
+          rows={[ethToken]}
+          networkId="evm--1"
+          crossNetworkGroupingActive={false}
+          zeroFillMissingFiat={false}
+          showProcessingState={false}
+          isSearching={false}
+          currentNetworkName="Ethereum"
+          empty={<div />}
+          tableLayout
+          withSwapAction
+        />,
+      );
+      const row = mockSnapshot?.rows[0];
+      expect(row?.type === 'dataRow' && row.style?.image).toMatchObject({
+        width: size,
+        height: size,
+      });
+    } finally {
+      platformEnv.isNative = wasNative;
+      mockGtMd = wasGtMd;
+    }
+  },
+);
+
 it('publishes Home cell values into separate table columns and routes the Swap action on native tablets', () => {
   // Only native tablets draw the wide Home list as a table.
   const wasNative = platformEnv.isNative;

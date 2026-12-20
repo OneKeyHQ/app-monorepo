@@ -3,7 +3,7 @@
 import { forwardRef } from 'react';
 import type { ReactNode } from 'react';
 
-import { act, render } from '@testing-library/react';
+import { act, render, renderHook } from '@testing-library/react';
 import { Animated } from 'react-native';
 
 import { SpotlightScrollStateContext } from '@onekeyhq/kit/src/components/Spotlight/SpotlightScrollStateContext';
@@ -15,7 +15,10 @@ import {
   stackCardMoves,
   useAutoAdvanceTimer,
   useStripAutoAdvancePause,
+  useTouchHold,
 } from './stripAutoAdvance';
+
+import type { GestureResponderEvent } from 'react-native';
 
 // Animated as it runs: under test react-native-web swaps in one whose
 // animations end at once.
@@ -323,6 +326,47 @@ describe('useStripAutoAdvancePause', () => {
       document.dispatchEvent(new Event('visibilitychange'));
     });
     expect(paused).toBe(true);
+  });
+});
+
+describe('useTouchHold', () => {
+  // As React Native reports touches: those still down, and the ones that just
+  // started or ended.
+  const touch = (down: number[], changed: number[]) =>
+    ({
+      nativeEvent: {
+        touches: down.map((identifier) => ({ identifier })),
+        changedTouches: changed.map((identifier) => ({ identifier })),
+      },
+    }) as unknown as GestureResponderEvent;
+
+  it('holds until the last finger on it lifts', () => {
+    const { result } = renderHook(() => useTouchHold());
+    const send = (down: number[], changed: number[]) =>
+      act(() => result.current.onTouch(touch(down, changed)));
+    expect(result.current.touched).toBe(false);
+    send([0], [0]);
+    send([0, 1], [1]);
+    expect(result.current.touched).toBe(true);
+    send([0], [1]);
+    expect(result.current.touched).toBe(true);
+    send([], [0]);
+    expect(result.current.touched).toBe(false);
+  });
+
+  it('lets go when its touches are taken away, or with a finger left elsewhere', () => {
+    const { result } = renderHook(() => useTouchHold());
+    const send = (down: number[], changed: number[]) =>
+      act(() => result.current.onTouch(touch(down, changed)));
+    send([0, 1], [0, 1]);
+    expect(result.current.touched).toBe(true);
+    send([], [0, 1]);
+    expect(result.current.touched).toBe(false);
+    // Finger 2 rests on another part of the page.
+    send([2, 3], [3]);
+    expect(result.current.touched).toBe(true);
+    send([2], [3]);
+    expect(result.current.touched).toBe(false);
   });
 });
 

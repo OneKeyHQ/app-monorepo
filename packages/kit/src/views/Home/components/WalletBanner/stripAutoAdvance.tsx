@@ -12,6 +12,8 @@ import { Animated } from 'react-native';
 import { Stack, useIsDialogOpen } from '@onekeyhq/components';
 import { SpotlightScrollStateContext } from '@onekeyhq/kit/src/components/Spotlight/SpotlightScrollStateContext';
 
+import type { GestureResponderEvent } from 'react-native';
+
 // How long the banner shows each banner before moving on to the next: the
 // desktop strip and the phone stack alike.
 export const STRIP_AUTO_ADVANCE_MS = 6000;
@@ -97,6 +99,27 @@ export function runStackMoves(
   onEnd: () => void,
 ) {
   Animated.parallel(moves, { stopTogether: false }).start(onEnd);
+}
+
+// Phones: whether a finger that came down here is still down. One lifting
+// leaves the others' hold, and a finger resting elsewhere doesn't count.
+export function useTouchHold() {
+  const held = useRef<number[]>([]);
+  const [touched, setTouched] = useState(false);
+  // For touches starting, ending and taken away alike: `touches` are those
+  // still down, so one that just ended is not among them.
+  const onTouch = useCallback(({ nativeEvent }: GestureResponderEvent) => {
+    const { touches, changedTouches } = nativeEvent;
+    held.current = touches
+      .map(({ identifier }) => identifier)
+      .filter(
+        (id) =>
+          held.current.includes(id) ||
+          changedTouches.some(({ identifier }) => identifier === id),
+      );
+    setTouched(held.current.length > 0);
+  }, []);
+  return { touched, onTouch };
 }
 
 // Whether the strip should hold its banner for now: while the pointer or the

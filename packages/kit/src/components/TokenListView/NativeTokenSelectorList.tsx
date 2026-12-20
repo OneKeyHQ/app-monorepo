@@ -493,15 +493,14 @@ export function NativeTokenSelectorList({
       }
     >();
     const targetCurrency = settings.currencyInfo?.id ?? '';
-    // Home table rows draw the 40 px icon of small screens at every width.
-    const iconSize =
-      tableLayout && !isTokenSelector
-        ? TOKEN_ROW_ICON_SIZE_COMPACT
-        : getTokenRowIconSize(gtMd);
-    // Desktop and web home tables draw a line between token rows, from the
-    // text to the row's content edge (web index.css), like history rows.
-    const homeTableLines =
+    // Desktop and web home tables draw the 40 px icon of small screens at
+    // every width, and a line between token rows, from the text to the row's
+    // content edge (web index.css), like history rows.
+    const isWebHomeTable =
       tableLayout && !isTokenSelector && !platformEnv.isNative;
+    const iconSize = isWebHomeTable
+      ? TOKEN_ROW_ICON_SIZE_COMPACT
+      : getTokenRowIconSize(gtMd);
     const columnWeights = getTokenTableColumnWeights(withSwapAction);
     const dataRowContainerStyle = useIOSTableLayout
       ? {
@@ -1197,7 +1196,7 @@ export function NativeTokenSelectorList({
                 trailing: tokenStatus?.loading
                   ? [{ kind: 'spinner' }, ...swapAction]
                   : swapAction,
-                separator: homeTableLines,
+                separator: isWebHomeTable,
                 style: {
                   container: dataRowContainerStyle,
                   horizontalPadding: 12,
@@ -1259,7 +1258,7 @@ export function NativeTokenSelectorList({
       },
       rows: nativeRows,
       theme,
-      ...(homeTableLines
+      ...(isWebHomeTable
         ? { listStyle: { separator: { inset: TOKEN_ROW_TEXT_INSET } } }
         : undefined),
       ...(structuralTransition ? { structuralTransition } : undefined),

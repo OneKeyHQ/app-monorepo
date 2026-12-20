@@ -84,6 +84,7 @@ import {
   stackCardMoves,
   useAutoAdvanceTimer,
   useStripAutoAdvancePause,
+  useTouchHold,
 } from './stripAutoAdvance';
 
 const PERPS_REFERRAL_BANNER_ID = 'local-perps-referral';
@@ -1329,7 +1330,7 @@ function BannerStack({
     return () => subscription.remove();
   }, []);
   // Phones: a finger is on the deck.
-  const [touched, setTouched] = useState(false);
+  const { touched, onTouch } = useTouchHold();
   const paused =
     pausedOnStack || touched || !appActive || !screenFocused || appLocked;
   const [stoppedVisit, setStoppedVisit] = useState<number>();
@@ -2087,9 +2088,9 @@ function BannerStack({
         }
         {...(platformEnv.isNative
           ? {
-              onTouchStart: () => setTouched(true),
-              onTouchEnd: () => setTouched(false),
-              onTouchCancel: () => setTouched(false),
+              onTouchStart: onTouch,
+              onTouchEnd: onTouch,
+              onTouchCancel: onTouch,
             }
           : { ref: pauseRef })}
       >
