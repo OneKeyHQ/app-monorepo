@@ -1,17 +1,15 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import type { IKeyOfIcons } from '@onekeyhq/components';
+import type { IKeyOfIcons, ISectionListRef } from '@onekeyhq/components';
 import {
-  Button,
   Icon,
   IconButton,
   LottieView,
   Page,
   Popover,
   SectionList,
-  Select,
   SizableText,
   Stack,
   XStack,
@@ -28,8 +26,13 @@ import type {
 
 import { SwapTestIDs } from '../testIDs';
 import { getSwapRawInputAmount } from '../utils/swapAmountUtils';
-import { isSwapQuoteAvailable } from '../utils/swapErrorUtils';
 
+import {
+  SWAP_PROVIDER_LIST_DATA_SET,
+  SwapProviderSortSelect,
+  SwapUnavailableProvidersHeader,
+  useSwapProviderGroups,
+} from './SwapProviderGroups';
 import SwapProviderListItem from './SwapProviderListItem';
 
 enum ESwapProviderStatus {
@@ -87,6 +90,7 @@ export const SwapProviderSelectContent = ({
   const [localProviderSort, setLocalProviderSort] = useState(
     ESwapProviderSort.RECOMMENDED,
   );
+  const listRef = useRef<ISectionListRef<IFetchQuoteResult>>(null);
   const activeProviderSort = providerSort ?? localProviderSort;
   const rawActiveFromTokenAmount =
     activeFromToken && activeFromTokenAmount
@@ -102,66 +106,39 @@ export const SwapProviderSelectContent = ({
     [rawActiveFromTokenAmount, activeProviderSort, quoteListForDisplay],
   );
 
-  const swapProviderSortSelectItems = useMemo(
-    () => [
-      {
-        label: intl.formatMessage({ id: ETranslations.provider_recommend }),
-        value: ESwapProviderSort.RECOMMENDED,
-      },
-      {
-        label: intl.formatMessage({ id: ETranslations.provider_sort_item_gas }),
-        value: ESwapProviderSort.GAS_FEE,
-      },
-      {
-        label: intl.formatMessage({
-          id: ETranslations.provider_sort_item_swap_duration,
-        }),
-        value: ESwapProviderSort.SWAP_DURATION,
-      },
-      {
-        label: intl.formatMessage({
-          id: ETranslations.provider_sort_item_received,
-        }),
-        value: ESwapProviderSort.RECEIVED,
-      },
-    ],
-    [intl],
+  const { availableList, unavailableList, unavailable } = useSwapProviderGroups(
+    sortedQuoteList,
+    rawActiveFromTokenAmount,
   );
-
   const sectionData = useMemo(() => {
-    const isUnavailable = (item: IFetchQuoteResult) =>
-      !isSwapQuoteAvailable(item, rawActiveFromTokenAmount);
-    const availableList = sortedQuoteList.filter(
-      (item) => !isUnavailable(item),
-    );
-    const unavailableList = sortedQuoteList.filter(isUnavailable);
-    return [
-      ...(availableList.length > 0
-        ? [
-            {
-              title: 'Available',
-              type: ESwapProviderStatus.AVAILABLE,
-              data: availableList,
-            },
-          ]
-        : []),
-      ...(unavailableList.length > 0
-        ? [
-            {
-              title: intl.formatMessage({
-                id: ETranslations.provider_unavailable,
-              }),
-              type: ESwapProviderStatus.UNAVAILABLE,
-              data: unavailableList,
-            },
-          ]
-        : []),
-    ];
-  }, [rawActiveFromTokenAmount, intl, sortedQuoteList]);
+    const sections: { type: ESwapProviderStatus; data: IFetchQuoteResult[] }[] =
+      [];
+    if (availableList.length) {
+      sections.push({
+        type: ESwapProviderStatus.AVAILABLE,
+        data: availableList,
+      });
+    }
+    if (unavailableList.length) {
+      sections.push({
+        type: ESwapProviderStatus.UNAVAILABLE,
+        data: unavailable.expanded ? unavailableList : [],
+      });
+    }
+    return sections;
+  }, [availableList, unavailableList, unavailable.expanded]);
 
   const renderItem = useCallback(
-    ({ item }: { item: IFetchQuoteResult; index: number }) => {
-      const disabled = !isSwapQuoteAvailable(item, rawActiveFromTokenAmount);
+    ({
+      item,
+      section,
+      index,
+    }: {
+      item: IFetchQuoteResult;
+      section: { type: ESwapProviderStatus };
+      index: number;
+    }) => {
+      const disabled = section.type === ESwapProviderStatus.UNAVAILABLE;
       const selected = Boolean(
         item.info.provider === selectedProviderInfo?.provider &&
         item.info.providerName === selectedProviderInfo?.providerName,
@@ -177,6 +154,7 @@ export const SwapProviderSelectContent = ({
       return (
         <SwapProviderListItem
           testID={SwapTestIDs.providerItem(item.info.providerName)}
+          ref={disabled && index === 0 ? unavailable.firstItemRef : undefined}
           onPress={!disabled ? () => onSelectQuote(item) : undefined}
           selected={selected}
           autoOpenRoute={autoOpenRoute}
@@ -192,9 +170,9 @@ export const SwapProviderSelectContent = ({
       );
     },
     [
+      unavailable.firstItemRef,
       activeFromToken,
       activeFromTokenAmount,
-      rawActiveFromTokenAmount,
       activeToToken,
       currencySymbol,
       manualSelectProviderInfo?.provider,
@@ -266,10 +244,24 @@ export const SwapProviderSelectContent = ({
     <Page>
       <Page.Header headerRight={rightInfoComponent} />
       <SectionList
+        ref={listRef}
+        dataSet={SWAP_PROVIDER_LIST_DATA_SET}
+        onContentSizeChange={() => {
+          if (
+            unavailableList.length > 0 &&
+            unavailable.consumeNativeReveal?.()
+          ) {
+            listRef.current?.scrollToLocation({
+              sectionIndex: sectionData.length - 1,
+              animated: true,
+            });
+          }
+        }}
         px="$5"
         pt="$2"
         pb="$4"
-        estimatedItemSize="$10"
+        // Provider cards have different heights. Use measured offsets on web.
+        getItemLayout={undefined}
         renderItem={renderItem}
         sections={sectionData}
         ListHeaderComponent={
@@ -289,35 +281,23 @@ export const SwapProviderSelectContent = ({
             </YStack>
           ) : null
         }
-        renderSectionHeader={({ section: { type, title } }) => {
+        renderSectionHeader={({ section: { type } }) => {
           if (type === ESwapProviderStatus.AVAILABLE) {
             return (
-              <Select
-                testID="swap-select"
-                title={intl.formatMessage({
-                  id: ETranslations.provider_sort_title,
-                })}
-                items={swapProviderSortSelectItems}
+              <SwapProviderSortSelect
+                size="medium"
+                sort={activeProviderSort}
                 onChange={handleProviderSortChange}
-                value={activeProviderSort}
-                renderTrigger={({ value, label, placeholder }) => (
-                  <Button
-                    testID="swap-btn"
-                    mt="$1"
-                    alignSelf="flex-start"
-                    variant="tertiary"
-                    icon="FilterSortSolid"
-                    iconAfter="ChevronDownSmallOutline"
-                  >
-                    <SizableText size="$bodyMd">
-                      {value ? label : placeholder}
-                    </SizableText>
-                  </Button>
-                )}
               />
             );
           }
-          return <SectionList.SectionHeader title={title} px="$0" />;
+          return (
+            <SwapUnavailableProvidersHeader
+              size="medium"
+              expanded={unavailable.expanded}
+              onPress={unavailable.toggle}
+            />
+          );
         }}
       />
     </Page>

@@ -56,6 +56,7 @@ export type IModalSwapParamList = {
   [EModalSwapRoutes.SwapMainLand]: {
     stockFunding?: ISwapInitParams['stockFunding'];
     stockFundingTopUp?: boolean;
+    stockFundingBuyToken?: ISwapToken;
     // A single-purpose swap: no way out to the Stocks, Pro or Limit tabs.
     swapBridgeOnly?: boolean;
     marketSwapDirection?: 'from' | 'to';

@@ -122,7 +122,10 @@ import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import { isHex64TokenContractOnNetwork } from '@onekeyhq/shared/src/utils/tokenSelectorCrossNetworkUtils';
 import { shouldSendSwapLpTokenParam } from '@onekeyhq/shared/src/utils/tokenSelectorFilterUtils';
-import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
+import {
+  checkWrappedTokenPair,
+  equalTokenNoCaseSensitive,
+} from '@onekeyhq/shared/src/utils/tokenUtils';
 import type { IServerNetwork } from '@onekeyhq/shared/types';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import {
@@ -275,10 +278,11 @@ import {
   shouldUpdateSwapHistoryAfterTxState,
 } from './utils/swapHistoryStatusUtils';
 import {
-  STOCK_FUNDING_SOURCE_MIN_USD,
   decideStockTopUpSource,
   getStockFundingTokenKey,
-  getStockFundingTokenValue,
+  getStockTopUpAssetFamily,
+  isSameStockTopUpAsset,
+  isStockFundingStableCandidate,
   isStockPayNetworkFunded,
   mergeStockFundingHoldings,
   parseStockTopUpShortfall,
@@ -742,6 +746,19 @@ function trackPrivateSendOrderFinalStatusIfNeeded({
         : undefined,
     duration: getPrivateSendHistoryDurationSeconds(currentSwapTxHistory),
   });
+}
+
+function matchesTwapFundingTargetAccount(
+  account:
+    | Pick<IStockFundingScanAccount, 'accountId' | 'apiAddress'>
+    | undefined,
+  twapTarget?: NonNullable<ISwapInitParams['stockFunding']>['twapTarget'],
+): boolean {
+  return (
+    !twapTarget ||
+    (account?.accountId === twapTarget.accountId &&
+      equalsIgnoreCase(account.apiAddress, twapTarget.address))
+  );
 }
 
 @backgroundClass()
@@ -2693,11 +2710,13 @@ export default class ServiceSwap extends ServiceBase {
     stockFunding,
     toToken,
     neededUsd,
+    buyToken: orderBuyToken,
   }: {
     stockFunding: NonNullable<ISwapInitParams['stockFunding']>;
     toToken: ISwapToken;
     // What the buy is short of, when it said so.
     neededUsd?: string;
+    buyToken?: ISwapToken;
   }): Promise<ISwapToken | undefined> {
     const { indexedAccountId, otherWalletTypeAccountId } = stockFunding;
     if (!indexedAccountId && !otherWalletTypeAccountId) {
@@ -2717,18 +2736,37 @@ export default class ServiceSwap extends ServiceBase {
         accountKey: stockFunding.accountKey,
         accounts,
         targetNetworkId,
+        allowSmallOnTarget: Boolean(orderBuyToken),
+        allowUnpricedStable: Boolean(orderBuyToken),
+        neededUsd,
       }),
     );
     // An early answer leaves this read with no one waiting on it.
     void holdings.catch(() => undefined);
+    // Recovered orders can name an unfamiliar buy token by address alone.
+    // Leave From empty if we cannot rule out selling that asset.
+    let buyToken = orderBuyToken;
+    if (orderBuyToken && !getStockTopUpAssetFamily(orderBuyToken)) {
+      const details = await this.fetchSwapTokenDetails({
+        networkId: orderBuyToken.networkId,
+        contractAddress: orderBuyToken.contractAddress,
+      }).catch(() => undefined);
+      buyToken = details?.find(
+        (token) =>
+          equalTokenNoCaseSensitive({ token1: token, token2: orderBuyToken }) &&
+          getStockTopUpAssetFamily(token),
+      );
+      if (!buyToken) return undefined;
+    }
     // Whichever lands first decides: an early pick is always the one the read
     // of every network would make, so a stalled pay network read never holds
     // back a full read that is already in.
     const early = await Promise.race([
       this.decideStockTopUpSourceOnPayNetwork({
         stockFunding,
-        targetNetworkId,
+        toToken,
         neededUsd,
+        buyToken,
         scan,
       }).then(
         (pick) => (pick?.settled ? pick.token : undefined),
@@ -2743,21 +2781,32 @@ export default class ServiceSwap extends ServiceBase {
     // With nothing picked, the full read below still falls back to the pay
     // network's native token.
     if (early) return early;
-    const [{ canSwapOnTargetNetwork }, read] = await Promise.all([
+    const [{ accounts, canSwapOnTargetNetwork }, read] = await Promise.all([
       scan,
       holdings,
     ]);
-    const { tokens, stableTokenKeys } = mergeStockFundingHoldings(read);
-    // Fee reserves only weigh in when the buy says how much it is short of.
-    const nativeNetworkIds = parseStockTopUpShortfall(neededUsd)
-      ? Array.from(
-          new Set(
-            tokens
-              .filter((token) => token.isNative)
-              .map((token) => token.networkId),
-          ),
-        )
-      : [];
+    const targetAccount = accounts.find(
+      (item) => item.networkId === targetNetworkId,
+    );
+    const targetMatchesTwapOwner = matchesTwapFundingTargetAccount(
+      targetAccount,
+      stockFunding.twapTarget,
+    );
+    const { tokens, stableTokenKeys } = mergeStockFundingHoldings(
+      read,
+      Boolean(buyToken),
+    );
+    // Fee reserves weigh in when a shortfall is named, and for TWAP gas checks.
+    const nativeNetworkIds =
+      parseStockTopUpShortfall(neededUsd) || buyToken
+        ? Array.from(
+            new Set(
+              tokens
+                .filter((token) => token.isNative)
+                .map((token) => token.networkId),
+            ),
+          )
+        : [];
     // Resolves with no reserve when a network's config cannot be read.
     const reserves = await Promise.all(
       nativeNetworkIds.map((networkId) =>
@@ -2767,8 +2816,10 @@ export default class ServiceSwap extends ServiceBase {
     const selected = selectStockTopUpSource({
       tokens,
       stableTokenKeys,
-      targetNetworkId,
+      toToken,
       neededUsd,
+      buyToken,
+      disallowSameChainWrap: !targetMatchesTwapOwner,
       reserveGasByNetwork: Object.fromEntries(
         // Keyed by the network asked about, not by what the response names.
         reserves.map((config, index) => [
@@ -2778,19 +2829,41 @@ export default class ServiceSwap extends ServiceBase {
       ),
     });
     if (selected || !canSwapOnTargetNetwork) return selected;
-    const heldNative = tokens.find(
-      (token) => token.isNative && token.networkId === targetNetworkId,
-    );
-    if (heldNative) return heldNative;
+    // Direct wraps always credit msg.sender, so never fall back to another
+    // derivation's native token when topping up a wrapped TWAP sell token.
+    if (
+      !targetMatchesTwapOwner &&
+      checkWrappedTokenPair({
+        fromToken: {
+          networkId: targetNetworkId,
+          contractAddress: '',
+          isNative: true,
+        },
+        toToken,
+      })
+    ) {
+      return undefined;
+    }
+    const native =
+      tokens.find(
+        (token) => token.isNative && token.networkId === targetNetworkId,
+      ) ?? (await this.fetchStockFundingNative(stockFunding, targetNetworkId));
+    return native && buyToken && isSameStockTopUpAsset(native, buyToken)
+      ? undefined
+      : native;
+  }
+
+  private async fetchStockFundingNative(
+    stockFunding: NonNullable<ISwapInitParams['stockFunding']>,
+    networkId: string,
+  ) {
     try {
-      // A native token the account holds none of is not among its holdings.
       const account = await this.getStockFundingNetworkAccount({
-        indexedAccountId,
-        otherWalletTypeAccountId,
-        networkId: targetNetworkId,
+        ...stockFunding,
+        networkId,
       });
       const details = await this.fetchSwapTokenDetails({
-        networkId: targetNetworkId,
+        networkId,
         contractAddress: '',
         accountId: account.id,
         accountAddress: account.addressDetail?.address ?? account.address,
@@ -2802,25 +2875,25 @@ export default class ServiceSwap extends ServiceBase {
     }
   }
 
-  // The pick from the pay network's holdings alone. The rules make it final
-  // before the other networks answer when its native token covers the
-  // shortfall, or is worth enough when none is named (decideStockTopUpSource).
+  // The pay network can settle the choice before any bridge answers.
   private async decideStockTopUpSourceOnPayNetwork({
     stockFunding,
-    targetNetworkId,
+    toToken,
     neededUsd,
+    buyToken,
     scan,
   }: {
     stockFunding: NonNullable<ISwapInitParams['stockFunding']>;
-    targetNetworkId: string;
+    toToken: ISwapToken;
     neededUsd?: string;
+    buyToken?: ISwapToken;
     scan: Promise<IStockFundingScan>;
   }) {
+    const targetNetworkId = toToken.networkId;
     // One account lookup instead of every network's, so the pay network's
     // holdings are asked for at once.
     const payAccount = await this.getStockFundingNetworkAccount({
-      indexedAccountId: stockFunding.indexedAccountId,
-      otherWalletTypeAccountId: stockFunding.otherWalletTypeAccountId,
+      ...stockFunding,
       networkId: targetNetworkId,
     });
     const account: IStockFundingScanAccount = {
@@ -2831,9 +2904,10 @@ export default class ServiceSwap extends ServiceBase {
     };
     // Asked for now, but waited on only when the pay network holds its
     // native token. Resolves with no reserve when it cannot be read.
-    const reserve = parseStockTopUpShortfall(neededUsd)
-      ? this.fetchSwapNativeTokenConfig({ networkId: targetNetworkId })
-      : undefined;
+    const reserve =
+      parseStockTopUpShortfall(neededUsd) || buyToken
+        ? this.fetchSwapNativeTokenConfig({ networkId: targetNetworkId })
+        : undefined;
     const [tokens, { accounts, canSwapOnTargetNetwork }] = await Promise.all([
       this.getStockFundingNetworkHoldingsMemo(
         stockFunding.accountKey,
@@ -2843,25 +2917,50 @@ export default class ServiceSwap extends ServiceBase {
       scan,
     ]);
     // Only the account the full read uses for the pay network counts, so an
-    // early pick is always the one the full read would make. Without its
-    // native token the pay network cannot settle the pick on its own.
+    // early pick is always the one the full read would make.
     const scanned = accounts.find((item) => item.networkId === targetNetworkId);
     if (
       !canSwapOnTargetNetwork ||
       scanned?.accountId !== account.accountId ||
-      scanned.apiAddress !== account.apiAddress ||
-      !tokens.some((token) => token.isNative)
+      scanned.apiAddress !== account.apiAddress
     ) {
       return undefined;
     }
-    return decideStockTopUpSource({
+    const targetMatchesTwapOwner = matchesTwapFundingTargetAccount(
+      account,
+      stockFunding.twapTarget,
+    );
+    const hasNative = tokens.some((token) => token.isNative);
+    if (!hasNative && !buyToken) return undefined;
+    const params = {
       tokens,
-      targetNetworkId,
+      toToken,
       neededUsd,
-      reserveGasByNetwork: { [targetNetworkId]: (await reserve)?.reserveGas },
+      buyToken,
+      disallowSameChainWrap: !targetMatchesTwapOwner,
+      reserveGasByNetwork: hasNative
+        ? { [targetNetworkId]: (await reserve)?.reserveGas }
+        : undefined,
       pendingNetworkIds: accounts
         .map((item) => item.networkId)
         .filter((networkId) => networkId !== targetNetworkId),
+    };
+    const native = decideStockTopUpSource({
+      ...params,
+      pendingStableCheck: Boolean(buyToken),
+    });
+    if (!buyToken || native.settled) return native;
+    return decideStockTopUpSource({
+      ...params,
+      stableTokenKeys: await this.getStockFundingStableTokenKeys(
+        targetNetworkId,
+        tokens,
+        {
+          allowSmallStable: Boolean(buyToken),
+          allowUnpricedStable: Boolean(buyToken),
+          neededUsd,
+        },
+      ),
     });
   }
 
@@ -2956,23 +3055,35 @@ export default class ServiceSwap extends ServiceBase {
     accountKey,
     accounts,
     targetNetworkId,
+    allowSmallOnTarget = false,
+    allowUnpricedStable = false,
+    neededUsd,
   }: {
     accountKey: string;
     accounts: IStockFundingScanAccount[];
     targetNetworkId: string;
+    allowSmallOnTarget?: boolean;
+    allowUnpricedStable?: boolean;
+    neededUsd?: string;
   }): Promise<IStockFundingNetworkHoldings[]> {
     const results = await Promise.allSettled(
       accounts.map(async (account) => {
+        const isTargetNetwork = account.networkId === targetNetworkId;
         const tokens = await this.getStockFundingNetworkHoldingsMemo(
           accountKey,
           account,
-          account.networkId === targetNetworkId ? 'foreground' : 'background',
+          isTargetNetwork ? 'foreground' : 'background',
         );
         return {
           tokens,
           stableTokenKeys: await this.getStockFundingStableTokenKeys(
             account.networkId,
             tokens,
+            {
+              allowSmallStable: allowSmallOnTarget && isTargetNetwork,
+              allowUnpricedStable,
+              neededUsd,
+            },
           ),
         };
       }),
@@ -3009,16 +3120,12 @@ export default class ServiceSwap extends ServiceBase {
         tokenListPriority: platformEnv.isNative ? priority : 'unqueued',
         throwOnError: true,
       });
-      const tokens = held.filter(
+      // Only the selector knows whether a small holding covers the order.
+      return held.filter(
         (token) =>
           new BigNumber(token.balanceParsed ?? '0').gt(0) &&
-          (token.isNative ||
-            (Boolean(token.contractAddress) &&
-              getStockFundingTokenValue(token).gte(
-                STOCK_FUNDING_SOURCE_MIN_USD,
-              ))),
+          (token.isNative || Boolean(token.contractAddress)),
       );
-      return tokens;
     },
     {
       max: 200,
@@ -3039,14 +3146,24 @@ export default class ServiceSwap extends ServiceBase {
   private async getStockFundingStableTokenKeys(
     networkId: string,
     tokens: ISwapToken[],
+    options?: {
+      allowSmallStable?: boolean;
+      allowUnpricedStable?: boolean;
+      neededUsd?: string;
+    },
   ): Promise<Set<string> | undefined> {
     const contractAddressList = Array.from(
       new Set(
         tokens
-          .filter((token) => !token.isNative)
+          .filter((token) =>
+            isStockFundingStableCandidate({
+              token,
+              ...options,
+            }),
+          )
           .map((token) => token.contractAddress),
       ),
-    );
+    ).toSorted();
     if (!contractAddressList.length) return new Set();
     try {
       const stableCoins = await this.checkStableCoinsList({
@@ -6253,19 +6370,15 @@ export default class ServiceSwap extends ServiceBase {
     accountId,
     expectedToken,
     expectedSpender,
-    action,
+    retainedAmount: expectedRetainedAmount,
+    additionalSellAmount,
   }: {
     orderId: string;
     accountId: string;
     expectedToken: string;
     expectedSpender: string;
-    action:
-      | { type: 'revoke'; retainedAmount: string }
-      | {
-          type: 'approve';
-          retainedAmount: string;
-          additionalSellAmount: string;
-        };
+    retainedAmount: string;
+    additionalSellAmount: string;
   }): Promise<IApproveInfo | undefined> {
     const requireOrder = (order?: ISwapTwapLocalOrder) => {
       if (
@@ -6339,28 +6452,21 @@ export default class ServiceSwap extends ServiceBase {
       networkId,
       tokenAddress,
     });
-    if (action.retainedAmount !== retainedAmount) {
+    if (expectedRetainedAmount !== retainedAmount) {
       throw new OneKeyLocalError(
         'TWAP approval rejected: retained amount changed',
       );
     }
-    if (
-      action.type === 'approve' &&
-      action.additionalSellAmount !== getSwapTwapTopUpAmount(order)
-    ) {
+    if (additionalSellAmount !== getSwapTwapTopUpAmount(order)) {
       throw new OneKeyLocalError(
         'TWAP approval rejected: remaining amount changed',
       );
     }
     const requiredAmount = new BigNumber(retainedAmount)
-      .plus(action.type === 'approve' ? action.additionalSellAmount : 0)
+      .plus(additionalSellAmount)
       .toFixed();
-    // A revoke must never raise the allowance, and a top-up must never reduce it.
-    if (
-      action.type === 'revoke'
-        ? current.lte(requiredAmount)
-        : current.gte(requiredAmount)
-    ) {
+    // Open orders share this allowance, so a top-up must never reduce it.
+    if (current.gte(requiredAmount)) {
       return undefined;
     }
     return {
@@ -7123,6 +7229,8 @@ export default class ServiceSwap extends ServiceBase {
             const patch: Partial<ISwapTwapLocalOrder> = indexed
               ? {
                   ...indexed,
+                  // A list item without a placed time must not erase ours.
+                  createdAt: indexed.createdAt || latest.createdAt,
                   twapSalt: latest.twapSalt || indexed.twapSalt,
                   twapStaticInput:
                     latest.twapStaticInput || indexed.twapStaticInput,

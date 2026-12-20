@@ -25,10 +25,7 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { AssetItem } from '@onekeyhq/kit/src/views/AssetDetails/pages/HistoryDetails';
 import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
-import {
-  getSwapDisplayAmount,
-  getSwapDisplayRate,
-} from '@onekeyhq/kit/src/views/Swap/utils/swapAmountUtils';
+import { getSwapDisplayAmount } from '@onekeyhq/kit/src/views/Swap/utils/swapAmountUtils';
 import {
   useInAppNotificationAtom,
   useSettingsPersistAtom,
@@ -41,13 +38,9 @@ import {
   type IModalSwapParamList,
 } from '@onekeyhq/shared/src/routes/swap';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
-import {
-  clampLimitRateDecimals,
-  formatBalance,
-} from '@onekeyhq/shared/src/utils/numberUtils';
+import { formatBalance } from '@onekeyhq/shared/src/utils/numberUtils';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
-import { limitOrderEstimationFeePercent } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import type { IFetchLimitOrderRes } from '@onekeyhq/shared/types/swap/types';
 import {
   ESwapCancelLimitOrderSource,
@@ -61,8 +54,10 @@ import {
   InfoItemGroup,
 } from '../../../AssetDetails/pages/HistoryDetails/components/TxDetailsInfoItem';
 import {
+  getLimitOrderDefaultPriceReverse,
   getLimitOrderDisplayAmounts,
   getLimitOrderDisplayPrice,
+  getLimitOrderFillsAtPrice,
 } from '../../components/LimitOrderCard.utils';
 import { useSwapBuildTx } from '../../hooks/useSwapBuiltTx';
 import { useSwapLimitOrdersLocalDataVisibility } from '../../hooks/useSwapLocalDataVisibility';
@@ -235,12 +230,17 @@ const LimitOrderDetailModal = () => {
     ],
   );
 
+  const limitPriceReverse = getLimitOrderDefaultPriceReverse({
+    fromSymbol: orderItemState?.fromTokenInfo?.symbol,
+    toSymbol: orderItemState?.toTokenInfo?.symbol,
+  });
   const limitPrice = useMemo(() => {
     const calculateLimitPrice = getLimitOrderDisplayPrice({
       fromAmount: decimalsAmount.fromAmount,
       toAmount: decimalsAmount.toAmount,
       fromTokenDecimals: orderItemState?.fromTokenInfo.decimals,
       toTokenDecimals: orderItemState?.toTokenInfo.decimals,
+      reverse: limitPriceReverse,
       fromMultiplier: orderItemState?.fromTokenInfo.balanceMultiplier,
       toMultiplier: orderItemState?.toTokenInfo.balanceMultiplier,
     }).toFixed();
@@ -249,6 +249,7 @@ const LimitOrderDetailModal = () => {
   }, [
     decimalsAmount.fromAmount,
     decimalsAmount.toAmount,
+    limitPriceReverse,
     orderItemState?.fromTokenInfo.decimals,
     orderItemState?.fromTokenInfo.balanceMultiplier,
     orderItemState?.toTokenInfo.decimals,
@@ -519,72 +520,36 @@ const LimitOrderDetailModal = () => {
     return null;
   }, [orderItemState]);
 
-  const renderLimitOrderPrice = useCallback(
-    () => (
+  const renderLimitOrderPrice = useCallback(() => {
+    const fromSymbol = orderItemState?.fromTokenInfo?.symbol ?? '-';
+    const toSymbol = orderItemState?.toTokenInfo?.symbol ?? '-';
+    return (
       <SizableText size="$bodyMd" color="$textSubdued">
-        {`1 ${orderItemState?.fromTokenInfo?.symbol ?? '-'} = ${
-          limitPrice ?? '-'
-        } ${orderItemState?.toTokenInfo?.symbol ?? '-'}`}
+        {limitPriceReverse
+          ? `1 ${toSymbol} = ${limitPrice ?? '-'} ${fromSymbol}`
+          : `1 ${fromSymbol} = ${limitPrice ?? '-'} ${toSymbol}`}
       </SizableText>
-    ),
-    [orderItemState, limitPrice],
-  );
+    );
+  }, [orderItemState, limitPrice, limitPriceReverse]);
 
   const renderFillsAt = useCallback(() => {
-    const { totalFee, kind } = orderItemState ?? {};
-    const { fullFeeAmount } = totalFee ?? {};
-    if (!fullFeeAmount) {
-      return null;
-    }
-    const feeAmountWithPercentBN = new BigNumber(
-      fullFeeAmount ?? '0',
-    ).multipliedBy(new BigNumber(limitOrderEstimationFeePercent));
-    let estimationRunPrice;
-    let difValuePercentLabel = '0%';
-    const calculateLimitPrice = decimalsAmount.toAmount.dividedBy(
-      decimalsAmount.fromAmount,
-    );
-    // Estimate the fee against the same raw rate before formatting either price.
-    let rawRunPrice;
-    if (kind === ESwapQuoteKind.SELL) {
-      rawRunPrice = decimalsAmount.toAmount
-        .plus(feeAmountWithPercentBN)
-        .dividedBy(decimalsAmount.fromAmount);
-    } else if (kind === ESwapQuoteKind.BUY) {
-      rawRunPrice = decimalsAmount.toAmount.dividedBy(
-        decimalsAmount.fromAmount.minus(feeAmountWithPercentBN),
-      );
-    }
-    if (rawRunPrice) {
-      estimationRunPrice = rawRunPrice;
-      if (
-        estimationRunPrice.isFinite() &&
-        calculateLimitPrice.gt(0) &&
-        calculateLimitPrice.isFinite()
-      ) {
-        const difValuePercent = estimationRunPrice
-          .minus(calculateLimitPrice)
-          .dividedBy(calculateLimitPrice)
-          .multipliedBy(100)
-          .toFixed(2);
-        difValuePercentLabel = `${difValuePercent}%`;
-      }
-    }
-    // A degenerate order (zero side / fee >= amount) yields a non-finite or
-    // non-positive estimation — hide the row instead of rendering "Infinity".
-    if (estimationRunPrice?.isFinite() && estimationRunPrice.gt(0)) {
-      const displayRate = getSwapDisplayRate(
-        estimationRunPrice.toFixed(),
-        orderItemState?.fromTokenInfo.balanceMultiplier,
-        orderItemState?.toTokenInfo.balanceMultiplier,
-      );
-      if (displayRate === undefined) return null;
-      const estimationRunPriceFormat = formatBalance(
-        clampLimitRateDecimals(
-          new BigNumber(displayRate),
-          orderItemState?.toTokenInfo.decimals,
-        ).toFixed(),
-      );
+    // Hidden for an order without a fee or with a degenerate estimate.
+    const fillsAt = getLimitOrderFillsAtPrice({
+      fromAmount: decimalsAmount.fromAmount,
+      toAmount: decimalsAmount.toAmount,
+      kind: orderItemState?.kind,
+      fullFeeAmount: orderItemState?.totalFee?.fullFeeAmount,
+      fromTokenDecimals: orderItemState?.fromTokenInfo.decimals,
+      toTokenDecimals: orderItemState?.toTokenInfo.decimals,
+      fromMultiplier: orderItemState?.fromTokenInfo.balanceMultiplier,
+      toMultiplier: orderItemState?.toTokenInfo.balanceMultiplier,
+      reverse: limitPriceReverse,
+    });
+    if (fillsAt) {
+      const fillsAtPriceFormat = formatBalance(fillsAt.price.toFixed());
+      const quoteSymbol = limitPriceReverse
+        ? orderItemState?.fromTokenInfo?.symbol
+        : orderItemState?.toTokenInfo?.symbol;
       return (
         <InfoItem
           renderContent={
@@ -617,9 +582,9 @@ const LimitOrderDetailModal = () => {
                 }
               />
               <SizableText size="$bodyMd" color="$textSubdued" flex={1}>
-                {`${estimationRunPriceFormat.formattedValue} ${
-                  orderItemState?.toTokenInfo?.symbol ?? '-'
-                } (${difValuePercentLabel})`}
+                {`${fillsAtPriceFormat.formattedValue} ${quoteSymbol ?? '-'} (${
+                  fillsAt.percentLabel
+                })`}
               </SizableText>
             </>
           }
@@ -632,6 +597,7 @@ const LimitOrderDetailModal = () => {
     orderItemState,
     decimalsAmount.toAmount,
     decimalsAmount.fromAmount,
+    limitPriceReverse,
     intl,
   ]);
 

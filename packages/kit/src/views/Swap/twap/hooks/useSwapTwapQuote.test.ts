@@ -81,7 +81,6 @@ let mockIntervalSeconds = 3600;
 let mockPriceProtectionPercent = 5;
 let mockPriceProtectionEdited = false;
 let mockPriceProtectionConfirmed = false;
-let mockRateInverted = false;
 let mockToTokenAmount = { value: '', isInput: false };
 const mockUserAddress = '0x99f0000000000000000000000000000000000001';
 let mockRecipient = mockUserAddress;
@@ -101,9 +100,6 @@ const mockSetPriceProtectionEdited = jest.fn((next: boolean) => {
 });
 const mockSetPriceProtectionConfirmed = jest.fn((next: boolean) => {
   mockPriceProtectionConfirmed = next;
-});
-const mockSetRateInverted = jest.fn((next: boolean) => {
-  mockRateInverted = next;
 });
 const mockSetToTokenAmount = jest.fn(
   (
@@ -154,7 +150,6 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
     mockPriceProtectionConfirmed,
     mockSetPriceProtectionConfirmed,
   ],
-  useSwapTwapRateInvertedAtom: () => [mockRateInverted, mockSetRateInverted],
 }));
 
 jest.mock('../../hooks/useSwapAccount', () => ({
@@ -249,7 +244,6 @@ describe('useSwapTwapQuote', () => {
     mockPriceProtectionPercent = 5;
     mockPriceProtectionEdited = false;
     mockPriceProtectionConfirmed = false;
-    mockRateInverted = false;
     mockToTokenAmount = { value: '', isInput: false };
     mockRecipient = mockUserAddress;
     mockAccountId = 'acc-1';
@@ -614,6 +608,43 @@ describe('useSwapTwapQuote', () => {
     });
     await flushQuoteDebounce();
     expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a manual refresh that lands after review paused quoting', async () => {
+    mockFetchTwapQuote.mockImplementation(async (params) =>
+      buildScheduledQuote(params),
+    );
+    const { result, rerender } = renderHook(
+      ({ paused }) => useSwapTwapQuote({ paused }),
+      { initialProps: { paused: false } },
+    );
+    await flushQuoteDebounce();
+    expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
+
+    // The refresh icon's spin ends after review opened.
+    const { refreshQuote } = result.current;
+    rerender({ paused: true });
+    await act(async () => {
+      refreshQuote();
+      await jest.advanceTimersByTimeAsync(30_000);
+    });
+    expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores the refresh animation callback after leaving TWAP', async () => {
+    mockFetchTwapQuote.mockResolvedValue(buildQuoteResult('0.002'));
+    const { result, unmount } = renderHook(() => useSwapTwapQuote());
+    await flushQuoteDebounce();
+    setTimeout(result.current.refreshQuote, 500);
+    unmount();
+    mockToTokenAmount = { value: '12', isInput: false };
+    mockSetToTokenAmount.mockClear();
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(30_000);
+    });
+    expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
+    expect(mockSetToTokenAmount).not.toHaveBeenCalled();
+    expect(mockToTokenAmount.value).toBe('12');
   });
 
   it('does not ask again when a refresh only replaces the token objects', async () => {
