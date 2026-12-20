@@ -151,6 +151,12 @@ const isKeyboardFocus = (target: EventTarget | null) => {
     return true;
   }
 };
+
+// A mouse moving with no button down was let go where the page could not see
+// it: outside a window that lost focus, or in a context menu.
+export const isReleaseMissed = (event: PointerEvent) =>
+  event.pointerType === 'mouse' && !event.buttons;
+
 export function useStripAutoAdvancePause() {
   const [node, setNode] = useState<HTMLElement | null>(null);
   const [hovered, setHovered] = useState(false);
@@ -190,9 +196,19 @@ export function useStripAutoAdvancePause() {
       held.delete(event.pointerId);
       setPressed(held.size > 0);
     };
+    const onMove = (event: PointerEvent) => {
+      if (held.has(event.pointerId) && isReleaseMissed(event)) onUp(event);
+    };
+    const onBlur = () => {
+      held.clear();
+      setPressed(false);
+    };
+    const page = node.ownerDocument;
     node.addEventListener('pointerdown', onDown, true);
-    node.ownerDocument.addEventListener('pointerup', onUp, true);
-    node.ownerDocument.addEventListener('pointercancel', onUp, true);
+    page.addEventListener('pointermove', onMove, true);
+    page.addEventListener('pointerup', onUp, true);
+    page.addEventListener('pointercancel', onUp, true);
+    page.defaultView?.addEventListener('blur', onBlur);
     node.addEventListener('pointerenter', onEnter);
     node.addEventListener('pointerleave', onLeave);
     node.addEventListener('focusin', onFocusIn);
@@ -207,8 +223,10 @@ export function useStripAutoAdvancePause() {
     observer?.observe(node);
     return () => {
       node.removeEventListener('pointerdown', onDown, true);
-      node.ownerDocument.removeEventListener('pointerup', onUp, true);
-      node.ownerDocument.removeEventListener('pointercancel', onUp, true);
+      page.removeEventListener('pointermove', onMove, true);
+      page.removeEventListener('pointerup', onUp, true);
+      page.removeEventListener('pointercancel', onUp, true);
+      page.defaultView?.removeEventListener('blur', onBlur);
       node.removeEventListener('pointerenter', onEnter);
       node.removeEventListener('pointerleave', onLeave);
       node.removeEventListener('focusin', onFocusIn);

@@ -252,6 +252,11 @@ const renderBanners = async (banners: IWalletBanner[], isOnline: boolean) => {
 };
 const isShown = (id: string) => Boolean(screen.queryByText(`Banner ${id}`));
 
+// jest-setup.js turns window listeners off.
+beforeAll(() => {
+  delete (globalThis as { addEventListener?: unknown }).addEventListener;
+});
+
 describe('closing a wallet banner', () => {
   beforeEach(() => {
     mockReduceMotion = false;
@@ -299,11 +304,17 @@ describe('closing a wallet banner', () => {
 describe('dragging the front card of the phone deck on web', () => {
   const ME = { pointerId: 1, isPrimary: true };
   const SECOND_FINGER = { pointerId: 2, isPrimary: false };
+  const MOUSE = { ...ME, pointerType: 'mouse', buttons: 1 };
+  const MOUSE_UP = { ...MOUSE, buttons: 0 };
 
   // jsdom has no PointerEvent.
   const pointer = (
     type: string,
-    { x, t, ...from }: { x: number; t: number } & typeof ME,
+    {
+      x,
+      t,
+      ...from
+    }: { x: number; t: number; button?: number } & Partial<typeof MOUSE>,
   ) => {
     const event = new MouseEvent(type, { bubbles: true, clientX: x });
     Object.entries({ ...from, timeStamp: t }).forEach(([key, value]) =>
@@ -322,6 +333,11 @@ describe('dragging the front card of the phone deck on web', () => {
     }
     return /translateX\(([^)]+)\)/.exec(node?.style.transform ?? '')?.[1];
   };
+  // "1" or "2", of the two banners.
+  const frontBanner = () =>
+    /Banner (\d)/.exec(
+      screen.getByTestId('home-wallet-banner-stack-top').textContent ?? '',
+    )?.[1];
 
   beforeEach(async () => {
     mockReduceMotion = false;
@@ -355,10 +371,97 @@ describe('dragging the front card of the phone deck on web', () => {
   it('starts over with the next press when a release went missing', () => {
     expect(frontCardX()).toBe('-50px');
     pointer('pointerdown', { pointerId: 3, isPrimary: true, x: 300, t: 900 });
+    expect(frontCardX()).toBe('0px');
     pointer('pointermove', { pointerId: 3, isPrimary: true, x: 280, t: 1000 });
     expect(frontCardX()).toBe('-20px');
     pointer('pointerup', { pointerId: 3, isPrimary: true, x: 280, t: 1200 });
     expect(frontCardX()).toBe('0px');
+  });
+
+  it.each([
+    ['a flick away from its place', [[180, 120]], 125, '2'],
+    ['far enough, then held still', [[130, 400]], 600, '2'],
+    ['not far enough, then held still', [[180, 400]], 600, '1'],
+    ['a flick back, near its place', [[240, 150]], 155, '1'],
+    [
+      'a flick back, far from its place',
+      [
+        [60, 300],
+        [120, 350],
+      ],
+      355,
+      '1',
+    ],
+    ['a flick back that ends where it began', [[250, 150]], 155, '1'],
+  ])('lets go of it after %s', (_name, moves, upAt, front) => {
+    moves.forEach(([x, t]) => pointer('pointermove', { ...ME, x, t }));
+    const [x] = moves[moves.length - 1];
+    pointer('pointerup', { ...ME, x, t: upAt });
+    expect(frontBanner()).toBe(front);
+    expect(frontCardX()).toBe('0px');
+  });
+
+  it('puts it back when the mouse turns up with no button down', () => {
+    pointer('pointermove', { ...MOUSE, x: 190, t: 200 });
+    expect(frontCardX()).toBe('-60px');
+    pointer('pointermove', { ...MOUSE_UP, x: 150, t: 900 });
+    expect(frontCardX()).toBe('0px');
+    pointer('pointermove', { ...MOUSE_UP, x: 100, t: 950 });
+    expect(frontCardX()).toBe('0px');
+    expect(frontBanner()).toBe('1');
+  });
+
+  it('puts it back when the window loses focus', () => {
+    act(() => {
+      globalThis.dispatchEvent(new Event('blur'));
+    });
+    expect(frontCardX()).toBe('0px');
+    pointer('pointermove', { ...MOUSE, x: 100, t: 300 });
+    expect(frontCardX()).toBe('0px');
+    expect(frontBanner()).toBe('1');
+  });
+
+  it('is not dragged with another mouse button', () => {
+    pointer('pointercancel', { ...ME, x: 200, t: 200 });
+    const right = { ...MOUSE, button: 2, buttons: 2 };
+    pointer('pointerdown', { ...right, x: 250, t: 300 });
+    pointer('pointermove', { ...right, x: 200, t: 400 });
+    expect(frontCardX()).toBe('0px');
+  });
+});
+
+describe('the phone deck on web after a drag whose release went missing', () => {
+  it('moves on by itself again', async () => {
+    jest.useFakeTimers();
+    jest.spyOn(document, 'hasFocus').mockReturnValue(true);
+    mockReduceMotion = false;
+    mockIsWide = false;
+    await renderBanners([banner('kept'), banner('next')], true);
+    const front = () => screen.getByTestId('home-wallet-banner-stack-top');
+    const press = (type: string, x: number) => {
+      const event = new MouseEvent(type, {
+        bubbles: true,
+        clientX: x,
+        buttons: 1,
+      });
+      Object.entries({ pointerId: 1, isPrimary: true }).forEach(
+        ([key, value]) => Object.defineProperty(event, key, { value }),
+      );
+      act(() => {
+        front().dispatchEvent(event);
+      });
+    };
+    press('pointerdown', 250);
+    press('pointermove', 200);
+    act(() => {
+      globalThis.dispatchEvent(new Event('blur'));
+    });
+    expect(front().textContent).toContain('Banner kept');
+    act(() => {
+      jest.advanceTimersByTime(7000);
+    });
+    expect(front().textContent).toContain('Banner next');
+    jest.useRealTimers();
   });
 });
 

@@ -51,6 +51,11 @@ type IFakeAnimation = {
 
 let animations: IFakeAnimation[] = [];
 
+// jest-setup.js turns window listeners off.
+beforeAll(() => {
+  delete (globalThis as { addEventListener?: unknown }).addEventListener;
+});
+
 beforeEach(() => {
   animations = [];
   (HTMLElement.prototype as { animate?: unknown }).animate = jest.fn(
@@ -167,11 +172,17 @@ describe('useStripAutoAdvancePause', () => {
       </div>
     );
   }
-  const pointer = (type: string, pointerType: string, pointerId = 1) => {
+  const pointer = (
+    type: string,
+    pointerType: string,
+    pointerId = 1,
+    buttons = 1,
+  ) => {
     const event = new Event(type);
     Object.entries({
       pointerType,
       pointerId,
+      buttons,
       isPrimary: pointerId === 1,
     }).forEach(([key, value]) => Object.defineProperty(event, key, { value }));
     return event;
@@ -245,6 +256,31 @@ describe('useStripAutoAdvancePause', () => {
     expect(paused).toBe(true);
     act(() => {
       document.dispatchEvent(pointer('pointerup', 'touch'));
+    });
+    expect(paused).toBe(false);
+  });
+
+  it('lets go of a press whose release the page never saw', () => {
+    const { getByText } = render(<Strip />);
+    const press = () =>
+      act(() => {
+        getByText('inside').dispatchEvent(pointer('pointerdown', 'mouse'));
+      });
+    press();
+    act(() => {
+      document.dispatchEvent(pointer('pointermove', 'mouse'));
+    });
+    expect(paused).toBe(true);
+    // The mouse comes back with no button down.
+    act(() => {
+      document.dispatchEvent(pointer('pointermove', 'mouse', 1, 0));
+    });
+    expect(paused).toBe(false);
+
+    press();
+    expect(paused).toBe(true);
+    act(() => {
+      globalThis.dispatchEvent(new Event('blur'));
     });
     expect(paused).toBe(false);
   });
@@ -339,11 +375,9 @@ describe('useStripAutoAdvancePause', () => {
     });
     expect(paused).toBe(false);
 
-    // The window's own blur and focus events run the same check, which this
-    // test environment does not deliver to window listeners.
     jest.spyOn(document, 'hasFocus').mockReturnValue(false);
     act(() => {
-      document.dispatchEvent(new Event('visibilitychange'));
+      globalThis.dispatchEvent(new Event('blur'));
     });
     expect(paused).toBe(true);
   });

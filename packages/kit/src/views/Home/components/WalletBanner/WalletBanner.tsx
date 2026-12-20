@@ -80,6 +80,7 @@ import type { IWalletBanner } from '@onekeyhq/shared/types/walletBanner';
 import {
   STACK_DRAWN_PLACES,
   StripDwellFill,
+  isReleaseMissed,
   runStackMoves,
   stackCardMoves,
   useAutoAdvanceTimer,
@@ -1716,11 +1717,14 @@ function BannerStack({
     (dx: number, vx: number) => {
       dragging.current = undefined;
       if (busy.current) return;
-      const far =
-        countRef.current > 1 &&
-        (Math.abs(dx) > widthRef.current * STACK_SWIPE_RATIO ||
-          Math.abs(vx) > STACK_FLICK_SPEED);
-      if (far) commit(dx < 0 ? 'left' : 'right', vx);
+      // A flick goes by its own direction: back toward the card's place it
+      // settles there, however far aside the card still is. A slower release
+      // goes by the distance.
+      const away =
+        Math.abs(vx) > STACK_FLICK_SPEED
+          ? dx * vx > 0
+          : Math.abs(dx) > widthRef.current * STACK_SWIPE_RATIO;
+      if (away && countRef.current > 1) commit(dx < 0 ? 'left' : 'right', vx);
       else settle();
     },
     [commit, settle],
@@ -1755,7 +1759,8 @@ function BannerStack({
   // Web: a press on the front card (not its Close) that moves sideways past
   // the drag start becomes a drag; one that moves more up or down is left to
   // the page's scroll. The card stays with the pointer that pressed it: a
-  // second finger neither takes it over nor lets it go.
+  // second finger neither takes it over nor lets it go. Only a mouse's main
+  // button drags, and a release the page never sees puts the card back.
   const [deckNode, setDeckNode] = useState<HTMLElement | null>(null);
   const deckRef = useCallback((node: unknown) => {
     setDeckNode(node as HTMLElement | null);
@@ -1769,11 +1774,16 @@ function BannerStack({
     let lastX = 0;
     let lastT = 0;
     let vx = 0;
+    const cancel = () => {
+      if (holder === undefined) return;
+      holder = undefined;
+      dragging.current = undefined;
+      if (moved) dragRef.current.settle();
+    };
     const onDown = (event: PointerEvent) => {
       const target = event.target as HTMLElement | null;
       if (
-        // A press that is the only one down starts over, in case the release of
-        // the one before went missing.
+        event.button !== 0 ||
         (holder !== undefined && !event.isPrimary) ||
         busy.current ||
         target?.closest?.('[data-testid="home-wallet-banner-stack-close"]') ||
@@ -1781,6 +1791,8 @@ function BannerStack({
       ) {
         return;
       }
+      // The only press down: the release of the one before went missing.
+      cancel();
       holder = event.pointerId;
       moved = false;
       startX = event.clientX;
@@ -1791,6 +1803,10 @@ function BannerStack({
     };
     const onMove = (event: PointerEvent) => {
       if (event.pointerId !== holder) return;
+      if (isReleaseMissed(event)) {
+        cancel();
+        return;
+      }
       const dx = event.clientX - startX;
       const dy = event.clientY - startY;
       if (
@@ -1816,21 +1832,20 @@ function BannerStack({
       }
     };
     const onCancel = (event: PointerEvent) => {
-      if (event.pointerId !== holder) return;
-      holder = undefined;
-      dragging.current = undefined;
-      if (moved) dragRef.current.settle();
+      if (event.pointerId === holder) cancel();
     };
     const page = deckNode.ownerDocument;
     deckNode.addEventListener('pointerdown', onDown);
     page.addEventListener('pointermove', onMove);
     page.addEventListener('pointerup', onUp);
     page.addEventListener('pointercancel', onCancel);
+    page.defaultView?.addEventListener('blur', cancel);
     return () => {
       deckNode.removeEventListener('pointerdown', onDown);
       page.removeEventListener('pointermove', onMove);
       page.removeEventListener('pointerup', onUp);
       page.removeEventListener('pointercancel', onCancel);
+      page.defaultView?.removeEventListener('blur', cancel);
     };
   }, [deckNode]);
 
