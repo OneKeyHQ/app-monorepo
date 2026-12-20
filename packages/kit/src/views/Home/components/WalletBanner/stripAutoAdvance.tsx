@@ -41,9 +41,10 @@ export function useAutoAdvanceTimer({
   const left = useRef({ runKey, ms: durationMs });
   const [round, setRound] = useState(0);
   useEffect(() => {
-    if (!enabled || paused) return undefined;
+    // Before the pause: a banner that goes and comes back under it starts over.
     if (left.current.runKey !== runKey)
       left.current = { runKey, ms: durationMs };
+    if (!enabled || paused) return undefined;
     const startedAt = Date.now();
     let fired = false;
     const timer = setTimeout(() => {

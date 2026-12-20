@@ -480,6 +480,25 @@ describe('useAutoAdvanceTimer', () => {
     expect(onDone).toHaveBeenCalledTimes(1);
   });
 
+  it('starts over when the banner left and came back during a pause', () => {
+    const view = render(<Timer runKey="a" />);
+    act(() => {
+      jest.advanceTimersByTime(5000);
+    });
+    ['a', 'b', 'a'].forEach((runKey) =>
+      view.rerender(<Timer runKey={runKey} paused />),
+    );
+    view.rerender(<Timer runKey="a" />);
+    act(() => {
+      jest.advanceTimersByTime(STRIP_AUTO_ADVANCE_MS - 1);
+    });
+    expect(onDone).not.toHaveBeenCalled();
+    act(() => {
+      jest.advanceTimersByTime(1);
+    });
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
   it('runs again when the banner did not change', () => {
     render(<Timer />);
     act(() => {
