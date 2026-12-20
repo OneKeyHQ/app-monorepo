@@ -479,6 +479,13 @@ describe('TradingViewNative liquidation map scene', () => {
       { layout: 'dock', side: 'left', controlTop: -10, total: -28 },
       { layout: 'dock', side: 'right', controlTop: -10, total: -18 },
       { layout: 'rail', side: 'left', controlTop: 8, total: -18 },
+      // Above this one, it would cover the shorts total.
+      {
+        layout: 'rail',
+        side: 'left',
+        controlTop: 35 - PRICE_CHART_HEIGHT,
+        total: -18,
+      },
     ] as const)(
       'puts the longs total $total px from the end of the pane with a control $controlTop px from it ($layout, $side)',
       ({ layout, side, controlTop, total }) => {
@@ -486,7 +493,7 @@ describe('TradingViewNative liquidation map scene', () => {
         const { scene } = buildScene(
           [createMap(buckets, { cumulative, layout, side })],
           undefined,
-          { cornerControl: { top, bottom: top + 32 } },
+          { cornerControl: { top, bottom: PANE_BOTTOM + 40 } },
         );
         const markers = [
           ...scene.plotCommands,

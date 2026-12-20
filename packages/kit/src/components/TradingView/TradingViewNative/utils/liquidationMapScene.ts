@@ -902,8 +902,12 @@ export function getTradingViewNativeLiquidationMapScene({
                 boxY < cornerControl.bottom &&
                 boxY + TOTAL_LABEL_HEIGHT > cornerControl.top
               ) {
-                boxY =
+                const aboveControl =
                   cornerControl.top - TOTAL_LABEL_INSET - TOTAL_LABEL_HEIGHT;
+                const shortsTotalBottom =
+                  paneTop + TOTAL_LABEL_INSET + TOTAL_LABEL_HEIGHT;
+                // A very low pane has no room for both totals above it.
+                if (aboveControl >= shortsTotalBottom) boxY = aboveControl;
               }
               if (props.backgroundColor) {
                 const backgroundPaintId = `${paintIdPrefix}:totalBackground`;
