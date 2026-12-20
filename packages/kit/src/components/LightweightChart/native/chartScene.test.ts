@@ -887,15 +887,19 @@ it.each(['above', 'below'] as const)(
   },
 );
 
-it.each([160, 280])(
+it.each([
+  [160, 107, false],
+  [180, 108, true],
+  [280, 107, true],
+] as const)(
   'keeps the scrub card inside a %spx chart with a wrapped no-fill caption',
-  (height) => {
+  (height, price, showCaption) => {
     const chart = scene(
       {
         seriesType: 'dotted-area',
-        priceZone: { price: 107, color: '#888', side: 'below' },
+        priceZone: { price, color: '#888', side: 'below' },
         referenceLine: {
-          price: 107,
+          price,
           color: '#888',
           hoverZone: {
             label: 'Tidak ada eksekusi di atas nilai tukar ini',
@@ -936,7 +940,7 @@ it.each([160, 280])(
       overlay.commands.some(
         (c) => c.kind === 'text' && c.customPaintId === 'hoverZoneLabel',
       ),
-    ).toBe(height === 280);
+    ).toBe(showCaption);
   },
 );
 

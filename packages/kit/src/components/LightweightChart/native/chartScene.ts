@@ -1701,6 +1701,7 @@ function drawScrubHoverZone(
   const labelTop = above
     ? line - ZONE_LABEL_GAP - labelHeight
     : line + ZONE_LABEL_GAP;
+  const labelBottom = labelTop + labelHeight;
   overlay.customPaintStyles.hoverZoneFill = { color: hz.color, opacity: 0.08 };
   overlay.customPaintStyles.hoverZoneLabel = {
     color: hz.labelColor,
@@ -1718,10 +1719,10 @@ function drawScrubHoverZone(
   if (
     !hz.rows.length ||
     labelTop < 0 ||
-    labelTop + labelHeight > scene.plot.height ||
+    labelBottom > scene.plot.height ||
     (tooltipHeight > 0 &&
-      Math.max(labelTop, scene.plot.height - labelTop - labelHeight) <
-        tooltipHeight + 2 * SCRUB_TOOLTIP_INSET)
+      labelTop < tooltipHeight + 2 * SCRUB_TOOLTIP_INSET &&
+      labelBottom + SCRUB_TOOLTIP_INSET + tooltipHeight > scene.plot.height)
   ) {
     return undefined;
   }
@@ -1736,7 +1737,7 @@ function drawScrubHoverZone(
       y: labelTop + (index + 1) * rowHeight - 2,
     });
   });
-  return { top: labelTop, bottom: labelTop + labelHeight };
+  return { top: labelTop, bottom: labelBottom };
 }
 
 function drawScrubTooltip(
