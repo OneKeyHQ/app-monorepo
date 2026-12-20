@@ -22,16 +22,19 @@ import type {
 import { SupportAvatars } from './SupportAvatar';
 
 // Both support tabs draw their close button here, so switching tabs never
-// moves it. Its center is 38 dp down, level with the home logo row: the iOS 26
-// glass circle (44 dp) sits 16 dp in like the navigation bar's buttons on the
-// other support pages; a plain tertiary button reaches 7 dp past its box, so
-// it starts further in.
-const GLASS_CLOSE_INSET = { top: 16, side: 16 } as const;
-const PLAIN_CLOSE_INSET = { top: 27, side: 24 } as const;
+// moves it. Its center is 38 dp down, level with the home logo row, and
+// `center` dp in from the side, which the home logo and the Messages tab's
+// refresh button mirror on the left: the iOS 26 glass circle (44 dp) sits
+// 16 dp in like the navigation bar's buttons on the other support pages; a
+// plain tertiary button reaches 7 dp past its 24 dp glyph, so it starts
+// further in.
+const GLASS_CLOSE_INSET = { top: 16, side: 16, center: 38 } as const;
+const PLAIN_CLOSE_INSET = { top: 26, side: 28, center: 40 } as const;
 export function getSupportCloseInset() {
   return isLiquidGlassAvailable() ? GLASS_CLOSE_INSET : PLAIN_CLOSE_INSET;
 }
 const LOGO_ROW_TOP = 22;
+const LOGO_SIZE = 32;
 
 export function SupportHomeHeader({
   appearance,
@@ -51,6 +54,11 @@ export function SupportHomeHeader({
   const illustration = dark
     ? appearance?.headerImageDarkUrl
     : appearance?.headerImageUrl;
+  // The brand row is the header's bar: the logo takes the leading slot that
+  // the Messages tab gives its refresh button, its center as far in as the
+  // close button's on the right. The greeting below is content and lines up
+  // with the text of the cards.
+  const barInset = getSupportCloseInset().center - LOGO_SIZE / 2;
   return (
     <YStack testID="support-home-header" overflow="hidden" bg="$bgApp">
       {illustration ? (
@@ -84,13 +92,14 @@ export function SupportHomeHeader({
         // Two 34px text rows under a 32px brand row, matching the loaded header.
         <YStack
           testID="support-home-header-skeleton"
-          px="$10"
           pt={LOGO_ROW_TOP}
           pb="$7"
           gap="$16"
         >
-          <Skeleton w={32} h={32} />
-          <YStack>
+          <XStack px={barInset}>
+            <Skeleton w={LOGO_SIZE} h={LOGO_SIZE} />
+          </XStack>
+          <YStack px="$10">
             <YStack height={34} justifyContent="center">
               <Skeleton w={120} h={24} />
             </YStack>
@@ -100,13 +109,13 @@ export function SupportHomeHeader({
           </YStack>
         </YStack>
       ) : (
-        <YStack px="$10" pt={LOGO_ROW_TOP} pb="$7" gap="$16">
-          <XStack height={32} alignItems="center" gap="$3">
+        <YStack pt={LOGO_ROW_TOP} pb="$7" gap="$16">
+          <XStack height={32} px={barInset} alignItems="center" gap="$3">
             {logo ? (
               <Image
                 source={{ uri: logo }}
-                width={32}
-                height={32}
+                width={LOGO_SIZE}
+                height={LOGO_SIZE}
                 resizeMode="contain"
               />
             ) : (
@@ -118,7 +127,7 @@ export function SupportHomeHeader({
               <SupportAvatars avatars={avatars} size={32} />
             ) : null}
           </XStack>
-          <YStack>
+          <YStack px="$10">
             {appearance?.greeting ? (
               <SizableText
                 size="$heading2xl"

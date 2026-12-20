@@ -154,8 +154,8 @@ body {
 
 [data-testid='perp-desktop-table-scroll']::-webkit-scrollbar-thumb:hover,
 [data-testid='perp-desktop-table-scroll']::-webkit-scrollbar-thumb:active {
-  background: linear-gradient(var(--textDisabled), var(--textDisabled)),
-    var(--bgApp);
+  background:
+    linear-gradient(var(--textDisabled), var(--textDisabled)), var(--bgApp);
 }
 
 [data-testid='perp-desktop-table-scroll']::-webkit-scrollbar-corner {
@@ -376,47 +376,159 @@ textarea {
   top: 0 !important;
 }
 
-/* Home token rows on desktop and web read asset | price | holdings
-   (NativeTokenSelectorList). The price, the second cell, is in regular
-   weight so the medium weight stays on the symbol and the holdings. A data
-   row takes one weight for every column and the package sets it inline,
-   hence !important. Remove once the package takes a weight per column.
-   Every rule here needs a third cell: a native token's balance check row on
-   narrow screens shares the testID but holds only asset | balance. */
-.ok-native-list-item[data-testid^='home-token-item-']
-  .ok-native-list-data
-  > .ok-native-list-data-cell:nth-child(2 of .ok-native-list-data-cell):not(
-    :nth-last-child(1 of .ok-native-list-data-cell)
+/* Home token rows on desktop and web read asset | holdings, then Swap
+   (NativeTokenSelectorList), in thirds: the asset cell's weight takes what
+   the icon leaves of the first, the holdings (with its 12px gap) the second
+   and the Swap column the last. TokenListFooterRows gives its total and its
+   hidden Swap the same two thirds, so a low-value total starts where the
+   holdings do. NativeList takes only column weights, which leave the icon
+   and the button outside them, and sets them inline, hence !important. The
+   home switches to this table at gtMd (768px); narrower, a native token's
+   balance check row shares the testID and also holds asset | balance, so the
+   rules wait for that width. Remove once the package takes column widths. */
+@media (min-width: 768px) {
+  .ok-native-list-item[data-testid^='home-token-item-']
+    .ok-native-list-data
+    > .ok-native-list-data-cell:nth-child(2 of .ok-native-list-data-cell) {
+    flex: 0 0 calc(100% / 3 - 12px) !important;
+  }
+
+  .ok-native-list-item[data-testid^='home-token-item-']
+    .ok-native-list-data
+    > .ok-native-list-data-cell:nth-child(2 of .ok-native-list-data-cell)
+    ~ .ok-native-list-accessories {
+    flex: 0 0 calc(100% / 3);
+    justify-content: flex-end;
+  }
+}
+
+/* The lines between home token rows and between history rows
+   (listStyle.separator in NativeTokenSelectorList and NativeHistoryList):
+   from the text to where the row's content ends, at its 12px padding, on
+   the row's last pixel, and half a pixel thick on high-density screens.
+   NativeList draws them to the row's edge, in a transparent bottom border
+   these rounded rows clip (overflow: hidden), so without this they never
+   show, and a hovered row's fill would run on under them. The rows drop
+   that border and draw the line inside. TokenListFooterRows draws the
+   same line for the rows under the tokens. */
+.ok-native-list-root[data-separator-inset='true']
+  .ok-native-list-item[data-testid^='home-token-item-'][data-separator='true']
+  > .ok-native-list-row,
+[data-testid='home-history-list']
+  .ok-native-list-root[data-separator-inset='true']
+  .ok-native-list-item[data-separator='true']
+  > .ok-native-list-row {
+  border-bottom-width: 0;
+}
+
+.ok-native-list-root[data-separator-inset='true']
+  .ok-native-list-item[data-testid^='home-token-item-'][data-separator='true']
+  > .ok-native-list-row::after,
+[data-testid='home-history-list']
+  .ok-native-list-root[data-separator-inset='true']
+  .ok-native-list-item[data-separator='true']
+  > .ok-native-list-row::after {
+  inset-inline-end: 12px;
+  bottom: 0;
+  transform-origin: bottom;
+}
+
+[data-testid^='token-list-footer-'][data-testid$='-btn-line'] {
+  transform-origin: top;
+}
+
+/* A hovered or pressed row takes the lines on both sides of it away, so
+   its fill stands clear. The line under it: its own for token and history
+   rows (NativeList shows the fill on the same states), the next row's for
+   the footer rows, which draw theirs on top. The line over a footer row is
+   its own. */
+.ok-native-list-root[data-separator-inset='true']
+  .ok-native-list-item[data-testid^='home-token-item-'][data-separator='true'][data-native-list-row-press-enabled='true']:is(
+    :hover,
+    :active
   )
-  [data-nl-slot='columns'] {
-  font-weight: 400 !important;
-  font-family: var(--nl-font-regular) !important;
+  > .ok-native-list-row::after,
+[data-testid='home-history-list']
+  .ok-native-list-root[data-separator-inset='true']
+  .ok-native-list-item[data-separator='true'][data-native-list-row-press-enabled='true']:is(
+    :hover,
+    :active
+  )
+  > .ok-native-list-row::after,
+[data-testid^='token-list-footer-'][data-testid$='-btn']:is(:hover, :active)
+  + [data-testid^='token-list-footer-'][data-testid$='-btn']
+  > [data-testid$='-btn-line'],
+[data-testid^='token-list-footer-'][data-testid$='-btn']:is(:hover, :active)
+  > [data-testid$='-btn-line'] {
+  opacity: 0;
 }
 
-/* The same rows split into four equal columns: icon and asset, price,
-   holdings, and Swap at the end of the last. NativeList takes only column
-   weights, which leave the icon and the button outside them, so price and
-   holdings (each with its 12px gap) and the Swap column take a quarter here
-   and the asset cell's weight takes the rest. The package sets the weights
-   inline, hence !important. TokenListFooterRows gives its hidden Swap the
-   same quarter. Remove once the package takes column widths. */
-.ok-native-list-item[data-testid^='home-token-item-']
-  .ok-native-list-data
-  > .ok-native-list-data-cell:nth-child(2 of .ok-native-list-data-cell):not(
-    :nth-last-child(1 of .ok-native-list-data-cell)
+/* The line over a token or history row belongs to the row before, which is
+   not its neighbour in the page: NativeList places rows by position and
+   appends the ones that scroll in. So the hovered row comes forward and
+   covers that line with the row color, past its own paint containment. */
+.ok-native-list-root[data-separator-inset='true']
+  .ok-native-list-item[data-testid^='home-token-item-'][data-native-list-row-press-enabled='true']:is(
+    :hover,
+    :active
   ),
-.ok-native-list-item[data-testid^='home-token-item-']
-  .ok-native-list-data
-  > .ok-native-list-data-cell:nth-child(n + 3 of .ok-native-list-data-cell) {
-  flex: 0 0 calc(25% - 12px) !important;
+[data-testid='home-history-list']
+  .ok-native-list-root[data-separator-inset='true']
+  .ok-native-list-item[data-native-list-row-press-enabled='true']:is(
+    :hover,
+    :active
+  ) {
+  z-index: 1;
+  contain: layout style;
 }
 
-.ok-native-list-item[data-testid^='home-token-item-']
-  .ok-native-list-data
-  > .ok-native-list-data-cell:nth-child(3 of .ok-native-list-data-cell)
-  ~ .ok-native-list-accessories {
-  flex: 0 0 25%;
-  justify-content: flex-end;
+.ok-native-list-root[data-separator-inset='true']
+  .ok-native-list-item[data-testid^='home-token-item-'][data-native-list-row-press-enabled='true']:is(
+    :hover,
+    :active
+  )::before,
+[data-testid='home-history-list']
+  .ok-native-list-root[data-separator-inset='true']
+  .ok-native-list-item[data-native-list-row-press-enabled='true']:is(
+    :hover,
+    :active
+  )::before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  inset-inline: 0;
+  height: 1px;
+  background: var(--nl-row);
+  pointer-events: none;
+}
+
+/* The last token row has no line; the one under it is the first footer
+   row's. NativeList puts the rows' host and the footer slot side by side.
+   Kept apart so a browser without :has() drops only this rule. */
+:has(
+    > .ok-native-list-root
+      .ok-native-list-item[data-testid^='home-token-item-'][data-separator='false'][data-native-list-row-press-enabled='true']:is(
+        :hover,
+        :active
+      )
+  )
+  ~ [data-testid='native-list-footer-slot']
+  [data-testid^='token-list-footer-'][data-testid$='-btn']:first-child
+  > [data-testid$='-btn-line'] {
+  opacity: 0;
+}
+
+@media (min-resolution: 2dppx) {
+  .ok-native-list-root[data-separator-inset='true']
+    .ok-native-list-item[data-testid^='home-token-item-'][data-separator='true']
+    > .ok-native-list-row::after,
+  [data-testid='home-history-list']
+    .ok-native-list-root[data-separator-inset='true']
+    .ok-native-list-item[data-separator='true']
+    > .ok-native-list-row::after,
+  [data-testid^='token-list-footer-'][data-testid$='-btn-line'] {
+    transform: scaleY(0.5);
+  }
 }
 
 /* 
