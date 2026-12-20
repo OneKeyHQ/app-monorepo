@@ -505,6 +505,24 @@ describe('TradingViewNative liquidation map scene', () => {
       },
     );
 
+    it('puts the longs total over a control in a low pane without shorts', () => {
+      const top = PANE_TOP + 35;
+      const { scene } = buildScene(
+        [
+          createMap(
+            buckets.filter(({ side }) => side === 'long'),
+            { cumulative, layout: 'rail', side: 'left' },
+          ),
+        ],
+        undefined,
+        { cornerControl: { top, bottom: PANE_BOTTOM + 40 } },
+      );
+      const markers = scene.overlayCommands.flatMap((command) =>
+        command.kind === 'rect' && command.width === 2 ? [command.y] : [],
+      );
+      expect(markers).toEqual([top - 18]);
+    });
+
     it('fills under the line in the area style', () => {
       const { paintOf, scene } = buildScene([
         createMap(buckets, { cumulative: { ...cumulative, style: 'area' } }),
