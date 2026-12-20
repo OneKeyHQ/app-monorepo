@@ -1031,6 +1031,27 @@ describe('useSwapTwapQuote', () => {
     });
   });
 
+  it('keeps a re-entered default percentage when the schedule changes tiers', async () => {
+    mockFetchTwapQuote.mockImplementation(async (params) =>
+      buildScheduledQuote(params),
+    );
+    const { result, rerender } = renderHook(useForm);
+    await flushQuoteDebounce();
+    expect(result.current.input.percent).toBe('5');
+
+    act(() => result.current.input.change('percent', ''));
+    act(() => result.current.input.change('percent', '5'));
+    act(() => result.current.input.blur('percent'));
+    mockIntervalSeconds = 86_400;
+    rerender();
+
+    expect(result.current.input.percent).toBe('5');
+    expect(result.current.q.quote?.quoteResultCtx?.cowTwap).toMatchObject({
+      timeBetweenParts: 86_400,
+      minPartLimit: minPartLimitAt(5),
+    });
+  });
+
   it('never pairs a longer schedule with the shorter schedule default protection', async () => {
     mockFetchTwapQuote.mockImplementation(async (params) =>
       buildScheduledQuote(params),

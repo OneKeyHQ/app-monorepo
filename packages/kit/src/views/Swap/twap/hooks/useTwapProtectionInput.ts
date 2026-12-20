@@ -282,12 +282,11 @@ export function useTwapProtectionInput({
       text = truncateDecimalPlaces(text, 2) ?? text;
       // A repeated digit can be ignored, but clearing a pending preview is an edit.
       if (text && text === percentText) return;
-      // A percentage from an unavailable quote cannot identify an equivalent
-      // edit. Re-entering it explicitly replaces the old fixed rate.
+      const canKeepProtection = protectionRate
+        ? !!bound && !view.invalidTarget
+        : !invalid;
       displayOnly =
-        !view.invalidTarget &&
-        (!protectionRate || !!bound) &&
-        new BigNumber(text).eq(priceProtectionPercent);
+        canKeepProtection && new BigNumber(text).eq(priceProtectionPercent);
       if (!displayOnly && !getInputError(field, text)) {
         onPriceProtectionChange(Number(text), true);
       }
