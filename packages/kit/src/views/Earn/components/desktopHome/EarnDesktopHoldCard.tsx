@@ -30,10 +30,8 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useWarmOffersDeposit } from '../../pages/EarnRouter/useWarmOffersDeposit';
 import { getEarnYearlyEstimate } from '../../utils/availableAssetsUtils';
-import {
-  getListFoldTiming,
-  getListRowMotion,
-} from '../../utils/earnListMotion';
+import { getListFoldTiming } from '../../utils/earnListFoldTiming';
+import { getListRowMotion } from '../../utils/earnListMotion';
 import { AprText } from '../AprText';
 import { EarnAprSuffixText } from '../EarnAprSuffixText';
 import { EarnPhoneSectionTitle } from '../EarnPhoneSectionTitle';
