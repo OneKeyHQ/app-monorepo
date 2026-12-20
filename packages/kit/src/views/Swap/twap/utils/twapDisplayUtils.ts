@@ -707,14 +707,17 @@ function isTwapPartWindowClosed(
   return part.validTo > 0 && part.validTo * 1000 <= nowMs;
 }
 
+function isRemainingTwapPart(part: ISwapTwapOrderPart, nowMs: number) {
+  return (
+    (part.status === ESwapTwapPartStatus.PENDING ||
+      part.status === ESwapTwapPartStatus.OPEN) &&
+    !isTwapPartWindowClosed(part, nowMs)
+  );
+}
+
 // The window determines which part to show, never how many have settled.
 function getTwapDisplayPart(state: ISwapTwapOrderState, nowMs: number) {
-  return state.parts.find(
-    (part) =>
-      (part.status === ESwapTwapPartStatus.PENDING ||
-        part.status === ESwapTwapPartStatus.OPEN) &&
-      !isTwapPartWindowClosed(part, nowMs),
-  );
+  return state.parts.find((part) => isRemainingTwapPart(part, nowMs));
 }
 
 export function getTwapDisplayProgress(
@@ -784,14 +787,21 @@ export function getTwapPartStatusBadgeConfig(
   }
 }
 
-export interface ITwapNextPartWarning {
-  kind: 'balance' | 'allowance';
+interface ITwapNextPartWarningBase {
   partNumber: number;
   // Funds must arrive by then or the part is skipped.
   deadline: number;
   deficitDisplayAmount: string;
-  unsoldAmount: string;
 }
+
+export type ITwapNextPartWarning =
+  // `deficit` is what the wallet is short of, in the sold token.
+  | (ITwapNextPartWarningBase & {
+      kind: 'balance';
+      plannedDisplayAmount: string;
+      deficit: string;
+    })
+  | (ITwapNextPartWarningBase & { kind: 'allowance'; unsoldAmount: string });
 
 // The order list and the order details word a warning the same way.
 export function formatTwapNextPartWarning({
@@ -803,28 +813,68 @@ export function formatTwapNextPartWarning({
   warning: ITwapNextPartWarning;
   tokenSymbol: string;
 }): { title: string; description: string } {
-  const isBalance = warning.kind === 'balance';
+  if (warning.kind === 'balance') {
+    return {
+      title: intl.formatMessage(
+        { id: ETranslations.swap_page_toast_insufficient_balance_title },
+        { token: tokenSymbol },
+      ),
+      description: intl.formatMessage(
+        { id: ETranslations.swap_twap_insufficient_balance__desc },
+        {
+          plannedAmount: warning.plannedDisplayAmount,
+          amount: warning.deficitDisplayAmount,
+        },
+      ),
+    };
+  }
   return {
     title: intl.formatMessage(
-      {
-        id: isBalance
-          ? ETranslations.swap_twap_insufficient_balance_for_part__title
-          : ETranslations.swap_twap_insufficient_allowance_for_part__title,
-      },
+      { id: ETranslations.swap_twap_insufficient_allowance_for_part__title },
       { token: tokenSymbol, number: warning.partNumber },
     ),
     description: intl.formatMessage(
-      {
-        id: isBalance
-          ? ETranslations.swap_twap_insufficient_balance_for_part__desc
-          : ETranslations.swap_twap_insufficient_allowance_for_part__desc,
-      },
+      { id: ETranslations.swap_twap_insufficient_allowance_for_part__desc },
       {
         amount: warning.deficitDisplayAmount,
         time: formatTwapPartTimes([warning.deadline])[0],
       },
     ),
   };
+}
+
+function getTwapUnfilledAtoms(sellAmount: string, executedSellAmount: string) {
+  const sell = new BigNumber(sellAmount);
+  const executed = new BigNumber(executedSellAmount);
+  if (
+    !sell.isInteger() ||
+    sell.lte(0) ||
+    !executed.isInteger() ||
+    executed.lt(0) ||
+    executed.gt(sell)
+  ) {
+    return undefined;
+  }
+  return sell.minus(executed);
+}
+
+function getTwapFundingWindow(part: ISwapTwapOrderPart, nowMs: number) {
+  return {
+    partNumber: part.index,
+    deadline:
+      getTwapPartDisplayStatus(part, nowMs) === ESwapTwapPartStatus.OPEN
+        ? part.validTo
+        : part.validFrom,
+  };
+}
+
+export function getTwapBalanceAtoms(
+  balance: string | undefined,
+  decimals: number,
+) {
+  if (!balance || !isValidTokenDecimals(decimals)) return undefined;
+  const atoms = new BigNumber(balance).shiftedBy(decimals);
+  return atoms.isInteger() && atoms.gte(0) ? atoms : undefined;
 }
 
 export function evaluateTwapNextPartWarning({
@@ -842,67 +892,77 @@ export function evaluateTwapNextPartWarning({
   nowMs?: number;
 }): ITwapNextPartWarning | undefined {
   const state = order.lastState;
-  const unsoldAmount = getSwapTwapTopUpAmount(order);
-  if (!state || unsoldAmount === undefined) {
-    return undefined;
-  }
-  // Progress can show a placeholder, but a funding deadline needs a real window.
-  const part = getTwapDisplayPart(state, nowMs);
-  if (
-    !part ||
-    !Number.isFinite(part.validFrom) ||
-    !Number.isFinite(part.validTo) ||
-    part.validFrom <= 0 ||
-    part.validTo <= part.validFrom
-  ) {
-    return undefined;
-  }
-  const deadline =
-    getTwapPartDisplayStatus(part, nowMs) === ESwapTwapPartStatus.OPEN
-      ? part.validTo
-      : part.validFrom;
-  const decimals = order.fromToken.decimals;
-  const partSellDecimal = new BigNumber(state.partSellAmount).shiftedBy(
-    -decimals,
+  const { decimals, symbol, isNative } = order.fromToken;
+  if (!state || !isValidTokenDecimals(decimals)) return undefined;
+
+  const remaining = getTwapUnfilledAtoms(
+    state.totalSellAmount,
+    state.executedSellAmount,
   );
-  if (!partSellDecimal.isFinite() || partSellDecimal.lte(0)) {
-    return undefined;
-  }
+  const partSellDecimal = getTwapPriceAmount(state.partSellAmount, decimals);
+  if (!remaining?.gt(0) || !partSellDecimal) return undefined;
 
-  if (walletBalance !== undefined && walletBalance !== '') {
-    const balanceBN = new BigNumber(walletBalance);
-    if (balanceBN.isFinite() && balanceBN.lt(partSellDecimal)) {
-      const deficit = partSellDecimal.minus(BigNumber.max(balanceBN, 0));
-      return {
-        kind: 'balance',
-        partNumber: part.index,
-        deadline,
-        deficitDisplayAmount: `${formatTwapNumber(deficit, 6)} ${order.fromToken.symbol}`,
-        unsoldAmount,
-      };
+  const unsoldAmount = getSwapTwapTopUpAmount(order);
+  if (unsoldAmount === undefined) return undefined;
+
+  // Progress can show a placeholder, but funding requires a real window.
+  const parts = state.parts
+    .filter(
+      (part) =>
+        isRemainingTwapPart(part, nowMs) &&
+        Number.isFinite(part.validFrom) &&
+        Number.isFinite(part.validTo) &&
+        part.validFrom > 0 &&
+        part.validTo > part.validFrom,
+    )
+    .toSorted((a, b) => a.validFrom - b.validFrom);
+  const balance = getTwapBalanceAtoms(walletBalance, decimals);
+  const allowanceBN = new BigNumber(allowance ?? '');
+  const allowanceAtoms =
+    !isNative && allowanceBN.isFinite()
+      ? allowanceBN.shiftedBy(decimals)
+      : undefined;
+  let required = new BigNumber(0);
+  let firstUncovered: ISwapTwapOrderPart | undefined;
+  for (const part of parts) {
+    const unfilled = getTwapUnfilledAtoms(
+      part.sellAmount,
+      part.executedSellAmount,
+    );
+    if (!unfilled) return undefined;
+    const isNextPart = required.isZero() && unfilled.gt(0);
+    required = BigNumber.min(required.plus(unfilled), remaining);
+    if (!firstUncovered && balance?.lt(required)) {
+      firstUncovered = part;
     }
-  }
 
-  if (
-    !order.fromToken.isNative &&
-    allowance !== undefined &&
-    allowance !== ''
-  ) {
-    const allowanceBN = new BigNumber(allowance);
-    if (allowanceBN.isFinite() && allowanceBN.lt(partSellDecimal)) {
+    // A later shortfall must not hide an approval needed for the next part.
+    if (isNextPart && !firstUncovered && allowanceAtoms?.lt(required)) {
+      const approval = new BigNumber(unsoldAmount)
+        .plus(retainedAllowance)
+        .toFixed();
       return {
         kind: 'allowance',
-        partNumber: part.index,
-        deadline,
-        // An approval replaces the allowance, so it has to cover every order.
-        // It is granted as shown: no rounding, no abbreviation.
-        deficitDisplayAmount: `${formatLocalizedNumberString(new BigNumber(unsoldAmount).plus(retainedAllowance).toFixed())} ${order.fromToken.symbol}`,
+        ...getTwapFundingWindow(part, nowMs),
+        deficitDisplayAmount: `${formatLocalizedNumberString(approval)} ${symbol}`,
         unsoldAmount,
       };
     }
+    if (required.eq(remaining)) break;
   }
+  if (!firstUncovered || !balance) return undefined;
 
-  return undefined;
+  const planned = new BigNumber(state.totalSellAmount)
+    .shiftedBy(-decimals)
+    .toFixed();
+  const deficit = required.minus(balance).shiftedBy(-decimals).toFixed();
+  return {
+    kind: 'balance',
+    ...getTwapFundingWindow(firstUncovered, nowMs),
+    plannedDisplayAmount: `${formatLocalizedNumberString(planned)} ${symbol}`,
+    deficitDisplayAmount: `${formatLocalizedNumberString(deficit)} ${symbol}`,
+    deficit,
+  };
 }
 
 export function resolveTwapEffectiveOrderState(
