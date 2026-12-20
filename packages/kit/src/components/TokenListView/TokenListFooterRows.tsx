@@ -18,6 +18,8 @@ import type { IAccountToken } from '@onekeyhq/shared/types/token';
 
 import { Currency } from '../Currency';
 
+import { TOKEN_ROW_TEXT_INSET } from './tokenListRowLayoutShared';
+
 import type { AccessibilityActionEvent } from 'react-native';
 
 // Home token list footer: the low-value, risky and add-token rows follow the
@@ -31,6 +33,8 @@ export type ITokenListFooterRowsLayout = 'table' | 'list';
 
 type IFooterMetrics = {
   rowHeight: number;
+  // The token icon's column, so the labels start where the token names do.
+  slotSize: number;
   iconSize: number;
   // Low-value logos: four coins in a 2x2 group centered in the icon slot, so
   // the group weighs like the round icons around it. A small gap keeps them
@@ -39,31 +43,39 @@ type IFooterMetrics = {
   coinGap: number;
   riskIconSize: IIconProps['size'];
   addIconSize: IIconProps['size'];
-  // Table rows keep the token rows' Swap column, a quarter of the row
-  // (index.css), empty so a total ends on the holdings edge.
+  // Table rows keep the token rows' last two thirds (index.css): the total
+  // in the holdings column, starting on its left edge as the holdings do,
+  // and an empty Swap column.
   swapColumn: boolean;
+  // Table rows continue the token rows' lines: one above each row.
+  lines: boolean;
 };
 
 const FOOTER_METRICS: Record<ITokenListFooterRowsLayout, IFooterMetrics> = {
-  // Desktop / web table: 32px icons in 48px rows.
+  // Desktop / web table: 32px icons centered in the 40px token icon column,
+  // in 48px rows.
   table: {
     rowHeight: 48,
+    slotSize: 40,
     iconSize: 32,
     coinSize: 13,
     coinGap: 2,
     riskIconSize: '$4.5',
     addIconSize: '$4',
     swapColumn: true,
+    lines: true,
   },
   // Small screens: the 40px token icon in 56px rows, and no Swap column.
   list: {
     rowHeight: 56,
+    slotSize: 40,
     iconSize: 40,
     coinSize: 17,
     coinGap: 2,
     riskIconSize: '$6',
     addIconSize: '$5',
     swapColumn: false,
+    lines: false,
   },
 };
 
@@ -73,6 +85,7 @@ function FooterRow({
   icon,
   label,
   trailing,
+  lineAbove,
   onPress,
 }: {
   testID: string;
@@ -80,6 +93,7 @@ function FooterRow({
   icon: ReactNode;
   label: string;
   trailing?: ReactNode;
+  lineAbove?: boolean;
   onPress: () => void;
 }) {
   const handleKeyDown = useCallback(
@@ -123,7 +137,27 @@ function FooterRow({
       pressStyle={{ bg: '$bgActive' }}
       onPress={onPress}
     >
-      <Stack aria-hidden pointerEvents="none">
+      {metrics.lines && lineAbove ? (
+        // The token rows' line (NativeList separator, index.css): from the
+        // text to the content edge, in the separator color.
+        <Stack
+          testID={`${testID}-line`}
+          aria-hidden
+          pointerEvents="none"
+          position="absolute"
+          top={0}
+          left={TOKEN_ROW_TEXT_INSET}
+          right={ROW_PADDING}
+          h={1}
+          bg="$borderSubdued"
+        />
+      ) : null}
+      <Stack
+        aria-hidden
+        pointerEvents="none"
+        w={metrics.slotSize}
+        alignItems="center"
+      >
         {icon}
       </Stack>
       <XStack flex={1} minWidth={0} alignItems="center">
@@ -153,10 +187,16 @@ function FooterRow({
           </SizableText>
         </Stack>
       </XStack>
-      {trailing}
       {metrics.swapColumn ? (
-        <Stack testID={`${testID}-swap-column`} width="25%" />
-      ) : null}
+        <>
+          <Stack width="calc(100% / 3 - 12px)" alignItems="flex-start">
+            {trailing}
+          </Stack>
+          <Stack testID={`${testID}-swap-column`} width="calc(100% / 3)" />
+        </>
+      ) : (
+        trailing
+      )}
     </XStack>
   );
 }
@@ -267,6 +307,9 @@ export type ITokenListFooterRowsProps = {
   };
   risky?: { count: number; onPress: () => void };
   addToken?: { onPress: () => void };
+  // Table rows have a line between them; with token rows above, the first
+  // row has one too, since the last token row ends without.
+  belowTokenRows?: boolean;
 };
 
 export function TokenListFooterRows({
@@ -274,6 +317,7 @@ export function TokenListFooterRows({
   lowValue,
   risky,
   addToken,
+  belowTokenRows,
 }: ITokenListFooterRowsProps) {
   const intl = useIntl();
   const metrics = FOOTER_METRICS[layout];
@@ -284,6 +328,7 @@ export function TokenListFooterRows({
           testID="token-list-footer-low-value-btn"
           metrics={metrics}
           icon={<LowValueCoins tokens={lowValue.tokens} metrics={metrics} />}
+          lineAbove={belowTokenRows}
           label={intl.formatMessage(
             { id: ETranslations.low_value_assets_count__title },
             { number: lowValue.count },
@@ -310,6 +355,7 @@ export function TokenListFooterRows({
           testID="token-list-footer-risky-btn"
           metrics={metrics}
           icon={<RiskIcon metrics={metrics} />}
+          lineAbove={belowTokenRows || !!lowValue}
           label={intl.formatMessage(
             { id: ETranslations.risk_assets_count__title },
             { number: risky.count },
@@ -322,6 +368,7 @@ export function TokenListFooterRows({
           testID="token-list-footer-add-token-btn"
           metrics={metrics}
           icon={<AddTokenIcon metrics={metrics} />}
+          lineAbove={belowTokenRows || !!lowValue || !!risky}
           label={intl.formatMessage({ id: ETranslations.add_token_label })}
           onPress={addToken.onPress}
         />
