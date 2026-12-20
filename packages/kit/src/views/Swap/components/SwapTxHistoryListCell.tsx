@@ -30,49 +30,19 @@ import type {
   ISwapTxHistory,
 } from '@onekeyhq/shared/types/swap/types';
 
-import { Token } from '../../../components/Token';
 import { getSwapHistoryStatusTextProps } from '../utils/utils';
 
 import { getLimitOrderDisplayAmounts } from './LimitOrderCard.utils';
 import { SwapHistoryPendingDot } from './SwapHistoryPendingDot';
+import { SwapTxHistoryAvatar } from './SwapTxHistoryAvatar';
+
+export { SwapTxHistoryAvatar };
 
 interface ISwapTxHistoryListCellProps {
   item: ISwapTxHistory;
   onClickCell: () => void;
   previewMode?: boolean;
 }
-
-export const SwapTxHistoryAvatar = ({
-  fromUri,
-  toUri,
-  fromSymbol,
-  toSymbol,
-}: {
-  fromUri: string;
-  toUri: string;
-  fromSymbol?: string;
-  toSymbol?: string;
-}) => (
-  <XStack w="$10" h="$10" userSelect="none" alignItems="center" py="$1">
-    <YStack
-      borderWidth={2}
-      borderRadius="$full"
-      borderColor="$bg"
-      bg="$bgSubdued"
-    >
-      <Token w="$8" h="$8" tokenImageUri={fromUri} symbol={fromSymbol} />
-    </YStack>
-    <YStack
-      borderWidth={2}
-      borderRadius="$full"
-      borderColor="$bg"
-      ml="$-3.5"
-      bg="$bgSubdued"
-    >
-      <Token w="$8" h="$8" tokenImageUri={toUri} symbol={toSymbol} />
-    </YStack>
-  </XStack>
-);
 
 // One finished or pending order: its pair, kind, state and amounts.
 const SwapHistoryRow = ({

@@ -2,9 +2,11 @@
 
 import type { ReactNode } from 'react';
 
-import { SwitchHomeAccountButton } from '.';
+import { AddressInfo, SwitchHomeAccountButton } from '.';
 
-import { act, render } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
+
+import { buildAddressMapInfoKey } from '@onekeyhq/shared/src/utils/historyUtils';
 
 const mockConfirmAccountSelect = jest.fn(async (_params: unknown) => false);
 const mockToastError = jest.fn();
@@ -41,7 +43,23 @@ jest.mock('@onekeyhq/components', () => ({
       mockToastError(params);
     },
   },
-  XStack: ({ children }: { children?: ReactNode }) => children ?? null,
+  XStack: ({
+    children,
+    justifyContent,
+    flex,
+  }: {
+    children?: ReactNode;
+    justifyContent?: string;
+    flex?: number;
+  }) => (
+    <div
+      data-testid="address-names"
+      data-justify={justifyContent}
+      data-flex={flex}
+    >
+      {children}
+    </div>
+  ),
 }));
 
 jest.mock('../../background/instance/backgroundApiProxy', () => ({
@@ -137,5 +155,45 @@ describe('SwitchHomeAccountButton', () => {
     });
 
     expect(mockToastError).toHaveBeenCalledTimes(1);
+  });
+});
+
+// OK-69830: under a value at the row's end the names lined up at its left.
+describe('AddressInfo alignment', () => {
+  const address = '0xb44da22b153b5da1dae9d';
+  const networkId = 'evm--42161';
+  const addressMap = {
+    [buildAddressMapInfoKey({ address, networkId })]: {
+      label: 'Binance',
+      type: 'default',
+      icon: '',
+    },
+  } as unknown as Parameters<typeof AddressInfo>[0]['addressMap'];
+
+  it('lines the names up as the value when told how', () => {
+    render(
+      <AddressInfo
+        address={address}
+        networkId={networkId}
+        addressMap={addressMap}
+        align="flex-end"
+      />,
+    );
+    const names = screen.getByTestId('address-names');
+    expect(names.dataset.justify).toBe('flex-end');
+    expect(names.dataset.flex).toBeUndefined();
+  });
+
+  it('keeps its own layout elsewhere', () => {
+    render(
+      <AddressInfo
+        address={address}
+        networkId={networkId}
+        addressMap={addressMap}
+      />,
+    );
+    const names = screen.getByTestId('address-names');
+    expect(names.dataset.flex).toBe('1');
+    expect(names.dataset.justify).toBeUndefined();
   });
 });

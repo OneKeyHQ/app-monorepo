@@ -50,3 +50,20 @@ export function isSwapTwapSupportedNetwork(
 ) {
   return Boolean(network?.supportTwap);
 }
+
+// Older network caches can predate TWAP and omit the flag on every entry.
+export function hasTwapNetworkFlags(networks: readonly ISwapNetworkBase[]) {
+  return networks.some((net) => typeof net.supportTwap === 'boolean');
+}
+
+export function canSelectTwapNetwork(
+  networks: readonly ISwapNetworkBase[],
+  networkId: string,
+) {
+  return (
+    !hasTwapNetworkFlags(networks) ||
+    networks.some(
+      (net) => net.networkId === networkId && isSwapTwapSupportedNetwork(net),
+    )
+  );
+}

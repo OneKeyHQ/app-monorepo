@@ -6819,6 +6819,7 @@
   "swap_twap_history_sold_partial__desc": "{total} में से {sold} बिका → {received}",
   "swap_twap_insufficient_allowance_for_part__desc": "{time} से पहले {amount} स्वीकृत करें, वरना यह भाग छोड़ दिया जाएगा।",
   "swap_twap_insufficient_allowance_for_part__title": "भाग {number} के लिए {token} की स्वीकृत सीमा पर्याप्त नहीं है",
+  "swap_twap_insufficient_balance__desc": "आपने {plannedAmount} बेचने की योजना बनाई थी। ऑर्डर को योजना के अनुसार पूरा करने के लिए {amount} और जोड़ें।",
   "swap_twap_insufficient_balance_for_part__desc": "{time} से पहले {amount} टॉप अप करें, वरना यह भाग छोड़ दिया जाएगा।",
   "swap_twap_insufficient_balance_for_part__title": "भाग {number} के लिए पर्याप्त {token} नहीं है",
   "swap_twap_interval_hour_unit__title": "घंटे",

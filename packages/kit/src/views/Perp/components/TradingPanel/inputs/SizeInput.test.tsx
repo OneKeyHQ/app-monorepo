@@ -84,6 +84,9 @@ jest.mock('react-native-reanimated', () => ({
 jest.mock('@onekeyfe/react-native-native-overlay', () => ({
   OverlayView: 'View',
 }));
+jest.mock('react-native-gesture-handler', () => ({
+  GestureHandlerRootView: 'View',
+}));
 jest.mock('react-native-safe-area-context', () => ({
   initialWindowMetrics: null,
 }));
