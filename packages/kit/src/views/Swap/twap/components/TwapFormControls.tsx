@@ -513,7 +513,9 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
             inputRate={input.rate}
             editable={input.rateEditable}
             loading={input.loadingRate}
-            onChangeText={(text) => input.change('rate', text)}
+            onChangeText={(text, keyEdit) =>
+              input.change('rate', text, keyEdit)
+            }
             onBlur={() => input.blur('rate')}
           />
           {percentField}

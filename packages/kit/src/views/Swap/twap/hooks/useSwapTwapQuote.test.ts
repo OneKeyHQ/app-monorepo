@@ -420,6 +420,23 @@ describe('useSwapTwapQuote', () => {
     },
   );
 
+  it('does not change the signed minimum on an ambiguous grouped replacement', async () => {
+    mockTotal('0.1');
+    const { result, rerender } = renderHook(useForm);
+    await flushQuoteDebounce();
+    act(() => result.current.input.change('rate', '30.12'));
+    rerender();
+    act(() => result.current.input.blur('rate'));
+    const limit = () =>
+      result.current.q.quote?.quoteResultCtx?.cowTwap?.minPartLimit;
+    const locked = limit();
+    expect(locked).toBe('49800796812749004');
+    act(() => result.current.input.change('rate', '30,123'));
+    rerender();
+    expect(limit()).toBe(locked);
+    expect(result.current.input.rate).toBe('30.12');
+  });
+
   it('holds the last edited field through amount changes and refreshes only its counterpart', async () => {
     const poll = mockTotal('0.0025');
     const { result, rerender } = renderHook(useForm);

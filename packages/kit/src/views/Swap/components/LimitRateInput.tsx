@@ -1,4 +1,4 @@
-import { forwardRef, useMemo, useState } from 'react';
+import { forwardRef, useMemo, useRef, useState } from 'react';
 
 import {
   Icon,
@@ -66,7 +66,7 @@ export const CompactRateNumberInput = forwardRef<
     fontSize: number;
     editable?: boolean;
     loading?: boolean;
-    onChangeText: (text: string) => void;
+    onChangeText: (text: string, keyEdit: boolean) => void;
     onFocus?: () => void;
     onBlur?: () => void;
   }
@@ -88,6 +88,7 @@ export const CompactRateNumberInput = forwardRef<
 ) {
   const [focused, setFocused] = useState(false);
   const [width, setWidth] = useState(0);
+  const keyEdit = useRef(false);
   const busy = loading && !focused;
   // inputMode keeps the decimal keypad without Input rewriting pasted commas.
   const display = platformEnv.isNative && !focused && !busy && !!value;
@@ -132,12 +133,34 @@ export const CompactRateNumberInput = forwardRef<
           borderWidth: 0,
           bg: 'transparent',
         }}
-        onChangeText={onChangeText}
+        onKeyPress={({ nativeEvent }) => {
+          keyEdit.current = /^(?:\d|Backspace|Delete)$/.test(nativeEvent.key);
+        }}
+        onPaste={() => {
+          keyEdit.current = false;
+        }}
+        onChange={({ nativeEvent }) => {
+          if ('inputType' in nativeEvent) {
+            keyEdit.current =
+              (nativeEvent.inputType === 'insertText' &&
+                'data' in nativeEvent &&
+                typeof nativeEvent.data === 'string' &&
+                nativeEvent.data.length === 1) ||
+              nativeEvent.inputType === 'deleteContentBackward' ||
+              nativeEvent.inputType === 'deleteContentForward';
+          }
+        }}
+        onChangeText={(text) => {
+          const typed = keyEdit.current;
+          keyEdit.current = false;
+          onChangeText(text, typed);
+        }}
         onFocus={() => {
           setFocused(true);
           onFocus?.();
         }}
         onBlur={() => {
+          keyEdit.current = false;
           setFocused(false);
           onBlur?.();
         }}
@@ -172,15 +195,13 @@ export const CompactRateNumberInput = forwardRef<
   );
 });
 
-interface ILimitRateInputProps {
+type ILimitRateInputProps = {
   fromTokenInfo?: ISwapTokenBase;
   toTokenInfo?: ISwapTokenBase;
-  onChangeText: (text: string) => void;
   onReverseChange: (reverse: boolean) => void;
   reverse: boolean;
   inputRate?: string;
   accessibilityLabel?: string;
-  compact?: boolean;
   narrow?: boolean;
   wrapPrefix?: boolean;
   loading?: boolean;
@@ -188,7 +209,10 @@ interface ILimitRateInputProps {
   onFocus?: () => void;
   onBlur?: () => void;
   testID?: string;
-}
+} & (
+  | { compact: true; onChangeText: (text: string, keyEdit: boolean) => void }
+  | { compact?: false; onChangeText: (text: string) => void }
+);
 
 const LimitRateInput = ({
   fromTokenInfo,

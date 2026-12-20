@@ -117,6 +117,9 @@ jest.mock('@onekeyhq/components', () => {
       color?: string;
       maxFontSizeMultiplier?: number;
       onChangeText?: (text: string) => void;
+      onChange?: (event: React.ChangeEvent<HTMLInputElement>) => void;
+      onKeyPress?: (event: React.KeyboardEvent<HTMLInputElement>) => void;
+      onPaste?: () => void;
       onFocus?: () => void;
       onBlur?: () => void;
     }
@@ -131,6 +134,9 @@ jest.mock('@onekeyhq/components', () => {
       color,
       maxFontSizeMultiplier,
       onChangeText,
+      onChange,
+      onKeyPress,
+      onPaste,
       onFocus,
       onBlur,
     },
@@ -148,7 +154,12 @@ jest.mock('@onekeyhq/components', () => {
         placeholder={placeholder}
         readOnly={editable === false}
         onFocus={() => onFocus?.()}
-        onChange={(event) => onChangeText?.(event.target.value)}
+        onKeyDown={onKeyPress}
+        onPaste={onPaste}
+        onChange={(event) => {
+          onChange?.(event);
+          onChangeText?.(event.target.value);
+        }}
         onBlur={() => onBlur?.()}
       />
     );
@@ -552,8 +563,31 @@ describe('TwapPriceProtectionCard', () => {
     expect(rate().value).toBe('1755.25');
     expect(bound()).toBe('1755.25');
     change(rate(), '30,12');
+    fireEvent.keyDown(rate(), { key: '3' });
     change(rate(), '30,123');
     expect(rate().value).toBe('30.123');
+    expect(bound()).toBe('30.123');
+  });
+
+  it('rejects a grouped paste over a matching decimal prefix and still allows typing', async () => {
+    const user = userEvent.setup();
+    render(<ControlledProtection />);
+    change(rate(), '30.12');
+    await user.click(rate());
+    await user.keyboard('{Control>}a{/Control}');
+    await user.paste('30,123');
+    expect(rate().value).toBe('30.12');
+    expect(bound()).toBe('30.12');
+    fireEvent.input(rate(), {
+      inputType: 'insertText',
+      data: '3',
+      target: { value: '30,123' },
+    });
+    expect(bound()).toBe('30.123');
+    fireEvent.input(rate(), {
+      inputType: 'insertFromPaste',
+      target: { value: '30,999' },
+    });
     expect(bound()).toBe('30.123');
   });
 

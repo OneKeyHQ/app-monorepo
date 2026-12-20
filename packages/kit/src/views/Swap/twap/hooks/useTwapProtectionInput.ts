@@ -259,7 +259,7 @@ export function useTwapProtectionInput({
   ]);
   const settled = useDebounce(draft, 300);
   const loading = draft && !draft.blurred && draft !== settled;
-  const change = (field: IProtectionField, raw: string) => {
+  const change = (field: IProtectionField, raw: string, keyEdit = false) => {
     const trimmed = raw.trim().replace(/^[−－]/, '-');
     let text = trimmed.replace(',', '.');
     // A pasted grouped integer can look like a decimal with three places.
@@ -268,7 +268,7 @@ export function useTwapProtectionInput({
       field === 'rate' &&
       /^-?[1-9]\d{0,2}[.,]\d{3}$/.test(trimmed) &&
       trimmed === formatLocalizedNumberString(trimmed.replace(/[.,]/, '')) &&
-      !rate.startsWith(text.slice(0, -3))
+      !(keyEdit && rate.startsWith(text.slice(0, -3)))
     ) {
       resetDraft();
       return;
