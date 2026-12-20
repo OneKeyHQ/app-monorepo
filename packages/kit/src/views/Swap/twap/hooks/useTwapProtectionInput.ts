@@ -148,13 +148,14 @@ function resolveProtectionView({
     if (rateDraft.toIsBase === toIsBase) {
       rate = rateDraft.text;
     } else {
-      rate = rawError
-        ? ''
-        : formatProtectionRate(
-            { rate: rateDraft.text, toIsBase: rateDraft.toIsBase },
-            toIsBase,
-            !!validation?.error,
-          );
+      rate =
+        rawError === 'incomplete'
+          ? ''
+          : formatProtectionRate(
+              { rate: rateDraft.text, toIsBase: rateDraft.toIsBase },
+              toIsBase,
+              !!validation?.error,
+            );
     }
   } else if (draft && !draft.displayOnly && invalid) {
     rate = '';
@@ -180,6 +181,7 @@ export function useTwapProtectionInput({
   toToken,
   fromAmount,
   quote,
+  displayQuote,
   referenceQuote = quote,
   protectionQuotePending = false,
   protectionRate,
@@ -190,6 +192,7 @@ export function useTwapProtectionInput({
   toToken?: ISwapToken;
   fromAmount: string;
   quote?: ISwapTwapQuoteResult;
+  displayQuote?: ISwapTwapQuoteResult;
   referenceQuote?: ISwapTwapQuoteResult;
   protectionQuotePending?: boolean;
   protectionRate?: ITwapProtectionRate;
@@ -274,35 +277,44 @@ export function useTwapProtectionInput({
       resetDraft();
       return;
     }
+    let displayOnly: boolean;
     if (field === 'percent') {
       text = truncateDecimalPlaces(text, 2) ?? text;
-      // An ignored digit must not clear a fixed rate or reset risk confirmation.
-      if (text === percentText) return;
-      if (
-        !getInputError(field, text) &&
-        (Number(text) !== priceProtectionPercent || view.invalidTarget)
-      ) {
+      // A repeated digit can be ignored, but clearing a pending preview is an edit.
+      if (text && text === percentText) return;
+      // A percentage from an unavailable quote cannot identify an equivalent
+      // edit. Re-entering it explicitly replaces the old fixed rate.
+      displayOnly =
+        !view.invalidTarget &&
+        (!protectionRate || !!bound) &&
+        new BigNumber(text).eq(priceProtectionPercent);
+      if (!displayOnly && !getInputError(field, text)) {
         onPriceProtectionChange(Number(text), true);
       }
-    } else if (!rateEditable) {
-      return;
+    } else {
+      if (!rateEditable) return;
+      // Reformatting a rounded inverse must never replace the exact target,
+      // even after a poll pushes the target outside the permitted range.
+      displayOnly = new BigNumber(text).eq(view.displayedRate);
     }
-    // A trailing zero or re-paste of a rounded reciprocal is a formatting
-    // edit. Never submit it as a less precise fixed price, even after a poll.
-    const displayOnly =
-      field === 'rate'
-        ? !view.invalidTarget && new BigNumber(text).eq(view.displayedRate)
-        : new BigNumber(text).eq(priceProtectionPercent);
     setDraft({ field, text, toIsBase, pairKey, displayOnly });
   };
 
+  // Mirror the previous same-pair quote while a new amount is pending.
+  // This value is for display only, never a reference for the new order.
+  const showPreviousPercent =
+    protectionQuotePending &&
+    !!protectionRate &&
+    !!displayQuote?.toAmount &&
+    displayQuote.fromAmount !== fromAmount &&
+    !draft;
   return {
     toIsBase,
     reverse: () => setInverted((prev) => !prev),
     protection: view.protection,
     rateEditable,
     rate,
-    percent: percentText,
+    percent: showPreviousPercent ? String(priceProtectionPercent) : percentText,
     invalid,
     visibleError:
       loading ||
@@ -320,12 +332,14 @@ export function useTwapProtectionInput({
       (!!loading && draft.field === 'rate') ||
       (protectionQuotePending &&
         !!protectionRate &&
+        !showPreviousPercent &&
         draft?.field !== 'percent'),
     change,
     blur: (field: IProtectionField) => {
       setDraft((current) => {
         if (current?.field !== field) return current;
-        if (!invalid || inputError === 'incomplete') return undefined;
+        if (current.displayOnly || !invalid || inputError === 'incomplete')
+          return undefined;
         return { ...current, blurred: true };
       });
     },

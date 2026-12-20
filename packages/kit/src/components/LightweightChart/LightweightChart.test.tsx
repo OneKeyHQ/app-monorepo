@@ -686,6 +686,9 @@ describe('LightweightChart', () => {
         seriesType="dotted-area"
         lineType="curved"
         secondaryLineData={data}
+        lastValueLabelColor={
+          price !== undefined && price > 20 ? '#888' : '#080'
+        }
         priceFormatter={(value) => (value === price ? 'limit' : String(value))}
         referenceLine={
           price === undefined
@@ -715,20 +718,26 @@ describe('LightweightChart', () => {
     const options = chart.addCustomSeries.mock.calls[0][1] as {
       priceFormat: { formatter: (n: number) => string };
     };
-    rerender(plot(13));
+    rerender(plot(21));
     expect(priceLine.applyOptions).toHaveBeenCalledWith(
-      expect.objectContaining({ price: 13 }),
+      expect.objectContaining({ price: 21 }),
     );
-    expect(options.priceFormat.formatter(13)).toBe('limit');
+    expect(series.applyOptions).toHaveBeenCalledWith(
+      expect.objectContaining({ priceLineColor: '#888' }),
+    );
+    expect(options.priceFormat.formatter(21)).toBe('limit');
     expect(options.priceFormat.formatter(12)).toBe('12');
     for (const target of [series, overlay]) {
       expect(target.applyOptions).toHaveBeenCalledWith(
         expect.objectContaining({
-          priceZone: expect.objectContaining({ price: 13 }),
+          priceZone: expect.objectContaining({ price: 21 }),
         }),
       );
     }
     rerender(plot());
+    expect(series.applyOptions).toHaveBeenCalledWith(
+      expect.objectContaining({ priceLineColor: '#080' }),
+    );
     expect(series.removePriceLine).toHaveBeenCalledWith(priceLine);
     expect(series.detachPrimitive).toHaveBeenCalledTimes(2);
     expect(overlay.applyOptions).toHaveBeenCalledWith(

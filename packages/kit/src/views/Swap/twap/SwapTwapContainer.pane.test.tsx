@@ -473,6 +473,20 @@ describe('the TWAP orders on a tablet', () => {
     expect(shown()).toEqual([]);
   });
 
+  it('switches the open tablet dialog to a single side chart on rotation', () => {
+    mockTablet = true;
+    const view = render(container(UPRIGHT));
+    fireEvent.click(screen.getByTestId('open-rate-chart'));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    view.rerender(container(LANDSCAPE));
+    expect(screen.getAllByTestId('desktop rate')).toHaveLength(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    view.rerender(container(UPRIGHT));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByTestId('open-rate-chart'));
+    expect(screen.getAllByTestId('desktop rate')).toHaveLength(1);
+  });
+
   it('shows the rate chart modal trigger on phones and upright iPads only, dismisses keyboard, and hides it when the side chart is visible', () => {
     // Phone portrait: trigger shown and opens modal after dismissing keyboard
     const view = render(container(undefined));

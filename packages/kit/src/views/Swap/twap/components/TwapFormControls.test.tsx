@@ -856,6 +856,18 @@ describe('TwapPriceProtectionCard', () => {
     expect(inlineError()).toBeNull();
   });
 
+  it('keeps a negative rate visible and invalid when reversing the pair', () => {
+    render(<ControlledProtection />);
+    change(rate(), '-2');
+    fireEvent.blur(rate());
+    fireEvent.click(screen.getByText('USDC'));
+    expect(rate().value).toBe('-0.5');
+    expect(inlineError()?.textContent).toBe('Must be greater than 0');
+    expect(bound()).toBe('');
+    fireEvent.click(screen.getByText('WETH'));
+    expect(rate().value).toBe('-2');
+  });
+
   it('keeps the out-of-range percentage through inversion without showing a protection line', () => {
     render(<ControlledProtection />);
     change(rate(), '0.19999999999');

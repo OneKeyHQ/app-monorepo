@@ -350,8 +350,8 @@ describe('useSwapTwapQuote', () => {
 
   function mockTotal(initial: string) {
     let toAmount = initial;
-    mockFetchTwapQuote.mockImplementation(async (params) => ({
-      ...buildScheduledQuote(
+    mockFetchTwapQuote.mockImplementation(async (params) => {
+      const answer = buildScheduledQuote(
         params,
         getSwapTwapMinPartLimit({
           toAmount,
@@ -359,9 +359,15 @@ describe('useSwapTwapQuote', () => {
           numberOfParts: 2,
           priceProtectionPercent: params.priceProtectionPercent,
         }),
-      ),
-      toAmount,
-    }));
+      );
+      const terms = answer.quoteResultCtx?.cowTwap;
+      if (terms) {
+        const total = Number(params.fromTokenAmount) * 10 ** usdcToken.decimals;
+        terms.partSellAmount = String(total / params.numberOfParts);
+        terms.totalSellAmount = String(total);
+      }
+      return { ...answer, fromAmount: params.fromTokenAmount, toAmount };
+    });
     return async (total: string) => {
       toAmount = total;
       await act(async () => {
@@ -370,6 +376,101 @@ describe('useSwapTwapQuote', () => {
       });
     };
   }
+
+  it.each(['amount', 'error', 'correction'])(
+    'respects the re-entered percent when the previous quote is unavailable (%s)',
+    async (reason) => {
+      const poll = mockTotal('0.0025');
+      const { result, rerender } = renderHook(useForm);
+      await flushQuoteDebounce();
+      act(() => result.current.input.change('rate', '1250'));
+      rerender();
+      act(() => result.current.input.blur('rate'));
+      expect(result.current.input.percent).toBe('4');
+      if (reason === 'amount') {
+        mockFromAmount = '6';
+        rerender();
+        expect(result.current.input.rate).toBe('1250');
+        expect(result.current.input.percent).toBe('4');
+        expect(result.current.input.loadingPercent).toBe(false);
+      } else {
+        mockFetchTwapQuote.mockResolvedValueOnce(buildErrorAnswer('failed'));
+        await poll('0.0025');
+      }
+      expect(result.current.input.protection).toBeUndefined();
+      expect(result.current.q.quote).toBeUndefined();
+      if (reason === 'correction') {
+        act(() => result.current.input.change('percent', '100'));
+        expect(result.current.input.invalid).toBe(true);
+      } else {
+        act(() => result.current.input.change('percent', ''));
+        expect(result.current.input.percent).toBe('');
+      }
+      act(() => result.current.input.change('percent', '4'));
+      rerender();
+      act(() => result.current.input.blur('percent'));
+      expect(result.current.input.percent).toBe('4');
+      expect(result.current.q.protectionRate).toBeUndefined();
+      await poll(reason === 'amount' ? '0.0055' : '0.00275');
+      rerender();
+      expect(result.current.input.percent).toBe('4');
+      expect(
+        result.current.q.quote?.quoteResultCtx?.cowTwap?.minPartLimit,
+      ).toBe(reason === 'amount' ? '2640000000000000' : '1320000000000000');
+    },
+  );
+
+  it('holds the last edited field through amount changes and refreshes only its counterpart', async () => {
+    const poll = mockTotal('0.0025');
+    const { result, rerender } = renderHook(useForm);
+    await flushQuoteDebounce();
+    act(() => result.current.input.change('rate', '1250'));
+    rerender();
+    act(() => result.current.input.blur('rate'));
+    mockFromAmount = '6';
+    rerender();
+    expect(result.current.input.rate).toBe('1250');
+    expect(result.current.q.quote).toBeUndefined();
+    await poll('0.0055');
+    rerender();
+    expect(result.current.input.rate).toBe('1250');
+    expect(result.current.input.percent).toBe('12.73');
+    act(() => result.current.input.change('percent', '4'));
+    rerender();
+    act(() => result.current.input.blur('percent'));
+    mockFromAmount = '3';
+    rerender();
+    expect(result.current.input.percent).toBe('4');
+    expect(result.current.q.quote).toBeUndefined();
+    await poll('0.00275');
+    rerender();
+    expect(result.current.input.percent).toBe('4');
+    expect(result.current.q.quote?.quoteResultCtx?.cowTwap?.minPartLimit).toBe(
+      '1320000000000000',
+    );
+  });
+
+  it('keeps an invalid locked inverse invalid after appending a zero', async () => {
+    const poll = mockTotal('0.0025');
+    const { result, rerender } = renderHook(useForm);
+    await flushQuoteDebounce();
+    act(() => result.current.input.change('rate', '1502'));
+    rerender();
+    act(() => result.current.input.blur('rate'));
+    await poll('0.001997536636');
+    rerender();
+    act(result.current.input.reverse);
+    expect(result.current.input.visibleError).toBe('minProtection');
+    const inverse = result.current.input.rate;
+    act(() => result.current.input.change('rate', `${inverse}0`));
+    rerender();
+    act(() => result.current.input.blur('rate'));
+    act(result.current.input.reverse);
+    expect(result.current.input.rate).toBe('1502');
+    expect(result.current.input.visibleError).toBe('minProtection');
+    expect(result.current.q.quote).toBeUndefined();
+    expect(result.current.q.protectionRate?.rate).toBe('1502');
+  });
 
   it('preserves a locked minimum through equivalent percent edits and polls up to the confirmed ceiling', async () => {
     const poll = mockTotal('0.0025');

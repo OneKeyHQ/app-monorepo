@@ -888,7 +888,6 @@ export function LightweightChart({
     chartConfig.horzLineColor,
     chartConfig.horzLineStyle,
     chartConfig.histogramOptions,
-    chartConfig.lastValueLabelColor,
     chartConfig.lineWidth,
     chartConfig.lineType,
     chartConfig.patternColor,
@@ -924,6 +923,13 @@ export function LightweightChart({
     secondaryLineDataCreateDependency,
     showLastValue,
   ]);
+
+  // Crossing a protection boundary changes only the last-value label.
+  useEffect(() => {
+    seriesRef.current?.applyOptions({
+      priceLineColor: chartConfig.lastValueLabelColor ?? '',
+    });
+  }, [chartConfig.lastValueLabelColor]);
 
   useEffect(() => {
     const series = seriesRef.current;

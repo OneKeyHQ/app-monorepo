@@ -176,13 +176,17 @@ export function getTwapProtectionRateText(
 ) {
   if (target.toIsBase === toIsBase) return target.rate;
   const rate = new BigNumber(target.rate);
-  return getTwapRatioText(
+  // Negative drafts remain editable in either direction. Only invert the
+  // magnitude since the rounding helper works with positive denominators.
+  if (rate.isZero()) return target.rate;
+  const inverse = getTwapRatioText(
     new BigNumber(1),
-    rate,
+    rate.abs(),
     'nearest',
     // An invalid draft just beyond a boundary must not round back onto it.
     Math.max(0, (rate.e ?? 0) + Math.max(8, minPrecision)),
   );
+  return rate.isNegative() ? `-${inverse}` : inverse;
 }
 
 export function getTwapTokenKey(

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { memo, useCallback, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -181,6 +181,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     toToken,
     fromAmount,
     quote,
+    displayQuote,
     referenceQuote,
     protectionQuotePending,
     protectionRate,
@@ -323,8 +324,12 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   const showDesktopLayout =
     gtLg && pageType !== EPageType.modal && !platformEnv.isNative;
   const isWebModal = pageType === EPageType.modal && !platformEnv.isNative;
+  const inlineChart = showDesktopLayout || isBesidePane;
   const showRateChartModalTrigger =
-    !showDesktopLayout && !isBesidePane && Boolean(fromToken && toToken);
+    !inlineChart && Boolean(fromToken && toToken);
+  useEffect(() => {
+    if (inlineChart) setRateChartOpen(false);
+  }, [inlineChart]);
 
   const handleOpenRateChart = useCallback(() => {
     dismissKeyboard();
@@ -591,7 +596,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
       ) : (
         page
       )}
-      {showRateChartModalTrigger || rateChartOpen ? (
+      {!inlineChart && (showRateChartModalTrigger || rateChartOpen) ? (
         <TwapRateChartDialog
           {...rateChartProps}
           open={rateChartOpen}
