@@ -317,3 +317,28 @@ it.each(['，', '。'])(
     expect(read(input)).toEqual(['1.25', 3, 3]);
   },
 );
+
+it.each([
+  ['', '0.5'],
+  ['12', '12.5'],
+])(
+  'pastes a leading comma fraction after "%s" in English',
+  (initial, expected) => {
+    const view = render(<Field initial={initial} />);
+    const input = view.getByRole('textbox') as HTMLInputElement;
+    input.setSelectionRange(initial.length, initial.length);
+    expect(paste(input, ',5')).toBe(false);
+    expect(read(input)).toEqual([expected, expected.length, expected.length]);
+  },
+);
+
+it('still validates comma grouping in English amounts', () => {
+  const view = render(<Field initial="" />);
+  const input = view.getByRole('textbox') as HTMLInputElement;
+  paste(input, '1,5');
+  expect(read(input)).toEqual(['', 0, 0]);
+  paste(input, ',5,000');
+  expect(read(input)).toEqual(['', 0, 0]);
+  paste(input, '1,234');
+  expect(read(input)).toEqual(['1234', 4, 4]);
+});

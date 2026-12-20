@@ -249,6 +249,9 @@ function readAmountDigits(
     // A comma-formatted number can also have adjacent label punctuation.
     if (numberText.includes(',')) {
       numberText = numberText.replace(/^[。，]|[。，]$/g, '');
+      // A leading comma alone can't group digits. Keep the fragment
+      // fractional until it is joined to the digits around the selection.
+      if (/^,\d+$/.test(numberText)) return `.${numberText.slice(1)}`;
     }
     const normalized = numberText.replace(/[。，]/g, '.');
     const fullWidth = normalized !== numberText;
