@@ -225,20 +225,23 @@ function CardContent({
   const { bucket, distancePercent, side } = data;
   const cardRef = useRef<IElement>(null);
   const [height, setHeight] = useState(196);
-  // Its height with all labels, which take more lines in some languages.
-  const [fullHeight, setFullHeight] = useState(0);
+  // Its height with all labels, which differs by language, bar and width.
+  const [full, setFull] = useState({ data, height: 0 });
   const area = hover.chart ?? hover.pane;
   const room = area ? area.bottom - area.top - 2 * EDGE_INSET : Infinity;
-  const isDense = room < fullHeight;
+  const isDense = full.data === data && room < full.height;
+  // As many whole lines as fit, 18 px each, in the lowest charts of all.
+  const lines = isDense ? Math.floor((room - 12) / 18) : Infinity;
   // Before paint, so a card too tall for its chart never shows.
   useLayoutEffect(() => {
     const measured = (cardRef.current as HTMLElement | null)?.offsetHeight;
     if (!measured) return;
     setHeight(measured);
-    if (!isDense) setFullHeight(measured);
+    if (!isDense) setFull({ data, height: measured });
   }, [data, hover, isDense]);
   const [distanceWrapped, setDistanceWrapped] = useState(false);
-  if (!bucket || !side) return null;
+  // The amount is on the second line.
+  if (!bucket || !side || lines < 2) return null;
   const isLong = side === 'long';
   const color = isLong ? longColor : shortColor;
   const position = getCardPosition(
@@ -273,7 +276,15 @@ function CardContent({
       borderColor="$borderSubdued"
       elevation={10}
       pointerEvents="none"
-      {...(isDense ? { gap: '$0.5', px: '$2.5', py: '$1.5' } : null)}
+      {...(isDense
+        ? {
+            gap: '$0.5',
+            maxHeight: room,
+            overflow: 'hidden',
+            px: '$2.5',
+            py: '$1.5',
+          }
+        : null)}
     >
       <YStack gap={compact ? '$1' : '$2'}>
         <XStack
@@ -327,6 +338,7 @@ function CardContent({
         alignItems="flex-end"
         gap="$2"
         flexWrap="wrap"
+        display={lines < 3 ? 'none' : 'flex'}
       >
         <YStack gap="$1">
           {renderLabel(ETranslations.market_drawing_tool_price_range__title)}
@@ -354,7 +366,7 @@ function CardContent({
           </YStack>
         )}
       </XStack>
-      <SideComparison data={data} isDense={isDense} />
+      {lines < 4 ? null : <SideComparison data={data} isDense={isDense} />}
     </YStack>
   );
 }

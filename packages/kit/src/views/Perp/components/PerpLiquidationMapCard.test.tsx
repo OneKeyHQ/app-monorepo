@@ -22,11 +22,18 @@ jest.mock('react-intl', () => ({
 }));
 jest.mock('@onekeyhq/components', () => {
   type IViewProps = ComponentProps<'div'> & CSSProperties & { testID?: string };
-  const View = ({ children, left, ref, testID, top, width }: IViewProps) => (
-    <div ref={ref} data-testid={testID} style={{ left, top, width }}>
-      {children}
-    </div>
-  );
+  const View = ({ children, ref, testID, ...style }: IViewProps) => {
+    const { display, left, maxHeight, top, width } = style;
+    return display === 'none' ? null : (
+      <div
+        ref={ref}
+        data-testid={testID}
+        style={{ left, maxHeight, top, width }}
+      >
+        {children}
+      </div>
+    );
+  };
   return {
     Icon: () => null,
     SizableText: View,
@@ -63,24 +70,31 @@ function renderCard(hover: Partial<ITradingViewNativeLiquidationMapHover>) {
     />
   );
   const { rerender } = render(getElement(Date.now()));
-  act(() =>
-    ref.current?.setHover({
-      anchor: { x: 276, y: 90 },
-      bucket: BUCKET,
-      componentId: 'map',
-      groupIndex: 0,
-      priceLow: BUCKET.priceLow,
-      priceHigh: BUCKET.priceHigh,
-      referencePrice: 110,
-      side: 'right',
-      ...hover,
-    }),
-  );
-  return (asOf: number) => rerender(getElement(asOf));
+  const setHover = (next: Partial<ITradingViewNativeLiquidationMapHover>) =>
+    act(() =>
+      ref.current?.setHover({
+        anchor: { x: 276, y: 90 },
+        bucket: BUCKET,
+        componentId: 'map',
+        groupIndex: 0,
+        priceLow: BUCKET.priceLow,
+        priceHigh: BUCKET.priceHigh,
+        referencePrice: 110,
+        side: 'right',
+        ...next,
+      }),
+    );
+  setHover(hover);
+  return {
+    setHover,
+    setSnapshot: (asOf: number) => rerender(getElement(asOf)),
+  };
 }
 
 describe('PerpLiquidationMapCard', () => {
+  let labelledHeight: number;
   beforeEach(() => {
+    labelledHeight = 224;
     jest.useFakeTimers();
     // With its labels, which wrap in some languages, and without them.
     jest
@@ -89,7 +103,7 @@ describe('PerpLiquidationMapCard', () => {
         const hasLabels = this.textContent?.includes(
           ETranslations.limit_price_trigger,
         );
-        return hasLabels ? 224 : 84;
+        return hasLabels ? labelledHeight : 84;
       });
   });
   afterEach(() => {
@@ -98,13 +112,44 @@ describe('PerpLiquidationMapCard', () => {
   });
 
   it('counts down to the next snapshot from the moment a new one arrives', () => {
-    const setSnapshot = renderCard({});
+    const { setSnapshot } = renderCard({});
     expect(screen.getByText(/in 12 minute/)).toBeTruthy();
 
     // Between two ticks of its clock.
     act(() => jest.advanceTimersByTime(25_000));
     setSnapshot(Date.now());
     expect(screen.getByText(/in 12 minute/)).toBeTruthy();
+  });
+
+  it('has its labels again over a bar that needs less height', () => {
+    const chart = { left: 0, right: 340, top: 0, bottom: 139 };
+    const hover = { chart, pane: { ...chart, top: 24, bottom: 78 } };
+    const { setHover } = renderCard(hover);
+    expect(screen.queryByText(ETranslations.limit_price_trigger)).toBeNull();
+
+    labelledHeight = 116;
+    setHover(hover);
+    expect(screen.getByText(ETranslations.limit_price_trigger)).toBeTruthy();
+  });
+
+  // As in the smallest floating window, with charts above each other.
+  it.each([
+    { bottom: 84, lines: 3 },
+    { bottom: 65, lines: 2 },
+    { bottom: 40, lines: 0 },
+  ])('shows $lines whole lines over $bottom px', ({ bottom, lines }) => {
+    const chart = { left: 0, right: 340, top: 0, bottom };
+    renderCard({ chart, pane: { ...chart, top: 24 } });
+    expect(!!screen.queryByText('$1K')).toBe(lines >= 2);
+    expect(!!screen.queryByText('-9.55%')).toBe(lines >= 3);
+    expect(
+      screen.queryByText(ETranslations.perp_liquidation_map_longs__title, {
+        exact: false,
+      }),
+    ).toBeNull();
+    expect(
+      screen.queryByTestId(PerpTestIDs.LiquidationMapCard)?.style.maxHeight,
+    ).toBe(lines ? `${bottom - 16}px` : undefined);
   });
 
   // In panels of a split view. A rail on the right stands past the price axis.
