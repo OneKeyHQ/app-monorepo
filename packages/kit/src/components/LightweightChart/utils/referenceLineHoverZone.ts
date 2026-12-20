@@ -1,3 +1,5 @@
+import { getReferenceLabelLayout } from './referenceLineLabel';
+
 import type { ILightweightChartReferenceLine } from '../types';
 import type {
   IPrimitivePaneView,
@@ -7,25 +9,29 @@ import type {
 
 export function createReferenceLineHoverZone({
   zone,
+  inlineLabel,
+  getPoints,
   color,
   layout,
   getPointerY,
   getLineY,
   getTailX,
 }: {
-  zone: NonNullable<ILightweightChartReferenceLine['hoverZone']>;
+  zone: ILightweightChartReferenceLine['hoverZone'];
+  inlineLabel: ILightweightChartReferenceLine['inlineLabel'];
+  getPoints: () => { x: number; y: number }[];
   color: string;
   layout: Pick<LayoutOptions, 'fontSize' | 'fontFamily'>;
   getPointerY: () => number | undefined;
   getLineY: () => number | null;
   getTailX: () => number | null;
 }) {
-  const above = zone.side === 'above';
+  const above = zone?.side === 'above';
   const labelGap = 6;
   // Share the label's vertical bounds with the historical price tooltip.
   const getPlacement = () => {
     const pointer = getPointerY();
-    if (pointer === undefined) return undefined;
+    if (!zone || pointer === undefined) return undefined;
     const coordinate = getLineY();
     if (coordinate === null) return undefined;
     const line = Math.round(coordinate);
@@ -39,8 +45,42 @@ export function createReferenceLineHoverZone({
     zOrder: () => 'top',
     renderer: () => ({
       draw(target) {
+        if (inlineLabel && getPointerY() === undefined) {
+          const lineY = getLineY();
+          if (lineY === null) return;
+          target.useMediaCoordinateSpace(({ context, mediaSize }) => {
+            context.save();
+            context.font = `500 12px ${layout.fontFamily}`;
+            const label = getReferenceLabelLayout(
+              getPoints(),
+              { x: 0, ...mediaSize },
+              lineY,
+              inlineLabel.text,
+              (value) => context.measureText(value).width,
+            );
+            if (label) {
+              const { box, rows } = label;
+              context.fillStyle = inlineLabel.backgroundColor;
+              context.beginPath();
+              context.roundRect(
+                box.x,
+                box.y,
+                box.width,
+                box.height,
+                box.radius,
+              );
+              context.fill();
+              context.fillStyle = inlineLabel.color;
+              context.textAlign = 'left';
+              context.textBaseline = 'middle';
+              rows.forEach(({ text, x, y }) => context.fillText(text, x, y));
+            }
+            context.restore();
+          });
+          return;
+        }
         const placement = getPlacement();
-        if (!placement) return;
+        if (!zone || !placement) return;
         const { line, y, label } = placement;
         const tailX = getTailX();
         if (tailX === null || tailX <= 0) return;

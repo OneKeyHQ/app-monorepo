@@ -10,6 +10,7 @@ import {
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
+import { Platform } from 'react-native';
 
 import {
   Button,
@@ -21,7 +22,6 @@ import {
   Notice,
   Select,
   SizableText,
-  Spinner,
   Stack,
   XStack,
   YStack,
@@ -51,6 +51,7 @@ import {
 import type { ISwapTwapProtectionTier } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import {
   SWAP_TWAP_MAX_PARTS,
+  SWAP_TWAP_MAX_PROTECTION_PERCENT,
   SWAP_TWAP_MIN_PARTS,
   SWAP_TWAP_MIN_PROTECTION_PERCENT,
 } from '@onekeyhq/shared/types/swap/twapTypes';
@@ -58,7 +59,9 @@ import type { ISwapTwapQuoteResult } from '@onekeyhq/shared/types/swap/twapTypes
 import { ESwapDirectionType } from '@onekeyhq/shared/types/swap/types';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
-import LimitRateInput from '../../components/LimitRateInput';
+import LimitRateInput, {
+  CompactRateNumberInput,
+} from '../../components/LimitRateInput';
 import { SwapRefreshButtonBase } from '../../components/SwapRefreshButton';
 import {
   useSwapAddressInfo,
@@ -87,35 +90,14 @@ const TwapNumberInput = forwardRef<
   Omit<IInputProps, 'value' | 'testID'> & {
     value: string;
     testID: string;
-    fieldWidth?: number;
-    minFieldWidth?: number;
-    numberFontSize?: number;
-    numberLineHeight?: number;
   }
->(function TwapNumberInput(
-  {
-    value,
-    testID,
-    fieldWidth,
-    minFieldWidth,
-    numberFontSize = 20,
-    numberLineHeight = 28,
-    placeholder,
-    ...props
-  },
-  ref,
-) {
+>(function TwapNumberInput({ value, testID, placeholder, ...props }, ref) {
   return (
-    <Stack
-      position="relative"
-      flexShrink={0}
-      width={fieldWidth}
-      minWidth={minFieldWidth}
-    >
+    <Stack position="relative" flexShrink={0}>
       <SizableText
-        fontSize={numberFontSize}
+        fontSize={20}
         fontWeight="600"
-        lineHeight={numberLineHeight}
+        lineHeight={28}
         maxFontSizeMultiplier={1.2}
         // Room for the caret so the text does not scroll while editing.
         pr="$0.5"
@@ -147,7 +129,7 @@ const TwapNumberInput = forwardRef<
         // Match the hidden copy. The field defaults to the system font, whose
         // digits differ in width and sit lower in the line on web.
         fontFamily="$body"
-        fontSize={numberFontSize}
+        fontSize={20}
         fontWeight="600"
         {...props}
       />
@@ -344,6 +326,8 @@ export const TwapScheduleControls = memo(function TwapScheduleControls({
   );
 });
 
+const NARROW_PERCENT_FIELD_WIDTH = Platform.select({ ios: 84, default: 96 });
+
 export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
   fromToken,
   toToken,
@@ -365,27 +349,71 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
 }) {
   const intl = useIntl();
   const percentInputRef = useRef<IInputRef>(null);
-  // On narrower screens (phones & split-screen tablets) keep the same single-row
-  // structure as iPad/desktop, reclaiming percent padding and shrinking the rate
-  // font dynamically before falling back to horizontal input scrolling.
+  // The divider depends on the available space, never on the number of digits.
   const [cardWidth, setCardWidth] = useState(0);
   const narrow = cardWidth > 0 && cardWidth < 440;
+  // Give long symbols their own line without moving either input while typing.
+  const wrapPrefix =
+    narrow &&
+    (cardWidth < 320 ||
+      Math.max(fromToken?.symbol?.length ?? 0, toToken?.symbol?.length ?? 0) >
+        5);
   const needsHighProtectionConfirm =
     !input.invalid &&
     !!input.percent &&
     priceProtectionPercent > protectionTier.confirmAbovePercent;
-  const hasVisibleError = Boolean(input.visibleError);
-  const showErrorPlaceholder =
-    hasVisibleError && !input.loadingPercent && !input.percent;
   const protectionTitle = intl.formatMessage({
     id: ETranslations.swap_twap_price_protection__title,
   });
 
-  const compactLongPercent = narrow && input.percent.length >= 4;
+  let errorMessage: string | undefined;
+  switch (input.visibleError) {
+    case 'minProtection':
+      errorMessage = intl.formatMessage(
+        {
+          id: input.toIsBase
+            ? ETranslations.swap_twap_raise_rate__msg
+            : ETranslations.swap_twap_lower_rate__msg,
+        },
+        { percent: intl.formatNumber(SWAP_TWAP_MIN_PROTECTION_PERCENT) },
+      );
+      break;
+    case 'maxProtection':
+      errorMessage = intl.formatMessage(
+        {
+          id: input.toIsBase
+            ? ETranslations.swap_twap_lower_rate_max_protection__msg
+            : ETranslations.swap_twap_raise_rate_max_protection__msg,
+        },
+        { percent: intl.formatNumber(SWAP_TWAP_MAX_PROTECTION_PERCENT) },
+      );
+      break;
+    case 'nonPositive':
+      errorMessage = intl.formatMessage(
+        { id: ETranslations.form_must_greater_then_value },
+        { value: 0 },
+      );
+      break;
+    case 'tooLow':
+      errorMessage = intl.formatMessage(
+        { id: ETranslations.swap_twap_min_rate_protection__msg },
+        { percent: intl.formatNumber(SWAP_TWAP_MIN_PROTECTION_PERCENT) },
+      );
+      break;
+    case 'tooHigh':
+      errorMessage = intl.formatMessage(
+        { id: ETranslations.swap_twap_max_rate_protection__msg },
+        { percent: intl.formatNumber(SWAP_TWAP_MAX_PROTECTION_PERCENT) },
+      );
+      break;
+    default:
+      break;
+  }
 
   const percentField = (
     <XStack
       testID="swap-twap-protection-percent-field"
+      width={narrow ? NARROW_PERCENT_FIELD_WIDTH : 100}
       alignItems="center"
       gap="$0.5"
       flexShrink={0}
@@ -400,40 +428,16 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
       }
       onPress={() => percentInputRef.current?.focus()}
     >
-      <Stack position="relative" alignItems="center" justifyContent="center">
-        <TwapNumberInput
-          ref={percentInputRef}
-          testID="swap-twap-protection-input"
-          fieldWidth={narrow ? undefined : 64}
-          minFieldWidth={narrow ? 22 : undefined}
-          numberFontSize={compactLongPercent ? 18 : 20}
-          numberLineHeight={compactLongPercent ? 24 : 28}
-          opacity={input.loadingPercent ? 0 : 1}
-          value={input.percent}
-          placeholder={showErrorPlaceholder ? '--' : undefined}
-          placeholderTextColor={
-            showErrorPlaceholder ? '$textPlaceholder' : undefined
-          }
-          keyboardType="decimal-pad"
-          onChangeText={(text) => input.change('percent', text)}
-          onBlur={input.blur}
-        />
-        {input.loadingPercent ? (
-          <Stack
-            position="absolute"
-            top={0}
-            right={0}
-            bottom={0}
-            left={0}
-            alignItems="center"
-            justifyContent="center"
-            pointerEvents="none"
-            testID="swap-twap-percent-loading"
-          >
-            <Spinner size="small" color="$iconSubdued" />
-          </Stack>
-        ) : null}
-      </Stack>
+      <CompactRateNumberInput
+        ref={percentInputRef}
+        testID="swap-twap-protection-input"
+        loadingTestID="swap-twap-percent-loading"
+        value={input.percent}
+        loading={input.loadingPercent}
+        fontSize={narrow ? 18 : 20}
+        onChangeText={(text) => input.change('percent', text)}
+        onBlur={() => input.blur('percent')}
+      />
       <SizableText size="$bodyMd" color="$text" maxFontSizeMultiplier={1.2}>
         %
       </SizableText>
@@ -489,11 +493,12 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
             ) : null}
           </XStack>
         </XStack>
-        <XStack alignItems="center" gap={narrow ? '$2' : '$3'}>
+        <XStack alignItems="flex-end" gap={narrow ? '$2' : '$3'}>
           <LimitRateInput
             testID="swap-twap-protection-rate"
             compact
             narrow={narrow}
+            wrapPrefix={wrapPrefix}
             fromTokenInfo={fromToken}
             toTokenInfo={toToken}
             reverse={input.toIsBase}
@@ -502,24 +507,18 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
             editable={input.rateEditable}
             loading={input.loadingRate}
             onChangeText={(text) => input.change('rate', text)}
-            onBlur={input.blur}
+            onBlur={() => input.blur('rate')}
           />
           {percentField}
         </XStack>
-        {input.visibleError === 'minProtection' ? (
+        {errorMessage ? (
           <SizableText
             size="$bodySm"
             color="$textCritical"
             testID="swap-twap-protection-rate-hint"
+            accessibilityLiveRegion="polite"
           >
-            {intl.formatMessage(
-              {
-                id: input.toIsBase
-                  ? ETranslations.swap_twap_raise_rate__msg
-                  : ETranslations.swap_twap_lower_rate__msg,
-              },
-              { percent: SWAP_TWAP_MIN_PROTECTION_PERCENT },
-            )}
+            {errorMessage}
           </SizableText>
         ) : null}
       </YStack>

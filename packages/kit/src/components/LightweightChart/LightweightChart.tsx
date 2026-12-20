@@ -493,9 +493,16 @@ export function LightweightChart({
           | undefined;
         if (currentChartConfig.referenceLine) {
           const line = currentChartConfig.referenceLine;
-          if (line.hoverZone) {
+          if (line.hoverZone || line.inlineLabel) {
             hoverZone = createReferenceLineHoverZone({
               zone: line.hoverZone,
+              inlineLabel: line.inlineLabel,
+              getPoints: () =>
+                chartConfigRef.current.data.flatMap(({ time, value }) => {
+                  const x = timeScale.timeToCoordinate(time);
+                  const y = series.priceToCoordinate(value);
+                  return x === null || y === null ? [] : [{ x, y }];
+                }),
               color: line.color,
               layout: chart.options().layout,
               getPointerY: () => pointerY,

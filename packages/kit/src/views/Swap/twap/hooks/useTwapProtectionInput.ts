@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 
@@ -11,8 +11,11 @@ import {
 import type { ISwapTwapQuoteResult } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
+import { truncateDecimalPlaces } from '../../utils/utils';
 import {
+  getTwapPairKey,
   getTwapProtectionRateText,
+  getTwapProtectionReference,
   isTwapRateToBase,
   resolveTwapChartProtection,
   validateTwapRateTarget,
@@ -21,15 +24,18 @@ import {
 import type { ITwapProtectionRate } from '../utils/twapDisplayUtils';
 
 type IProtectionField = 'rate' | 'percent';
-type IProtectionError = ReturnType<typeof validateTwapRateTarget>['error'];
+type IProtectionError =
+  | ReturnType<typeof validateTwapRateTarget>['error']
+  | 'tooLow'
+  | 'tooHigh'
+  | 'nonPositive'
+  | 'incomplete';
 
-function parsePercent(text: string) {
-  if (!/^\d*(?:\.\d{0,2})?$/.test(text)) return undefined;
-  const percent = Number(text);
-  return percent >= SWAP_TWAP_MIN_PROTECTION_PERCENT &&
-    percent <= SWAP_TWAP_MAX_PROTECTION_PERCENT
-    ? percent
-    : undefined;
+function percentError(text: string): IProtectionError {
+  const value = new BigNumber(text);
+  if (value.lt(SWAP_TWAP_MIN_PROTECTION_PERCENT)) return 'tooLow';
+  if (value.gt(SWAP_TWAP_MAX_PROTECTION_PERCENT)) return 'tooHigh';
+  return undefined;
 }
 
 export function useTwapProtectionInput({
@@ -69,55 +75,77 @@ export function useTwapProtectionInput({
     resolveTwapChartProtection({ ...context, quote, priceProtectionPercent });
   const fixedRate =
     protectionRate && getTwapProtectionRateText(protectionRate, toIsBase);
-  const targetError =
-    protectionRate && context && (referenceQuote?.toAmount || bound?.estimated)
-      ? validateTwapRateTarget({ ...context, ...protectionRate }).error
+  const rateEditable = !!context && !!getTwapProtectionReference(context);
+  const targetValidation =
+    protectionRate && context && rateEditable
+      ? validateTwapRateTarget({ ...context, ...protectionRate })
       : undefined;
   const [draft, setDraft] = useState<{
     field: IProtectionField;
     text: string;
     error: IProtectionError;
+    previewPercent?: string;
     blurred?: boolean;
+    toIsBase: boolean;
   }>();
   const settled = useDebounce(draft, 300);
-  useEffect(() => {
-    setDraft(undefined);
-  }, [
-    fromToken?.networkId,
-    fromToken?.contractAddress,
-    toToken?.networkId,
-    toToken?.contractAddress,
-    fromAmount,
-    toIsBase,
-  ]);
+  const pairKey = getTwapPairKey(fromToken, toToken);
+  const resetDraft = useCallback(() => setDraft(undefined), []);
+  useEffect(resetDraft, [pairKey, resetDraft]);
+
+  const inputError = draft?.error ?? targetValidation?.error;
+  const invalid = !!inputError;
+  let percentText = fixedRate && !bound ? '' : String(priceProtectionPercent);
+  if (draft?.field === 'percent') {
+    percentText = draft.text;
+  } else if (invalid) {
+    const preview = draft?.error
+      ? draft.previewPercent
+      : targetValidation?.previewPercent;
+    percentText = rateEditable ? (preview ?? '') : '';
+  }
 
   const change = (field: IProtectionField, raw: string) => {
-    const text = raw.trim().replace(',', '.');
-    if (!/^\d*\.?\d*$/.test(text)) return;
+    let text = raw
+      .trim()
+      .replace(',', '.')
+      .replace(/^[−－]/, '-');
+    if (!/^-?\d*\.?\d*$/.test(text)) {
+      resetDraft();
+      return;
+    }
     let percent: number | undefined;
+    let previewPercent: string | undefined;
     let target: ITwapProtectionRate | undefined;
-    let error: IProtectionError = 'range';
-    if (field === 'percent') {
-      percent = parsePercent(text);
-      if (percent !== undefined) error = undefined;
-    } else if (context) {
+    let error: IProtectionError;
+    if (!text || text === '.' || text === '-' || text === '-.') {
+      error = 'incomplete';
+    } else if (field === 'percent') {
+      text = truncateDecimalPlaces(text, 2) ?? text;
+      // An ignored digit must not clear a fixed rate or reset risk confirmation.
+      if (text === percentText) return;
+      error = percentError(text);
+      if (!error) percent = Number(text);
+    } else if (new BigNumber(text).lte(0)) {
+      error = 'nonPositive';
+    } else if (context && rateEditable) {
       const result = validateTwapRateTarget({ ...context, rate: text });
       error = result.error;
+      previewPercent = result.previewPercent;
       percent = result.target?.priceProtectionPercent;
       if (percent !== undefined) {
         target = { rate: new BigNumber(text).toFixed(), toIsBase };
       }
+    } else {
+      // A native text event may arrive just after the quote was invalidated.
+      return;
     }
-    setDraft({ field, text, error });
+    setDraft({ field, text, error, previewPercent, toIsBase });
     if (percent !== undefined) onPriceProtectionChange(percent, true, target);
   };
 
-  const error = draft?.error ?? targetError;
-  const invalid = !!error;
-  const loading = draft && !draft.blurred && (draft !== settled || invalid);
+  const loading = draft && !draft.blurred && draft !== settled;
   let rate = fixedRate ?? '';
-  let percent =
-    invalid || (fixedRate && !bound) ? '' : String(priceProtectionPercent);
   let protection = invalid ? undefined : bound;
   if (protection?.estimated && fixedRate) {
     protection = {
@@ -132,30 +160,45 @@ export function useTwapProtectionInput({
       new BigNumber(protection.price).precision(8).toFixed();
   }
   if (draft?.field === 'percent') {
-    percent = draft.text;
     if (invalid) rate = '';
   } else if (draft) {
-    rate = draft.text;
+    // Reversing the display must not accept an invalid draft or reuse the previous bound.
+    if (draft.toIsBase === toIsBase) {
+      rate = draft.text;
+    } else if (draft.error) {
+      rate = new BigNumber(draft.text).gt(0)
+        ? getTwapProtectionRateText(
+            { rate: draft.text, toIsBase: draft.toIsBase },
+            toIsBase,
+          )
+        : '';
+    }
   }
 
   return {
     toIsBase,
     reverse: () => setInverted((prev) => !prev),
     protection,
-    rateEditable: !!bound || !!referenceQuote?.toAmount,
+    rateEditable,
+    resetDraft,
     rate,
-    percent,
+    percent: percentText,
     invalid,
-    visibleError: !draft || draft.blurred ? error : undefined,
+    visibleError:
+      loading ||
+      inputError === 'incomplete' ||
+      (draft?.text === '0.' && !draft.blurred)
+        ? undefined
+        : inputError,
     loadingRate: !!loading && draft.field === 'percent',
     loadingPercent: !!loading && draft.field === 'rate',
     change,
-    blur: () => {
-      if (draft?.error && draft.text && draft.text !== '.') {
-        setDraft({ ...draft, blurred: true });
-      } else {
-        setDraft(undefined);
-      }
+    blur: (field: IProtectionField) => {
+      setDraft((current) => {
+        if (current?.field !== field) return current;
+        if (!current.error || current.error === 'incomplete') return undefined;
+        return { ...current, blurred: true };
+      });
     },
   };
 }

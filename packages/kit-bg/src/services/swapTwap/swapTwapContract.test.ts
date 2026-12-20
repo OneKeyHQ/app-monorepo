@@ -636,6 +636,7 @@ describe('assertTwapMinPartLimitInRange', () => {
       });
 
   it.each([
+    ['the minimum at 0.01%', '232129712', 0.01],
     ['the minimum at 0.1%', '231920775', 0.1],
     ['the minimum at 5%', '220545281', 5],
     ['the minimum at 50%', '116076464', 50],
@@ -657,7 +658,9 @@ describe('assertTwapMinPartLimitInRange', () => {
     ['one atom below the minimum at 99.99%', '23215', 99.99],
     ['a protection above 99.99%', '23216', 99.991],
     ['100% even with a positive minimum', '1', 100],
-    ['a protection below 0.1%', '232152927', 0],
+    ['one atom below the minimum at 0.01%', '232129711', 0.01],
+    ['a protection below 0.01%', '232152927', 0.009],
+    ['zero protection', '232152927', 0],
   ])('rejects %s', (_, minPartLimit, percent) => {
     expect(check(minPartLimit, percent)).toThrow('minimum out of range');
   });

@@ -323,6 +323,7 @@ export function StockPriceLineChart({
   priceZone,
   priceFormatBase: customPriceFormatBase,
   priceScaleMinimumWidth = 0,
+  compactPriceAxis,
   onPlotWidthChange,
   valueFormatter,
   showCurrentPriceLabel,
@@ -360,6 +361,7 @@ export function StockPriceLineChart({
   priceZone?: ILightweightChartPriceZone;
   priceFormatBase?: number;
   priceScaleMinimumWidth?: number;
+  compactPriceAxis?: boolean;
   onPlotWidthChange?: (width: number) => void;
   // A pair is denominated in its quote asset on both the axis and the tooltip.
   valueFormatter?: (value: number) => string;
@@ -908,6 +910,10 @@ export function StockPriceLineChart({
         priceScaleMargins={PRICE_SCALE_MARGINS}
         priceScaleEntireTextOnly
         priceScaleMinimumWidth={priceScaleMinimumWidth}
+        compactPriceAxis={compactPriceAxis}
+        hideCrosshairPriceLabel={
+          compactPriceAxis && useNativeScrub && hoverLabelShowsPrice
+        }
         onPlotWidthChange={onPlotWidthChange}
         timeScaleRightOffsetPixels={timeScaleRightOffsetPixels}
         priceFormatter={priceFormatter}

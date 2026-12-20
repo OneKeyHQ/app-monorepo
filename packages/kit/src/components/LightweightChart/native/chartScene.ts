@@ -18,6 +18,7 @@ import {
   formatChartPriceFullTicks,
 } from '../utils/formatChartPrice';
 import { sampleMonotoneCurve } from '../utils/monotoneCurve';
+import { getReferenceLabelLayout } from '../utils/referenceLineLabel';
 
 import type { ITradingViewNativeSkiaCommand } from '../../TradingView/TradingViewNative/native/chartSkiaRenderer';
 import type {
@@ -242,25 +243,31 @@ function buildPriceScale(config: ILightweightChartConfig, height: number) {
 
 type IPriceScale = ReturnType<typeof buildPriceScale>;
 
+function priceAxisInset(config: ILightweightChartConfig) {
+  return config.compactPriceAxis ? 4 : 6;
+}
+
 function measurePriceAxis(
   config: ILightweightChartConfig,
   scale: IPriceScale,
   measureText: IMeasureText,
 ) {
   const { data, tickLabels } = scale;
-  const axisWidth = config.showPriceScale
-    ? Math.max(
-        config.priceScaleMinimumWidth ?? 0,
-        ...[
-          ...tickLabels,
-          ...data.slice(-1).map((p) => formatNativeChartPrice(p.value, config)),
-          ...(config.referenceLine
-            ? [formatNativeChartPrice(config.referenceLine.price, config)]
-            : []),
-        ].map((text) => measureText(text, 'priceAxis') + 12),
-      )
-    : 0;
-  return axisWidth;
+  const inset = priceAxisInset(config);
+  if (!config.showPriceScale) return 0;
+  const labels = [...tickLabels];
+  const last = data.at(-1);
+  if (last && (!config.compactPriceAxis || config.showLastValue)) {
+    labels.push(formatNativeChartPrice(last.value, config));
+  }
+  const ref = config.referenceLine;
+  if (ref && (!config.compactPriceAxis || ref.axisLabelVisible)) {
+    labels.push(formatNativeChartPrice(ref.price, config));
+  }
+  return Math.max(
+    config.priceScaleMinimumWidth ?? 0,
+    ...labels.map((text) => measureText(text, 'priceAxis') + 2 * inset),
+  );
 }
 
 function buildSeriesGeometry(
@@ -959,7 +966,7 @@ function drawPriceTicks(
     painter: { commands },
   } = context;
   const { labelHeight, lastLabelY, referenceLabelY } = labels;
-  const axisX = axisOnLeft ? 6 : plot.x + plot.width + 6;
+  const axisX = (axisOnLeft ? 0 : plot.x + plot.width) + priceAxisInset(config);
   ticks.forEach((price, i) => {
     const y = yAtValue(price);
     if (
@@ -994,13 +1001,14 @@ function drawPriceTicks(
 function createPriceAxisLabelPainter(
   context: IChartDrawingContext,
   labelHeight: number,
+  measureText: IMeasureText,
 ) {
   const {
     config,
     layout: { axisOnLeft, axisWidth, plot, fontSize },
     painter: { commands, style },
   } = context;
-  const axisX = axisOnLeft ? 6 : plot.x + plot.width + 6;
+  const axisX = (axisOnLeft ? 0 : plot.x + plot.width) + priceAxisInset(config);
   const axisLabel = (
     id: string,
     price: number,
@@ -1008,13 +1016,16 @@ function createPriceAxisLabelPainter(
     textColor: string,
     y: number,
   ) => {
+    const text = formatNativeChartPrice(price, config);
     commands.push({
       kind: 'rect',
       paint: 'line',
       customPaintId: style(id, color),
       x: axisOnLeft ? 0 : plot.x + plot.width,
       y: y - labelHeight / 2,
-      width: axisWidth,
+      width: config.compactPriceAxis
+        ? measureText(text, 'priceAxis') + 2 * priceAxisInset(config)
+        : axisWidth,
       height: labelHeight,
     });
     commands.push({
@@ -1022,7 +1033,7 @@ function createPriceAxisLabelPainter(
       paint: 'axisText',
       customPaintId: style(`${id}.text`, textColor),
       font: 'priceAxis',
-      text: formatNativeChartPrice(price, config),
+      text,
       x: axisX,
       y: y + fontSize * 0.35,
     });
@@ -1079,7 +1090,11 @@ function drawPriceAxis(
   if (!config.showPriceScale) return;
   const labels = getPriceAxisLabels(context);
   drawPriceTicks(context, labels, measureText);
-  const axisLabel = createPriceAxisLabelPainter(context, labels.labelHeight);
+  const axisLabel = createPriceAxisLabelPainter(
+    context,
+    labels.labelHeight,
+    measureText,
+  );
   const ref = config.referenceLine;
   if (ref?.axisLabelVisible) {
     axisLabel(
@@ -1250,6 +1265,37 @@ export function buildNativeChartScene({
   scene.secondarySegments = drawPlot(context);
   drawPriceAxis(context, measureText);
   drawTimeAxis(context, measureText);
+  const ref = config.referenceLine;
+  if (ref?.inlineLabel) {
+    const label = ref.inlineLabel;
+    const placement = getReferenceLabelLayout(
+      points,
+      plot,
+      layout.yAtValue(ref.price),
+      label.text,
+      (text) => measureText(text, 'tradingLineLabel'),
+    );
+    if (placement) {
+      painter.commands.push({
+        kind: 'roundRect',
+        paint: 'line',
+        customPaintId: painter.style('inlineLabel', label.backgroundColor),
+        ...placement.box,
+      });
+      const customPaintId = painter.style('inlineLabelText', label.color);
+      placement.rows.forEach(({ text, x, y }) => {
+        painter.commands.push({
+          kind: 'text',
+          paint: 'axisText',
+          customPaintId,
+          font: 'tradingLineLabel',
+          text,
+          x,
+          y: y + 4,
+        });
+      });
+    }
+  }
   scene.lastPoint = points[points.length - 1];
   const zone =
     config.seriesType === 'dotted-area'

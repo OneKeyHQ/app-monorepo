@@ -60,20 +60,23 @@ export function LightweightChart(
 ) {
   const { height, onHover, onSkiaError, nativeScrubOptions, pulseLastPoint } =
     props;
-  const { onScrubChange } = props;
+  const { onScrubChange, onPlotWidthChange } = props;
   useEffect(() => () => onScrubChange?.(false), [onScrubChange]);
   const [width, setWidth] = useState(0);
-  const onPlotWidthChangeRef = useRef(props.onPlotWidthChange);
-  onPlotWidthChangeRef.current = props.onPlotWidthChange;
-  const lastReportedPlotWidthRef = useRef(0);
   const chartConfig = useChartConfig(props);
   const config = useMemo(
     () => ({
       ...chartConfig,
       hideCrosshairPriceLabel: props.hideCrosshairPriceLabel,
+      compactPriceAxis: props.compactPriceAxis,
       secondaryLineBlankSlots: props.secondaryLineBlankSlots,
     }),
-    [chartConfig, props.hideCrosshairPriceLabel, props.secondaryLineBlankSlots],
+    [
+      chartConfig,
+      props.compactPriceAxis,
+      props.hideCrosshairPriceLabel,
+      props.secondaryLineBlankSlots,
+    ],
   );
   const fontSize = config.fontSize ?? 12;
   const typeface = useChartTypeface();
@@ -129,6 +132,7 @@ export function LightweightChart(
         .join(''),
     [nativeScrubOptions?.labels],
   );
+  const inlineLabel = config.referenceLine?.inlineLabel?.text ?? '';
   const hoverZoneLabel = config.referenceLine?.hoverZone?.label ?? '';
   const timeFont = useMemo(
     () =>
@@ -137,11 +141,12 @@ export function LightweightChart(
         fontSize: 12,
         locale: config.locale ?? 'en',
         // The ellipsis ends a session row too long for the card.
-        requiredText: `${config.referenceLine?.title ?? ''}${hoverZoneLabel}${sessionCharacters}…`,
+        requiredText: `${config.referenceLine?.title ?? ''}${inlineLabel}${hoverZoneLabel}${sessionCharacters}…`,
       }),
     [
       config.locale,
       config.referenceLine?.title,
+      inlineLabel,
       hoverZoneLabel,
       sessionCharacters,
     ],
@@ -177,6 +182,11 @@ export function LightweightChart(
         width,
         height,
         measureText: (text, font) => {
+          if (font === 'priceAxis' && config.compactPriceAxis) {
+            // The canvas draws proportional figures. Include any right ink overhang.
+            const bounds = axisFont.measureText(text);
+            return Math.ceil(bounds.width + Math.max(0, bounds.x));
+          }
           if (font === 'priceAxis')
             return getTradingViewNativeSkiaPriceAxisLabelWidth(
               text,
@@ -202,12 +212,9 @@ export function LightweightChart(
     ],
   );
   useEffect(() => {
-    const next = scene.plot.width;
-    if (next > 0 && next !== lastReportedPlotWidthRef.current) {
-      lastReportedPlotWidthRef.current = next;
-      onPlotWidthChangeRef.current?.(next);
-    }
-  }, [scene.plot.width]);
+    // An off-scale label can start listening after the plot has been measured.
+    if (scene.plot.width > 0) onPlotWidthChange?.(scene.plot.width);
+  }, [scene.plot.width, onPlotWidthChange]);
   const scrubOptions = useMemo(
     () =>
       fitNativeScrubSessionLabels(
@@ -270,12 +277,17 @@ export function LightweightChart(
     () => {
       'worklet';
       const commands = isScrubInPlot.value
-        ? scene.commands.filter(
-            (command) =>
+        ? scene.commands.filter((command) => {
+            if (command.kind === 'roundRect')
+              return command.customPaintId !== 'inlineLabel';
+            if (command.kind === 'text')
+              return command.customPaintId !== 'inlineLabelText';
+            return (
               command.kind !== 'polyline' ||
               (command.customPaintId !== 'secondary' &&
-                command.customPaintId !== 'secondaryZone'),
-          )
+                command.customPaintId !== 'secondaryZone')
+            );
+          })
         : scene.commands;
       return createTradingViewNativeSkiaCommandPicture({
         commands,

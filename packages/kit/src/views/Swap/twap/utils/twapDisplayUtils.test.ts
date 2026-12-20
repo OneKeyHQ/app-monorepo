@@ -843,6 +843,7 @@ describe('resolveTwapRateTarget', () => {
   });
 
   it.each([
+    ['99990', 0.01],
     ['99900', 0.1],
     ['50000', 50],
     ['95000.0000000000000000001', 5],
@@ -850,7 +851,8 @@ describe('resolveTwapRateTarget', () => {
     ['49999.9999999999999999999', 50.01],
     ['10', 99.99],
     ['9.9999999999999999999', undefined],
-    ['99900.0000000000000000001', undefined],
+    ['99900.0000000000000000001', 0.1],
+    ['99990.0000000000000000001', undefined],
     ['105000', undefined],
     ['0', undefined],
     ['', undefined],
@@ -1057,6 +1059,7 @@ describe('resolveTwapChartProtection', () => {
     { fromToken: { ...usdcToken, price: undefined } },
     { toToken: { ...wbtcToken, price: '0' } },
     { priceProtectionPercent: Number.NaN },
+    { priceProtectionPercent: 0.009 },
     { priceProtectionPercent: 100 },
     { fromAmount: '-1' },
   ])('hides invalid estimates (%#)', (invalid) => {

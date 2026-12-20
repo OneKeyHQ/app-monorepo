@@ -115,7 +115,7 @@ export function SwapOrderTabsPanel({
             testID="swap-order-tab-rate"
             textSize={tabTextSize}
             label={intl.formatMessage({
-              id: ETranslations.swap_history_detail_rate,
+              id: ETranslations.swap_twap_price_protection__title,
             })}
             selected={activeTab === 'rate'}
             onPress={() => rateTab.onChange('rate')}

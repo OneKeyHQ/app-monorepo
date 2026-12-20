@@ -97,6 +97,14 @@ export function getSwapTwapDuration(seconds: number): {
   };
 }
 
+export function isSwapTwapProtectionPercentInRange(percent: number) {
+  return (
+    Number.isFinite(percent) &&
+    percent >= SWAP_TWAP_MIN_PROTECTION_PERCENT &&
+    percent <= SWAP_TWAP_MAX_PROTECTION_PERCENT
+  );
+}
+
 export function clampSwapTwapProtectionPercent(percent: number) {
   return Math.max(
     SWAP_TWAP_MIN_PROTECTION_PERCENT,
@@ -153,7 +161,7 @@ export function validateSwapTwapForm({
   ) {
     return ESwapTwapFormError.INTERVAL_INVALID;
   }
-  if (!Number.isFinite(priceProtectionPercent) || priceProtectionPercent <= 0) {
+  if (!isSwapTwapProtectionPercentInRange(priceProtectionPercent)) {
     return ESwapTwapFormError.PROTECTION_INVALID;
   }
   const tier = getSwapTwapProtectionTier(
@@ -234,6 +242,7 @@ export function applySwapTwapTerms({
   const cowTwap = quoteResultCtx?.cowTwap;
   const rawCtx = raw.quoteResultCtx;
   if (
+    !isSwapTwapProtectionPercentInRange(priceProtectionPercent) ||
     quote.errorMessage ||
     !cowTwap ||
     !isRecord(rawCtx) ||
@@ -260,9 +269,6 @@ export function applySwapTwapTerms({
       const amount = new BigNumber(target);
       if (
         !/^[1-9]\d*$/.test(target) ||
-        !Number.isFinite(priceProtectionPercent) ||
-        priceProtectionPercent < SWAP_TWAP_MIN_PROTECTION_PERCENT ||
-        priceProtectionPercent > SWAP_TWAP_MAX_PROTECTION_PERCENT ||
         !amount.gte(percentLimit) ||
         !amount.lte(limitAt(0))
       ) {

@@ -506,6 +506,28 @@ it('reuses fonts, resources and gestures across quote updates with the same glyp
   expect(mockResources).toHaveBeenCalledTimes(resourceCalls + 3);
 });
 
+it('reports the current plot width when a protection label moves off scale', () => {
+  const reportWidth = jest.fn();
+  const chart = (offScale: boolean) => (
+    <LightweightChart
+      data={chartData}
+      seriesType="dotted-area"
+      height={offScale ? 372 : 390}
+      priceZone={{ price: offScale ? 0.1 : 1, side: 'below', color: '#888' }}
+      onPlotWidthChange={offScale ? reportWidth : undefined}
+    />
+  );
+  const view = render(chart(false));
+  view.rerender(chart(true));
+  expect(reportWidth).toHaveBeenCalledWith(expect.any(Number));
+  expect(reportWidth.mock.calls[0][0]).toBeGreaterThan(0);
+  view.rerender(chart(true));
+  expect(reportWidth).toHaveBeenCalledTimes(1);
+  view.rerender(chart(false));
+  view.rerender(chart(true));
+  expect(reportWidth).toHaveBeenCalledTimes(2);
+});
+
 it('splits dotted-area lines by priceZone, draws hoverZone on scrub, widens tooltip for long prices, and reports plot width', () => {
   const onPlotWidthChange = jest.fn();
   const options: NonNullable<ILightweightChartProps['nativeScrubOptions']> = {
@@ -541,6 +563,11 @@ it('splits dotted-area lines by priceZone, draws hoverZone on scrub, widens tool
         lineStyle: 'dashed',
         axisLabelVisible: true,
         includeInAutoscale: true,
+        inlineLabel: {
+          text: '汇率保护',
+          color: '#666',
+          backgroundColor: '#eee',
+        },
         hoverZone: {
           side: 'below',
           label: '低于此汇率不成交',
@@ -569,10 +596,20 @@ it('splits dotted-area lines by priceZone, draws hoverZone on scrub, widens tool
       customPaintId: 'secondaryZone',
     }),
   );
+  expect(baseCommands).toContainEqual(
+    expect.objectContaining({
+      kind: 'text',
+      text: '汇率保护',
+      font: 'tradingLineLabel',
+    }),
+  );
   // Scrub inside the lower no-fill zone (y near bottom of 280px plot).
   act(() => mockGestureHandlers.start({ x: 80, y: 210 }));
   void base.value;
   const duringScrubBase = mockDraws.at(-1)?.commands ?? [];
+  expect(
+    duringScrubBase.some((c) => c.kind === 'text' && c.text === '汇率保护'),
+  ).toBe(false);
   expect(
     duringScrubBase.some(
       (c) =>

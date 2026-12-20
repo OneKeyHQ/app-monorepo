@@ -12,6 +12,7 @@ import {
   getSwapTwapDuration,
   getSwapTwapOrderProgress,
   getSwapTwapTopUpAmount,
+  isSwapTwapProtectionPercentInRange,
   isValidTokenDecimals,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapDurationUnit } from '@onekeyhq/shared/src/utils/swapTwapUtils';
@@ -220,7 +221,7 @@ function getTwapProtectionQuote({
   };
 }
 
-function getTwapProtectionReference(
+export function getTwapProtectionReference(
   context: ITwapProtectionContext,
 ):
   | { numerator: BigNumber; denominator: BigNumber; partSell?: BigNumber }
@@ -264,9 +265,15 @@ function ceilRatio(numerator: BigNumber, denominator: BigNumber | number) {
 
 type ITwapRateInput = ITwapProtectionContext & { rate: string };
 type ITwapRateValidation =
-  | { error: 'minProtection' | 'range'; target?: undefined }
+  | { error: 'range'; target?: undefined; previewPercent?: undefined }
+  | {
+      error: 'minProtection' | 'maxProtection';
+      previewPercent: string;
+      target?: undefined;
+    }
   | {
       error?: undefined;
+      previewPercent?: undefined;
       target: { priceProtectionPercent: number; minPartLimit?: string };
     };
 
@@ -285,11 +292,24 @@ export function validateTwapRateTarget({
   const required = sell.times(rateNumerator);
   const available = buy.times(rateDenominator);
   const loss = available.minus(required).times(100);
-  if (loss.lt(available.times(SWAP_TWAP_MIN_PROTECTION_PERCENT))) {
-    return { error: 'minProtection' };
+  // An invalid rate has a display-only percentage, never an order target.
+  // Keep extra precision at the edges so it cannot round into the valid range.
+  const minimum = available.times(SWAP_TWAP_MIN_PROTECTION_PERCENT);
+  if (loss.lt(minimum)) {
+    const magnitude = loss.abs();
+    const text = magnitude.lt(minimum)
+      ? getTwapRatioText(magnitude, available, 'floor')
+      : magnitude.dividedBy(available).decimalPlaces(2).toFixed();
+    return {
+      error: 'minProtection',
+      previewPercent: loss.lt(0) ? `-${text}` : text,
+    };
   }
   if (loss.gt(available.times(SWAP_TWAP_MAX_PROTECTION_PERCENT))) {
-    return { error: 'range' };
+    return {
+      error: 'maxProtection',
+      previewPercent: getTwapRatioText(loss, available, 'cap'),
+    };
   }
   // The percentage must cover the rate for the build-time range check.
   // The minimum itself comes directly from the rate and rounds up to atoms.
@@ -319,9 +339,7 @@ export function resolveTwapChartProtection({
   if (
     !amount.isFinite() ||
     amount.lt(0) ||
-    !Number.isFinite(priceProtectionPercent) ||
-    priceProtectionPercent < SWAP_TWAP_MIN_PROTECTION_PERCENT ||
-    priceProtectionPercent > SWAP_TWAP_MAX_PROTECTION_PERCENT
+    !isSwapTwapProtectionPercentInRange(priceProtectionPercent)
   ) {
     return undefined;
   }

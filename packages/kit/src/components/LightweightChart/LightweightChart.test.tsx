@@ -1191,6 +1191,53 @@ describe('LightweightChart', () => {
     };
   }
 
+  it('draws the inline label at the line height and yields to the crosshair', async () => {
+    const { chart, series, move } = await renderCrosshairChart([], {
+      pulseLastPoint: false,
+      referenceLine: {
+        price: 15,
+        color: '#888',
+        inlineLabel: {
+          text: 'Rate protection',
+          color: '#666',
+          backgroundColor: '#eee',
+        },
+      },
+    });
+    series.priceToCoordinate.mockImplementation((price) => 250 - price * 10);
+    chart
+      .timeScale()
+      .timeToCoordinate.mockImplementation((time) => (time - 1) * 310);
+    const context = {
+      save: jest.fn(),
+      restore: jest.fn(),
+      beginPath: jest.fn(),
+      roundRect: jest.fn(),
+      fill: jest.fn(),
+      measureText: () => ({ width: 84 }),
+      fillText: jest.fn(),
+    };
+    const scope = { context, mediaSize: { width: 320, height: 240 } };
+    const view = series.attachPrimitive.mock.calls[0][0].paneViews?.()[0];
+    const draw = () =>
+      view?.renderer()?.draw({
+        useMediaCoordinateSpace: (renderPane: (args: typeof scope) => void) =>
+          renderPane(scope),
+      } as unknown as Parameters<IPrimitivePaneRenderer['draw']>[0]);
+    draw();
+    expect(context.fillText).toHaveBeenCalledWith(
+      'Rate protection',
+      expect.any(Number),
+      100,
+    );
+    move({ point: { x: 45, y: 100 }, seriesData: new Map() });
+    draw();
+    expect(context.fillText).toHaveBeenCalledTimes(1);
+    move({ seriesData: new Map() });
+    draw();
+    expect(context.fillText).toHaveBeenCalledTimes(2);
+  });
+
   it.each(['above', 'below'] as const)(
     'ends the %s highlight at the last point and insets the text by 6px',
     async (side) => {

@@ -39,6 +39,8 @@ jest.mock('@onekeyhq/components', () => {
     borderColor,
     borderBottomColor,
     hitSlop,
+    flexWrap,
+    width,
   }: PropsWithChildren<{
     onPress?: (event?: { stopPropagation?: () => void }) => void;
     onLayout?: (event: { nativeEvent: { layout: { width: number } } }) => void;
@@ -46,6 +48,8 @@ jest.mock('@onekeyhq/components', () => {
     bg?: string;
     borderColor?: string;
     borderBottomColor?: string;
+    width?: number;
+    flexWrap?: string;
     hitSlop?: { top?: number; bottom?: number; left?: number; right?: number };
   }>) {
     const sharedProps = {
@@ -53,14 +57,16 @@ jest.mock('@onekeyhq/components', () => {
       'data-bg': bg,
       'data-border-color': borderColor,
       'data-border-bottom-color': borderBottomColor,
+      'data-width': width,
+      'data-wrap': flexWrap,
       'data-hit-slop': hitSlop ? JSON.stringify(hitSlop) : undefined,
       'data-has-onlayout': onLayout ? 'true' : undefined,
       onDoubleClick: onLayout
         ? (event: React.MouseEvent<HTMLDivElement>) => {
-            const width = Number(
+            const layoutWidth = Number(
               event.currentTarget.getAttribute('data-layout-width') ?? '0',
             );
-            onLayout({ nativeEvent: { layout: { width } } });
+            onLayout({ nativeEvent: { layout: { width: layoutWidth } } });
           }
         : undefined,
     };
@@ -78,11 +84,20 @@ jest.mock('@onekeyhq/components', () => {
   }
   function MockText({
     children,
+    testID,
     color,
     maxFontSizeMultiplier,
-  }: PropsWithChildren<{ color?: string; maxFontSizeMultiplier?: number }>) {
+  }: PropsWithChildren<{
+    testID?: string;
+    color?: string;
+    maxFontSizeMultiplier?: number;
+  }>) {
     return (
-      <span data-color={color} data-max-font-scale={maxFontSizeMultiplier}>
+      <span
+        data-testid={testID}
+        data-color={color}
+        data-max-font-scale={maxFontSizeMultiplier}
+      >
         {children}
       </span>
     );
@@ -195,12 +210,17 @@ jest.mock('react-intl', () => {
       locale: intl.locale,
       formatMessage: (
         { id }: { id: ETranslations },
-        values?: { percent: number },
+        values?: { percent: number | string },
       ) => {
         if (id === 'swap_twap_price_protection__title') return mockMessages[id];
         if (
           id === 'swap_twap_price_protection_high__desc' ||
+          id === 'swap_twap_min_rate_protection__msg' ||
+          id === 'swap_twap_max_rate_protection__msg' ||
+          id === 'swap_twap_lower_rate_max_protection__msg' ||
+          id === 'swap_twap_raise_rate_max_protection__msg' ||
           id === 'swap_twap_lower_rate__msg' ||
+          id === 'form.must_greater_then_value' ||
           id === 'swap_twap_raise_rate__msg'
         ) {
           return intl.formatMessage({ id }, values);
@@ -567,38 +587,319 @@ describe('TwapPriceProtectionCard', () => {
     change(percent(), '100');
     fireEvent.blur(percent());
     expect(screen.queryByTestId(checkbox)).toBeNull();
-    expect(screen.queryByText('0.1% – 99.99%')).toBeNull();
+    expect(screen.queryByText('0.01% – 99.99%')).toBeNull();
     expect(bound()).toBe('');
   });
 
-  it('keeps an invalid percentage editable without showing the range on blur', () => {
+  const triggerLayoutWidth = (testID: string, width: number) => {
+    const node = screen.getByTestId(testID);
+    node.setAttribute('data-layout-width', String(width));
+    fireEvent.doubleClick(node);
+  };
+
+  const inlineError = () =>
+    screen.queryByTestId('swap-twap-protection-rate-hint');
+
+  it('ignores a third decimal without restarting the conversion or changing a fixed rate', async () => {
+    const user = userEvent.setup();
+    render(<ControlledProtection />);
+    change(percent(), '5.25');
+    await waitFor(() => expect(screen.queryByRole('progressbar')).toBeNull());
+    await user.type(percent(), '9');
+    expect(percent().value).toBe('5.25');
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(inlineError()).toBeNull();
+    expect(rate().value).toBe('1895');
+    expect(bound()).toBe('1895');
+
+    change(rate(), '1895.123456789');
+    fireEvent.blur(rate());
+    expect(percent().value).toBe('5.25');
+    change(percent(), '5.254');
+    expect(rate().value).toBe('1895.123456789');
+    expect(bound()).toBe('1895.123456789');
+  });
+
+  it.each([
+    ['5.000', '5.00', '1900'],
+    ['12,349', '12.34', '1753.2'],
+    ['15.009', '15.00', '1700'],
+    ['99.999', '99.99', '0.2'],
+  ])(
+    'truncates pasted %s before conversion and risk checks',
+    async (raw, text, price) => {
+      const user = userEvent.setup();
+      render(<ControlledProtection />);
+      await user.clear(percent());
+      await user.paste(raw);
+      expect(percent().value).toBe(text);
+      expect(bound()).toBe(price);
+      fireEvent.blur(percent());
+      expect(inlineError()).toBeNull();
+      expect(rate().value).toBe(price);
+      expect(
+        !!screen.queryByTestId('swap-twap-protection-confirm-checkbox'),
+      ).toBe(Number(text) > 15);
+    },
+  );
+
+  it.each([
+    ['100', 'Reduce rate protection to 99.99% or less.'],
+    ['525.25', 'Reduce rate protection to 99.99% or less.'],
+    ['-5', 'Increase rate protection to at least 0.01%.'],
+    ['0', 'Increase rate protection to at least 0.01%.'],
+  ])(
+    'explains %s below the inputs after a pause and clears on correction',
+    async (value, message) => {
+      render(<ControlledProtection />);
+      change(percent(), value);
+      expect(inlineError()).toBeNull();
+      expect(bound()).toBe('');
+      await waitFor(() =>
+        expect(inlineError()?.textContent).toContain(message),
+      );
+      expect(screen.queryByRole('progressbar')).toBeNull();
+      expect(percent().compareDocumentPosition(inlineError()!)).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+      fireEvent.blur(percent());
+      expect(percent().value).toBe(value);
+      expect(rate().placeholder).toBe('--');
+      expect(rate().value).toBe('');
+      expect(inlineError()?.textContent).toContain(message);
+      change(percent(), '99.99');
+      expect(inlineError()).toBeNull();
+      expect(bound()).toBe('0.2');
+    },
+  );
+
+  it('gives long units and very narrow cards room without reflowing during input', () => {
+    const view = render(<ControlledProtection />);
+    const prefix = screen.getByTestId('swap-twap-protection-rate');
+    triggerLayoutWidth('swap-twap-protection-card', 280);
+    expect(prefix.getAttribute('data-wrap')).toBe('wrap');
+    triggerLayoutWidth('swap-twap-protection-card', 335);
+    expect(prefix.getAttribute('data-wrap')).toBeNull();
+    view.rerender(
+      <ControlledProtection fromToken={{ ...weth, symbol: 'wstETH' }} />,
+    );
+    expect(prefix.getAttribute('data-wrap')).toBe('wrap');
+    change(rate(), '1467.12345678900012345');
+    expect(prefix.getAttribute('data-wrap')).toBe('wrap');
+    expect(screen.getByText('1 wstETH =')).toBeTruthy();
+  });
+
+  it('holds the divider in place across long edits and ignores a late blur from the other field', () => {
+    render(<ControlledProtection />);
+    triggerLayoutWidth('swap-twap-protection-card', 335);
+    const field = screen.getByTestId('swap-twap-protection-percent-field');
+    const width = field.getAttribute('data-width');
+    expect(Number(width)).toBeGreaterThanOrEqual(80);
+    for (const value of ['5.', '52.2', '525.254', '525.254987654321']) {
+      change(percent(), value);
+      expect(field.getAttribute('data-width')).toBe(width);
+    }
+    fireEvent.blur(rate());
+    expect(screen.getByTestId('swap-twap-rate-loading')).toBeTruthy();
+    fireEvent.blur(percent());
+    expect(inlineError()?.textContent).toContain('99.99%');
+    const precise = '1500.123456789012345678901234';
+    change(rate(), precise);
+    fireEvent.blur(rate());
+    fireEvent.focus(rate());
+    expect(rate().value).toBe(precise);
+    expect(inlineError()).toBeNull();
+    expect(field.getAttribute('data-width')).toBe(width);
+  });
+
+  it('does not restore a previous limit when reversing or changing the amount during an invalid edit', () => {
+    const view = render(<ControlledProtection />);
+    change(percent(), '525.254');
+    fireEvent.blur(percent());
+    fireEvent.click(screen.getByText('USDC'));
+    view.rerender(<ControlledProtection fromAmount="2" />);
+    expect(percent().value).toBe('525.25');
+    expect(inlineError()?.textContent).toContain('99.99%');
+    expect(bound()).toBe('');
+    expect(rate().readOnly).toBe(true);
+    view.rerender(<ControlledProtection />);
+    change(percent(), '5');
+    change(rate(), '0.00049');
+    fireEvent.blur(rate());
+    fireEvent.click(screen.getByText('WETH'));
+    expect(Number(rate().value)).toBeCloseTo(1 / 0.000_49, 4);
+    expect(inlineError()?.textContent).toContain('Lower');
+    expect(bound()).toBe('');
+    fireEvent.click(screen.getByText('USDC'));
+    expect(rate().value).toBe('0.00049');
+    change(rate(), '0.000625');
+    expect(inlineError()).toBeNull();
+    expect(bound()).toBe('0.000625');
+  });
+
+  it('rejects malformed pastes as a whole and waits for a complete reference quote', () => {
+    const view = render(<ControlledProtection />);
+    for (const invalid of [
+      '--5',
+      '1e3',
+      '1,500.25',
+      '5.0.2',
+      '5.259x',
+      '99%',
+    ]) {
+      change(percent(), invalid);
+      change(rate(), invalid);
+      expect(percent().value).toBe('5');
+      expect(rate().value).toBe('1900');
+    }
+    change(rate(), '.');
+    expect(bound()).toBe('');
+    fireEvent.blur(rate());
+    expect(bound()).toBe('1900');
+    view.rerender(
+      <ControlledProtection
+        fromAmount="2"
+        quote={{ toAmount: '1' } as ISwapTwapQuoteResult}
+      />,
+    );
+    expect(rate().readOnly).toBe(true);
+    expect(rate().placeholder).toBe('--');
+    expect(bound()).toBe('');
+  });
+
+  it('keeps a minus sign when typing and blocks negative pasted values in both fields', async () => {
+    const user = userEvent.setup();
+    render(<ControlledProtection />);
+    await user.clear(percent());
+    await user.type(percent(), '-5');
+    expect(percent().value).toBe('-5');
+    expect(bound()).toBe('');
+    fireEvent.blur(percent());
+    expect(inlineError()?.textContent).toContain('0.01%');
+    expect(rate().value).toBe('');
+    change(percent(), '0.01');
+    expect(bound()).toBe('1999.8');
+    expect(inlineError()).toBeNull();
+
+    await user.clear(rate());
+    await user.paste('−5.125');
+    fireEvent.blur(rate());
+    expect(rate().value).toBe('-5.125');
+    expect(percent().value).toBe('');
+    expect(inlineError()?.textContent).toBe('Must be greater than 0');
+    expect(bound()).toBe('');
+    change(rate(), '1999.8');
+    expect(percent().value).toBe('0.01');
+    expect(inlineError()).toBeNull();
+  });
+
+  it('keeps the out-of-range percentage through inversion without showing a protection line', () => {
+    render(<ControlledProtection />);
+    change(rate(), '0.19999999999');
+    fireEvent.blur(rate());
+    expect(rate().value).toBe('0.19999999999');
+    expect(Number(percent().value)).toBeGreaterThan(99.99);
+    expect(inlineError()?.textContent).toBe(
+      'Raise the rate to keep protection at or below 99.99%.',
+    );
+    expect(bound()).toBe('');
+    const preview = percent().value;
+    fireEvent.click(screen.getByText('USDC'));
+    expect(percent().value).toBe(preview);
+    expect(inlineError()?.textContent).toBe(
+      'Lower the rate to keep protection at or below 99.99%.',
+    );
+    expect(bound()).toBe('');
+    change(rate(), '5.01');
+    fireEvent.blur(rate());
+    expect(rate().value).toBe('5.01');
+    expect(inlineError()?.textContent).toBe(
+      'Lower the rate to keep protection at or below 99.99%.',
+    );
+    expect(Number(percent().value)).toBeGreaterThan(99.99);
+    expect(bound()).toBe('');
+    change(rate(), '5');
+    expect(percent().value).toBe('99.99');
+    expect(inlineError()).toBeNull();
+    expect(bound()).toBe('5');
+  });
+
+  it('shows the calculated percentage after a pause and lets the user correct it directly', async () => {
+    render(<ControlledProtection />);
+    change(rate(), '0.1');
+    expect(screen.getByTestId('swap-twap-percent-loading')).toBeTruthy();
+    await waitFor(() => expect(inlineError()).toBeTruthy());
+    expect(rate().value).toBe('0.1');
+    expect(percent().value).toBe('99.995');
+    expect(bound()).toBe('');
+    expect(
+      screen.queryByTestId('swap-twap-protection-confirm-checkbox'),
+    ).toBeNull();
+    fireEvent.blur(rate());
+    expect(percent().value).toBe('99.995');
+    change(percent(), '2');
+    expect(rate().value).toBe('1960');
+    expect(bound()).toBe('1960');
+    expect(inlineError()).toBeNull();
+  });
+
+  it.each(['rate', 'percent'])(
+    'restores the last valid pair on malformed %s input following a numeric error',
+    (field) => {
+      render(<ControlledProtection />);
+      change(rate(), '1500.123456');
+      fireEvent.blur(rate());
+      const previous = percent().value;
+      const input = field === 'rate' ? rate : percent;
+      change(input(), field === 'rate' ? '2100' : '-5');
+      fireEvent.blur(input());
+      expect(percent().value).toBe('-5');
+      expect(inlineError()).toBeTruthy();
+      expect(bound()).toBe('');
+      change(input(), field === 'rate' ? '2100a' : '-5%');
+      expect(inlineError()).toBeNull();
+      expect(percent().value).toBe(previous);
+      expect(rate().value).toBe('1500.123456');
+      expect(bound()).toBe('1500.123456');
+    },
+  );
+
+  it('keeps an invalid percentage editable and explains the minimum on blur', () => {
     render(<ControlledProtection />);
     change(percent(), '0.001');
     expect(screen.getByTestId('swap-twap-rate-loading')).toBeTruthy();
-    expect(screen.queryByText('0.1% – 99.99%')).toBeNull();
+    expect(screen.queryByText('0.01% – 99.99%')).toBeNull();
     fireEvent.blur(percent());
-    expect(percent().value).toBe('0.001');
+    expect(percent().value).toBe('0.00');
     expect(screen.queryByRole('progressbar')).toBeNull();
-    expect(screen.queryByText('0.1% – 99.99%')).toBeNull();
-    expect(screen.queryByTestId('swap-twap-protection-rate-hint')).toBeNull();
+    expect(screen.queryByText('0.01% – 99.99%')).toBeNull();
+    expect(inlineError()?.textContent).toContain(
+      'Increase rate protection to at least 0.01%.',
+    );
     expect(bound()).toBe('');
-    change(percent(), '0.1');
+    change(percent(), '0.01');
     fireEvent.blur(percent());
-    expect(bound()).toBe('1998');
+    expect(bound()).toBe('1999.8');
   });
 
-  it('only loads the other field while typing and never shows the range on blur', async () => {
+  it('only loads the other field while typing and explains extreme rates below the row', async () => {
     render(<ControlledProtection />);
     change(rate(), '0.19');
     expect(screen.getByTestId('swap-twap-percent-loading')).toBeTruthy();
     expect(screen.queryByTestId('swap-twap-rate-loading')).toBeNull();
-    expect(screen.queryByText('0.1% – 99.99%')).toBeNull();
+    expect(screen.queryByText('0.01% – 99.99%')).toBeNull();
     fireEvent.blur(rate());
     expect(screen.queryByRole('progressbar')).toBeNull();
-    expect(screen.queryByText('0.1% – 99.99%')).toBeNull();
+    expect(screen.queryByText('0.01% – 99.99%')).toBeNull();
+    expect(inlineError()?.textContent).toBe(
+      'Raise the rate to keep protection at or below 99.99%.',
+    );
+    change(rate(), '0');
+    fireEvent.blur(rate());
+    expect(inlineError()?.textContent).toBe('Must be greater than 0');
     change(percent(), '0.');
     expect(screen.getByTestId('swap-twap-rate-loading')).toBeTruthy();
-    expect(screen.queryByText('0.1% – 99.99%')).toBeNull();
+    expect(screen.queryByText('0.01% – 99.99%')).toBeNull();
     change(percent(), '0.5');
     expect(bound()).toBe('1990');
     await waitFor(() => expect(screen.queryByRole('progressbar')).toBeNull());
@@ -606,24 +907,25 @@ describe('TwapPriceProtectionCard', () => {
   });
 
   it.each([
-    ['2100', '1998', 'Lower'],
-    ['1999', '1998', 'Lower'],
-    ['0.00049', '0.000625', 'Raise'],
+    ['2100', '1998', 'Lower', '-5'],
+    ['2000', '1998', 'Lower', '0'],
+    ['1999.9', '1999.8', 'Lower', '0.005'],
+    ['0.00049', '0.000625', 'Raise', '-2.04'],
   ])(
     'shows how to correct a rate of %s below the input only after blur',
-    (value, corrected, action) => {
+    (value, corrected, action, preview) => {
       render(<ControlledProtection />);
       if (action === 'Raise') fireEvent.click(screen.getByText('USDC'));
-      const hint = `${action} the rate to get at least 0.1% protection.`;
+      const hint = `${action} the rate to get at least 0.01% protection.`;
       change(rate(), value);
       expect(screen.getByTestId('swap-twap-percent-loading')).toBeTruthy();
       expect(screen.queryByText(hint)).toBeNull();
       fireEvent.blur(rate());
       expect(screen.queryByRole('progressbar')).toBeNull();
       expect(rate().value).toBe(value);
-      expect(percent().value).toBe('');
+      expect(percent().value).toBe(preview);
       expect(bound()).toBe('');
-      expect(screen.queryByText('0.1% – 99.99%')).toBeNull();
+      expect(screen.queryByText('0.01% – 99.99%')).toBeNull();
       expect(rate().compareDocumentPosition(screen.getByText(hint))).toBe(
         Node.DOCUMENT_POSITION_FOLLOWING,
       );
@@ -677,9 +979,10 @@ describe('TwapPriceProtectionCard', () => {
       />,
     );
     expect(rate().value).toBe('1620');
+    expect(percent().value).toBe('-1.25');
     expect(bound()).toBe('');
     expect(
-      screen.getByText('Lower the rate to get at least 0.1% protection.'),
+      screen.getByText('Lower the rate to get at least 0.01% protection.'),
     ).toBeTruthy();
     view.rerender(<ControlledProtection fromAmount="3" />);
     expect(rate().readOnly).toBe(true);
@@ -688,13 +991,7 @@ describe('TwapPriceProtectionCard', () => {
     expect(bound()).toBe('');
   });
 
-  const triggerLayoutWidth = (testID: string, width: number) => {
-    const node = screen.getByTestId(testID);
-    node.setAttribute('data-layout-width', String(width));
-    fireEvent.doubleClick(node);
-  };
-
-  it('keeps single-row iPad structure on narrow cards with non-overlapping horizontal targets, muted -- placeholder, and neutral input text colors', () => {
+  it('keeps single-row iPad structure on narrow cards with non-overlapping horizontal targets and neutral input text colors', () => {
     render(<ControlledProtection />);
     triggerLayoutWidth('swap-twap-protection-card', 335);
 
@@ -710,26 +1007,26 @@ describe('TwapPriceProtectionCard', () => {
         .getAttribute('data-hit-slop'),
     ).toBe(JSON.stringify({ top: 6, bottom: 6, left: 4, right: 4 }));
 
-    // High-risk threshold (> 15%) steps down long percent while keeping default text color
+    // The percentage column keeps the same size across the warning threshold.
     change(percent(), '15');
     expect(percent().getAttribute('data-color')).toBeNull();
-    expect(percent().getAttribute('data-font-size')).toBe('20');
+    expect(percent().getAttribute('data-font-size')).toBe('18');
     change(percent(), '15.01');
     expect(percent().getAttribute('data-color')).toBeNull();
     expect(percent().getAttribute('data-font-size')).toBe('18');
     change(percent(), '99.99');
     expect(percent().getAttribute('data-color')).toBeNull();
 
-    // Min protection error keeps input numbers neutral and shows muted '--' placeholder with critical hint below
+    // Only the hint uses the critical color.
     change(rate(), '2100');
     fireEvent.blur(rate());
     expect(percent().getAttribute('data-color')).toBeNull();
     expect(rate().getAttribute('data-color')).toBeNull();
-    expect(percent().placeholder).toBe('--');
-    expect(percentField.textContent).toContain('--');
+    expect(percent().value).toBe('-5');
+    expect(percentField.textContent).toContain('%');
     expect(
       screen
-        .getByText('Lower the rate to get at least 0.1% protection.')
+        .getByText('Lower the rate to get at least 0.01% protection.')
         .getAttribute('data-color'),
     ).toBe('$textCritical');
   });

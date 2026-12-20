@@ -44,6 +44,8 @@ export interface ILightweightChartReferenceLine {
   // Drawn on the plot beside the axis label, on the line's own color. Only
   // shown together with `axisLabelVisible`.
   title?: string;
+  // An alternative to the axis title, placed in a clear stretch of the line.
+  inlineLabel?: { text: string; color: string; backgroundColor: string };
   // Axis label colors. Default to the line color with a contrasting text.
   axisLabelColor?: string;
   axisLabelTextColor?: string;
@@ -169,6 +171,8 @@ export interface ILightweightChartConfig {
   timeZone?: string;
   locale?: string;
   hideCrosshairPriceLabel?: boolean;
+  // Native only. Size each badge to the actual glyphs instead of reserving digit slots.
+  compactPriceAxis?: boolean;
   pulseLastPoint?: boolean;
   nativeScrubOptions?: ILightweightChartNativeScrubOptions;
   notifyOnHover?: boolean;
@@ -272,6 +276,8 @@ export interface ILightweightChartProps {
   // Native only. Keeps the default axis hover label unless a chart
   // with its own tooltip explicitly opts out.
   hideCrosshairPriceLabel?: boolean;
+  // Native only. Size each badge to the actual glyphs instead of reserving digit slots.
+  compactPriceAxis?: boolean;
   // When true, overlays an animated "breathing" dot on the last data point to
   // signal the chart is live. Toggling it does not recreate the chart; the
   // native renderer draws the same dot inside its canvas.

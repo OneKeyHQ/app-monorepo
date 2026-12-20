@@ -73,8 +73,8 @@ import {
   TwapOrderList,
 } from './components/TwapOrderListPanel';
 import {
-  TwapDesktopRateChart,
-  showTwapRateChartDialog,
+  TwapPairRateChart,
+  TwapRateChartDialog,
 } from './components/TwapPairRateChart';
 import { showTwapReviewDialog } from './dialogs/TwapReviewDialog';
 import { useSwapTwapOrders } from './hooks/useSwapTwapOrders';
@@ -137,6 +137,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   const { keypadStore, pageRef, measurePane } = useSwapAmountKeypadPane(pane);
 
   const [reviewOpen, setReviewOpen] = useState(false);
+  const [rateChartOpen, setRateChartOpen] = useState(false);
   const [desktopTab, setDesktopTab] = useState<ISwapRatePanelTab>('rate');
 
   const fromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
@@ -180,7 +181,8 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     priceProtectionPercent,
     onPriceProtectionChange: handlePriceProtectionChange,
   });
-  const invalidProtection = protectionInput.invalid;
+  const { invalid: invalidProtection, resetDraft: resetProtectionDraft } =
+    protectionInput;
 
   const isBesidePane = !!pane && !pane.isHidden;
 
@@ -202,6 +204,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   const handleApplyTradeAgain = useCallback(
     (order: ISwapTwapLocalOrder) => {
       const prefill = getSwapTwapTradeAgainPrefill(order);
+      resetProtectionDraft();
       const skipEqualCheck = !equalTokenNoCaseSensitive({
         token1: prefill.fromToken,
         token2: prefill.toToken,
@@ -221,6 +224,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     },
     [
       handlePriceProtectionChange,
+      resetProtectionDraft,
       selectFromToken,
       selectToToken,
       setIntervalSeconds,
@@ -323,36 +327,12 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     !showDesktopLayout && !isBesidePane && Boolean(fromToken && toToken);
 
   const handleOpenRateChart = useCallback(() => {
-    if (!fromToken || !toToken) {
-      return;
-    }
     dismissKeyboard();
-    showTwapRateChartDialog({
-      title: intl.formatMessage({
-        id: ETranslations.swap_history_detail_rate,
-      }),
-      snapshot: {
-        storeName,
-        fromToken,
-        toToken,
-        fromAmount,
-        quote,
-        protectionRate,
-        priceProtectionPercent,
-        invalidProtection,
-      },
-    });
-  }, [
-    fromAmount,
-    fromToken,
-    intl,
-    invalidProtection,
-    priceProtectionPercent,
-    protectionRate,
-    quote,
-    storeName,
-    toToken,
-  ]);
+    setRateChartOpen(true);
+  }, []);
+  const handleCloseRateChart = useCallback(async () => {
+    setRateChartOpen(false);
+  }, []);
 
   useSwapHistoryScrollToTop(
     showDesktopLayout ? desktopScrollViewRef : scrollViewRef,
@@ -362,15 +342,14 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     <SwapThirdPartyNotice />
   ) : null;
 
-  const rateChart = (
-    <TwapDesktopRateChart
-      fromToken={fromToken}
-      toToken={toToken}
-      protection={protectionInput.protection}
-      toIsBase={protectionInput.toIsBase}
-      onReverse={protectionInput.reverse}
-    />
-  );
+  const rateChartProps = {
+    fromToken,
+    toToken,
+    protection: protectionInput.protection,
+    toIsBase: protectionInput.toIsBase,
+    onReverse: protectionInput.reverse,
+  };
+  const rateChart = <TwapPairRateChart {...rateChartProps} />;
   const renderOrders = () => (
     <TwapDesktopOrderPanel
       rateTab={{
@@ -555,7 +534,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
                     >
                       <SizableText size="$bodyLgMedium" color="$text">
                         {intl.formatMessage({
-                          id: ETranslations.swap_history_detail_rate,
+                          id: ETranslations.swap_twap_price_protection__title,
                         })}
                       </SizableText>
                     </Stack>
@@ -607,11 +586,23 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
       </YStack>
     </Keyboard.AwareScrollView>
   );
-  if (!keypadStore) return page;
   return (
-    <YStack flex={1} ref={pageRef} onLayout={measurePane}>
-      {page}
-    </YStack>
+    <>
+      {keypadStore ? (
+        <YStack flex={1} ref={pageRef} onLayout={measurePane}>
+          {page}
+        </YStack>
+      ) : (
+        page
+      )}
+      {showRateChartModalTrigger || rateChartOpen ? (
+        <TwapRateChartDialog
+          {...rateChartProps}
+          open={rateChartOpen}
+          onClose={handleCloseRateChart}
+        />
+      ) : null}
+    </>
   );
 });
 

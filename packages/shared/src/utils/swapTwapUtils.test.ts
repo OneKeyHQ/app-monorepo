@@ -127,10 +127,19 @@ describe('swapTwapUtils', () => {
       },
     );
 
-    test('rejects zero price protection', () => {
-      expect(validateSwapTwapForm({ ...base, priceProtectionPercent: 0 })).toBe(
-        ESwapTwapFormError.PROTECTION_INVALID,
-      );
+    test.each([0, 0.009, 99.991, Number.NaN])(
+      'rejects out-of-range protection %s',
+      (priceProtectionPercent) => {
+        expect(validateSwapTwapForm({ ...base, priceProtectionPercent })).toBe(
+          ESwapTwapFormError.PROTECTION_INVALID,
+        );
+      },
+    );
+
+    test('accepts the minimum protection', () => {
+      expect(
+        validateSwapTwapForm({ ...base, priceProtectionPercent: 0.01 }),
+      ).toBe(ESwapTwapFormError.NONE);
     });
   });
 
@@ -404,18 +413,40 @@ describe('swapTwapUtils', () => {
       expect(JSON.stringify(quote)).toBe(before);
     });
 
-    test('rounds up the per-part minimum at 99.99% protection', () => {
-      const adjusted = applySwapTwapTerms({
-        quote: buildQuote(),
-        quotedPercent: 5,
-        intervalSeconds: HOUR,
-        priceProtectionPercent: 99.99,
-      });
-      expect(adjusted?.quoteResultCtx?.cowTwap?.minPartLimit).toBe('23216');
-      expect(adjusted?.raw).toMatchObject({
-        quoteResultCtx: { cowTwap: { minPartLimit: '23216' } },
-      });
-    });
+    test.each([
+      [0.01, '232129712'],
+      [99.99, '23216'],
+    ] as const)(
+      'rounds up the per-part minimum at %s%% protection',
+      (priceProtectionPercent, minPartLimit) => {
+        const adjusted = applySwapTwapTerms({
+          quote: buildQuote(),
+          quotedPercent: 5,
+          intervalSeconds: HOUR,
+          priceProtectionPercent,
+        });
+        expect(adjusted?.quoteResultCtx?.cowTwap?.minPartLimit).toBe(
+          minPartLimit,
+        );
+        expect(adjusted?.raw).toMatchObject({
+          quoteResultCtx: { cowTwap: { minPartLimit } },
+        });
+      },
+    );
+
+    test.each([0.009, 100])(
+      'rejects a percentage-only edit outside the range (%s)',
+      (priceProtectionPercent) => {
+        expect(
+          applySwapTwapTerms({
+            quote: buildQuote(),
+            quotedPercent: 5,
+            intervalSeconds: HOUR,
+            priceProtectionPercent,
+          }),
+        ).toBeUndefined();
+      },
+    );
 
     test('writes a stricter exact limit even when the percent is unchanged', () => {
       const quote = buildQuote();

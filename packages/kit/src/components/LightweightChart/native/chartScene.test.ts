@@ -40,6 +40,20 @@ const scene = (
     measureText: (text) => text.length * 6,
   });
 
+it('fits compact badges to each price without letting short labels stretch to the full axis', () => {
+  const chart = scene({
+    compactPriceAxis: true,
+    priceFormatter: String,
+    showLastValue: true,
+    referenceLine: { price: 101.234_56, axisLabelVisible: true, color: '#666' },
+  });
+  const widths = chart.commands.flatMap((c) =>
+    c.kind === 'rect' && c.x === chart.plot.width ? [c.width] : [],
+  );
+  expect(widths).toEqual(['101.23456'.length * 6 + 8, '105'.length * 6 + 8]);
+  expect(chart.axisWidth).toBe(Math.max(...widths));
+});
+
 it('reserves the measured axis and keeps the last point away from its labels', () => {
   const chart = scene({ timeScaleRightOffsetPixels: 16 });
   expect(chart.lastPoint?.x).toBe(chart.plot.width - 18);

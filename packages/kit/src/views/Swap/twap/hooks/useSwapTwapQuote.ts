@@ -26,6 +26,7 @@ import {
   clampSwapTwapProtectionPercent,
   getSwapTwapProtectionTier,
   getSwapTwapTotalDurationSeconds,
+  isSwapTwapProtectionPercentInRange,
   validateSwapTwapForm,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import {
@@ -380,8 +381,7 @@ export function useSwapTwapQuote({
       numberOfParts > SWAP_TWAP_MAX_PARTS ||
       !Number.isInteger(intervalSeconds) ||
       intervalSeconds < SWAP_TWAP_MIN_INTERVAL_SECONDS ||
-      !Number.isFinite(priceProtectionPercent) ||
-      priceProtectionPercent <= 0
+      !isSwapTwapProtectionPercentInRange(priceProtectionPercent)
     ) {
       return false;
     }

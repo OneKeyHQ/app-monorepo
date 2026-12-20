@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { forwardRef, useMemo, useState } from 'react';
 
 import {
   Icon,
@@ -10,6 +10,7 @@ import {
   getFontSize,
 } from '@onekeyhq/components';
 import type { IInputRef } from '@onekeyhq/components';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { ISwapTokenBase } from '@onekeyhq/shared/types/swap/types';
 
 export const COMPACT_RATE_MIN_FONT_SIZE = 13;
@@ -52,6 +53,121 @@ export function resolveCompactRateFontSize({
   return Math.min(defaultFontSize, COMPACT_RATE_MIN_FONT_SIZE);
 }
 
+// Keep a single editable value. A native TextInput can stay scrolled to the
+// last digit after blur, so only the idle display is allowed to ellipsize.
+export const CompactRateNumberInput = forwardRef<
+  IInputRef,
+  {
+    testID: string;
+    boxTestID?: string;
+    loadingTestID: string;
+    value: string;
+    fontSize: number;
+    editable?: boolean;
+    loading?: boolean;
+    onChangeText: (text: string) => void;
+    onFocus?: () => void;
+    onBlur?: () => void;
+  }
+>(function CompactRateNumberInput(
+  {
+    testID,
+    boxTestID,
+    loadingTestID,
+    value,
+    fontSize,
+    editable,
+    loading,
+    onChangeText,
+    onFocus,
+    onBlur,
+  },
+  ref,
+) {
+  const [focused, setFocused] = useState(false);
+  const [width, setWidth] = useState(0);
+  const busy = loading && !focused;
+  const display = platformEnv.isNative && !focused && !busy && !!value;
+  const size = focused
+    ? fontSize
+    : resolveCompactRateFontSize({
+        text: value,
+        availableWidth: width,
+        defaultFontSize: fontSize,
+      });
+  return (
+    <XStack
+      testID={boxTestID}
+      flex={1}
+      minWidth={0}
+      height={36}
+      alignItems="center"
+      onLayout={(event) => setWidth(Math.floor(event.nativeEvent.layout.width))}
+    >
+      <Input
+        ref={ref}
+        testID={testID}
+        value={value}
+        editable={editable}
+        keyboardType="decimal-pad"
+        autoScrollToTop={false}
+        size="small"
+        height={36}
+        fontFamily="$body"
+        fontWeight="600"
+        fontSize={size}
+        maxFontSizeMultiplier={1.2}
+        px="$0"
+        textAlign="right"
+        placeholder={focused || busy ? '' : '--'}
+        placeholderTextColor="$textPlaceholder"
+        {...((display || busy) && { color: 'transparent' })}
+        containerProps={{
+          flex: 1,
+          minWidth: 0,
+          borderWidth: 0,
+          bg: 'transparent',
+        }}
+        onChangeText={onChangeText}
+        onFocus={() => {
+          setFocused(true);
+          onFocus?.();
+        }}
+        onBlur={() => {
+          setFocused(false);
+          onBlur?.();
+        }}
+      />
+      {busy || display ? (
+        <Stack
+          position="absolute"
+          left={0}
+          right={0}
+          pointerEvents="none"
+          aria-hidden
+        >
+          {busy ? (
+            <Stack testID={loadingTestID} alignItems="center">
+              <Spinner size="small" color="$iconSubdued" />
+            </Stack>
+          ) : (
+            <SizableText
+              fontSize={size}
+              fontWeight="600"
+              maxFontSizeMultiplier={1.2}
+              textAlign="right"
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              {value}
+            </SizableText>
+          )}
+        </Stack>
+      ) : null}
+    </XStack>
+  );
+});
+
 interface ILimitRateInputProps {
   fromTokenInfo?: ISwapTokenBase;
   toTokenInfo?: ISwapTokenBase;
@@ -61,6 +177,7 @@ interface ILimitRateInputProps {
   inputRate?: string;
   compact?: boolean;
   narrow?: boolean;
+  wrapPrefix?: boolean;
   loading?: boolean;
   editable?: boolean;
   onFocus?: () => void;
@@ -77,14 +194,13 @@ const LimitRateInput = ({
   inputRate,
   compact,
   narrow,
+  wrapPrefix,
   loading,
   editable,
   onFocus,
   onBlur,
   testID,
 }: ILimitRateInputProps) => {
-  const inputRef = useRef<IInputRef>(null);
-  const [inputBoxWidth, setInputBoxWidth] = useState(0);
   const compactNarrow = Boolean(compact && narrow);
   const currency = useMemo(
     () => ({
@@ -97,15 +213,6 @@ const LimitRateInput = ({
     }),
     [fromTokenInfo, toTokenInfo, reverse],
   );
-  const baseFontSize = getFontSize(compact ? '$headingXl' : '$heading3xl');
-  const resolvedFontSize = compactNarrow
-    ? resolveCompactRateFontSize({
-        text: inputRate,
-        availableWidth: inputBoxWidth,
-        defaultFontSize: baseFontSize,
-      })
-    : baseFontSize;
-
   let prefixPaddingRight: '$1' | '$1.5' | '$3' = '$3';
   if (compactNarrow) {
     prefixPaddingRight = '$1';
@@ -113,106 +220,79 @@ const LimitRateInput = ({
     prefixPaddingRight = '$1.5';
   }
 
-  let reverseChipProps:
-    | {
-        maxWidth: '24%' | '28%';
-        minHeight: number;
-        hitSlop: { top: number; bottom: number; left: number; right: number };
-      }
-    | undefined;
-  if (compactNarrow) {
-    reverseChipProps = {
-      maxWidth: '24%',
-      minHeight: 36,
-      hitSlop: { top: 6, bottom: 6, left: 4, right: 4 },
-    };
-  } else if (compact) {
-    reverseChipProps = {
-      maxWidth: '28%',
-      minHeight: 36,
-      hitSlop: { top: 6, bottom: 6, left: 6, right: 6 },
-    };
-  }
-
+  const hitSlop = compactNarrow ? 4 : 6;
+  const prefixWidth = compactNarrow ? '36%' : '34%';
+  const unitWidth = compactNarrow ? '32%' : '28%';
   return (
     <XStack
       testID={testID}
       gap="$1"
       alignItems="center"
       {...(compact && { flex: 1, minWidth: 0 })}
+      {...(wrapPrefix && { flexWrap: 'wrap' })}
     >
       <SizableText
-        size="$bodyMd"
+        size={compactNarrow ? '$bodySm' : '$bodyMd'}
         color={compactNarrow ? '$textSubdued' : '$text'}
         numberOfLines={1}
         flexShrink={0}
         maxFontSizeMultiplier={compact ? 1.2 : undefined}
-        {...(compact && { maxWidth: compactNarrow ? '28%' : '34%' })}
+        {...(compact && !wrapPrefix && { maxWidth: prefixWidth })}
+        {...(wrapPrefix && { width: '100%', ellipsizeMode: 'middle' })}
         paddingRight={prefixPaddingRight}
       >
-        {fromTokenInfo ? `1 ${currency.from} = ` : '-'}
+        {fromTokenInfo ? `1 ${currency.from} =${compact ? '' : ' '}` : '-'}
       </SizableText>
-      <XStack
-        flex={1}
-        minWidth={0}
-        alignItems="center"
-        testID={testID ? `${testID}-input-box` : undefined}
-        onLayout={
-          compactNarrow
-            ? (event) => {
-                const nextWidth = Math.floor(event.nativeEvent.layout.width);
-                setInputBoxWidth((prev) =>
-                  prev === nextWidth ? prev : nextWidth,
-                );
-              }
-            : undefined
-        }
-      >
-        <Input
-          ref={inputRef}
-          testID="swap-currency-input"
+      {compact ? (
+        <CompactRateNumberInput
           key={`${currency.from}-${currency.to}`}
-          autoScrollTopDelayMs={2500}
-          keyboardType="decimal-pad"
-          fontSize={resolvedFontSize}
-          fontWeight="600"
-          height={compact ? 36 : '$14'}
-          size={compact ? 'small' : 'large'}
-          maxFontSizeMultiplier={compact ? 1.2 : undefined}
-          {...(compact && {
-            px: '$0',
-            fontFamily: '$body',
-            opacity: loading ? 0 : 1,
-          })}
+          testID="swap-currency-input"
+          boxTestID={testID ? `${testID}-input-box` : undefined}
+          loadingTestID="swap-twap-rate-loading"
+          value={inputRate ?? ''}
           editable={editable}
+          loading={loading}
+          fontSize={getFontSize('$headingXl')}
+          onChangeText={onChangeText}
           onFocus={onFocus}
           onBlur={onBlur}
-          focusVisibleStyle={undefined}
-          containerProps={{
-            flex: 1,
-            borderWidth: 0,
-            ...(compact && { minWidth: 0, bg: 'transparent' }),
-          }}
-          onChangeText={onChangeText}
-          textAlign="right"
-          value={inputRate ?? ''}
-          placeholder={editable === false ? '--' : '0.0'}
         />
-        {loading ? (
-          <Stack
-            position="absolute"
-            right="$1"
-            pointerEvents="none"
-            testID="swap-twap-rate-loading"
-          >
-            <Spinner size="small" color="$iconSubdued" />
-          </Stack>
-        ) : null}
-      </XStack>
+      ) : (
+        <XStack
+          flex={1}
+          minWidth={0}
+          alignItems="center"
+          testID={testID ? `${testID}-input-box` : undefined}
+        >
+          <Input
+            testID="swap-currency-input"
+            key={`${currency.from}-${currency.to}`}
+            autoScrollTopDelayMs={2500}
+            keyboardType="decimal-pad"
+            fontSize={getFontSize('$heading3xl')}
+            fontWeight="600"
+            height="$14"
+            size="large"
+            editable={editable}
+            onFocus={onFocus}
+            onBlur={onBlur}
+            focusVisibleStyle={undefined}
+            containerProps={{ flex: 1, borderWidth: 0 }}
+            onChangeText={onChangeText}
+            textAlign="right"
+            value={inputRate ?? ''}
+            placeholder={editable === false ? '--' : '0.0'}
+          />
+        </XStack>
+      )}
       {toTokenInfo ? (
         <XStack
           testID={testID ? `${testID}-reverse` : undefined}
-          {...reverseChipProps}
+          {...(compact && {
+            maxWidth: wrapPrefix ? '48%' : unitWidth,
+            minHeight: 36,
+            hitSlop: { top: 6, bottom: 6, left: hitSlop, right: hitSlop },
+          })}
           cursor="pointer"
           gap="$1"
           onPress={(event) => {
@@ -223,7 +303,7 @@ const LimitRateInput = ({
           justifyContent="center"
         >
           <SizableText
-            size="$bodyMd"
+            size={compactNarrow ? '$bodySm' : '$bodyMd'}
             maxFontSizeMultiplier={compact ? 1.2 : undefined}
             {...(compact && { flexShrink: 1, numberOfLines: 1 })}
           >
