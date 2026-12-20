@@ -1620,11 +1620,21 @@ export function UniversalWithdraw({
     setPendingEthenaCooldownUnstake(false);
     setCheckoutAmountMessage('');
     setCheckAmountAlerts([]);
+    // The last stake's answer too: where the form reads an answer whatever
+    // it was asked for, it would stand for this stake until its own came
+    setTransactionConfirmation(undefined);
+    setResolvedRequestKey(undefined);
+    setResolvedQuoteScope(undefined);
+    // And its withdrawal still on the way: the button is this stake's
+    setLoading(false);
   }
+  const amountSeedRef = useRef(amountSeed);
   useLayoutEffect(() => {
+    amountSeedRef.current = amountSeed;
     withdrawAllRef.current = false;
     manualWithdrawTypeRef.current = undefined;
     ethenaCooldownCompletedRef.current = false;
+    loadingOwnerRef.current = undefined;
   }, [amountSeed]);
 
   const estimateAction = getWithdrawEstimateStep({
@@ -1832,7 +1842,8 @@ export function UniversalWithdraw({
     !isFeeEstimateLoading &&
     !estimateFeeResp;
   const retryFeeEstimate = useCallback(() => {
-    void runFeeEstimate();
+    // An estimate that fails again is on the row already, with Retry
+    runFeeEstimate().catch(() => undefined);
   }, [runFeeEstimate]);
   const [lastFeeScope, setLastFeeScope] = useState<string>();
   if (
@@ -1959,6 +1970,7 @@ export function UniversalWithdraw({
       }
       sendAttemptRef.current += 1;
       const sendAttempt = sendAttemptRef.current;
+      const pressedSeed = amountSeedRef.current;
       const isResultCurrent =
         requiresConfirmedWithdrawal || workflowHandoff
           ? () => isSendScopeCurrent() && sendAttemptRef.current === sendAttempt
@@ -2066,7 +2078,10 @@ export function UniversalWithdraw({
           started === false ||
           (workflowHandoff && !workflowRegistered) ||
           !isPolicyCurrent() ||
-          (isActionCurrent && !isActionCurrent())
+          (isActionCurrent && !isActionCurrent()) ||
+          // Another stake was picked while this one's withdrawal was on its
+          // way: what follows a withdrawal is not for the stake now picked
+          amountSeedRef.current !== pressedSeed
         ) {
           return;
         }

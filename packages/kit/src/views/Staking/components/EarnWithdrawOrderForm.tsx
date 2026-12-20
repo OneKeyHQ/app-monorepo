@@ -371,12 +371,17 @@ export function EarnWithdrawOrderForm({
 
   const { listRef, onListLayout, onListScroll, onRowLayout, markPressed } =
     useRevealPickedOrder(pickedIdentity);
+  // The withdrawal being prepared, until its confirmation opens. It is for
+  // the stake it was pressed for: another stake picked meanwhile ends it
+  // there, so its confirmation never opens over the stake now picked
+  const preparingWithdrawRef = useRef<AbortController | null>(null);
   const handlePick = useCallback(
     (id: string) => {
+      if (id !== pickedIdentity) preparingWithdrawRef.current?.abort();
       markPressed(id);
       setPickedId(id);
     },
-    [markPressed],
+    [markPressed, pickedIdentity],
   );
 
   const withdrawApprove = protocolInfo.withdrawApprove;
@@ -447,46 +452,53 @@ export function EarnWithdrawOrderForm({
       withdrawAbortRef.current?.abort();
       const abortController = new AbortController();
       withdrawAbortRef.current = abortController;
-      return handleWithdraw({
-        amount,
-        identity: pickedIdentity,
-        protocolVault: earnUtils.shouldSendEarnProtocolVault({
-          providerName: provider,
-        })
-          ? vault
-          : undefined,
-        symbol,
-        provider,
-        stakingInfo: {
-          label: EEarnLabels.Withdraw,
-          protocol: earnUtils.getEarnProviderName({ providerName: provider }),
-          protocolLogoURI: protocolInfo.providerDetail.logoURI,
-          tags: [protocolInfo.stakeTag || ''],
-        },
-        withdrawAll,
-        effectiveApy,
-        utm,
-        // Stakefish: signature and message for withdraw all
-        withdrawSignature: signature,
-        withdrawMessage: message,
-        isTaskIntentCurrent,
-        withdrawType,
-        signal: abortController.signal,
-        isActionCurrent,
-        isSendCurrent,
-        isResultCurrent,
-        taskAccountAddress:
-          taskAccountAddress ??
-          (protocolInfo.earnAccount?.accountId === accountId &&
-          protocolInfo.earnAccount.networkId === networkId
-            ? protocolInfo.earnAccount.accountAddress
-            : undefined),
-        workflowHandoff,
-        onSuccess: (_txs, result) => {
-          void reloadList();
-          onDone?.({ amount, claimableAt: result?.claimableAt });
-        },
-      });
+      preparingWithdrawRef.current = abortController;
+      try {
+        return await handleWithdraw({
+          amount,
+          identity: pickedIdentity,
+          protocolVault: earnUtils.shouldSendEarnProtocolVault({
+            providerName: provider,
+          })
+            ? vault
+            : undefined,
+          symbol,
+          provider,
+          stakingInfo: {
+            label: EEarnLabels.Withdraw,
+            protocol: earnUtils.getEarnProviderName({ providerName: provider }),
+            protocolLogoURI: protocolInfo.providerDetail.logoURI,
+            tags: [protocolInfo.stakeTag || ''],
+          },
+          withdrawAll,
+          effectiveApy,
+          utm,
+          // Stakefish: signature and message for withdraw all
+          withdrawSignature: signature,
+          withdrawMessage: message,
+          isTaskIntentCurrent,
+          withdrawType,
+          signal: abortController.signal,
+          isActionCurrent,
+          isSendCurrent,
+          isResultCurrent,
+          taskAccountAddress:
+            taskAccountAddress ??
+            (protocolInfo.earnAccount?.accountId === accountId &&
+            protocolInfo.earnAccount.networkId === networkId
+              ? protocolInfo.earnAccount.accountAddress
+              : undefined),
+          workflowHandoff,
+          onSuccess: (_txs, result) => {
+            void reloadList();
+            onDone?.({ amount, claimableAt: result?.claimableAt });
+          },
+        });
+      } finally {
+        if (preparingWithdrawRef.current === abortController) {
+          preparingWithdrawRef.current = null;
+        }
+      }
     },
     [
       accountId,
