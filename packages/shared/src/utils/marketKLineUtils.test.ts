@@ -343,6 +343,33 @@ describe('divideMarketKLineCloses', () => {
     expect(rates.at(-1)).toEqual([t0 + 2999 * day, 100]);
   });
 
+  it.each([0, -1])(
+    'pairs nearby daily closes after skipping an early tick at the All point cap (base offset %s s)',
+    (baseOffset) => {
+      const day = 86_400;
+      const base: [number, number][] = [
+        [t0, 100],
+        [t0 + 0.5 * day, 100],
+        [t0 + day + baseOffset, 200],
+      ];
+      const quote: [number, number][] = [
+        [t0, 100],
+        [t0 + day + 1, 200],
+      ];
+      for (let d = 2; d <= 2999; d += 1) {
+        base.push([t0 + d * day, 100]);
+        quote.push([t0 + d * day, 100]);
+      }
+      const forward = divideMarketKLineCloses({ base, quote });
+      const reversed = divideMarketKLineCloses({ base: quote, quote: base });
+      expect(forward).toHaveLength(3000);
+      expect(forward[1]).toEqual([t0 + day + 1, 1]);
+      expect(forward.at(-1)).toEqual([t0 + 2999 * day, 1]);
+      expect(forward.every(([, price]) => price === 1)).toBe(true);
+      expect(reversed).toEqual(forward);
+    },
+  );
+
   it('samples the entire All history when the point cap widens the step', () => {
     const base = Array.from({ length: 5000 }, (_, i): [number, number] => [
       t0 + i * 60,

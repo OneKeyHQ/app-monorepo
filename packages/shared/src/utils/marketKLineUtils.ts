@@ -126,15 +126,26 @@ function nextPairedClose(
   quoteIndex: number,
   halfBucket: number,
   end: number,
+  minTime: number,
 ) {
-  const a = base[baseIndex][0];
-  const b = quote[quoteIndex][0];
-  const earlier = Math.min(a, b);
-  const later = Math.max(a, b);
-  const gap = later - earlier;
-  if (gap > halfBucket || later > end) return earlier;
-  const following = a < b ? base[baseIndex + 1] : quote[quoteIndex + 1];
-  return following && following[0] - later < gap ? earlier : later;
+  let b = baseIndex;
+  let q = quoteIndex;
+  while (b < base.length && q < quote.length) {
+    const a = base[b][0];
+    const bTime = quote[q][0];
+    const earlier = Math.min(a, bTime);
+    const later = Math.max(a, bTime);
+    const gap = later - earlier;
+    let next = earlier;
+    if (gap <= halfBucket && later <= end) {
+      const following = a < bTime ? base[b + 1] : quote[q + 1];
+      if (!following || following[0] - later >= gap) next = later;
+    }
+    if (next >= minTime) return next;
+    while (b < base.length && base[b][0] <= next) b += 1;
+    while (q < quote.length && quote[q][0] <= next) q += 1;
+  }
+  return Infinity;
 }
 
 // Both renderers give each step equal width. Sample the last known closes
@@ -192,6 +203,7 @@ export function divideMarketKLineCloses({
   let quoteCursor = 0;
   for (let i = 0; i < MAX_FILLED_KLINE_POINTS; i += 1) {
     if (sharedGrid && i > 0) {
+      const minTime = end - (MAX_FILLED_KLINE_POINTS - 1 - i) * step;
       const next = nextPairedClose(
         sortedBase,
         sortedQuote,
@@ -199,9 +211,9 @@ export function divideMarketKLineCloses({
         quoteCursor + 1,
         halfBucket,
         end,
+        minTime,
       );
-      const remainingSlots = MAX_FILLED_KLINE_POINTS - 1 - i;
-      if (next <= time + halfBucket && end - next <= remainingSlots * step) {
+      if (next <= time + halfBucket) {
         time = next;
       }
     }
