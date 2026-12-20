@@ -13,8 +13,8 @@ export const ROWS_HEIGHT_MS = 200;
  * group's positions, a card's further rows). It opens and closes with a
  * height ease and stays drawn while its space closes; closed, it is gone, so
  * nothing in it can take the keyboard's focus. Its own padding goes inside,
- * so that closes with it. Kept apart from the form's summary so that a list
- * takes the fold without the forms
+ * so that closes with it. It lives with the shared components, apart from the
+ * Staking forms, so that a list takes the fold without the forms
  */
 export function EarnFormFold({
   shows,

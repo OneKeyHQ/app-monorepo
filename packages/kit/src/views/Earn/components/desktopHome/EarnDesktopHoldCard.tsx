@@ -16,9 +16,9 @@ import {
   useMedia,
 } from '@onekeyhq/components';
 import { Currency } from '@onekeyhq/kit/src/components/Currency';
+import { EarnFormFold } from '@onekeyhq/kit/src/components/EarnFormFold';
 import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
 import { convertFiat } from '@onekeyhq/kit/src/utils/fiatConvert';
-import { EarnFormFold } from '@onekeyhq/kit/src/views/Staking/components/UniversalStake/EarnFormFold';
 import {
   useCurrencyPersistAtom,
   useSettingsPersistAtom,
