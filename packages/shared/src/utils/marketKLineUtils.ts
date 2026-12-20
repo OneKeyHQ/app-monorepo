@@ -146,12 +146,15 @@ export function divideMarketKLineCloses({
     Math.ceil(span / (MAX_FILLED_KLINE_POINTS - 1)),
     Math.min(interval, span),
   );
-  const sharedStart =
-    !intervalSeconds &&
-    sortedBase.some(([time]) => time === start) &&
-    sortedQuote.some(([time]) => time === start);
-  const steps = sharedStart ? Math.round(span / step) : Math.floor(span / step);
-  const first = sharedStart ? start : end - steps * step;
+  const followsGrid = (points: [number, number][]) =>
+    points.some(([time]) => time === start) &&
+    points.every(
+      ([time]) => time <= start || time >= end || (time - start) % step === 0,
+    );
+  const sharedGrid =
+    !intervalSeconds && followsGrid(sortedBase) && followsGrid(sortedQuote);
+  const steps = sharedGrid ? Math.round(span / step) : Math.floor(span / step);
+  const first = sharedGrid ? start : end - steps * step;
   const rates: [number, number][] = [];
   let baseCursor = 0;
   let quoteCursor = 0;

@@ -172,6 +172,27 @@ describe('divideMarketKLineCloses', () => {
     },
   );
 
+  it('does not pair a fresh close with a stale one when only the first tick lines up', () => {
+    const base: [number, number][] = [
+      [t0, 10],
+      [t0 + 60, 10],
+      [t0 + 120, 20],
+      [t0 + 180, 10],
+      [t0 + 240, 10],
+      [t0 + 300, 10],
+    ];
+    const quote: [number, number][] = [
+      [t0, 10],
+      [t0 + 61, 10],
+      [t0 + 121, 20],
+      [t0 + 181, 10],
+      [t0 + 241, 10],
+    ];
+    const flat = [1, 61, 121, 181, 241].map((offset) => [t0 + offset, 1]);
+    expect(divideMarketKLineCloses({ base, quote })).toEqual(flat);
+    expect(divideMarketKLineCloses({ base: quote, quote: base })).toEqual(flat);
+  });
+
   it('keeps the overlap end when the point cap widens the step', () => {
     const rates = divideMarketKLineCloses({
       base: [
