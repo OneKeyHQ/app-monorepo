@@ -148,23 +148,27 @@ export function divideMarketKLineCloses({
   );
   const followsGrid = (points: [number, number][]) =>
     points.some(([time]) => time === start) &&
-    points.every(
-      ([time]) => time <= start || time >= end || (time - start) % step === 0,
+    points.some(
+      ([time]) => time > start && time < end && (time - start) % step === 0,
     );
   const sharedGrid =
     !intervalSeconds && followsGrid(sortedBase) && followsGrid(sortedQuote);
   const steps = sharedGrid ? Math.round(span / step) : Math.floor(span / step);
   const first = sharedGrid ? start : end - steps * step;
+  const halfBucket = sharedGrid ? Math.floor((step - 1) / 2) : 0;
   const rates: [number, number][] = [];
   let baseCursor = 0;
   let quoteCursor = 0;
   for (let i = 0; i <= steps; i += 1) {
     const t = i === steps ? end : first + i * step;
-    while (sortedBase[baseCursor + 1]?.[0] <= t) baseCursor += 1;
-    while (sortedQuote[quoteCursor + 1]?.[0] <= t) quoteCursor += 1;
-    const rate = sortedBase[baseCursor][1] / sortedQuote[quoteCursor][1];
+    const cutoff = i === steps ? end : t + halfBucket;
+    while (sortedBase[baseCursor + 1]?.[0] <= cutoff) baseCursor += 1;
+    while (sortedQuote[quoteCursor + 1]?.[0] <= cutoff) quoteCursor += 1;
+    const [baseTime, baseClose] = sortedBase[baseCursor];
+    const [quoteTime, quoteClose] = sortedQuote[quoteCursor];
+    const rate = baseClose / quoteClose;
     if (Number.isFinite(rate) && rate > 0 && Number.isFinite(1 / rate)) {
-      rates.push([t, rate]);
+      rates.push([Math.max(t, baseTime, quoteTime), rate]);
     }
   }
   return rates;

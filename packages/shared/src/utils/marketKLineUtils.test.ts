@@ -193,6 +193,31 @@ describe('divideMarketKLineCloses', () => {
     expect(divideMarketKLineCloses({ base: quote, quote: base })).toEqual(flat);
   });
 
+  it.each([-1, 1])(
+    'keeps a single %s second shift local to its historical close',
+    (offset) => {
+      const base: [number, number][] = [
+        [t0, 10],
+        [t0 + 60, 10],
+        [t0 + 120, 20],
+        [t0 + 180, 10],
+        [t0 + 240, 10],
+        [t0 + 299, 10],
+      ];
+      const quote = base.map<[number, number]>(([time, price]) => [
+        time === t0 + 120 ? time + offset : time,
+        price,
+      ]);
+      const flat = [0, 60, 120 + Math.max(0, offset), 180, 240, 299].map(
+        (time) => [t0 + time, 1],
+      );
+      expect(divideMarketKLineCloses({ base, quote })).toEqual(flat);
+      expect(divideMarketKLineCloses({ base: quote, quote: base })).toEqual(
+        flat,
+      );
+    },
+  );
+
   it('keeps the overlap end when the point cap widens the step', () => {
     const rates = divideMarketKLineCloses({
       base: [
