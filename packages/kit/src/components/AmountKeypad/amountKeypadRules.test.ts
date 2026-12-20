@@ -278,6 +278,11 @@ it('reads an ungrouped keypad decimal in German without multiplying it by 1000',
   try {
     appLocale.intl.locale = 'de';
     expect(parseKeypadAmount('5.125')).toBe('5.125');
+    expect(parseKeypadAmount('5，125')).toBe('5.125');
+    expect(parseKeypadAmount('5。125')).toBe('5.125');
+    expect(parseKeypadAmount('，50')).toBe('.50');
+    expect(parseKeypadAmount('1。234。567')).toBeUndefined();
+    expect(parseKeypadAmount('-，5')).toBeUndefined();
     expect(parseKeypadAmount('5.125 ETH')).toBe('5.125');
     expect(parseKeypadAmount('5,125')).toBe('5.125');
     expect(parseKeypadAmount('1.234,25')).toBe('1234.25');

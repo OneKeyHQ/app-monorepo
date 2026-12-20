@@ -301,3 +301,19 @@ it('preserves a correction undone and redone by the browser as one step after pa
   shortcut(input, 'y');
   expect(read(input)).toEqual(['1000', 4, 4]);
 });
+
+it.each(['，', '。'])(
+  'pastes %s as a decimal separator and preserves the caret',
+  (separator) => {
+    const view = render(<Field initial="" />);
+    const input = view.getByRole('textbox') as HTMLInputElement;
+    expect(paste(input, `${separator}5`)).toBe(false);
+    expect(read(input)).toEqual(['0.5', 3, 3]);
+    input.select();
+    expect(paste(input, `1${separator}5`)).toBe(false);
+    expect(read(input)).toEqual(['1.5', 3, 3]);
+    input.setSelectionRange(1, 2);
+    paste(input, `${separator}2`);
+    expect(read(input)).toEqual(['1.25', 3, 3]);
+  },
+);

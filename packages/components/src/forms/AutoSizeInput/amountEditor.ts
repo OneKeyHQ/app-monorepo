@@ -261,6 +261,10 @@ function readAmountDigits(text: string, decimalSeparator?: string) {
 export function parseKeypadAmount(text: string) {
   // Paste edits a fragment. Keep its leading dot and all zeros until the
   // fragment has been joined to the unselected digits on both sides.
+  // Treat these separators as decimal keys before extracting digits.
+  // Never reinterpret repeated decimal keys as locale grouping.
+  const normalized = text.replace(/[。，]/g, '.');
+  if (normalized !== text) return readAmountDigits(normalized, '.');
   if (!text.includes(',') && text.includes('.')) {
     // A single dot can be a keypad decimal. Multiple dots can only
     // represent a valid number if the locale accepts the grouping.
