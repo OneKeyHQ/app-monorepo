@@ -164,24 +164,39 @@ export function divideMarketKLineCloses({
   );
   const sharedGrid =
     !intervalSeconds &&
+    step <= interval &&
     canAnchorAtOverlapStart(sortedBase, sortedQuote, start, end);
-  const steps = sharedGrid ? Math.round(span / step) : Math.floor(span / step);
-  const first = sharedGrid ? start : end - steps * step;
-  const halfBucket = sharedGrid ? Math.floor((step - 1) / 2) : 0;
+  const halfBucket = Math.floor((step - 1) / 2);
+  let time = sharedGrid ? start : end - Math.floor(span / step) * step;
   const rates: [number, number][] = [];
   let baseCursor = 0;
   let quoteCursor = 0;
-  for (let i = 0; i <= steps; i += 1) {
-    const t = i === steps ? end : first + i * step;
-    const cutoff = i === 0 || i === steps ? t : t + halfBucket;
+  for (let i = 0; i < MAX_FILLED_KLINE_POINTS; i += 1) {
+    let cutoff = time;
+    if (i === MAX_FILLED_KLINE_POINTS - 1) {
+      cutoff = end;
+    } else if (sharedGrid && i > 0) {
+      const nextClose = Math.min(
+        sortedBase[baseCursor + 1][0],
+        sortedQuote[quoteCursor + 1][0],
+      );
+      if (nextClose <= time + halfBucket) {
+        time = nextClose;
+        cutoff = Math.min(nextClose + halfBucket, end);
+      }
+    }
     while (sortedBase[baseCursor + 1]?.[0] <= cutoff) baseCursor += 1;
     while (sortedQuote[quoteCursor + 1]?.[0] <= cutoff) quoteCursor += 1;
     const [baseTime, baseClose] = sortedBase[baseCursor];
     const [quoteTime, quoteClose] = sortedQuote[quoteCursor];
+    time = Math.max(time, baseTime, quoteTime);
     const rate = baseClose / quoteClose;
     if (Number.isFinite(rate) && rate > 0 && Number.isFinite(1 / rate)) {
-      rates.push([Math.max(t, baseTime, quoteTime), rate]);
+      rates.push([time, rate]);
     }
+    if (time >= end) break;
+
+    time = Math.min(time + step, end);
   }
   return rates;
 }

@@ -261,6 +261,59 @@ describe('divideMarketKLineCloses', () => {
     ]);
   });
 
+  it('retains the first daily low just after a sparse leg opens', () => {
+    const day = 86_400;
+    const base: [number, number][] = [
+      [t0, 100],
+      [t0 + day, 50],
+      [t0 + 2 * day, 100],
+      [t0 + 3 * day, 100],
+    ];
+    const quote: [number, number][] = [
+      [t0 + day - 1, 1],
+      [t0 + 3 * day, 1],
+    ];
+    expect(divideMarketKLineCloses({ base, quote })).toContainEqual([
+      t0 + day,
+      50,
+    ]);
+    expect(
+      divideMarketKLineCloses({ base: quote, quote: base }),
+    ).toContainEqual([t0 + day, 0.02]);
+  });
+
+  it.each([-1, 1])(
+    'pairs closes with %s second skew after a half-length opening interval',
+    (skew) => {
+      const base = [0, 30, 90, 150, 210, 270, 330].map<[number, number]>(
+        (time) => [t0 + time, time === 90 ? 20 : 10],
+      );
+      const quote = base.map<[number, number]>(([time, price]) => [
+        price === 20 ? time + skew : time,
+        price,
+      ]);
+      const flat = base.map(([time, price]) => [
+        price === 20 ? time + Math.max(skew, 0) : time,
+        1,
+      ]);
+      expect(divideMarketKLineCloses({ base, quote })).toEqual(flat);
+      expect(divideMarketKLineCloses({ base: quote, quote: base })).toEqual(
+        flat,
+      );
+    },
+  );
+
+  it('samples the entire All history when the point cap widens the step', () => {
+    const base = Array.from({ length: 5000 }, (_, i): [number, number] => [
+      t0 + i * 60,
+      10,
+    ]);
+    const rates = divideMarketKLineCloses({ base, quote: base });
+    expect(rates.length).toBeLessThanOrEqual(3000);
+    expect(rates.at(-1)).toEqual([t0 + 4999 * 60, 1]);
+    expect(rates.at(-2)?.[0]).toBeGreaterThanOrEqual(t0 + 4997 * 60);
+  });
+
   it('keeps the overlap end when the point cap widens the step', () => {
     const rates = divideMarketKLineCloses({
       base: [
