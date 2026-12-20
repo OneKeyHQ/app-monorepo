@@ -236,12 +236,15 @@ jest.mock('@onekeyhq/kit/src/components/StockPriceLineChart', () => ({
   StockPriceLineChart: ({
     height,
     referenceLine,
+    priceFormatBase,
   }: {
     height: number;
+    priceFormatBase: number;
     referenceLine?: { price: number; inlineLabel?: { text: string } };
   }) => (
     <div
       data-testid="desktop rate"
+      data-base={priceFormatBase}
       data-height={height}
       data-label={referenceLine?.inlineLabel?.text}
     >
@@ -255,13 +258,13 @@ jest.mock(
     PriceChangePercentage: () => null,
   }),
 );
+const mockDefaultPoints = [
+  [100, 0.9],
+  [200, 1.1],
+];
+let mockPoints = mockDefaultPoints;
 jest.mock('./hooks/useTwapPairRateChart', () => ({
-  useTwapPairRateChart: () => ({
-    points: [
-      [100, 0.9],
-      [200, 1.1],
-    ],
-  }),
+  useTwapPairRateChart: () => ({ points: mockPoints }),
 }));
 jest.mock('./components/TwapOrderListPanel', () => {
   const { SwapOrderTabsPanel } = jest.requireActual<
@@ -366,6 +369,7 @@ describe('the TWAP orders on a tablet', () => {
     mockTablet = false;
     jest.clearAllMocks();
     mockOrders = [];
+    mockPoints = mockDefaultPoints;
   });
 
   it.each([
@@ -414,6 +418,18 @@ describe('the TWAP orders on a tablet', () => {
     view.rerender(container(UPRIGHT));
     expect(shown()).toEqual(['lists']);
     expect(mockListMounts).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows multiple ticks even when a stable pair moves by less than 0.0001', () => {
+    mockPoints = [
+      [100, 1.000_021],
+      [200, 1.000_069],
+    ];
+    render(container(LANDSCAPE));
+    const base = Number(
+      screen.getByTestId('desktop rate').getAttribute('data-base'),
+    );
+    expect(1 / base).toBeLessThan(0.000_01);
   });
 
   it('places the third-party notice directly below the action button and above the lists on phones', () => {

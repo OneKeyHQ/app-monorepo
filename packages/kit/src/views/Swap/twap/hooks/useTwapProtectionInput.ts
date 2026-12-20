@@ -7,6 +7,7 @@ import {
   useSwapTwapProtectionDraftAtom,
   useSwapTwapRateInvertedAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
+import { formatLocalizedNumberString } from '@onekeyhq/shared/src/utils/numberUtils';
 import {
   SWAP_TWAP_MAX_PROTECTION_PERCENT,
   SWAP_TWAP_MIN_PROTECTION_PERCENT,
@@ -90,7 +91,14 @@ export function useTwapProtectionInput({
   }, [storedDraft, draft, resetDraft]);
 
   const rawError = draft && getInputError(draft.field, draft.text);
-  const rateDraft = draft?.field === 'rate' ? draft : undefined;
+  const fixedRate =
+    protectionRate && getTwapProtectionRateText(protectionRate, toIsBase);
+  const displayedRate =
+    fixedRate ??
+    bound?.priceText ??
+    (bound ? new BigNumber(bound.price).precision(8).toFixed() : '');
+  const rateDraft =
+    draft?.field === 'rate' && !draft.displayOnly ? draft : undefined;
   const requested = rateDraft
     ? { rate: rateDraft.text, toIsBase: rateDraft.toIsBase }
     : protectionRate;
@@ -136,11 +144,55 @@ export function useTwapProtectionInput({
     percentText = validation?.previewPercent ?? '';
   }
 
+  const settled = useDebounce(draft, 300);
+  const loading = draft && !draft.blurred && draft !== settled;
+  let protection = invalid ? undefined : bound;
+  if (protection?.estimated && fixedRate) {
+    protection = {
+      estimated: true,
+      price: Number(fixedRate),
+      priceText: fixedRate,
+    };
+  }
+  let rate = displayedRate;
+  if (
+    draft?.displayOnly &&
+    draft.toIsBase === toIsBase &&
+    new BigNumber(draft.text).eq(displayedRate)
+  ) {
+    rate = draft.text;
+  } else if (rateDraft) {
+    if (rateDraft.toIsBase === toIsBase) {
+      rate = rateDraft.text;
+    } else {
+      rate = rawError
+        ? ''
+        : getTwapProtectionRateText(
+            { rate: rateDraft.text, toIsBase: rateDraft.toIsBase },
+            toIsBase,
+            validation?.error
+              ? new BigNumber(rateDraft.text).precision() + 1
+              : undefined,
+          );
+    }
+  } else if (draft && invalid) {
+    rate = '';
+  }
+
   const change = (field: IProtectionField, raw: string) => {
-    let text = raw
-      .trim()
-      .replace(',', '.')
-      .replace(/^[−－]/, '-');
+    const trimmed = raw.trim().replace(/^[−－]/, '-');
+    // A pasted grouped integer can look like a decimal with three places.
+    // Keep the previous terms instead of guessing the scale of a price.
+    if (
+      field === 'rate' &&
+      /^-?[1-9]\d{0,2}[.,]\d{3}$/.test(trimmed) &&
+      trimmed === formatLocalizedNumberString(trimmed.replace(/[.,]/, '')) &&
+      !rate.startsWith(trimmed.slice(0, -3))
+    ) {
+      resetDraft();
+      return;
+    }
+    let text = trimmed.replace(',', '.');
     if (!/^-?\d*\.?\d*$/.test(text)) {
       resetDraft();
       return;
@@ -155,40 +207,12 @@ export function useTwapProtectionInput({
     } else if (!rateEditable) {
       return;
     }
-    setDraft({ field, text, toIsBase, pairKey });
+    // A trailing zero or re-paste of a rounded reciprocal is a formatting
+    // edit. Never submit it as a less precise fixed price, even after a poll.
+    const displayOnly =
+      field === 'rate' && new BigNumber(text).eq(displayedRate);
+    setDraft({ field, text, toIsBase, pairKey, displayOnly });
   };
-
-  const settled = useDebounce(draft, 300);
-  const loading = draft && !draft.blurred && draft !== settled;
-  const fixedRate =
-    protectionRate && getTwapProtectionRateText(protectionRate, toIsBase);
-  let protection = invalid ? undefined : bound;
-  if (protection?.estimated && fixedRate) {
-    protection = {
-      estimated: true,
-      price: Number(fixedRate),
-      priceText: fixedRate,
-    };
-  }
-  let rate = fixedRate ?? '';
-  if (rateDraft) {
-    if (rateDraft.toIsBase === toIsBase) {
-      rate = rateDraft.text;
-    } else {
-      rate = rawError
-        ? ''
-        : getTwapProtectionRateText(
-            { rate: rateDraft.text, toIsBase: rateDraft.toIsBase },
-            toIsBase,
-          );
-    }
-  } else if (draft && invalid) {
-    rate = '';
-  } else if (!fixedRate && protection) {
-    rate =
-      protection.priceText ??
-      new BigNumber(protection.price).precision(8).toFixed();
-  }
 
   return {
     toIsBase,

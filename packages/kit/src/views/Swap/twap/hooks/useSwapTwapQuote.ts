@@ -205,7 +205,11 @@ export function useSwapTwapQuote({
   // These do not move the price and are applied to the quote at hand.
   const termsKey = [
     intervalSeconds,
-    priceProtectionPercent,
+    // A refresh can change the derived percent, but it is not a new user
+    // request. Key retries by the fixed target to avoid a feedback loop.
+    protectionRate
+      ? [protectionRate.toIsBase, protectionRate.rate].join(':')
+      : priceProtectionPercent,
     toAddressInfo.address?.toLowerCase() ?? '',
   ].join('|');
   // `quote` answers the form as it stands, so review never runs on numbers from
@@ -541,7 +545,10 @@ export function useSwapTwapQuote({
   // An error, or a minimum the app cannot recompute, only answers the terms it
   // was asked for. New terms then need a new request.
   const isAnswerForOtherTerms =
-    (!protectionRate || !referenceQuote || !!referenceQuote.errorMessage) &&
+    (!protectionRate ||
+      !!rateTerms?.minPartLimit ||
+      !referenceQuote ||
+      !!referenceQuote.errorMessage) &&
     !quote &&
     quoteState?.contextKey === contextKey &&
     quoteState.termsKey !== termsKey;

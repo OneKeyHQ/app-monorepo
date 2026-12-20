@@ -831,6 +831,44 @@ describe('useSwapTwapQuote', () => {
     expect(mockFetchTwapQuote).toHaveBeenCalledTimes(2);
   });
 
+  it.each([true, false])(
+    'retries a fixed rate once when a stricter minimum cannot be reused (recovers: %s)',
+    async (recovers) => {
+      mockFetchTwapQuote.mockImplementation(async (params) => {
+        if (recovers && params.timeBetweenParts === 14_400)
+          return buildScheduledQuote(params);
+        const minimum =
+          BigInt(minPartLimitAt(params.priceProtectionPercent)) + 1n;
+        return buildScheduledQuote(params, minimum.toString());
+      });
+      const { result, rerender } = renderHook(() => useSwapTwapQuote());
+      await flushQuoteDebounce();
+      act(() =>
+        result.current.handlePriceProtectionChange(6.02, true, {
+          rate: '1500',
+          toIsBase: true,
+        }),
+      );
+      mockIntervalSeconds = 14_400;
+      rerender();
+      expect(result.current.quote).toBeUndefined();
+      await flushQuoteDebounce();
+      await flushQuoteDebounce();
+      expect(mockFetchTwapQuote).toHaveBeenCalledTimes(2);
+      expect(mockFetchTwapQuote).toHaveBeenLastCalledWith(
+        expect.objectContaining({ timeBetweenParts: 14_400 }),
+      );
+      if (recovers) {
+        expect(result.current.quote?.quoteResultCtx?.cowTwap).toMatchObject({
+          timeBetweenParts: 14_400,
+          minPartLimit: '1000000000000000',
+        });
+      } else {
+        expect(result.current.quote).toBeUndefined();
+      }
+    },
+  );
+
   it('retries an interval error for a fixed rate once after the schedule changes', async () => {
     mockFetchTwapQuote.mockResolvedValue(
       buildErrorAnswer('twap__interval_invalid'),

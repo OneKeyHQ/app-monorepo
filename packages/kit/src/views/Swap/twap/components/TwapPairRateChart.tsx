@@ -40,15 +40,24 @@ import { resolveTwapMarketRate } from '../utils/twapDisplayUtils';
 import type { ITwapPairRateRange } from '../hooks/useTwapPairRateChart';
 import type { resolveTwapChartProtection } from '../utils/twapDisplayUtils';
 
-// The axis needs enough decimals for the smallest value it shows, or a rate
-// below 0.01 gets a single 0 tick.
+// Both the magnitude and the spread matter: stable pairs can move by
+// less than 0.0001 over the entire visible window.
 function getPriceFormatBase(points: IMarketTokenChart) {
-  const smallest = Math.min(...points.map(([, value]) => value));
-  if (!Number.isFinite(smallest) || smallest <= 0 || smallest >= 1) {
-    return 10_000;
-  }
-  const decimals = Math.min(14, Math.ceil(-Math.log10(smallest)) + 4);
-  return 10 ** decimals;
+  const values = points.map(([, value]) => value);
+  const low = Math.min(...values);
+  if (!Number.isFinite(low) || low <= 0) return 10_000;
+  const high = Math.max(...values);
+  const spread = high - low;
+  const decimals = Math.max(4, Math.ceil(-Math.log10(low)) + 4);
+  // Keep room for ten tick steps, without repeating eight-digit labels.
+  const tickDecimals =
+    spread > 0
+      ? Math.min(
+          1 - Math.floor(Math.log10(spread)),
+          7 - Math.floor(Math.log10(high)),
+        )
+      : 0;
+  return 10 ** Math.min(14, Math.max(decimals, tickDecimals));
 }
 
 // Align with the default 584px form, excluding the notice below the card.

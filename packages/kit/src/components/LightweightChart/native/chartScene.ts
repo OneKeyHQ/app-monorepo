@@ -479,6 +479,20 @@ function getPriceZoneSplit(
   };
 }
 
+function getPriceZoneBands(
+  zone: NonNullable<ReturnType<typeof getPriceZoneSplit>>,
+  plotHeight: number,
+) {
+  return [
+    { y: 0, height: zone.splitY, muted: zone.side === 'above' },
+    {
+      y: zone.splitY,
+      height: plotHeight - zone.splitY,
+      muted: zone.side === 'below',
+    },
+  ];
+}
+
 function tintColorWithAlpha(targetColor: string, sourceColor: string) {
   const base = colord(sourceColor);
   const tint = colord(targetColor);
@@ -512,7 +526,13 @@ function drawSeriesFill(context: IChartDrawingContext) {
       config.gradientAreaRanges,
     );
     if (config.gradientAreaRanges) {
-      const fillSpans = (spans: [number, number][], topColor: string) => {
+      const fillSpans = (
+        spans: [number, number][],
+        topColor: string,
+        tint?: string,
+      ) => {
+        if (!spans.length) return;
+        const bottomColor = config.theme.bottomColor;
         spans.forEach(([start, end]) => {
           commands.push({
             kind: 'linearGradientRect',
@@ -522,15 +542,44 @@ function drawSeriesFill(context: IChartDrawingContext) {
               width: end - start,
               height: plotHeight - top,
             },
-            colors: [topColor, config.theme.bottomColor],
+            colors: tint
+              ? [
+                  tintColorWithAlpha(tint, topColor),
+                  tintColorWithAlpha(tint, bottomColor),
+                ]
+              : [topColor, bottomColor],
           });
         });
       };
-      fillSpans(gradientSpans, config.theme.topColor);
-      fillSpans(
-        complementAreaFillXSpans(gradientSpans, points[0].x, lastX),
-        config.dottedAreaGradientTopColor ?? config.theme.bottomColor,
+      const dottedSpans = complementAreaFillXSpans(
+        gradientSpans,
+        points[0].x,
+        lastX,
       );
+      const fill = (tint?: string) => {
+        fillSpans(gradientSpans, config.theme.topColor, tint);
+        fillSpans(
+          dottedSpans,
+          config.dottedAreaGradientTopColor ?? config.theme.bottomColor,
+          tint,
+        );
+      };
+      if (zone) {
+        // Clip the same full-height fade on either side so opacity stays
+        // continuous as the protection line moves.
+        for (const { y, height, muted } of getPriceZoneBands(
+          zone,
+          plotHeight,
+        )) {
+          if (height > 0 && y + height > top) {
+            commands.push({ kind: 'clip', rect: { ...plot, y, height } });
+            fill(muted ? zone.color : undefined);
+            commands.push({ kind: 'restore' });
+          }
+        }
+      } else {
+        fill();
+      }
     }
     // Dots fade from the top of the area down: one paint per row, registered
     // once and shared by every column.
@@ -693,27 +742,17 @@ function drawPrimarySeries(context: IChartDrawingContext) {
     const linePoints = getLinePoints(config, points);
     if (zone && config.seriesType === 'dotted-area') {
       const zoneColor = tintColorWithAlpha(zone.color, config.theme.lineColor);
-      const bands = [
-        [
-          zone.side === 'above' ? 'primaryZone' : 'primary',
-          zone.side === 'above' ? zoneColor : config.theme.lineColor,
-          0,
-          zone.splitY,
-        ],
-        [
-          zone.side === 'above' ? 'primary' : 'primaryZone',
-          zone.side === 'above' ? config.theme.lineColor : zoneColor,
-          zone.splitY,
-          plotHeight - zone.splitY,
-        ],
-      ] as const;
-      for (const [id, color, y, h] of bands) {
-        if (h > 0) {
-          commands.push({ kind: 'clip', rect: { ...plot, y, height: h } });
+      for (const { y, height, muted } of getPriceZoneBands(zone, plotHeight)) {
+        if (height > 0) {
+          commands.push({ kind: 'clip', rect: { ...plot, y, height } });
           commands.push({
             kind: 'polyline',
             paint: 'lineStroke',
-            customPaintId: style(id, color, config.lineWidth),
+            customPaintId: style(
+              muted ? 'primaryZone' : 'primary',
+              muted ? zoneColor : config.theme.lineColor,
+              config.lineWidth,
+            ),
             points: linePoints,
           });
           commands.push({ kind: 'restore' });

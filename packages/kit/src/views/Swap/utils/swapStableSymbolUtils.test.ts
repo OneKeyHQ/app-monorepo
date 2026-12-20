@@ -5,6 +5,7 @@ describe('isSwapUsdStableSymbol', () => {
     ['USDC', true],
     ['usdt', true],
     [' DAI ', true],
+    ['gho', true],
     ['USDC.e', true],
     ['ETH', false],
     ['WBTC', false],

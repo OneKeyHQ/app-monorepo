@@ -2,6 +2,7 @@ import BigNumber from 'bignumber.js';
 import { isToday } from 'date-fns';
 
 import type { IBadgeType } from '@onekeyhq/components';
+import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import {
@@ -85,6 +86,13 @@ function resolveTwapRateRatio({
   if (fromBN.isFinite() && fromBN.gt(0) && toBN.isFinite() && toBN.gt(0)) {
     return { numerator: toBN, denominator: fromBN };
   }
+  // The picker and the balance refresh can briefly price the two legs
+  // in different fiat currencies. Only an actual quote is usable then.
+  if (
+    (fromToken?.currency ?? USD_CURRENCY_ID) !==
+    (toToken?.currency ?? USD_CURRENCY_ID)
+  )
+    return undefined;
   const fromPrice = new BigNumber(fromToken?.price ?? '');
   const toPrice = new BigNumber(toToken?.price ?? '');
   if (
@@ -164,6 +172,7 @@ export type ITwapProtectionRate = { rate: string; toIsBase: boolean };
 export function getTwapProtectionRateText(
   target: ITwapProtectionRate,
   toIsBase: boolean,
+  minPrecision = 8,
 ) {
   if (target.toIsBase === toIsBase) return target.rate;
   const rate = new BigNumber(target.rate);
@@ -171,8 +180,8 @@ export function getTwapProtectionRateText(
     new BigNumber(1),
     rate,
     'nearest',
-    // Keep eight significant digits for small reciprocal rates.
-    Math.max(0, (rate.e ?? 0) + 8),
+    // An invalid draft just beyond a boundary must not round back onto it.
+    Math.max(0, (rate.e ?? 0) + Math.max(8, minPrecision)),
   );
 }
 

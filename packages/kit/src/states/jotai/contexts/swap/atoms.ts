@@ -1395,6 +1395,7 @@ export const {
       field: 'rate' | 'percent';
       text: string;
       toIsBase: boolean;
+      displayOnly?: boolean;
       blurred?: boolean;
     }
   | undefined

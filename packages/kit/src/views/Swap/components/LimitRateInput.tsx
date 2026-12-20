@@ -87,6 +87,7 @@ export const CompactRateNumberInput = forwardRef<
   const [focused, setFocused] = useState(false);
   const [width, setWidth] = useState(0);
   const busy = loading && !focused;
+  // inputMode keeps the decimal keypad without Input rewriting pasted commas.
   const display = platformEnv.isNative && !focused && !busy && !!value;
   const size = focused
     ? fontSize
@@ -109,7 +110,7 @@ export const CompactRateNumberInput = forwardRef<
         testID={testID}
         value={value}
         editable={editable}
-        keyboardType="decimal-pad"
+        inputMode="decimal"
         autoScrollToTop={false}
         size="small"
         height={36}

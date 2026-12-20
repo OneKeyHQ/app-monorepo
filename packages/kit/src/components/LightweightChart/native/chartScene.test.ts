@@ -1,3 +1,5 @@
+import { colord } from 'colord';
+
 import {
   buildNativeChartCrosshair,
   buildNativeChartScene,
@@ -691,6 +693,31 @@ it('fills a dotted area with the gradient and leaves dots out of ranges', () => 
   expect(dotXs.some((x) => x < start)).toBe(true);
   expect(dotXs.some((x) => x >= start && x < end)).toBe(false);
 });
+
+it.each(['above', 'below'] as const)(
+  'tints the dotted fill %s the boundary without restarting the fade',
+  (side) => {
+    const chart = scene({
+      seriesType: 'dotted-area',
+      priceZone: { price: 105, color: '#888', side },
+      gradientAreaRanges: [],
+      dottedAreaGradientTopColor: '#00834714',
+    });
+    const gradients = chart.commands.flatMap((cmd) =>
+      cmd.kind === 'linearGradientRect' ? [cmd] : [],
+    );
+    expect(gradients).toHaveLength(2);
+    expect(gradients[0].rect).toEqual(gradients[1].rect);
+    const muted = gradients[side === 'above' ? 0 : 1];
+    const normal = gradients[side === 'above' ? 1 : 0];
+    expect(normal.colors[0]).toBe('#00834714');
+    expect(colord(muted.colors[0]).alpha(1).toHex()).toBe('#888888');
+    expect(colord(muted.colors[0]).alpha()).toBeCloseTo(
+      colord(normal.colors[0]).alpha(),
+    );
+    expect(colord(muted.colors[1]).alpha()).toBe(0);
+  },
+);
 
 it('keeps the gradient under dots everywhere with an empty range list', () => {
   const chart = scene({

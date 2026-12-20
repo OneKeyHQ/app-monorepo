@@ -525,6 +525,68 @@ describe('TwapPriceProtectionCard', () => {
     expect(document.activeElement).toBe(percent());
   });
 
+  it('rejects ambiguous pasted grouping without losing decimal-comma input', () => {
+    render(<ControlledProtection />);
+    change(rate(), '1,755');
+    fireEvent.blur(rate());
+    expect(rate().value).toBe('1900');
+    expect(percent().value).toBe('5');
+    expect(bound()).toBe('1900');
+    change(rate(), '1755,25');
+    expect(rate().value).toBe('1755.25');
+    expect(bound()).toBe('1755.25');
+  });
+
+  it('waits for matching fiat units before estimating the protection line', () => {
+    const view = render(
+      <ControlledProtection
+        fromToken={{ ...weth, price: '14000', currency: 'cny' }}
+      />,
+    );
+    expect(rate().value).toBe('');
+    expect(rate().readOnly).toBe(true);
+    expect(bound()).toBe('');
+    view.rerender(
+      <ControlledProtection fromToken={{ ...weth, currency: 'usd' }} />,
+    );
+    expect(rate().value).toBe('1900');
+    expect(bound()).toBe('1900');
+  });
+
+  it.each([
+    ['0.01', '1949805000'],
+    ['15', '1657500000'],
+    ['99.99', '195000'],
+  ])(
+    'keeps the exact %s%% terms on reentry of the rounded inverse',
+    (value, minPartLimit) => {
+      const quote = {
+        toAmount: '3900',
+        quoteResultCtx: {
+          cowTwap: {
+            numberOfParts: 2,
+            partSellAmount: '1000000000000000000',
+            minPartLimit,
+          },
+        },
+      } as ISwapTwapQuoteResult;
+      render(<ControlledProtection fromAmount="2" quote={quote} />);
+      change(percent(), value);
+      fireEvent.blur(percent());
+      fireEvent.click(screen.getByText('USDC'));
+      const text = rate().value;
+      const original = bound();
+      expect(original).toBeTruthy();
+      change(rate(), '');
+      change(rate(), `${text}0`);
+      expect(rate().value).toBe(`${text}0`);
+      fireEvent.blur(rate());
+      expect(percent().value).toBe(value);
+      expect(rate().value).toBe(text);
+      expect(bound()).toBe(original);
+    },
+  );
+
   it('updates the other field and chart immediately in either direction', () => {
     render(<ControlledProtection />);
     expect(rate().value).toBe('1900');
@@ -807,6 +869,7 @@ describe('TwapPriceProtectionCard', () => {
     const preview = percent().value;
     fireEvent.click(screen.getByText('USDC'));
     expect(percent().value).toBe(preview);
+    expect(Number(rate().value)).toBeGreaterThan(5);
     expect(inlineError()?.textContent).toBe(
       'Lower the rate to keep protection at or below 99.99%.',
     );
