@@ -365,13 +365,27 @@ export function resolveTwapChartProtection({
   let price: number;
   let priceText: string | undefined;
   if (estimated) {
-    const rate = resolveTwapMarketRate({ fromToken, toToken });
-    if (!rate) return undefined;
-    const floor = new BigNumber(rate)
+    const ratio = resolveTwapRateRatio({ fromToken, toToken });
+    if (!ratio) return undefined;
+    const buy = ratio.numerator
       .times(new BigNumber(100).minus(priceProtectionPercent))
-      .shiftedBy(-2)
-      .toNumber();
-    price = toIsBase ? 1 / floor : floor;
+      .shiftedBy(-2);
+    const sell = ratio.denominator;
+    const [numerator, denominator] = toIsBase ? [sell, buy] : [buy, sell];
+    price = numerator.toNumber() / denominator.toNumber();
+    const atMinimum =
+      priceProtectionPercent === SWAP_TWAP_MIN_PROTECTION_PERCENT;
+    if (
+      atMinimum ||
+      priceProtectionPercent === SWAP_TWAP_MAX_PROTECTION_PERCENT
+    ) {
+      priceText = getTwapRatioText(
+        numerator,
+        denominator,
+        toIsBase === atMinimum ? 'cap' : 'floor',
+        Math.max(0, 7 - (new BigNumber(price).e ?? 0)),
+      );
+    }
   } else {
     const part = getTwapProtectionQuote(context);
     if (!part) return undefined;

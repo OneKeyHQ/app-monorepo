@@ -692,6 +692,28 @@ describe('TwapPriceProtectionCard', () => {
     expect(rate().value).toBe('1600');
   });
 
+  it.each([
+    ['0.01', '1552.616122', false],
+    ['99.99', '1552.616122', false],
+    ['0.01', '1561.5985', true],
+    ['99.99', '1561.5985', true],
+  ] as const)(
+    'accepts its own estimate at %s%% for price %s (inverse: %s)',
+    (value, price, inverse) => {
+      render(<ControlledProtection fromToken={{ ...weth, price }} />);
+      change(percent(), value);
+      fireEvent.blur(percent());
+      if (inverse) fireEvent.click(screen.getByText('USDC'));
+      const estimate = rate().value;
+      change(rate(), '');
+      change(rate(), estimate);
+      fireEvent.blur(rate());
+      expect(screen.queryByTestId('swap-twap-protection-rate-hint')).toBeNull();
+      expect(rate().value).toBe(estimate);
+      expect(bound()).toBe(estimate);
+    },
+  );
+
   it('locks a re-entered market estimate when the market price changes', () => {
     const view = render(<ControlledProtection />);
     const initial = rate().value;
