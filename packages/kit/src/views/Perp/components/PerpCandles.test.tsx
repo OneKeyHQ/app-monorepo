@@ -1,7 +1,7 @@
-import { Children, isValidElement } from 'react';
+import { Children, createRef, isValidElement } from 'react';
 import type { ContextType, ReactElement, ReactNode } from 'react';
 
-import { act, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 import { SizableText } from '@onekeyhq/components';
 import type {
@@ -27,6 +27,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { formatLocalizedNumberString } from '@onekeyhq/shared/src/utils/numberUtils';
 import type { ITradingViewNativeMultiChartLayout } from '@onekeyhq/shared/types/tradingViewNative';
 
+import { PerpTabInFrontContext } from '../PerpTabLayout/perpTabLayoutState';
 import { PerpTestIDs } from '../testIDs';
 
 import { CtxPriceDisplay } from './FavoritesBar/FavoriteTokenItem';
@@ -38,6 +39,8 @@ import {
 import { PerpCandles } from './PerpCandles';
 import { PerpChartTradeSettingsPopover } from './PerpChartTradeSettingsPopover';
 import { PerpNativeSplitPanel } from './PerpNativeCandles';
+
+import type { IPerpLiquidationMapCardHandle } from './PerpLiquidationMapCard';
 
 let mockWorkspaceSelect: ContextType<typeof TradingViewChartModeSelectContext>;
 // What the page adds to the chart tools of the desktop controls row.
@@ -563,6 +566,25 @@ function getPanelPrices(view: ReturnType<typeof render>) {
     return [children, color];
   });
 }
+
+it('stops live prices behind another tab', () => {
+  const native = jest.replaceProperty(platformEnv, 'isNative', true);
+  try {
+    const chart = (isInFront: boolean) => (
+      <PerpTabInFrontContext.Provider value={isInFront}>
+        <PerpCandles />
+      </PerpTabInFrontContext.Provider>
+    );
+    const view = render(chart(true));
+    expect(getChartProps('ETH')?.active).toBe(true);
+    view.rerender(chart(false));
+    expect(getChartProps('ETH')?.active).toBe(false);
+    view.rerender(chart(true));
+    expect(getChartProps('ETH')?.active).toBe(true);
+  } finally {
+    native.restore();
+  }
+});
 
 describe('chart trade settings', () => {
   it.each([
@@ -1300,6 +1322,46 @@ describe('split view', () => {
     expect(mockLiquidationMapCard).toHaveBeenCalledWith(
       mockLiquidationMapCardProps,
     );
+  });
+
+  it('aligns the trigger distance with its label when the column wraps and moves back', () => {
+    const { PerpLiquidationMapCard } = jest.requireActual<
+      typeof import('./PerpLiquidationMapCard')
+    >('./PerpLiquidationMapCard');
+    const ref = createRef<IPerpLiquidationMapCardHandle>();
+    const view = render(
+      <PerpLiquidationMapCard
+        ref={ref}
+        groups={[{ groupSize: 1, sizeLabel: '0.05%', buckets: [] }]}
+        longColor="red"
+        shortColor="green"
+      />,
+    );
+    const range = { priceLow: 43_514, priceHigh: 43_535 };
+    act(() => {
+      ref.current?.setHover({
+        componentId: 'perp-liquidation-map',
+        groupIndex: 0,
+        ...range,
+        bucket: { ...range, side: 'long', notionalUsd: 3_360_000 },
+        referencePrice: 45_000,
+        anchor: { x: 300, y: 200 },
+        side: 'right',
+      });
+    });
+    const column = view.UNSAFE_getByProps({
+      children: ETranslations.limit_price_trigger,
+    }).parent!;
+    for (const [x, alignment] of [
+      [130, 'flex-end'],
+      [0, 'flex-start'],
+      [130, 'flex-end'],
+    ] as const) {
+      fireEvent(column, 'layout', {
+        nativeEvent: { layout: { x, height: 40 } },
+      });
+      expect(column.props.alignItems).toBe(alignment);
+    }
   });
 
   it('drags the what-if line of the map, and order lines as before', async () => {

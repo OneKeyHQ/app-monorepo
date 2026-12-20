@@ -7,8 +7,6 @@ import {
   Button,
   type IPageNavigationProp,
   Page,
-  ScrollView,
-  SizableText,
   Stack,
   XStack,
   YStack,
@@ -18,9 +16,11 @@ import { PageBody } from '@onekeyhq/components/src/layouts/Page/PageBody';
 import { PageHeader } from '@onekeyhq/components/src/layouts/Page/PageHeader';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { NotificationEnableAlert } from '@onekeyhq/kit/src/components/NotificationEnableAlert';
+import { TradingTabs } from '@onekeyhq/kit/src/components/TradingTabs';
 import { usePerpTabConfig } from '@onekeyhq/kit/src/hooks/usePerpTabConfig';
 import { usePerpsNavigation } from '@onekeyhq/kit/src/views/Market/hooks/usePerpsNavigation';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import {
   EModalPerpRoutes,
@@ -37,6 +37,7 @@ import {
 import { usePerpsTradingUiMode } from '../../hooks/usePerpsTradingUiMode';
 import { useUnifoldDepositTrackerAvailability } from '../../hooks/useShowDepositWithdrawModal';
 import { useTradeHistoryFilters } from '../../hooks/useTradeHistoryFilters';
+import { useVisitedTabs } from '../../hooks/useVisitedTabs';
 import { PerpsAccountSelectorProviderMirror } from '../../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../../PerpsProviderMirror';
 
@@ -59,79 +60,13 @@ import type { RouteProp } from '@react-navigation/native';
 
 type ITabName = IPerpHistoryTab;
 
-const HISTORY_TABS: Array<{
-  name: ITabName;
-  labelId?: ETranslations;
-  label?: string;
-}> = [
-  {
-    name: 'Trades',
-    labelId: ETranslations.perp_trades_history_title,
-  },
-  {
-    name: 'Twap',
-    labelId: ETranslations.perp_twap_orders__title,
-  },
-  {
-    name: 'Funding',
-    labelId: ETranslations.perp_position_funding_2,
-  },
-  {
-    name: 'Account',
-    labelId: ETranslations.perp_account_history,
-  },
-];
-
-function TabHeader({
-  activeTab,
-  onTabChange,
-}: {
-  activeTab: ITabName;
-  onTabChange: (tab: ITabName) => void;
-}) {
-  const intl = useIntl();
-
-  return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      bounces={false}
-      flexGrow={0}
-      flexShrink={0}
-      bg="$bgApp"
-      borderBottomWidth="$px"
-      borderBottomColor="$borderSubdued"
-    >
-      <XStack>
-        {HISTORY_TABS.map((tab, index) => (
-          <XStack
-            key={tab.name}
-            py="$3"
-            ml={index === 0 ? '$5' : '$2'}
-            mr="$2"
-            borderBottomWidth={1.5}
-            borderBottomColor={
-              activeTab === tab.name ? '$borderActive' : 'transparent'
-            }
-            onPress={() => onTabChange(tab.name)}
-          >
-            <SizableText
-              numberOfLines={1}
-              size="$headingXs"
-              textTransform="none"
-              letterSpacing={0}
-              color={activeTab === tab.name ? '$text' : '$textSubdued'}
-            >
-              {tab.labelId
-                ? intl.formatMessage({ id: tab.labelId })
-                : tab.label}
-            </SizableText>
-          </XStack>
-        ))}
-      </XStack>
-    </ScrollView>
-  );
-}
+const HISTORY_LABELS: Record<ITabName, ETranslations> = {
+  Trades: ETranslations.perp_trades_history_title,
+  Twap: ETranslations.perp_twap_orders__title,
+  Funding: ETranslations.perp_position_funding_2,
+  Account: ETranslations.perp_account_history,
+};
+const HISTORY_TAB_KEYS = Object.keys(HISTORY_LABELS) as ITabName[];
 
 function returnToProTrade() {
   void switchTabAsync(ETabRoutes.Perp);
@@ -164,6 +99,7 @@ export function PerpTradersHistoryListModal() {
   const { onViewAllUrl: onViewAllFundingUrl } =
     usePerpFundingHistoryViewAllUrl();
   const [activeTab, setActiveTab] = useState<ITabName>(initialTab);
+  const visitedTabs = useVisitedTabs(activeTab);
   const tradeHistoryFilters = useTradeHistoryFilters(route.params?.coin);
   const [fundingHistorySideFilter, setFundingHistorySideFilter] =
     useState<IFundingHistorySideFilter>('all');
@@ -286,81 +222,102 @@ export function PerpTradersHistoryListModal() {
       />
       <PageBody>
         <YStack flex={1}>
-          <TabHeader activeTab={activeTab} onTabChange={setActiveTab} />
-          <YStack flex={1}>
-            {activeTab === 'Trades' ? (
-              <YStack flex={1}>
-                <XStack mt="$2" px="$5" py="$1.5" alignItems="center">
-                  <TradesHistoryFilterToolbar
+          <TradingTabs
+            keepPagesMounted
+            tabs={HISTORY_TAB_KEYS}
+            barHeight={46}
+            activeTab={activeTab}
+            onTabChange={setActiveTab}
+            getLabel={(key) =>
+              intl.formatMessage({
+                id: HISTORY_LABELS[key],
+              })
+            }
+          >
+            {(tab, isVisible) => {
+              const keepList = !platformEnv.isNative && visitedTabs.has(tab);
+              if (!isVisible && !keepList && tab !== 'Funding') return null;
+              if (tab === 'Trades')
+                return (
+                  <YStack flex={1}>
+                    <XStack mt="$2" px="$5" py="$1.5" alignItems="center">
+                      <TradesHistoryFilterToolbar
+                        isMobile
+                        {...tradeHistoryFilters}
+                      />
+                    </XStack>
+                    <PerpTradesHistoryList
+                      isMobile
+                      sourceSimpleMarketCoin={
+                        route.params?.sourceSimpleMarketCoin
+                      }
+                      filters={tradeHistoryFilters.filters}
+                      onMarketOptionsChange={
+                        tradeHistoryFilters.onMarketOptionsChange
+                      }
+                    />
+                  </YStack>
+                );
+              if (tab === 'Twap')
+                return (
+                  <PerpTwapList
                     isMobile
-                    {...tradeHistoryFilters}
+                    onSwitchInstrument={handleSwitchInstrument}
+                    initialTab="history"
+                    enabledTabs={['history', 'fills']}
                   />
-                </XStack>
-                <PerpTradesHistoryList
+                );
+              if (tab === 'Funding')
+                return (
+                  <YStack flex={1}>
+                    <XStack
+                      mt="$2"
+                      px="$5"
+                      py="$1.5"
+                      alignItems="center"
+                      justifyContent="space-between"
+                    >
+                      <FundingHistoryFilterToolbar
+                        isMobile
+                        sideFilter={fundingHistorySideFilter}
+                        marketFilter={fundingHistoryMarketFilter}
+                        marketOptions={fundingHistoryMarketOptions}
+                        onSideFilterChange={setFundingHistorySideFilter}
+                        onMarketFilterChange={setFundingHistoryMarketFilter}
+                      />
+                      {hasFundingHistoryRecords ? (
+                        <FundingHistoryExportAction
+                          isMobile
+                          sideFilter={fundingHistorySideFilter}
+                          marketFilter={fundingHistoryMarketFilter}
+                        />
+                      ) : null}
+                    </XStack>
+                    <PerpFundingHistoryList
+                      isMobile
+                      isActive={activeTab === 'Funding'}
+                      sideFilter={fundingHistorySideFilter}
+                      marketFilter={fundingHistoryMarketFilter}
+                      onMarketOptionsChange={
+                        handleFundingHistoryMarketOptionsChange
+                      }
+                      onHasFilteredRecordsChange={setHasFundingHistoryRecords}
+                    />
+                  </YStack>
+                );
+              return (
+                <PerpAccountList
+                  isActive={activeTab === 'Account'}
                   isMobile
-                  sourceSimpleMarketCoin={route.params?.sourceSimpleMarketCoin}
-                  filters={tradeHistoryFilters.filters}
-                  onMarketOptionsChange={
-                    tradeHistoryFilters.onMarketOptionsChange
+                  ListHeaderComponent={
+                    <Stack pt="$2">
+                      <NotificationEnableAlert scene="perpHistory" />
+                    </Stack>
                   }
                 />
-              </YStack>
-            ) : null}
-            {activeTab === 'Twap' ? (
-              <PerpTwapList
-                isMobile
-                onSwitchInstrument={handleSwitchInstrument}
-                initialTab="history"
-                enabledTabs={['history', 'fills']}
-              />
-            ) : null}
-            <YStack
-              display={activeTab === 'Funding' ? 'flex' : 'none'}
-              flex={1}
-            >
-              <XStack
-                mt="$2"
-                px="$5"
-                py="$1.5"
-                alignItems="center"
-                justifyContent="space-between"
-              >
-                <FundingHistoryFilterToolbar
-                  isMobile
-                  sideFilter={fundingHistorySideFilter}
-                  marketFilter={fundingHistoryMarketFilter}
-                  marketOptions={fundingHistoryMarketOptions}
-                  onSideFilterChange={setFundingHistorySideFilter}
-                  onMarketFilterChange={setFundingHistoryMarketFilter}
-                />
-                {hasFundingHistoryRecords ? (
-                  <FundingHistoryExportAction
-                    isMobile
-                    sideFilter={fundingHistorySideFilter}
-                    marketFilter={fundingHistoryMarketFilter}
-                  />
-                ) : null}
-              </XStack>
-              <PerpFundingHistoryList
-                isMobile
-                isActive={activeTab === 'Funding'}
-                sideFilter={fundingHistorySideFilter}
-                marketFilter={fundingHistoryMarketFilter}
-                onMarketOptionsChange={handleFundingHistoryMarketOptionsChange}
-                onHasFilteredRecordsChange={setHasFundingHistoryRecords}
-              />
-            </YStack>
-            {activeTab === 'Account' ? (
-              <PerpAccountList
-                isMobile
-                ListHeaderComponent={
-                  <Stack pt="$2">
-                    <NotificationEnableAlert scene="perpHistory" />
-                  </Stack>
-                }
-              />
-            ) : null}
-          </YStack>
+              );
+            }}
+          </TradingTabs>
         </YStack>
       </PageBody>
     </Page>

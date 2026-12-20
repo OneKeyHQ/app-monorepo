@@ -69,12 +69,17 @@ jest.mock('@onekeyhq/components', () => {
   return {
     XStack: Stack,
     YStack: Stack,
+    Illustration: ({ name, size }: { name: string; size: number }) => (
+      <span data-testid={name} data-size={size} />
+    ),
     Button: Stack,
     SizableText: ({
       children,
+      size,
       onPress,
     }: {
       children?: ReactNode;
+      size?: string;
       onPress?: () => void;
     }) =>
       onPress ? (
@@ -82,7 +87,7 @@ jest.mock('@onekeyhq/components', () => {
           {children}
         </button>
       ) : (
-        <span>{children}</span>
+        <span data-size={size}>{children}</span>
       ),
     DashText: Stack,
     Divider: () => null,
@@ -131,21 +136,21 @@ jest.mock('../../../hooks/usePerpsAccountScopedActiveTwapOrders', () => ({
 jest.mock('../Components/PerpDesktopEmptyState', () => ({
   PerpDesktopEmptyState: () => null,
 }));
-jest.mock('../Components/PerpMobileEmptyState', () => ({
-  PerpMobileEmptyState: () => null,
-}));
 jest.mock('../Components/OrderInfoSubTabs', () => ({
   OrderInfoSubTabs: () => null,
 }));
 jest.mock('./CommonTableListView', () => ({
   CommonTableListView: <T,>({
     data,
+    ListEmptyComponent,
     renderRow,
   }: {
     data: T[];
+    ListEmptyComponent?: ReactNode;
     renderRow: (item: T, index: number) => ReactNode;
   }) => (
     <>
+      {data.length === 0 ? ListEmptyComponent : null}
       {data.map((item, index) => (
         <div key={index}>{renderRow(item, index)}</div>
       ))}
@@ -197,6 +202,20 @@ it.each([
     expect(screen.getByText(perpLabel)).toBeTruthy();
   },
 );
+
+it('uses the mobile trading tab illustration and heading for empty TWAP history', async () => {
+  mockHistoryRows = [];
+  const screen = render(
+    <PerpTwapList isMobile initialTab="history" enabledTabs={['history']} />,
+  );
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(screen.getByTestId('Orders').dataset.size).toBe('120');
+  expect(
+    screen.getByText(ETranslations.perp_no_twap_history__title).dataset.size,
+  ).toBe('$headingMd');
+});
 
 it.each(['history', 'fills'] as const)(
   'delegates a %s symbol to the configured trading destination',

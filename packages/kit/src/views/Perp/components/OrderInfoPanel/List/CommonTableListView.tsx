@@ -954,6 +954,10 @@ export function CommonTableListView<T>({
     // tab switch). Render embedded rows inline so the parent owns scrolling.
     // Lists that own their scroll (e.g. trades history) keep FlashList.
     const renderRowsInline = Boolean(disableListScroll);
+    const listBottomPadding =
+      paginatedData.length === 0 || (enablePagination && totalPages > 1)
+        ? 0
+        : 16;
 
     let ListContent: ReactElement;
     if (renderRowsInline) {
@@ -985,7 +989,7 @@ export function CommonTableListView<T>({
           <YStack
             onLayout={(event) => handleMobileTraceLayout('list', event)}
             flexGrow={paginatedData.length === 0 ? 1 : undefined}
-            paddingBottom={enablePagination && totalPages > 1 ? 0 : 16}
+            paddingBottom={listBottomPadding}
           >
             {ListHeaderComponent}
             {inlineRows}
@@ -1015,7 +1019,7 @@ export function CommonTableListView<T>({
             }
             contentContainerStyle={{
               flexGrow: paginatedData.length === 0 ? 1 : undefined,
-              paddingBottom: enablePagination && totalPages > 1 ? 0 : 16,
+              paddingBottom: listBottomPadding,
             }}
           />
         </DebugRenderTracker>

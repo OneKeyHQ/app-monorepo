@@ -25,7 +25,6 @@ jest.mock('@react-navigation/core', () => ({
 
 jest.mock('@onekeyhq/components', () => ({
   closeAllTooltips: () => mockCloseAllTooltips(),
-  useSplitMainView: () => false,
   Page: {
     Header: {
       usePageHeaderReloadOptions: () => ({
@@ -34,7 +33,6 @@ jest.mock('@onekeyhq/components', () => ({
     },
   },
   rootNavigationRef: { current: null },
-  tabletMainViewNavigationRef: { current: null },
   popToMainRoute: jest.fn(),
   popToTabRootScreen: jest.fn(),
   resetAboveMainRoute: jest.fn(),

@@ -11,8 +11,6 @@ import {
 
 import { StyleSheet, View } from 'react-native';
 import Animated, {
-  Extrapolation,
-  interpolate,
   interpolateColor,
   runOnJS,
   useAnimatedReaction,
@@ -33,6 +31,8 @@ import { getConfig, useTheme } from '../../shared/tamagui';
 import { getFontToken } from '../../utils/getFontSize';
 import { fs } from '../../utils/scale';
 import { webFontFamily } from '../../utils/webFontFamily';
+
+import { AnimatedTabIndicator } from './AnimatedTabIndicator';
 
 import type {
   IListViewRef,
@@ -421,83 +421,6 @@ function AnimatedTabBarItem({
       </Animated.Text>
     </YStack>
   );
-}
-
-function AnimatedIndicator({
-  indexDecimal,
-  itemsLayout,
-}: {
-  indexDecimal: IReadonlySharedValue<number>;
-  itemsLayout: IItemLayout[];
-}) {
-  const theme = useTheme();
-  const indicatorColor = theme.text.val;
-
-  // Store layout data as SharedValues to avoid worklet recreation on re-render.
-  const xValuesSV = useSharedValue<number[]>([]);
-  const widthValuesSV = useSharedValue<number[]>([]);
-  const countSV = useSharedValue(0);
-
-  if (
-    itemsLayout.length !== countSV.value ||
-    itemsLayout.some(
-      (v, i) =>
-        xValuesSV.value[i] !== v.x || widthValuesSV.value[i] !== v.width,
-    )
-  ) {
-    xValuesSV.value = itemsLayout.map((v) => v.x);
-    widthValuesSV.value = itemsLayout.map((v) => v.width);
-    countSV.value = itemsLayout.length;
-  }
-
-  const animatedStyle = useAnimatedStyle(() => {
-    const count = countSV.value;
-    const xs = xValuesSV.value;
-    const ws = widthValuesSV.value;
-
-    if (count < 2) {
-      return count === 1
-        ? { transform: [{ translateX: xs[0] }], width: ws[0] }
-        : {};
-    }
-    const inputRange = xs.map((_, i) => i);
-    const translateX = interpolate(
-      indexDecimal.value,
-      inputRange,
-      xs,
-      Extrapolation.CLAMP,
-    );
-    const width = interpolate(
-      indexDecimal.value,
-      inputRange,
-      ws,
-      Extrapolation.CLAMP,
-    );
-    return { transform: [{ translateX }], width };
-  });
-
-  const indicatorBaseStyle = useMemo(
-    () => ({
-      position: 'absolute' as const,
-      bottom: 0,
-      left: 0,
-      height: 2,
-      borderRadius: 1,
-      backgroundColor: indicatorColor,
-    }),
-    [indicatorColor],
-  );
-
-  const combinedIndicatorStyle = useMemo(
-    () => [indicatorBaseStyle, animatedStyle],
-    [indicatorBaseStyle, animatedStyle],
-  );
-
-  if (itemsLayout.length === 0) {
-    return null;
-  }
-
-  return <Animated.View style={combinedIndicatorStyle} />;
 }
 
 function AnimatedPillTabBarItem({
@@ -1584,7 +1507,7 @@ export function TabBar({
               {tabItems}
               {itemsLayout.length === tabNames.length &&
               !hideActiveIndicator ? (
-                <AnimatedIndicator
+                <AnimatedTabIndicator
                   indexDecimal={animatedDefaultIndexDecimal}
                   itemsLayout={itemsLayout}
                 />

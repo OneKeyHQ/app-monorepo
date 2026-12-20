@@ -12,6 +12,7 @@ import {
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
+import { LeverageBadge } from '@onekeyhq/kit/src/views/Market/components/PerpsBadges';
 import {
   usePerpsActiveAccountAtom,
   useSettingsValuePersistAtom,
@@ -29,18 +30,38 @@ import { usePerpsAccountScopedOpenOrdersByCoin } from '../../hooks/usePerpsAccou
 import { simplePrice, simpleUsd } from '../../utils/simpleDisplay';
 import { showAdjustPositionMarginDialog } from '../OrderInfoPanel/AdjustPositionMarginModal';
 import { showSetTpslDialog } from '../OrderInfoPanel/SetTpslModal';
-import { PositionLeverageBadge } from '../PositionLeverageBadge';
 
-import { SimpleLeverageBadge } from './SimpleLeverageBadge';
+import { SimpleLiquidationDistance } from './SimpleLiquidationDistance';
 import { simplePerpsCardStyle, simplePerpsDividerStyle } from './simpleStyles';
 import { SimpleValue } from './SimpleValue';
 
+function PositionLeverageText({
+  leverage,
+}: {
+  leverage: IPerpsAssetPosition['position']['leverage'];
+}) {
+  const intl = useIntl();
+  const mode = intl.formatMessage({
+    id:
+      leverage.type === 'cross'
+        ? ETranslations.perp_trade_cross
+        : ETranslations.perp_trade_isolated,
+  });
+  return (
+    <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
+      {`${mode} ${leverage.value}x`}
+    </SizableText>
+  );
+}
+
 export function SimplePositionCard({
   item,
+  assetId,
   accountAddress,
   onShare,
 }: {
   item: IPerpsAssetPosition;
+  assetId?: number;
   accountAddress: string | undefined;
   onShare: () => void;
 }) {
@@ -108,15 +129,7 @@ export function SimplePositionCard({
               <SizableText size="$headingMd" numberOfLines={1} flexShrink={1}>
                 {parseDexCoin(position.coin).displayName}
               </SizableText>
-              <PositionLeverageBadge
-                marginMode={intl.formatMessage({
-                  id:
-                    position.leverage.type === 'cross'
-                      ? ETranslations.perp_trade_cross
-                      : ETranslations.perp_trade_isolated,
-                })}
-                leverage={position.leverage.value}
-              />
+              <PositionLeverageText leverage={position.leverage} />
             </XStack>
             <IconButton
               testID={`perps-simple-position-share-${position.coin}`}
@@ -212,6 +225,14 @@ export function SimplePositionCard({
                 : simplePrice(position.liquidationPx)
             }
           />
+          {owner ? (
+            <SimpleLiquidationDistance
+              variant="row"
+              position={position}
+              assetId={assetId}
+              accountAddress={owner}
+            />
+          ) : null}
           {position.leverage.type === 'isolated' ? (
             <SimpleValue
               testID="perps-simple-position-margin"
@@ -256,9 +277,13 @@ export function SimplePositionCard({
 
 export function SimplePositionSummary({
   item,
+  assetId,
+  accountAddress,
   onPress,
 }: {
   item: IPerpsAssetPosition;
+  assetId?: number;
+  accountAddress?: string;
   onPress: () => void;
 }) {
   const intl = useIntl();
@@ -310,7 +335,7 @@ export function SimplePositionSummary({
               >
                 {parseDexCoin(position.coin).displayName}
               </SizableText>
-              <SimpleLeverageBadge leverage={position.leverage.value} />
+              <LeverageBadge leverage={position.leverage.value} compact />
             </XStack>
             <SizableText
               size="$bodyMdMedium"
@@ -320,10 +345,10 @@ export function SimplePositionSummary({
               {hideValue ? '****' : pnlDisplay}
             </SizableText>
           </XStack>
-          <XStack gap="$2" alignItems="baseline" justifyContent="space-between">
+          <XStack gap="$2" alignItems="center" justifyContent="space-between">
             <XStack
               gap="$1.5"
-              alignItems="baseline"
+              alignItems="center"
               flexWrap="wrap"
               flex={1}
               minWidth={0}
@@ -334,8 +359,8 @@ export function SimplePositionSummary({
               >
                 {intl.formatMessage({
                   id: isLong
-                    ? ETranslations.perp_trade_long
-                    : ETranslations.perp_trade_short,
+                    ? ETranslations.perp_long
+                    : ETranslations.perp_short,
                 })}
               </SizableText>
               <SizableText size="$bodySm" color="$textDisabled">
@@ -349,6 +374,13 @@ export function SimplePositionSummary({
                       : ETranslations.perp_trade_isolated,
                 })}
               </SizableText>
+              {accountAddress && !hideValue ? (
+                <SimpleLiquidationDistance
+                  position={position}
+                  assetId={assetId}
+                  accountAddress={accountAddress}
+                />
+              ) : null}
             </XStack>
             <SizableText
               size="$bodySm"

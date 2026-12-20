@@ -2,6 +2,7 @@ import { useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
+import { useWindowDimensions } from 'react-native';
 
 import {
   Button,
@@ -10,8 +11,10 @@ import {
   SizableText,
   XStack,
   YStack,
+  useIsTabletWindow,
 } from '@onekeyhq/components';
 import { AmountKeypadKeys } from '@onekeyhq/kit/src/components/AmountKeypad';
+import { AMOUNT_KEYPAD_INPUT_PROPS } from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { formatHlPrice } from '@onekeyhq/shared/src/utils/perpsUtils';
@@ -27,6 +30,10 @@ import type { IntlShape } from 'react-intl';
 import type { TextInputSelectionChangeEvent } from 'react-native';
 
 export type ISimpleOrderType = { type: 'market' | 'limit'; price: string };
+
+// Below this a tablet in landscape has no room for the full-height keys: their
+// last row would start out behind the dialog's buttons.
+const TABLET_FULL_KEYS_MIN_WINDOW_HEIGHT = 820;
 
 type IProps = {
   value: ISimpleOrderType;
@@ -44,6 +51,12 @@ function OrderTypeContent({
   onConfirm,
 }: IProps) {
   const intl = useIntl();
+  const { height: windowHeight } = useWindowDimensions();
+  const isTabletWindow = useIsTabletWindow();
+  const keySize =
+    isTabletWindow && windowHeight < TABLET_FULL_KEYS_MIN_WINDOW_HEIGHT
+      ? 'compact'
+      : 'default';
   const { midPrice = '' } = useTradingPrice({ perpCoin: coin });
   const [type, setType] = useState(value.type);
   const [edit, setEdit] = useState(() => {
@@ -155,7 +168,8 @@ function OrderTypeContent({
                   autoFocus: true,
                   autoScrollToTop: false,
                   keyboardType: 'decimal-pad' as const,
-                  showSoftInputOnFocus: false,
+                  // The keys below type the price.
+                  ...AMOUNT_KEYPAD_INPUT_PROPS,
                   selectTextOnFocus: true,
                   selection,
                   onSelectionChange: ({
@@ -224,6 +238,7 @@ function OrderTypeContent({
             <YStack mt="$2">
               <AmountKeypadKeys
                 testID="perps-limit-price-keypad"
+                size={keySize}
                 hasDecimal={(
                   edit.price.slice(0, edit.selection.start) +
                   edit.price.slice(edit.selection.end)

@@ -1262,10 +1262,12 @@ export const {
 export const { atom: swapProTokenValueAtom, use: useSwapProTokenValueAtom } =
   contextAtom<string>('');
 
+// Limit orders being cancelled, by order id: the same order can be listed
+// twice on one page.
 export const {
-  atom: swapProEnableCurrentSymbolAtom,
-  use: useSwapProEnableCurrentSymbolAtom,
-} = contextAtom<boolean>(false);
+  atom: swapLimitOrdersCancelingAtom,
+  use: useSwapLimitOrdersCancelingAtom,
+} = contextAtom<Record<string, boolean>>({});
 
 export const {
   atom: swapProLimitPriceValueAtom,
@@ -1394,8 +1396,3 @@ export const {
 
 export const { atom: swapTwapOrdersAtom, use: useSwapTwapOrdersAtom } =
   contextAtom<ISwapTwapLocalOrder[]>([]);
-
-export const {
-  atom: swapTwapOrdersLoadingAtom,
-  use: useSwapTwapOrdersLoadingAtom,
-} = contextAtom<boolean>(false);

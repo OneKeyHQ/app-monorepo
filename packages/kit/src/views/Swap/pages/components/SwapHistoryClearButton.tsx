@@ -29,7 +29,7 @@ import {
 //   - stock: only stock trades (onlyStock).
 // Mirrors the Swap & Bridge clear menu: both menu items stay enabled and the
 // handlers no-op when there is nothing to clear.
-type ISwapHistoryClearScope = 'swap' | 'stock';
+export type ISwapHistoryClearScope = 'swap' | 'stock';
 type ISwapHistoryClearTriggerVariant = 'text' | 'icon';
 
 function getCleanOptions(scope: ISwapHistoryClearScope) {

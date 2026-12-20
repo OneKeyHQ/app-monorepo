@@ -19,7 +19,8 @@ export function SimplePortfolioTabs({
   positionCount: number | undefined;
   orderCount: number;
   testIDPrefix: string;
-  // Split view replaces params even when reopening the same coin and tab.
+  // The column beside the list replaces params even when reopening the same
+  // coin and tab.
   entry?: object;
   initialTab?: IPerpSimplePortfolioTab;
   children: (tab: IPerpSimplePortfolioTab) => ReactNode;

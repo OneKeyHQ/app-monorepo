@@ -2,7 +2,10 @@ import { Mutex } from 'async-mutex';
 
 import { backgroundMethod } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import { isSwapTwapOrderEnded } from '@onekeyhq/shared/src/utils/swapTwapUtils';
-import { ESwapTwapOrderStatus } from '@onekeyhq/shared/types/swap/twapTypes';
+import {
+  ESwapTwapOrderStatus,
+  ESwapTwapPartStatus,
+} from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 
 import { createTableStore } from '../tableStore/createTableStore';
@@ -22,7 +25,8 @@ export interface ISwapTwapOrderRow {
 }
 
 const swapTwapOrdersTableStore = createTableStore<ISwapTwapOrderRow>({
-  tableName: 'swap_twap_orders',
+  // v1 was never released. It may hold orders whose tokens were not checked.
+  tableName: 'swap_twap_orders_v2',
   primaryKey: 'id',
   columns: {
     id: 'TEXT',
@@ -47,12 +51,17 @@ function toOrderRow(order: ISwapTwapLocalOrder): ISwapTwapOrderRow {
   };
 }
 
-// Older snapshots stored SDK parent statuses. Keep the wire validator strict.
+// Older snapshots stored SDK statuses. Keep the wire validator strict.
 const legacyParentStatuses = new Map<string, ESwapTwapOrderStatus>([
   ['open', ESwapTwapOrderStatus.OPEN],
   ['filled', ESwapTwapOrderStatus.FILLED],
   ['partially_filled', ESwapTwapOrderStatus.PARTIALLY_FILLED],
   ['cancelled', ESwapTwapOrderStatus.CANCELLED],
+]);
+const legacyPartStatuses = new Map<string, ESwapTwapPartStatus>([
+  ['filled', ESwapTwapPartStatus.FILLED],
+  ['skipped', ESwapTwapPartStatus.SKIPPED],
+  ['cancelled', ESwapTwapPartStatus.CANCELLED],
 ]);
 
 function fromOrderRow(row: ISwapTwapOrderRow): ISwapTwapLocalOrder | undefined {
@@ -67,9 +76,15 @@ function fromOrderRow(row: ISwapTwapOrderRow): ISwapTwapLocalOrder | undefined {
     ) {
       return undefined;
     }
-    if (parsed.lastState) {
-      const status = legacyParentStatuses.get(parsed.lastState.status);
-      if (status) parsed.lastState.status = status;
+    const state = parsed.lastState;
+    if (state) {
+      state.status = legacyParentStatuses.get(state.status) ?? state.status;
+      state.parts = Array.isArray(state.parts)
+        ? state.parts.filter((part) => typeof part?.status === 'string')
+        : [];
+      for (const part of state.parts) {
+        part.status = legacyPartStatuses.get(part.status) ?? part.status;
+      }
     }
     return parsed as ISwapTwapLocalOrder;
   } catch {

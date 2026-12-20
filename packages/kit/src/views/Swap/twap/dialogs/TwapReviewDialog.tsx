@@ -29,10 +29,6 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
-import {
-  getSwapTwapPriceCap,
-  getSwapTwapTotalDurationSeconds,
-} from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { IFeeInfoUnit } from '@onekeyhq/shared/types/fee';
 import { COMPOSABLE_COW_POLLER_ADDRESS } from '@onekeyhq/shared/types/swap/twapTypes';
@@ -64,9 +60,12 @@ import {
 import {
   COW_SWAP_DEFAULT_LOGO_URI,
   COW_SWAP_PROVIDER_NAME,
-  formatTwapDuration,
   formatTwapNumber,
+  formatTwapPriceBound,
+  formatTwapScheduleSummary,
 } from '../utils/twapDisplayUtils';
+
+import type { IntlShape } from 'react-intl';
 
 export interface ITwapReviewSnapshot {
   storeName: EJotaiContextStoreNames;
@@ -100,27 +99,31 @@ const STEP_TYPE_BY_KIND: Record<ITwapInternalStepKind, ESwapStepType> = {
   create: ESwapStepType.SEND_TX,
 };
 
-async function waitForEvmTxSettled(networkId: string, txId: string) {
+async function waitForEvmTxSettled(
+  intl: IntlShape,
+  networkId: string,
+  txId: string,
+) {
   const maxAttempts = 20;
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    let state: ESwapTxHistoryStatus | undefined;
     try {
-      const state = await backgroundApiProxy.serviceSwap.fetchTxState({
+      ({ state } = await backgroundApiProxy.serviceSwap.fetchTxState({
         txId,
         networkId,
-      });
-      if (state.state === ESwapTxHistoryStatus.SUCCESS) {
-        return;
-      }
-      if (state.state === ESwapTxHistoryStatus.FAILED) {
-        throw new OneKeyLocalError('Prerequisite transaction failed on-chain');
-      }
-    } catch (err) {
-      if (
-        err instanceof Error &&
-        err.message === 'Prerequisite transaction failed on-chain'
-      ) {
-        throw err;
-      }
+      }));
+    } catch {
+      // A failed status read is retried on the next attempt.
+    }
+    if (state === ESwapTxHistoryStatus.SUCCESS) {
+      return;
+    }
+    if (state === ESwapTxHistoryStatus.FAILED) {
+      throw new OneKeyLocalError(
+        intl.formatMessage({
+          id: ETranslations.swap_review_transaction_failed,
+        }),
+      );
     }
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
@@ -224,6 +227,7 @@ function TwapReviewDialogContent({
           fromTokenAmount: snapshot.fromAmount,
           numberOfParts: snapshot.numberOfParts,
           timeBetweenParts: snapshot.intervalSeconds,
+          priceProtectionPercent: snapshot.priceProtectionPercent,
           userAddress: snapshot.userAddress,
           receivingAddress: effectiveReceivingAddress,
           accountId: snapshot.accountId,
@@ -529,53 +533,40 @@ function TwapReviewDialogContent({
     snapshot.fromToken,
     snapshot.intervalSeconds,
     snapshot.numberOfParts,
+    snapshot.priceProtectionPercent,
     snapshot.quote,
     snapshot.toToken,
     snapshot.userAddress,
   ]);
 
-  const scheduleSummary = useMemo(() => {
-    const partsCount = cowTwap?.numberOfParts ?? snapshot.numberOfParts;
-    const stepSeconds = cowTwap?.timeBetweenParts ?? snapshot.intervalSeconds;
-    const totalDuration = getSwapTwapTotalDurationSeconds({
-      numberOfParts: partsCount,
-      intervalSeconds: stepSeconds,
-    });
-    return intl.formatMessage(
-      { id: ETranslations.swap_twap_schedule_summary__desc },
-      {
-        count: partsCount,
-        interval: formatTwapDuration(intl, stepSeconds),
-        duration: formatTwapDuration(intl, totalDuration),
-      },
-    );
-  }, [
-    cowTwap?.numberOfParts,
-    cowTwap?.timeBetweenParts,
-    intl,
-    snapshot.intervalSeconds,
-    snapshot.numberOfParts,
-  ]);
+  const scheduleSummary = useMemo(
+    () =>
+      formatTwapScheduleSummary(intl, {
+        numberOfParts: cowTwap?.numberOfParts ?? snapshot.numberOfParts,
+        intervalSeconds: cowTwap?.timeBetweenParts ?? snapshot.intervalSeconds,
+      }),
+    [
+      cowTwap?.numberOfParts,
+      cowTwap?.timeBetweenParts,
+      intl,
+      snapshot.intervalSeconds,
+      snapshot.numberOfParts,
+    ],
+  );
 
   const priceProtectionSummary = useMemo(() => {
-    const cap = cowTwap
-      ? getSwapTwapPriceCap({
-          cowTwap,
-          fromDecimals: effectiveSellToken.decimals,
-          toDecimals: snapshot.toToken.decimals,
-        })
-      : undefined;
-    if (!cap) {
-      return `${snapshot.priceProtectionPercent}%`;
-    }
-    return `${snapshot.priceProtectionPercent}% · 1 ${snapshot.toToken.symbol} ≤ ${formatTwapNumber(cap, 6)} ${effectiveSellToken.symbol}`;
+    const bound = formatTwapPriceBound({
+      part: cowTwap,
+      fromToken: effectiveSellToken,
+      toToken: snapshot.toToken,
+    });
+    const protection = `${snapshot.priceProtectionPercent}%`;
+    return bound ? `${protection} · ${bound}` : protection;
   }, [
     cowTwap,
-    effectiveSellToken.decimals,
-    effectiveSellToken.symbol,
+    effectiveSellToken,
     snapshot.priceProtectionPercent,
-    snapshot.toToken.decimals,
-    snapshot.toToken.symbol,
+    snapshot.toToken,
   ]);
 
   const steps = useMemo<ISwapStep[]>(
@@ -688,7 +679,7 @@ function TwapReviewDialogContent({
           });
           lastBroadcastNonce = wrapRes.nonce ?? lastBroadcastNonce;
           if (wrapRes.txid && stepNumber < plan.kinds.length) {
-            await waitForEvmTxSettled(networkId, wrapRes.txid);
+            await waitForEvmTxSettled(intl, networkId, wrapRes.txid);
           }
           if (!mountedRef.current) return;
           setStepStatuses((prev) => ({
@@ -720,7 +711,7 @@ function TwapReviewDialogContent({
             });
             lastBroadcastNonce = resetRes.nonce ?? lastBroadcastNonce;
             if (resetRes.txid) {
-              await waitForEvmTxSettled(networkId, resetRes.txid);
+              await waitForEvmTxSettled(intl, networkId, resetRes.txid);
             }
           }
           const approveRes = await sendTwapDirectTransaction({
@@ -739,7 +730,7 @@ function TwapReviewDialogContent({
           });
           lastBroadcastNonce = approveRes.nonce ?? lastBroadcastNonce;
           if (approveRes.txid && stepNumber < plan.kinds.length) {
-            await waitForEvmTxSettled(networkId, approveRes.txid);
+            await waitForEvmTxSettled(intl, networkId, approveRes.txid);
           }
           if (!mountedRef.current) return;
           setStepStatuses((prev) => ({
@@ -916,10 +907,6 @@ function TwapReviewDialogContent({
     );
   }
 
-  const hasCustomRecipient =
-    effectiveReceivingAddress.toLowerCase() !==
-    snapshot.userAddress.toLowerCase();
-
   return (
     <YStack gap="$5">
       <YStack gap="$4">
@@ -994,24 +981,6 @@ function TwapReviewDialogContent({
           })}
           value={priceProtectionSummary}
         />
-
-        {hasCustomRecipient ? (
-          <PreSwapInfoItem
-            title={intl.formatMessage({
-              id: ETranslations.swap_page_recipient_send_to,
-            })}
-            value={
-              <SizableText
-                size="$bodyMd"
-                maxWidth={220}
-                numberOfLines={1}
-                ellipsizeMode="middle"
-              >
-                {effectiveReceivingAddress}
-              </SizableText>
-            }
-          />
-        ) : null}
 
         <PreSwapInfoItem
           title={intl.formatMessage({

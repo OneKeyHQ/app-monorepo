@@ -366,11 +366,11 @@ describe('syncCreatedPublicAccountsToLocalSiblings', () => {
     expect(refreshedWalletB.nextIds.accountHdIndex).toBe(2);
 
     const { syncItems } = await db.getAllSyncItems();
-    expect(
-      syncItems.filter(
-        (item) => item.dataType === EPrimeCloudSyncDataType.Account,
-      ),
-    ).toHaveLength(2);
+    const accountSyncItems = syncItems.filter(
+      (item) => item.dataType === EPrimeCloudSyncDataType.Account,
+    );
+    expect(accountSyncItems).toHaveLength(1);
+    expect(accountSyncItems[0].rawKey).toContain('wallet-accounts-v4 >>');
 
     expect(emitSpy).toHaveBeenCalledWith(
       EAppEventBusNames.AccountUpdate,
