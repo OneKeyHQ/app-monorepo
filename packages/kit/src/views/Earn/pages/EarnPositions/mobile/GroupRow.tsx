@@ -19,10 +19,8 @@ import { EarnFormFold } from '@onekeyhq/kit/src/views/Staking/components/Univers
 import { ANIMATE_ONLY_BG_COLOR } from '../../../components/desktopHome/earnDesktopColorEase';
 import { buildKeyboardPressProps } from '../../../components/desktopHome/earnDesktopPressable';
 import { useIsEarnDesktopDesign } from '../../../hooks/useEarnLayout';
-import {
-  getListFoldTiming,
-  getListRowMotion,
-} from '../../../utils/earnListMotion';
+import { getListFoldTiming } from '../../../utils/earnListFoldTiming';
+import { getListRowMotion } from '../../../utils/earnListMotion';
 
 import { usePortfolioPhoneDesign } from './portfolioPhoneDesign';
 import { usePortfolioTableLayout } from './portfolioTableLayout';

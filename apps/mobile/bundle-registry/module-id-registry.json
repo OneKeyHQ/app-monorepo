@@ -25766,6 +25766,7 @@
     "packages/kit/src/views/Earn/utils/availableAssetsUtils.ts": 15550,
     "packages/kit/src/views/Earn/utils/earnActivationLabel.ts": 22459,
     "packages/kit/src/views/Earn/utils/earnEarningsFormat.ts": 5642,
+    "packages/kit/src/views/Earn/utils/earnListFoldTiming.ts": 1710,
     "packages/kit/src/views/Earn/utils/earnListMotion.ts": 15663,
     "packages/kit/src/views/Earn/utils/earnMaturity.ts": 14068,
     "packages/kit/src/views/Earn/utils/earnNavigationPolicy.ts": 7317,
