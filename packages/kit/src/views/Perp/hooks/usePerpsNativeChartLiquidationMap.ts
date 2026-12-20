@@ -19,6 +19,7 @@ import type {
   ITradingViewNativePriceUpdateData,
   ITradingViewNativeReferenceLineAction,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
+import { TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RAIL_WIDTH } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/utils/liquidationMapScene';
 import { usePerpsCustomSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import {
   getDevSettingsPerpsLiquidationMapEnabled,
@@ -438,6 +439,11 @@ export function usePerpsNativeChartLiquidationMap(
             label: {
               backgroundColor,
               color: guideColor,
+              // A rail on the left is drawn over the start of the plot.
+              inset:
+                settings.layout === 'rail' && settings.side === 'left'
+                  ? TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RAIL_WIDTH
+                  : undefined,
               offset: WHAT_IF_LABEL_OFFSET,
               variant: 'order' as const,
             },
