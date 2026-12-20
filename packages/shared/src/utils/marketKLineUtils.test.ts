@@ -150,6 +150,28 @@ describe('divideMarketKLineCloses', () => {
     ]);
   });
 
+  it.each([-1, 0, 1])(
+    'keeps shared daily closes when the All tail shifts by %s second(s)',
+    (offset) => {
+      const day = 86_400;
+      const end = t0 + 3 * day + offset;
+      const base: [number, number][] = [
+        [t0, 100],
+        [t0 + day, 100],
+        [t0 + 2 * day, 50],
+        [end, 100],
+      ];
+      const quote: [number, number][] = [
+        [t0 - day, 1],
+        [t0, 1],
+        [t0 + day, 1],
+        [t0 + 2 * day, 1],
+        [end, 1],
+      ];
+      expect(divideMarketKLineCloses({ base, quote })).toEqual(base);
+    },
+  );
+
   it('keeps the overlap end when the point cap widens the step', () => {
     const rates = divideMarketKLineCloses({
       base: [
