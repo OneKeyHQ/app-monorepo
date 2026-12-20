@@ -2,9 +2,7 @@ import { useIntl } from 'react-intl';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
-import { EarnEmptyFrame, EarnEmptyPlaceholder } from '../EarnListEmptyState';
-
-export const EarnDesktopEmptyPlaceholder = EarnEmptyPlaceholder;
+import { EarnEmptyFrame } from '../EarnListEmptyState';
 
 /** A search that found nothing, with the way back to the whole list */
 export function EarnDesktopSearchEmpty({

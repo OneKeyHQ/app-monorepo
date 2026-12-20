@@ -56,10 +56,7 @@ import {
 } from './earnDesktopLoans.utils';
 import { EarnDesktopPillScroller } from './EarnDesktopPillScroller';
 import { buildKeyboardPressProps } from './earnDesktopPressable';
-import {
-  EarnDesktopEmptyPlaceholder,
-  EarnDesktopSearchEmpty,
-} from './EarnDesktopSearchEmpty';
+import { EarnDesktopSearchEmpty } from './EarnDesktopSearchEmpty';
 import { EarnDesktopSearchField } from './EarnDesktopSearchField';
 import { EarnDesktopSortLabel } from './EarnDesktopSortLabel';
 import { EarnDesktopYourLoans } from './EarnDesktopYourLoans';
@@ -563,8 +560,9 @@ export function useEarnDesktopLoanPairs(
 
 /**
  * A market whose reserves didn't load keeps a row in the list (GLOBAL-08):
- * its name where its pairs' market shows, the figures' faint shapes, what
- * failed and Retry, which reads every market that failed again
+ * its name where its pairs' market shows, what failed and Retry, which reads
+ * every market that failed again. Its other columns stay empty: grey figures
+ * are what a row shows while it loads
  */
 function FailedMarketRow({
   market,
@@ -625,24 +623,12 @@ function FailedMarketRow({
     >
       {isWide ? (
         <>
-          <XStack {...COLUMNS.collateral} ai="center" gap="$3">
-            <EarnDesktopEmptyPlaceholder width={32} height={32} />
-            <EarnDesktopEmptyPlaceholder width={44} />
-          </XStack>
-          <XStack {...COLUMNS.borrow} ai="center" gap="$3">
-            <EarnDesktopEmptyPlaceholder width={32} height={32} />
-            <EarnDesktopEmptyPlaceholder width={48} />
-          </XStack>
+          <Stack {...COLUMNS.collateral} />
+          <Stack {...COLUMNS.borrow} />
           {name}
-          <Stack {...COLUMNS.supply}>
-            <EarnDesktopEmptyPlaceholder width={44} />
-          </Stack>
-          <Stack {...COLUMNS.borrowApy}>
-            <EarnDesktopEmptyPlaceholder width={44} />
-          </Stack>
-          <Stack {...COLUMNS.net}>
-            <EarnDesktopEmptyPlaceholder width={48} />
-          </Stack>
+          <Stack {...COLUMNS.supply} />
+          <Stack {...COLUMNS.borrowApy} />
+          <Stack {...COLUMNS.net} />
           <XStack w={ACTION_COLUMN_WIDTH} flexShrink={0} jc="flex-end">
             {retryButton}
           </XStack>

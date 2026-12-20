@@ -166,6 +166,8 @@ jest.mock('../NetworkFilterControl', () => ({
   ),
 }));
 jest.mock('../EarnListEmptyState', () => ({
+  // A grey figure, which reads as a row still loading
+  EarnEmptyPlaceholder: () => <div data-testid="earn-empty-placeholder" />,
   EarnEmptyFrame: ({
     testID,
     kind,
@@ -192,7 +194,6 @@ jest.mock('../EarnListEmptyState', () => ({
   ),
 }));
 jest.mock('./EarnDesktopSearchEmpty', () => ({
-  EarnDesktopEmptyPlaceholder: () => null,
   EarnDesktopSearchEmpty: ({
     onClear,
     testID,
@@ -561,6 +562,8 @@ it('names a failed source inside the table, under its header, beside the rows th
   );
   expect(failedRow.contains(retry)).toBe(true);
   expect(failedRow.textContent).toContain('Aave Optimism');
+  // Its other columns stay empty: grey figures are a row on its way
+  expect(screen.queryAllByTestId('earn-empty-placeholder')).toHaveLength(0);
   for (const before of [
     getCollateral(),
     screen.getByTestId('earn-desktop-loans-header'),
