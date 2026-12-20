@@ -208,7 +208,7 @@ export function parseAmountText(
     decimalSeparator,
   }: { maxDecimals?: number; decimalSeparator?: string } = {},
 ): string | undefined {
-  const digits = readAmountDigits(text, decimalSeparator);
+  const digits = readAmountDigits(text, { decimalSeparator });
   if (digits === undefined) return undefined;
   const amount = new BigNumber(digits);
   if (amount.isNaN()) return undefined;
@@ -221,7 +221,10 @@ export function parseAmountText(
   return amount.toFixed();
 }
 
-function readAmountDigits(text: string, decimalSeparator?: string) {
+function readAmountDigits(
+  text: string,
+  { decimalSeparator, keypad }: { decimalSeparator?: string; keypad?: boolean },
+) {
   if (MINUS_SIGN.test(text) || PARENTHESIZED_NUMBER.test(text))
     return undefined;
   // An explicit decimal separator brings only its counterpart as the group
@@ -232,14 +235,35 @@ function readAmountDigits(text: string, decimalSeparator?: string) {
   const decimal = decimalSeparator ?? getAppDecimalSeparator();
   const counterpart = decimal === ',' ? '.' : ',';
   const localeGroup = locale?.grouping ?? counterpart;
+  // Only the single numeric fragment can determine the decimal format.
+  // Punctuation in a label like "12,345 USDC。" must not override the locale.
+  const part = keypad ? '[\\d.,。，]+' : '[\\d.,]+';
   const spaceGap = SPACE_GROUP_SEPARATORS.has(localeGroup)
-    ? '(?:[ \\u00A0\\u202F][\\d.,]+)*'
+    ? `(?:[ \\u00A0\\u202F]${part})*`
     : '';
   const numbers = (
-    text.match(new RegExp(`[\\d.,]+${spaceGap}`, 'g')) ?? []
-  ).filter((part) => /\d/.test(part));
+    text.match(new RegExp(`${part}${spaceGap}`, 'g')) ?? []
+  ).filter((match) => /\d/.test(match));
   if (numbers.length !== 1) return undefined;
-  const [numberText] = numbers;
+  let [numberText] = numbers;
+  if (keypad) {
+    // A comma-formatted number can also have adjacent label punctuation.
+    if (numberText.includes(',')) {
+      numberText = numberText.replace(/^[。，]|[。，]$/g, '');
+    }
+    const normalized = numberText.replace(/[。，]/g, '.');
+    const fullWidth = normalized !== numberText;
+    if (fullWidth || (!numberText.includes(',') && numberText.includes('.'))) {
+      const digits = readGroupedNumber(normalized, {
+        decimalSeparator: '.',
+        groupSeparator: ',',
+        indianGrouping: false,
+      });
+      // Ordinary dots may be grouping in the locale. Full-width decimal
+      // keys are never grouping, even when repeated.
+      if (digits !== undefined || fullWidth) return digits;
+    }
+  }
   const digits =
     readGroupedNumber(numberText, {
       decimalSeparator: decimal,
@@ -261,16 +285,7 @@ function readAmountDigits(text: string, decimalSeparator?: string) {
 export function parseKeypadAmount(text: string) {
   // Paste edits a fragment. Keep its leading dot and all zeros until the
   // fragment has been joined to the unselected digits on both sides.
-  // Treat these separators as decimal keys before extracting digits.
-  // Never reinterpret repeated decimal keys as locale grouping.
-  const normalized = text.replace(/[。，]/g, '.');
-  if (normalized !== text) return readAmountDigits(normalized, '.');
-  if (!text.includes(',') && text.includes('.')) {
-    // A single dot can be a keypad decimal. Multiple dots can only
-    // represent a valid number if the locale accepts the grouping.
-    return readAmountDigits(text, '.') ?? readAmountDigits(text);
-  }
-  return readAmountDigits(text);
+  return readAmountDigits(text, { keypad: true });
 }
 
 export type IAmountEditOptions = {
