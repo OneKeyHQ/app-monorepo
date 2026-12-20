@@ -70,7 +70,7 @@ function PrizeClaimSuccessPage() {
               </SizableText>
             ) : null}
           </YStack>
-          {prize.kind === 'physical' ? (
+          {prize.kind === 'physical' && (prize.name || prize.imageUrl) ? (
             <YStack w="100%" bg="$bgSubdued" borderRadius="$4" p="$3">
               <PrizeSummary prize={prize} />
             </YStack>

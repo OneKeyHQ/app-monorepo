@@ -65,6 +65,17 @@ describe('prize claim phone numbers', () => {
     expect(submitted(country, dialCode, typed)).toBeUndefined();
   });
 
+  it.each([
+    ['+49 30 12345678 ext. 9', '+493012345678'],
+    ['+49 30 12345678 x9', '+493012345678'],
+    ['030 12345678#9', '03012345678'],
+    ['030 12345678;ext=9', '03012345678'],
+    ['030 12345678,9', '03012345678'],
+  ])('cuts the extension off %s', (typed, cleaned) => {
+    expect(cleanPhoneInput(typed)).toBe(cleaned);
+    expect(submitted('DE', '+49', typed)).toBe('+493012345678');
+  });
+
   it('keeps a leading + only at the start', () => {
     expect(cleanPhoneInput(' +44 (0) 7911-123456')).toBe('+4407911123456');
     expect(cleanPhoneInput('138 0000+1111')).toBe('13800001111');

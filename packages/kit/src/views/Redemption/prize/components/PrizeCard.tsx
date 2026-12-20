@@ -58,12 +58,11 @@ export function PrizeSummary({
 }) {
   // Info-only items have a name and intro too, just no image.
   const hasName = Boolean(prize.name);
-  if (!hasName && !description) return null;
+  const imageUrl = prize.kind === 'physical' ? prize.imageUrl : undefined;
+  if (!imageUrl && !hasName && !description) return null;
   return (
     <XStack gap="$4" ai="center">
-      {prize.kind === 'physical' && prize.imageUrl ? (
-        <PrizeImage uri={prize.imageUrl} size="$20" />
-      ) : null}
+      {imageUrl ? <PrizeImage uri={imageUrl} size="$20" /> : null}
       <YStack flex={1} gap="$1">
         {hasName ? (
           <SizableText size="$headingMd">{prize.name}</SizableText>

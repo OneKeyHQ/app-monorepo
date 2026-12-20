@@ -7,10 +7,16 @@ import type { IPrizePhoneValue } from '@onekeyhq/shared/src/referralCode/prizeCl
 
 import type { PhoneNumber } from 'libphonenumber-js/min';
 
-/** Digits, keeping a leading `+` so a pasted international number stays one. */
+/**
+ * Digits, keeping a leading `+` so a pasted international number stays one.
+ * An extension or dial-string tail (`ext. 9`, `x9`, `#9`, `;9`, `,9`) is cut
+ * off rather than merged into the number; the field then shows exactly the
+ * number that will be sent.
+ */
 export function cleanPhoneInput(text: string): string {
-  const digits = text.replace(/\D/g, '');
-  return text.trimStart().startsWith('+') ? `+${digits}` : digits;
+  const [main = ''] = text.split(/[a-z#;,]/i);
+  const digits = main.replace(/\D/g, '');
+  return main.trimStart().startsWith('+') ? `+${digits}` : digits;
 }
 
 /**
