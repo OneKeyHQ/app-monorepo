@@ -1,11 +1,12 @@
 /** @jest-environment jsdom */
 
 import { forwardRef, useEffect } from 'react';
-import type { MouseEvent, ReactNode } from 'react';
+import type { MouseEvent, ReactNode, TouchEvent } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IWalletBanner } from '@onekeyhq/shared/types/walletBanner';
 
 import WalletBanner from './WalletBanner';
@@ -16,12 +17,18 @@ let mockCachedBanners: IWalletBanner[] = [];
 // Every text drawn, in order.
 const mockDrawn: ReactNode[] = [];
 const mockFetchWalletBanner = jest.fn<Promise<IWalletBanner[]>, []>();
+const mockOpenBanner = jest.fn();
 
 type IBoxProps = {
   children?: ReactNode;
   testID?: string;
   'aria-label'?: string;
   onLayout?: (event: { nativeEvent: { layout: { width: number } } }) => void;
+  onPress?: (event: MouseEvent) => void;
+  onTouchStart?: (event: TouchEvent) => void;
+  onTouchMove?: (event: TouchEvent) => void;
+  onTouchEnd?: (event: TouchEvent) => void;
+  onTouchCancel?: (event: TouchEvent) => void;
 };
 
 // Its animations end at once under test.
@@ -31,14 +38,37 @@ jest.mock('react-native', () =>
 // Jest maps every path under the package to this one mock
 jest.mock('@onekeyhq/components', () => {
   const Box = forwardRef<HTMLDivElement, IBoxProps>(
-    ({ children, testID, 'aria-label': label, onLayout }, ref) => {
+    (
+      {
+        children,
+        testID,
+        'aria-label': label,
+        onLayout,
+        onPress,
+        onTouchStart,
+        onTouchMove,
+        onTouchEnd,
+        onTouchCancel,
+      },
+      ref,
+    ) => {
       // As wide as a phone.
       useEffect(() => {
         onLayout?.({ nativeEvent: { layout: { width: 402 } } });
         // oxlint-disable-next-line react-hooks/exhaustive-deps -- Laid out once.
       }, []);
       return (
-        <div ref={ref} data-testid={testID} aria-label={label}>
+        // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- A stand-in for a Stack.
+        <div
+          ref={ref}
+          data-testid={testID}
+          aria-label={label}
+          onClick={onPress}
+          onTouchStart={onTouchStart}
+          onTouchMove={onTouchMove}
+          onTouchEnd={onTouchEnd}
+          onTouchCancel={onTouchCancel}
+        >
           {children}
         </div>
       );
@@ -49,11 +79,7 @@ jest.mock('@onekeyhq/components', () => {
     DESKTOP_MODE_UI_PAGE_BORDER_WIDTH: 1,
     Haptics: { impact: jest.fn() },
     Icon: () => null,
-    IconButton: ({
-      testID,
-      onPress,
-      'aria-label': label,
-    }: IBoxProps & { onPress?: (event: MouseEvent) => void }) => (
+    IconButton: ({ testID, onPress, 'aria-label': label }: IBoxProps) => (
       <button
         type="button"
         data-testid={testID}
@@ -158,7 +184,7 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => {
   };
 });
 jest.mock('@onekeyhq/kit/src/hooks/useWalletBanner', () => ({
-  useWalletBanner: () => ({ handleBannerOnPress: jest.fn() }),
+  useWalletBanner: () => ({ handleBannerOnPress: mockOpenBanner }),
 }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountOverview', () => {
   const React = jest.requireActual<typeof import('react')>('react');
@@ -333,5 +359,58 @@ describe('dragging the front card of the phone deck on web', () => {
     expect(frontCardX()).toBe('-20px');
     pointer('pointerup', { pointerId: 3, isPrimary: true, x: 280, t: 1200 });
     expect(frontCardX()).toBe('0px');
+  });
+});
+
+describe('pressing the front card of the phone deck in the app', () => {
+  // As React Native reports touches: those still down, and the one that just
+  // started, moved or ended, with its place on the page.
+  const touch = (type: string, down: number[], changed: number, x: number) => {
+    const event = new Event(type, { bubbles: true });
+    Object.entries({
+      touches: down.map((identifier) => ({ identifier })),
+      changedTouches: [{ identifier: changed }],
+      pageX: x,
+      pageY: 0,
+    }).forEach(([key, value]) => Object.defineProperty(event, key, { value }));
+    act(() => {
+      screen.getByTestId('home-wallet-banner-stack-top').dispatchEvent(event);
+    });
+  };
+  const press = () =>
+    fireEvent.click(screen.getByTestId('home-wallet-banner-stack-top'));
+
+  beforeEach(async () => {
+    mockReduceMotion = false;
+    mockIsWide = false;
+    mockOpenBanner.mockClear();
+    platformEnv.isNative = true;
+    const name = expect.getState().currentTestName ?? '';
+    await renderBanners([banner(`1 ${name}`), banner(`2 ${name}`)], true);
+  });
+  afterEach(() => {
+    platformEnv.isNative = false;
+  });
+
+  it('opens the banner after a tap', () => {
+    touch('touchstart', [0], 0, 200);
+    touch('touchend', [], 0, 200);
+    press();
+    expect(mockOpenBanner).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not open it after a drag, also when a second finger joined', () => {
+    touch('touchstart', [0], 0, 200);
+    touch('touchmove', [0], 0, 140);
+    touch('touchstart', [0, 1], 1, 90);
+    touch('touchend', [1], 0, 140);
+    touch('touchend', [], 1, 90);
+    press();
+    expect(mockOpenBanner).not.toHaveBeenCalled();
+    // The next tap is a press of its own.
+    touch('touchstart', [0], 0, 200);
+    touch('touchend', [], 0, 200);
+    press();
+    expect(mockOpenBanner).toHaveBeenCalledTimes(1);
   });
 });

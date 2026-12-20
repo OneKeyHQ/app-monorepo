@@ -213,14 +213,34 @@ describe('useStripAutoAdvancePause', () => {
     });
   });
 
-  it('holds on while a second finger comes and goes', () => {
+  it('holds until the last finger on it lifts, whichever that is', () => {
+    const { getByText } = render(<Strip />);
+    [
+      [1, 2],
+      [2, 1],
+    ].forEach(([first, last]) => {
+      act(() => {
+        getByText('inside').dispatchEvent(pointer('pointerdown', 'touch'));
+        getByText('inside').dispatchEvent(pointer('pointerdown', 'touch', 2));
+      });
+      act(() => {
+        document.dispatchEvent(pointer('pointerup', 'touch', first));
+      });
+      expect(paused).toBe(true);
+      act(() => {
+        document.dispatchEvent(pointer('pointerup', 'touch', last));
+      });
+      expect(paused).toBe(false);
+    });
+  });
+
+  it('forgets a finger whose release went missing at the next press', () => {
     const { getByText } = render(<Strip />);
     act(() => {
-      getByText('inside').dispatchEvent(pointer('pointerdown', 'touch'));
       getByText('inside').dispatchEvent(pointer('pointerdown', 'touch', 2));
     });
     act(() => {
-      document.dispatchEvent(pointer('pointerup', 'touch', 2));
+      getByText('inside').dispatchEvent(pointer('pointerdown', 'touch'));
     });
     expect(paused).toBe(true);
     act(() => {
@@ -340,33 +360,32 @@ describe('useTouchHold', () => {
       },
     }) as unknown as GestureResponderEvent;
 
-  it('holds until the last finger on it lifts', () => {
-    const { result } = renderHook(() => useTouchHold());
-    const send = (down: number[], changed: number[]) =>
-      act(() => result.current.onTouch(touch(down, changed)));
-    expect(result.current.touched).toBe(false);
-    send([0], [0]);
-    send([0, 1], [1]);
-    expect(result.current.touched).toBe(true);
-    send([0], [1]);
-    expect(result.current.touched).toBe(true);
-    send([], [0]);
-    expect(result.current.touched).toBe(false);
-  });
-
-  it('lets go when its touches are taken away, or with a finger left elsewhere', () => {
-    const { result } = renderHook(() => useTouchHold());
-    const send = (down: number[], changed: number[]) =>
-      act(() => result.current.onTouch(touch(down, changed)));
-    send([0, 1], [0, 1]);
-    expect(result.current.touched).toBe(true);
-    send([], [0, 1]);
-    expect(result.current.touched).toBe(false);
+  it('tells of the first finger down and the last one gone', () => {
+    const onChange = jest.fn();
+    const { result } = renderHook(() => useTouchHold(onChange));
+    const send = (
+      type: keyof typeof result.current,
+      down: number[],
+      changed: number[],
+    ) => {
+      onChange.mockClear();
+      result.current[type](touch(down, changed));
+      return onChange.mock.calls.map(([held]) => held as boolean);
+    };
+    expect(send('onTouchStart', [0], [0])).toEqual([true]);
+    expect(send('onTouchStart', [0, 1], [1])).toEqual([]);
+    expect(send('onTouchEnd', [1], [0])).toEqual([]);
+    expect(send('onTouchEnd', [], [1])).toEqual([false]);
+    // Taken away, as by a pan that starts.
+    expect(send('onTouchStart', [0, 1], [0, 1])).toEqual([true]);
+    expect(send('onTouchCancel', [], [0, 1])).toEqual([false]);
+    // Its end went missing: the next finger is the first again.
+    expect(send('onTouchStart', [0], [0])).toEqual([true]);
+    expect(send('onTouchStart', [0], [0])).toEqual([true]);
+    expect(send('onTouchEnd', [], [0])).toEqual([false]);
     // Finger 2 rests on another part of the page.
-    send([2, 3], [3]);
-    expect(result.current.touched).toBe(true);
-    send([2], [3]);
-    expect(result.current.touched).toBe(false);
+    expect(send('onTouchStart', [2, 3], [3])).toEqual([true]);
+    expect(send('onTouchEnd', [2], [3])).toEqual([false]);
   });
 });
 

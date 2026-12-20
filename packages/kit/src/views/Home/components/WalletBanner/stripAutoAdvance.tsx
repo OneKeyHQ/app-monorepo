@@ -101,25 +101,36 @@ export function runStackMoves(
   Animated.parallel(moves, { stopTogether: false }).start(onEnd);
 }
 
-// Phones: whether a finger that came down here is still down. One lifting
-// leaves the others' hold, and a finger resting elsewhere doesn't count.
-export function useTouchHold() {
+// Phones: tells when the first finger comes down here and when the last one is
+// gone. One lifting leaves the others' hold, and a finger resting elsewhere
+// doesn't count.
+export function useTouchHold(
+  onChange: (
+    held: boolean,
+    touch: GestureResponderEvent['nativeEvent'],
+  ) => void,
+) {
   const held = useRef<number[]>([]);
-  const [touched, setTouched] = useState(false);
   // For touches starting, ending and taken away alike: `touches` are those
-  // still down, so one that just ended is not among them.
-  const onTouch = useCallback(({ nativeEvent }: GestureResponderEvent) => {
-    const { touches, changedTouches } = nativeEvent;
-    held.current = touches
-      .map(({ identifier }) => identifier)
-      .filter(
-        (id) =>
-          held.current.includes(id) ||
-          changedTouches.some(({ identifier }) => identifier === id),
+  // still down, so of the changed ones only those that just came are there.
+  const onTouch = useCallback(
+    ({ nativeEvent }: GestureResponderEvent) => {
+      const down = new Set(
+        nativeEvent.touches.map(({ identifier }) => identifier),
       );
-    setTouched(held.current.length > 0);
-  }, []);
-  return { touched, onTouch };
+      const changed = nativeEvent.changedTouches.map(
+        ({ identifier }) => identifier,
+      );
+      const came = changed.filter((id) => down.has(id));
+      const others = held.current.filter(
+        (id) => down.has(id) && !changed.includes(id),
+      );
+      held.current = [...others, ...came];
+      if (!others.length) onChange(came.length > 0, nativeEvent);
+    },
+    [onChange],
+  );
+  return { onTouchStart: onTouch, onTouchEnd: onTouch, onTouchCancel: onTouch };
 }
 
 // Whether the strip should hold its banner for now: while the pointer or the
@@ -166,16 +177,17 @@ export function useStripAutoAdvancePause() {
     };
     // A release opens the banner it lands on, so it must still be the one the
     // press began on. Caught on the way down, as a drag inside keeps pointer
-    // events to itself; a release anywhere ends it, but not a second finger's.
-    let holder: number | undefined;
+    // events to itself; a release anywhere counts, and the last one ends it.
+    const held = new Set<number>();
     const onDown = (event: PointerEvent) => {
-      if (holder === undefined || event.isPrimary) holder = event.pointerId;
+      // The only one down: the release of an earlier one went missing.
+      if (event.isPrimary) held.clear();
+      held.add(event.pointerId);
       setPressed(true);
     };
     const onUp = (event: PointerEvent) => {
-      if (event.pointerId !== holder) return;
-      holder = undefined;
-      setPressed(false);
+      held.delete(event.pointerId);
+      setPressed(held.size > 0);
     };
     node.addEventListener('pointerdown', onDown, true);
     node.ownerDocument.addEventListener('pointerup', onUp, true);

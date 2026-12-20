@@ -970,7 +970,8 @@ function BannerStackCard({
     };
   }, [motion, peek, rise, width]);
 
-  // A drag that started on the card must not open it when released.
+  // A drag that started on the card must not open it when released, whichever
+  // finger goes last.
   const pressStart = useRef({ x: 0, y: 0 });
   const dragged = useRef(false);
   const trackStart = useCallback((x: number, y: number) => {
@@ -982,6 +983,14 @@ function BannerStackCard({
     const dy = Math.abs(y - pressStart.current.y);
     if (Math.max(dx, dy) > STACK_TAP_SLOP) dragged.current = true;
   }, []);
+  const touchHold = useTouchHold(
+    useCallback(
+      (held, { pageX, pageY }) => {
+        if (held) trackStart(pageX, pageY);
+      },
+      [trackStart],
+    ),
+  );
   const handlePress = useCallback(() => {
     if (dragged.current || !front) return;
     onOpen(item);
@@ -1054,8 +1063,7 @@ function BannerStackCard({
               // The press area, not an accessibility element: the button
               // inside and Close stay reachable on their own.
               accessible: false,
-              onTouchStart: (e: GestureResponderEvent) =>
-                trackStart(e.nativeEvent.pageX, e.nativeEvent.pageY),
+              ...touchHold,
               onTouchMove: (e: GestureResponderEvent) =>
                 trackMove(e.nativeEvent.pageX, e.nativeEvent.pageY),
             }
@@ -1330,7 +1338,8 @@ function BannerStack({
     return () => subscription.remove();
   }, []);
   // Phones: a finger is on the deck.
-  const { touched, onTouch } = useTouchHold();
+  const [touched, setTouched] = useState(false);
+  const touchHold = useTouchHold(setTouched);
   const paused =
     pausedOnStack || touched || !appActive || !screenFocused || appLocked;
   const [stoppedVisit, setStoppedVisit] = useState<number>();
@@ -2086,13 +2095,7 @@ function BannerStack({
             Math.max(0, e.nativeEvent.layout.width - 2 * BANNER_PADDING_H),
           )
         }
-        {...(platformEnv.isNative
-          ? {
-              onTouchStart: onTouch,
-              onTouchEnd: onTouch,
-              onTouchCancel: onTouch,
-            }
-          : { ref: pauseRef })}
+        {...(platformEnv.isNative ? touchHold : { ref: pauseRef })}
       >
         {deck ? (
           <Stack
