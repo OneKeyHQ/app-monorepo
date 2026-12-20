@@ -63,8 +63,13 @@ function buildScene(
   pointer?: { x: number; y: number },
   {
     canvasWidth = CANVAS_WIDTH,
+    cornerControl,
     referencePrice = 150,
-  }: { canvasWidth?: number; referencePrice?: number } = {},
+  }: {
+    canvasWidth?: number;
+    cornerControl?: { top: number; bottom: number };
+    referencePrice?: number;
+  } = {},
 ) {
   const customPaintStyles: Record<
     string,
@@ -73,6 +78,7 @@ function buildScene(
   const scene = getTradingViewNativeLiquidationMapScene({
     canvasWidth,
     components,
+    cornerControl,
     customPaintStyles,
     maxPrice: 200,
     measureTextWidth: (text) => text.length * CHAR_WIDTH,
@@ -467,6 +473,30 @@ describe('TradingViewNative liquidation map scene', () => {
         expect.objectContaining({ x: PLOT_RIGHT - 2, y: PANE_TOP + 3 }),
       ]);
     });
+
+    it.each([
+      { layout: 'rail', side: 'left', controlTop: -10, total: -28 },
+      { layout: 'dock', side: 'left', controlTop: -10, total: -28 },
+      { layout: 'dock', side: 'right', controlTop: -10, total: -18 },
+      { layout: 'rail', side: 'left', controlTop: 8, total: -18 },
+    ] as const)(
+      'puts the longs total $total px from the end of the pane with a control $controlTop px from it ($layout, $side)',
+      ({ layout, side, controlTop, total }) => {
+        const top = PANE_BOTTOM + controlTop;
+        const { scene } = buildScene(
+          [createMap(buckets, { cumulative, layout, side })],
+          undefined,
+          { cornerControl: { top, bottom: top + 32 } },
+        );
+        const markers = [
+          ...scene.plotCommands,
+          ...scene.overlayCommands,
+        ].flatMap((command) =>
+          command.kind === 'rect' && command.width === 2 ? [command.y] : [],
+        );
+        expect(markers).toEqual([PANE_BOTTOM + total, PANE_TOP + 3]);
+      },
+    );
 
     it('fills under the line in the area style', () => {
       const { paintOf, scene } = buildScene([

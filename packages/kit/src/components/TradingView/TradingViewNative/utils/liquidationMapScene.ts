@@ -290,6 +290,7 @@ function getColumn({
 export function getTradingViewNativeLiquidationMapScene({
   canvasWidth,
   components,
+  cornerControl,
   customPaintStyles,
   maxPrice,
   measureTextWidth,
@@ -304,6 +305,8 @@ export function getTradingViewNativeLiquidationMapScene({
 }: {
   canvasWidth: number;
   components: readonly ITradingViewNativeChartLeafComponent[];
+  /** A control over the chart's bottom left corner, which a total clears. */
+  cornerControl?: { top: number; bottom: number };
   customPaintStyles: Record<string, ITradingViewNativeChartScenePaintStyle>;
   maxPrice: number;
   measureTextWidth: (
@@ -888,10 +891,20 @@ export function getTradingViewNativeLiquidationMapScene({
                 column.direction === 1
                   ? column.labelEdgeX
                   : column.labelEdgeX - boxWidth;
-              const boxY =
+              let boxY =
                 path.side === 'long'
                   ? paneBottom - TOTAL_LABEL_INSET - TOTAL_LABEL_HEIGHT
                   : paneTop + TOTAL_LABEL_INSET;
+              if (
+                cornerControl &&
+                path.side === 'long' &&
+                column.direction === 1 &&
+                boxY < cornerControl.bottom &&
+                boxY + TOTAL_LABEL_HEIGHT > cornerControl.top
+              ) {
+                boxY =
+                  cornerControl.top - TOTAL_LABEL_INSET - TOTAL_LABEL_HEIGHT;
+              }
               if (props.backgroundColor) {
                 const backgroundPaintId = `${paintIdPrefix}:totalBackground`;
                 customPaintStyles[backgroundPaintId] = getPaintStyle(
