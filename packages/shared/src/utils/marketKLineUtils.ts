@@ -146,13 +146,15 @@ export function divideMarketKLineCloses({
     Math.ceil(span / (MAX_FILLED_KLINE_POINTS - 1)),
     Math.min(interval, span),
   );
-  const followsGrid = (points: [number, number][]) =>
-    points.some(([time]) => time === start) &&
-    points.some(
-      ([time]) => time > start && time < end && (time - start) % step === 0,
-    );
+  const baseTimes = intervalSeconds
+    ? undefined
+    : new Set(sortedBase.map(([time]) => time));
   const sharedGrid =
-    !intervalSeconds && followsGrid(sortedBase) && followsGrid(sortedQuote);
+    baseTimes?.has(start) &&
+    sortedQuote.some(([time]) => time === start) &&
+    sortedQuote.some(
+      ([time]) => time > start && time < end && baseTimes.has(time),
+    );
   const steps = sharedGrid ? Math.round(span / step) : Math.floor(span / step);
   const first = sharedGrid ? start : end - steps * step;
   const halfBucket = sharedGrid ? Math.floor((step - 1) / 2) : 0;
@@ -161,7 +163,7 @@ export function divideMarketKLineCloses({
   let quoteCursor = 0;
   for (let i = 0; i <= steps; i += 1) {
     const t = i === steps ? end : first + i * step;
-    const cutoff = i === steps ? end : t + halfBucket;
+    const cutoff = i === 0 || i === steps ? t : t + halfBucket;
     while (sortedBase[baseCursor + 1]?.[0] <= cutoff) baseCursor += 1;
     while (sortedQuote[quoteCursor + 1]?.[0] <= cutoff) quoteCursor += 1;
     const [baseTime, baseClose] = sortedBase[baseCursor];

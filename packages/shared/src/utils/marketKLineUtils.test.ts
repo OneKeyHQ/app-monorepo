@@ -218,6 +218,24 @@ describe('divideMarketKLineCloses', () => {
     },
   );
 
+  it.each([-1, 0, 1])(
+    'preserves the opening return with a short first interval and a %s second tail shift',
+    (shift) => {
+      const base: [number, number][] = [
+        [t0, 1],
+        [t0 + 59, 3],
+        [t0 + 119, 3],
+        [t0 + 179, 3],
+        [t0 + 239 + shift, 2],
+      ];
+      const quote = base.map<[number, number]>(([time]) => [time, 1]);
+      const rates = divideMarketKLineCloses({ base, quote });
+      expect(rates[0]).toEqual([t0, 1]);
+      expect(rates.at(-1)).toEqual([t0 + 239 + shift, 2]);
+      expect(rates.map(([, price]) => price)).toEqual([1, 3, 3, 3, 2]);
+    },
+  );
+
   it('keeps the overlap end when the point cap widens the step', () => {
     const rates = divideMarketKLineCloses({
       base: [
