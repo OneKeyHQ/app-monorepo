@@ -285,6 +285,23 @@ describe('the line over the tabs for a read that failed', () => {
     expect(screen.queryByTestId('earn-assets-retry')).toBeNull();
   });
 
+  // The Earn tab's list is out of view under the Loans tab: the cards over
+  // the tabs come from the same tokens, so the line says them there
+  it('says the missing tokens over the tabs while the Loans tab is open', () => {
+    mockAssets.mockReturnValue({
+      hasAssetError: true,
+      hasMissingAssetError: true,
+      retryAssets,
+    });
+    render(<Home />);
+    fireEvent.click(screen.getByTestId('earn-desktop-tab-loans'));
+    fireEvent.click(screen.getByTestId('earn-assets-retry'));
+    expect(retryAssets).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTestId('earn-desktop-tab-earn'));
+    expect(screen.queryByTestId('earn-assets-retry')).toBeNull();
+  });
+
   it('says holdings that could not be read, and reads only those again', () => {
     mockAssets.mockReturnValue({
       hasAssetError: true,

@@ -7,6 +7,16 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { EarnDesktopEarnTab } from './EarnDesktopEarnTab';
 
+// The catalog the list reads for the networks picked
+const mockFilteredCatalog = {
+  current: {
+    rows: [] as unknown[],
+    isLoading: false,
+    failed: false,
+    retry: jest.fn(async () => undefined),
+  },
+};
+
 jest.mock('@onekeyhq/components', () => {
   const Box = ({
     children,
@@ -103,7 +113,19 @@ jest.mock('../../hooks/useEarnAllProtocols', () => ({
 jest.mock('../../pages/EarnRouter/useWarmOffersDeposit', () => ({}));
 jest.mock('../AprText', () => ({ AprText: () => null }));
 jest.mock('../NetworkFilterControl', () => ({
-  NetworkFilterControl: () => null,
+  NetworkFilterControl: ({
+    onSelectionChange,
+  }: {
+    onSelectionChange: (networkIds: string[]) => void;
+  }) => (
+    <button
+      type="button"
+      data-testid="pick-network"
+      onClick={() => onSelectionChange(['evm--1'])}
+    >
+      network
+    </button>
+  ),
 }));
 jest.mock('../EarnListEmptyState', () => ({
   EarnEmptyPlaceholder: () => null,
@@ -175,7 +197,10 @@ jest.mock('./useEarnDesktopSurfaces', () => ({
   useEarnDesktopSurfaces: () => ({}),
 }));
 jest.mock('./useDesktopCatalog', () => ({
-  useDesktopCatalog: () => ({ rows: [], isLoading: false, failed: false }),
+  useDesktopCatalog: ({ enabled }: { enabled: boolean }) =>
+    enabled
+      ? mockFilteredCatalog.current
+      : { rows: [], isLoading: false, failed: false, retry: jest.fn() },
 }));
 jest.mock('./useEarnPageAvailableAssets', () => ({
   useEarnStableAssetList: () => ({
@@ -382,6 +407,76 @@ it('says a token list that could not be read under its header, in the line every
   expect(screen.queryAllByTestId('earn-loading-part')).toHaveLength(0);
   fireEvent.click(retry);
   expect(onRetryCatalog).toHaveBeenCalledTimes(1);
+});
+
+// With a network picked the list reads that network's catalog alone. The
+// whole catalog failing (a refresh, say) was said nowhere then: the line over
+// the tabs leaves it to this list, and this list's Retry read only its own
+describe('a network picked while the whole catalog could not be read', () => {
+  const failedCatalog = {
+    catalogRows: [],
+    catalogStates: {
+      all: 'unavailable',
+      trending: 'unavailable',
+      fixedIncome: 'unavailable',
+    } as const,
+  };
+  beforeEach(() => {
+    mockFilteredCatalog.current = {
+      rows: [],
+      isLoading: false,
+      failed: false,
+      retry: jest.fn(async () => undefined),
+    };
+  });
+
+  it('still says it, and Retry reads the whole catalog again', () => {
+    const onRetryCatalog = jest.fn(async () => undefined);
+    render(
+      <EarnDesktopEarnTab
+        {...props}
+        {...failedCatalog}
+        onRetryCatalog={onRetryCatalog}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('pick-network'));
+    fireEvent.click(screen.getByTestId('earn-tokens-retry'));
+    expect(onRetryCatalog).toHaveBeenCalledTimes(1);
+    expect(mockFilteredCatalog.current.retry).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('earn-list-empty')).toBeNull();
+  });
+
+  it("reads both again when the network's catalog failed too", () => {
+    mockFilteredCatalog.current.failed = true;
+    const onRetryCatalog = jest.fn(async () => undefined);
+    render(
+      <EarnDesktopEarnTab
+        {...props}
+        {...failedCatalog}
+        onRetryCatalog={onRetryCatalog}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('pick-network'));
+    fireEvent.click(screen.getByTestId('earn-tokens-retry'));
+    expect(onRetryCatalog).toHaveBeenCalledTimes(1);
+    expect(mockFilteredCatalog.current.retry).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads only the network's catalog again when the whole one is in", () => {
+    mockFilteredCatalog.current.failed = true;
+    const onRetryCatalog = jest.fn(async () => undefined);
+    render(
+      <EarnDesktopEarnTab
+        {...props}
+        catalogRows={[]}
+        onRetryCatalog={onRetryCatalog}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('pick-network'));
+    fireEvent.click(screen.getByTestId('earn-tokens-retry'));
+    expect(mockFilteredCatalog.current.retry).toHaveBeenCalledTimes(1);
+    expect(onRetryCatalog).not.toHaveBeenCalled();
+  });
 });
 
 // QA 069: rows with a balance beside rows without one read as a list half

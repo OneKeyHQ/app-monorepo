@@ -2199,13 +2199,20 @@ function BasicEarnDesktopEarnTab({
   // A list that could not be read says so under the header, where its rows
   // are: in one line, alone when none came and over those that did
   const hasCatalogError = catalogState === 'unavailable';
+  // With networks picked the list reads its own catalog. The whole one, which
+  // the cards over the tabs come from too, failing is said here as well: the
+  // line over the tabs leaves it to this list (OK-69806)
+  const hasWholeCatalogError = filtering && catalogStates.all === 'unavailable';
   const hasClassificationError = needsClassification && hasStableListError;
-  const hasListError = hasCatalogError || hasClassificationError;
+  const hasListError =
+    hasCatalogError || hasWholeCatalogError || hasClassificationError;
   const retryFiltered = filteredCatalog.retry;
+  // One Retry reads every list that failed again
   const retryListReads = useCallback(async () => {
     await Promise.all([
-      ...(hasCatalogError
-        ? [filtering ? retryFiltered() : onRetryCatalog()]
+      ...(hasCatalogError && filtering ? [retryFiltered()] : []),
+      ...((hasCatalogError && !filtering) || hasWholeCatalogError
+        ? [onRetryCatalog()]
         : []),
       ...(hasClassificationError ? [retryStableList()] : []),
     ]);
@@ -2213,6 +2220,7 @@ function BasicEarnDesktopEarnTab({
     filtering,
     retryFiltered,
     hasCatalogError,
+    hasWholeCatalogError,
     hasClassificationError,
     onRetryCatalog,
     retryStableList,
@@ -2222,7 +2230,9 @@ function BasicEarnDesktopEarnTab({
       <EarnAccountMarketsError
         testID="earn-tokens-retry"
         onRetry={retryListReads}
-        isRetrying={hasCatalogError && isRetryingCatalog}
+        isRetrying={
+          (hasCatalogError || hasWholeCatalogError) && isRetryingCatalog
+        }
       />
     </XStack>
   ) : null;
