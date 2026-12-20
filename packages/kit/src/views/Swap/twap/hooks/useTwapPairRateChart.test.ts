@@ -115,6 +115,26 @@ it('discards late responses after a network, token or range switch without refet
   await waitFor(() => expect(result.current.points?.[0][1]).toBe(1300));
 });
 
+it('keeps the last chart through a failed refresh only for the same pair and range', async () => {
+  request
+    .mockResolvedValueOnce(prices(2))
+    .mockResolvedValueOnce(prices(1))
+    .mockRejectedValue(new Error('offline'));
+  const { result, rerender } = renderHook(useTwapPairRateChart, {
+    initialProps: initial,
+  });
+  await waitFor(() => expect(result.current.points).toHaveLength(2));
+  const history = result.current.points;
+  await act(async () => {
+    await result.current.retry();
+  });
+  expect(result.current.points).toBe(history);
+  expect(result.current.failed).toBe(false);
+  rerender({ ...initial, range: '1W' });
+  await waitFor(() => expect(result.current.failed).toBe(true));
+  expect(result.current.points).toBeUndefined();
+});
+
 it('handles a failed leg, retry and missing pair without publishing stale points', async () => {
   request
     .mockRejectedValueOnce(new Error('offline'))

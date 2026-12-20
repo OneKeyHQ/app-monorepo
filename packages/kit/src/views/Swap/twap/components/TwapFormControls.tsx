@@ -14,6 +14,7 @@ import { Platform } from 'react-native';
 
 import {
   Button,
+  ButtonFrame,
   Checkbox,
   DashText,
   Icon,
@@ -460,7 +461,6 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
             tabIndex={0}
             dashOverlay
             dashColor="$neutral8"
-            tooltipHovering
             tooltipPlacement="top-start"
             tooltip={intl.formatMessage(
               { id: ETranslations.swap_twap_price_protection__desc },
@@ -470,13 +470,20 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
             {protectionTitle}
           </DashText>
           {onOpenRateChart ? (
-            <Stack
+            <ButtonFrame
               testID="swap-twap-protection-chart-btn"
+              accessibilityLabel={`${protectionTitle} ${intl.formatMessage({ id: ETranslations.market_chart })}`}
+              focusable
+              borderWidth={0}
+              bg="$transparent"
+              focusVisibleStyle={{
+                outlineColor: '$focusRing',
+                outlineWidth: 2,
+                outlineStyle: 'solid',
+              }}
               borderRadius="$2"
               height={24}
               px="$1"
-              alignItems="center"
-              justifyContent="center"
               cursor="pointer"
               hitSlop={{ top: 10, bottom: 10, left: 4, right: 10 }}
               hoverStyle={{ bg: '$bgHover' }}
@@ -488,7 +495,7 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
                 size="$4"
                 color="$iconSubdued"
               />
-            </Stack>
+            </ButtonFrame>
           ) : null}
         </XStack>
         <XStack alignItems="flex-end" gap={narrow ? '$2' : '$3'}>

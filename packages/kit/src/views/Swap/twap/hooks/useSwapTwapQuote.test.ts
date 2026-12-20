@@ -970,11 +970,21 @@ describe('useSwapTwapQuote', () => {
     mockToToken = daiToken;
     rerender();
     expect(result.current.protectionRate).toBeUndefined();
+    expect(result.current.priceProtectionPercent).toBe(5);
+    expect(mockPriceProtectionEdited).toBe(false);
     expect(mockPriceProtectionConfirmed).toBeUndefined();
     mockToToken = ethToken;
     rerender();
     expect(result.current.protectionRate).toBeUndefined();
     expect(result.current.quote).toBeUndefined();
+  });
+
+  it('keeps an explicitly entered percentage on a pair change', () => {
+    const { result, rerender } = renderHook(() => useSwapTwapQuote());
+    act(() => result.current.handlePriceProtectionChange(7));
+    mockToToken = daiToken;
+    rerender();
+    expect(result.current.priceProtectionPercent).toBe(7);
   });
 
   it('applies a new interval, protection and recipient to the quote it has instead of asking again', async () => {

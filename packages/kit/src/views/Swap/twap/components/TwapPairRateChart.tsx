@@ -5,6 +5,7 @@ import { useIntl } from 'react-intl';
 
 import {
   Button,
+  ButtonFrame,
   DialogContainer,
   Icon,
   ScrollView,
@@ -130,20 +131,40 @@ export function TwapPairRateChart({
     protection?.priceText && !compactEstimate
       ? formatLocalizedNumberString(protection.priceText)
       : undefined;
-  const formatChartValue = useCallback(
-    (value: number) =>
-      boundText && value === limit ? boundText : formatRate(value),
-    [boundText, limit, formatRate],
-  );
-  const { low, high, formatBase } = useMemo(() => {
+  const { low, high, plotScale, plotPoints, formatBase } = useMemo(() => {
     let min = Infinity;
     let max = -Infinity;
     for (const [, price] of points ?? []) {
       min = Math.min(min, price);
       max = Math.max(max, price);
     }
-    return { low: min, high: max, formatBase: getPriceFormatBase(min, max) };
+    // Keep tick steps above lightweight-charts' 1e-14 comparison epsilon.
+    const scale =
+      max > 0 && max < 1e-4
+        ? 10 ** Math.min(308, -Math.floor(Math.log10(max)))
+        : 1;
+    return {
+      low: min,
+      high: max,
+      plotScale: scale,
+      plotPoints:
+        scale === 1
+          ? points
+          : points?.map<[number, number]>(([time, price]) => [
+              time,
+              price * scale,
+            ]),
+      formatBase: getPriceFormatBase(min * scale, max * scale),
+    };
   }, [points]);
+  const plotLimit = limit === undefined ? undefined : limit * plotScale;
+  const formatChartValue = useCallback(
+    (value: number) =>
+      boundText && value === plotLimit
+        ? boundText
+        : formatRate(value / plotScale),
+    [boundText, plotLimit, formatRate, plotScale],
+  );
   // Keep at least a third of the vertical range for the market itself.
   const padding = (high - low) * 2;
   let edge: 'top' | 'bottom' | undefined;
@@ -152,15 +173,15 @@ export function TwapPairRateChart({
   // Keep the split even when the protection label is pinned outside the plot.
   const priceZone = useMemo<ILightweightChartPriceZone | undefined>(
     () =>
-      limit
+      plotLimit
         ? {
-            price: limit,
+            price: plotLimit,
             side: toIsBase ? 'above' : 'below',
             color: theme.gray9.val,
             axisLabelColor: theme.gray11.val,
           }
         : undefined,
-    [limit, theme.gray9.val, theme.gray11.val, toIsBase],
+    [plotLimit, theme.gray9.val, theme.gray11.val, toIsBase],
   );
   const protectionTitle = intl.formatMessage({
     id: ETranslations.swap_twap_price_protection__title,
@@ -208,8 +229,17 @@ export function TwapPairRateChart({
     <YStack gap="$3" testID="twap-desktop-rate">
       <XStack alignItems="center" gap="$2" flexWrap="wrap">
         {base && unit ? (
-          <XStack
-            alignItems="center"
+          <ButtonFrame
+            focusable
+            borderWidth={0}
+            borderRadius="$1"
+            bg="$transparent"
+            p="$0"
+            focusVisibleStyle={{
+              outlineColor: '$focusRing',
+              outlineWidth: 2,
+              outlineStyle: 'solid',
+            }}
             gap="$1"
             cursor="pointer"
             userSelect="none"
@@ -230,7 +260,7 @@ export function TwapPairRateChart({
               {`1 ${base.symbol} = ${hasData ? formatRate(last) : '--'} ${unit.symbol}`}
             </SizableText>
             <Icon name="RepeatOutline" size="$4" color="$iconSubdued" />
-          </XStack>
+          </ButtonFrame>
         ) : null}
         {hasData ? (
           <PriceChangePercentage size="$bodyMdMedium">
@@ -242,10 +272,10 @@ export function TwapPairRateChart({
         height={chartHeight}
         flexDirection={edge === 'top' ? 'column-reverse' : 'column'}
       >
-        {hasData ? (
+        {hasData && plotPoints ? (
           <StockPriceLineChart
             testID="twap-rate-series"
-            data={points}
+            data={plotPoints}
             height={edge ? chartHeight - EDGE_LABEL_HEIGHT : chartHeight}
             valueFormatter={formatChartValue}
             compactPriceAxis={platformEnv.isNative}
@@ -320,7 +350,7 @@ export function TwapPairRateChart({
                 {edge === 'top' ? '↑' : '↓'}
               </SizableText>
               <SizableText size="$bodyXsMedium" color="$textSubdued">
-                {formatChartValue(limit)}
+                {boundText ?? formatRate(limit)}
               </SizableText>
             </XStack>
           </XStack>

@@ -131,6 +131,25 @@ describe('divideMarketKLineCloses', () => {
     ]);
   });
 
+  it('samples offset feeds at the same cadence without looking ahead', () => {
+    const rates = divideMarketKLineCloses({
+      base: [
+        [60, 100],
+        [120, 120],
+        [180, 150],
+      ],
+      quote: [
+        [61, 10],
+        [121, 20],
+        [181, 30],
+      ],
+    });
+    expect(rates).toEqual([
+      [61, 10],
+      [121, 6],
+    ]);
+  });
+
   it('carries the last close of a leg across buckets it skipped', () => {
     expect(
       divideMarketKLineCloses({

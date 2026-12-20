@@ -5,7 +5,7 @@ import type { PropsWithChildren } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-import type { ETranslations } from '@onekeyhq/shared/src/locale';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import mockMessages from '@onekeyhq/shared/src/locale/json/zh_CN.json';
 import {
   ESwapTwapFormError,
@@ -36,6 +36,7 @@ jest.mock('@onekeyhq/components', () => {
     onLayout,
     testID,
     bg,
+    accessibilityLabel,
     borderColor,
     borderBottomColor,
     hitSlop,
@@ -46,6 +47,7 @@ jest.mock('@onekeyhq/components', () => {
     onLayout?: (event: { nativeEvent: { layout: { width: number } } }) => void;
     testID?: string;
     bg?: string;
+    accessibilityLabel?: string;
     borderColor?: string;
     borderBottomColor?: string;
     width?: number;
@@ -55,6 +57,7 @@ jest.mock('@onekeyhq/components', () => {
     const sharedProps = {
       'data-testid': testID,
       'data-bg': bg,
+      'aria-label': accessibilityLabel,
       'data-border-color': borderColor,
       'data-border-bottom-color': borderBottomColor,
       'data-width': width,
@@ -177,6 +180,7 @@ jest.mock('@onekeyhq/components', () => {
   }
   return {
     Button: MockBox,
+    ButtonFrame: MockBox,
     Checkbox: MockBox,
     Icon: ({ name }: { name?: string }) => (
       <span data-testid={name ? `icon-${name}` : undefined} />
@@ -535,6 +539,10 @@ describe('TwapPriceProtectionCard', () => {
     change(rate(), '1755,25');
     expect(rate().value).toBe('1755.25');
     expect(bound()).toBe('1755.25');
+    change(rate(), '30,12');
+    change(rate(), '30,123');
+    expect(rate().value).toBe('30.123');
+    expect(bound()).toBe('30.123');
   });
 
   it('waits for matching fiat units before estimating the protection line', () => {
@@ -1175,7 +1183,9 @@ describe('TwapPriceProtectionCard', () => {
 
     view.rerender(<ControlledProtection onOpenRateChart={onOpenRateChart} />);
     const btn = screen.getByTestId('swap-twap-protection-chart-btn');
-    expect(btn.getAttribute('data-bg')).toBeNull();
+    expect(btn.getAttribute('aria-label')).toContain(
+      ETranslations.market_chart,
+    );
     expect(screen.getByTestId('icon-TradingViewLineOutline')).toBeTruthy();
     expect(btn.getAttribute('data-hit-slop')).toBe(
       JSON.stringify({ top: 10, bottom: 10, left: 4, right: 10 }),

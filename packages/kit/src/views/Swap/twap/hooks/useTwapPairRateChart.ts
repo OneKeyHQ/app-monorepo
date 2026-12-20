@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import {
@@ -54,6 +54,10 @@ export function useTwapPairRateChart({
   );
   const scope = `${fromKey}|${toKey}|${range}`;
 
+  const intervalSeconds = resolveStockSimpleChartBucketSeconds({
+    priceMode: 'token',
+    range,
+  });
   const { result, run, isLoading } = usePromiseResult(
     async () => {
       if (!enabled || !from || !to) return undefined;
@@ -64,14 +68,14 @@ export function useTwapPairRateChart({
         ]);
         return {
           scope,
-          points: divideMarketKLineCloses({ base, quote }),
+          points: divideMarketKLineCloses({ base, quote, intervalSeconds }),
           failed: false,
         };
       } catch {
         return { scope, points: undefined, failed: true };
       }
     },
-    [enabled, from, to, range, scope],
+    [enabled, from, to, range, scope, intervalSeconds],
     {
       watchLoading: true,
       pollingInterval: enabled
@@ -84,23 +88,27 @@ export function useTwapPairRateChart({
   );
 
   const current = result?.scope === scope ? result : undefined;
-  const history = current?.points;
+  const lastSuccess = useRef<typeof result>(undefined);
+  useEffect(() => {
+    if (!current?.failed) lastSuccess.current = current;
+  }, [current]);
+  const history =
+    current?.failed && lastSuccess.current?.scope === scope
+      ? lastSuccess.current.points
+      : current?.points;
   const points = useMemo(() => {
     if (!history || history.length < 2) return undefined;
     return resolveStockSimpleChartDisplayPoints({
       points: history,
-      intervalSeconds: resolveStockSimpleChartBucketSeconds({
-        priceMode: 'token',
-        range,
-      }),
+      intervalSeconds,
       livePrice: marketRate,
       nowSeconds: Math.floor(Date.now() / 1000),
     });
-  }, [history, marketRate, range]);
+  }, [history, marketRate, intervalSeconds]);
   return {
     points,
-    pending: enabled && (!current || (current.failed && isLoading)),
-    failed: current?.failed,
+    pending: enabled && !points && (!current || (current.failed && isLoading)),
+    failed: !points && current?.failed,
     retry: run,
   };
 }

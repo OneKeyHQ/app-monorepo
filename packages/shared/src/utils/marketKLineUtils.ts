@@ -92,21 +92,27 @@ export function fillMarketKLineGaps(
   return filled;
 }
 
-/**
- * Divide two close series into one rate series: `base / quote` at each time.
- *
- * Two tokens' K-lines rarely share every bucket: a thin market skips buckets
- * it did not trade in, and a fallback source keeps its own grid. So the legs
- * are joined on the union of their timestamps, each carrying its last close
- * forward within their common history. Never extend a stopped feed past
- * its last observation, even if the other market is still trading.
- */
+// The All feed has no declared interval. Ignore duplicate timestamps and
+// use the median gap so an isolated live tick cannot dictate the whole grid.
+function medianCloseInterval(points: [number, number][]) {
+  const gaps = points
+    .slice(1)
+    .map(([time], i) => time - points[i][0])
+    .filter((gap) => gap > 0)
+    .toSorted((a, b) => a - b);
+  return gaps[Math.floor(gaps.length / 2)] ?? Infinity;
+}
+
+// Both renderers give each step equal width. Sample the last known closes
+// on a common grid, without projecting either leg past its last observation.
 export function divideMarketKLineCloses({
   base,
   quote,
+  intervalSeconds,
 }: {
   base: readonly [number, number][];
   quote: readonly [number, number][];
+  intervalSeconds?: number;
 }): [number, number][] {
   const sortCloses = (points: readonly [number, number][]) =>
     points
@@ -120,30 +126,36 @@ export function divideMarketKLineCloses({
       .toSorted((a, b) => a[0] - b[0]);
   const sortedBase = sortCloses(base);
   const sortedQuote = sortCloses(quote);
+  if (!sortedBase.length || !sortedQuote.length) return [];
+  const start = Math.max(sortedBase[0][0], sortedQuote[0][0]);
+  const end = Math.min(
+    sortedBase[sortedBase.length - 1][0],
+    sortedQuote[sortedQuote.length - 1][0],
+  );
+  if (end < start) return [];
+  const interval =
+    intervalSeconds && intervalSeconds > 0
+      ? intervalSeconds
+      : Math.min(
+          medianCloseInterval(sortedBase),
+          medianCloseInterval(sortedQuote),
+        );
+  const span = end - start;
+  const step = Math.max(
+    1,
+    Math.ceil(span / (MAX_FILLED_KLINE_POINTS - 1)),
+    Math.min(interval, span),
+  );
   const rates: [number, number][] = [];
   let baseCursor = 0;
   let quoteCursor = 0;
-  let baseClose: number | undefined;
-  let quoteClose: number | undefined;
-  // Each cursor points at its next close. Stop as soon as either feed ends.
-  while (baseCursor < sortedBase.length && quoteCursor < sortedQuote.length) {
-    const t = Math.min(sortedBase[baseCursor][0], sortedQuote[quoteCursor][0]);
-    while (baseCursor < sortedBase.length && sortedBase[baseCursor][0] <= t) {
-      baseClose = sortedBase[baseCursor][1];
-      baseCursor += 1;
-    }
-    while (
-      quoteCursor < sortedQuote.length &&
-      sortedQuote[quoteCursor][0] <= t
-    ) {
-      quoteClose = sortedQuote[quoteCursor][1];
-      quoteCursor += 1;
-    }
-    if (baseClose !== undefined && quoteClose !== undefined) {
-      const rate = baseClose / quoteClose;
-      if (Number.isFinite(rate) && rate > 0 && Number.isFinite(1 / rate)) {
-        rates.push([t, rate]);
-      }
+  for (let i = 0; i <= Math.floor(span / step); i += 1) {
+    const t = start + i * step;
+    while (sortedBase[baseCursor + 1]?.[0] <= t) baseCursor += 1;
+    while (sortedQuote[quoteCursor + 1]?.[0] <= t) quoteCursor += 1;
+    const rate = sortedBase[baseCursor][1] / sortedQuote[quoteCursor][1];
+    if (Number.isFinite(rate) && rate > 0 && Number.isFinite(1 / rate)) {
+      rates.push([t, rate]);
     }
   }
   return rates;

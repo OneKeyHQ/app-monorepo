@@ -155,12 +155,19 @@ export function useSwapTwapQuote({
   const pairKey = getTwapPairKey(fromToken, toToken);
   const protectionRate =
     storedRate?.pairKey === pairKey ? storedRate : undefined;
+  const pairChanged = !!storedRate && !protectionRate;
   useEffect(() => {
-    if (storedRate && !protectionRate) {
+    if (pairChanged) {
       setProtectionRate(undefined);
+      setPriceProtectionEdited(false);
       setConfirmation(undefined);
     }
-  }, [storedRate, protectionRate, setProtectionRate, setConfirmation]);
+  }, [
+    pairChanged,
+    setProtectionRate,
+    setPriceProtectionEdited,
+    setConfirmation,
+  ]);
   // A change here moves the price, so only the server can answer it.
   const contextKey = [
     pairKey,
@@ -191,7 +198,7 @@ export function useSwapTwapQuote({
   ]);
   const priceProtectionPercent =
     rateTerms?.priceProtectionPercent ??
-    (priceProtectionEdited
+    (priceProtectionEdited && !pairChanged
       ? storedProtectionPercent
       : protectionTier.defaultPercent);
   // These do not move the price and are applied to the quote at hand.

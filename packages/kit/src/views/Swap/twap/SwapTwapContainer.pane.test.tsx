@@ -56,13 +56,20 @@ jest.mock('@onekeyhq/components', () => {
     children,
     testID,
     onPress,
+    'aria-pressed': pressed,
   }: {
+    'aria-pressed'?: boolean;
     children?: ReactNode;
     testID?: string;
     onPress?: () => void;
   }) =>
     onPress ? (
-      <button type="button" data-testid={testID} onClick={onPress}>
+      <button
+        type="button"
+        data-testid={testID}
+        onClick={onPress}
+        aria-pressed={pressed}
+      >
         {children}
       </button>
     ) : (
@@ -70,6 +77,7 @@ jest.mock('@onekeyhq/components', () => {
     );
   return {
     Button: Stack,
+    ButtonFrame: Stack,
     Icon: () => null,
     DialogContainer: ({
       open,
@@ -240,11 +248,13 @@ let mockPoints = mockDefaultPoints;
 jest.mock('@onekeyhq/kit/src/components/StockPriceLineChart', () => ({
   StockPriceLineChart: ({
     height,
+    data,
     referenceLine,
     priceFormatBase,
     valueFormatter,
   }: {
     height: number;
+    data: [number, number][];
     priceFormatBase: number;
     valueFormatter: (value: number) => string;
     referenceLine?: { price: number; inlineLabel?: { text: string } };
@@ -252,9 +262,8 @@ jest.mock('@onekeyhq/kit/src/components/StockPriceLineChart', () => ({
     <div
       data-testid="desktop rate"
       data-base={priceFormatBase}
-      data-ticks={mockPoints
-        .map(([, value]) => valueFormatter(value))
-        .join('|')}
+      data-spread={Math.abs(data[1][1] - data[0][1])}
+      data-ticks={data.map(([, value]) => valueFormatter(value)).join('|')}
       data-height={height}
       data-label={referenceLine?.inlineLabel?.text}
     >
@@ -441,6 +450,19 @@ describe('the TWAP orders on a tablet', () => {
     expect(new Set(ticks).size).toBe(2);
   });
 
+  it('keeps tiny rates readable while giving the axis multiple ticks', () => {
+    mockPoints = [
+      [100, 1e16],
+      [200, 1 / 1.2e-16],
+    ];
+    render(container(LANDSCAPE));
+    const chart = screen.getByTestId('desktop rate');
+    expect(
+      Number(chart.dataset.spread) * Number(chart.dataset.base),
+    ).toBeGreaterThan(5);
+    expect(chart.dataset.ticks).toBe('1.0000000e-16|1.2000000e-16');
+  });
+
   it('allows multiple ticks even when a stable pair moves by less than 0.0001', () => {
     mockPoints = [
       [100, 1.000_021],
@@ -606,6 +628,8 @@ describe('TWAP wide desktop', () => {
     mockOrders = [...mockOpenOrders];
     const view = render(container(undefined));
     const original = screen.getByTestId('desktop rate');
+    const rateButton = screen.getByTestId('swap-order-tab-rate');
+    expect(rateButton.getAttribute('aria-pressed')).toBe('true');
     view.rerender(container(undefined, '1'));
     expect(screen.getByTestId('desktop rate')).toBe(original);
     expect(original.textContent).toBe('');
@@ -613,6 +637,7 @@ describe('TWAP wide desktop', () => {
     fireEvent.click(screen.getByText(ETranslations.Limit_order_history));
     view.rerender(container(undefined));
     expect(screen.getByText('history')).toBeTruthy();
+    expect(rateButton.getAttribute('aria-pressed')).toBe('false');
     expect(screen.queryByTestId('desktop rate')).toBeNull();
     fireEvent.click(
       screen.getByText(ETranslations.swap_twap_price_protection__title),

@@ -261,18 +261,18 @@ export function useTwapProtectionInput({
   const loading = draft && !draft.blurred && draft !== settled;
   const change = (field: IProtectionField, raw: string) => {
     const trimmed = raw.trim().replace(/^[−－]/, '-');
+    let text = trimmed.replace(',', '.');
     // A pasted grouped integer can look like a decimal with three places.
     // Keep the previous terms instead of guessing the scale of a price.
     if (
       field === 'rate' &&
       /^-?[1-9]\d{0,2}[.,]\d{3}$/.test(trimmed) &&
       trimmed === formatLocalizedNumberString(trimmed.replace(/[.,]/, '')) &&
-      !rate.startsWith(trimmed.slice(0, -3))
+      !rate.startsWith(text.slice(0, -3))
     ) {
       resetDraft();
       return;
     }
-    let text = trimmed.replace(',', '.');
     if (!/^-?\d*\.?\d*$/.test(text)) {
       resetDraft();
       return;

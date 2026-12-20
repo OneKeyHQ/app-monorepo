@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { SizableText, Stack, XStack, YStack } from '@onekeyhq/components';
+import { ButtonFrame, SizableText, XStack, YStack } from '@onekeyhq/components';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -35,12 +35,21 @@ function TabPill({
   onPress: () => void;
 }) {
   return (
-    <Stack
+    <ButtonFrame
       testID={testID}
+      aria-pressed={selected}
+      accessibilityState={{ selected }}
+      focusable
+      borderWidth={0}
+      focusVisibleStyle={{
+        outlineColor: '$focusRing',
+        outlineWidth: 2,
+        outlineStyle: 'solid',
+      }}
       px="$2.5"
       py="$1"
       borderRadius="$3"
-      bg={selected ? '$bgStrong' : undefined}
+      bg={selected ? '$bgStrong' : '$transparent'}
       cursor="pointer"
       userSelect="none"
       hoverStyle={selected ? undefined : { bg: '$bgHover' }}
@@ -50,7 +59,7 @@ function TabPill({
       <SizableText size={textSize} color={selected ? '$text' : '$textSubdued'}>
         {label}
       </SizableText>
-    </Stack>
+    </ButtonFrame>
   );
 }
 
