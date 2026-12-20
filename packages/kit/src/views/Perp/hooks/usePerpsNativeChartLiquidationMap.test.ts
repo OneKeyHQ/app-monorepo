@@ -508,6 +508,18 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     );
   });
 
+  it('starts the what-if label past a rail on the left', () => {
+    const getInset = (settings: typeof mockSettings) => {
+      mockSettings = { ...settings, whatIf: true };
+      const { result } = renderMap(BTC);
+      reportPrice(result, 60_000);
+      return findWhatIfLine(result.current.chartComponents)?.props.label?.inset;
+    };
+    expect(getInset({ layout: 'rail', side: 'left' })).toBe(64);
+    expect(getInset({ layout: 'rail', side: 'right' })).toBeUndefined();
+    expect(getInset({ layout: 'dock', side: 'left' })).toBeUndefined();
+  });
+
   it('measures the what-if line from the latest price whenever it is turned on', () => {
     mockSettings = { whatIf: false };
     const { result, rerender } = renderMap(BTC);
