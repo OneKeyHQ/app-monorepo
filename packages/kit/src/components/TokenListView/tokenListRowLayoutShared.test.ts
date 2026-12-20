@@ -53,20 +53,18 @@ describe('getTokenListSlotInsetCompensation', () => {
 });
 
 describe('getTokenTableColumnWeights', () => {
-  it('gives the swap button an equal column of its own', () => {
+  it('gives the asset half and the holdings and swap button a quarter each, with no price', () => {
     expect(getTokenTableColumnWeights(true)).toEqual({
-      asset: 1,
+      asset: 2,
       balance: 1,
-      price: 1,
       swapSpacer: 1,
     });
   });
 
-  it('keeps three equal columns without a swap button', () => {
+  it('gives the holdings a third without a swap button', () => {
     expect(getTokenTableColumnWeights(false)).toEqual({
-      asset: 1,
+      asset: 2,
       balance: 1,
-      price: 1,
     });
   });
 });

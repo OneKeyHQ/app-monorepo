@@ -26017,6 +26017,7 @@
     "packages/kit/src/views/Home/components/WalletActions/useWalletActionConfig.ts": 23853,
     "packages/kit/src/views/Home/components/WalletBanner/WalletBanner.tsx": 21927,
     "packages/kit/src/views/Home/components/WalletBanner/index.ts": 19568,
+    "packages/kit/src/views/Home/components/WalletBanner/stripAutoAdvance.tsx": 9683,
     "packages/kit/src/views/Home/components/WalletXfpStatusReminder/WalletXfpStatusReminder.tsx": 12155,
     "packages/kit/src/views/Home/components/homeNativeListSnapshot.ts": 22601,
     "packages/kit/src/views/Home/components/runNativeStorageRecoveryHomeTest.ts": 7200,
