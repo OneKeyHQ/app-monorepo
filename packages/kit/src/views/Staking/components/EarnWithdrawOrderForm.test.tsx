@@ -9,6 +9,7 @@ const mockWithdraw = jest.fn<
     {
       amount: string;
       identity?: string;
+      signal?: AbortSignal;
       onSuccess?: (txs: unknown[], result?: { claimableAt?: number }) => void;
     },
   ]
@@ -490,6 +491,55 @@ describe('EarnWithdrawOrderForm (STAKE-03)', () => {
     expect(mockFormMounts.current).toBe(1);
     // The rows are the same rows too: the list keeps its scroll
     expect(screen.getAllByTestId('earn-withdraw-order-row')[1]).toBe(rows[1]);
+  });
+
+  // A withdrawal being prepared is for the stake it was pressed for. Picking
+  // another stake left it running, and its confirmation opened over the
+  // stake then picked
+  it('ends a withdrawal still being prepared when another stake is picked', async () => {
+    let endPreparing: (started: boolean) => void = () => undefined;
+    mockWithdraw.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          endPreparing = resolve;
+        }),
+    );
+    renderForm([first, second]);
+    await waitFor(() =>
+      expect(screen.getAllByTestId('earn-withdraw-order-row')).toHaveLength(2),
+    );
+    const rows = screen.getAllByTestId('earn-withdraw-order-row');
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('withdraw'));
+    });
+    const signal = mockWithdraw.mock.calls[0][0].signal;
+    expect(signal?.aborted).toBe(false);
+
+    // The stake already picked, pressed again, is the same withdrawal
+    fireEvent.click(rows[0]);
+    expect(signal?.aborted).toBe(false);
+
+    fireEvent.click(rows[1]);
+    expect(signal?.aborted).toBe(true);
+    await act(async () => {
+      endPreparing(false);
+    });
+  });
+
+  it('leaves a withdrawal whose confirmation has opened when another stake is picked', async () => {
+    // Handed to its confirmation, not yet sent
+    mockWithdraw.mockImplementationOnce(async () => true);
+    renderForm([first, second]);
+    await waitFor(() =>
+      expect(screen.getAllByTestId('earn-withdraw-order-row')).toHaveLength(2),
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('withdraw'));
+    });
+    const signal = mockWithdraw.mock.calls[0][0].signal;
+
+    fireEvent.click(screen.getAllByTestId('earn-withdraw-order-row')[1]);
+    expect(signal?.aborted).toBe(false);
   });
 
   // OK-69217, OK-69810: every stake stood in the form's own height, pushing
