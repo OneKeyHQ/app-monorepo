@@ -6,6 +6,7 @@ import {
   isStockPayTokenSymbol,
 } from '@onekeyhq/shared/src/utils/stockTokenVariant';
 import {
+  checkWrappedTokenPair,
   equalTokenNoCaseSensitive,
   normalizeTokenContractAddress,
 } from '@onekeyhq/shared/src/utils/tokenUtils';
@@ -238,6 +239,7 @@ type IStockTopUpSourceParams = {
   // What each network keeps back of its native token for fees.
   reserveGasByNetwork?: Readonly<Record<string, number | undefined>>;
   buyToken?: ISwapToken;
+  disallowSameChainWrap?: boolean;
 };
 
 // What one network holds that a stock buy can be funded from.
@@ -291,6 +293,7 @@ export function decideStockTopUpSource({
   neededUsd,
   reserveGasByNetwork,
   buyToken,
+  disallowSameChainWrap = false,
   pendingNetworkIds = [],
   pendingStableCheck = false,
 }: IStockTopUpSourceParams & {
@@ -313,10 +316,16 @@ export function decideStockTopUpSource({
     const reserve = new BigNumber(
       (token.isNative ? reserveGasByNetwork?.[token.networkId] : 0) ?? 0,
     );
-    // A native holding can pay the fee even when the TWAP buys that asset.
+    // A native holding can pay the fee even when the TWAP buys that asset or
+    // cannot wrap it directly into another derivation's order.
     if (token.isNative && balance.gte(reserve))
       gasNetworks.add(token.networkId);
-    if (buyToken && isSameStockTopUpAsset(token, buyToken)) return [];
+    if (
+      (buyToken && isSameStockTopUpAsset(token, buyToken)) ||
+      (disallowSameChainWrap &&
+        checkWrappedTokenPair({ fromToken: token, toToken }))
+    )
+      return [];
     let value = getStockFundingTokenValue(token);
     if (!value.isFinite() || !value.gt(0)) {
       if (

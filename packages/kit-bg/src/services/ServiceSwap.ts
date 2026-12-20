@@ -2792,15 +2792,10 @@ export default class ServiceSwap extends ServiceBase {
       targetAccount,
       stockFunding.twapTarget,
     );
-    const { tokens: rawTokens, stableTokenKeys } = mergeStockFundingHoldings(
+    const { tokens, stableTokenKeys } = mergeStockFundingHoldings(
       read,
       Boolean(buyToken),
     );
-    const tokens = targetMatchesTwapOwner
-      ? rawTokens
-      : rawTokens.filter(
-          (token) => !checkWrappedTokenPair({ fromToken: token, toToken }),
-        );
     // Fee reserves weigh in when a shortfall is named, and for TWAP gas checks.
     const nativeNetworkIds =
       parseStockTopUpShortfall(neededUsd) || buyToken
@@ -2824,6 +2819,7 @@ export default class ServiceSwap extends ServiceBase {
       toToken,
       neededUsd,
       buyToken,
+      disallowSameChainWrap: !targetMatchesTwapOwner,
       reserveGasByNetwork: Object.fromEntries(
         // Keyed by the network asked about, not by what the response names.
         reserves.map((config, index) => [
@@ -2934,18 +2930,14 @@ export default class ServiceSwap extends ServiceBase {
       account,
       stockFunding.twapTarget,
     );
-    const candidateTokens = targetMatchesTwapOwner
-      ? tokens
-      : tokens.filter(
-          (token) => !checkWrappedTokenPair({ fromToken: token, toToken }),
-        );
-    const hasNative = candidateTokens.some((token) => token.isNative);
+    const hasNative = tokens.some((token) => token.isNative);
     if (!hasNative && !buyToken) return undefined;
     const params = {
-      tokens: candidateTokens,
+      tokens,
       toToken,
       neededUsd,
       buyToken,
+      disallowSameChainWrap: !targetMatchesTwapOwner,
       reserveGasByNetwork: hasNative
         ? { [targetNetworkId]: (await reserve)?.reserveGas }
         : undefined,
@@ -2962,7 +2954,7 @@ export default class ServiceSwap extends ServiceBase {
       ...params,
       stableTokenKeys: await this.getStockFundingStableTokenKeys(
         targetNetworkId,
-        candidateTokens,
+        tokens,
         {
           allowSmallStable: Boolean(buyToken),
           allowUnpricedStable: Boolean(buyToken),

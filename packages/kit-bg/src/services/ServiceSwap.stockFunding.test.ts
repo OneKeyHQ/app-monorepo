@@ -1096,6 +1096,24 @@ describe('stock top-up source', () => {
       release();
       await expect(source).resolves.toEqual(ethUsdc);
 
+      // Keep the native gas balance visible so a same-chain stablecoin can swap
+      // directly instead of falling back to a cross-chain bridge.
+      const localUsdc = {
+        ...localUsdt,
+        symbol: 'USDC',
+        contractAddress: '0xlocalusdc',
+        balanceParsed: '25',
+        price: '1',
+        fiatValue: '25',
+      };
+      const withLocalStable = createPayFirstService([bnb, localUsdc]);
+      withLocalStable.checkStable.mockResolvedValue(verifiedStables(localUsdc));
+      const localStableSource =
+        withLocalStable.service.getStockTopUpSourceToken(mismatchedRequest);
+      expect(await settles(localStableSource)).toBe(true);
+      withLocalStable.release();
+      await expect(localStableSource).resolves.toEqual(localUsdc);
+
       const noBridge = createPayFirstService([bnb], undefined, []);
       const emptyFallback =
         noBridge.service.getStockTopUpSourceToken(mismatchedRequest);
