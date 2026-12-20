@@ -30,7 +30,6 @@ const mockHistoryOrders = [
   mockOrder('done ETH', 'ETH', 'USDC'),
 ];
 let mockOrders: ISwapTwapLocalOrder[] = [];
-let mockOnlyCurrentTokens = false;
 let mockAmount = '';
 let mockPressPosition: ((token: ISwapToken) => void) | undefined;
 const mockListMounts = jest.fn();
@@ -74,10 +73,11 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
   useSwapActions: () => ({ current: {} }),
   useSwapFromTokenAmountAtom: () => [{}, jest.fn()],
   useSwapToTokenAmountAtom: () => [{}, jest.fn()],
-  useSwapProEnableCurrentSymbolAtom: () => [mockOnlyCurrentTokens],
 }));
 jest.mock('../components/SwapPreQuoteIntro', () => ({}));
-jest.mock('../components/SwapThirdPartyNotice', () => ({}));
+jest.mock('../components/SwapThirdPartyNotice', () => ({
+  SwapThirdPartyNotice: () => <div data-testid="notice" />,
+}));
 jest.mock('../hooks/useSwapAccount', () => ({
   useSwapAddressInfo: () => ({}),
 }));
@@ -115,8 +115,9 @@ jest.mock('../pages/components/SwapProTabListContainer', () => {
 jest.mock('../pages/components/SwapQuoteInput', () => () => null);
 jest.mock('../pages/components/SwapTipsContainer', () => () => null);
 jest.mock('./components/TwapFormControls', () => ({
+  TwapActionSection: () => <div data-testid="action" />,
   TwapPriceProtectionCard: () => null,
-  TwapProviderAndActionSection: () => null,
+  TwapRateProviderRow: () => null,
   TwapScheduleControls: () => null,
 }));
 jest.mock('./components/TwapOrderListPanel', () => ({
@@ -154,7 +155,9 @@ jest.mock('./hooks/useSwapTwapOrders', () => ({
     './hooks/useSwapTwapOrders',
   ),
   useSwapTwapOrders: () => ({
-    orders: mockOrders,
+    hasOrders: mockOrders.length > 0,
+    loading: false,
+    getOrderFunding: jest.fn(),
     openOrders: mockOrders.filter((order) => mockOpenOrders.includes(order)),
     historyOrders: mockOrders.filter((order) =>
       mockHistoryOrders.includes(order),
@@ -179,7 +182,14 @@ function container(pane: typeof LANDSCAPE | undefined, amount = '') {
     props: Record<string, unknown>,
   ) => ReactNode;
   // A new amount reaches the memoized container as a new prop here.
-  return <Container pane={pane} amount={amount} onTokenPress={selectToken} />;
+  return (
+    <Container
+      pane={pane}
+      amount={amount}
+      onTokenPress={selectToken}
+      showThirdPartyNotice
+    />
+  );
 }
 
 const shown = () =>
@@ -191,7 +201,6 @@ describe('the TWAP orders on a tablet', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockOrders = [];
-    mockOnlyCurrentTokens = false;
   });
 
   it.each([
@@ -199,22 +208,19 @@ describe('the TWAP orders on a tablet', () => {
     ['upright', UPRIGHT],
     ['on a phone', undefined],
   ])(
-    'follow the "current tokens" switch above the lists below the form, %s',
+    'are all listed below the form whatever tokens are picked, %s',
     (_held, pane) => {
       mockOrders = [...mockOpenOrders, ...mockHistoryOrders];
-      const view = render(container(pane));
-      expect(screen.getByTestId('open').textContent).toBe('open ETH,open BTC');
-      mockOnlyCurrentTokens = true;
-      view.unmount();
       render(container(pane));
-      expect(screen.getByTestId('open').textContent).toBe('open ETH');
-      expect(screen.getByTestId('history').textContent).toBe('done ETH');
+      expect(screen.getByTestId('open').textContent).toBe('open ETH,open BTC');
+      expect(screen.getByTestId('history').textContent).toBe(
+        'done BTC,done ETH',
+      );
     },
   );
 
-  it('are all listed beside the form, where there is no such switch', () => {
+  it('are all listed beside the form', () => {
     mockOrders = [...mockOpenOrders, ...mockHistoryOrders];
-    mockOnlyCurrentTokens = true;
     render(container(LANDSCAPE));
     expect(screen.getByTestId('orders beside').textContent).toBe(
       'open ETH,open BTC,done BTC,done ETH',
@@ -232,6 +238,15 @@ describe('the TWAP orders on a tablet', () => {
     view.rerender(container(UPRIGHT));
     expect(shown()).toEqual(['lists']);
     expect(mockListMounts).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the notice between the amount action and the lists on phones', () => {
+    render(container(undefined));
+    expect(
+      screen
+        .getAllByTestId(/^(action|notice|lists)$/)
+        .map((el) => el.dataset.testid),
+    ).toEqual(['action', 'notice', 'lists']);
   });
 
   it('leave the list hidden on phones while an amount is typed', () => {

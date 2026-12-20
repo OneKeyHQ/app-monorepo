@@ -21,48 +21,6 @@ export const SUBSIDY_RECENT_RECORD_LIMIT = 6;
 // The server accepts 1-50 records per page.
 export const SUBSIDY_PAGE_SIZE_MAX = 50;
 
-// How many rows of `rowHeight` fit a list area of `height`: the page size of
-// the full list, so a page never needs to scroll.
-export function getSubsidyPageSize(height: number, rowHeight: number): number {
-  const rows = Math.floor(height / rowHeight);
-  return Math.min(SUBSIDY_PAGE_SIZE_MAX, Math.max(1, rows));
-}
-
-// Undefined when the total is unknown, in which case only previous / next
-// can be offered.
-export function getSubsidyPageCount(
-  total: number | null | undefined,
-  pageSize: number | undefined,
-): number | undefined {
-  if (typeof total !== 'number' || !pageSize) {
-    return undefined;
-  }
-  return Math.max(1, Math.ceil(total / pageSize));
-}
-
-// Whether the requested page lies beyond the last one, in which case the
-// list returns to page 1 (records can leave the 90-day window between two
-// requests). Only a settled answer for that very page counts: a cached copy
-// is still being refreshed, and an empty page that is partial (a source
-// failed) or has a successor is not the end, so it keeps its place and its
-// retry.
-export function isSubsidyPagePastEnd({
-  page,
-  isSettled,
-  itemCount,
-  isPartial,
-  hasMore,
-}: {
-  page: number;
-  // The response for this page has arrived and nothing is in flight.
-  isSettled: boolean;
-  itemCount: number | undefined;
-  isPartial: boolean | undefined;
-  hasMore: boolean | undefined;
-}): boolean {
-  return page > 1 && isSettled && itemCount === 0 && !isPartial && !hasMore;
-}
-
 // Cache message IDs, not translated text, so existing records follow locale changes.
 export const subsidyRecordCopy = {
   gaTitleDefault: ETranslations.subsidy_network_fee__title,
@@ -103,7 +61,6 @@ export type ISubsidyRecordRow = {
   isPending?: boolean;
 };
 
-export const desktopRecordHeight = 52;
 export const pagedDateHeaderHeight = 20;
 export const dateGroupGap = 16;
 
@@ -111,9 +68,10 @@ export function getRecordDay(record: ISubsidyRecordRow) {
   return formatDate(record.createdAt, { hideTimeForever: true });
 }
 
-export function getDesktopRecordPages(
+export function getSubsidyRecordPages(
   items: ISubsidyRecordRow[],
   height: number,
+  rowHeight: number,
 ) {
   const pages: ISubsidyRecordRow[][] = [];
   let rows: ISubsidyRecordRow[] = [];
@@ -123,11 +81,12 @@ export function getDesktopRecordPages(
     const day = getRecordDay(item);
     const heading = day === lastDay ? 0 : pagedDateHeaderHeight;
     const gap = heading && rows.length ? dateGroupGap : 0;
-    const nextHeight = occupied + heading + gap + desktopRecordHeight;
+    const nextHeight = occupied + heading + gap + rowHeight;
     if (rows.length && nextHeight > height) {
       pages.push(rows);
       rows = [];
-      occupied = pagedDateHeaderHeight + desktopRecordHeight;
+      // Each page renders its own heading, even when the day continues.
+      occupied = pagedDateHeaderHeight + rowHeight;
     } else {
       occupied = nextHeight;
     }

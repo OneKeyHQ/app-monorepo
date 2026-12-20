@@ -20,7 +20,6 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import {
   useSwapActions,
   useSwapFromTokenAmountAtom,
-  useSwapProEnableCurrentSymbolAtom,
   useSwapToTokenAmountAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import type { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -61,8 +60,9 @@ import {
 } from '../utils/swapDesktopCardShadow';
 
 import {
+  TwapActionSection,
   TwapPriceProtectionCard,
-  TwapProviderAndActionSection,
+  TwapRateProviderRow,
   TwapScheduleControls,
 } from './components/TwapFormControls';
 import {
@@ -71,10 +71,7 @@ import {
 } from './components/TwapOrderListPanel';
 import { TwapSchedulePreviewCard } from './components/TwapSchedulePreview';
 import { showTwapReviewDialog } from './dialogs/TwapReviewDialog';
-import {
-  filterSwapTwapOrders,
-  useSwapTwapOrders,
-} from './hooks/useSwapTwapOrders';
+import { useSwapTwapOrders } from './hooks/useSwapTwapOrders';
 import { useSwapTwapQuote } from './hooks/useSwapTwapQuote';
 
 import type { ISwapFormPane } from '../utils/swapTradePaneLayout';
@@ -139,7 +136,6 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   const toAddressInfo = useSwapAddressInfo(ESwapDirectionType.TO);
   const [, setFromTokenAmount] = useSwapFromTokenAmountAtom();
   const [, setToTokenAmount] = useSwapToTokenAmountAtom();
-  const [swapCurrentSymbolEnable] = useSwapProEnableCurrentSymbolAtom();
   const { selectFromToken, selectToToken, setSwapUserInputAmount } =
     useSwapActions().current;
 
@@ -151,51 +147,34 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     setIntervalSeconds,
     numberOfParts,
     setNumberOfParts,
-    totalDurationSeconds,
     protectionTier,
     priceProtectionPercent,
     handlePriceProtectionChange,
     priceProtectionConfirmed,
     setPriceProtectionConfirmed,
-    rateInverted,
-    setRateInverted,
     quote,
     displayQuote,
     displayToAmount,
     quoteLoading,
     quoteError,
     formError,
+    autoRefreshActive,
+    refreshQuote,
     refreshExpiredQuote,
   } = useSwapTwapQuote({ paused: reviewOpen });
 
   const isBesidePane = !!pane && !pane.isHidden;
 
   const {
-    orders,
+    hasOrders,
     openOrders,
     historyOrders,
+    loading: ordersLoading,
+    nowMs,
     warningsByOrderId,
+    getOrderFunding,
     refreshOrders,
   } = useSwapTwapOrders();
-  // Only the lists below the form have the switch for this filter. The orders
-  // beside it show everything.
-  const filterTokens = useMemo(
-    () =>
-      swapCurrentSymbolEnable
-        ? [fromToken, toToken].filter(
-            (token): token is ISwapToken => token !== undefined,
-          )
-        : undefined,
-    [fromToken, swapCurrentSymbolEnable, toToken],
-  );
-  const listedOpenOrders = useMemo(
-    () => filterSwapTwapOrders(openOrders, filterTokens),
-    [filterTokens, openOrders],
-  );
-  const listedHistoryOrders = useMemo(
-    () => filterSwapTwapOrders(historyOrders, filterTokens),
-    [filterTokens, historyOrders],
-  );
 
   const hasPositiveAmount = useMemo(() => {
     const bn = new BigNumber(fromAmount);
@@ -250,12 +229,13 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         params: {
           orderId: order.id,
           orderItem: order,
+          initialFunding: getOrderFunding(order),
           storeName,
           onTradeAgain: handleApplyTradeAgain,
         },
       });
     },
-    [handleApplyTradeAgain, navigation, storeName],
+    [getOrderFunding, handleApplyTradeAgain, navigation, storeName],
   );
 
   const handleReviewPress = useCallback(() => {
@@ -290,7 +270,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
       onClose: () => {
         setReviewOpen(false);
       },
-      onOrderCreated: () => {
+      onOrderCreated: (createdOrder) => {
         setReviewOpen(false);
         setFromTokenAmount({ value: '', isInput: false });
         setToTokenAmount({ value: '', isInput: false });
@@ -298,7 +278,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
           EAppEventBusNames.SwapLimitOrderBuildSuccess,
           undefined,
         );
-        void refreshOrders();
+        void refreshOrders({ createdOrder });
       },
     });
   }, [
@@ -322,6 +302,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
 
   const showDesktopLayout =
     gtLg && pageType !== EPageType.modal && !platformEnv.isNative;
+  const isWebModal = pageType === EPageType.modal && !platformEnv.isNative;
 
   // Wide desktop shows orders in the right column. Elsewhere the header's own
   // history button opens the shared history page, as on the other tabs.
@@ -354,14 +335,16 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   const renderOrders = (borderless: boolean) => (
     <TwapDesktopOrderPanel
       borderless={borderless}
+      loading={ordersLoading}
       openOrders={openOrders}
       historyOrders={historyOrders}
+      nowMs={nowMs}
       warningsByOrderId={warningsByOrderId}
       onOrderPress={handleOpenOrderDetail}
     />
   );
 
-  const renderFormControls = (isMobileSurface: boolean) => (
+  const formControls = (
     <YStack gap="$3">
       <SwapQuoteInput
         autoFocusFromInput={autoFocusFromInput}
@@ -377,33 +360,30 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         onPartsChange={setNumberOfParts}
       />
       <TwapPriceProtectionCard
-        fromToken={fromToken}
-        toToken={toToken}
-        fromAmount={fromAmount}
-        quote={displayQuote}
         priceProtectionPercent={priceProtectionPercent}
         protectionTier={protectionTier}
         onPriceProtectionChange={handlePriceProtectionChange}
         priceProtectionConfirmed={priceProtectionConfirmed}
         onPriceProtectionConfirmedChange={setPriceProtectionConfirmed}
-        rateInverted={rateInverted}
-        onToggleRateInverted={() => setRateInverted((prev) => !prev)}
       />
-      <TwapProviderAndActionSection
+      <TwapActionSection
         fromToken={fromToken}
         toToken={toToken}
         fromAmount={fromAmount}
-        numberOfParts={numberOfParts}
-        intervalSeconds={intervalSeconds}
-        totalDurationSeconds={totalDurationSeconds}
         quote={quote}
-        displayToAmount={displayToAmount}
         quoteLoading={quoteLoading}
         quoteError={quoteError}
         formError={formError}
-        showMobileScheduleRow={isMobileSurface}
         onOpenRecipientAddress={onToAnotherAddressModal}
         onReviewPress={handleReviewPress}
+      />
+      <TwapRateProviderRow
+        fromToken={fromToken}
+        toToken={toToken}
+        quote={displayQuote}
+        quoteLoading={quoteLoading}
+        autoRefreshActive={autoRefreshActive}
+        refreshAction={refreshQuote}
       />
     </YStack>
   );
@@ -411,7 +391,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   if (showDesktopLayout) {
     const showRightSchedule = hasPositiveAmount && !forceOrdersPanel;
     const showRightOrders =
-      forceOrdersPanel || (!hasPositiveAmount && orders.length > 0);
+      forceOrdersPanel || (!hasPositiveAmount && hasOrders);
 
     let rightColumnContent: ReactNode;
     if (showRightOrders) {
@@ -455,7 +435,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
             onHistoryPress={handleToggleOrdersPanel}
           />
         </XStack>
-        {renderFormControls(false)}
+        {formControls}
       </YStack>
     );
 
@@ -495,7 +475,6 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     );
   }
 
-  const mobileFormControls = renderFormControls(!isBesidePane);
   const handlePositionPress = (token: ISwapToken) => {
     onTokenPress(token);
     scrollViewRef.current?.scrollTo({ y: 0, animated: true });
@@ -524,29 +503,14 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         pb={platformEnv.isNative ? tabBarOffset : '$5'}
         gap="$4"
         width="100%"
-        maxWidth={pane ? pane.maxPageWidth : 520}
+        maxWidth={pane || isWebModal ? pane?.maxPageWidth : 520}
         alignSelf="center"
       >
-        {pageType === EPageType.modal && !platformEnv.isNative ? (
-          <XStack alignItems="center" justifyContent="space-between">
-            <SizableText size="$headingLg" color="$text">
-              {intl.formatMessage({ id: ETranslations.swap_twap__title })}
-            </SizableText>
-            <SwapHeaderRightActionContainer
-              storeName={storeName}
-              pageType={pageType}
-              iconSize="$5"
-              iconColor="$iconStrong"
-              routeSwapType={routeSwapType}
-            />
-          </XStack>
-        ) : null}
-
         {pane ? (
           <XStack flexWrap="wrap" columnGap={SWAP_TWO_PANE_GAP}>
             <SwapTwoPaneForm pt={pane.topInset} gap="$4">
               {pane.topInset ? tips : null}
-              {mobileFormControls}
+              {formControls}
               {thirdPartyNotice}
             </SwapTwoPaneForm>
             <SwapTwoPaneSide pane={pane}>
@@ -567,8 +531,9 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
             </SwapTwoPaneSide>
           </XStack>
         ) : (
-          mobileFormControls
+          formControls
         )}
+        {pane ? null : thirdPartyNotice}
 
         {/* A tablet keeps the lists below the form, as the swap form does. */}
         {platformEnv.isNative && (pane || !hasPositiveAmount) ? (
@@ -578,20 +543,23 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
               supportNetworksList={supportNetworksList}
               supportNetworksReady={supportNetworksReady}
               customOpenOrdersContent={
-                <YStack pt="$3">
+                <YStack flexGrow={1} pt="$3">
                   <TwapOrderList
                     type="open"
-                    orders={listedOpenOrders}
+                    loading={ordersLoading}
+                    orders={openOrders}
+                    nowMs={nowMs}
                     warningsByOrderId={warningsByOrderId}
                     onOrderPress={handleOpenOrderDetail}
                   />
                 </YStack>
               }
               customOrderHistoryContent={
-                <YStack pt="$3">
+                <YStack flexGrow={1} pt="$3">
                   <TwapOrderList
                     type="history"
-                    orders={listedHistoryOrders}
+                    loading={ordersLoading}
+                    orders={historyOrders}
                     onOrderPress={handleOpenOrderDetail}
                   />
                 </YStack>
@@ -599,8 +567,6 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
             />
           </YStack>
         ) : null}
-
-        {pane ? null : thirdPartyNotice}
       </YStack>
     </Keyboard.AwareScrollView>
   );

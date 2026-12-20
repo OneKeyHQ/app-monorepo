@@ -2764,6 +2764,28 @@ it('turns down a same-network swap whose output its receipt cannot prove (EARN-0
   expect(mockWaysParams.mock.lastCall?.[0]).toMatchObject({ enabled: false });
 });
 
+it('keeps the desktop header stable on blur and updates it again on focus', () => {
+  mockGtLg = true;
+  mockDesktopDesign = true;
+  const view = render(<EarnLoanRouter />);
+  const title = mockHeaderTitle;
+  const right = mockHeaderRight;
+  expect(title).toBeDefined();
+  expect(right).toBeDefined();
+  expect(readHistoryClock().disabled).toBe(false);
+
+  mockPageFocused = false;
+  mockRun.phase = 'borrowing';
+  mockRun.isRunning = true;
+  view.rerender(<EarnLoanRouter />);
+  expect(mockHeaderTitle).toBe(title);
+  expect(mockHeaderRight).toBe(right);
+
+  mockPageFocused = true;
+  view.rerender(<EarnLoanRouter />);
+  expect(readHistoryClock().disabled).toBe(true);
+});
+
 it('keeps the amounts and Pay with across a network filter, and the market where it stays (LOANS-21)', () => {
   mockGtLg = true;
   mockRun.fundedSupplyAmount = undefined;

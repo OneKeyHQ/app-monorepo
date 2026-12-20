@@ -1,6 +1,8 @@
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
+import { useAtomValue } from 'jotai';
+import { selectAtom } from 'jotai/utils';
 import { isEqual } from 'lodash';
 import { useIntl } from 'react-intl';
 import { Platform } from 'react-native';
@@ -22,6 +24,8 @@ import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
+  type IPerpsCustomSettings,
+  perpsCustomSettingsAtom,
   usePerpsActiveAccountAtom,
   usePerpsCustomSettingsAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -1282,6 +1286,9 @@ const PositionRowMobileLiqPrice = memo(
 );
 PositionRowMobileLiqPrice.displayName = 'PositionRowMobileLiqPrice';
 
+const selectPositionActionVisibility = (settings: IPerpsCustomSettings) =>
+  settings.positionActionVisibility;
+
 const PositionRowMobileActions = memo(
   ({
     onAddPosition,
@@ -1295,7 +1302,16 @@ const PositionRowMobileActions = memo(
     onReversePosition: () => void;
   }) => {
     const intl = useIntl();
-    const [settings] = usePerpsCustomSettingsAtom();
+    const visibilityAtom = useMemo(
+      () =>
+        selectAtom(
+          perpsCustomSettingsAtom.atom(),
+          selectPositionActionVisibility,
+          isEqual,
+        ),
+      [],
+    );
+    const visibility = useAtomValue(visibilityAtom);
     const actions = [
       {
         key: 'add',
@@ -1323,7 +1339,7 @@ const PositionRowMobileActions = memo(
       },
     ] as const;
     const visibleActions = actions.filter(
-      (action) => settings.positionActionVisibility?.[action.key] !== false,
+      (action) => visibility?.[action.key] !== false,
     );
     if (!visibleActions.length) return null;
     return (
