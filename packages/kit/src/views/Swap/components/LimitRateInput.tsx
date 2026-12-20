@@ -59,6 +59,7 @@ export const CompactRateNumberInput = forwardRef<
   IInputRef,
   {
     testID: string;
+    accessibilityLabel: string;
     boxTestID?: string;
     loadingTestID: string;
     value: string;
@@ -72,6 +73,7 @@ export const CompactRateNumberInput = forwardRef<
 >(function CompactRateNumberInput(
   {
     testID,
+    accessibilityLabel,
     boxTestID,
     loadingTestID,
     value,
@@ -108,6 +110,7 @@ export const CompactRateNumberInput = forwardRef<
       <Input
         ref={ref}
         testID={testID}
+        accessibilityLabel={accessibilityLabel}
         value={value}
         editable={editable}
         inputMode="decimal"
@@ -176,6 +179,7 @@ interface ILimitRateInputProps {
   onReverseChange: (reverse: boolean) => void;
   reverse: boolean;
   inputRate?: string;
+  accessibilityLabel?: string;
   compact?: boolean;
   narrow?: boolean;
   wrapPrefix?: boolean;
@@ -193,6 +197,7 @@ const LimitRateInput = ({
   onReverseChange,
   reverse,
   inputRate,
+  accessibilityLabel,
   compact,
   narrow,
   wrapPrefix,
@@ -248,6 +253,11 @@ const LimitRateInput = ({
         <CompactRateNumberInput
           key={`${currency.from}-${currency.to}`}
           testID="swap-currency-input"
+          accessibilityLabel={
+            accessibilityLabel
+              ? `${accessibilityLabel} (${currency.from}/${currency.to})`
+              : `${currency.from}/${currency.to}`
+          }
           boxTestID={testID ? `${testID}-input-box` : undefined}
           loadingTestID="swap-twap-rate-loading"
           value={inputRate ?? ''}

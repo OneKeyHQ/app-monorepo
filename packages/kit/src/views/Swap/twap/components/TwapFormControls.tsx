@@ -432,6 +432,7 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
       <CompactRateNumberInput
         ref={percentInputRef}
         testID="swap-twap-protection-input"
+        accessibilityLabel={`${protectionTitle} (%)`}
         loadingTestID="swap-twap-percent-loading"
         value={input.percent}
         loading={input.loadingPercent}
@@ -501,6 +502,7 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
         <XStack alignItems="flex-end" gap={narrow ? '$2' : '$3'}>
           <LimitRateInput
             testID="swap-twap-protection-rate"
+            accessibilityLabel={protectionTitle}
             compact
             narrow={narrow}
             wrapPrefix={wrapPrefix}

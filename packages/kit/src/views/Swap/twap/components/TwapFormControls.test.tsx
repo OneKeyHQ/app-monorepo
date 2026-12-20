@@ -109,6 +109,7 @@ jest.mock('@onekeyhq/components', () => {
     HTMLInputElement,
     {
       testID?: string;
+      accessibilityLabel?: string;
       value?: string;
       placeholder?: string;
       editable?: boolean;
@@ -122,6 +123,7 @@ jest.mock('@onekeyhq/components', () => {
   >(function MockInput(
     {
       testID,
+      accessibilityLabel,
       value,
       placeholder,
       editable,
@@ -138,6 +140,7 @@ jest.mock('@onekeyhq/components', () => {
       <input
         ref={ref}
         data-testid={testID}
+        aria-label={accessibilityLabel}
         data-font-size={fontSize}
         data-color={color}
         data-max-font-scale={maxFontSizeMultiplier}
@@ -527,6 +530,15 @@ describe('TwapPriceProtectionCard', () => {
     expect(screen.getByText('swap_twap_price_protection__desc')).toBeTruthy();
     fireEvent.click(screen.getByText('%'));
     expect(document.activeElement).toBe(percent());
+  });
+
+  it('names the protection fields separately and follows the selected direction', () => {
+    render(<ControlledProtection />);
+    const title = mockMessages.swap_twap_price_protection__title;
+    expect(screen.getByLabelText(`${title} (%)`)).toBe(percent());
+    expect(screen.getByLabelText(`${title} (WETH/USDC)`)).toBe(rate());
+    fireEvent.click(screen.getByText('USDC'));
+    expect(screen.getByLabelText(`${title} (USDC/WETH)`)).toBe(rate());
   });
 
   it('rejects ambiguous pasted grouping without losing decimal-comma input', () => {

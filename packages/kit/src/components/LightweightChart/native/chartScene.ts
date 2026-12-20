@@ -1616,6 +1616,7 @@ function drawCrosshairPrice(
 const SCRUB_TOOLTIP_WIDTH = 120;
 const SCRUB_TOOLTIP_PADDING = 8;
 const SCRUB_TOOLTIP_INSET = 8;
+const SCRUB_SESSION_ROW_HEIGHT = 16;
 const SCRUB_TOOLTIP_ELLIPSIS = '…';
 
 /**
@@ -1682,6 +1683,7 @@ function drawScrubHoverZone(
   scene: INativeChartScene,
   y: number,
   overlay: ICrosshairOverlay,
+  tooltipHeight: number,
 ): { top: number; bottom: number } | undefined {
   'worklet';
   const hz = scene.hoverZone;
@@ -1716,7 +1718,10 @@ function drawScrubHoverZone(
   if (
     !hz.rows.length ||
     labelTop < 0 ||
-    labelTop + labelHeight > scene.plot.height
+    labelTop + labelHeight > scene.plot.height ||
+    (tooltipHeight > 0 &&
+      Math.max(labelTop, scene.plot.height - labelTop - labelHeight) <
+        tooltipHeight + 2 * SCRUB_TOOLTIP_INSET)
   ) {
     return undefined;
   }
@@ -1740,6 +1745,7 @@ function drawScrubTooltip(
   x: number,
   y: number,
   overlay: ICrosshairOverlay,
+  height: number,
   scrub?: ILightweightChartConfig['nativeScrubOptions'],
   zoneLabel?: { top: number; bottom: number },
 ) {
@@ -1756,10 +1762,6 @@ function drawScrubTooltip(
       ),
       Math.max(SCRUB_TOOLTIP_WIDTH, scene.plot.width - 2 * SCRUB_TOOLTIP_INSET),
     );
-    const sessionRowHeight = label.session ? 16 : 0;
-    let height = 30;
-    if (label.price !== undefined) height = scrub.largePrice ? 52 : 48;
-    height += sessionRowHeight;
     const left = Math.max(
       8,
       Math.min(
@@ -1831,7 +1833,7 @@ function drawScrubTooltip(
         font: 'tradingLineLabel',
         text: label.session,
         x: left + 8,
-        y: top + 19 + sessionRowHeight,
+        y: top + 19 + SCRUB_SESSION_ROW_HEIGHT,
       });
     if (label.price !== undefined)
       commands.push({
@@ -1863,7 +1865,15 @@ export function buildNativeChartCrosshair(
   };
   if (!point) return overlay;
   const guideX = clampToPricedEnd(scene, x);
-  const zoneLabel = drawScrubHoverZone(scene, y, overlay);
+  const label =
+    scrub?.showTooltip === false ? undefined : scrub?.labels[point.time];
+  let tooltipHeight = 0;
+  if (label) {
+    tooltipHeight = 30;
+    if (label.price !== undefined) tooltipHeight = scrub?.largePrice ? 52 : 48;
+    if (label.session) tooltipHeight += SCRUB_SESSION_ROW_HEIGHT;
+  }
+  const zoneLabel = drawScrubHoverZone(scene, y, overlay, tooltipHeight);
   drawCrosshairPlot(
     scene,
     point,
@@ -1873,6 +1883,15 @@ export function buildNativeChartCrosshair(
     hideHoverDot,
   );
   drawCrosshairPrice(scene, point, overlay.commands);
-  drawScrubTooltip(scene, point, guideX, y, overlay, scrub, zoneLabel);
+  drawScrubTooltip(
+    scene,
+    point,
+    guideX,
+    y,
+    overlay,
+    tooltipHeight,
+    scrub,
+    zoneLabel,
+  );
   return overlay;
 }

@@ -887,6 +887,59 @@ it.each(['above', 'below'] as const)(
   },
 );
 
+it.each([160, 280])(
+  'keeps the scrub card inside a %spx chart with a wrapped no-fill caption',
+  (height) => {
+    const chart = scene(
+      {
+        seriesType: 'dotted-area',
+        priceZone: { price: 107, color: '#888', side: 'below' },
+        referenceLine: {
+          price: 107,
+          color: '#888',
+          hoverZone: {
+            label: 'Tidak ada eksekusi di atas nilai tukar ini',
+            side: 'below',
+            labelColor: '#666',
+          },
+        },
+      },
+      240,
+      height,
+    );
+    const point = chart.hoverPoints[1];
+    const overlay = buildNativeChartCrosshair(
+      chart,
+      point.x,
+      chart.plot.height - 5,
+      {
+        labels: { [point.time]: { time: '12:00', price: '110' } },
+        backgroundColor: '#fff',
+        borderColor: '#ddd',
+        textColor: '#000',
+        timeColor: '#999',
+        largePrice: true,
+      },
+    );
+    const card = overlay.commands.find(
+      (c) => c.kind === 'roundRect' && c.customPaintId === 'tooltip',
+    );
+    expect(card?.kind).toBe('roundRect');
+    if (card?.kind !== 'roundRect') return;
+    expect(card.y + card.height).toBeLessThanOrEqual(chart.plot.height);
+    expect(
+      overlay.commands.some(
+        (c) => c.kind === 'rect' && c.customPaintId === 'hoverZoneFill',
+      ),
+    ).toBe(true);
+    expect(
+      overlay.commands.some(
+        (c) => c.kind === 'text' && c.customPaintId === 'hoverZoneLabel',
+      ),
+    ).toBe(height === 280);
+  },
+);
+
 describe('fitNativeScrubSessionLabels', () => {
   const scrub = (session: string) => ({
     labels: { 100: { time: '12/17 11:00', session, price: '$1' } },
