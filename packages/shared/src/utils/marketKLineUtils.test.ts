@@ -131,7 +131,7 @@ describe('divideMarketKLineCloses', () => {
     ]);
   });
 
-  it('samples offset feeds at the same cadence without looking ahead', () => {
+  it('ends offset feeds at the latest shared close without looking ahead', () => {
     const rates = divideMarketKLineCloses({
       base: [
         [60, 100],
@@ -145,8 +145,27 @@ describe('divideMarketKLineCloses', () => {
       ],
     });
     expect(rates).toEqual([
-      [61, 10],
-      [121, 6],
+      [120, 12],
+      [180, 7.5],
+    ]);
+  });
+
+  it('keeps the overlap end when the point cap widens the step', () => {
+    const rates = divideMarketKLineCloses({
+      base: [
+        [1, 10],
+        [6000, 20],
+      ],
+      quote: [
+        [1, 2],
+        [6001, 4],
+      ],
+      intervalSeconds: 1,
+    });
+    expect(rates.length).toBeLessThanOrEqual(3000);
+    expect(rates.slice(-2)).toEqual([
+      [5997, 5],
+      [6000, 10],
     ]);
   });
 

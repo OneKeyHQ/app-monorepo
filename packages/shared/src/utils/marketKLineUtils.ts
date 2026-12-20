@@ -149,8 +149,12 @@ export function divideMarketKLineCloses({
   const rates: [number, number][] = [];
   let baseCursor = 0;
   let quoteCursor = 0;
-  for (let i = 0; i <= Math.floor(span / step); i += 1) {
-    const t = start + i * step;
+  for (
+    let remaining = Math.floor(span / step);
+    remaining >= 0;
+    remaining -= 1
+  ) {
+    const t = end - remaining * step;
     while (sortedBase[baseCursor + 1]?.[0] <= t) baseCursor += 1;
     while (sortedQuote[quoteCursor + 1]?.[0] <= t) quoteCursor += 1;
     const rate = sortedBase[baseCursor][1] / sortedQuote[quoteCursor][1];
