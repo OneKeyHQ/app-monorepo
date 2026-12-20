@@ -230,6 +230,10 @@ export function TwapPairRateChart({
     theme.textInverse.val,
   ]);
 
+  const rateText =
+    base && unit
+      ? `1 ${base.symbol} = ${hasData ? formatRate(last) : '--'} ${unit.symbol}`
+      : '';
   return (
     <YStack gap="$3" testID="twap-desktop-rate">
       <XStack alignItems="center" gap="$2" flexWrap="wrap">
@@ -248,6 +252,7 @@ export function TwapPairRateChart({
             gap="$1"
             cursor="pointer"
             userSelect="none"
+            accessibilityLabel={`${rateText}. ${intl.formatMessage({ id: ETranslations.global_switch })} ${unit.symbol}/${base.symbol}`}
             onPress={onReverse}
             flexShrink={1}
             minWidth={0}
@@ -262,7 +267,7 @@ export function TwapPairRateChart({
               numberOfLines={1}
               flexShrink={1}
             >
-              {`1 ${base.symbol} = ${hasData ? formatRate(last) : '--'} ${unit.symbol}`}
+              {rateText}
             </SizableText>
             <Icon name="RepeatOutline" size="$4" color="$iconSubdued" />
           </ButtonFrame>
@@ -399,6 +404,9 @@ export function TwapPairRateChart({
               px="$2"
               borderWidth={0}
               size="small"
+              {...(platformEnv.isNative
+                ? { accessibilityState: { selected: range === item } }
+                : { 'aria-pressed': range === item })}
               variant={range === item ? 'secondary' : 'tertiary'}
               borderRadius="$full"
               onPress={() => setRange(item)}

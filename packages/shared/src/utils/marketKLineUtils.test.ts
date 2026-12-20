@@ -323,6 +323,26 @@ describe('divideMarketKLineCloses', () => {
     },
   );
 
+  it('reserves room for late All closes when early ticks fall between daily samples', () => {
+    const day = 86_400;
+    const base: [number, number][] = [];
+    for (let i = 0; i < 90; i += 1) {
+      base.push([t0 + i * day, 100]);
+      if (i < 30) base.push([t0 + (i + 0.5) * day, 100]);
+    }
+    base.push(
+      [t0 + 2970 * day, 80],
+      [t0 + 2991 * day, 100],
+      [t0 + 2999 * day, 100],
+    );
+    const quote = base.map<[number, number]>(([time]) => [time, 1]);
+    const rates = divideMarketKLineCloses({ base, quote });
+    expect(rates).toHaveLength(3000);
+    expect(rates[2970]).toEqual([t0 + 2970 * day, 80]);
+    expect(rates[2990]).toEqual([t0 + 2990 * day, 80]);
+    expect(rates.at(-1)).toEqual([t0 + 2999 * day, 100]);
+  });
+
   it('samples the entire All history when the point cap widens the step', () => {
     const base = Array.from({ length: 5000 }, (_, i): [number, number] => [
       t0 + i * 60,

@@ -56,8 +56,12 @@ jest.mock('@onekeyhq/components', () => {
     children,
     testID,
     onPress,
+    accessibilityLabel,
+    accessibilityState,
     'aria-pressed': pressed,
   }: {
+    accessibilityLabel?: string;
+    accessibilityState?: { selected?: boolean };
     'aria-pressed'?: boolean;
     children?: ReactNode;
     testID?: string;
@@ -68,7 +72,8 @@ jest.mock('@onekeyhq/components', () => {
         type="button"
         data-testid={testID}
         onClick={onPress}
-        aria-pressed={pressed}
+        aria-label={accessibilityLabel}
+        aria-pressed={pressed ?? accessibilityState?.selected}
       >
         {children}
       </button>
@@ -448,6 +453,28 @@ describe('the TWAP orders on a tablet', () => {
       .getAttribute('data-ticks')
       ?.split('|');
     expect(new Set(ticks).size).toBe(2);
+  });
+
+  it('announces the rate, direction switch and current time range', () => {
+    render(container(LANDSCAPE));
+    const direction = screen.getByTestId('twap-rate-direction');
+    expect(direction.getAttribute('aria-label')).toContain(
+      direction.textContent,
+    );
+    expect(direction.getAttribute('aria-label')).toContain(
+      'global.switch USDC/ETH',
+    );
+    fireEvent.click(direction);
+    expect(direction.getAttribute('aria-label')).toContain(
+      'global.switch ETH/USDC',
+    );
+    const week = screen.getByTestId('twap-rate-range-1W');
+    const month = screen.getByTestId('twap-rate-range-1M');
+    expect(week.getAttribute('aria-pressed')).toBe('true');
+    expect(month.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(month);
+    expect(week.getAttribute('aria-pressed')).toBe('false');
+    expect(month.getAttribute('aria-pressed')).toBe('true');
   });
 
   it('keeps tiny rates readable while giving the axis multiple ticks', () => {

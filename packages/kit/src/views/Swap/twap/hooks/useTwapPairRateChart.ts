@@ -62,9 +62,14 @@ export function useTwapPairRateChart({
     async () => {
       if (!enabled || !from || !to) return undefined;
       try {
+        const options = {
+          priceMode: 'token',
+          range,
+          silentTokenErrors: true,
+        } as const;
         const [base, quote] = await Promise.all([
-          fetchStockSimpleChartPoints({ ...from, priceMode: 'token', range }),
-          fetchStockSimpleChartPoints({ ...to, priceMode: 'token', range }),
+          fetchStockSimpleChartPoints({ ...from, ...options }),
+          fetchStockSimpleChartPoints({ ...to, ...options }),
         ]);
         return {
           scope,

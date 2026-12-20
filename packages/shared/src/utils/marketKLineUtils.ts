@@ -191,9 +191,7 @@ export function divideMarketKLineCloses({
   let baseCursor = 0;
   let quoteCursor = 0;
   for (let i = 0; i < MAX_FILLED_KLINE_POINTS; i += 1) {
-    if (i === MAX_FILLED_KLINE_POINTS - 1) {
-      time = end;
-    } else if (sharedGrid && i > 0) {
+    if (sharedGrid && i > 0) {
       const next = nextPairedClose(
         sortedBase,
         sortedQuote,
@@ -202,7 +200,10 @@ export function divideMarketKLineCloses({
         halfBucket,
         end,
       );
-      if (next <= time + halfBucket) time = next;
+      const remainingSlots = MAX_FILLED_KLINE_POINTS - 1 - i;
+      if (next <= time + halfBucket && end - next <= remainingSlots * step) {
+        time = next;
+      }
     }
     while (sortedBase[baseCursor + 1]?.[0] <= time) baseCursor += 1;
     while (sortedQuote[quoteCursor + 1]?.[0] <= time) quoteCursor += 1;

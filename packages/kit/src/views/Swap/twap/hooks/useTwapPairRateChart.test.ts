@@ -67,6 +67,9 @@ it('loads a new range after React reconnects the chart effects', async () => {
     reactStrictMode: true,
   });
   await waitFor(() => expect(result.current.points?.[0][1]).toBe(2300));
+  expect(request.mock.calls.every(([params]) => params.silentTokenErrors)).toBe(
+    true,
+  );
   rerender({ ...initial, range: '1H' });
   await waitFor(() => expect(result.current.points?.[0][1]).toBe(2400));
 });
