@@ -147,7 +147,21 @@ export function AmountInput({
   const sharedStyles = getSharedInputStyles({
     error: hasError,
   });
-  const [selection, setSelection] = useState({ start: 0, end: 0 });
+  // Android: the caret is held here with the amount it was placed in (none
+  // once the field lets go, when it goes back to the start).
+  const [selection, setSelection] = useState<{
+    start: number;
+    end: number;
+    amount?: string;
+  }>({ start: 0, end: 0 });
+  // An in-app keypad (no system keyboard comes up) sets the amount from code
+  // and types at its end. A caret held for an earlier amount would stay put,
+  // at the start while the digits go in after it (OK-69770): it follows the
+  // amount to its end instead.
+  const caretAtEnd =
+    inputProps?.showSoftInputOnFocus === false &&
+    selection.amount !== undefined &&
+    selection.amount !== value;
 
   const handleChangeText = useCallback(
     (text: string) => {
@@ -190,15 +204,18 @@ export function AmountInput({
         // maybe should replace with ref.current.setNativeProps({ selection })
         {...inputProps}
         {...(platformEnv.isNativeAndroid && {
-          selection,
+          selection: caretAtEnd
+            ? { start: value?.length ?? 0, end: value?.length ?? 0 }
+            : { start: selection.start, end: selection.end },
           onSelectionChange: (event) => {
-            setSelection(event.nativeEvent.selection);
+            setSelection({ ...event.nativeEvent.selection, amount: value });
             inputProps?.onSelectionChange?.(event);
           },
           onFocus: (event) => {
             setSelection({
               start: value?.length ?? 0,
               end: value?.length ?? 0,
+              amount: value,
             });
             inputProps?.onFocus?.(event);
           },
@@ -209,7 +226,7 @@ export function AmountInput({
         })}
       />
     );
-  }, [inputProps, value, onChange, handleChangeText, selection]);
+  }, [inputProps, value, onChange, handleChangeText, selection, caretAtEnd]);
 
   const AmountElement = useMemo(() => {
     if (!valueProps) {

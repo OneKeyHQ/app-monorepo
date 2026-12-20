@@ -8,6 +8,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -31,9 +32,23 @@ import type { ITradingKeypad } from './tradingKeypad';
 
 const NO_ANIMATION = { enter: { type: 'none' } } as const;
 const RISE_EASING = Easing.bezier(0.32, 0.72, 0, 1);
+// Android mounts the overlay outside the app's root view, where no gesture
+// handler root reaches: the keys' tap gestures (react-native-gesture-handler)
+// then never fire (OK-69771), so the panel brings its own root there, as the
+// Swap keypad does. Sized to the panel, so it takes no touches beside it.
+const GESTURE_ROOT_FIT_STYLE = { flexGrow: 0, flexShrink: 1 } as const;
 const styles = StyleSheet.create({
   panel: { position: 'absolute', bottom: 0, left: 0, right: 0 },
 });
+
+function KeypadGestureRoot({ children }: { children: ReactNode }) {
+  if (!platformEnv.isNativeAndroid) return children;
+  return (
+    <GestureHandlerRootView style={GESTURE_ROOT_FIT_STYLE}>
+      {children}
+    </GestureHandlerRootView>
+  );
+}
 
 function PageKeypadOverlay({
   keypad,
@@ -116,9 +131,11 @@ function PageKeypadOverlay({
               })
             }
           >
-            <YStack bg="$bgApp" pb={bottomInset}>
-              {children}
-            </YStack>
+            <KeypadGestureRoot>
+              <YStack bg="$bgApp" pb={bottomInset}>
+                {children}
+              </YStack>
+            </KeypadGestureRoot>
           </Animated.View>
         </View>
       </OverlayView>

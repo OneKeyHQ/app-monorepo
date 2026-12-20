@@ -32,7 +32,10 @@ import {
   ETransferDirection,
 } from '@onekeyhq/shared/types/signatureConfirm';
 
-import { getLeadLines } from '../../pageModel/signatureConfirmPageModel';
+import {
+  getLeadLines,
+  isFlaggedAddress,
+} from '../../pageModel/signatureConfirmPageModel';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 import { formatHeroAmount } from '../../utils/exactAmount';
 import { useConfirmFlaggedRowRef } from '../ConfirmSheet/ConfirmFooterRoom';
@@ -537,6 +540,7 @@ function AddressValue({
   networkId,
   isNavigable,
   size,
+  isFlagged,
   ...props
 }: Pick<
   ComponentProps<typeof SignatureConfirmAddressValue>,
@@ -546,6 +550,7 @@ function AddressValue({
   networkId: string;
   isNavigable?: boolean;
   size?: ISizableTextProps['size'];
+  isFlagged?: boolean;
 }) {
   const intl = useIntl();
   const openExplorer = useCallback(() => {
@@ -564,7 +569,12 @@ function AddressValue({
         text={address}
         copyLabel={intl.formatMessage({ id: ETranslations.global_copy })}
       >
-        <AddressText address={invoice} size={size} align={props.align} />
+        <AddressText
+          address={invoice}
+          size={size}
+          align={props.align}
+          isFlagged={isFlagged}
+        />
       </SignatureConfirmCopyValue>
     );
   }
@@ -573,8 +583,14 @@ function AddressValue({
       {...props}
       address={address}
       onOpenExplorer={isNavigable ? openExplorer : undefined}
+      isFlagged={isFlagged}
     >
-      <AddressText address={address} size={size} align={props.align} />
+      <AddressText
+        address={address}
+        size={size}
+        align={props.align}
+        isFlagged={isFlagged}
+      />
     </SignatureConfirmAddressValue>
   );
 }
@@ -995,6 +1011,7 @@ function SignatureConfirmPageBody(props: IProps) {
                   address={line.address}
                   networkId={networkId}
                   isNavigable={line.isNavigable}
+                  isFlagged={isFlaggedAddress(line)}
                   align="left"
                   noteGap="$2"
                   note={
@@ -1022,6 +1039,7 @@ function SignatureConfirmPageBody(props: IProps) {
                 address={line.address}
                 networkId={networkId}
                 isNavigable={line.isNavigable}
+                isFlagged={isFlaggedAddress(line)}
                 size="$headingXl"
                 lineHeight={28}
                 align="left"
@@ -1123,19 +1141,20 @@ function SignatureConfirmPageBody(props: IProps) {
           </Row>
         );
       case 'address': {
-        const isFlagged = row.tags.some(({ tone }) => tone === 'risk');
+        const isRisk = row.tags.some(({ tone }) => tone === 'risk');
         const label = addressLabel(row);
         // Where a bridge is received is on another network: its explorer and the names it is known by are that
         // network's, as today's page reads them.
         const rowNetworkId = row.networkId || networkId;
         return (
-          <YStack key={index} ref={isFlagged ? flaggedRowRef : undefined}>
+          <YStack key={index} ref={isRisk ? flaggedRowRef : undefined}>
             <Row label={label} alignTop isValueWhole>
               <AddressValue
                 label={label}
                 address={row.address}
                 networkId={rowNetworkId}
                 isNavigable={row.isNavigable}
+                isFlagged={isFlaggedAddress(row)}
                 note={
                   <SignatureConfirmTags
                     tags={row.tags}
@@ -1423,6 +1442,7 @@ function SignatureConfirmPageBody(props: IProps) {
       address={recipient.address}
       networkId={networkId}
       isNavigable={recipient.isNavigable}
+      isFlagged={isFlaggedAddress(recipient)}
       align="left"
       note={
         <SignatureConfirmTags

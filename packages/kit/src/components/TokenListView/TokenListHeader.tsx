@@ -158,22 +158,6 @@ function TokenListHeader({ tableLayout, withSwapAction }: IProps) {
             }}
           />
         </Stack>
-        <Stack
-          flexGrow={columnWeights.price}
-          flexBasis={0}
-          alignItems="flex-end"
-        >
-          <SortButton
-            label={intl.formatMessage({ id: ETranslations.global_price })}
-            iconName={renderSortButton(ETokenListSortType.Price)}
-            onPress={() => {
-              updateTokenListSort({
-                sortType: ETokenListSortType.Price,
-                sortDirection: sortDirection === 'asc' ? 'desc' : 'asc',
-              });
-            }}
-          />
-        </Stack>
         {columnWeights.swapSpacer ? (
           <Stack flexGrow={columnWeights.swapSpacer} flexBasis={0} />
         ) : null}
