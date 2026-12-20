@@ -6819,6 +6819,7 @@
   "swap_twap_history_sold_partial__desc": "Продано {sold} из {total} → {received}",
   "swap_twap_insufficient_allowance_for_part__desc": "Одобрите {amount} до {time}, иначе эта часть будет пропущена.",
   "swap_twap_insufficient_allowance_for_part__title": "Недостаточное разрешение {token} для части {number}",
+  "swap_twap_insufficient_balance__desc": "Вы планировали продать {plannedAmount}. Пополните баланс ещё на {amount}, чтобы ордер мог исполниться по плану.",
   "swap_twap_insufficient_balance_for_part__desc": "Пополните баланс на {amount} до {time}, иначе эта часть будет пропущена.",
   "swap_twap_insufficient_balance_for_part__title": "Недостаточно {token} для части {number}",
   "swap_twap_interval_hour_unit__title": "ч",

@@ -75,7 +75,9 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
   useSwapToTokenAmountAtom: () => [{}, jest.fn()],
 }));
 jest.mock('../components/SwapPreQuoteIntro', () => ({}));
-jest.mock('../components/SwapThirdPartyNotice', () => ({}));
+jest.mock('../components/SwapThirdPartyNotice', () => ({
+  SwapThirdPartyNotice: () => <div data-testid="notice" />,
+}));
 jest.mock('../hooks/useSwapAccount', () => ({
   useSwapAddressInfo: () => ({}),
 }));
@@ -113,7 +115,7 @@ jest.mock('../pages/components/SwapProTabListContainer', () => {
 jest.mock('../pages/components/SwapQuoteInput', () => () => null);
 jest.mock('../pages/components/SwapTipsContainer', () => () => null);
 jest.mock('./components/TwapFormControls', () => ({
-  TwapActionSection: () => null,
+  TwapActionSection: () => <div data-testid="action" />,
   TwapPriceProtectionCard: () => null,
   TwapRateProviderRow: () => null,
   TwapScheduleControls: () => null,
@@ -180,7 +182,14 @@ function container(pane: typeof LANDSCAPE | undefined, amount = '') {
     props: Record<string, unknown>,
   ) => ReactNode;
   // A new amount reaches the memoized container as a new prop here.
-  return <Container pane={pane} amount={amount} onTokenPress={selectToken} />;
+  return (
+    <Container
+      pane={pane}
+      amount={amount}
+      onTokenPress={selectToken}
+      showThirdPartyNotice
+    />
+  );
 }
 
 const shown = () =>
@@ -229,6 +238,15 @@ describe('the TWAP orders on a tablet', () => {
     view.rerender(container(UPRIGHT));
     expect(shown()).toEqual(['lists']);
     expect(mockListMounts).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the notice between the amount action and the lists on phones', () => {
+    render(container(undefined));
+    expect(
+      screen
+        .getAllByTestId(/^(action|notice|lists)$/)
+        .map((el) => el.dataset.testid),
+    ).toEqual(['action', 'notice', 'lists']);
   });
 
   it('leave the list hidden on phones while an amount is typed', () => {

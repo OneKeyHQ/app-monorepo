@@ -6819,6 +6819,7 @@
   "swap_twap_history_sold_partial__desc": "{sold} von {total} verkauft → {received}",
   "swap_twap_insufficient_allowance_for_part__desc": "Genehmigen Sie vor {time} {amount}, sonst wird dieser Teil übersprungen.",
   "swap_twap_insufficient_allowance_for_part__title": "{token}-Freigabe reicht nicht für Teil {number}",
+  "swap_twap_insufficient_balance__desc": "Geplant war ein Verkauf von {plannedAmount}. Zahle weitere {amount} ein, damit die Order wie geplant ausgeführt werden kann.",
   "swap_twap_insufficient_balance_for_part__desc": "Laden Sie vor {time} {amount} auf, sonst wird dieser Teil übersprungen.",
   "swap_twap_insufficient_balance_for_part__title": "Nicht genug {token} für Teil {number}",
   "swap_twap_interval_hour_unit__title": "Std.",
