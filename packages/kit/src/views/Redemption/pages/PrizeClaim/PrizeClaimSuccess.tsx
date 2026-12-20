@@ -71,7 +71,13 @@ function PrizeClaimSuccessPage() {
             ) : null}
           </YStack>
           {prize.kind === 'physical' && (prize.name || prize.imageUrl) ? (
-            <YStack w="100%" bg="$bgSubdued" borderRadius="$4" p="$3">
+            <YStack
+              // An image-only card hugs its photo instead of spanning the page.
+              w={prize.name ? '100%' : undefined}
+              bg="$bgSubdued"
+              borderRadius="$4"
+              p="$3"
+            >
               <PrizeSummary prize={prize} />
             </YStack>
           ) : null}

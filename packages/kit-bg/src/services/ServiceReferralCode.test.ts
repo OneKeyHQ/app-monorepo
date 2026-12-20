@@ -1966,7 +1966,9 @@ describe('ServiceReferralCode prize claim API', () => {
     const get = jest
       .fn()
       .mockResolvedValue({ data: { code: 0, message: 'ok', data: [] } });
-    jest.spyOn(service, 'getClient').mockResolvedValue({ post, get } as any);
+    const getClientSpy = jest
+      .spyOn(service, 'getClient')
+      .mockResolvedValue({ post, get } as any);
 
     await expect(
       service.resolveRedemptionCode({ code: 'OKX-ABCDE-FGHJK' }),
@@ -1980,6 +1982,14 @@ describe('ServiceReferralCode prize claim API', () => {
       '/rebate/v1/redemption-center/code/resolve',
       { code: 'OKX-ABCDE-FGHJK' },
       { autoHandleError: false, headers: undefined },
+    );
+    expect(getClientSpy).toHaveBeenNthCalledWith(
+      1,
+      EServiceEndpointEnum.Rebate,
+    );
+    expect(getClientSpy).toHaveBeenNthCalledWith(
+      2,
+      EServiceEndpointEnum.Rebate,
     );
     expect(get).toHaveBeenCalledWith('/rebate/v1/prize/claims', {
       autoHandleError: false,

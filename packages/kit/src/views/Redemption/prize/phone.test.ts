@@ -66,14 +66,21 @@ describe('prize claim phone numbers', () => {
   });
 
   it.each([
+    ['tel:+49 30 12345678', '+493012345678'],
+    ['Tel: (+49) 30 12345678', '+493012345678'],
+    ['+49 30 12345678 extension 9', '+493012345678'],
     ['+49 30 12345678 ext. 9', '+493012345678'],
     ['+49 30 12345678 x9', '+493012345678'],
     ['030 12345678#9', '03012345678'],
     ['030 12345678;ext=9', '03012345678'],
     ['030 12345678,9', '03012345678'],
-  ])('cuts the extension off %s', (typed, cleaned) => {
+  ])('reads the main number from %s', (typed, cleaned) => {
     expect(cleanPhoneInput(typed)).toBe(cleaned);
     expect(submitted('DE', '+49', typed)).toBe('+493012345678');
+  });
+
+  it('ignores a stray letter instead of cutting the number', () => {
+    expect(cleanPhoneInput('138a00001111')).toBe('13800001111');
   });
 
   it('keeps a leading + only at the start', () => {

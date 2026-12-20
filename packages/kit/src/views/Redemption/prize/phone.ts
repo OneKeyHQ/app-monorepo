@@ -7,16 +7,19 @@ import type { IPrizePhoneValue } from '@onekeyhq/shared/src/referralCode/prizeCl
 
 import type { PhoneNumber } from 'libphonenumber-js/min';
 
+// A trailing extension: `ext. 9`, `extension 9`, `x9`, `#9`, `;ext=9`, `,9`.
+const EXTENSION = /\s*(?:;\s*ext=|ext(?:ension)?\.?|x|#|,)\s*\d+\s*$/i;
+
 /**
- * Digits, keeping a leading `+` so a pasted international number stays one.
- * An extension or dial-string tail (`ext. 9`, `x9`, `#9`, `;9`, `,9`) is cut
- * off rather than merged into the number; the field then shows exactly the
- * number that will be sent.
+ * Digits, keeping a `+` when the number starts with one, so a pasted
+ * international number stays one. A trailing extension is dropped rather
+ * than merged into the number, and other characters (`tel:`, labels,
+ * separators) are ignored; the field then shows the number that is sent.
  */
 export function cleanPhoneInput(text: string): string {
-  const [main = ''] = text.split(/[a-z#;,]/i);
+  const main = text.replace(EXTENSION, '');
   const digits = main.replace(/\D/g, '');
-  return main.trimStart().startsWith('+') ? `+${digits}` : digits;
+  return main[main.search(/[+\d]/)] === '+' ? `+${digits}` : digits;
 }
 
 /**

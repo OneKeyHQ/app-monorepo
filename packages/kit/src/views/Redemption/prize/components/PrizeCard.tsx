@@ -63,16 +63,18 @@ export function PrizeSummary({
   return (
     <XStack gap="$4" ai="center">
       {imageUrl ? <PrizeImage uri={imageUrl} size="$20" /> : null}
-      <YStack flex={1} gap="$1">
-        {hasName ? (
-          <SizableText size="$headingMd">{prize.name}</SizableText>
-        ) : null}
-        {description ? (
-          <SizableText size="$bodyMd" color="$textSubdued">
-            {description}
-          </SizableText>
-        ) : null}
-      </YStack>
+      {hasName || description ? (
+        <YStack flex={1} gap="$1">
+          {hasName ? (
+            <SizableText size="$headingMd">{prize.name}</SizableText>
+          ) : null}
+          {description ? (
+            <SizableText size="$bodyMd" color="$textSubdued">
+              {description}
+            </SizableText>
+          ) : null}
+        </YStack>
+      ) : null}
     </XStack>
   );
 }
