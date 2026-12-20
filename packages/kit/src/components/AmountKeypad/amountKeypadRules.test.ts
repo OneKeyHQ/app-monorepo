@@ -197,6 +197,11 @@ describe('parseAmountText', () => {
     try {
       appLocale.intl.locale = 'fr-FR';
       expect(parseAmountText('1 234,50')).toBe('1234.5');
+      expect(parseKeypadAmount('Env. 5.125 USDC')).toBe('5.125');
+      expect(parseKeypadAmount('Env. ，5 USDC。')).toBe('.5');
+      expect(parseKeypadAmount('Env. 1\u202F234,50 USDC')).toBe('1234.50');
+      expect(parseKeypadAmount('Env. 1 23 USDC')).toBeUndefined();
+      expect(parseKeypadAmount('5 USD et 125 USD')).toBeUndefined();
       expect(parseAmountText('1\u202F234,50 €')).toBe('1234.5');
       expect(parseAmountText('1.234,5')).toBe('1234.5');
       expect(parseAmountText('1 23')).toBeUndefined();

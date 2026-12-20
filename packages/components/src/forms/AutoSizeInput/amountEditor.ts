@@ -235,17 +235,16 @@ function readAmountDigits(
   const decimal = decimalSeparator ?? getAppDecimalSeparator();
   const counterpart = decimal === ',' ? '.' : ',';
   const localeGroup = locale?.grouping ?? counterpart;
-  // Only the single numeric fragment can determine the decimal format.
-  // Punctuation in a label like "12,345 USDC。" must not override the locale.
-  const part = keypad ? '[\\d.,。，]+' : '[\\d.,]+';
-  const spaceGap = SPACE_GROUP_SEPARATORS.has(localeGroup)
-    ? `(?:[ \\u00A0\\u202F]${part})*`
-    : '';
-  const numbers = (
-    text.match(new RegExp(`${part}${spaceGap}`, 'g')) ?? []
-  ).filter((match) => /\d/.test(match));
-  if (numbers.length !== 1) return undefined;
-  let [numberText] = numbers;
+  // Ignore standalone punctuation in labels (e.g. "Env. 5.125 USDC。").
+  // Keep everything between digit-bearing tokens so readGroupedNumber
+  // can validate space grouping and reject multiple amounts.
+  const tokens = Array.from(
+    text.matchAll(keypad ? /[\d.,。，]+/g : /[\d.,]+/g),
+  ).filter(([part]) => /\d/.test(part));
+  const first = tokens[0];
+  const last = tokens.at(-1);
+  if (!first || !last) return undefined;
+  let numberText = text.slice(first.index, last.index + last[0].length);
   if (keypad) {
     // A comma-formatted number can also have adjacent label punctuation.
     if (numberText.includes(',')) {
