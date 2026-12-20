@@ -533,6 +533,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         ) : (
           formControls
         )}
+        {pane ? null : thirdPartyNotice}
 
         {/* A tablet keeps the lists below the form, as the swap form does. */}
         {platformEnv.isNative && (pane || !hasPositiveAmount) ? (
@@ -566,8 +567,6 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
             />
           </YStack>
         ) : null}
-
-        {pane ? null : thirdPartyNotice}
       </YStack>
     </Keyboard.AwareScrollView>
   );

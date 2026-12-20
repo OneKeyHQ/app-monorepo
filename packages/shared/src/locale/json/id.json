@@ -6819,6 +6819,7 @@
   "swap_twap_history_sold_partial__desc": "Terjual {sold} dari {total} → {received}",
   "swap_twap_insufficient_allowance_for_part__desc": "Setujui {amount} sebelum {time}, atau bagian ini akan dilewati.",
   "swap_twap_insufficient_allowance_for_part__title": "Izin {token} tidak cukup untuk Bagian {number}",
+  "swap_twap_insufficient_balance__desc": "Anda berencana menjual {plannedAmount}. Tambahkan {amount} agar order dapat berjalan sesuai rencana.",
   "swap_twap_insufficient_balance_for_part__desc": "Isi ulang {amount} sebelum {time}, atau bagian ini akan dilewati.",
   "swap_twap_insufficient_balance_for_part__title": "{token} tidak cukup untuk Bagian {number}",
   "swap_twap_interval_hour_unit__title": "jam",
