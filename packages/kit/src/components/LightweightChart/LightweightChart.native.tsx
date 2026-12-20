@@ -63,6 +63,9 @@ export function LightweightChart(
   const { onScrubChange } = props;
   useEffect(() => () => onScrubChange?.(false), [onScrubChange]);
   const [width, setWidth] = useState(0);
+  const onPlotWidthChangeRef = useRef(props.onPlotWidthChange);
+  onPlotWidthChangeRef.current = props.onPlotWidthChange;
+  const lastReportedPlotWidthRef = useRef(0);
   const chartConfig = useChartConfig(props);
   const config = useMemo(
     () => ({
@@ -126,6 +129,7 @@ export function LightweightChart(
         .join(''),
     [nativeScrubOptions?.labels],
   );
+  const hoverZoneLabel = config.referenceLine?.hoverZone?.label ?? '';
   const timeFont = useMemo(
     () =>
       createTradingViewNativeSkiaFontForText({
@@ -133,9 +137,14 @@ export function LightweightChart(
         fontSize: 12,
         locale: config.locale ?? 'en',
         // The ellipsis ends a session row too long for the card.
-        requiredText: `${config.referenceLine?.title ?? ''}${sessionCharacters}…`,
+        requiredText: `${config.referenceLine?.title ?? ''}${hoverZoneLabel}${sessionCharacters}…`,
       }),
-    [config.locale, config.referenceLine?.title, sessionCharacters],
+    [
+      config.locale,
+      config.referenceLine?.title,
+      hoverZoneLabel,
+      sessionCharacters,
+    ],
   );
   const timeAxisFont = useMemo(() => {
     const locale =
@@ -174,21 +183,40 @@ export function LightweightChart(
               axisFont,
               digitWidth,
             );
+          if (font === 'tradingLineLabel')
+            return timeFont.measureText(text).width;
           const measureFont =
             font === 'referenceLineLabel' ? referenceFont : timeAxisFont;
           return measureFont.measureText(text).width;
         },
       }),
-    [config, width, height, axisFont, digitWidth, referenceFont, timeAxisFont],
+    [
+      config,
+      width,
+      height,
+      axisFont,
+      digitWidth,
+      referenceFont,
+      timeAxisFont,
+      timeFont,
+    ],
   );
+  useEffect(() => {
+    const next = scene.plot.width;
+    if (next > 0 && next !== lastReportedPlotWidthRef.current) {
+      lastReportedPlotWidthRef.current = next;
+      onPlotWidthChangeRef.current?.(next);
+    }
+  }, [scene.plot.width]);
   const scrubOptions = useMemo(
     () =>
       fitNativeScrubSessionLabels(
         nativeScrubOptions,
         (text) => timeFont.measureText(text).width,
         scene.plot.width,
+        (text) => labelFont.measureText(text).width,
       ),
-    [nativeScrubOptions, timeFont, scene.plot.width],
+    [nativeScrubOptions, timeFont, labelFont, scene.plot.width],
   );
   const { textSubduedColor, lineColor } = config.theme;
   const gridColor = config.horzLineColor ?? '#E5E5EA';
@@ -245,7 +273,8 @@ export function LightweightChart(
         ? scene.commands.filter(
             (command) =>
               command.kind !== 'polyline' ||
-              command.customPaintId !== 'secondary',
+              (command.customPaintId !== 'secondary' &&
+                command.customPaintId !== 'secondaryZone'),
           )
         : scene.commands;
       return createTradingViewNativeSkiaCommandPicture({

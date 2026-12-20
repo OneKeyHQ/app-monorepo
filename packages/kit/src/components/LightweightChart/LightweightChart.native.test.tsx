@@ -236,13 +236,29 @@ jest.mock('./hooks/useChartConfig', () => ({
     data,
     secondaryLineData,
     locale,
+    seriesType,
+    priceZone,
+    referenceLine,
+    lineColor,
+    secondaryLineColor,
   }: Pick<
     ILightweightChartProps,
-    'data' | 'secondaryLineData' | 'locale'
+    | 'data'
+    | 'secondaryLineData'
+    | 'locale'
+    | 'seriesType'
+    | 'priceZone'
+    | 'referenceLine'
+    | 'lineColor'
+    | 'secondaryLineColor'
   >) => ({
     locale,
+    seriesType,
+    priceZone,
+    referenceLine,
+    secondaryLineColor,
     theme: {
-      lineColor: '#0a5',
+      lineColor: lineColor ?? '#0a5',
       topColor: '#0a5333',
       bottomColor: 'transparent',
       textSubduedColor: '#666',
@@ -488,4 +504,98 @@ it('reuses fonts, resources and gestures across quote updates with the same glyp
     }),
   );
   expect(mockResources).toHaveBeenCalledTimes(resourceCalls + 3);
+});
+
+it('splits dotted-area lines by priceZone, draws hoverZone on scrub, widens tooltip for long prices, and reports plot width', () => {
+  const onPlotWidthChange = jest.fn();
+  const options: NonNullable<ILightweightChartProps['nativeScrubOptions']> = {
+    labels: {
+      100: { time: '10:00', price: '0.00071242792' },
+      200: { time: '11:00', price: '0.00064209796' },
+    },
+    backgroundColor: '#fff',
+    borderColor: '#ddd',
+    textColor: '#000',
+    timeColor: '#888',
+    largePrice: true,
+  };
+  render(
+    <LightweightChart
+      data={[
+        [100, 1],
+        [200, 2],
+      ]}
+      secondaryLineData={[
+        [100, 1],
+        [200, 2],
+      ]}
+      seriesType="dotted-area"
+      showPriceScale
+      height={280}
+      lineColor="rgba(0, 180, 0, 0.35)"
+      secondaryLineColor="#00b400"
+      priceZone={{ price: 1.5, side: 'below', color: '#888888' }}
+      referenceLine={{
+        price: 1.5,
+        color: '#888888',
+        lineStyle: 'dashed',
+        axisLabelVisible: true,
+        includeInAutoscale: true,
+        hoverZone: {
+          side: 'below',
+          label: '低于此汇率不成交',
+          labelColor: '#666666',
+        },
+      }}
+      nativeScrubOptions={options}
+      onPlotWidthChange={onPlotWidthChange}
+    />,
+  );
+  expect(onPlotWidthChange).toHaveBeenCalledWith(expect.any(Number));
+  expect(onPlotWidthChange.mock.calls[0][0]).toBeGreaterThan(0);
+  expect(mockSelectFont).toHaveBeenCalledWith(
+    expect.objectContaining({
+      requiredText: expect.stringContaining('低于此汇率不成交'),
+    }),
+  );
+  const [base, overlay] = mockPictures.slice(-2);
+  const baseCommands = mockDraws.at(-2)?.commands ?? [];
+  expect(baseCommands).toContainEqual(
+    expect.objectContaining({ kind: 'polyline', customPaintId: 'primaryZone' }),
+  );
+  expect(baseCommands).toContainEqual(
+    expect.objectContaining({
+      kind: 'polyline',
+      customPaintId: 'secondaryZone',
+    }),
+  );
+  // Scrub inside the lower no-fill zone (y near bottom of 280px plot).
+  act(() => mockGestureHandlers.start({ x: 80, y: 210 }));
+  void base.value;
+  const duringScrubBase = mockDraws.at(-1)?.commands ?? [];
+  expect(
+    duringScrubBase.some(
+      (c) =>
+        c.kind === 'polyline' &&
+        (c.customPaintId === 'secondary' ||
+          c.customPaintId === 'secondaryZone'),
+    ),
+  ).toBe(false);
+  void overlay.value;
+  const scrubCommands = mockDraws.at(-1)?.commands ?? [];
+  expect(scrubCommands).toContainEqual(
+    expect.objectContaining({ kind: 'rect', customPaintId: 'hoverZoneFill' }),
+  );
+  expect(scrubCommands).toContainEqual(
+    expect.objectContaining({
+      kind: 'text',
+      customPaintId: 'hoverZoneLabel',
+      text: '低于此汇率不成交',
+    }),
+  );
+  const tooltipRect = scrubCommands.find(
+    (c) => c.kind === 'roundRect' && c.customPaintId === 'tooltip',
+  );
+  expect(tooltipRect).toBeTruthy();
+  expect((tooltipRect as { width: number }).width).toBeGreaterThanOrEqual(120);
 });

@@ -41,6 +41,8 @@ let mockAmount = '';
 let mockPressPosition: ((token: ISwapToken) => void) | undefined;
 const mockListMounts = jest.fn();
 const mockScrollTo = jest.fn();
+const mockDismissKeyboard = jest.fn<void, []>();
+const mockShowTwapRateChartDialog = jest.fn<void, [unknown]>();
 
 jest.mock('@onekeyhq/components', () => {
   const { forwardRef, useImperativeHandle } =
@@ -61,11 +63,13 @@ jest.mock('@onekeyhq/components', () => {
     Stack: ({
       children,
       onPress,
+      testID,
     }: {
       children?: ReactNode;
       onPress?: () => void;
+      testID?: string;
     }) => (
-      <button type="button" onClick={onPress}>
+      <button type="button" data-testid={testID} onClick={onPress}>
         {children}
       </button>
     ),
@@ -88,7 +92,9 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
     isNative: true,
   },
 }));
-jest.mock('@onekeyhq/shared/src/keyboard', () => ({}));
+jest.mock('@onekeyhq/shared/src/keyboard', () => ({
+  dismissKeyboard: () => mockDismissKeyboard(),
+}));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
   default: () => ({}),
@@ -100,7 +106,9 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
   useSwapTwapRateInvertedAtom: () => [false, jest.fn()],
 }));
 jest.mock('../components/SwapPreQuoteIntro', () => ({}));
-jest.mock('../components/SwapThirdPartyNotice', () => ({}));
+jest.mock('../components/SwapThirdPartyNotice', () => ({
+  SwapThirdPartyNotice: () => <div data-testid="third-party-notice" />,
+}));
 jest.mock('../hooks/useSwapAccount', () => ({
   useSwapAddressInfo: () => ({}),
 }));
@@ -146,12 +154,25 @@ jest.mock('./components/TwapFormControls', () => ({
   ),
   TwapPriceProtectionCard: ({
     input,
+    onOpenRateChart,
   }: {
     input: { change: (field: 'rate', value: string) => void };
+    onOpenRateChart?: () => void;
   }) => (
-    <button type="button" onClick={() => input.change('rate', '0')}>
-      Invalid rate
-    </button>
+    <div>
+      <button type="button" onClick={() => input.change('rate', '0')}>
+        Invalid rate
+      </button>
+      {onOpenRateChart ? (
+        <button
+          type="button"
+          data-testid="open-rate-chart"
+          onClick={onOpenRateChart}
+        >
+          Open rate chart
+        </button>
+      ) : null}
+    </div>
   ),
   TwapRateProviderRow: () => null,
   TwapScheduleControls: () => null,
@@ -162,6 +183,7 @@ jest.mock('./components/TwapPairRateChart', () => ({
   }: {
     protection?: { price: number };
   }) => <div data-testid="desktop rate">{protection?.price}</div>,
+  showTwapRateChartDialog: (args: unknown) => mockShowTwapRateChartDialog(args),
 }));
 jest.mock('./components/TwapOrderListPanel', () => {
   const { SwapOrderTabsPanel } = jest.requireActual<
@@ -197,9 +219,6 @@ jest.mock('./components/TwapOrderListPanel', () => {
     ),
   };
 });
-jest.mock('./components/TwapSchedulePreview', () => ({
-  TwapSchedulePreviewCard: () => <div data-testid="schedule beside" />,
-}));
 jest.mock('./dialogs/TwapReviewDialog', () => ({}));
 jest.mock(
   '@onekeyhq/kit/src/background/instance/backgroundApiProxy',
@@ -234,17 +253,28 @@ const LANDSCAPE = { isHidden: false, isEven: true, topInset: 64 };
 const UPRIGHT = { isHidden: true, isEven: true, topInset: 0 };
 const selectToken = jest.fn();
 
-function container(pane: typeof LANDSCAPE | undefined, amount = '') {
+function container(
+  pane: typeof LANDSCAPE | undefined,
+  amount = '',
+  showThirdPartyNotice = false,
+) {
   mockAmount = amount;
   const Container = SwapTwapContainer as unknown as (
     props: Record<string, unknown>,
   ) => ReactNode;
   // A new amount reaches the memoized container as a new prop here.
-  return <Container pane={pane} amount={amount} onTokenPress={selectToken} />;
+  return (
+    <Container
+      pane={pane}
+      amount={amount}
+      showThirdPartyNotice={showThirdPartyNotice}
+      onTokenPress={selectToken}
+    />
+  );
 }
 
 const shown = () =>
-  ['orders beside', 'schedule beside', 'lists'].filter((id) =>
+  ['desktop rate', 'orders beside', 'lists'].filter((id) =>
     screen.queryByTestId(id),
   );
 
@@ -271,32 +301,76 @@ describe('the TWAP orders on a tablet', () => {
     },
   );
 
-  it('are all listed beside the form', () => {
+  it('shows only the pair rate chart with a Rate heading beside the form in landscape and keeps orders below', () => {
     mockOrders = [...mockOpenOrders, ...mockHistoryOrders];
-    render(container(LANDSCAPE));
-    expect(screen.getByTestId('orders beside').textContent).toBe(
-      'open ETH,open BTC,done BTC,done ETH',
-    );
-  });
-
-  it('are listed below the form too, with or without an amount', () => {
     const view = render(container(LANDSCAPE));
-    expect(shown()).toEqual(['orders beside', 'lists']);
-    expect(screen.getByTestId('lists').textContent).toBe('openhistory');
+    expect(shown()).toEqual(['desktop rate', 'lists']);
+    const rateTitle = screen.getByTestId('swap-twap-ipad-rate-title');
+    expect(rateTitle.textContent).toBe(ETranslations.swap_history_detail_rate);
+    expect(screen.queryByTestId('swap-order-tab-open')).toBeNull();
+    expect(screen.queryByTestId('swap-order-tab-history')).toBeNull();
+    const originalRate = screen.getByTestId('desktop rate');
+    expect(rateTitle.compareDocumentPosition(originalRate)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(Number(originalRate.textContent)).toBeCloseTo(1 / 0.95);
+    expect(screen.getByTestId('open').textContent).toBe('open ETH,open BTC');
+    expect(screen.getByTestId('history').textContent).toBe('done BTC,done ETH');
     view.rerender(container(LANDSCAPE, '1'));
-    expect(shown()).toEqual(['schedule beside', 'lists']);
+    expect(shown()).toEqual(['desktop rate', 'lists']);
+    expect(screen.getByTestId('desktop rate')).toBe(originalRate);
     view.rerender(container(UPRIGHT, '1'));
     expect(shown()).toEqual(['lists']);
+    expect(screen.queryByTestId('swap-twap-ipad-rate-title')).toBeNull();
     view.rerender(container(UPRIGHT));
     expect(shown()).toEqual(['lists']);
     expect(mockListMounts).toHaveBeenCalledTimes(1);
   });
 
-  it('leave the list hidden on phones while an amount is typed', () => {
+  it('places the third-party notice directly below the action button and above the lists on phones', () => {
+    render(container(undefined, '', true));
+    const action = screen.getByTestId('form-error');
+    const notice = screen.getByTestId('third-party-notice');
+    const lists = screen.getByTestId('lists');
+    expect(action.compareDocumentPosition(notice)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(notice.compareDocumentPosition(lists)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+  });
+
+  it('never shows the pair rate chart on phones and hides lists while an amount is typed', () => {
     const view = render(container(undefined));
     expect(shown()).toEqual(['lists']);
     view.rerender(container(undefined, '1'));
     expect(shown()).toEqual([]);
+  });
+
+  it('shows the rate chart modal trigger on phones and upright iPads only, dismisses keyboard, and hides it when the side chart is visible', () => {
+    // Phone portrait: trigger shown and opens modal after dismissing keyboard
+    const view = render(container(undefined));
+    const phoneBtn = screen.getByTestId('open-rate-chart');
+    fireEvent.click(phoneBtn);
+    expect(mockDismissKeyboard).toHaveBeenCalledTimes(1);
+    expect(mockShowTwapRateChartDialog).toHaveBeenCalledTimes(1);
+    expect(mockShowTwapRateChartDialog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: ETranslations.swap_history_detail_rate,
+        snapshot: expect.objectContaining({
+          priceProtectionPercent: 5,
+          invalidProtection: false,
+        }),
+      }),
+    );
+
+    // Upright iPad: side pane hidden -> trigger shown
+    view.rerender(container(UPRIGHT));
+    expect(screen.getByTestId('open-rate-chart')).toBeTruthy();
+
+    // Landscape iPad: side chart visible -> trigger hidden
+    view.rerender(container(LANDSCAPE));
+    expect(screen.queryByTestId('open-rate-chart')).toBeNull();
   });
 
   it('return to the form when a position below it is picked', () => {
@@ -318,6 +392,7 @@ describe('TWAP wide desktop', () => {
     jest.replaceProperty(platformEnv, 'isNative', false);
     mockDesktop = true;
     render(container(undefined));
+    expect(screen.queryByTestId('open-rate-chart')).toBeNull();
     expect(Number(screen.getByTestId('desktop rate').textContent)).toBeCloseTo(
       1 / 0.95,
     );

@@ -708,22 +708,27 @@ export function StockPriceLineChart({
       labels: Object.fromEntries(
         data.map(([time, price]) => {
           if (!showHoverLabel) return [time, { time: '' }];
-          const parts = numberFormatAsRaw(String(price), {
-            formatter: 'price',
-            formatterOptions: HOVER_PRICE_FORMATTER_OPTIONS,
-          });
-          const priceLabel =
-            typeof parts === 'string'
-              ? parts
-              : parts
-                  .map((part) =>
-                    typeof part === 'string'
-                      ? part
-                      : String(part.value).replace(/[0-9]/g, (digit) =>
-                          '₀₁₂₃₄₅₆₇₈₉'.charAt(Number(digit)),
-                        ),
-                  )
-                  .join('');
+          let priceLabel: string;
+          if (valueFormatter) {
+            priceLabel = valueFormatter(price);
+          } else {
+            const parts = numberFormatAsRaw(String(price), {
+              formatter: 'price',
+              formatterOptions: HOVER_PRICE_FORMATTER_OPTIONS,
+            });
+            priceLabel =
+              typeof parts === 'string'
+                ? parts
+                : parts
+                    .map((part) =>
+                      typeof part === 'string'
+                        ? part
+                        : String(part.value).replace(/[0-9]/g, (digit) =>
+                            '₀₁₂₃₄₅₆₇₈₉'.charAt(Number(digit)),
+                          ),
+                    )
+                    .join('');
+          }
           const segment = findStockPriceLineChartAreaSegment(
             areaSegments,
             time,
@@ -765,6 +770,7 @@ export function StockPriceLineChart({
     theme.borderSubdued.val,
     theme.text.val,
     theme.textDisabled.val,
+    valueFormatter,
   ]);
 
   // Held in a ref so an inline parent callback cannot make the reporting effect
@@ -789,6 +795,21 @@ export function StockPriceLineChart({
     ? findStockPriceLineChartAreaSegment(areaSegments, hoverData.time)
     : undefined;
   const hoverSessionText = hoverSegment?.label;
+  const hoverFormattedPrice =
+    hoverData && hoverLabelShowsPrice && valueFormatter
+      ? valueFormatter(hoverData.price)
+      : undefined;
+  const tooltipWidth = useMemo(() => {
+    if (!hoverFormattedPrice) return HOVER_TOOLTIP_WIDTH;
+    const estimated =
+      Math.ceil(
+        hoverFormattedPrice.length * (hoverLabelLargePrice ? 9.5 : 8.5),
+      ) + 20;
+    const maxAllowed = chartWidth
+      ? Math.max(HOVER_TOOLTIP_WIDTH, chartWidth - 2 * HOVER_TOOLTIP_EDGE_INSET)
+      : estimated;
+    return Math.min(maxAllowed, Math.max(HOVER_TOOLTIP_WIDTH, estimated));
+  }, [chartWidth, hoverFormattedPrice, hoverLabelLargePrice]);
   const tooltipPosition = useMemo(() => {
     if (!hoverData || !chartWidth) {
       return null;
@@ -797,13 +818,13 @@ export function StockPriceLineChart({
       HOVER_TOOLTIP_CURSOR_RISE +
       (hoverSessionText ? HOVER_TOOLTIP_SESSION_ROW_RISE : 0);
     const isLeftHalf = hoverData.x < chartWidth / 2;
-    const translateX = isLeftHalf ? 0 : -HOVER_TOOLTIP_WIDTH;
+    const translateX = isLeftHalf ? 0 : -tooltipWidth;
     const desiredLeft = isLeftHalf
       ? hoverData.x + HOVER_TOOLTIP_CURSOR_OFFSET
       : hoverData.x - HOVER_TOOLTIP_CURSOR_OFFSET;
     const clampedLeft = Math.min(
       Math.max(desiredLeft + translateX, HOVER_TOOLTIP_EDGE_INSET),
-      chartWidth - HOVER_TOOLTIP_WIDTH - HOVER_TOOLTIP_EDGE_INSET,
+      chartWidth - tooltipWidth - HOVER_TOOLTIP_EDGE_INSET,
     );
     let top = Math.max(HOVER_TOOLTIP_EDGE_INSET, hoverData.y - rise);
     const label = hoverData.zoneLabel;
@@ -823,7 +844,7 @@ export function StockPriceLineChart({
       top,
       translateX,
     };
-  }, [chartWidth, hoverData, hoverSessionText]);
+  }, [chartWidth, hoverData, hoverSessionText, tooltipWidth]);
   const hoverTimeText = useMemo(
     () =>
       hoverData
@@ -859,7 +880,7 @@ export function StockPriceLineChart({
         bottomColor={gradientBottomColor}
         gradientAreaRanges={gradientAreaRanges}
         dottedAreaGradientTopColor={dottedGradientTopColor}
-        pulseLastPointColor={solidLineColor}
+        pulseLastPointColor={inZone ? priceZone.color : solidLineColor}
         secondaryLineData={overlayData}
         secondaryLineBlankSlots
         secondaryLineEndTime={solidLineEndTime}
@@ -914,7 +935,7 @@ export function StockPriceLineChart({
           left={tooltipPosition.left}
           top={tooltipPosition.top}
           transform={[{ translateX: tooltipPosition.translateX }]}
-          width={HOVER_TOOLTIP_WIDTH}
+          width={tooltipWidth}
           bg="$bg"
           borderRadius="$2"
           borderWidth={1}
@@ -938,13 +959,13 @@ export function StockPriceLineChart({
               {hoverSessionText}
             </SizableText>
           ) : null}
-          {hoverLabelShowsPrice && valueFormatter ? (
+          {hoverFormattedPrice ? (
             <SizableText
               testID="stock-price-line-chart-hover-label-price"
               size={hoverLabelLargePrice ? '$bodyMdMedium' : '$bodySmMedium'}
               numberOfLines={1}
             >
-              {valueFormatter(hoverData.price)}
+              {hoverFormattedPrice}
             </SizableText>
           ) : null}
           {hoverLabelShowsPrice && !valueFormatter ? (

@@ -14,6 +14,10 @@ import {
 import type { ISwapTwapQuoteResult } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
+import {
+  COMPACT_RATE_MIN_FONT_SIZE,
+  resolveCompactRateFontSize,
+} from '../../components/LimitRateInput';
 import { useTwapProtectionInput } from '../hooks/useTwapProtectionInput';
 
 import {
@@ -29,35 +33,100 @@ jest.mock('@onekeyhq/components', () => {
   function MockBox({
     children,
     onPress,
+    onLayout,
     testID,
-  }: PropsWithChildren<{ onPress?: () => void; testID?: string }>) {
+    bg,
+    borderColor,
+    borderBottomColor,
+    hitSlop,
+  }: PropsWithChildren<{
+    onPress?: (event?: { stopPropagation?: () => void }) => void;
+    onLayout?: (event: { nativeEvent: { layout: { width: number } } }) => void;
+    testID?: string;
+    bg?: string;
+    borderColor?: string;
+    borderBottomColor?: string;
+    hitSlop?: { top?: number; bottom?: number; left?: number; right?: number };
+  }>) {
+    const sharedProps = {
+      'data-testid': testID,
+      'data-bg': bg,
+      'data-border-color': borderColor,
+      'data-border-bottom-color': borderBottomColor,
+      'data-hit-slop': hitSlop ? JSON.stringify(hitSlop) : undefined,
+      'data-has-onlayout': onLayout ? 'true' : undefined,
+      onDoubleClick: onLayout
+        ? (event: React.MouseEvent<HTMLDivElement>) => {
+            const width = Number(
+              event.currentTarget.getAttribute('data-layout-width') ?? '0',
+            );
+            onLayout({ nativeEvent: { layout: { width } } });
+          }
+        : undefined,
+    };
     return onPress ? (
-      <div role="presentation" onClick={onPress}>
+      <div
+        role="presentation"
+        {...sharedProps}
+        onClick={(event) => onPress(event)}
+      >
         {children}
       </div>
     ) : (
-      <div data-testid={testID}>{children}</div>
+      <div {...sharedProps}>{children}</div>
     );
   }
-  function MockText({ children }: PropsWithChildren) {
-    return <span>{children}</span>;
+  function MockText({
+    children,
+    color,
+    maxFontSizeMultiplier,
+  }: PropsWithChildren<{ color?: string; maxFontSizeMultiplier?: number }>) {
+    return (
+      <span data-color={color} data-max-font-scale={maxFontSizeMultiplier}>
+        {children}
+      </span>
+    );
   }
   const MockInput = forwardRef<
     HTMLInputElement,
     {
       testID?: string;
       value?: string;
+      placeholder?: string;
       editable?: boolean;
+      fontSize?: number;
+      color?: string;
+      maxFontSizeMultiplier?: number;
       onChangeText?: (text: string) => void;
+      onFocus?: () => void;
       onBlur?: () => void;
     }
-  >(function MockInput({ testID, value, editable, onChangeText, onBlur }, ref) {
+  >(function MockInput(
+    {
+      testID,
+      value,
+      placeholder,
+      editable,
+      fontSize,
+      color,
+      maxFontSizeMultiplier,
+      onChangeText,
+      onFocus,
+      onBlur,
+    },
+    ref,
+  ) {
     return (
       <input
         ref={ref}
         data-testid={testID}
+        data-font-size={fontSize}
+        data-color={color}
+        data-max-font-scale={maxFontSizeMultiplier}
         value={value ?? ''}
+        placeholder={placeholder}
         readOnly={editable === false}
+        onFocus={() => onFocus?.()}
         onChange={(event) => onChangeText?.(event.target.value)}
         onBlur={() => onBlur?.()}
       />
@@ -94,7 +163,9 @@ jest.mock('@onekeyhq/components', () => {
   return {
     Button: MockBox,
     Checkbox: MockBox,
-    Icon: () => null,
+    Icon: ({ name }: { name?: string }) => (
+      <span data-testid={name ? `icon-${name}` : undefined} />
+    ),
     Spinner: () => <span role="progressbar" />,
     Image: () => null,
     Input: MockInput,
@@ -102,7 +173,7 @@ jest.mock('@onekeyhq/components', () => {
       <span>{description}</span>
     ),
     DashText: MockDashText,
-    getFontSize: () => 20,
+    getFontSize: (token?: string) => (token === '$headingLg' ? 18 : 20),
     Select: MockSelect,
     SizableText: MockText,
     Stack: MockBox,
@@ -372,10 +443,12 @@ describe('TwapPriceProtectionCard', () => {
     fromAmount = '',
     fromToken = weth,
     quote,
+    onOpenRateChart,
   }: {
     fromAmount?: string;
     fromToken?: ISwapToken;
     quote?: ISwapTwapQuoteResult;
+    onOpenRateChart?: () => void;
   }) {
     const [percent, setPercent] = useState(5);
     const [protectionRate, setProtectionRate] = useState<{
@@ -404,6 +477,7 @@ describe('TwapPriceProtectionCard', () => {
           protectionTier={getSwapTwapProtectionTier(6 * 3600)}
           priceProtectionConfirmed={false}
           onPriceProtectionConfirmedChange={jest.fn()}
+          onOpenRateChart={onOpenRateChart}
         />
         <span data-testid="chart-bound">{input.protection?.price}</span>
       </>
@@ -612,6 +686,110 @@ describe('TwapPriceProtectionCard', () => {
     expect(rate().value).toBe('1620');
     expect(percent().value).toBe('');
     expect(bound()).toBe('');
+  });
+
+  const triggerLayoutWidth = (testID: string, width: number) => {
+    const node = screen.getByTestId(testID);
+    node.setAttribute('data-layout-width', String(width));
+    fireEvent.doubleClick(node);
+  };
+
+  it('keeps single-row iPad structure on narrow cards with non-overlapping horizontal targets, muted -- placeholder, and neutral input text colors', () => {
+    render(<ControlledProtection />);
+    triggerLayoutWidth('swap-twap-protection-card', 335);
+
+    const percentField = screen.getByTestId(
+      'swap-twap-protection-percent-field',
+    );
+    expect(percentField.getAttribute('data-hit-slop')).toBe(
+      JSON.stringify({ top: 6, bottom: 6, left: 4, right: 4 }),
+    );
+    expect(
+      screen
+        .getByTestId('swap-twap-protection-rate-reverse')
+        .getAttribute('data-hit-slop'),
+    ).toBe(JSON.stringify({ top: 6, bottom: 6, left: 4, right: 4 }));
+
+    // High-risk threshold (> 15%) steps down long percent while keeping default text color
+    change(percent(), '15');
+    expect(percent().getAttribute('data-color')).toBeNull();
+    expect(percent().getAttribute('data-font-size')).toBe('20');
+    change(percent(), '15.01');
+    expect(percent().getAttribute('data-color')).toBeNull();
+    expect(percent().getAttribute('data-font-size')).toBe('18');
+    change(percent(), '99.99');
+    expect(percent().getAttribute('data-color')).toBeNull();
+
+    // Min protection error keeps input numbers neutral and shows muted '--' placeholder with critical hint below
+    change(rate(), '2100');
+    fireEvent.blur(rate());
+    expect(percent().getAttribute('data-color')).toBeNull();
+    expect(rate().getAttribute('data-color')).toBeNull();
+    expect(percent().placeholder).toBe('--');
+    expect(percentField.textContent).toContain('--');
+    expect(
+      screen
+        .getByText('Lower the rate to get at least 0.1% protection.')
+        .getAttribute('data-color'),
+    ).toBe('$textCritical');
+  });
+
+  it('dynamically shrinks narrow single-row rate font by available width down to the 13pt floor and caps Dynamic Type', () => {
+    expect(
+      resolveCompactRateFontSize({
+        text: '1650.7359',
+        availableWidth: 166,
+        defaultFontSize: 20,
+      }),
+    ).toBe(20);
+    expect(
+      resolveCompactRateFontSize({
+        text: '0.00067589259',
+        availableWidth: 120,
+        defaultFontSize: 20,
+      }),
+    ).toBe(14);
+    expect(
+      resolveCompactRateFontSize({
+        text: '0.00067589259123456',
+        availableWidth: 95,
+        defaultFontSize: 20,
+      }),
+    ).toBe(COMPACT_RATE_MIN_FONT_SIZE);
+
+    render(<ControlledProtection />);
+    triggerLayoutWidth('swap-twap-protection-card', 335);
+    triggerLayoutWidth('swap-twap-protection-rate-input-box', 120);
+    expect(rate().getAttribute('data-font-size')).toBe('20');
+    expect(rate().getAttribute('data-max-font-scale')).toBe('1.2');
+    expect(percent().getAttribute('data-max-font-scale')).toBe('1.2');
+
+    change(rate(), '0.00067589259');
+    expect(rate().getAttribute('data-font-size')).toBe('14');
+
+    // Beyond the 13pt floor, clamps at 13pt so native TextInput scrolls horizontally
+    change(rate(), '0.00067589259123456');
+    expect(rate().getAttribute('data-font-size')).toBe(
+      String(COMPACT_RATE_MIN_FONT_SIZE),
+    );
+  });
+
+  it('renders the TradingViewLineOutline rate chart trigger beside the title only when onOpenRateChart is provided', () => {
+    const onOpenRateChart = jest.fn();
+    const view = render(<ControlledProtection />);
+    expect(screen.queryByTestId('swap-twap-protection-chart-btn')).toBeNull();
+
+    view.rerender(<ControlledProtection onOpenRateChart={onOpenRateChart} />);
+    const btn = screen.getByTestId('swap-twap-protection-chart-btn');
+    expect(btn.getAttribute('data-bg')).toBeNull();
+    expect(screen.getByTestId('icon-TradingViewLineOutline')).toBeTruthy();
+    expect(btn.getAttribute('data-hit-slop')).toBe(
+      JSON.stringify({ top: 10, bottom: 10, left: 4, right: 10 }),
+    );
+
+    fireEvent.click(btn);
+    expect(onOpenRateChart).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('swap_twap_price_protection__desc')).toBeNull();
   });
 });
 

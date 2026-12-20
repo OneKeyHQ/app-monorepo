@@ -22,11 +22,13 @@ export type ISwapRateTab = {
 };
 
 function TabPill({
+  testID,
   label,
   textSize,
   selected,
   onPress,
 }: {
+  testID: string;
   label: string;
   textSize: '$bodyLgMedium' | '$headingMd';
   selected: boolean;
@@ -34,6 +36,7 @@ function TabPill({
 }) {
   return (
     <Stack
+      testID={testID}
       px="$2.5"
       py="$1"
       borderRadius="$3"
@@ -51,7 +54,6 @@ function TabPill({
   );
 }
 
-// The desktop TWAP form also controls the rate tab from its header.
 export function SwapOrderTabsPanel({
   borderless,
   rateTab,
@@ -110,6 +112,7 @@ export function SwapOrderTabsPanel({
       >
         {rateTab ? (
           <TabPill
+            testID="swap-order-tab-rate"
             textSize={tabTextSize}
             label={intl.formatMessage({
               id: ETranslations.swap_history_detail_rate,
@@ -119,12 +122,14 @@ export function SwapOrderTabsPanel({
           />
         ) : null}
         <TabPill
+          testID="swap-order-tab-open"
           textSize={tabTextSize}
           label={intl.formatMessage({ id: ETranslations.Limit_open_order })}
           selected={activeTab === 'open'}
           onPress={switchToOpenTab}
         />
         <TabPill
+          testID="swap-order-tab-history"
           textSize={tabTextSize}
           label={intl.formatMessage({ id: ETranslations.Limit_order_history })}
           selected={activeTab === 'history'}

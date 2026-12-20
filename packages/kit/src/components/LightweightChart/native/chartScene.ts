@@ -1,3 +1,5 @@
+import { colord } from 'colord';
+
 import {
   DOTTED_AREA_PATTERN_RADIUS,
   DOTTED_AREA_PATTERN_SPACING,
@@ -60,6 +62,18 @@ export type INativeChartScene = {
   crosshairDash?: [number, number];
   showCrosshairPrice: boolean;
   axisOnLeft: boolean;
+  priceZone?: {
+    splitY: number;
+    side: 'above' | 'below';
+    color: string;
+    hoverZone?: {
+      lineY: number;
+      color: string;
+      label: string;
+      labelColor: string;
+      labelWidth: number;
+    };
+  };
 };
 
 function lineDash(style = 3): [number, number] | undefined {
@@ -443,12 +457,36 @@ function drawGrid(context: IChartDrawingContext) {
     );
 }
 
+function getPriceZoneSplit(
+  config: ILightweightChartConfig,
+  yAtValue: (price: number) => number,
+  plotHeight: number,
+) {
+  const zone = config.priceZone;
+  if (!zone) return undefined;
+  const rawY = yAtValue(zone.price);
+  if (!Number.isFinite(rawY)) return undefined;
+  return {
+    splitY: Math.max(0, Math.min(plotHeight, rawY)),
+    side: zone.side,
+    color: zone.color,
+  };
+}
+
+function tintColorWithAlpha(targetColor: string, sourceColor: string) {
+  const base = colord(sourceColor);
+  const tint = colord(targetColor);
+  if (!base.isValid() || !tint.isValid()) return targetColor;
+  return tint.alpha(base.alpha()).toRgbString();
+}
+
 function drawSeriesFill(context: IChartDrawingContext) {
   const {
     config,
     layout: { points, plotHeight, base, yAtValue, plot, lastX },
     painter: { commands, style },
   } = context;
+  const zone = getPriceZoneSplit(config, yAtValue, plotHeight);
   const areaBottom =
     config.seriesType === 'baseline'
       ? Math.max(0, Math.min(plotHeight, yAtValue(base)))
@@ -496,10 +534,12 @@ function drawSeriesFill(context: IChartDrawingContext) {
       y <= plotHeight + dotSpacing;
       y += dotSpacing
     ) {
+      const inZone =
+        zone && (zone.side === 'above' ? y < zone.splitY : y > zone.splitY);
       const paintId = `pattern-${Math.round(y)}`;
       style(
         paintId,
-        patternColor,
+        inZone ? zone.color : patternColor,
         undefined,
         undefined,
         getDottedAreaPatternOpacity(y, top, plotHeight),
@@ -642,13 +682,50 @@ function drawPrimarySeries(context: IChartDrawingContext) {
       });
       commands.push({ kind: 'restore' });
     }
-  } else
-    commands.push({
-      kind: 'polyline',
-      paint: 'lineStroke',
-      customPaintId: style('primary', config.theme.lineColor, config.lineWidth),
-      points: getLinePoints(config, points),
-    });
+  } else {
+    const zone = getPriceZoneSplit(config, yAtValue, plotHeight);
+    const linePoints = getLinePoints(config, points);
+    if (zone && config.seriesType === 'dotted-area') {
+      const zoneColor = tintColorWithAlpha(zone.color, config.theme.lineColor);
+      const bands = [
+        [
+          zone.side === 'above' ? 'primaryZone' : 'primary',
+          zone.side === 'above' ? zoneColor : config.theme.lineColor,
+          0,
+          zone.splitY,
+        ],
+        [
+          zone.side === 'above' ? 'primary' : 'primaryZone',
+          zone.side === 'above' ? config.theme.lineColor : zoneColor,
+          zone.splitY,
+          plotHeight - zone.splitY,
+        ],
+      ] as const;
+      for (const [id, color, y, h] of bands) {
+        if (h > 0) {
+          commands.push({ kind: 'clip', rect: { ...plot, y, height: h } });
+          commands.push({
+            kind: 'polyline',
+            paint: 'lineStroke',
+            customPaintId: style(id, color, config.lineWidth),
+            points: linePoints,
+          });
+          commands.push({ kind: 'restore' });
+        }
+      }
+    } else {
+      commands.push({
+        kind: 'polyline',
+        paint: 'lineStroke',
+        customPaintId: style(
+          'primary',
+          config.theme.lineColor,
+          config.lineWidth,
+        ),
+        points: linePoints,
+      });
+    }
+  }
 }
 
 function buildSecondarySegments({ config, layout }: IChartDrawingContext) {
@@ -678,34 +755,78 @@ function drawSecondarySeries(
 ) {
   const {
     config,
+    layout: { plot, plotHeight, yAtValue },
     painter: { commands, style },
   } = context;
-  if (secondarySegments.length)
-    style(
-      'secondary',
-      config.secondaryLineColor ?? config.theme.lineColor,
-      config.secondaryLineWidth ?? 2,
-    );
+  const lineColor = config.secondaryLineColor ?? config.theme.lineColor;
+  const lineWidth = config.secondaryLineWidth ?? 2;
+  const zone =
+    config.seriesType === 'dotted-area'
+      ? getPriceZoneSplit(config, yAtValue, plotHeight)
+      : undefined;
+  if (secondarySegments.length) {
+    style('secondary', lineColor, lineWidth);
+    if (zone) {
+      style(
+        'secondaryZone',
+        tintColorWithAlpha(zone.color, lineColor),
+        lineWidth,
+      );
+    }
+  }
   secondarySegments.forEach((part) => {
-    if (part.length > 1)
-      commands.push({
-        kind: 'polyline',
-        paint: 'lineStroke',
-        customPaintId: 'secondary',
-        points: part,
-      });
-    else
+    if (part.length > 1) {
+      if (zone) {
+        const bands = [
+          [
+            zone.side === 'above' ? 'secondaryZone' : 'secondary',
+            0,
+            zone.splitY,
+          ],
+          [
+            zone.side === 'above' ? 'secondary' : 'secondaryZone',
+            zone.splitY,
+            plotHeight - zone.splitY,
+          ],
+        ] as const;
+        for (const [paintId, y, h] of bands) {
+          if (h > 0) {
+            commands.push({ kind: 'clip', rect: { ...plot, y, height: h } });
+            commands.push({
+              kind: 'polyline',
+              paint: 'lineStroke',
+              customPaintId: paintId,
+              points: part,
+            });
+            commands.push({ kind: 'restore' });
+          }
+        }
+      } else {
+        commands.push({
+          kind: 'polyline',
+          paint: 'lineStroke',
+          customPaintId: 'secondary',
+          points: part,
+        });
+      }
+    } else {
+      const inZone =
+        zone &&
+        (zone.side === 'above'
+          ? part[0].y < zone.splitY
+          : part[0].y > zone.splitY);
       commands.push({
         kind: 'circle',
         paint: 'line',
         customPaintId: style(
-          'secondaryPoint',
-          config.secondaryLineColor ?? config.theme.lineColor,
+          inZone ? 'secondaryPointZone' : 'secondaryPoint',
+          inZone ? zone.color : lineColor,
         ),
         cx: part[0].x,
         cy: part[0].y,
-        radius: (config.secondaryLineWidth ?? 2) / 2,
+        radius: lineWidth / 2,
       });
+    }
   });
 }
 
@@ -1130,6 +1251,30 @@ export function buildNativeChartScene({
   drawPriceAxis(context, measureText);
   drawTimeAxis(context, measureText);
   scene.lastPoint = points[points.length - 1];
+  const zone =
+    config.seriesType === 'dotted-area'
+      ? getPriceZoneSplit(config, layout.yAtValue, layout.plotHeight)
+      : undefined;
+  if (zone) {
+    const hoverZone = config.referenceLine?.hoverZone;
+    const refY =
+      config.referenceLine && hoverZone
+        ? layout.yAtValue(config.referenceLine.price)
+        : undefined;
+    scene.priceZone = {
+      ...zone,
+      hoverZone:
+        hoverZone && refY !== undefined && Number.isFinite(refY)
+          ? {
+              lineY: Math.round(refY),
+              color: config.referenceLine?.color ?? zone.color,
+              label: hoverZone.label,
+              labelColor: hoverZone.labelColor,
+              labelWidth: measureText(hoverZone.label, 'tradingLineLabel'),
+            }
+          : undefined,
+    };
+  }
   scene.crosshairColor =
     config.crosshairVertLineColor ?? 'rgba(150, 150, 150, 0.4)';
   scene.crosshairDash = lineDash(config.crosshairVertLineStyle);
@@ -1196,6 +1341,18 @@ function buildCrosshairStyles(
   scrub?: ILightweightChartConfig['nativeScrubOptions'],
 ) {
   'worklet';
+  const inPriceZone =
+    scene.priceZone &&
+    point &&
+    (scene.priceZone.side === 'above'
+      ? point.y < scene.priceZone.splitY
+      : point.y > scene.priceZone.splitY);
+  let hoverDotColor = point?.color ?? '#33C641';
+  if (inPriceZone && scene.priceZone) {
+    hoverDotColor = scene.priceZone.color;
+  } else if (scrub && point?.secondaryPrice !== undefined) {
+    hoverDotColor = scene.customPaintStyles.secondary?.color ?? hoverDotColor;
+  }
   const customPaintStyles: INativeChartScene['customPaintStyles'] = {
     ...scene.customPaintStyles,
     crosshair: {
@@ -1206,10 +1363,7 @@ function buildCrosshairStyles(
       dash: scene.crosshairDash,
     },
     hoverDot: {
-      color:
-        scrub && point?.secondaryPrice !== undefined
-          ? (scene.customPaintStyles.secondary?.color ?? point.color)
-          : (point?.color ?? '#33C641'),
+      color: hoverDotColor,
       opacity: 1,
     },
     hoverBackground: { color: '#4C525E', opacity: 1 },
@@ -1267,15 +1421,47 @@ function drawCrosshairPlot(
   }
   if (scrub) {
     // Stock charts keep the dimmed full line and cut only the solid overlay.
+    const zone = scene.priceZone;
     for (const segment of scene.secondarySegments) {
       const points = segment.filter((p) => p.x <= point.x);
-      if (points.length > 1)
-        commands.push({
-          kind: 'polyline',
-          paint: 'lineStroke',
-          customPaintId: 'secondary',
-          points,
-        });
+      if (points.length > 1) {
+        if (zone) {
+          const bands = [
+            [
+              zone.side === 'above' ? 'secondaryZone' : 'secondary',
+              0,
+              zone.splitY,
+            ],
+            [
+              zone.side === 'above' ? 'secondary' : 'secondaryZone',
+              zone.splitY,
+              scene.plot.height - zone.splitY,
+            ],
+          ] as const;
+          for (const [paintId, bandY, bandH] of bands) {
+            if (bandH > 0) {
+              commands.push({
+                kind: 'clip',
+                rect: { ...scene.plot, y: bandY, height: bandH },
+              });
+              commands.push({
+                kind: 'polyline',
+                paint: 'lineStroke',
+                customPaintId: paintId,
+                points,
+              });
+              commands.push({ kind: 'restore' });
+            }
+          }
+        } else {
+          commands.push({
+            kind: 'polyline',
+            paint: 'lineStroke',
+            customPaintId: 'secondary',
+            points,
+          });
+        }
+      }
     }
   }
   if (!hideHoverDot) {
@@ -1347,6 +1533,7 @@ export function fitNativeScrubSessionLabels(
   scrub: ILightweightChartConfig['nativeScrubOptions'],
   measure: (text: string) => number,
   plotWidth: number,
+  measurePrice?: (text: string) => number,
 ): ILightweightChartConfig['nativeScrubOptions'] {
   if (!scrub) return scrub;
   const maxTextWidth =
@@ -1373,12 +1560,79 @@ export function fitNativeScrubSessionLabels(
     ...scrub,
     labels: Object.fromEntries(
       Object.entries(scrub.labels).map(([time, label]) => {
-        if (!label.session) return [time, label];
+        const priceWidth =
+          label.price && measurePrice ? measurePrice(label.price) : undefined;
+        if (!label.session) {
+          return [
+            time,
+            priceWidth !== undefined ? { ...label, priceWidth } : label,
+          ];
+        }
         const { text, width } = fit(label.session);
-        return [time, { ...label, session: text, sessionWidth: width }];
+        return [
+          time,
+          {
+            ...label,
+            session: text,
+            sessionWidth: width,
+            ...(priceWidth !== undefined ? { priceWidth } : {}),
+          },
+        ];
       }),
     ),
   };
+}
+
+function drawScrubHoverZone(
+  scene: INativeChartScene,
+  y: number,
+  overlay: ICrosshairOverlay,
+): { top: number; bottom: number } | undefined {
+  'worklet';
+  const hz = scene.priceZone?.hoverZone;
+  if (!hz || !scene.lastPoint) return undefined;
+  const above = scene.priceZone?.side === 'above';
+  const line = hz.lineY;
+  if (line <= 0 || line >= scene.plot.height) return undefined;
+  if (above ? y >= line : y <= line) return undefined;
+  const right = Math.min(scene.plot.x + scene.plot.width, scene.lastPoint.x);
+  const width = right - scene.plot.x;
+  if (width <= 0) return undefined;
+  const zoneHeight = above ? line : scene.plot.height - line;
+  const labelGap = 6;
+  const labelHeight = 14;
+  const labelTop = above ? line - labelGap - labelHeight : line + labelGap;
+  overlay.customPaintStyles.hoverZoneFill = { color: hz.color, opacity: 0.08 };
+  overlay.customPaintStyles.hoverZoneLabel = {
+    color: hz.labelColor,
+    opacity: 1,
+  };
+  overlay.commands.push({
+    kind: 'rect',
+    paint: 'line',
+    customPaintId: 'hoverZoneFill',
+    x: scene.plot.x,
+    y: above ? 0 : line,
+    width,
+    height: zoneHeight,
+  });
+  const labelRight = right - labelGap;
+  if (
+    labelRight > scene.plot.x &&
+    labelTop >= 0 &&
+    labelTop + labelHeight <= scene.plot.height
+  ) {
+    overlay.commands.push({
+      kind: 'text',
+      paint: 'axisText',
+      customPaintId: 'hoverZoneLabel',
+      font: 'tradingLineLabel',
+      text: hz.label,
+      x: Math.max(scene.plot.x + labelGap, labelRight - hz.labelWidth),
+      y: labelTop + labelHeight - 2,
+    });
+  }
+  return { top: labelTop, bottom: labelTop + labelHeight };
 }
 
 function drawScrubTooltip(
@@ -1388,16 +1642,18 @@ function drawScrubTooltip(
   y: number,
   overlay: ICrosshairOverlay,
   scrub?: ILightweightChartConfig['nativeScrubOptions'],
+  zoneLabel?: { top: number; bottom: number },
 ) {
   'worklet';
   const { commands, customPaintStyles } = overlay;
   const label = scrub?.labels[point.time];
   if (scrub && scrub.showTooltip !== false && label) {
-    // Wider for a long session row, never wider than the plot allows.
+    // Wider for a long session row or reciprocal rate, never wider than the plot allows.
     const width = Math.min(
       Math.max(
         SCRUB_TOOLTIP_WIDTH,
         (label.sessionWidth ?? 0) + 2 * SCRUB_TOOLTIP_PADDING,
+        (label.priceWidth ?? 0) + 2 * SCRUB_TOOLTIP_PADDING,
       ),
       Math.max(SCRUB_TOOLTIP_WIDTH, scene.plot.width - 2 * SCRUB_TOOLTIP_INSET),
     );
@@ -1414,7 +1670,18 @@ function drawScrubTooltip(
     );
     // Above the touch point, by the card's own height (taller with a
     // session row), so it stays clear of the finger and the time axis.
-    const top = Math.max(8, y - height - 4);
+    let top = Math.max(8, y - height - 4);
+    if (
+      zoneLabel &&
+      top < zoneLabel.bottom + SCRUB_TOOLTIP_INSET &&
+      top + height > zoneLabel.top - SCRUB_TOOLTIP_INSET
+    ) {
+      const above = zoneLabel.top - height - SCRUB_TOOLTIP_INSET;
+      top =
+        above >= SCRUB_TOOLTIP_INSET
+          ? above
+          : zoneLabel.bottom + SCRUB_TOOLTIP_INSET;
+    }
     customPaintStyles.tooltip = { color: scrub.backgroundColor, opacity: 1 };
     customPaintStyles.tooltipBorder = {
       color: scrub.borderColor,
@@ -1497,6 +1764,7 @@ export function buildNativeChartCrosshair(
   };
   if (!point) return overlay;
   const guideX = clampToPricedEnd(scene, x);
+  const zoneLabel = drawScrubHoverZone(scene, y, overlay);
   drawCrosshairPlot(
     scene,
     point,
@@ -1506,6 +1774,6 @@ export function buildNativeChartCrosshair(
     hideHoverDot,
   );
   drawCrosshairPrice(scene, point, overlay.commands);
-  drawScrubTooltip(scene, point, guideX, y, overlay, scrub);
+  drawScrubTooltip(scene, point, guideX, y, overlay, scrub, zoneLabel);
   return overlay;
 }

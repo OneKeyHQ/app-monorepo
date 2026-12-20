@@ -5,6 +5,7 @@ import { useIntl } from 'react-intl';
 
 import {
   Button,
+  Dialog,
   Icon,
   ScrollView,
   SizableText,
@@ -12,6 +13,7 @@ import {
   Stack,
   XStack,
   YStack,
+  useMedia,
   useTheme,
 } from '@onekeyhq/components';
 import type {
@@ -19,22 +21,31 @@ import type {
   ILightweightChartReferenceLine,
 } from '@onekeyhq/kit/src/components/LightweightChart/types';
 import { StockPriceLineChart } from '@onekeyhq/kit/src/components/StockPriceLineChart';
+import { useSwapTwapRateInvertedAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { PriceChangePercentage } from '@onekeyhq/kit/src/views/Market/components/PriceChangePercentage';
 import { TOKEN_SIMPLE_CHART_RANGES } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/StockSimpleChart/stockSimpleChartData';
 import {
   MARKET_SIMPLE_CHART_RANGE_LABEL_IDS,
   MARKET_SIMPLE_CHART_RANGE_MIN_WIDTH,
 } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/layouts/components/marketSimpleChartConstants';
+import type { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { formatLocalizedNumberString } from '@onekeyhq/shared/src/utils/numberUtils';
 import type { IMarketTokenChart } from '@onekeyhq/shared/types/market';
+import type { ISwapTwapQuoteResult } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
+import { SwapProviderMirror } from '../../pages/SwapProviderMirror';
 import { useTwapDesktopRates } from '../hooks/useTwapPairRateChart';
-import { resolveTwapMarketRate } from '../utils/twapDisplayUtils';
+import {
+  getTwapProtectionRateText,
+  isTwapRateToBase,
+  resolveTwapChartProtection,
+  resolveTwapMarketRate,
+} from '../utils/twapDisplayUtils';
 
 import type { ITwapDesktopRange } from '../hooks/useTwapPairRateChart';
-import type { resolveTwapChartProtection } from '../utils/twapDisplayUtils';
+import type { ITwapProtectionRate } from '../utils/twapDisplayUtils';
 
 // The axis needs enough decimals for the smallest value it shows, or a rate
 // below 0.01 gets a single 0 tick.
@@ -50,10 +61,26 @@ function getPriceFormatBase(points: IMarketTokenChart) {
 // Align with the default 584px form, excluding the notice below the card.
 // The tabs, rate header, range controls and spacing take 194px.
 const DESKTOP_RATE_HEIGHT = 584 - 194;
+const MOBILE_MODAL_RATE_HEIGHT = 280;
+const TABLET_MODAL_RATE_HEIGHT = 320;
 const EDGE_LABEL_HEIGHT = 18;
 const EDGE_LINE_GAP = 4;
 // The chart's 11px price ticks start 10px inside the right axis.
 const PRICE_TICK_INSET = 10;
+
+function DashedRule({ width, mr }: { width: number; mr?: number }) {
+  return (
+    <Stack width={width} mr={mr} height={1} overflow="hidden">
+      <Stack
+        width="100%"
+        height={2}
+        borderWidth={1}
+        borderStyle="dashed"
+        borderColor="$gray9"
+      />
+    </Stack>
+  );
+}
 
 export function TwapDesktopRateChart({
   fromToken,
@@ -61,12 +88,14 @@ export function TwapDesktopRateChart({
   protection,
   toIsBase,
   onReverse,
+  chartHeight = DESKTOP_RATE_HEIGHT,
 }: {
   fromToken?: ISwapToken;
   toToken?: ISwapToken;
   protection: ReturnType<typeof resolveTwapChartProtection>;
   toIsBase: boolean;
   onReverse: () => void;
+  chartHeight?: number;
 }) {
   const intl = useIntl();
   const theme = useTheme();
@@ -191,14 +220,7 @@ export function TwapDesktopRateChart({
         <XStack alignItems="center" gap="$1.5" minHeight={20} flexWrap="wrap">
           {limit ? (
             <>
-              <Stack
-                width={16}
-                height={1}
-                borderWidth={0}
-                borderTopWidth={1}
-                borderStyle="dashed"
-                borderColor="$gray9"
-              />
+              <DashedRule width={16} />
               <SizableText
                 color="$textSubdued"
                 size="$bodySm"
@@ -213,18 +235,14 @@ export function TwapDesktopRateChart({
         </XStack>
       </YStack>
       <YStack
-        height={DESKTOP_RATE_HEIGHT}
+        height={chartHeight}
         flexDirection={edge === 'top' ? 'column-reverse' : 'column'}
       >
         {hasData ? (
           <StockPriceLineChart
             testID="twap-rate-series"
             data={points}
-            height={
-              edge
-                ? DESKTOP_RATE_HEIGHT - EDGE_LABEL_HEIGHT
-                : DESKTOP_RATE_HEIGHT
-            }
+            height={edge ? chartHeight - EDGE_LABEL_HEIGHT : chartHeight}
             valueFormatter={formatChartValue}
             onPlotWidthChange={edge ? setPlotWidth : undefined}
             priceScaleMinimumWidth={edge ? edgeLabelWidth : undefined}
@@ -244,14 +262,9 @@ export function TwapDesktopRateChart({
             pointerEvents="none"
             opacity={plotWidth ? 1 : 0}
           >
-            <Stack
+            <DashedRule
               width={Math.max(0, plotWidth - EDGE_LINE_GAP)}
               mr={EDGE_LINE_GAP}
-              height={1}
-              borderWidth={0}
-              borderTopWidth={1}
-              borderStyle="dashed"
-              borderColor="$gray9"
             />
             <XStack
               alignItems="center"
@@ -275,7 +288,7 @@ export function TwapDesktopRateChart({
           </XStack>
         ) : null}
         {!hasData && pending ? (
-          <Skeleton height={DESKTOP_RATE_HEIGHT} borderRadius="$2" />
+          <Skeleton height={chartHeight} borderRadius="$2" />
         ) : null}
         {!hasData && !pending ? (
           <YStack flex={1} alignItems="center" justifyContent="center" gap="$2">
@@ -326,4 +339,99 @@ export function TwapDesktopRateChart({
       </ScrollView>
     </YStack>
   );
+}
+
+export interface ITwapRateChartDialogSnapshot {
+  storeName: EJotaiContextStoreNames;
+  fromToken: ISwapToken;
+  toToken: ISwapToken;
+  fromAmount: string;
+  quote?: ISwapTwapQuoteResult;
+  protectionRate?: ITwapProtectionRate;
+  priceProtectionPercent: number;
+  invalidProtection: boolean;
+}
+
+export function TwapRateChartDialogContent({
+  snapshot,
+}: {
+  snapshot: ITwapRateChartDialogSnapshot;
+}) {
+  const { gtSm } = useMedia();
+  const [inverted, setInverted] = useSwapTwapRateInvertedAtom();
+  const {
+    fromToken,
+    toToken,
+    fromAmount,
+    quote,
+    protectionRate,
+    priceProtectionPercent,
+    invalidProtection,
+  } = snapshot;
+  const toIsBase = isTwapRateToBase({ fromToken, toToken, inverted });
+  const protection = useMemo(() => {
+    if (invalidProtection) return undefined;
+    const bound = resolveTwapChartProtection({
+      fromToken,
+      toToken,
+      fromAmount,
+      quote,
+      toIsBase,
+      priceProtectionPercent,
+    });
+    const fixedRate =
+      protectionRate && getTwapProtectionRateText(protectionRate, toIsBase);
+    if (bound?.estimated && fixedRate) {
+      return {
+        estimated: true,
+        price: Number(fixedRate),
+        priceText: fixedRate,
+      };
+    }
+    return bound;
+  }, [
+    fromAmount,
+    fromToken,
+    invalidProtection,
+    priceProtectionPercent,
+    protectionRate,
+    quote,
+    toIsBase,
+    toToken,
+  ]);
+  const handleReverse = useCallback(() => {
+    setInverted((prev) => !prev);
+  }, [setInverted]);
+
+  return (
+    <TwapDesktopRateChart
+      fromToken={fromToken}
+      toToken={toToken}
+      protection={protection}
+      toIsBase={toIsBase}
+      onReverse={handleReverse}
+      chartHeight={gtSm ? TABLET_MODAL_RATE_HEIGHT : MOBILE_MODAL_RATE_HEIGHT}
+    />
+  );
+}
+
+export function showTwapRateChartDialog({
+  title,
+  snapshot,
+}: {
+  title: string;
+  snapshot: ITwapRateChartDialogSnapshot;
+}) {
+  return Dialog.show({
+    title,
+    disableDrag: true,
+    showFooter: false,
+    showCancelButton: false,
+    showConfirmButton: false,
+    renderContent: (
+      <SwapProviderMirror storeName={snapshot.storeName}>
+        <TwapRateChartDialogContent snapshot={snapshot} />
+      </SwapProviderMirror>
+    ),
+  });
 }

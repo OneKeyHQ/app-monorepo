@@ -325,12 +325,14 @@ export const TwapOrderListDialogBody = memo(function TwapOrderListDialogBody({
         options={[
           {
             label: intl.formatMessage({ id: ETranslations.Limit_open_order }),
+            testID: 'twap-dialog-tab-open',
             value: 'open',
           },
           {
             label: intl.formatMessage({
               id: ETranslations.Limit_order_history,
             }),
+            testID: 'twap-dialog-tab-history',
             value: 'history',
           },
         ]}

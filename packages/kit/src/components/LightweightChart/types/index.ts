@@ -50,7 +50,7 @@ export interface ILightweightChartReferenceLine {
   // Extends the price autoscale so the line stays on screen even when the
   // series never reaches it (e.g. a gap open away from the previous close).
   includeInAutoscale?: boolean;
-  // Web and desktop only. Shade and label the hovered side up to the series tail.
+  // Shade and label the hovered/scrubbed side up to the series tail.
   hoverZone?: {
     side: ILightweightChartPriceZone['side'];
     label: string;
@@ -103,6 +103,7 @@ export interface ILightweightChartNativeScrubOptions {
       sessionColor?: string;
       sessionWidth?: number;
       price?: string;
+      priceWidth?: number;
     }
   >;
   backgroundColor: string;
@@ -157,6 +158,7 @@ export interface ILightweightChartConfig {
   baselineOptions?: BaselineSeriesPartialOptions;
   histogramOptions?: ILightweightChartHistogramOptions;
   referenceLine?: ILightweightChartReferenceLine;
+  priceZone?: ILightweightChartPriceZone;
   showLastValue?: boolean;
   showLastValuePriceLine?: boolean;
   lastValueLabelColor?: string;
@@ -205,7 +207,7 @@ export interface ILightweightChartProps {
   // Reserve the axis before labels are measured so the plot
   // width does not shift during the first chart paint.
   priceScaleMinimumWidth?: number;
-  // Web/desktop: width of the time axis, excluding the price scale.
+  // Width of the time axis, excluding the price scale.
   onPlotWidthChange?: (width: number) => void;
   // Opt in to right-aligned tick labels at the outer edge of the price axis.
   priceScaleLabelAlign?: 'left' | 'right';
@@ -250,7 +252,7 @@ export interface ILightweightChartProps {
   baselineOptions?: BaselineSeriesPartialOptions;
   histogramOptions?: ILightweightChartHistogramOptions;
   referenceLine?: ILightweightChartReferenceLine;
-  // Web/desktop dotted areas. The boundary may lie outside the visible scale.
+  // Dotted areas. The boundary may lie outside the visible scale.
   priceZone?: ILightweightChartPriceZone;
   showLastValue?: boolean;
   // Defaults to `showLastValue`. Pass false to keep the last-value axis label

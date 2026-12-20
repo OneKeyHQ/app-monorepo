@@ -27,6 +27,9 @@ type IMockChartProps = {
   referenceLine?: { price: number };
   priceZone?: { price: number };
   lastValueLabelColor?: string;
+  nativeScrubOptions?: {
+    labels?: Record<string, { time: string; price?: string }>;
+  };
   onHover: (point: {
     time: number;
     price: number;
@@ -46,15 +49,17 @@ jest.mock('@onekeyhq/components', () => ({
     onLayout,
     testID,
     top,
+    width,
   }: {
     children?: ReactNode;
     onLayout?: typeof mockOnLayout;
     testID?: string;
     top?: number;
+    width?: number;
   }) => {
     if (testID === 'simple-chart') mockOnLayout = onLayout;
     return (
-      <div data-testid={testID} style={{ top }}>
+      <div data-testid={testID} style={{ top, width }}>
         {children}
       </div>
     );
@@ -233,6 +238,56 @@ it('keeps the price tooltip clear of a visible protection label and restores it 
   expect(above + 50).toBeLessThan(120);
   expect(hover(40, { top: 22, bottom: 33 })).toBeGreaterThan(33);
   expect(hover(155)).toBe(original);
+});
+
+it('widens the web hover card for long reciprocal rates and passes valueFormatter to native scrub labels', () => {
+  const view = render(
+    <StockPriceLineChart
+      data={[
+        [100, 0.000_712_427_92],
+        [200, 0.000_642_097_96],
+      ]}
+      height={240}
+      testID="simple-chart"
+      valueFormatter={(value) => value.toFixed(11)}
+      hoverLabelLargePrice
+    />,
+  );
+  measure(480);
+  act(() =>
+    mockChartProps.onHover({
+      time: 100,
+      price: 0.000_712_427_92,
+      x: 100,
+      y: 110,
+    }),
+  );
+  const card = view.getByTestId('stock-price-line-chart-hover-label');
+  expect(Number.parseFloat(card.style.width)).toBeGreaterThan(120);
+  expect(view.getByText('0.00071242792')).toBeTruthy();
+
+  const platformEnv = jest.requireMock<{ default: { isNative: boolean } }>(
+    '@onekeyhq/shared/src/platformEnv',
+  ).default;
+  platformEnv.isNative = true;
+  try {
+    render(
+      <StockPriceLineChart
+        data={[
+          [100, 0.000_712_427_92],
+          [200, 0.000_642_097_96],
+        ]}
+        height={240}
+        valueFormatter={(value) => value.toFixed(11)}
+        hoverLabelLargePrice
+      />,
+    );
+    expect(mockChartProps.nativeScrubOptions?.labels?.[100]?.price).toBe(
+      '0.00071242792',
+    );
+  } finally {
+    platformEnv.isNative = false;
+  }
 });
 
 describe('buildStockPriceLineChartTimeExtension', () => {

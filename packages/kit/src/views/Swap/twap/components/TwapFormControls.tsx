@@ -88,27 +88,50 @@ const TwapNumberInput = forwardRef<
     value: string;
     testID: string;
     fieldWidth?: number;
+    minFieldWidth?: number;
+    numberFontSize?: number;
+    numberLineHeight?: number;
   }
->(function TwapNumberInput({ value, testID, fieldWidth, ...props }, ref) {
+>(function TwapNumberInput(
+  {
+    value,
+    testID,
+    fieldWidth,
+    minFieldWidth,
+    numberFontSize = 20,
+    numberLineHeight = 28,
+    placeholder,
+    ...props
+  },
+  ref,
+) {
   return (
-    <Stack position="relative" flexShrink={0} width={fieldWidth}>
+    <Stack
+      position="relative"
+      flexShrink={0}
+      width={fieldWidth}
+      minWidth={minFieldWidth}
+    >
       <SizableText
-        fontSize={20}
+        fontSize={numberFontSize}
         fontWeight="600"
-        lineHeight={28}
+        lineHeight={numberLineHeight}
+        maxFontSizeMultiplier={1.2}
         // Room for the caret so the text does not scroll while editing.
         pr="$0.5"
         opacity={0}
         numberOfLines={1}
         aria-hidden
       >
-        {value || '0'}
+        {value || placeholder || '0'}
       </SizableText>
       <Input
         ref={ref}
         testID={testID}
         size="small"
         value={value}
+        placeholder={placeholder}
+        maxFontSizeMultiplier={1.2}
         containerProps={{
           position: 'absolute',
           top: 0,
@@ -124,7 +147,7 @@ const TwapNumberInput = forwardRef<
         // Match the hidden copy. The field defaults to the system font, whose
         // digits differ in width and sit lower in the line on web.
         fontFamily="$body"
-        fontSize={20}
+        fontSize={numberFontSize}
         fontWeight="600"
         {...props}
       />
@@ -329,6 +352,7 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
   protectionTier,
   priceProtectionConfirmed,
   onPriceProtectionConfirmedChange,
+  onOpenRateChart,
 }: {
   fromToken?: ISwapToken;
   toToken?: ISwapToken;
@@ -337,50 +361,80 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
   protectionTier: ISwapTwapProtectionTier;
   priceProtectionConfirmed: boolean;
   onPriceProtectionConfirmedChange: (confirmed: boolean) => void;
+  onOpenRateChart?: () => void;
 }) {
   const intl = useIntl();
   const percentInputRef = useRef<IInputRef>(null);
-  // Keep room for the full reciprocal rate in narrower cards.
-  const [narrow, setNarrow] = useState(false);
+  // On narrower screens (phones & split-screen tablets) keep the same single-row
+  // structure as iPad/desktop, reclaiming percent padding and shrinking the rate
+  // font dynamically before falling back to horizontal input scrolling.
+  const [cardWidth, setCardWidth] = useState(0);
+  const narrow = cardWidth > 0 && cardWidth < 440;
   const needsHighProtectionConfirm =
     !input.invalid &&
     !!input.percent &&
     priceProtectionPercent > protectionTier.confirmAbovePercent;
+  const hasVisibleError = Boolean(input.visibleError);
+  const showErrorPlaceholder =
+    hasVisibleError && !input.loadingPercent && !input.percent;
   const protectionTitle = intl.formatMessage({
     id: ETranslations.swap_twap_price_protection__title,
   });
 
+  const compactLongPercent = narrow && input.percent.length >= 4;
+
   const percentField = (
     <XStack
+      testID="swap-twap-protection-percent-field"
       alignItems="center"
       gap="$0.5"
-      {...(narrow
-        ? { my: -8 }
-        : { borderLeftWidth: 1, borderLeftColor: '$borderSubdued', pl: '$3' })}
+      flexShrink={0}
+      borderLeftWidth={1}
+      borderLeftColor="$borderSubdued"
+      pl={narrow ? '$2' : '$3'}
       minHeight={36}
+      hitSlop={
+        narrow
+          ? { top: 6, bottom: 6, left: 4, right: 4 }
+          : { top: 6, bottom: 6, left: 6, right: 6 }
+      }
       onPress={() => percentInputRef.current?.focus()}
     >
-      <TwapNumberInput
-        ref={percentInputRef}
-        testID="swap-twap-protection-input"
-        fieldWidth={64}
-        opacity={input.loadingPercent ? 0 : 1}
-        value={input.percent}
-        keyboardType="decimal-pad"
-        onChangeText={(text) => input.change('percent', text)}
-        onBlur={input.blur}
-      />
-      {input.loadingPercent ? (
-        <Stack
-          position="absolute"
-          right="$5"
-          pointerEvents="none"
-          testID="swap-twap-percent-loading"
-        >
-          <Spinner size="small" color="$iconSubdued" />
-        </Stack>
-      ) : null}
-      <SizableText size="$bodyMd" color="$text">
+      <Stack position="relative" alignItems="center" justifyContent="center">
+        <TwapNumberInput
+          ref={percentInputRef}
+          testID="swap-twap-protection-input"
+          fieldWidth={narrow ? undefined : 64}
+          minFieldWidth={narrow ? 22 : undefined}
+          numberFontSize={compactLongPercent ? 18 : 20}
+          numberLineHeight={compactLongPercent ? 24 : 28}
+          opacity={input.loadingPercent ? 0 : 1}
+          value={input.percent}
+          placeholder={showErrorPlaceholder ? '--' : undefined}
+          placeholderTextColor={
+            showErrorPlaceholder ? '$textPlaceholder' : undefined
+          }
+          keyboardType="decimal-pad"
+          onChangeText={(text) => input.change('percent', text)}
+          onBlur={input.blur}
+        />
+        {input.loadingPercent ? (
+          <Stack
+            position="absolute"
+            top={0}
+            right={0}
+            bottom={0}
+            left={0}
+            alignItems="center"
+            justifyContent="center"
+            pointerEvents="none"
+            testID="swap-twap-percent-loading"
+          >
+            <Spinner size="small" color="$iconSubdued" />
+          </Stack>
+        ) : null}
+      </Stack>
+      <SizableText size="$bodyMd" color="$text" maxFontSizeMultiplier={1.2}>
         %
       </SizableText>
     </XStack>
@@ -388,35 +442,58 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
 
   return (
     <YStack
-      onLayout={(event) => setNarrow(event.nativeEvent.layout.width < 440)}
+      onLayout={(event) => setCardWidth(event.nativeEvent.layout.width)}
       bg="$bgSubdued"
       borderRadius="$3"
       testID="swap-twap-protection-card"
     >
       <YStack p="$4" gap="$2">
         <XStack alignItems="center" justifyContent="space-between" gap="$2">
-          <DashText
-            testID="swap-twap-protection-info"
-            size="$bodyMd"
-            color="$textSubdued"
-            tabIndex={0}
-            dashOverlay
-            dashColor="$neutral8"
-            tooltipHovering
-            tooltipPlacement="top-start"
-            tooltip={intl.formatMessage(
-              { id: ETranslations.swap_twap_price_protection__desc },
-              { percent: priceProtectionPercent },
-            )}
-          >
-            {protectionTitle}
-          </DashText>
-          {narrow ? percentField : null}
+          <XStack alignItems="center" gap="$2">
+            <DashText
+              testID="swap-twap-protection-info"
+              size="$bodyMd"
+              color="$textSubdued"
+              tabIndex={0}
+              dashOverlay
+              dashColor="$neutral8"
+              tooltipHovering
+              tooltipPlacement="top-start"
+              tooltip={intl.formatMessage(
+                { id: ETranslations.swap_twap_price_protection__desc },
+                { percent: priceProtectionPercent },
+              )}
+            >
+              {protectionTitle}
+            </DashText>
+            {onOpenRateChart ? (
+              <Stack
+                testID="swap-twap-protection-chart-btn"
+                borderRadius="$2"
+                height={24}
+                px="$1"
+                alignItems="center"
+                justifyContent="center"
+                cursor="pointer"
+                hitSlop={{ top: 10, bottom: 10, left: 4, right: 10 }}
+                hoverStyle={{ bg: '$bgHover' }}
+                pressStyle={{ bg: '$bgActive' }}
+                onPress={onOpenRateChart}
+              >
+                <Icon
+                  name="TradingViewLineOutline"
+                  size="$4"
+                  color="$iconSubdued"
+                />
+              </Stack>
+            ) : null}
+          </XStack>
         </XStack>
-        <XStack alignItems="center" gap="$3">
+        <XStack alignItems="center" gap={narrow ? '$2' : '$3'}>
           <LimitRateInput
             testID="swap-twap-protection-rate"
             compact
+            narrow={narrow}
             fromTokenInfo={fromToken}
             toTokenInfo={toToken}
             reverse={input.toIsBase}
@@ -427,7 +504,7 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
             onChangeText={(text) => input.change('rate', text)}
             onBlur={input.blur}
           />
-          {narrow ? null : percentField}
+          {percentField}
         </XStack>
         {input.visibleError === 'minProtection' ? (
           <SizableText

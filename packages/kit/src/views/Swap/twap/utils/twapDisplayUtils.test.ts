@@ -20,7 +20,6 @@ import type {
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import {
-  buildTwapSchedulePreviewRows,
   evaluateTwapNextPartWarning,
   formatTwapAtomAmount,
   formatTwapAveragePrice,
@@ -281,84 +280,6 @@ describe('twapDisplayUtils', () => {
           }),
         ).toBeUndefined();
       }
-    });
-  });
-
-  it('prefers server cowTwap schedule and cowSwapQuoteToAmount over frontend division when quote is present', () => {
-    const serverQuote: ISwapTwapQuoteResult = {
-      provider: SWAP_TWAP_PROVIDER,
-      fromTokenInfo: usdcToken,
-      toTokenInfo: wbtcToken,
-      fromAmount: '10',
-      toAmount: '0.00009000',
-      quoteResultCtx: {
-        cowSwapQuoteToAmount: '9000',
-        cowTwap: {
-          numberOfParts: 3,
-          timeBetweenParts: 3600,
-          // Server floors 10_000_000 / 3 = 3_333_333 atoms (3.333333 USDC).
-          partSellAmount: '3333333',
-          minPartLimit: '2850',
-          totalSellAmount: '9999999',
-          appDataHash: '0xhash',
-          fullAppData: '{}',
-        },
-      },
-      raw: {},
-    };
-
-    const rows = buildTwapSchedulePreviewRows({
-      fromToken: usdcToken,
-      toToken: wbtcToken,
-      // Deliberately pass mismatched local amount/price so test proves server fields win.
-      fromAmount: '999',
-      toAmount: '9.99',
-      quote: serverQuote,
-      numberOfParts: 3,
-      intervalSeconds: 3600,
-    });
-
-    expect(rows).toHaveLength(3);
-    expect(rows[0]).toEqual({
-      partNumber: 1,
-      offsetSeconds: undefined,
-      sellAmountText: '3.3333 USDC',
-      buyEstimateText: '0.00003 WBTC',
-    });
-    expect(rows[2]?.offsetSeconds).toBe(2 * 3600);
-  });
-
-  it('falls back to frontend division and token price only when server quote has no cowTwap', () => {
-    const rows = buildTwapSchedulePreviewRows({
-      fromToken: usdcToken,
-      toToken: wbtcToken,
-      fromAmount: '120000',
-      toAmount: '1.0812',
-      numberOfParts: 6,
-      intervalSeconds: 3600,
-    });
-    expect(rows).toHaveLength(6);
-    expect(rows[0]).toEqual({
-      partNumber: 1,
-      offsetSeconds: undefined,
-      sellAmountText: '20,000 USDC',
-      buyEstimateText: '0.1802 WBTC',
-    });
-    expect(rows[5]?.offsetSeconds).toBe(5 * 3600);
-  });
-
-  it('preserves tiny per-part amounts when previewing an instant rate', () => {
-    const rows = buildTwapSchedulePreviewRows({
-      fromToken: { ...wbtcToken, decimals: 24 },
-      toToken: { ...usdcToken, decimals: 24 },
-      fromAmount: '1e-21',
-      instantRate: '3',
-      numberOfParts: 2,
-      intervalSeconds: 3600,
-    });
-    expect(rows[0]).toMatchObject({
-      sellAmountText: '0.0000000000000000000005 WBTC',
-      buyEstimateText: '0.0000000000000000000015 USDC',
     });
   });
 
