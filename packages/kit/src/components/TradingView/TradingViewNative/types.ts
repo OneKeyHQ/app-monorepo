@@ -1,7 +1,8 @@
-import type { ReactElement, ReactNode } from 'react';
+import type { ReactElement, ReactNode, Ref } from 'react';
 
 import type { IIconButtonProps } from '@onekeyhq/components';
 import type { ITradingViewNativeStorageNamespace } from '@onekeyhq/shared/src/routes/market';
+import type { IMarketTokenKLineDataPoint } from '@onekeyhq/shared/types/marketV2';
 import type {
   ITradingViewNativeChartLineStyle,
   ITradingViewNativeChartType,
@@ -450,6 +451,8 @@ export interface ITradingViewNativeProps {
   ) => void;
   onNativeChartFullscreenChange?: (isFullscreen: boolean) => void;
   onPriceUpdate?: (data: ITradingViewNativePriceUpdateData) => void;
+  /** Keeps the chart's candles, oldest first, for a host that reads them. */
+  candlesRef?: Ref<readonly IMarketTokenKLineDataPoint[]>;
 }
 
 export interface ITradingViewNativePriceSelection {
