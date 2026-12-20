@@ -143,9 +143,17 @@ export function useStripAutoAdvancePause() {
     };
     // A release opens the banner it lands on, so it must still be the one the
     // press began on. Caught on the way down, as a drag inside keeps pointer
-    // events to itself; a release anywhere ends it.
-    const onDown = () => setPressed(true);
-    const onUp = () => setPressed(false);
+    // events to itself; a release anywhere ends it, but not a second finger's.
+    let holder: number | undefined;
+    const onDown = (event: PointerEvent) => {
+      if (holder === undefined || event.isPrimary) holder = event.pointerId;
+      setPressed(true);
+    };
+    const onUp = (event: PointerEvent) => {
+      if (event.pointerId !== holder) return;
+      holder = undefined;
+      setPressed(false);
+    };
     node.addEventListener('pointerdown', onDown, true);
     node.ownerDocument.addEventListener('pointerup', onUp, true);
     node.ownerDocument.addEventListener('pointercancel', onUp, true);

@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import { forwardRef } from 'react';
+import { forwardRef, useEffect } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
@@ -21,6 +21,7 @@ type IBoxProps = {
   children?: ReactNode;
   testID?: string;
   'aria-label'?: string;
+  onLayout?: (event: { nativeEvent: { layout: { width: number } } }) => void;
 };
 
 // Its animations end at once under test.
@@ -30,11 +31,18 @@ jest.mock('react-native', () =>
 // Jest maps every path under the package to this one mock
 jest.mock('@onekeyhq/components', () => {
   const Box = forwardRef<HTMLDivElement, IBoxProps>(
-    ({ children, testID, 'aria-label': label }, ref) => (
-      <div ref={ref} data-testid={testID} aria-label={label}>
-        {children}
-      </div>
-    ),
+    ({ children, testID, 'aria-label': label, onLayout }, ref) => {
+      // As wide as a phone.
+      useEffect(() => {
+        onLayout?.({ nativeEvent: { layout: { width: 402 } } });
+        // oxlint-disable-next-line react-hooks/exhaustive-deps -- Laid out once.
+      }, []);
+      return (
+        <div ref={ref} data-testid={testID} aria-label={label}>
+          {children}
+        </div>
+      );
+    },
   );
   Box.displayName = 'Box';
   return {
@@ -259,5 +267,71 @@ describe('closing a wallet banner', () => {
     expect(isShown('b')).toBe(true);
     expect(screen.getByLabelText('1 / 2')).toBeTruthy();
     expect(screen.queryByLabelText('3 / 3')).toBeNull();
+  });
+});
+
+describe('dragging the front card of the phone deck on web', () => {
+  const ME = { pointerId: 1, isPrimary: true };
+  const SECOND_FINGER = { pointerId: 2, isPrimary: false };
+
+  // jsdom has no PointerEvent.
+  const pointer = (
+    type: string,
+    { x, t, ...from }: { x: number; t: number } & typeof ME,
+  ) => {
+    const event = new MouseEvent(type, { bubbles: true, clientX: x });
+    Object.entries({ ...from, timeStamp: t }).forEach(([key, value]) =>
+      Object.defineProperty(event, key, { value }),
+    );
+    act(() => {
+      screen.getByTestId('home-wallet-banner-stack-top').dispatchEvent(event);
+    });
+  };
+  const frontCardX = () => {
+    let node: HTMLElement | null = screen.getByTestId(
+      'home-wallet-banner-stack-top',
+    );
+    while (node && !node.style.transform.includes('translateX')) {
+      node = node.parentElement;
+    }
+    return /translateX\(([^)]+)\)/.exec(node?.style.transform ?? '')?.[1];
+  };
+
+  beforeEach(async () => {
+    mockReduceMotion = false;
+    mockIsWide = false;
+    const name = expect.getState().currentTestName ?? '';
+    await renderBanners([banner(`1 ${name}`), banner(`2 ${name}`)], true);
+    pointer('pointerdown', { ...ME, x: 250, t: 0 });
+    pointer('pointermove', { ...ME, x: 200, t: 100 });
+  });
+
+  it('leaves it with the finger that has it when a second one taps', () => {
+    expect(frontCardX()).toBe('-50px');
+    pointer('pointerdown', { ...SECOND_FINGER, x: 100, t: 200 });
+    pointer('pointermove', { ...SECOND_FINGER, x: 102, t: 220 });
+    pointer('pointerup', { ...SECOND_FINGER, x: 102, t: 250 });
+    expect(frontCardX()).toBe('-50px');
+    pointer('pointermove', { ...ME, x: 190, t: 300 });
+    expect(frontCardX()).toBe('-60px');
+    pointer('pointerup', { ...ME, x: 190, t: 500 });
+    expect(frontCardX()).toBe('0px');
+  });
+
+  it('puts it back when its own finger is taken away, not another', () => {
+    expect(frontCardX()).toBe('-50px');
+    pointer('pointercancel', { ...SECOND_FINGER, x: 100, t: 200 });
+    expect(frontCardX()).toBe('-50px');
+    pointer('pointercancel', { ...ME, x: 200, t: 300 });
+    expect(frontCardX()).toBe('0px');
+  });
+
+  it('starts over with the next press when a release went missing', () => {
+    expect(frontCardX()).toBe('-50px');
+    pointer('pointerdown', { pointerId: 3, isPrimary: true, x: 300, t: 900 });
+    pointer('pointermove', { pointerId: 3, isPrimary: true, x: 280, t: 1000 });
+    expect(frontCardX()).toBe('-20px');
+    pointer('pointerup', { pointerId: 3, isPrimary: true, x: 280, t: 1200 });
+    expect(frontCardX()).toBe('0px');
   });
 });

@@ -1744,14 +1744,15 @@ function BannerStack({
   );
   // Web: a press on the front card (not its Close) that moves sideways past
   // the drag start becomes a drag; one that moves more up or down is left to
-  // the page's scroll.
+  // the page's scroll. The card stays with the pointer that pressed it: a
+  // second finger neither takes it over nor lets it go.
   const [deckNode, setDeckNode] = useState<HTMLElement | null>(null);
   const deckRef = useCallback((node: unknown) => {
     setDeckNode(node as HTMLElement | null);
   }, []);
   useEffect(() => {
     if (!deckNode || platformEnv.isNative) return undefined;
-    let active = false;
+    let holder: number | undefined;
     let moved = false;
     let startX = 0;
     let startY = 0;
@@ -1761,13 +1762,16 @@ function BannerStack({
     const onDown = (event: PointerEvent) => {
       const target = event.target as HTMLElement | null;
       if (
+        // A press that is the only one down starts over, in case the release of
+        // the one before went missing.
+        (holder !== undefined && !event.isPrimary) ||
         busy.current ||
         target?.closest?.('[data-testid="home-wallet-banner-stack-close"]') ||
         !target?.closest?.('[data-testid="home-wallet-banner-stack-top"]')
       ) {
         return;
       }
-      active = true;
+      holder = event.pointerId;
       moved = false;
       startX = event.clientX;
       startY = event.clientY;
@@ -1776,7 +1780,7 @@ function BannerStack({
       vx = 0;
     };
     const onMove = (event: PointerEvent) => {
-      if (!active) return;
+      if (event.pointerId !== holder) return;
       const dx = event.clientX - startX;
       const dy = event.clientY - startY;
       if (
@@ -1794,28 +1798,29 @@ function BannerStack({
       lastT = event.timeStamp;
     };
     const onUp = (event: PointerEvent) => {
-      if (!active) return;
-      active = false;
+      if (event.pointerId !== holder) return;
+      holder = undefined;
       const still = event.timeStamp - lastT > STACK_STILL_MS;
       if (moved) {
         dragRef.current.onDragEnd(event.clientX - startX, still ? 0 : vx);
       }
     };
-    const onCancel = () => {
-      if (!active) return;
-      active = false;
+    const onCancel = (event: PointerEvent) => {
+      if (event.pointerId !== holder) return;
+      holder = undefined;
       dragging.current = undefined;
       if (moved) dragRef.current.settle();
     };
+    const page = deckNode.ownerDocument;
     deckNode.addEventListener('pointerdown', onDown);
-    globalThis.addEventListener('pointermove', onMove);
-    globalThis.addEventListener('pointerup', onUp);
-    globalThis.addEventListener('pointercancel', onCancel);
+    page.addEventListener('pointermove', onMove);
+    page.addEventListener('pointerup', onUp);
+    page.addEventListener('pointercancel', onCancel);
     return () => {
       deckNode.removeEventListener('pointerdown', onDown);
-      globalThis.removeEventListener('pointermove', onMove);
-      globalThis.removeEventListener('pointerup', onUp);
-      globalThis.removeEventListener('pointercancel', onCancel);
+      page.removeEventListener('pointermove', onMove);
+      page.removeEventListener('pointerup', onUp);
+      page.removeEventListener('pointercancel', onCancel);
     };
   }, [deckNode]);
 

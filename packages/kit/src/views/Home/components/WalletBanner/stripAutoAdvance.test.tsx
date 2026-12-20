@@ -164,9 +164,13 @@ describe('useStripAutoAdvancePause', () => {
       </div>
     );
   }
-  const pointer = (type: string, pointerType: string) => {
+  const pointer = (type: string, pointerType: string, pointerId = 1) => {
     const event = new Event(type);
-    Object.defineProperty(event, 'pointerType', { value: pointerType });
+    Object.entries({
+      pointerType,
+      pointerId,
+      isPrimary: pointerId === 1,
+    }).forEach(([key, value]) => Object.defineProperty(event, key, { value }));
     return event;
   };
 
@@ -204,6 +208,22 @@ describe('useStripAutoAdvancePause', () => {
       });
       expect(paused).toBe(false);
     });
+  });
+
+  it('holds on while a second finger comes and goes', () => {
+    const { getByText } = render(<Strip />);
+    act(() => {
+      getByText('inside').dispatchEvent(pointer('pointerdown', 'touch'));
+      getByText('inside').dispatchEvent(pointer('pointerdown', 'touch', 2));
+    });
+    act(() => {
+      document.dispatchEvent(pointer('pointerup', 'touch', 2));
+    });
+    expect(paused).toBe(true);
+    act(() => {
+      document.dispatchEvent(pointer('pointerup', 'touch'));
+    });
+    expect(paused).toBe(false);
   });
 
   it('holds while keyboard focus is inside', () => {
