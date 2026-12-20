@@ -718,6 +718,78 @@ describe('usePerpsNativeChartLiquidationMap', () => {
       ).toBeCloseTo(MARK * 1.01, 6);
     });
 
+    const whatIfTitle = (result: IRenderedMap) =>
+      findWhatIfLine(result.current.chartComponents)?.props.title;
+    const dragWhatIfLine = (result: IRenderedMap, price: number) =>
+      act(() =>
+        result.current.onWhatIfLineAction({
+          id: result.current.whatIfLineId ?? '',
+          originalPrice: MARK,
+          price,
+          type: 'priceChange',
+        }),
+      );
+
+    it('measures the what-if line from the last price, however little it moved', async () => {
+      mockSettings = { whatIf: true };
+      mockLive = READY;
+      const { result } = renderMap(BTC);
+      // In the first short range, 60,099 to 60,129.
+      reportPrice(result, 60_100);
+      await dragWhatIfLine(result, 60_110);
+      expect(whatIfTitle(result)).toBe(
+        '60,110 (0.0%) → $3K shorts liquidated · 3 positions',
+      );
+
+      // The price goes over the line, and back onto it.
+      reportPrice(result, 60_115);
+      expect(whatIfTitle(result)).toBe(
+        '60,110 (0.0%) → $0 longs liquidated · 0 positions',
+      );
+      reportPrice(result, 60_110);
+      expect(whatIfTitle(result)).toContain('→ $0 ');
+      // The line goes under a price that barely moved.
+      reportPrice(result, 60_115);
+      await dragWhatIfLine(result, 60_112);
+      expect(whatIfTitle(result)).toContain('→ $0 longs liquidated');
+    });
+
+    it('counts what the candles show the price went through while the map was off', async () => {
+      mockSettings = { whatIf: true };
+      mockLive = READY;
+      const { result, rerender } = renderMap(BTC);
+      const tradedPriceRange = () =>
+        findMap(result.current.chartComponents)?.props.tradedPriceRange;
+      // The hour candle the snapshot was taken in.
+      const setCandleLow = (l: number) => {
+        const t = Date.UTC(2026, 11, 1, 6) / 1000;
+        const candle = { t, o: MARK, h: 60_500, l, c: MARK, v: 1 };
+        act(() => result.current.candlesRef([candle]));
+      };
+      setCandleLow(59_900);
+      reportPrice(result, MARK);
+      // In a long range, 59,979 to 60,009.
+      await dragWhatIfLine(result, 59_990);
+      // The candle's high and low may be older than the snapshot.
+      expect(tradedPriceRange()).toEqual({ low: MARK, high: MARK });
+      expect(whatIfTitle(result)).toContain('→ $1K longs');
+
+      mockShowLiquidationMap = false;
+      mockLive = { status: 'idle' };
+      rerender(BTC);
+      setCandleLow(59_800);
+
+      mockShowLiquidationMap = true;
+      mockLive = { ...READY };
+      rerender(BTC);
+      expect(tradedPriceRange()).toEqual({ low: 59_800, high: MARK });
+      expect(whatIfTitle(result)).toContain('→ $0 longs liquidated · 0 pos');
+
+      // Left on, a new low counts with its candle, the last price unchanged.
+      setCandleLow(59_700);
+      expect(tradedPriceRange()).toEqual({ low: 59_700, high: MARK });
+    });
+
     it('stays off the provider until its developer setting is on', () => {
       mockIsMapDevSettingOn = undefined;
       mockLive = READY;
