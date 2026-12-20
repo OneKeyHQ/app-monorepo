@@ -4,7 +4,7 @@ import type { ReactElement } from 'react';
 import { useRoute } from '@react-navigation/native';
 import { AppState } from 'react-native';
 
-import { Page } from '@onekeyhq/components';
+import { Page, YStack } from '@onekeyhq/components';
 import type { IModalNavigationProp } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
@@ -105,12 +105,21 @@ export function SupportSessionBoundary({
         onRedirected={() => navigation.popStack()}
       />
     );
-  return (
+  const content = (
     <SupportSessionContent
       key={`${route.key}-${route.params.userId ?? 'anonymous'}-${sessionGeneration}`}
       route={route.params}
     >
       {children}
     </SupportSessionContent>
+  );
+  if (platformEnv.isNative) return content;
+  // The whole support window shows the arrow cursor: its tabs, cards and rows
+  // show they can be pressed by their hover background, and its text does not
+  // switch the cursor to an I-beam. Text fields keep theirs.
+  return (
+    <YStack flex={1} cursor="default">
+      {content}
+    </YStack>
   );
 }

@@ -15,6 +15,8 @@ function MockBox({
   tabIndex,
   onPress,
   onKeyDown,
+  width,
+  w,
 }: {
   children?: ReactNode;
   testID?: string;
@@ -22,12 +24,15 @@ function MockBox({
   tabIndex?: number;
   onPress?: () => void;
   onKeyDown?: (event: KeyboardEvent) => void;
+  width?: number | string;
+  w?: number | string;
 }) {
   return (
     // Mirrors the RN props it is given; pressable rows pass role="button".
     // oxlint-disable-next-line jsx-a11y/no-static-element-interactions
     <div
       data-testid={testID}
+      data-width={width ?? w}
       role={role}
       tabIndex={tabIndex}
       onClick={onPress}
@@ -174,10 +179,34 @@ describe('TokenListFooterRows', () => {
 
   it('holds the Swap column beside the table only', () => {
     const { unmount } = render(
-      <TokenListFooterRows risky={{ count: 1, onPress: jest.fn() }} />,
+      <TokenListFooterRows
+        lowValue={{
+          tokens: [token('a')],
+          count: 1,
+          total: '0.16',
+          showTotal: true,
+          onPress: jest.fn(),
+        }}
+        risky={{ count: 1, onPress: jest.fn() }}
+      />,
     );
+    // The token rows' last two thirds: the total starts in the holdings
+    // column, then the empty Swap column; icons sit in the 40px icon column.
     expect(
-      screen.queryByTestId('token-list-footer-risky-btn-swap-column'),
+      screen
+        .getByTestId('token-list-footer-risky-btn-swap-column')
+        .getAttribute('data-width'),
+    ).toBe('calc(100% / 3)');
+    expect(
+      screen
+        .getByTestId('low-value-total')
+        .closest('[data-width]')
+        ?.getAttribute('data-width'),
+    ).toBe('calc(100% / 3 - 12px)');
+    expect(
+      screen
+        .getByTestId('token-list-footer-risky-btn')
+        .querySelector('[data-width="40"]'),
     ).not.toBeNull();
     unmount();
     render(
@@ -189,6 +218,34 @@ describe('TokenListFooterRows', () => {
     expect(
       screen.queryByTestId('token-list-footer-risky-btn-swap-column'),
     ).toBeNull();
+  });
+
+  it('draws a line above each table row but the first, which has one under token rows', () => {
+    const rows = {
+      lowValue: {
+        tokens: [token('a')],
+        count: 1,
+        total: '0.16',
+        showTotal: true,
+        onPress: jest.fn(),
+      },
+      risky: { count: 1, onPress: jest.fn() },
+      addToken: { onPress: jest.fn() },
+    };
+    const line = (row: string) =>
+      screen.queryByTestId(`token-list-footer-${row}-btn-line`);
+    const { rerender } = render(<TokenListFooterRows {...rows} />);
+    expect(line('low-value')).toBeNull();
+    expect(line('risky')).not.toBeNull();
+    expect(line('add-token')).not.toBeNull();
+
+    rerender(<TokenListFooterRows {...rows} belowTokenRows />);
+    expect(line('low-value')).not.toBeNull();
+
+    rerender(<TokenListFooterRows {...rows} layout="list" belowTokenRows />);
+    expect(line('low-value')).toBeNull();
+    expect(line('risky')).toBeNull();
+    expect(line('add-token')).toBeNull();
   });
 
   it('opens each row by click, Enter or Space', () => {
