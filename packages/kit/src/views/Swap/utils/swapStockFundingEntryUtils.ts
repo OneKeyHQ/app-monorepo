@@ -20,11 +20,9 @@ import {
 
 import { resolveSwapMaxAmountWithGasReserve } from './swapAmountUtils';
 
-export type ISwapStockFundingAccount = NonNullable<
-  ISwapInitParams['stockFunding']
->;
+import type { ISwapStockFundingAccount } from './swapStockFundedNetworks';
 
-export function hasStockFundingAccount(account: ISwapStockFundingAccount) {
+function hasStockFundingAccount(account: ISwapStockFundingAccount) {
   return Boolean(
     account.accountKey &&
     (account.indexedAccountId || account.otherWalletTypeAccountId),

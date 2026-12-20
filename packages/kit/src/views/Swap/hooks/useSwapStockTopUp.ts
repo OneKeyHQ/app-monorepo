@@ -20,9 +20,9 @@ import type {
 } from '@onekeyhq/shared/types/swap/types';
 
 import { jotaiContextStore } from '../../../states/jotai/utils/jotaiContextStore';
+import { hasStockFundingAccount } from '../utils/swapStockFundedNetworks';
 import {
   buildSwapStockTopUpRequest,
-  hasStockFundingAccount,
   isSwapStockTopUpOnTarget,
 } from '../utils/swapStockFundingEntryUtils';
 

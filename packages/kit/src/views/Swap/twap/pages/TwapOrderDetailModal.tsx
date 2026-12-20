@@ -58,7 +58,7 @@ import {
   SwapStockIncomingFunds,
   useSwapStockIncomingFunds,
 } from '../../components/SwapStockIncomingFunds';
-import { SwapTxHistoryAvatar } from '../../components/SwapTxHistoryListCell';
+import { SwapTxHistoryAvatar } from '../../components/SwapTxHistoryAvatar';
 import { useSwapAddressInfo } from '../../hooks/useSwapAccount';
 import { useSwapDepositEntryPress } from '../../hooks/useSwapDepositEntry';
 import { useSwapStockFundingAccount } from '../../hooks/useSwapStockFundedNetworks';
