@@ -303,6 +303,26 @@ describe('divideMarketKLineCloses', () => {
     },
   );
 
+  it.each([-1, 1])(
+    'matches the nearest All closes despite an extra observation and %s second skew',
+    (skew) => {
+      const quote = [0, 60, 120, 180, 240, 300, 360, 420].map<[number, number]>(
+        (time) => [t0 + time, time === 120 ? 20 : 10],
+      );
+      const base = quote.map<[number, number]>(([time, price]) => [
+        price === 20 ? time + skew : time,
+        price,
+      ]);
+      base.splice(2, 0, [t0 + 90, 10]);
+      const rates = divideMarketKLineCloses({ base, quote });
+      expect(rates).toContainEqual([t0 + 120 + Math.max(0, skew), 1]);
+      expect(rates.every(([, price]) => price === 1)).toBe(true);
+      expect(divideMarketKLineCloses({ base: quote, quote: base })).toEqual(
+        rates,
+      );
+    },
+  );
+
   it('samples the entire All history when the point cap widens the step', () => {
     const base = Array.from({ length: 5000 }, (_, i): [number, number] => [
       t0 + i * 60,

@@ -119,6 +119,24 @@ function canAnchorAtOverlapStart(
   );
 }
 
+function nextPairedClose(
+  base: [number, number][],
+  quote: [number, number][],
+  baseIndex: number,
+  quoteIndex: number,
+  halfBucket: number,
+  end: number,
+) {
+  const a = base[baseIndex][0];
+  const b = quote[quoteIndex][0];
+  const earlier = Math.min(a, b);
+  const later = Math.max(a, b);
+  const gap = later - earlier;
+  if (gap > halfBucket || later > end) return earlier;
+  const following = a < b ? base[baseIndex + 1] : quote[quoteIndex + 1];
+  return following && following[0] - later < gap ? earlier : later;
+}
+
 // Both renderers give each step equal width. Sample the last known closes
 // on a common grid, without projecting either leg past its last observation.
 export function divideMarketKLineCloses({
@@ -139,7 +157,8 @@ export function divideMarketKLineCloses({
           Number.isFinite(close) &&
           close > 0,
       )
-      .toSorted((a, b) => a[0] - b[0]);
+      .toSorted((a, b) => a[0] - b[0])
+      .filter(([time], i, all) => time !== all[i + 1]?.[0]);
   const sortedBase = sortCloses(base);
   const sortedQuote = sortCloses(quote);
   if (!sortedBase.length || !sortedQuote.length) return [];
@@ -172,24 +191,23 @@ export function divideMarketKLineCloses({
   let baseCursor = 0;
   let quoteCursor = 0;
   for (let i = 0; i < MAX_FILLED_KLINE_POINTS; i += 1) {
-    let cutoff = time;
     if (i === MAX_FILLED_KLINE_POINTS - 1) {
-      cutoff = end;
+      time = end;
     } else if (sharedGrid && i > 0) {
-      const nextClose = Math.min(
-        sortedBase[baseCursor + 1][0],
-        sortedQuote[quoteCursor + 1][0],
+      const next = nextPairedClose(
+        sortedBase,
+        sortedQuote,
+        baseCursor + 1,
+        quoteCursor + 1,
+        halfBucket,
+        end,
       );
-      if (nextClose <= time + halfBucket) {
-        time = nextClose;
-        cutoff = Math.min(nextClose + halfBucket, end);
-      }
+      if (next <= time + halfBucket) time = next;
     }
-    while (sortedBase[baseCursor + 1]?.[0] <= cutoff) baseCursor += 1;
-    while (sortedQuote[quoteCursor + 1]?.[0] <= cutoff) quoteCursor += 1;
-    const [baseTime, baseClose] = sortedBase[baseCursor];
-    const [quoteTime, quoteClose] = sortedQuote[quoteCursor];
-    time = Math.max(time, baseTime, quoteTime);
+    while (sortedBase[baseCursor + 1]?.[0] <= time) baseCursor += 1;
+    while (sortedQuote[quoteCursor + 1]?.[0] <= time) quoteCursor += 1;
+    const baseClose = sortedBase[baseCursor][1];
+    const quoteClose = sortedQuote[quoteCursor][1];
     const rate = baseClose / quoteClose;
     if (Number.isFinite(rate) && rate > 0 && Number.isFinite(1 / rate)) {
       rates.push([time, rate]);
