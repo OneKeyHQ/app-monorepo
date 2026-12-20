@@ -158,7 +158,7 @@ export function usePerpsNativeChartLiquidationMap(
     { coin: string; snapshotId: string } & IPerpLiquidationMapTradedPriceRange
   >();
   // The chart's candles also tell where the price went while the map was off.
-  const candlesRef = useRef<readonly IMarketTokenKLineDataPoint[]>(null);
+  const candlesRef = useRef<readonly IMarketTokenKLineDataPoint[] | null>(null);
   // The chart reports its price only as it changes, so the latest one is kept
   // while the map is off: switched on, the map is there at once.
   const latestPriceRef = useRef<{ coin: string; price: number } | undefined>(
@@ -271,6 +271,16 @@ export function usePerpsNativeChartLiquidationMap(
     const latestPrice = latestPriceRef.current;
     if (mapSource && latestPrice?.coin === coin) handlePriceUpdate(latestPrice);
   }, [coin, handlePriceUpdate, mapSource]);
+  // The chart reports a price before it has the candle that came with it, so
+  // a new high or low is taken from the candle once it is there.
+  const handleCandles = useCallback(
+    (candles: readonly IMarketTokenKLineDataPoint[] | null) => {
+      candlesRef.current = candles;
+      const latestPrice = latestPriceRef.current;
+      if (candles && latestPrice?.coin === coin) handlePriceUpdate(latestPrice);
+    },
+    [coin, handlePriceUpdate],
+  );
 
   // The chart hands the hovered range straight to the card, so a pointer move
   // does not render the chart's owner.
@@ -483,8 +493,8 @@ export function usePerpsNativeChartLiquidationMap(
   );
 
   return {
-    /** For the chart to keep its candles in. */
-    candlesRef,
+    /** For the chart to hand its candles to. */
+    candlesRef: handleCandles,
     /** Props of `PerpLiquidationMapCard`, to render beside the chart. */
     card,
     chartComponents,

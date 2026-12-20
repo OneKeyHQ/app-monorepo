@@ -764,7 +764,7 @@ describe('usePerpsNativeChartLiquidationMap', () => {
       const setCandleLow = (l: number) => {
         const t = Date.UTC(2026, 11, 1, 6) / 1000;
         const candle = { t, o: MARK, h: 60_500, l, c: MARK, v: 1 };
-        result.current.candlesRef.current = [candle];
+        act(() => result.current.candlesRef([candle]));
       };
       setCandleLow(59_900);
       reportPrice(result, MARK);
@@ -784,6 +784,10 @@ describe('usePerpsNativeChartLiquidationMap', () => {
       rerender(BTC);
       expect(tradedPriceRange()).toEqual({ low: 59_800, high: MARK });
       expect(whatIfTitle(result)).toContain('→ $0 longs liquidated · 0 pos');
+
+      // Left on, a new low counts with its candle, the last price unchanged.
+      setCandleLow(59_700);
+      expect(tradedPriceRange()).toEqual({ low: 59_700, high: MARK });
     });
 
     it('stays off the provider until its developer setting is on', () => {
