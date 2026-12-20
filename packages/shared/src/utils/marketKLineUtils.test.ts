@@ -236,6 +236,31 @@ describe('divideMarketKLineCloses', () => {
     },
   );
 
+  it('keeps interior prices when one leg only has opening and closing observations', () => {
+    const base: [number, number][] = [
+      [t0, 100],
+      [t0 + 60, 100],
+      [t0 + 120, 50],
+      [t0 + 179, 100],
+    ];
+    const quote: [number, number][] = [
+      [t0, 1],
+      [t0 + 179, 0.5],
+    ];
+    expect(divideMarketKLineCloses({ base, quote })).toEqual([
+      [t0, 100],
+      [t0 + 60, 100],
+      [t0 + 120, 50],
+      [t0 + 179, 200],
+    ]);
+    expect(divideMarketKLineCloses({ base: quote, quote: base })).toEqual([
+      [t0, 0.01],
+      [t0 + 60, 0.01],
+      [t0 + 120, 0.02],
+      [t0 + 179, 0.005],
+    ]);
+  });
+
   it('keeps the overlap end when the point cap widens the step', () => {
     const rates = divideMarketKLineCloses({
       base: [

@@ -103,6 +103,22 @@ function medianCloseInterval(points: [number, number][]) {
   return gaps[Math.floor(gaps.length / 2)] ?? Infinity;
 }
 
+function canAnchorAtOverlapStart(
+  base: [number, number][],
+  quote: [number, number][],
+  start: number,
+  end: number,
+) {
+  const interior = ([time]: [number, number]) => time > start && time < end;
+  if (!base.some(interior) || !quote.some(interior)) return true;
+  const baseTimes = new Set(base.map(([time]) => time));
+  return (
+    baseTimes.has(start) &&
+    quote.some(([time]) => time === start) &&
+    quote.some((point) => interior(point) && baseTimes.has(point[0]))
+  );
+}
+
 // Both renderers give each step equal width. Sample the last known closes
 // on a common grid, without projecting either leg past its last observation.
 export function divideMarketKLineCloses({
@@ -146,15 +162,9 @@ export function divideMarketKLineCloses({
     Math.ceil(span / (MAX_FILLED_KLINE_POINTS - 1)),
     Math.min(interval, span),
   );
-  const baseTimes = intervalSeconds
-    ? undefined
-    : new Set(sortedBase.map(([time]) => time));
   const sharedGrid =
-    baseTimes?.has(start) &&
-    sortedQuote.some(([time]) => time === start) &&
-    sortedQuote.some(
-      ([time]) => time > start && time < end && baseTimes.has(time),
-    );
+    !intervalSeconds &&
+    canAnchorAtOverlapStart(sortedBase, sortedQuote, start, end);
   const steps = sharedGrid ? Math.round(span / step) : Math.floor(span / step);
   const first = sharedGrid ? start : end - steps * step;
   const halfBucket = sharedGrid ? Math.floor((step - 1) / 2) : 0;
