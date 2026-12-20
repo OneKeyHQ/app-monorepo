@@ -14,6 +14,7 @@ import {
   getTradingViewNativeMultiChartSourceOwnerPanelId,
   getTradingViewNativeMultiChartSync,
   hasUnfilledTradingViewNativeMultiChartPanel,
+  isTradingViewNativeMultiChartCornerPanel,
   normalizeTradingViewNativeMultiChartLayout,
   resizeTradingViewNativeMultiChartTracks,
   selectTradingViewNativeMultiChartPanel,
@@ -96,6 +97,15 @@ describe('preset geometry', () => {
       { left: 0.5, top: 0, width: 0.5, height: 0.5 },
       { left: 0.5, top: 0.5, width: 0.5, height: 0.5 },
     ]);
+  });
+
+  it('finds the panel in the bottom left corner of the grid', () => {
+    const corners = (['1', '2h', '2v', '3', '4'] as const).map((preset) =>
+      [0, 1, 2, 3].filter((index) =>
+        isTradingViewNativeMultiChartCornerPanel(preset, index),
+      ),
+    );
+    expect(corners).toEqual([[0], [0], [1], [0], [2]]);
   });
 
   it('stops a divider beside a panel that spans its boundary', () => {
