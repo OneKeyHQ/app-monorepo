@@ -12,9 +12,9 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import type { IYStackProps } from '@onekeyhq/components';
+import { EarnFormFold } from '@onekeyhq/kit/src/components/EarnFormFold';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { PendingIndicator } from '@onekeyhq/kit/src/views/Staking/components/StakingActivityIndicator';
-import { EarnFormFold } from '@onekeyhq/kit/src/views/Staking/components/UniversalStake/EarnFormFold';
 
 import { ANIMATE_ONLY_BG_COLOR } from '../../../components/desktopHome/earnDesktopColorEase';
 import { buildKeyboardPressProps } from '../../../components/desktopHome/earnDesktopPressable';

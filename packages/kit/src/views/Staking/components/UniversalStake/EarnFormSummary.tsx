@@ -29,6 +29,10 @@ import {
   ANIMATE_ONLY_TRANSFORM,
 } from '@onekeyhq/components/src/utils/animationConstants';
 import { getEarnAmountPlainText } from '@onekeyhq/kit/src/components/EarnAlertContent';
+import {
+  EarnFormFold,
+  ROWS_HEIGHT_MS,
+} from '@onekeyhq/kit/src/components/EarnFormFold';
 import { isEarnDesktopDesignPlatform } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -50,8 +54,6 @@ import {
   readEarnAmountToken,
 } from '../ProtocolDetails/EarnAmountText';
 import { EarnTooltip } from '../ProtocolDetails/EarnTooltip';
-
-import { EarnFormFold, ROWS_HEIGHT_MS } from './EarnFormFold';
 
 // The fold has a file of its own; the forms keep taking it from here
 export { EarnFormFold };
