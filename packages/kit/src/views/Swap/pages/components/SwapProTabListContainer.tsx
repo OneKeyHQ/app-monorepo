@@ -11,17 +11,18 @@ import {
 } from '@onekeyhq/kit/src/components/tradingTabNames';
 import { TradingTabs } from '@onekeyhq/kit/src/components/TradingTabs';
 import {
-  useSwapProEnableCurrentSymbolAtom,
-  useSwapProSelectTokenAtom,
-  useSwapSelectFromTokenAtom,
-  useSwapSelectToTokenAtom,
+  useSwapNetworksAtom,
   useSwapTypeSwitchAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { isSwapProModeActive } from '@onekeyhq/shared/src/utils/swapTypeUtils';
+import {
+  hasTwapNetworkFlags,
+  isSwapProModeActive,
+  isSwapTwapSupportedNetwork,
+} from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import type { IMarketBasicConfigNetwork } from '@onekeyhq/shared/types/marketV2';
 import {
   ESwapProAnalyticsTab,
@@ -37,7 +38,6 @@ import { useSwapProSupportNetworksTokenList } from '../../hooks/useSwapPro';
 
 import LimitOrderList from './LimitOrderList';
 import SwapMarketHistoryList from './SwapMarketHistoryList';
-import SwapProCurrentSymbolEnable from './SwapProCurrentSymbolEnable';
 import SwapProPositionsList from './SwapProPositionsList';
 
 interface ISwapProTabListContainerProps {
@@ -95,11 +95,8 @@ const SwapProTabListContainer = memo(
     customOrderHistoryContent,
     showLimitOrders,
   }: ISwapProTabListContainerProps) => {
-    const [swapProTokenSelect] = useSwapProSelectTokenAtom();
-    const [swapFromToken] = useSwapSelectFromTokenAtom();
-    const [swapCurrentSymbolEnable] = useSwapProEnableCurrentSymbolAtom();
     const [swapTypeSwitch] = useSwapTypeSwitchAtom();
-    const [swapToToken] = useSwapSelectToTokenAtom();
+    const [swapNetworks] = useSwapNetworksAtom();
     const [shouldRenderLists, setShouldRenderLists] = useState(false);
     const {
       positionLoadError,
@@ -110,6 +107,23 @@ const SwapProTabListContainer = memo(
       supportNetworksList,
       supportNetworksReady,
     );
+    // TWAP shares the Swap positions and lists only those it can sell.
+    const listedPositionTokens = useMemo(() => {
+      if (
+        swapTypeSwitch !== ESwapTabSwitchType.TWAP ||
+        !hasTwapNetworkFlags(swapNetworks)
+      ) {
+        return positionTokenList;
+      }
+      const twapNetworkIds = new Set(
+        swapNetworks
+          .filter(isSwapTwapSupportedNetwork)
+          .map((net) => net.networkId),
+      );
+      return positionTokenList.filter((token) =>
+        twapNetworkIds.has(token.networkId),
+      );
+    }, [positionTokenList, swapNetworks, swapTypeSwitch]);
     const focusSwapPro = useMemo(
       () => isSwapProModeActive(swapTypeSwitch, platformEnv.isNative),
       [swapTypeSwitch],
@@ -134,21 +148,6 @@ const SwapProTabListContainer = memo(
     const intl = useIntl();
     const { activeTab, setActiveTab, pagerProps } =
       useMobileTradingTabs<ETabName>(ETabName.Positions);
-    const filterToken = useMemo(() => {
-      if (!swapCurrentSymbolEnable) {
-        return undefined;
-      }
-      if (focusSwapPro) {
-        return swapProTokenSelect ? [swapProTokenSelect] : [];
-      }
-      return [swapFromToken, swapToToken].filter((t) => t !== undefined);
-    }, [
-      swapCurrentSymbolEnable,
-      focusSwapPro,
-      swapFromToken,
-      swapToToken,
-      swapProTokenSelect,
-    ]);
     const shouldRenderListContent = shouldRenderLists;
     const shouldRenderPositionsContent =
       shouldRenderListContent || positionTokenList.length > 0;
@@ -255,45 +254,25 @@ const SwapProTabListContainer = memo(
               return renderOrderHistoryContent();
             if (tab === ETabName.SwapProOpenOrders) {
               return (
-                customOpenOrdersContent || (
-                  <>
-                    <SwapProCurrentSymbolEnable
-                      analyticsTab={ESwapProAnalyticsTab.OPEN_ORDERS}
-                    />
-                    {shouldRenderListContent && onOpenOrdersClick ? (
-                      <LimitOrderList
-                        onClickCell={onOpenOrdersClick}
-                        type="open"
-                        filterToken={filterToken}
-                      />
-                    ) : (
-                      <SwapProTabListSkeleton />
-                    )}
-                  </>
-                )
-              );
-            }
-            return (
-              <>
-                <SwapProCurrentSymbolEnable
-                  analyticsTab={
-                    focusSwapPro ? ESwapProAnalyticsTab.POSITIONS : undefined
-                  }
-                />
-                {shouldRenderPositionsContent ? (
-                  <SwapProPositionsList
-                    onTokenPress={onTokenPress}
-                    onSearchClick={onSearchClick}
-                    filterToken={filterToken}
-                    positionTokenList={positionTokenList}
-                    positionLoadError={positionLoadError}
-                    positionLoading={positionLoading}
-                    onRetry={retryPositions}
-                  />
+                customOpenOrdersContent ||
+                (shouldRenderListContent && onOpenOrdersClick ? (
+                  <LimitOrderList onClickCell={onOpenOrdersClick} type="open" />
                 ) : (
                   <SwapProTabListSkeleton />
-                )}
-              </>
+                ))
+              );
+            }
+            return shouldRenderPositionsContent ? (
+              <SwapProPositionsList
+                onTokenPress={onTokenPress}
+                onSearchClick={onSearchClick}
+                positionTokenList={listedPositionTokens}
+                positionLoadError={positionLoadError}
+                positionLoading={positionLoading}
+                onRetry={retryPositions}
+              />
+            ) : (
+              <SwapProTabListSkeleton />
             );
           }}
         </TradingTabs>

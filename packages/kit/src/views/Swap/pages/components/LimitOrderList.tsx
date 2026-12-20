@@ -20,11 +20,9 @@ import {
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
-import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type {
   ESwapLimitOrderStatus,
   IFetchLimitOrderRes,
-  ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 import { ESwapCancelLimitOrderSource } from '@onekeyhq/shared/types/swap/types';
 
@@ -40,7 +38,6 @@ import LimitOrderCancelDialog from './LimitOrderCancelDialog';
 interface ILimitOrderListProps {
   onClickCell: (item: IFetchLimitOrderRes) => void;
   isLoading?: boolean;
-  filterToken?: ISwapToken[];
   type: 'open' | 'history';
 }
 
@@ -53,7 +50,6 @@ interface ISectionData {
 const LimitOrderList = ({
   isLoading,
   type,
-  filterToken,
   onClickCell,
 }: ILimitOrderListProps) => {
   const { gtMd } = useMedia();
@@ -135,23 +131,6 @@ const LimitOrderList = ({
         (order) => !isSwapLimitOpenOrder(order),
       );
     }
-    if (filterToken) {
-      filteredData = filteredData.filter(
-        (order) =>
-          filterToken.some((t) =>
-            equalTokenNoCaseSensitive({
-              token1: t,
-              token2: order.fromTokenInfo,
-            }),
-          ) ||
-          filterToken.some((t) =>
-            equalTokenNoCaseSensitive({
-              token1: t,
-              token2: order.toTokenInfo,
-            }),
-          ),
-      );
-    }
     return (
       filteredData?.toSorted((a, b) => {
         const aDate = new BigNumber(a.createdAt).toNumber();
@@ -159,7 +138,7 @@ const LimitOrderList = ({
         return bDate - aDate;
       }) ?? []
     );
-  }, [filterToken, shouldShowSwapLimitOrders, swapLimitOrders, type]);
+  }, [shouldShowSwapLimitOrders, swapLimitOrders, type]);
 
   const sectionData = useMemo(() => {
     const groupByDay = orderData.reduce<Record<string, IFetchLimitOrderRes[]>>(

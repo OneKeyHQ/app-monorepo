@@ -199,10 +199,7 @@ jest.mock('../../hooks/useSwapPro', () => ({
   }),
   useSwapProPositionsListFilter: () => ({ finallyTokenList: mockTokens }),
 }));
-jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
-  useSwapProEnableCurrentSymbolAtom: () =>
-    jest.requireActual<typeof import('react')>('react').useState(false),
-}));
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({}));
 jest.mock(
   '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/StockDetailContext',
   () => ({
@@ -383,7 +380,7 @@ it('switches mobile Stocks between positions and order history without duplicati
   const tabList = screen.getByRole('tablist');
   expect(tabList.dataset.selected).toBe('Positions');
   expect(positions.getAttribute('aria-pressed')).toBe('true');
-  expect(screen.getByText(ETranslations.stocks_current_stock)).toBeTruthy();
+  expect(screen.queryByText(ETranslations.stocks_current_stock)).toBeNull();
   expect(screen.getByRole('button', { name: 'MSFTon' })).toBeTruthy();
   expect(screen.getByText('Stock positions')).toBeTruthy();
   expect(screen.getByText('Recent orders')).toBeTruthy();
@@ -396,13 +393,12 @@ it('switches mobile Stocks between positions and order history without duplicati
   expect(
     screen.getByRole('button', { name: 'Clear stock history' }),
   ).toBeTruthy();
-  expect(screen.queryByText(ETranslations.stocks_current_stock)).toBeNull();
   expect(screen.queryByText('Stock positions')).toBeNull();
   expect(screen.queryByText('Recent orders')).toBeNull();
 
   fireEvent.click(positions);
   expect(tabList.dataset.selected).toBe('Positions');
-  expect(screen.getByText(ETranslations.stocks_current_stock)).toBeTruthy();
+  expect(screen.getByText('Stock positions')).toBeTruthy();
   expect(screen.queryByText('Stock orders')).toBeNull();
 });
 
@@ -523,16 +519,6 @@ it('restores each list depth without scrolling the form to the top', () => {
   host.scrollTop = 0;
   act(() => mockPager.swipe(0));
   expect(host.scrollTop).toBe(0);
-});
-
-it('toggles the current stock filter from the mobile checkbox label', () => {
-  renderMobilePositions([...mockTokens, otherStock]);
-  const label = screen.getByText(ETranslations.stocks_current_stock);
-  fireEvent.click(label);
-  expect(screen.getByRole('button', { name: 'AAPLon' })).toBeTruthy();
-  expect(screen.queryByRole('button', { name: 'MSFTon' })).toBeNull();
-  fireEvent.click(label);
-  expect(screen.getByRole('button', { name: 'MSFTon' })).toBeTruthy();
 });
 
 it('shows only variants of the current stock in the Market stock trade modal', () => {

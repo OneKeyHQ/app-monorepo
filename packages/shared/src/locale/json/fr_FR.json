@@ -6819,6 +6819,7 @@
   "swap_twap_history_sold_partial__desc": "Vendu {sold} sur {total} → {received}",
   "swap_twap_insufficient_allowance_for_part__desc": "Approuvez {amount} avant {time}, sinon cette tranche sera ignorée.",
   "swap_twap_insufficient_allowance_for_part__title": "Autorisation {token} insuffisante pour la tranche {number}",
+  "swap_twap_insufficient_balance__desc": "Vous aviez prévu de vendre {plannedAmount}. Ajoutez {amount} pour que l’ordre puisse s’exécuter comme prévu.",
   "swap_twap_insufficient_balance_for_part__desc": "Rechargez {amount} avant {time}, sinon cette tranche sera ignorée.",
   "swap_twap_insufficient_balance_for_part__title": "Pas assez de {token} pour la tranche {number}",
   "swap_twap_interval_hour_unit__title": "h",

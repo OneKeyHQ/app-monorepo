@@ -26,10 +26,8 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IModalSwapParamList } from '@onekeyhq/shared/src/routes';
 import { EModalRoutes, EModalSwapRoutes } from '@onekeyhq/shared/src/routes';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
-import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type {
   IFetchLimitOrderRes,
-  ISwapToken,
   ISwapTxHistory,
 } from '@onekeyhq/shared/types/swap/types';
 import {
@@ -65,7 +63,6 @@ interface ISwapMarketHistoryListProps {
   onTradeAgain?: IModalSwapParamList[EModalSwapRoutes.SwapHistoryDetail]['onTradeAgain'];
   showType?: 'swap' | 'bridge';
   isEmbeddedTab?: boolean;
-  filterToken?: ISwapToken[];
   protocol?: EProtocolOfExchange;
   // Lists finished limit orders among the trades and opens the pressed one.
   onLimitOrderPress?: (item: IFetchLimitOrderRes) => void;
@@ -78,7 +75,6 @@ interface ISwapMarketHistoryListProps {
 const SwapMarketHistoryList = ({
   onTradeAgain: onTradeAgainProp,
   showType,
-  filterToken,
   isEmbeddedTab,
   protocol,
   onLimitOrderPress,
@@ -145,23 +141,6 @@ const SwapMarketHistoryList = ({
           item.baseInfo?.toNetwork?.networkId,
       );
     }
-    if (filterToken) {
-      filterData = filterData.filter(
-        (item) =>
-          filterToken.some((t) =>
-            equalTokenNoCaseSensitive({
-              token1: t,
-              token2: item.baseInfo?.fromToken,
-            }),
-          ) ||
-          filterToken.some((t) =>
-            equalTokenNoCaseSensitive({
-              token1: t,
-              token2: item.baseInfo?.toToken,
-            }),
-          ),
-      );
-    }
     const pendingData =
       filterData?.filter((item) =>
         SWAP_HISTORY_PENDING_STATUSES.includes(item.status),
@@ -212,7 +191,6 @@ const SwapMarketHistoryList = ({
     return result;
   }, [
     effectiveProtocol,
-    filterToken,
     intl,
     limitOrders,
     protocol,
