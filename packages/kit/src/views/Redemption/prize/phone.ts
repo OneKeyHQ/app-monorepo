@@ -14,13 +14,14 @@ import type { PhoneNumber } from 'libphonenumber-js/min';
 // digit groups earlier (`030,1234,5678`).
 const WORD_EXTENSION =
   /^([\s\S]*\d)[\s,;/-]*(?:ext(?:ension)?\.?(?:\s*=)?|x)\s*\d+\s*$/i;
-const SYMBOL_EXTENSION = /^([\s\S]*\d)\s*([#,])\s*\d+\s*$/;
+// A run of pause commas (`,,123`) counts as one marker.
+const SYMBOL_EXTENSION = /^([\s\S]*\d)\s*(#+|,+)\s*\d+\s*$/;
 
 function stripExtension(text: string): string {
   const word = WORD_EXTENSION.exec(text);
   if (word) return word[1];
   const symbol = SYMBOL_EXTENSION.exec(text);
-  if (symbol && !symbol[1].includes(symbol[2])) return symbol[1];
+  if (symbol && !symbol[1].includes(symbol[2][0])) return symbol[1];
   return text;
 }
 

@@ -78,6 +78,13 @@ describe('prize claim phone numbers', () => {
     expect(submitted('DE', '+49', typed)).toBe('+493012345678');
   });
 
+  it('drops an extension after a run of pause commas', () => {
+    expect(cleanPhoneInput('+1 415 555 0123,,123456')).toBe('+14155550123');
+    expect(submitted('US', '+1', '+1 415 555 0123,,123456')).toBe(
+      '+14155550123',
+    );
+  });
+
   it('keeps # and , that separate digit groups', () => {
     expect(cleanPhoneInput('030,1234,5678')).toBe('03012345678');
     expect(cleanPhoneInput('030#1234#5678')).toBe('03012345678');
