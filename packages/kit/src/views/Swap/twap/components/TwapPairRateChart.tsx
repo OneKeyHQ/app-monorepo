@@ -43,19 +43,23 @@ import type { resolveTwapChartProtection } from '../utils/twapDisplayUtils';
 
 // Both the magnitude and the spread matter: stable pairs can move by
 // less than 0.0001 over the entire visible window.
-function getPriceFormatBase(low: number, high: number) {
-  if (!Number.isFinite(low) || low <= 0) return 10_000;
+function getPriceFormat(low: number, high: number) {
+  if (!Number.isFinite(low) || low <= 0) {
+    return { formatBase: 10_000, significantDigits: 8 };
+  }
   const spread = high - low;
   const decimals = Math.max(4, Math.ceil(-Math.log10(low)) + 4);
-  // Keep room for ten tick steps, without repeating eight-digit labels.
+  const magnitude = Math.floor(Math.log10(high));
   const tickDecimals =
     spread > 0
-      ? Math.min(
-          1 - Math.floor(Math.log10(spread)),
-          7 - Math.floor(Math.log10(high)),
-        )
+      ? Math.min(1 - Math.floor(Math.log10(spread)), 11 - magnitude)
       : 0;
-  return 10 ** Math.min(14, Math.max(decimals, tickDecimals));
+  const significantDigits =
+    spread > 0 ? Math.max(8, magnitude + tickDecimals + 1) : 8;
+  return {
+    formatBase: 10 ** Math.min(14, Math.max(decimals, tickDecimals)),
+    significantDigits,
+  };
 }
 
 // Align with the default 584px form, excluding the notice below the card.
@@ -89,15 +93,6 @@ export function TwapPairRateChart({
 }: ITwapRateChartProps & { chartHeight?: number }) {
   const intl = useIntl();
   const theme = useTheme();
-  const formatRate = useMemo(() => {
-    const formatter = new Intl.NumberFormat(intl.locale, {
-      maximumSignificantDigits: 8,
-    });
-    return (value: number) =>
-      value > 0 && (value < 1e-7 || value >= 1e9)
-        ? value.toExponential(7)
-        : formatter.format(value);
-  }, [intl.locale]);
   const [range, setRange] = useState<ITwapPairRateRange>('1W');
   const [plotWidth, setPlotWidth] = useState(0);
   const [edgeLabelWidth, setEdgeLabelWidth] = useState(0);
@@ -131,7 +126,7 @@ export function TwapPairRateChart({
     protection?.priceText && !compactEstimate
       ? formatLocalizedNumberString(protection.priceText)
       : undefined;
-  const { low, high, plotScale, plotPoints, formatBase } = useMemo(() => {
+  const { low, high, plotScale, plotPoints, format } = useMemo(() => {
     let min = Infinity;
     let max = -Infinity;
     for (const [, price] of points ?? []) {
@@ -154,9 +149,19 @@ export function TwapPairRateChart({
               time,
               price * scale,
             ]),
-      formatBase: getPriceFormatBase(min * scale, max * scale),
+      format: getPriceFormat(min * scale, max * scale),
     };
   }, [points]);
+  const { formatBase, significantDigits } = format;
+  const formatRate = useMemo(() => {
+    const formatter = new Intl.NumberFormat(intl.locale, {
+      maximumSignificantDigits: significantDigits,
+    });
+    return (value: number) =>
+      value > 0 && (value < 1e-7 || value >= 1e9)
+        ? value.toExponential(significantDigits - 1)
+        : formatter.format(value);
+  }, [intl.locale, significantDigits]);
   const plotLimit = limit === undefined ? undefined : limit * plotScale;
   const formatChartValue = useCallback(
     (value: number) =>

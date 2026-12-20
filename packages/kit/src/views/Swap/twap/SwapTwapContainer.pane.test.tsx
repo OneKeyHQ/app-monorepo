@@ -463,6 +463,19 @@ describe('the TWAP orders on a tablet', () => {
     expect(chart.dataset.ticks).toBe('1.0000000e-16|1.2000000e-16');
   });
 
+  it('distinguishes stable pair prices closer than eight significant digits', () => {
+    mockPoints = [
+      [100, 1 / 1.000_000_02],
+      [200, 1 / 1.000_000_03],
+    ];
+    render(container(LANDSCAPE));
+    const chart = screen.getByTestId('desktop rate');
+    expect(chart.dataset.ticks).toBe('1.00000002|1.00000003');
+    expect(
+      Number(chart.dataset.spread) * Number(chart.dataset.base),
+    ).toBeGreaterThan(5);
+  });
+
   it('allows multiple ticks even when a stable pair moves by less than 0.0001', () => {
     mockPoints = [
       [100, 1.000_021],

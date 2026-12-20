@@ -1,6 +1,9 @@
 import { forwardRef, useMemo, useRef, useState } from 'react';
 
+import { useIntl } from 'react-intl';
+
 import {
+  ButtonFrame,
   Icon,
   Input,
   SizableText,
@@ -10,6 +13,7 @@ import {
   getFontSize,
 } from '@onekeyhq/components';
 import type { IInputRef } from '@onekeyhq/components';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { ISwapTokenBase } from '@onekeyhq/shared/types/swap/types';
 
@@ -231,6 +235,8 @@ const LimitRateInput = ({
   onBlur,
   testID,
 }: ILimitRateInputProps) => {
+  const intl = useIntl();
+  const ReverseButton = compact ? ButtonFrame : XStack;
   const compactNarrow = Boolean(compact && narrow);
   const currency = useMemo(
     () => ({
@@ -321,9 +327,20 @@ const LimitRateInput = ({
         </XStack>
       )}
       {toTokenInfo ? (
-        <XStack
+        <ReverseButton
           testID={testID ? `${testID}-reverse` : undefined}
           {...(compact && {
+            accessibilityLabel: `${intl.formatMessage({ id: ETranslations.global_switch })} ${currency.to}/${currency.from}`,
+            focusable: true,
+            bg: '$transparent',
+            borderWidth: 0,
+            borderRadius: '$1',
+            p: '$0',
+            focusVisibleStyle: {
+              outlineColor: '$focusRing',
+              outlineWidth: 2,
+              outlineStyle: 'solid',
+            },
             maxWidth: wrapPrefix ? '48%' : unitWidth,
             minHeight: 36,
             hitSlop: { top: 6, bottom: 6, left: hitSlop, right: hitSlop },
@@ -345,7 +362,7 @@ const LimitRateInput = ({
             {currency.to}
           </SizableText>
           <Icon name="RepeatOutline" size="$2.5" />
-        </XStack>
+        </ReverseButton>
       ) : null}
     </XStack>
   );

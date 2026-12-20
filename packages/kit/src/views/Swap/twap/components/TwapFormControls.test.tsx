@@ -194,7 +194,23 @@ jest.mock('@onekeyhq/components', () => {
   }
   return {
     Button: MockBox,
-    ButtonFrame: MockBox,
+    ButtonFrame: ({
+      children,
+      onPress,
+      testID,
+      accessibilityLabel,
+      hitSlop,
+    }: Parameters<typeof MockBox>[0]) => (
+      <button
+        type="button"
+        data-testid={testID}
+        aria-label={accessibilityLabel}
+        data-hit-slop={hitSlop ? JSON.stringify(hitSlop) : undefined}
+        onClick={onPress}
+      >
+        {children}
+      </button>
+    ),
     Checkbox: MockBox,
     Icon: ({ name }: { name?: string }) => (
       <span data-testid={name ? `icon-${name}` : undefined} />
@@ -232,6 +248,7 @@ jest.mock('react-intl', () => {
       ) => {
         if (id === 'swap_twap_price_protection__title') return mockMessages[id];
         if (
+          id === ETranslations.global_switch ||
           id === 'swap_twap_price_protection_high__desc' ||
           id === 'swap_twap_min_rate_protection__msg' ||
           id === 'swap_twap_max_rate_protection__msg' ||
@@ -552,6 +569,20 @@ describe('TwapPriceProtectionCard', () => {
     expect(screen.getByLabelText(`${title} (USDC/WETH)`)).toBe(rate());
   });
 
+  it('switches the rate direction with the keyboard and announces the destination pair', async () => {
+    const user = userEvent.setup();
+    render(<ControlledProtection />);
+    await user.click(rate());
+    await user.tab();
+    const button = screen.getByRole('button', { name: 'Switch USDC/WETH' });
+    expect(document.activeElement).toBe(button);
+    await user.keyboard('{Enter}');
+    expect(button.getAttribute('aria-label')).toBe('Switch WETH/USDC');
+    expect(Number(rate().value)).toBeCloseTo(1 / 1900, 10);
+    await user.keyboard(' ');
+    expect(rate().value).toBe('1900');
+  });
+
   it('rejects ambiguous pasted grouping without losing decimal-comma input', () => {
     render(<ControlledProtection />);
     change(rate(), '1,755');
@@ -659,6 +690,20 @@ describe('TwapPriceProtectionCard', () => {
     expect(bound()).toBe('0.000625');
     fireEvent.click(screen.getByText('WETH'));
     expect(rate().value).toBe('1600');
+  });
+
+  it('locks a re-entered market estimate when the market price changes', () => {
+    const view = render(<ControlledProtection />);
+    const initial = rate().value;
+    expect(initial).toBe('1900');
+    change(rate(), '');
+    change(rate(), initial);
+    fireEvent.blur(rate());
+    view.rerender(
+      <ControlledProtection fromToken={{ ...weth, price: '2500' }} />,
+    );
+    expect(rate().value).toBe(initial);
+    expect(bound()).toBe(initial);
   });
 
   it('keeps the entered rate across blur and inversion without a percent round trip', () => {

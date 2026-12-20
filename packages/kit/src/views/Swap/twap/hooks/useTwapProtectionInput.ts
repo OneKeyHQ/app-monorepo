@@ -294,7 +294,9 @@ export function useTwapProtectionInput({
       if (!rateEditable) return;
       // Reformatting a rounded inverse must never replace the exact target,
       // even after a poll pushes the target outside the permitted range.
-      displayOnly = new BigNumber(text).eq(view.displayedRate);
+      displayOnly =
+        (!!protectionRate || !bound?.estimated) &&
+        new BigNumber(text).eq(view.displayedRate);
     }
     setDraft({ field, text, toIsBase, pairKey, displayOnly });
   };
