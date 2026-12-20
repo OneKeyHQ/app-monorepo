@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 
 import { forwardRef, useEffect } from 'react';
-import type { MouseEvent, ReactNode, TouchEvent } from 'react';
+import type { MouseEvent, PointerEvent, ReactNode, TouchEvent } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
@@ -25,6 +25,8 @@ type IBoxProps = {
   'aria-label'?: string;
   onLayout?: (event: { nativeEvent: { layout: { width: number } } }) => void;
   onPress?: (event: MouseEvent) => void;
+  onPointerDown?: (event: PointerEvent) => void;
+  onPointerMove?: (event: PointerEvent) => void;
   onTouchStart?: (event: TouchEvent) => void;
   onTouchMove?: (event: TouchEvent) => void;
   onTouchEnd?: (event: TouchEvent) => void;
@@ -45,6 +47,8 @@ jest.mock('@onekeyhq/components', () => {
         'aria-label': label,
         onLayout,
         onPress,
+        onPointerDown,
+        onPointerMove,
         onTouchStart,
         onTouchMove,
         onTouchEnd,
@@ -64,6 +68,8 @@ jest.mock('@onekeyhq/components', () => {
           data-testid={testID}
           aria-label={label}
           onClick={onPress}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
           onTouchStart={onTouchStart}
           onTouchMove={onTouchMove}
           onTouchEnd={onTouchEnd}
@@ -358,6 +364,22 @@ describe('dragging the front card of the phone deck on web', () => {
     expect(frontCardX()).toBe('-60px');
     pointer('pointerup', { ...ME, x: 190, t: 500 });
     expect(frontCardX()).toBe('0px');
+  });
+
+  it('does not open it on release, also when a second finger came down', () => {
+    const press = () =>
+      fireEvent.click(screen.getByTestId('home-wallet-banner-stack-top'));
+    mockOpenBanner.mockClear();
+    pointer('pointerdown', { ...SECOND_FINGER, x: 100, t: 200 });
+    pointer('pointerup', { ...ME, x: 200, t: 300 });
+    pointer('pointerup', { ...SECOND_FINGER, x: 100, t: 350 });
+    press();
+    expect(mockOpenBanner).not.toHaveBeenCalled();
+    // The next tap is a press of its own.
+    pointer('pointerdown', { ...ME, x: 250, t: 900 });
+    pointer('pointerup', { ...ME, x: 250, t: 950 });
+    press();
+    expect(mockOpenBanner).toHaveBeenCalledTimes(1);
   });
 
   it('puts it back when its own finger is taken away, not another', () => {

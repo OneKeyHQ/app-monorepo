@@ -884,6 +884,8 @@ type IStackSwapMotion = {
   easing: (t: number) => number;
 };
 
+type IStackPointer = Pick<PointerEvent, 'isPrimary' | 'clientX' | 'clientY'>;
+
 // One card of the deck, drawn from its values; the deck moves them. Only the
 // front card can be pressed, focused or read out; the ones behind show their
 // edges.
@@ -1078,11 +1080,14 @@ function BannerStackCard({
               }),
               transition: 'popoverQuick',
               animateOnly: ANIMATE_ONLY_SHADOW,
-              // A mouse drag sends no touch events on web.
-              onPointerDown: (e: { clientX: number; clientY: number }) =>
-                trackStart(e.clientX, e.clientY),
-              onPointerMove: (e: { clientX: number; clientY: number }) =>
-                trackMove(e.clientX, e.clientY),
+              // A mouse drag sends no touch events on web. A second finger is
+              // no new press here either.
+              onPointerDown: (e: IStackPointer) => {
+                if (e.isPrimary) trackStart(e.clientX, e.clientY);
+              },
+              onPointerMove: (e: IStackPointer) => {
+                if (e.isPrimary) trackMove(e.clientX, e.clientY);
+              },
             } as const))}
         onPress={handlePress}
         userSelect="none"
