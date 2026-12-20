@@ -1,4 +1,8 @@
-import { getReferenceLabelLayout } from './referenceLineLabel';
+import {
+  ZONE_LABEL_GAP,
+  getReferenceLabelLayout,
+  getZoneLabelRows,
+} from './referenceLineLabel';
 
 import type { ILightweightChartReferenceLine } from '../types';
 import type {
@@ -27,24 +31,76 @@ export function createReferenceLineHoverZone({
   getTailX: () => number | null;
 }) {
   const above = zone?.side === 'above';
-  const labelGap = 6;
-  // Share the label's vertical bounds with the historical price tooltip.
+  const rowHeight = layout.fontSize + 3;
+  let measured:
+    | {
+        width: number;
+        height: number;
+        right: number;
+        rows: ReturnType<typeof getZoneLabelRows>;
+      }
+    | undefined;
+  // Use the same measured rows for painting and historical tooltip avoidance.
   const getPlacement = () => {
     const pointer = getPointerY();
-    if (!zone || pointer === undefined) return undefined;
+    if (!zone || !measured || pointer === undefined) return undefined;
+    const { width, height, right, rows } = measured;
     const coordinate = getLineY();
-    if (coordinate === null) return undefined;
+    const tail = getTailX();
+    if (
+      coordinate === null ||
+      tail === null ||
+      right <= 0 ||
+      Math.min(width, tail) !== right
+    )
+      return undefined;
     const line = Math.round(coordinate);
     const y = Math.round(pointer);
-    if (above ? y >= line : y <= line) return undefined;
-    const top = above ? line - labelGap - layout.fontSize : line + labelGap;
-    return { line, y, label: { top, bottom: top + layout.fontSize } };
+    if (
+      line <= 0 ||
+      line >= height ||
+      y < 0 ||
+      y > height ||
+      (above ? y >= line : y <= line)
+    )
+      return undefined;
+    const textHeight = rows.length * rowHeight - 3;
+    const top = above
+      ? line - ZONE_LABEL_GAP - textHeight
+      : line + ZONE_LABEL_GAP;
+    const bottom = top + textHeight;
+    const label =
+      rows.length && top >= 0 && bottom <= height ? { top, bottom } : undefined;
+    return { line, right, rows, label };
   };
 
   const view: IPrimitivePaneView = {
     zOrder: () => 'top',
     renderer: () => ({
       draw(target) {
+        if (zone) {
+          target.useMediaCoordinateSpace(
+            ({ context, mediaSize: { width, height } }) => {
+              const right = Math.min(width, getTailX() ?? 0);
+              if (
+                measured?.right !== right ||
+                measured.width !== width ||
+                measured.height !== height
+              ) {
+                context.save();
+                context.font = `500 ${layout.fontSize}px ${layout.fontFamily}`;
+                const rows = getZoneLabelRows(
+                  zone.label,
+                  0,
+                  right,
+                  (text) => context.measureText(text).width,
+                );
+                context.restore();
+                measured = { width, height, right, rows };
+              }
+            },
+          );
+        }
         if (inlineLabel && getPointerY() === undefined) {
           const lineY = getLineY();
           if (lineY === null) return;
@@ -81,27 +137,26 @@ export function createReferenceLineHoverZone({
         }
         const placement = getPlacement();
         if (!zone || !placement) return;
-        const { line, y, label } = placement;
-        const tailX = getTailX();
-        if (tailX === null || tailX <= 0) return;
-
-        target.useMediaCoordinateSpace(({ context, mediaSize }) => {
-          const { width, height } = mediaSize;
-          if (line <= 0 || line >= height || y < 0 || y > height) return;
-          const right = Math.min(width, tailX);
+        const { line, right, rows, label } = placement;
+        target.useMediaCoordinateSpace(({ context, mediaSize: { height } }) => {
           const zoneHeight = above ? line : height - line;
           context.save();
           context.fillStyle = color;
           context.globalAlpha = 0.08;
           context.fillRect(0, above ? 0 : line, right, zoneHeight);
-          const labelRight = right - labelGap;
-          if (labelRight > 0 && label.top >= 0 && label.bottom <= height) {
+          if (label) {
             context.globalAlpha = 1;
             context.fillStyle = zone.labelColor;
             context.font = `500 ${layout.fontSize}px ${layout.fontFamily}`;
             context.textAlign = 'right';
             context.textBaseline = 'top';
-            context.fillText(zone.label, labelRight, label.top, labelRight);
+            rows.forEach(({ text }, index) =>
+              context.fillText(
+                text,
+                right - ZONE_LABEL_GAP,
+                label.top + index * rowHeight,
+              ),
+            );
           }
           context.restore();
         });

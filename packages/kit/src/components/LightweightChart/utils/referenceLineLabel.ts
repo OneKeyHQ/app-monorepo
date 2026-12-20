@@ -84,3 +84,41 @@ export function getReferenceLabelLayout(
   const at = split < 0 ? text.indexOf(' ') : split;
   return layout([text.slice(0, at), text.slice(at + 1)]);
 }
+
+export const ZONE_LABEL_GAP = 6;
+
+// Measure once in the scene builder. Scrubbing only positions the prepared rows.
+export function getZoneLabelRows(
+  text: string,
+  left: number,
+  right: number,
+  measure: (text: string) => number,
+) {
+  const rows: { text: string; x: number }[] = [];
+  const minX = left + ZONE_LABEL_GAP;
+  const fit = (value: string) => ({
+    text: value,
+    x: right - ZONE_LABEL_GAP - measure(value),
+  });
+  if (!text) return [];
+  const single = fit(text);
+  if (single.x >= minX) {
+    return [single];
+  }
+  const spaced = text.includes(' ');
+  let row = fit('');
+  for (const part of spaced ? text.split(' ') : Array.from(text)) {
+    const next = fit(
+      row.text && spaced ? `${row.text} ${part}` : row.text + part,
+    );
+    if (next.x >= minX) {
+      row = next;
+    } else {
+      if (row.text) rows.push(row);
+      row = fit(part);
+      if (row.x < minX) return [];
+    }
+  }
+  rows.push(row);
+  return rows;
+}

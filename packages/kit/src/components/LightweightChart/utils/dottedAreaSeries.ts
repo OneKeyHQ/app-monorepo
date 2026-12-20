@@ -65,6 +65,8 @@ export interface IDottedAreaSeriesOptions extends CustomSeriesOptions {
   lineColor: string;
   lineWidth: number;
   priceZone?: ILightweightChartPriceZone;
+  // The chart library ignores undefined values when merging partial options.
+  priceZoneEnabled?: boolean;
   patternColor: string;
   patternOpacity: number;
   // The dots' opacity at the bottom of the plot; they fade to it from
@@ -224,7 +226,8 @@ class DottedAreaPaneRenderer implements ICustomSeriesPaneRenderer {
       );
       const minY = Math.max(0, Math.min(...points.map((point) => point.y)));
 
-      const zone = options.priceZone;
+      const zone =
+        options.priceZoneEnabled === false ? undefined : options.priceZone;
       const zoneY = zone ? priceConverter(zone.price) : null;
       const verticalPaint = (topColor: string, bottomColor?: string) => {
         const top = bottomColor === undefined ? 0 : minY;

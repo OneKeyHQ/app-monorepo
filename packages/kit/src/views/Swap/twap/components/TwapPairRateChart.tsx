@@ -42,11 +42,8 @@ import type { resolveTwapChartProtection } from '../utils/twapDisplayUtils';
 
 // Both the magnitude and the spread matter: stable pairs can move by
 // less than 0.0001 over the entire visible window.
-function getPriceFormatBase(points: IMarketTokenChart) {
-  const values = points.map(([, value]) => value);
-  const low = Math.min(...values);
+function getPriceFormatBase(low: number, high: number) {
   if (!Number.isFinite(low) || low <= 0) return 10_000;
-  const high = Math.max(...values);
   const spread = high - low;
   const decimals = Math.max(4, Math.ceil(-Math.log10(low)) + 4);
   // Keep room for ten tick steps, without repeating eight-digit labels.
@@ -97,7 +94,7 @@ export function TwapPairRateChart({
     });
     return (value: number) =>
       value > 0 && (value < 1e-7 || value >= 1e9)
-        ? value.toExponential(5)
+        ? value.toExponential(7)
         : formatter.format(value);
   }, [intl.locale]);
   const [range, setRange] = useState<ITwapPairRateRange>('1W');
@@ -138,17 +135,20 @@ export function TwapPairRateChart({
       boundText && value === limit ? boundText : formatRate(value),
     [boundText, limit, formatRate],
   );
-  const edge = useMemo(() => {
-    if (!points || !limit) return undefined;
-    const prices = points.map(([, price]) => price);
-    const low = Math.min(...prices);
-    const high = Math.max(...prices);
-    // Keep at least a third of the vertical range for the market itself.
-    const padding = (high - low) * 2;
-    if (limit < low - padding) return 'bottom';
-    if (limit > high + padding) return 'top';
-    return undefined;
-  }, [limit, points]);
+  const { low, high, formatBase } = useMemo(() => {
+    let min = Infinity;
+    let max = -Infinity;
+    for (const [, price] of points ?? []) {
+      min = Math.min(min, price);
+      max = Math.max(max, price);
+    }
+    return { low: min, high: max, formatBase: getPriceFormatBase(min, max) };
+  }, [points]);
+  // Keep at least a third of the vertical range for the market itself.
+  const padding = (high - low) * 2;
+  let edge: 'top' | 'bottom' | undefined;
+  if (limit && limit < low - padding) edge = 'bottom';
+  if (limit && limit > high + padding) edge = 'top';
   // Keep the split even when the protection label is pinned outside the plot.
   const priceZone = useMemo<ILightweightChartPriceZone | undefined>(
     () =>
@@ -250,9 +250,9 @@ export function TwapPairRateChart({
             valueFormatter={formatChartValue}
             compactPriceAxis={platformEnv.isNative}
             timeScaleRightOffsetPixels={platformEnv.isNative ? 4 : undefined}
-            onPlotWidthChange={edge ? setPlotWidth : undefined}
+            onPlotWidthChange={setPlotWidth}
             priceScaleMinimumWidth={edge ? edgeLabelWidth : undefined}
-            priceFormatBase={getPriceFormatBase(points)}
+            priceFormatBase={formatBase}
             trend={last >= first ? 'up' : 'down'}
             showCurrentPriceLabel
             hoverLabelLargePrice

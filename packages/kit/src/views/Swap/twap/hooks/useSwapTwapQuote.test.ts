@@ -17,6 +17,7 @@ import {
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import { useSwapTwapQuote } from './useSwapTwapQuote';
+import { useTwapProtectionInput } from './useTwapProtectionInput';
 
 const mockFetchTwapQuote = jest.fn<
   Promise<ISwapTwapQuoteResult | undefined>,
@@ -86,7 +87,9 @@ const mockSetProtectionRate = (rate: typeof mockProtectionRate) => {
   mockProtectionRate = rate;
 };
 let mockPriceProtectionEdited = false;
-let mockPriceProtectionConfirmed = false;
+let mockPriceProtectionConfirmed:
+  | { orderKey: string; maxPercent: number }
+  | undefined;
 let mockToTokenAmount = { value: '', isInput: false };
 const mockUserAddress = '0x99f0000000000000000000000000000000000001';
 let mockRecipient = mockUserAddress;
@@ -104,9 +107,11 @@ const mockSetPriceProtectionPercent = jest.fn((next: number) => {
 const mockSetPriceProtectionEdited = jest.fn((next: boolean) => {
   mockPriceProtectionEdited = next;
 });
-const mockSetPriceProtectionConfirmed = jest.fn((next: boolean) => {
-  mockPriceProtectionConfirmed = next;
-});
+const mockSetPriceProtectionConfirmed = jest.fn(
+  (next: typeof mockPriceProtectionConfirmed) => {
+    mockPriceProtectionConfirmed = next;
+  },
+);
 const mockSetToTokenAmount = jest.fn(
   (
     updater:
@@ -122,6 +127,10 @@ const mockSetToTokenAmount = jest.fn(
 );
 
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
+  useSwapTwapProtectionDraftAtom: () =>
+    jest.requireActual<typeof import('react')>('react').useState(undefined),
+  useSwapTwapRateInvertedAtom: () =>
+    jest.requireActual<typeof import('react')>('react').useState(false),
   useSwapTypeSwitchAtom: () => [ESwapTabSwitchType.TWAP],
   useSwapSelectFromTokenAtom: () => [mockFromToken],
   useSwapSelectToTokenAtom: () => [mockToToken],
@@ -254,7 +263,7 @@ describe('useSwapTwapQuote', () => {
     mockPriceProtectionPercent = 5;
     mockProtectionRate = undefined;
     mockPriceProtectionEdited = false;
-    mockPriceProtectionConfirmed = false;
+    mockPriceProtectionConfirmed = undefined;
     mockToTokenAmount = { value: '', isInput: false };
     mockRecipient = mockUserAddress;
     mockAccountId = 'acc-1';
@@ -262,6 +271,237 @@ describe('useSwapTwapQuote', () => {
 
   afterEach(() => {
     jest.useRealTimers();
+  });
+
+  it('retries a fixed target on interval change after a transient wrap-only quote', async () => {
+    mockFromToken = ethToken;
+    mockToToken = usdcToken;
+    const full = (params: ISwapTwapQuoteParams) => {
+      const minPartLimit = getSwapTwapMinPartLimit({
+        toAmount: '6000',
+        toDecimals: 6,
+        priceProtectionPercent: params.priceProtectionPercent,
+        numberOfParts: 2,
+      });
+      const schedule = {
+        ...buildScheduledQuote(params, minPartLimit).quoteResultCtx?.cowTwap,
+        partSellAmount: '1500000000000000000',
+        totalSellAmount: '3000000000000000000',
+      };
+      const ctx = { cowTwap: schedule };
+      return {
+        ...buildScheduledQuote(params, minPartLimit),
+        fromTokenInfo: wethToken,
+        toTokenInfo: usdcToken,
+        shouldWrappedToken: wethToken,
+        toAmount: '6000',
+        quoteResultCtx: ctx,
+        raw: { quoteResultCtx: ctx },
+      } as ISwapTwapQuoteResult;
+    };
+    const wrapOnly = {
+      ...buildQuoteResult(''),
+      fromTokenInfo: ethToken,
+      toTokenInfo: usdcToken,
+      shouldWrappedToken: wethToken,
+      toAmount: undefined,
+    };
+    mockFetchTwapQuote
+      .mockImplementationOnce(async (p) => full(p))
+      .mockResolvedValueOnce(wrapOnly)
+      .mockImplementation(async (p) => full(p));
+    const { result, rerender } = renderHook(() => useSwapTwapQuote());
+    await flushQuoteDebounce();
+    act(() =>
+      result.current.handlePriceProtectionChange(5, true, {
+        rate: '1900',
+        toIsBase: false,
+      }),
+    );
+    rerender();
+    expect(result.current.quote?.quoteResultCtx?.cowTwap?.minPartLimit).toBe(
+      '2850000000',
+    );
+    await act(async () => {
+      result.current.refreshQuote();
+      await Promise.resolve();
+    });
+    expect(result.current.quote).toBeUndefined();
+    mockIntervalSeconds = 14_400;
+    rerender();
+    await flushQuoteDebounce();
+    expect(mockFetchTwapQuote).toHaveBeenCalledTimes(3);
+    expect(result.current.quote?.quoteResultCtx?.cowTwap?.minPartLimit).toBe(
+      '2850000000',
+    );
+    expect(mockFetchTwapQuote).toHaveBeenLastCalledWith(
+      expect.objectContaining({ timeBetweenParts: 14_400 }),
+    );
+  });
+
+  function useForm() {
+    const q = useSwapTwapQuote();
+    const input = useTwapProtectionInput({
+      ...q,
+      onPriceProtectionChange: q.handlePriceProtectionChange,
+    });
+    return { q, input };
+  }
+
+  function mockTotal(initial: string) {
+    let toAmount = initial;
+    mockFetchTwapQuote.mockImplementation(async (params) => ({
+      ...buildScheduledQuote(
+        params,
+        getSwapTwapMinPartLimit({
+          toAmount,
+          toDecimals: 18,
+          numberOfParts: 2,
+          priceProtectionPercent: params.priceProtectionPercent,
+        }),
+      ),
+      toAmount,
+    }));
+    return async (total: string) => {
+      toAmount = total;
+      await act(async () => {
+        jest.advanceTimersByTime(15_000);
+        await Promise.resolve();
+      });
+    };
+  }
+
+  it('preserves a locked minimum through equivalent percent edits and polls up to the confirmed ceiling', async () => {
+    const poll = mockTotal('0.0025');
+    const { result, rerender } = renderHook(useForm);
+    await flushQuoteDebounce();
+    act(() => result.current.input.change('rate', '1500.01'));
+    rerender();
+    act(() => result.current.input.blur('rate'));
+    act(() => result.current.q.setPriceProtectionConfirmed(true));
+    rerender();
+    const minimum = () =>
+      result.current.q.quote?.quoteResultCtx?.cowTwap?.minPartLimit;
+    const original = minimum();
+    expect(original).toBeDefined();
+    expect(result.current.input.percent).toBe('20.01');
+    // Choose a rate whose derived percentage ends in a zero.
+    act(() => result.current.input.change('rate', '1501.8'));
+    rerender();
+    act(() => result.current.input.blur('rate'));
+    expect(result.current.q.priceProtectionConfirmed).toBe(false);
+    expect(result.current.input.percent).toBe('20.1');
+    act(() => result.current.q.setPriceProtectionConfirmed(true));
+    rerender();
+    const locked = minimum();
+    expect(locked).toBeDefined();
+    expect(locked).not.toBe(original);
+    act(() => result.current.input.change('percent', '20.10'));
+    rerender();
+    act(() => result.current.input.blur('percent'));
+    for (const total of ['0.00245', '0.0025']) {
+      await poll(total);
+      rerender();
+      expect(result.current.q.priceProtectionConfirmed).toBe(true);
+      expect(result.current.input.rate).toBe('1501.8');
+      expect(minimum()).toBe(locked);
+      expect(result.current.q.quote?.raw.quoteResultCtx).toMatchObject({
+        cowTwap: { minPartLimit: locked },
+      });
+    }
+    await poll('0.00251');
+    expect(result.current.q.priceProtectionConfirmed).toBe(false);
+    expect(result.current.q.formError).toBe(
+      ESwapTwapFormError.PROTECTION_NOT_CONFIRMED,
+    );
+    await poll('0.0025');
+    expect(result.current.q.priceProtectionConfirmed).toBe(false);
+  });
+
+  it('does not revive confirmation after a fixed rate leaves the valid protection range', async () => {
+    const poll = mockTotal('0.0025');
+    const { result, rerender } = renderHook(() => useSwapTwapQuote());
+    await flushQuoteDebounce();
+    act(() =>
+      result.current.handlePriceProtectionChange(20, true, {
+        rate: '1500',
+        toIsBase: true,
+      }),
+    );
+    rerender();
+    act(() => result.current.setPriceProtectionConfirmed(true));
+    rerender();
+    expect(result.current.priceProtectionConfirmed).toBe(true);
+    await poll('0.0019');
+    expect(result.current.quote).toBeUndefined();
+    await poll('0.0025');
+    expect(result.current.priceProtectionConfirmed).toBe(false);
+    expect(result.current.formError).toBe(
+      ESwapTwapFormError.PROTECTION_NOT_CONFIRMED,
+    );
+  });
+
+  it.each(['amount', 'parts', 'interval', 'recipient', 'account'])(
+    'invalidates confirmation when %s changes',
+    async (field) => {
+      mockTotal('0.0025');
+      const { result, rerender } = renderHook(() => useSwapTwapQuote());
+      await flushQuoteDebounce();
+      act(() => result.current.handlePriceProtectionChange(26));
+      rerender();
+      act(() => result.current.setPriceProtectionConfirmed(true));
+      rerender();
+      expect(result.current.priceProtectionConfirmed).toBe(true);
+      if (field === 'amount') mockFromAmount = '4';
+      if (field === 'parts') mockNumberOfParts = 3;
+      if (field === 'interval') mockIntervalSeconds = 7200;
+      if (field === 'recipient') mockRecipient = '0x123';
+      if (field === 'account') mockAccountId = 'other';
+      rerender();
+      expect(result.current.priceProtectionConfirmed).toBe(false);
+      expect(mockPriceProtectionConfirmed).toBeUndefined();
+    },
+  );
+
+  it('allows a valid correction after a poll moves a locked inverse out of range', async () => {
+    const poll = mockTotal('0.002128');
+    const { result, rerender } = renderHook(useForm);
+    await flushQuoteDebounce();
+    act(result.current.input.reverse);
+    act(() => result.current.input.change('rate', '0.00050000000001'));
+    rerender();
+    act(() => result.current.input.blur('rate'));
+    await poll('0.001500150015001501');
+    act(result.current.input.reverse);
+    expect(result.current.input.visibleError).toBe('minProtection');
+    expect(result.current.input.rate).not.toBe('2000');
+    act(() => result.current.input.change('rate', ''));
+    act(() => result.current.input.change('rate', '2000'));
+    rerender();
+    act(() => result.current.input.blur('rate'));
+    expect(result.current.input.invalid).toBe(false);
+    expect(result.current.input.rate).toBe('2000');
+    expect(result.current.input.percent).toBe('0.02');
+  });
+
+  it('loads only the dependent field while re-quoting and stops on error', async () => {
+    mockTotal('0.002128');
+    const { result, rerender } = renderHook(useForm);
+    expect(result.current.input.loadingRate).toBe(true);
+    await flushQuoteDebounce();
+    expect(result.current.input.loadingRate).toBe(false);
+    act(() => result.current.input.change('rate', '1511'));
+    rerender();
+    act(() => result.current.input.blur('rate'));
+    mockNumberOfParts = 3;
+    mockFetchTwapQuote.mockResolvedValueOnce(buildErrorAnswer('failed'));
+    rerender();
+    expect(result.current.input.loadingPercent).toBe(true);
+    expect(result.current.input.rate).toBe('1511');
+    expect(result.current.input.protection).toBeUndefined();
+    expect(result.current.q.quote).toBeUndefined();
+    await flushQuoteDebounce();
+    expect(result.current.input.loadingPercent).toBe(false);
   });
 
   it('keeps automatic protection tied to duration when a restored order has no saved percent', () => {
@@ -592,7 +832,8 @@ describe('useSwapTwapQuote', () => {
         await Promise.resolve();
       });
     };
-    mockPriceProtectionConfirmed = true;
+    act(() => result.current.setPriceProtectionConfirmed(true));
+    rerender();
     await refresh('0.0025');
     expect(result.current.priceProtectionPercent).toBe(20);
     expect(result.current.priceProtectionConfirmed).toBe(false);
@@ -623,11 +864,12 @@ describe('useSwapTwapQuote', () => {
     );
     rerender();
     expect(result.current.quote).toBeUndefined();
-    mockPriceProtectionConfirmed = true;
+    act(() => result.current.setPriceProtectionConfirmed(true));
+    rerender();
     mockToToken = daiToken;
     rerender();
     expect(result.current.protectionRate).toBeUndefined();
-    expect(mockPriceProtectionConfirmed).toBe(false);
+    expect(mockPriceProtectionConfirmed).toBeUndefined();
     mockToToken = ethToken;
     rerender();
     expect(result.current.protectionRate).toBeUndefined();

@@ -47,12 +47,141 @@ function getInputError(
   return undefined;
 }
 
+function formatProtectionRate(
+  target: ITwapProtectionRate,
+  toIsBase: boolean,
+  invalid: boolean,
+) {
+  // Preserve the distinction between an out-of-range inverse and a valid boundary.
+  return getTwapProtectionRateText(
+    target,
+    toIsBase,
+    invalid ? new BigNumber(target.rate).precision() + 1 : undefined,
+  );
+}
+
+function resolveProtectionView({
+  draft,
+  protectionRate,
+  priceProtectionPercent,
+  context,
+  bound,
+  toIsBase,
+}: {
+  draft: ReturnType<typeof useSwapTwapProtectionDraftAtom>[0];
+  protectionRate?: ITwapProtectionRate;
+  priceProtectionPercent: number;
+  context?: Parameters<typeof getTwapProtectionReference>[0];
+  bound: ReturnType<typeof resolveTwapChartProtection>;
+  toIsBase: boolean;
+}) {
+  const rawError = draft && getInputError(draft.field, draft.text);
+  const rateDraft =
+    draft?.field === 'rate' && !draft.displayOnly ? draft : undefined;
+  const rateEditable = !!context && !!getTwapProtectionReference(context);
+  // Deleting the input must not turn an invalid locked reciprocal into a
+  // rounded, apparently valid value that the user cannot re-enter.
+  const locked =
+    protectionRate && context && rateEditable
+      ? validateTwapRateTarget({ ...context, ...protectionRate })
+      : undefined;
+  let validation = locked;
+  if (rateDraft) {
+    validation =
+      context && rateEditable && !rawError
+        ? validateTwapRateTarget({
+            ...context,
+            rate: rateDraft.text,
+            toIsBase: rateDraft.toIsBase,
+          })
+        : undefined;
+  }
+  const inputError = rawError ?? validation?.error;
+  const fixedRate =
+    protectionRate &&
+    formatProtectionRate(protectionRate, toIsBase, !!locked?.error);
+  const displayedRate =
+    fixedRate ??
+    bound?.priceText ??
+    (bound ? new BigNumber(bound.price).precision(8).toFixed() : '');
+  const targetPercent = validation?.target?.priceProtectionPercent;
+  const nextRate =
+    rateDraft && targetPercent !== undefined
+      ? new BigNumber(rateDraft.text).toFixed()
+      : undefined;
+  const pendingRate =
+    nextRate !== protectionRate?.rate ||
+    rateDraft?.toIsBase !== protectionRate?.toIsBase
+      ? nextRate
+      : undefined;
+  const invalid =
+    !!inputError || pendingRate !== undefined || (!!rateDraft && !rateEditable);
+  let percentText =
+    protectionRate && !bound ? '' : String(priceProtectionPercent);
+  if (
+    draft?.field === 'percent' &&
+    (!draft.displayOnly ||
+      (!invalid && new BigNumber(draft.text).eq(priceProtectionPercent)))
+  ) {
+    percentText = draft.text;
+  } else if (invalid) {
+    percentText = validation?.previewPercent ?? '';
+  }
+
+  let protection = invalid ? undefined : bound;
+  if (protection?.estimated && fixedRate) {
+    protection = {
+      estimated: true,
+      price: Number(fixedRate),
+      priceText: fixedRate,
+    };
+  }
+  let rate = displayedRate;
+  if (
+    draft?.field === 'rate' &&
+    draft.displayOnly &&
+    draft.toIsBase === toIsBase &&
+    new BigNumber(draft.text).eq(displayedRate)
+  ) {
+    rate = draft.text;
+  } else if (rateDraft) {
+    if (rateDraft.toIsBase === toIsBase) {
+      rate = rateDraft.text;
+    } else {
+      rate = rawError
+        ? ''
+        : formatProtectionRate(
+            { rate: rateDraft.text, toIsBase: rateDraft.toIsBase },
+            toIsBase,
+            !!validation?.error,
+          );
+    }
+  } else if (draft && !draft.displayOnly && invalid) {
+    rate = '';
+  }
+
+  return {
+    rateDraft,
+    targetPercent,
+    pendingRate,
+    rateEditable,
+    displayedRate,
+    invalid,
+    inputError,
+    invalidTarget: !!locked?.error,
+    percentText,
+    protection,
+    rate,
+  };
+}
+
 export function useTwapProtectionInput({
   fromToken,
   toToken,
   fromAmount,
   quote,
   referenceQuote = quote,
+  protectionQuotePending = false,
   protectionRate,
   priceProtectionPercent,
   onPriceProtectionChange,
@@ -62,6 +191,7 @@ export function useTwapProtectionInput({
   fromAmount: string;
   quote?: ISwapTwapQuoteResult;
   referenceQuote?: ISwapTwapQuoteResult;
+  protectionQuotePending?: boolean;
   protectionRate?: ITwapProtectionRate;
   priceProtectionPercent: number;
   onPriceProtectionChange: (
@@ -90,95 +220,42 @@ export function useTwapProtectionInput({
     if (storedDraft && !draft) resetDraft();
   }, [storedDraft, draft, resetDraft]);
 
-  const rawError = draft && getInputError(draft.field, draft.text);
-  const fixedRate =
-    protectionRate && getTwapProtectionRateText(protectionRate, toIsBase);
-  const displayedRate =
-    fixedRate ??
-    bound?.priceText ??
-    (bound ? new BigNumber(bound.price).precision(8).toFixed() : '');
-  const rateDraft =
-    draft?.field === 'rate' && !draft.displayOnly ? draft : undefined;
-  const requested = rateDraft
-    ? { rate: rateDraft.text, toIsBase: rateDraft.toIsBase }
-    : protectionRate;
-  const rateEditable = !!context && !!getTwapProtectionReference(context);
-  // An out-of-range rate can become valid after a quote refresh (and vice versa).
-  const validation =
-    requested && context && rateEditable && !rawError
-      ? validateTwapRateTarget({ ...context, ...requested })
-      : undefined;
-  const inputError = rawError ?? validation?.error;
-  const targetPercent = validation?.target?.priceProtectionPercent;
-  const nextRate =
-    rateDraft && targetPercent !== undefined
-      ? new BigNumber(rateDraft.text).toFixed()
-      : undefined;
-  const pendingRate =
-    nextRate !== undefined &&
-    (nextRate !== protectionRate?.rate ||
-      rateDraft?.toIsBase !== protectionRate?.toIsBase);
+  const view = resolveProtectionView({
+    draft,
+    protectionRate,
+    priceProtectionPercent,
+    context,
+    bound,
+    toIsBase,
+  });
+  const {
+    rateDraft,
+    pendingRate,
+    targetPercent,
+    rateEditable,
+    invalid,
+    inputError,
+    rate,
+    percentText,
+  } = view;
   // Never enable Review on the previous quote while committing a recovered rate.
   useEffect(() => {
-    if (pendingRate && rateDraft && targetPercent !== undefined) {
+    if (pendingRate !== undefined && rateDraft && targetPercent !== undefined) {
       onPriceProtectionChange(targetPercent, true, {
-        rate: nextRate,
+        rate: pendingRate,
         toIsBase: rateDraft.toIsBase,
       });
       if (rateDraft.blurred) resetDraft();
     }
   }, [
     pendingRate,
-    nextRate,
     rateDraft,
     targetPercent,
     onPriceProtectionChange,
     resetDraft,
   ]);
-  const invalid = !!inputError || pendingRate || (!!rateDraft && !rateEditable);
-  let percentText =
-    protectionRate && !bound ? '' : String(priceProtectionPercent);
-  if (draft?.field === 'percent') {
-    percentText = draft.text;
-  } else if (invalid) {
-    percentText = validation?.previewPercent ?? '';
-  }
-
   const settled = useDebounce(draft, 300);
   const loading = draft && !draft.blurred && draft !== settled;
-  let protection = invalid ? undefined : bound;
-  if (protection?.estimated && fixedRate) {
-    protection = {
-      estimated: true,
-      price: Number(fixedRate),
-      priceText: fixedRate,
-    };
-  }
-  let rate = displayedRate;
-  if (
-    draft?.displayOnly &&
-    draft.toIsBase === toIsBase &&
-    new BigNumber(draft.text).eq(displayedRate)
-  ) {
-    rate = draft.text;
-  } else if (rateDraft) {
-    if (rateDraft.toIsBase === toIsBase) {
-      rate = rateDraft.text;
-    } else {
-      rate = rawError
-        ? ''
-        : getTwapProtectionRateText(
-            { rate: rateDraft.text, toIsBase: rateDraft.toIsBase },
-            toIsBase,
-            validation?.error
-              ? new BigNumber(rateDraft.text).precision() + 1
-              : undefined,
-          );
-    }
-  } else if (draft && invalid) {
-    rate = '';
-  }
-
   const change = (field: IProtectionField, raw: string) => {
     const trimmed = raw.trim().replace(/^[−－]/, '-');
     // A pasted grouped integer can look like a decimal with three places.
@@ -201,7 +278,10 @@ export function useTwapProtectionInput({
       text = truncateDecimalPlaces(text, 2) ?? text;
       // An ignored digit must not clear a fixed rate or reset risk confirmation.
       if (text === percentText) return;
-      if (!getInputError(field, text)) {
+      if (
+        !getInputError(field, text) &&
+        (Number(text) !== priceProtectionPercent || view.invalidTarget)
+      ) {
         onPriceProtectionChange(Number(text), true);
       }
     } else if (!rateEditable) {
@@ -210,16 +290,17 @@ export function useTwapProtectionInput({
     // A trailing zero or re-paste of a rounded reciprocal is a formatting
     // edit. Never submit it as a less precise fixed price, even after a poll.
     const displayOnly =
-      field === 'rate' && new BigNumber(text).eq(displayedRate);
+      field === 'rate'
+        ? !view.invalidTarget && new BigNumber(text).eq(view.displayedRate)
+        : new BigNumber(text).eq(priceProtectionPercent);
     setDraft({ field, text, toIsBase, pairKey, displayOnly });
   };
 
   return {
     toIsBase,
     reverse: () => setInverted((prev) => !prev),
-    protection,
+    protection: view.protection,
     rateEditable,
-    resetDraft,
     rate,
     percent: percentText,
     invalid,
@@ -229,8 +310,17 @@ export function useTwapProtectionInput({
       (draft?.text === '0.' && !draft.blurred)
         ? undefined
         : inputError,
-    loadingRate: !!loading && draft.field === 'percent',
-    loadingPercent: !!loading && draft.field === 'rate',
+    loadingRate:
+      (!!loading && draft.field === 'percent') ||
+      (protectionQuotePending &&
+        !protectionRate &&
+        draft?.field !== 'rate' &&
+        !invalid),
+    loadingPercent:
+      (!!loading && draft.field === 'rate') ||
+      (protectionQuotePending &&
+        !!protectionRate &&
+        draft?.field !== 'percent'),
     change,
     blur: (field: IProtectionField) => {
       setDraft((current) => {

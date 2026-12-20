@@ -400,6 +400,31 @@ it('uses a distinct month label only at the month boundary', () => {
   ).toEqual(['31', 'Nov', '02']);
 });
 
+it.each([104.99, 105.01])(
+  'keeps a nearby protection badge on its dashed line at %s',
+  (price) => {
+    const chart = scene(
+      {
+        showLastValue: true,
+        seriesType: 'dotted-area',
+        priceZone: { price, side: 'below', color: '#888' },
+        referenceLine: { price, color: '#666', axisLabelVisible: true },
+      },
+      342,
+    );
+    const badges = chart.commands.filter((c) => c.kind === 'rect');
+    const last = badges.find((c) => c.customPaintId === 'lastLabel')!;
+    const badge = badges.find((c) => c.customPaintId === 'referenceLabel')!;
+    const line = chart.commands
+      .filter((c) => c.kind === 'line')
+      .find((c) => c.customPaintId === 'referenceLine')!;
+    expect(badge.y + badge.height / 2).toBeCloseTo(line.y1);
+    expect(Math.abs(last.y - badge.y)).toBeGreaterThanOrEqual(
+      badge.height - 1e-6,
+    );
+  },
+);
+
 it('separates nearby last-price and previous-close badges and clamps time labels without overlap', () => {
   const chart = scene(
     {

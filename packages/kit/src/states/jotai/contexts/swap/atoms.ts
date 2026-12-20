@@ -1409,7 +1409,9 @@ export const {
 export const {
   atom: swapTwapPriceProtectionConfirmedAtom,
   use: useSwapTwapPriceProtectionConfirmedAtom,
-} = contextAtom<boolean>(false);
+} = contextAtom<{ orderKey: string; maxPercent: number } | undefined>(
+  undefined,
+);
 
 export const {
   atom: swapTwapRateInvertedAtom,

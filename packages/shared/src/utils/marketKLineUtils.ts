@@ -110,7 +110,13 @@ export function divideMarketKLineCloses({
 }): [number, number][] {
   const sortCloses = (points: readonly [number, number][]) =>
     points
-      .filter(([time]) => Number.isFinite(time) && time > 0)
+      .filter(
+        ([time, close]) =>
+          Number.isFinite(time) &&
+          time > 0 &&
+          Number.isFinite(close) &&
+          close > 0,
+      )
       .toSorted((a, b) => a[0] - b[0]);
   const sortedBase = sortCloses(base);
   const sortedQuote = sortCloses(quote);
@@ -133,14 +139,7 @@ export function divideMarketKLineCloses({
       quoteClose = sortedQuote[quoteCursor][1];
       quoteCursor += 1;
     }
-    if (
-      baseClose !== undefined &&
-      quoteClose !== undefined &&
-      Number.isFinite(baseClose) &&
-      Number.isFinite(quoteClose) &&
-      baseClose > 0 &&
-      quoteClose > 0
-    ) {
+    if (baseClose !== undefined && quoteClose !== undefined) {
       const rate = baseClose / quoteClose;
       if (Number.isFinite(rate) && rate > 0 && Number.isFinite(1 / rate)) {
         rates.push([t, rate]);

@@ -151,6 +151,37 @@ describe('divideMarketKLineCloses', () => {
     ]);
   });
 
+  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])(
+    'treats an invalid close (%s) as missing only within valid overlap',
+    (bad) => {
+      const base: [number, number][] = [
+        [60, 100],
+        [120, 110],
+        [180, 120],
+        [240, 130],
+        [300, 140],
+      ];
+      const quote: [number, number][] = [
+        [60, 10],
+        [120, bad],
+        [240, 10],
+        [300, bad],
+      ];
+      expect(divideMarketKLineCloses({ base, quote })).toEqual([
+        [60, 10],
+        [120, 11],
+        [180, 12],
+        [240, 13],
+      ]);
+      expect(divideMarketKLineCloses({ base: quote, quote: base })).toEqual([
+        [60, 10 / 100],
+        [120, 10 / 110],
+        [180, 10 / 120],
+        [240, 10 / 130],
+      ]);
+    },
+  );
+
   it('leaves out times before either leg has a close', () => {
     expect(
       divideMarketKLineCloses({

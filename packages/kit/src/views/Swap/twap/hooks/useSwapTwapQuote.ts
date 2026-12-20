@@ -126,7 +126,7 @@ export function useSwapTwapQuote({
   const [priceProtectionEdited, setPriceProtectionEdited] =
     useSwapTwapPriceProtectionEditedAtom();
   const [storedRate, setProtectionRate] = useSwapTwapProtectionRateAtom();
-  const [storedConfirmation, setPriceProtectionConfirmed] =
+  const [storedConfirmation, setConfirmation] =
     useSwapTwapPriceProtectionConfirmedAtom();
 
   const [quoteState, setQuoteState] = useState<ITwapQuoteAnswer | undefined>(
@@ -158,14 +158,9 @@ export function useSwapTwapQuote({
   useEffect(() => {
     if (storedRate && !protectionRate) {
       setProtectionRate(undefined);
-      setPriceProtectionConfirmed(false);
+      setConfirmation(undefined);
     }
-  }, [
-    storedRate,
-    protectionRate,
-    setProtectionRate,
-    setPriceProtectionConfirmed,
-  ]);
+  }, [storedRate, protectionRate, setProtectionRate, setConfirmation]);
   // A change here moves the price, so only the server can answer it.
   const contextKey = [
     pairKey,
@@ -199,9 +194,6 @@ export function useSwapTwapQuote({
     (priceProtectionEdited
       ? storedProtectionPercent
       : protectionTier.defaultPercent);
-  // Review can open before the effect synchronizes the stored percentage.
-  const priceProtectionConfirmed =
-    storedConfirmation && storedProtectionPercent === priceProtectionPercent;
   // These do not move the price and are applied to the quote at hand.
   const termsKey = [
     intervalSeconds,
@@ -212,6 +204,23 @@ export function useSwapTwapQuote({
       : priceProtectionPercent,
     toAddressInfo.address?.toLowerCase() ?? '',
   ].join('|');
+  // A poll may lower the displayed risk and then raise it again. Only an
+  // explicit check can establish a ceiling, never a quote refresh.
+  const orderKey = [contextKey, termsKey].join('|');
+  const priceProtectionConfirmed =
+    storedConfirmation?.orderKey === orderKey &&
+    (!protectionRate || !referenceQuote?.toAmount || !!rateTerms) &&
+    priceProtectionPercent <= storedConfirmation.maxPercent;
+  const setPriceProtectionConfirmed = useCallback(
+    (confirmed: boolean) => {
+      setConfirmation(
+        confirmed
+          ? { orderKey, maxPercent: priceProtectionPercent }
+          : undefined,
+      );
+    },
+    [orderKey, priceProtectionPercent, setConfirmation],
+  );
   // `quote` answers the form as it stands, so review never runs on numbers from
   // an earlier amount or schedule. `displayQuote` also covers the moment a
   // change is being re-quoted: the last answer for the same pair stays on
@@ -283,26 +292,30 @@ export function useSwapTwapQuote({
   useEffect(() => {
     if (priceProtectionPercent !== storedProtectionPercent) {
       setPriceProtectionPercent(priceProtectionPercent);
-      setPriceProtectionConfirmed(false);
+    }
+    if (storedConfirmation && !priceProtectionConfirmed) {
+      setConfirmation(undefined);
     }
   }, [
     priceProtectionPercent,
-    setPriceProtectionConfirmed,
-    setPriceProtectionPercent,
     storedProtectionPercent,
+    setPriceProtectionPercent,
+    storedConfirmation,
+    priceProtectionConfirmed,
+    setConfirmation,
   ]);
 
   const handlePriceProtectionChange = useCallback(
     (nextPercent: number, edited = true, target?: ITwapProtectionRate) => {
       setProtectionRate(target ? { ...target, pairKey } : undefined);
       setPriceProtectionEdited(edited);
-      setPriceProtectionConfirmed(false);
+      setConfirmation(undefined);
       setPriceProtectionPercent(clampSwapTwapProtectionPercent(nextPercent));
     },
     [
       pairKey,
       setProtectionRate,
-      setPriceProtectionConfirmed,
+      setConfirmation,
       setPriceProtectionEdited,
       setPriceProtectionPercent,
     ],
@@ -547,7 +560,7 @@ export function useSwapTwapQuote({
   const isAnswerForOtherTerms =
     (!protectionRate ||
       !!rateTerms?.minPartLimit ||
-      !referenceQuote ||
+      !referenceQuote?.toAmount ||
       !!referenceQuote.errorMessage) &&
     !quote &&
     quoteState?.contextKey === contextKey &&
@@ -713,6 +726,12 @@ export function useSwapTwapQuote({
     protectionTier,
     protectionRate,
     referenceQuote,
+    protectionQuotePending:
+      canFetchQuote &&
+      isFocused &&
+      !paused &&
+      !referenceQuote &&
+      (quoteLoading || quoteState?.contextKey !== contextKey),
     priceProtectionPercent,
     handlePriceProtectionChange,
     priceProtectionConfirmed,

@@ -357,6 +357,7 @@ export function StockPriceLineChart({
   // its own axis label, and kept inside the price scale even when the range
   // never trades through it.
   previousClose?: number;
+  // A supplied line takes precedence over the previous close overlay.
   referenceLine?: ILightweightChartReferenceLine;
   priceZone?: ILightweightChartPriceZone;
   priceFormatBase?: number;
@@ -488,11 +489,12 @@ export function StockPriceLineChart({
       : undefined;
   const priceFormatBase = useMemo(
     () =>
+      customPriceFormatBase ??
       getChartPriceFormatBase([
         ...data.map(([, price]) => price),
         ...(previousClose !== undefined ? [previousClose] : []),
       ]),
-    [data, previousClose],
+    [customPriceFormatBase, data, previousClose],
   );
   const handleHover = useCallback(
     ({
@@ -918,7 +920,7 @@ export function StockPriceLineChart({
         timeScaleRightOffsetPixels={timeScaleRightOffsetPixels}
         priceFormatter={priceFormatter}
         priceTickFormatter={priceTickFormatter}
-        priceFormatBase={customPriceFormatBase ?? priceFormatBase}
+        priceFormatBase={priceFormatBase}
         compactPriceMaxCharacters={PRICE_SCALE_MAX_CHARACTERS}
         priceScaleFormat={priceScaleFormat}
         fontSize={11}

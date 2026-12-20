@@ -232,19 +232,29 @@ jest.mock('./components/TwapFormControls', () => ({
   TwapRateProviderRow: () => null,
   TwapScheduleControls: () => null,
 }));
+const mockDefaultPoints = [
+  [100, 0.9],
+  [200, 1.1],
+];
+let mockPoints = mockDefaultPoints;
 jest.mock('@onekeyhq/kit/src/components/StockPriceLineChart', () => ({
   StockPriceLineChart: ({
     height,
     referenceLine,
     priceFormatBase,
+    valueFormatter,
   }: {
     height: number;
     priceFormatBase: number;
+    valueFormatter: (value: number) => string;
     referenceLine?: { price: number; inlineLabel?: { text: string } };
   }) => (
     <div
       data-testid="desktop rate"
       data-base={priceFormatBase}
+      data-ticks={mockPoints
+        .map(([, value]) => valueFormatter(value))
+        .join('|')}
       data-height={height}
       data-label={referenceLine?.inlineLabel?.text}
     >
@@ -258,11 +268,6 @@ jest.mock(
     PriceChangePercentage: () => null,
   }),
 );
-const mockDefaultPoints = [
-  [100, 0.9],
-  [200, 1.1],
-];
-let mockPoints = mockDefaultPoints;
 jest.mock('./hooks/useTwapPairRateChart', () => ({
   useTwapPairRateChart: () => ({ points: mockPoints }),
 }));
@@ -418,6 +423,22 @@ describe('the TWAP orders on a tablet', () => {
     view.rerender(container(UPRIGHT));
     expect(shown()).toEqual(['lists']);
     expect(mockListMounts).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [1.000_002e-8, 1.000_003e-8],
+    [10_000_000_010, 10_000_002_010],
+  ])('distinguishes scientific tick labels near %s', (start, end) => {
+    mockPoints = [
+      [100, start],
+      [200, end],
+    ];
+    render(container(LANDSCAPE));
+    const ticks = screen
+      .getByTestId('desktop rate')
+      .getAttribute('data-ticks')
+      ?.split('|');
+    expect(new Set(ticks).size).toBe(2);
   });
 
   it('allows multiple ticks even when a stable pair moves by less than 0.0001', () => {

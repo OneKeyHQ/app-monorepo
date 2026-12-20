@@ -144,8 +144,12 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   const toAddressInfo = useSwapAddressInfo(ESwapDirectionType.TO);
   const [, setFromTokenAmount] = useSwapFromTokenAmountAtom();
   const [, setToTokenAmount] = useSwapToTokenAmountAtom();
-  const { selectFromToken, selectToToken, setSwapUserInputAmount } =
-    useSwapActions().current;
+  const {
+    applyTwapProtectionPrefill,
+    selectFromToken,
+    selectToToken,
+    setSwapUserInputAmount,
+  } = useSwapActions().current;
 
   const {
     fromToken,
@@ -159,6 +163,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     priceProtectionPercent,
     protectionRate,
     referenceQuote,
+    protectionQuotePending,
     handlePriceProtectionChange,
     priceProtectionConfirmed,
     setPriceProtectionConfirmed,
@@ -177,12 +182,12 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     fromAmount,
     quote,
     referenceQuote,
+    protectionQuotePending,
     protectionRate,
     priceProtectionPercent,
     onPriceProtectionChange: handlePriceProtectionChange,
   });
-  const { invalid: invalidProtection, resetDraft: resetProtectionDraft } =
-    protectionInput;
+  const { invalid: invalidProtection } = protectionInput;
 
   const isBesidePane = !!pane && !pane.isHidden;
 
@@ -204,7 +209,6 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   const handleApplyTradeAgain = useCallback(
     (order: ISwapTwapLocalOrder) => {
       const prefill = getSwapTwapTradeAgainPrefill(order);
-      resetProtectionDraft();
       const skipEqualCheck = !equalTokenNoCaseSensitive({
         token1: prefill.fromToken,
         token2: prefill.toToken,
@@ -213,18 +217,14 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
       void selectToToken(prefill.toToken, true, skipEqualCheck);
       setNumberOfParts(prefill.numberOfParts);
       setIntervalSeconds(prefill.timeBetweenParts);
-      handlePriceProtectionChange(
-        prefill.priceProtectionPercent,
-        prefill.priceProtectionEdited,
-      );
+      applyTwapProtectionPrefill(prefill);
       setSwapUserInputAmount(ESwapDirectionType.FROM, {
         value: prefill.fromTokenAmount,
         isInput: true,
       });
     },
     [
-      handlePriceProtectionChange,
-      resetProtectionDraft,
+      applyTwapProtectionPrefill,
       selectFromToken,
       selectToToken,
       setIntervalSeconds,

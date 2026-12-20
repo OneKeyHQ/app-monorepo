@@ -1,6 +1,7 @@
 const USD_STABLE_SYMBOLS = new Set([
   'USDC',
   'USDT',
+  'USDT0',
   'DAI',
   'GHO',
   'USDS',

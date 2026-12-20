@@ -18,7 +18,11 @@ import {
   formatChartPriceFullTicks,
 } from '../utils/formatChartPrice';
 import { sampleMonotoneCurve } from '../utils/monotoneCurve';
-import { getReferenceLabelLayout } from '../utils/referenceLineLabel';
+import {
+  ZONE_LABEL_GAP,
+  getReferenceLabelLayout,
+  getZoneLabelRows,
+} from '../utils/referenceLineLabel';
 
 import type { ITradingViewNativeSkiaCommand } from '../../TradingView/TradingViewNative/native/chartSkiaRenderer';
 import type {
@@ -67,12 +71,13 @@ export type INativeChartScene = {
     splitY: number;
     side: 'above' | 'below';
     color: string;
-    hoverZone?: {
-      lineY: number;
-      color: string;
-      labelColor: string;
-      rows: { text: string; x: number }[];
-    };
+  };
+  hoverZone?: {
+    side: 'above' | 'below';
+    lineY: number;
+    color: string;
+    labelColor: string;
+    rows: { text: string; x: number }[];
   };
 };
 
@@ -479,6 +484,14 @@ function getPriceZoneSplit(
   };
 }
 
+function isInPriceZone(
+  zone: { side: 'above' | 'below'; splitY: number },
+  y: number,
+) {
+  'worklet';
+  return zone.side === 'above' ? y < zone.splitY : y > zone.splitY;
+}
+
 function getPriceZoneBands(
   zone: NonNullable<ReturnType<typeof getPriceZoneSplit>>,
   plotHeight: number,
@@ -589,8 +602,7 @@ function drawSeriesFill(context: IChartDrawingContext) {
       y <= plotHeight + dotSpacing;
       y += dotSpacing
     ) {
-      const inZone =
-        zone && (zone.side === 'above' ? y < zone.splitY : y > zone.splitY);
+      const inZone = zone && isInPriceZone(zone, y);
       const paintId = `pattern-${Math.round(y)}`;
       style(
         paintId,
@@ -822,19 +834,11 @@ function drawSecondarySeries(
   secondarySegments.forEach((part) => {
     if (part.length > 1) {
       if (zone) {
-        const bands = [
-          [
-            zone.side === 'above' ? 'secondaryZone' : 'secondary',
-            0,
-            zone.splitY,
-          ],
-          [
-            zone.side === 'above' ? 'secondary' : 'secondaryZone',
-            zone.splitY,
-            plotHeight - zone.splitY,
-          ],
-        ] as const;
-        for (const [paintId, y, h] of bands) {
+        for (const { y, height: h, muted } of getPriceZoneBands(
+          zone,
+          plotHeight,
+        )) {
+          const paintId = muted ? 'secondaryZone' : 'secondary';
           if (h > 0) {
             commands.push({ kind: 'clip', rect: { ...plot, y, height: h } });
             commands.push({
@@ -855,11 +859,7 @@ function drawSecondarySeries(
         });
       }
     } else {
-      const inZone =
-        zone &&
-        (zone.side === 'above'
-          ? part[0].y < zone.splitY
-          : part[0].y > zone.splitY);
+      const inZone = zone && isInPriceZone(zone, part[0].y);
       commands.push({
         kind: 'circle',
         paint: 'line',
@@ -971,6 +971,23 @@ function getPriceAxisLabels(context: IChartDrawingContext) {
     referenceLabelY !== undefined &&
     Math.abs(lastLabelY - referenceLabelY) < labelHeight
   ) {
+    // The TWAP badge marks the dashed boundary. Move only the latest price
+    // when there is enough space on its side of that boundary.
+    const nextLast =
+      referenceLabelY +
+      (lastLabelY < referenceLabelY ? -labelHeight : labelHeight);
+    if (
+      config.priceZone &&
+      nextLast >= labelHeight / 2 &&
+      nextLast <= plotHeight - labelHeight / 2
+    ) {
+      return {
+        labelHeight,
+        clampLabelY,
+        lastLabelY: nextLast,
+        referenceLabelY,
+      };
+    }
     const center = Math.max(
       labelHeight,
       Math.min(plotHeight - labelHeight, (lastLabelY + referenceLabelY) / 2),
@@ -1261,43 +1278,6 @@ function drawTimeAxis(
   });
 }
 
-const ZONE_LABEL_GAP = 6;
-
-// Measure once in the scene builder. Scrubbing only positions the prepared rows.
-function getZoneLabelRows(
-  text: string,
-  left: number,
-  right: number,
-  measure: IMeasureText,
-) {
-  const rows: { text: string; x: number }[] = [];
-  const minX = left + ZONE_LABEL_GAP;
-  const fit = (value: string) => ({
-    text: value,
-    x: right - ZONE_LABEL_GAP - measure(value, 'tradingLineLabel'),
-  });
-  const single = fit(text);
-  if (single.x >= minX) {
-    return [single];
-  }
-  const spaced = text.includes(' ');
-  let row = fit('');
-  for (const part of spaced ? text.split(' ') : Array.from(text)) {
-    const next = fit(
-      row.text && spaced ? `${row.text} ${part}` : row.text + part,
-    );
-    if (next.x >= minX) {
-      row = next;
-    } else {
-      rows.push(row);
-      row = fit(part);
-      if (row.x < minX) return [];
-    }
-  }
-  rows.push(row);
-  return rows;
-}
-
 export function buildNativeChartScene({
   config,
   width,
@@ -1376,29 +1356,23 @@ export function buildNativeChartScene({
     config.seriesType === 'dotted-area'
       ? getPriceZoneSplit(config, layout.yAtValue, layout.plotHeight)
       : undefined;
-  if (zone) {
-    const hoverZone = config.referenceLine?.hoverZone;
-    const refY =
-      config.referenceLine && hoverZone
-        ? layout.yAtValue(config.referenceLine.price)
-        : undefined;
-    scene.priceZone = {
-      ...zone,
-      hoverZone:
-        hoverZone && refY !== undefined && Number.isFinite(refY)
-          ? {
-              lineY: Math.round(refY),
-              color: config.referenceLine?.color ?? zone.color,
-              labelColor: hoverZone.labelColor,
-              rows: getZoneLabelRows(
-                hoverZone.label,
-                plot.x,
-                Math.min(plot.x + plot.width, scene.lastPoint?.x ?? plot.x),
-                measureText,
-              ),
-            }
-          : undefined,
-    };
+  scene.priceZone = zone;
+  if (ref?.hoverZone) {
+    const lineY = layout.yAtValue(ref.price);
+    if (Number.isFinite(lineY)) {
+      scene.hoverZone = {
+        side: zone?.side ?? ref.hoverZone.side,
+        lineY: Math.round(lineY),
+        color: ref.color,
+        labelColor: ref.hoverZone.labelColor,
+        rows: getZoneLabelRows(
+          ref.hoverZone.label,
+          plot.x,
+          Math.min(plot.x + plot.width, scene.lastPoint?.x ?? plot.x),
+          (text) => measureText(text, 'tradingLineLabel'),
+        ),
+      };
+    }
   }
   scene.crosshairColor =
     config.crosshairVertLineColor ?? 'rgba(150, 150, 150, 0.4)';
@@ -1467,11 +1441,7 @@ function buildCrosshairStyles(
 ) {
   'worklet';
   const inPriceZone =
-    scene.priceZone &&
-    point &&
-    (scene.priceZone.side === 'above'
-      ? point.y < scene.priceZone.splitY
-      : point.y > scene.priceZone.splitY);
+    scene.priceZone && point && isInPriceZone(scene.priceZone, point.y);
   let hoverDotColor = point?.color ?? '#33C641';
   if (inPriceZone && scene.priceZone) {
     hoverDotColor = scene.priceZone.color;
@@ -1714,9 +1684,9 @@ function drawScrubHoverZone(
   overlay: ICrosshairOverlay,
 ): { top: number; bottom: number } | undefined {
   'worklet';
-  const hz = scene.priceZone?.hoverZone;
+  const hz = scene.hoverZone;
   if (!hz || !scene.lastPoint) return undefined;
-  const above = scene.priceZone?.side === 'above';
+  const above = hz.side === 'above';
   const line = hz.lineY;
   if (line <= 0 || line >= scene.plot.height) return undefined;
   if (above ? y >= line : y <= line) return undefined;

@@ -18,7 +18,10 @@ import { LightweightChart } from './LightweightChart';
 import { getChartColorWithAlpha } from './utils/chartColor';
 import { createHistogramSeriesPaneView } from './utils/histogramSeries';
 
-import type { ILightweightChartReferenceLine } from './types';
+import type {
+  ILightweightChartPriceZone,
+  ILightweightChartReferenceLine,
+} from './types';
 import type { IHistogramData } from './utils/histogramSeries';
 import type {
   BarPrice,
@@ -74,6 +77,8 @@ jest.mock('./hooks/useChartConfig', () => {
       horzLineStyle,
       histogramOptions,
       referenceLine,
+      priceZone,
+      priceFormatter,
       showLastValue,
       showLastValuePriceLine,
       lastValueLabelColor,
@@ -95,6 +100,8 @@ jest.mock('./hooks/useChartConfig', () => {
         maxBarWidth?: number;
       };
       referenceLine?: ILightweightChartReferenceLine;
+      priceZone?: ILightweightChartPriceZone;
+      priceFormatter?: (price: number) => string;
       showLastValue?: boolean;
       showLastValuePriceLine?: boolean;
       lastValueLabelColor?: string;
@@ -138,6 +145,8 @@ jest.mock('./hooks/useChartConfig', () => {
           baselineOptions,
           histogramOptions,
           referenceLine,
+          priceZone,
+          priceFormatter,
           showLastValue,
           showLastValuePriceLine,
           lastValueLabelColor,
@@ -154,6 +163,8 @@ jest.mock('./hooks/useChartConfig', () => {
           priceScalePosition,
           priceScaleLabelAlign,
           referenceLine,
+          priceZone,
+          priceFormatter,
           seriesType,
           showHorzGridLines,
           showLastValue,
@@ -479,6 +490,8 @@ describe('LightweightChart', () => {
       lineVisible: true,
       axisLabelVisible: false,
       title: '',
+      axisLabelColor: '',
+      axisLabelTextColor: '',
     });
     expect(createChart).toHaveBeenCalledWith(
       expect.any(HTMLElement),
@@ -561,6 +574,7 @@ describe('LightweightChart', () => {
       axisLabelVisible: true,
       title: 'Prev close',
       axisLabelColor: '#777777',
+      axisLabelTextColor: '',
     });
 
     const autoscaleOptions = series.applyOptions.mock.calls
@@ -630,6 +644,104 @@ describe('LightweightChart', () => {
         expect.objectContaining({ priceZone }),
       );
     }
+  });
+
+  it('updates and removes protection without replacing the chart or resetting the range', async () => {
+    const priceLine = { applyOptions: jest.fn() };
+    const series = {
+      setData: jest.fn(),
+      applyOptions: jest.fn(),
+      attachPrimitive: jest.fn(),
+      detachPrimitive: jest.fn(),
+      createPriceLine: jest.fn(() => priceLine),
+      removePriceLine: jest.fn(),
+    };
+    const overlay = { setData: jest.fn(), applyOptions: jest.fn() };
+    const scale = {
+      fitContent: jest.fn(),
+      subscribeVisibleTimeRangeChange: jest.fn(),
+    };
+    const chart = {
+      addCustomSeries: jest
+        .fn()
+        .mockReturnValueOnce(series)
+        .mockReturnValueOnce(overlay),
+      applyOptions: jest.fn(),
+      remove: jest.fn(),
+      subscribeCrosshairMove: jest.fn(),
+      timeScale: () => scale,
+      options: () => ({ layout: { fontSize: 11, fontFamily: 'sans-serif' } }),
+    };
+    jest
+      .mocked(createChart)
+      .mockReturnValue(chart as unknown as ReturnType<typeof createChart>);
+    const data: IMarketTokenChart = [
+      [1, 10],
+      [2, 20],
+    ];
+    const plot = (price?: number) => (
+      <LightweightChart
+        data={data}
+        height={240}
+        seriesType="dotted-area"
+        lineType="curved"
+        secondaryLineData={data}
+        priceFormatter={(value) => (value === price ? 'limit' : String(value))}
+        referenceLine={
+          price === undefined
+            ? undefined
+            : {
+                price,
+                color: '#888',
+                includeInAutoscale: true,
+                hoverZone: {
+                  side: 'below',
+                  label: 'No fills',
+                  labelColor: '#555',
+                },
+              }
+        }
+        priceZone={
+          price === undefined
+            ? undefined
+            : { price, color: '#888', side: 'below' }
+        }
+      />
+    );
+    const { rerender } = render(plot(12));
+    await waitFor(() =>
+      expect(series.createPriceLine).toHaveBeenCalledTimes(1),
+    );
+    const options = chart.addCustomSeries.mock.calls[0][1] as {
+      priceFormat: { formatter: (n: number) => string };
+    };
+    rerender(plot(13));
+    expect(priceLine.applyOptions).toHaveBeenCalledWith(
+      expect.objectContaining({ price: 13 }),
+    );
+    expect(options.priceFormat.formatter(13)).toBe('limit');
+    expect(options.priceFormat.formatter(12)).toBe('12');
+    for (const target of [series, overlay]) {
+      expect(target.applyOptions).toHaveBeenCalledWith(
+        expect.objectContaining({
+          priceZone: expect.objectContaining({ price: 13 }),
+        }),
+      );
+    }
+    rerender(plot());
+    expect(series.removePriceLine).toHaveBeenCalledWith(priceLine);
+    expect(series.detachPrimitive).toHaveBeenCalledTimes(2);
+    expect(overlay.applyOptions).toHaveBeenCalledWith(
+      expect.objectContaining({ priceZoneEnabled: false }),
+    );
+    rerender(plot(14));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(series.createPriceLine).toHaveBeenCalledTimes(2);
+    expect(createChart).toHaveBeenCalledTimes(1);
+    expect(chart.remove).not.toHaveBeenCalled();
+    expect(scale.fitContent).toHaveBeenCalledTimes(1);
   });
 
   it('renders signed histogram points with the configured colors', async () => {
@@ -1265,6 +1377,7 @@ describe('LightweightChart', () => {
           fillRect: jest.fn<void, [number, number, number, number]>(),
           fillText: jest.fn<void, [string, number, number, number?]>(),
           textAlign: 'start',
+          measureText: (text: string) => ({ width: text.length * 6 }),
         };
         const scope = { context, mediaSize: { width: 320, height: 240 } };
         primitive
@@ -1311,6 +1424,28 @@ describe('LightweightChart', () => {
       const resized = plot();
       expect(resized.fillRect.mock.calls[0][2]).toBe(280);
       expect(resized.fillText.mock.calls[0][1]).toBe(280 - 6);
+      const moveToEdge = () =>
+        move({
+          time: 1,
+          point: { x: 150, y: above ? 2 : 238 },
+          seriesData: new Map([[series, { value: 10 }]]),
+        });
+      series.priceToCoordinate.mockReturnValue(above ? 10 : 230);
+      moveToEdge();
+      const clipped = plot();
+      expect(clipped.fillRect).toHaveBeenCalled();
+      expect(clipped.fillText).not.toHaveBeenCalled();
+      expect(onHover).toHaveBeenLastCalledWith(
+        expect.objectContaining({ zoneLabel: undefined }),
+      );
+      series.priceToCoordinate.mockImplementation((price) => 250 - price * 10);
+      scale.timeToCoordinate.mockReturnValue(0);
+      moveToEdge();
+      expectHidden();
+      expect(onHover).toHaveBeenLastCalledWith(
+        expect.objectContaining({ zoneLabel: undefined }),
+      );
+      scale.timeToCoordinate.mockReturnValue(280);
       hover(100);
       expectHidden();
       hover(above ? 101 : 99);

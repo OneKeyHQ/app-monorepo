@@ -1,4 +1,7 @@
-import { getReferenceLabelLayout } from './referenceLineLabel';
+import {
+  getReferenceLabelLayout,
+  getZoneLabelRows,
+} from './referenceLineLabel';
 
 const plot = { x: 0, width: 300, height: 160 };
 const flat = [
@@ -66,4 +69,16 @@ it('wraps long captions without cutting a word or pushing into the price scale',
   );
   expect(narrow?.rows.map((row) => row.text)).toEqual(['Rate', 'protection']);
   expect(narrow?.box).toMatchObject({ x: 6, width: 72, height: 32, y: 64 });
+});
+
+it('wraps zone text by words or characters and omits words that cannot fit', () => {
+  const measure = (value: string) => value.length * 6;
+  expect(getZoneLabelRows('No fills below', 0, 60, measure)).toEqual([
+    { text: 'No fills', x: 6 },
+    { text: 'below', x: 24 },
+  ]);
+  expect(
+    getZoneLabelRows('低于此汇率不成交', 0, 36, measure).map((row) => row.text),
+  ).toEqual(['低于此汇', '率不成交']);
+  expect(getZoneLabelRows('No execution', 0, 36, measure)).toEqual([]);
 });
