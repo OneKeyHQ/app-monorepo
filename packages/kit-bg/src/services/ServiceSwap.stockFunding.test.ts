@@ -1068,6 +1068,55 @@ describe('stock top-up source', () => {
         }),
       );
     });
+
+    it('skips another derivation native token when topping up a wrapped TWAP sell token', async () => {
+      const wbnb: ISwapToken = {
+        networkId: 'evm--56',
+        contractAddress: '0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c',
+        symbol: 'WBNB',
+        decimals: 18,
+      };
+      const mismatchedRequest = {
+        stockFunding: {
+          ...params.stockFunding,
+          twapTarget: {
+            networkId: 'evm--56',
+            accountId: 'order-owner-account',
+            address: '0xowner',
+          },
+        },
+        toToken: wbnb,
+        buyToken: localUsdt,
+        neededUsd: '10',
+      };
+
+      const { service, release } = createPayFirstService([bnb]);
+      const source = service.getStockTopUpSourceToken(mismatchedRequest);
+      expect(await settles(source)).toBe(false);
+      release();
+      await expect(source).resolves.toEqual(ethUsdc);
+
+      const noBridge = createPayFirstService([bnb], undefined, []);
+      const emptyFallback =
+        noBridge.service.getStockTopUpSourceToken(mismatchedRequest);
+      noBridge.release();
+      await expect(emptyFallback).resolves.toBeUndefined();
+
+      const matching = createPayFirstService([bnb]);
+      const matchingSource = matching.service.getStockTopUpSourceToken({
+        ...mismatchedRequest,
+        stockFunding: {
+          ...params.stockFunding,
+          twapTarget: {
+            networkId: 'evm--56',
+            accountId: 'evm--56-account',
+            address: '0xaccount',
+          },
+        },
+      });
+      expect(await settles(matchingSource)).toBe(true);
+      await expect(matchingSource).resolves.toEqual(bnb);
+    });
   });
 
   it('reads holdings outside the shared token list queue', async () => {

@@ -83,11 +83,15 @@ type IRecipientState = {
 };
 let mockRecipient: IRecipientState = {};
 let mockTargetNetwork = TARGET_NETWORK;
-let mockFromToken: Pick<ISwapToken, 'networkId' | 'isNative'> = {
+let mockFromToken: Pick<ISwapToken, 'networkId' | 'isNative'> & {
+  contractAddress?: string;
+} = {
   networkId: SOURCE_NETWORK,
   isNative: false,
+  contractAddress: '0xfrom',
 };
 let mockHasToToken = true;
+let mockToTokenContract = '0xusdc';
 let mockSelectorNetwork: { networkId?: string } = {};
 let mockSwapTab: ESwapTabSwitchType = ESwapTabSwitchType.SWAP;
 let mockProToken: { networkId: string } | undefined;
@@ -148,7 +152,7 @@ jest.mock('../../../states/jotai/contexts/swap', () => ({
   useSwapSelectFromTokenAtom: () => [mockFromToken],
   useSwapSelectToTokenAtom: () => [
     mockHasToToken
-      ? { networkId: mockTargetNetwork, contractAddress: '0xusdc' }
+      ? { networkId: mockTargetNetwork, contractAddress: mockToTokenContract }
       : undefined,
   ],
   useSwapSelectTokenNetworkAtom: () => [mockSelectorNetwork],
@@ -261,8 +265,13 @@ describe('useSwapAddressInfo recipient validation context', () => {
     mockSettings = { swapToAnotherAccountSwitchOn: false };
     mockRecipient = {};
     mockTargetNetwork = TARGET_NETWORK;
-    mockFromToken = { networkId: SOURCE_NETWORK, isNative: false };
+    mockFromToken = {
+      networkId: SOURCE_NETWORK,
+      isNative: false,
+      contractAddress: '0xfrom',
+    };
     mockHasToToken = true;
+    mockToTokenContract = '0xusdc';
     mockSelectorNetwork = {};
     mockSwapTab = ESwapTabSwitchType.SWAP;
     mockProToken = undefined;
@@ -480,6 +489,55 @@ describe('useSwapAddressInfo recipient validation context', () => {
       await act(async () => {});
       expect(result.current.address).toBeUndefined();
       expect(result.current.isAddressInfoReady).toBe(false);
+    });
+
+    it('pins From to the TWAP order owner for direct wraps, but not for ERC-20 swaps', async () => {
+      const wethAddress = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
+      mockToTokenContract = wethAddress;
+      mockFromToken = {
+        networkId: target.networkId,
+        isNative: true,
+        contractAddress: '',
+      };
+      mockAccounts[0] = {
+        ...mockAccounts[0],
+        network: { ...mockAccounts[0].network!, id: target.networkId },
+        account: resolved('preferred', '0xdead', target.networkId),
+      };
+      const wethWrapper = ({ children }: PropsWithChildren) =>
+        createElement(
+          SwapTwapFundingContext.Provider,
+          {
+            value: {
+              ...params,
+              importToToken: {
+                networkId: target.networkId,
+                contractAddress: wethAddress,
+                symbol: 'WETH',
+                decimals: 18,
+              },
+            },
+          },
+          children,
+        );
+
+      const { result, rerender } = renderHook(
+        () => useSwapAddressInfo(ESwapDirectionType.FROM),
+        { wrapper: wethWrapper },
+      );
+      await act(async () => {});
+      expect(result.current.address).toBe('0xabcd');
+      expect(result.current.accountInfo?.account?.id).toBe(target.accountId);
+
+      mockFromToken = {
+        networkId: target.networkId,
+        isNative: false,
+        contractAddress: '0xusdc',
+      };
+      rerender();
+      await act(async () => {});
+      expect(result.current.address).toBe('0xdead');
+      expect(result.current.accountInfo?.account?.id).toBe('preferred');
     });
   });
 

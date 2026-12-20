@@ -28,7 +28,10 @@ import {
   hasXmrMainnetPrimaryAddressShape,
   isXmrSwapNetwork,
 } from '@onekeyhq/shared/src/utils/swapXmrUtils';
-import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
+import {
+  checkWrappedTokenPair,
+  equalTokenNoCaseSensitive,
+} from '@onekeyhq/shared/src/utils/tokenUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
@@ -655,15 +658,19 @@ export function useSwapAddressInfo(
       : undefined;
   const fundingParams = useContext(SwapTwapFundingContext);
   const funding = fundingParams?.stockFunding;
-  const fundingTarget =
+  const isTwapFundingToToken =
     networkScope === 'trade' &&
-    type === ESwapDirectionType.TO &&
     !useRecipientAccount &&
     funding?.twapTarget?.networkId === tokenNetworkId &&
     equalTokenNoCaseSensitive({
       token1: toToken,
       token2: fundingParams?.importToToken,
-    })
+    });
+  const fundingTarget =
+    isTwapFundingToToken &&
+    (type === ESwapDirectionType.TO ||
+      (type === ESwapDirectionType.FROM &&
+        checkWrappedTokenPair({ fromToken, toToken })))
       ? funding.twapTarget
       : undefined;
   const twapTarget = useMemo(

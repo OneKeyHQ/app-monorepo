@@ -122,7 +122,10 @@ import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import { isHex64TokenContractOnNetwork } from '@onekeyhq/shared/src/utils/tokenSelectorCrossNetworkUtils';
 import { shouldSendSwapLpTokenParam } from '@onekeyhq/shared/src/utils/tokenSelectorFilterUtils';
-import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
+import {
+  checkWrappedTokenPair,
+  equalTokenNoCaseSensitive,
+} from '@onekeyhq/shared/src/utils/tokenUtils';
 import type { IServerNetwork } from '@onekeyhq/shared/types';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import {
@@ -743,6 +746,19 @@ function trackPrivateSendOrderFinalStatusIfNeeded({
         : undefined,
     duration: getPrivateSendHistoryDurationSeconds(currentSwapTxHistory),
   });
+}
+
+function matchesTwapFundingTargetAccount(
+  account:
+    | Pick<IStockFundingScanAccount, 'accountId' | 'apiAddress'>
+    | undefined,
+  twapTarget?: NonNullable<ISwapInitParams['stockFunding']>['twapTarget'],
+): boolean {
+  return (
+    !twapTarget ||
+    (account?.accountId === twapTarget.accountId &&
+      equalsIgnoreCase(account.apiAddress, twapTarget.address))
+  );
 }
 
 @backgroundClass()
@@ -2765,14 +2781,26 @@ export default class ServiceSwap extends ServiceBase {
     // With nothing picked, the full read below still falls back to the pay
     // network's native token.
     if (early) return early;
-    const [{ canSwapOnTargetNetwork }, read] = await Promise.all([
+    const [{ accounts, canSwapOnTargetNetwork }, read] = await Promise.all([
       scan,
       holdings,
     ]);
-    const { tokens, stableTokenKeys } = mergeStockFundingHoldings(
+    const targetAccount = accounts.find(
+      (item) => item.networkId === targetNetworkId,
+    );
+    const targetMatchesTwapOwner = matchesTwapFundingTargetAccount(
+      targetAccount,
+      stockFunding.twapTarget,
+    );
+    const { tokens: rawTokens, stableTokenKeys } = mergeStockFundingHoldings(
       read,
       Boolean(buyToken),
     );
+    const tokens = targetMatchesTwapOwner
+      ? rawTokens
+      : rawTokens.filter(
+          (token) => !checkWrappedTokenPair({ fromToken: token, toToken }),
+        );
     // Fee reserves weigh in when a shortfall is named, and for TWAP gas checks.
     const nativeNetworkIds =
       parseStockTopUpShortfall(neededUsd) || buyToken
@@ -2805,6 +2833,21 @@ export default class ServiceSwap extends ServiceBase {
       ),
     });
     if (selected || !canSwapOnTargetNetwork) return selected;
+    // Direct wraps always credit msg.sender, so never fall back to another
+    // derivation's native token when topping up a wrapped TWAP sell token.
+    if (
+      !targetMatchesTwapOwner &&
+      checkWrappedTokenPair({
+        fromToken: {
+          networkId: targetNetworkId,
+          contractAddress: '',
+          isNative: true,
+        },
+        toToken,
+      })
+    ) {
+      return undefined;
+    }
     const native =
       tokens.find(
         (token) => token.isNative && token.networkId === targetNetworkId,
@@ -2887,10 +2930,19 @@ export default class ServiceSwap extends ServiceBase {
     ) {
       return undefined;
     }
-    const hasNative = tokens.some((token) => token.isNative);
+    const targetMatchesTwapOwner = matchesTwapFundingTargetAccount(
+      account,
+      stockFunding.twapTarget,
+    );
+    const candidateTokens = targetMatchesTwapOwner
+      ? tokens
+      : tokens.filter(
+          (token) => !checkWrappedTokenPair({ fromToken: token, toToken }),
+        );
+    const hasNative = candidateTokens.some((token) => token.isNative);
     if (!hasNative && !buyToken) return undefined;
     const params = {
-      tokens,
+      tokens: candidateTokens,
       toToken,
       neededUsd,
       buyToken,
@@ -2910,7 +2962,7 @@ export default class ServiceSwap extends ServiceBase {
       ...params,
       stableTokenKeys: await this.getStockFundingStableTokenKeys(
         targetNetworkId,
-        tokens,
+        candidateTokens,
         {
           allowSmallStable: Boolean(buyToken),
           allowUnpricedStable: Boolean(buyToken),
