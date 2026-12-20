@@ -961,6 +961,14 @@ export const TradingViewNativeChart = memo(
                           : canvasBounds.top + pane.priceY,
                     }
                   : undefined,
+                chart: scene.layout
+                  ? {
+                      left: canvasBounds.left,
+                      right: canvasBounds.right,
+                      top: canvasBounds.top,
+                      bottom: canvasBounds.top + scene.layout.timeAxisY,
+                    }
+                  : undefined,
                 anchor: {
                   x: canvasBounds.left + sceneLiquidationMapHover.anchor.x,
                   y: canvasBounds.top + sceneLiquidationMapHover.anchor.y,

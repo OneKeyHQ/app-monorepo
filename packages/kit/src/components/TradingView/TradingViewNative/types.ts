@@ -238,6 +238,8 @@ export interface ITradingViewNativeLiquidationMapHover {
     right: number;
     priceY?: number;
   };
+  /** The whole chart above its time axis, in the same coordinates. */
+  chart?: { top: number; bottom: number; left: number; right: number };
   /** The bucket drawn in the range. */
   bucket?: ITradingViewNativeLiquidationMapBucket;
   /** The chart's latest price, which distances are measured from. */
