@@ -13288,3 +13288,54 @@ describe('TWAP tab transitions', () => {
     expect(store.get(swapSelectToTokenAtom())).toEqual(uniToken);
   });
 });
+
+describe('TWAP form tokens', () => {
+  const daiToken: ISwapToken = {
+    ...uniToken,
+    contractAddress: '0xdai',
+    symbol: 'DAI',
+  };
+  const setupTwap = () => {
+    const { store, Wrapper } = createWrapperWithStore((currentStore) => {
+      currentStore.set(swapTypeSwitchAtom(), ESwapTabSwitchType.TWAP);
+      currentStore.set(swapSelectFromTokenAtom(), ethToken);
+      currentStore.set(swapSelectToTokenAtom(), uniToken);
+    });
+    const { result } = renderHook(() => useSwapActions().current, {
+      wrapper: Wrapper,
+    });
+    return { store, result };
+  };
+
+  it.each([
+    { token: bnbToken, network: 'a network Swap lists without TWAP' },
+    { token: btcToken, network: 'a network missing from the Swap list' },
+  ])(
+    'keeps the pair when asked to sell a token on $network',
+    async ({ token }) => {
+      const { store, result } = setupTwap();
+      await act(async () => {
+        await result.current.selectFromToken(token);
+      });
+      expect(store.get(swapSelectFromTokenAtom())).toEqual(ethToken);
+      expect(store.get(swapSelectToTokenAtom())).toEqual(uniToken);
+    },
+  );
+
+  it.each([
+    { source: 'an empty list', networks: [] },
+    { source: 'a cache without TWAP flags', networks: [evmSwapNetwork] },
+    {
+      source: 'a supported network',
+      networks: [{ ...evmSwapNetwork, supportTwap: true }],
+    },
+  ])('accepts a sell token with $source', async ({ networks }) => {
+    const { store, result } = setupTwap();
+    await act(async () => {
+      store.set(swapNetworks(), networks);
+      await result.current.selectFromToken(daiToken);
+    });
+    expect(store.get(swapSelectFromTokenAtom())).toEqual(daiToken);
+    expect(store.get(swapSelectToTokenAtom())).toEqual(uniToken);
+  });
+});

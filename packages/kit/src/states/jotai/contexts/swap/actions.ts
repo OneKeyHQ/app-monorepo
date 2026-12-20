@@ -84,6 +84,7 @@ import { buildSwapSelectedTokensColdStartAccountKey } from '@onekeyhq/shared/src
 import { getSwapDefaultCounterpartToken } from '@onekeyhq/shared/src/utils/swapEntryUtils';
 import {
   canNetworkEnterSwap,
+  canSelectTwapNetwork,
   getVisibleSwapTabSwitchType,
   isSwapProModeActive,
   isSwapTwapSupportedNetwork,
@@ -1244,11 +1245,17 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       skipCleanManualSelectQuoteProviders?: boolean,
       skipCheckEqualToken?: boolean,
     ) => {
+      const swapTypeSwitchValue = get(swapTypeSwitchAtom());
+      if (
+        swapTypeSwitchValue === ESwapTabSwitchType.TWAP &&
+        !canSelectTwapNetwork(get(swapNetworks()), token.networkId)
+      ) {
+        return;
+      }
       this.advanceSwapTabPrefillEditRevision.call(set);
       // Any token pick ends a "Recent trades" attribution; selectRecentTokenPair
       // records a new one after its own picks.
       this.endRecentTokenPairAttribution.call(set);
-      const swapTypeSwitchValue = get(swapTypeSwitchAtom());
       if (isSwapOrBridgeQuoteType(swapTypeSwitchValue)) {
         set(swapProUserSelectedTokenAtom(), undefined);
       }
