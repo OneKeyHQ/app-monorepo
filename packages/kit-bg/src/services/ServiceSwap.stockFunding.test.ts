@@ -110,7 +110,7 @@ describe('stock funding discovery', () => {
     jest.useRealTimers();
   });
 
-  it('queries cross-chain mainnets in USD and classifies all positive contract holdings', async () => {
+  it('queries cross-chain mainnets in USD and classifies only non-dust holdings', async () => {
     const { service, getAccounts, fetchTokens, checkStable } = createService();
     await expect(service.getStockFundingFromToken(params)).resolves.toEqual(
       usdc,
@@ -129,9 +129,7 @@ describe('stock funding discovery', () => {
       }),
     );
     expect(checkStable).toHaveBeenCalledWith({
-      list: [
-        { networkId: 'evm--1', contractAddressList: ['0xusdc', '0xdust'] },
-      ],
+      list: [{ networkId: 'evm--1', contractAddressList: ['0xusdc'] }],
     });
   });
 
@@ -867,6 +865,75 @@ describe('stock top-up source', () => {
       release();
       expect(settled).toBe(false);
       await expect(source).resolves.toEqual(ethUsdc);
+    });
+
+    it('checks native gas reserve for TWAP even when neededUsd is omitted', async () => {
+      const dustBnb = { ...bnb, balanceParsed: '0.001', fiatValue: '0.6' };
+      const eth = { ...bnb, networkId: ethUsdc.networkId, symbol: 'ETH' };
+      const { service, checkStable, release } = createPayFirstService(
+        [dustBnb, localUsdt],
+        undefined,
+        [eth, ethUsdc],
+      );
+      checkStable.mockResolvedValue([
+        ...verifiedStables(localUsdt),
+        ...verifiedStables(ethUsdc),
+      ]);
+      const source = service.getStockTopUpSourceToken({
+        ...params,
+        buyToken: bnb,
+      });
+      const settled = await settles(source);
+      release();
+      expect(settled).toBe(false);
+      await expect(source).resolves.toEqual(ethUsdc);
+    });
+
+    it('excludes dust and airdrop tokens from stablecoin classification', async () => {
+      const spam = {
+        ...localUsdt,
+        symbol: 'SPAM',
+        contractAddress: '0xspam',
+        balanceParsed: '100',
+        price: undefined,
+        fiatValue: undefined,
+      };
+      const smallSpam = {
+        ...localUsdt,
+        symbol: 'MEME',
+        contractAddress: '0xmeme',
+        balanceParsed: '1',
+        price: '0.5',
+        fiatValue: '0.5',
+      };
+      const local = {
+        ...localUsdt,
+        balanceParsed: '3',
+        price: '1',
+        fiatValue: '3',
+      };
+      const { service, checkStable, release } = createPayFirstService(
+        [bnb, local, spam, smallSpam],
+        undefined,
+        [usdc, { ...usdc, contractAddress: '0xdust', fiatValue: '1' }],
+      );
+      checkStable.mockResolvedValue(verifiedStables(localUsdt));
+      const source = service.getStockTopUpSourceToken({
+        ...params,
+        buyToken: bnb,
+        neededUsd: '2.55',
+      });
+      await settles(source);
+      release();
+      await expect(source).resolves.toEqual(local);
+      expect(checkStable).toHaveBeenCalledWith({
+        list: [
+          {
+            networkId: local.networkId,
+            contractAddressList: [local.contractAddress],
+          },
+        ],
+      });
     });
 
     it('never assumes one dollar for an unverified TWAP source', async () => {

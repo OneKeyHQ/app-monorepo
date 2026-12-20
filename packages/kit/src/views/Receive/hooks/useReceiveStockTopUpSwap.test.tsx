@@ -17,9 +17,6 @@ const mockNavigation = { pushModal: mockPushModal, popStack: mockPopStack };
 let mockIsFocused = true;
 const mockFetch = jest.fn<Promise<ISwapToken | undefined>, [unknown]>();
 const mockShowError = jest.fn();
-type IProof = { deficit?: string; blockNumber: number };
-const mockDeficit = jest.fn<Promise<IProof | undefined>, [unknown]>();
-const mockVerified = jest.fn();
 const mockDetails = jest.fn<Promise<ISwapToken[] | undefined>, [unknown]>();
 const mockConfirmed = jest.fn<Promise<boolean>, [string]>();
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
@@ -35,7 +32,6 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
     serviceSwap: {
       fetchSwapTokenDetails: (params: unknown) => mockDetails(params),
       getStockTopUpSourceToken: (params: unknown) => mockFetch(params),
-      getTwapTopUpDeficit: (params: unknown) => mockDeficit(params),
     },
   },
 }));
@@ -77,10 +73,15 @@ function swapParams() {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  jest.useFakeTimers();
   mockIsFocused = true;
   mockFetch.mockResolvedValue(source);
   mockDetails.mockReset();
   mockConfirmed.mockResolvedValue(false);
+});
+
+afterEach(() => {
+  jest.useRealTimers();
 });
 
 it('asks for the source ahead, so the swap has it ready', async () => {
@@ -160,78 +161,26 @@ describe('TWAP funding destination', () => {
     };
   }
 
-  const arrived: IReceiveStockTopUpParams = {
-    ...twap,
-    stockFunding: {
-      ...twap.stockFunding,
-      twapTarget: {
-        address: '0xowner',
-        accountId: 'account',
-        networkId: twap.payToken.networkId,
-      },
-    },
-    twapArrivalCheck: {
-      orderId: 'twap',
-      arrivalKeys: ['a', 'b'],
-      onVerified: mockVerified,
-      usdPrice: '1',
-    },
-  };
-
-  it('drops a late TWAP balance proof after leaving the selector', async () => {
-    const proof = Promise.withResolvers<IProof>();
-    mockDetails.mockResolvedValue([destination]);
+  it('exposes loading while verifying the TWAP destination token', async () => {
+    const pending = Promise.withResolvers<ISwapToken[]>();
+    mockDetails.mockReturnValue(pending.promise);
     mockConfirmed.mockResolvedValue(true);
-    mockDeficit.mockReturnValue(proof.promise);
-    const { result, unmount } = renderHook(() =>
-      useReceiveStockTopUpSwap(arrived, mockShowError),
-    );
+    const { result } = renderSelector();
+    expect(result.current.isLoading).toBe(false);
+    act(() => result.current.onPress());
+    expect(result.current.isLoading).toBe(true);
     await act(async () => {
-      result.current.onPress();
+      pending.resolve([destination]);
     });
-    expect(mockDeficit).toHaveBeenCalledTimes(1);
-    unmount();
-    await act(async () => proof.resolve({ deficit: '1', blockNumber: 8 }));
-    expect(mockVerified).not.toHaveBeenCalled();
-    expect(mockPushModal).not.toHaveBeenCalled();
+    expect(result.current.isLoading).toBe(false);
+    expect(swapParams().importToToken).toEqual(destination);
   });
 
-  it.each([
-    ['2.25', '2.3'],
-    [undefined, undefined],
-  ] as const)(
-    'uses only a verified TWAP deficit of %s for an observed arrival',
-    async (deficit, expected) => {
-      mockDetails.mockResolvedValue([
-        { ...destination, riskLevel: undefined, isPopular: true },
-      ]);
-      mockConfirmed.mockResolvedValue(true);
-      mockDeficit.mockResolvedValue(
-        deficit ? { deficit, blockNumber: 8 } : undefined,
-      );
-      const { result } = renderHook(() =>
-        useReceiveStockTopUpSwap(arrived, mockShowError),
-      );
-      await act(async () => {
-        result.current.onPress();
-      });
-      expect(mockDeficit).toHaveBeenCalledWith(
-        expect.objectContaining({
-          orderId: 'twap',
-          receiverAddress: '0xowner',
-          arrivalKeys: ['a', 'b'],
-        }),
-      );
-      expect(swapParams().fromAmount).toBe(expected);
-      if (deficit) expect(mockVerified).toHaveBeenCalledWith(8);
-      else expect(mockVerified).not.toHaveBeenCalled();
-    },
-  );
-
-  it('requires confirmation of the resolved token even if the order calls it popular', async () => {
+  it('requires confirmation of the resolved token and defers swap modal push until close settles', async () => {
     mockDetails.mockResolvedValue([source, destination]);
-    const { press, rerender } = renderSelector();
+    const { press, rerender, result } = renderSelector();
     await press();
+    expect(result.current.isLoading).toBe(false);
     expect(mockPushModal).toHaveBeenCalledTimes(1);
     expect(mockPushModal.mock.calls[0][1]).toMatchObject({
       screen: EModalSwapRoutes.TokenRiskReminder,
@@ -251,6 +200,12 @@ describe('TWAP funding destination', () => {
     const close = jest.fn();
     act(() => onConfirm(close));
     expect(close).toHaveBeenCalledTimes(1);
+    // Avoids same-tick modal dismiss + push race on native stacks.
+    expect(mockPushModal).toHaveBeenCalledTimes(1);
+    mockIsFocused = true;
+    rerender();
+    act(() => jest.advanceTimersByTime(100));
+    expect(mockPushModal).toHaveBeenCalledTimes(2);
     expect(mockPushModal.mock.calls[1][1]).toMatchObject({
       screen: EModalSwapRoutes.SwapStockFunding,
       params: {
@@ -261,49 +216,23 @@ describe('TWAP funding destination', () => {
     });
   });
 
-  it.each(['confirm', 'cancel', 'leave'] as const)(
-    'checks the deficit only after risk confirmation and ignores a stale result (%s)',
-    async (action) => {
-      mockDetails.mockResolvedValue([destination]);
-      const proof = Promise.withResolvers<IProof>();
-      mockDeficit.mockReturnValue(proof.promise);
-      const { press, rerender } = renderSelector(arrived);
-      await press();
-      expect(mockDeficit).not.toHaveBeenCalled();
-      const { onConfirm } = mockPushModal.mock.calls[0][1].params as {
-        onConfirm: (close: () => void) => void;
-      };
-      mockIsFocused = false;
-      rerender();
-      const close = jest.fn();
-      if (action === 'cancel') {
-        mockIsFocused = true;
-        rerender();
-      }
-      act(() => onConfirm(close));
-      expect(close).toHaveBeenCalledTimes(action === 'cancel' ? 0 : 1);
-      expect(mockDeficit).toHaveBeenCalledTimes(action === 'cancel' ? 0 : 1);
-      mockIsFocused = true;
-      rerender();
-      if (action !== 'cancel') await press();
-      expect(mockPushModal).toHaveBeenCalledTimes(1);
-      if (action === 'leave') {
-        mockIsFocused = false;
-        rerender();
-      }
-      await act(async () => proof.resolve({ deficit: '2.25', blockNumber: 8 }));
-      if (action === 'confirm') {
-        expect(mockVerified).toHaveBeenCalledWith(8);
-        expect(mockPushModal.mock.calls[1][1]).toMatchObject({
-          screen: EModalSwapRoutes.SwapStockFunding,
-          params: { fromAmount: '2.3', importToToken: destination },
-        });
-      } else {
-        expect(mockVerified).not.toHaveBeenCalled();
-        expect(mockPushModal).toHaveBeenCalledTimes(1);
-      }
-    },
-  );
+  it('cancels the deferred swap push if the selector loses focus after risk confirmation', async () => {
+    mockDetails.mockResolvedValue([destination]);
+    const { press, rerender } = renderSelector();
+    await press();
+    const { onConfirm } = mockPushModal.mock.calls[0][1].params as {
+      onConfirm: (close: () => void) => void;
+    };
+    mockIsFocused = false;
+    rerender();
+    act(() => onConfirm(jest.fn()));
+    mockIsFocused = true;
+    rerender();
+    mockIsFocused = false;
+    rerender();
+    act(() => jest.advanceTimersByTime(200));
+    expect(mockPushModal).toHaveBeenCalledTimes(1);
+  });
 
   it('allows a fresh check after cancelling the reminder', async () => {
     mockDetails.mockResolvedValue([destination]);

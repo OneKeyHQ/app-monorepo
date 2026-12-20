@@ -653,12 +653,23 @@ export function useSwapAddressInfo(
           type,
         })
       : undefined;
+  const walletId = activeAccount.wallet?.id;
+  const indexedAccountId = activeAccount.indexedAccount?.id;
   const fundingParams = useContext(SwapTwapFundingContext);
   const funding = fundingParams?.stockFunding;
+  const matchesFundingWallet = Boolean(
+    funding &&
+    (funding.indexedAccountId
+      ? indexedAccountId === funding.indexedAccountId
+      : !indexedAccountId &&
+        (activeAccount.dbAccount?.id ?? activeAccount.account?.id) ===
+          funding.otherWalletTypeAccountId),
+  );
   const fundingTarget =
     networkScope === 'trade' &&
     type === ESwapDirectionType.TO &&
     !useRecipientAccount &&
+    matchesFundingWallet &&
     funding?.twapTarget?.networkId === tokenNetworkId &&
     equalTokenNoCaseSensitive({
       token1: toToken,
@@ -677,8 +688,6 @@ export function useSwapAddressInfo(
         : fundingTarget,
     [fundingTarget, orderAccountId, orderAddress, twapOrderNetworkId],
   );
-  const walletId = activeAccount.wallet?.id;
-  const indexedAccountId = activeAccount.indexedAccount?.id;
   // Cross-network HD/HW lookups resolve by (walletId, indexedAccountId,
   // tokenNetworkId) and the target network's own global deriveType, so another
   // Swap surface changing activeAccount's network must not invalidate this key.

@@ -770,107 +770,7 @@ describe('TWAP order details', () => {
     expect(topUpRequest()?.fromAmount).toBe('2.55');
   });
 
-  function fillFirstPart() {
-    const state = confirmedSchedule(mockOrder);
-    mockSnapshot = {
-      ...mockSnapshot,
-      lastState: {
-        ...state,
-        filledParts: 1,
-        executedSellAmount: '500000',
-        parts: state.parts.map((part, i) =>
-          i === 0
-            ? {
-                ...part,
-                status: ESwapTwapPartStatus.FILLED,
-                executedSellAmount: '500000',
-              }
-            : part,
-        ),
-      },
-    };
-  }
-
-  it.each([
-    ['credit', 'fill', 'arrival'],
-    ['credit', 'arrival', 'fill'],
-    ['fill', 'credit', 'arrival'],
-    ['fill', 'arrival', 'credit'],
-    ['arrival', 'credit', 'fill'],
-    ['arrival', 'fill', 'credit'],
-  ])(
-    'refreshes the shortfall but keeps unmatched arrivals blank after %s, %s, %s',
-    async (first, second, third) => {
-      mockIncomingFunds = {
-        phase: 'pending',
-        totalAmount: '0.25',
-        arrivedKeys: [],
-      };
-      const { rerender, balance } = openShortOrder();
-      await act(async () => {});
-      expect(topUpRequest()?.fromAmount).toBe('2.3');
-      let credited = false;
-      let sold = false;
-      let arrived = false;
-      for (const event of [first, second, third]) {
-        if (event === 'arrival') {
-          arrived = true;
-          mockIncomingFunds = {
-            phase: 'arrived',
-            totalAmount: '0.25',
-            arrivedKeys: ['one'],
-          };
-          rerender(<TwapOrderDetailModal />);
-          await act(async () => {});
-          mockIncomingFunds = undefined;
-          rerender(<TwapOrderDetailModal />);
-        } else {
-          if (event === 'fill') {
-            sold = true;
-            fillFirstPart();
-          } else {
-            credited = true;
-          }
-          const remaining = (sold ? 0 : 0.5) + (credited ? 0.25 : 0);
-          balance.mockResolvedValue([
-            { ...mockOrder.fromToken, balanceParsed: String(remaining) },
-          ]);
-          await poll();
-        }
-        if (arrived) {
-          expect(
-            screen.getByText(
-              `3 USDT planned, ${credited ? '2.25' : '2.5'} USDT short`,
-            ),
-          ).toBeTruthy();
-          expect(topUpRequest()).toBeDefined();
-          expect(topUpRequest()?.fromAmount).toBeUndefined();
-        }
-      }
-    },
-  );
-
-  it('does not count a fill as a bridge credit when the balance index lags', async () => {
-    mockIncomingFunds = {
-      phase: 'pending',
-      totalAmount: '0.25',
-      arrivedKeys: [],
-    };
-    const { rerender } = openShortOrder();
-    await act(async () => {});
-    fillFirstPart();
-    mockIncomingFunds = {
-      phase: 'arrived',
-      totalAmount: '0.25',
-      arrivedKeys: ['one'],
-    };
-    rerender(<TwapOrderDetailModal />);
-    await act(async () => {});
-    expect(topUpRequest()).toBeDefined();
-    expect(topUpRequest()?.fromAmount).toBeUndefined();
-  });
-
-  it('keeps an unmatched arrival blank after dismissal and removes the warning once fully funded', async () => {
+  it('holds prefill across arrival until a valid balance refresh completes and removes the warning once funded', async () => {
     mockIncomingFunds = {
       phase: 'pending',
       totalAmount: '2.5',
@@ -890,10 +790,12 @@ describe('TWAP order details', () => {
     rerender(<TwapOrderDetailModal />);
     await act(async () => {});
     expect(topUpRequest()?.fromAmount).toBeUndefined();
+    // Dismissing the arrival banner while the refresh is still pending keeps the hold.
     mockIncomingFunds = undefined;
     rerender(<TwapOrderDetailModal />);
     expect(topUpRequest()?.fromAmount).toBeUndefined();
 
+    // A failed balance lookup keeps the last confirmed balance and the hold.
     await act(async () => {
       fresh.resolve([]);
     });
@@ -901,20 +803,15 @@ describe('TWAP order details', () => {
     expect(topUpRequest()).toBeDefined();
     expect(topUpRequest()?.fromAmount).toBeUndefined();
 
-    balance.mockResolvedValueOnce([
-      { ...mockOrder.fromToken, balanceParsed: '0.500000' },
-    ]);
-    await poll();
-    expect(topUpRequest()?.fromAmount).toBeUndefined();
-
+    // Once a valid partial balance returns, warning and prefill both reflect it.
     balance.mockResolvedValueOnce([
       { ...mockOrder.fromToken, balanceParsed: '2' },
     ]);
     await poll();
     expect(screen.getByText('3 USDT planned, 1 USDT short')).toBeTruthy();
-    expect(topUpRequest()).toBeDefined();
-    expect(topUpRequest()?.fromAmount).toBeUndefined();
+    expect(topUpRequest()?.fromAmount).toBe('1.02');
 
+    // Once fully funded, the warning and Top Up button disappear.
     balance.mockResolvedValueOnce([
       { ...mockOrder.fromToken, balanceParsed: '3' },
     ]);
@@ -953,7 +850,7 @@ describe('TWAP order details', () => {
     expect(screen.getByText('3 USDT planned, 2 USDT short')).toBeTruthy();
   });
 
-  it('refreshes once per arrival and never releases two arrivals on a single credit', async () => {
+  it('refreshes once per arrival, suspends prefill until balance reloads, and preserves the hold on failed refreshes', async () => {
     mockIncomingFunds = { phase: 'pending', totalAmount: '2', arrivedKeys: [] };
     const refresh = jest.spyOn(
       backgroundApiProxy.serviceSwap,
@@ -964,6 +861,8 @@ describe('TWAP order details', () => {
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(topUpRequest()?.fromAmount).toBe('0.51');
 
+    // A failed balance lookup during arrival keeps the prefill blank.
+    balance.mockResolvedValueOnce([]);
     mockIncomingFunds = {
       phase: 'pending',
       totalAmount: '1',
@@ -973,11 +872,13 @@ describe('TWAP order details', () => {
     await act(async () => {});
     expect(topUpRequest()).toBeDefined();
     expect(topUpRequest()?.fromAmount).toBeUndefined();
+    // Same arrival key on a later render must not re-trigger refresh.
     mockIncomingFunds = { ...mockIncomingFunds, arrivedKeys: ['one'] };
     rerender(<TwapOrderDetailModal />);
     await act(async () => {});
     expect(refresh).toHaveBeenCalledTimes(2);
 
+    // Once a valid balance arrives, the warning and prefill match the new shortfall.
     balance.mockResolvedValue([
       { ...mockOrder.fromToken, balanceParsed: '1.5' },
     ]);
@@ -987,39 +888,13 @@ describe('TWAP order details', () => {
       arrivedKeys: ['one', 'two'],
     };
     rerender(<TwapOrderDetailModal />);
+    expect(topUpRequest()?.fromAmount).toBeUndefined();
     await act(async () => {});
     expect(refresh).toHaveBeenCalledTimes(3);
     mockIncomingFunds = undefined;
     rerender(<TwapOrderDetailModal />);
     expect(screen.getByText('3 USDT planned, 1.5 USDT short')).toBeTruthy();
-    const check = topUpRequest()?.twapArrivalCheck;
-    expect(check).toMatchObject({
-      orderId: mockOrder.id,
-      arrivalKeys: ['one', 'two'],
-    });
-    expect(topUpRequest()?.fromAmount).toBeUndefined();
-    act(() => check?.onVerified(8));
-    expect(topUpRequest()?.twapArrivalCheck).toMatchObject({
-      arrivalKeys: [],
-      minBlock: 8,
-    });
-    mockIncomingFunds = {
-      phase: 'arrived',
-      totalAmount: '1',
-      arrivedKeys: ['three'],
-    };
-    rerender(<TwapOrderDetailModal />);
-    await act(async () => {});
-    act(() => check?.onVerified(7));
-    expect(topUpRequest()?.twapArrivalCheck).toMatchObject({
-      arrivalKeys: ['three'],
-      minBlock: 8,
-    });
-    act(() => topUpRequest()?.twapArrivalCheck?.onVerified(9));
-    expect(topUpRequest()?.twapArrivalCheck).toMatchObject({
-      arrivalKeys: [],
-      minBlock: 9,
-    });
+    expect(topUpRequest()?.fromAmount).toBe('1.53');
   });
 
   it('keeps the full shortfall and top-up action visible until the balance refresh confirms it is covered', async () => {

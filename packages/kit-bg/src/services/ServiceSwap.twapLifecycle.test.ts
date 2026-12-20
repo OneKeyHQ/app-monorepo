@@ -23,14 +23,7 @@ import type {
   ISwapTwapLocalOrder,
   ISwapTwapOrderState,
 } from '@onekeyhq/shared/types/swap/twapTypes';
-import {
-  EProtocolOfExchange,
-  ESwapTxHistoryStatus,
-  type ISwapTxHistory,
-} from '@onekeyhq/shared/types/swap/types';
-
-import { inAppNotificationAtom } from '../states/jotai/atoms';
-import { globalJotaiStorageReadyHandler } from '../states/jotai/jotaiStorage';
+import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
 
 import ServiceSwap from './ServiceSwap';
 import {
@@ -302,9 +295,6 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
         : [null];
     },
   ) as jest.Mock;
-  const getSwapHistoryList = jest
-    .fn<Promise<ISwapTxHistory[]>, []>()
-    .mockResolvedValue([]);
   const service = new ServiceSwap({
     backgroundApi: {
       serviceDApp: { proxyRPCCall },
@@ -319,7 +309,6 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
           .mockResolvedValue({ 'X-OneKey-Wallet-Type': 'hd' }),
       },
       simpleDb: {
-        swapHistory: { getSwapHistoryList },
         swapTwapOrders: {
           getOrders,
           getOrder: jest.fn(async (id: string) => ordersById.get(id)),
@@ -341,7 +330,6 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
     proxyRPCCall,
     patchOrder,
     ordersById,
-    getSwapHistoryList,
     getDelegationCode,
   };
 }
@@ -360,334 +348,6 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
-  });
-
-  describe('TWAP top-up after delivery', () => {
-    const block = {
-      number: '0x8',
-      hash: SINGLE_ORDER_HASH,
-      timestamp: '0x44c',
-    };
-    const txIds = [`0x${'55'.repeat(32)}`, CANCEL_TX_ID];
-    const order = verifiedOrder();
-    const query = {
-      orderId: order.id,
-      arrivalKeys: ['one', 'two'],
-      payToken: order.fromToken,
-      receiverAddress: USER_ADDRESS,
-    };
-    const receipt = (txId: string) => ({
-      transactionHash: txId,
-      status: '0x1',
-      blockNumber: block.number,
-      blockHash: block.hash,
-      logs: [
-        {
-          address: USDC,
-          topics: [
-            '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef',
-            HashZero,
-            defaultAbiCoder.encode(['address'], [USER_ADDRESS]),
-          ],
-          data: uint256(250_000),
-        },
-      ],
-    });
-    async function setup({
-      filled = 0,
-      balance = 500_000,
-      second = receipt(CANCEL_TX_ID),
-    }: { filled?: number; balance?: number; second?: unknown } = {}) {
-      globalJotaiStorageReadyHandler.resolveReady(true);
-      const notification = await inAppNotificationAtom.get();
-      jest.spyOn(Date, 'now').mockReturnValue(1_100_000);
-      const { service, proxyRPCCall, getSwapHistoryList, ordersById } =
-        createService([order]);
-      const swapHistoryPendingList = txIds.map((txId, i) => ({
-        status: ESwapTxHistoryStatus.SUCCESS,
-        accountInfo: {
-          sender: { networkId: 'evm--10' },
-          receiver: { networkId: order.networkId },
-        },
-        baseInfo: {
-          fromToken: { ...order.fromToken, networkId: 'evm--10' },
-          toToken: order.fromToken,
-          fromAmount: '0.25',
-          toAmount: '0.25',
-        },
-        txInfo: {
-          sender: USER_ADDRESS,
-          receiver: USER_ADDRESS,
-          receiverTransactionId: txId,
-        },
-        swapInfo: {
-          orderId: query.arrivalKeys[i],
-          provider: { provider: 'test', providerName: 'test' },
-          instantRate: '1',
-        },
-        date: { created: 1, updated: 2 },
-      }));
-      const history = jest
-        .spyOn(inAppNotificationAtom, 'get')
-        .mockResolvedValue({
-          ...notification,
-          swapHistoryPendingList,
-        });
-      proxyRPCCall.mockImplementation(
-        async ({
-          request,
-        }: {
-          request: { method: string; params: unknown[] };
-        }) => {
-          const [first, tag] = request.params;
-          if (request.method === 'eth_getBlockByNumber') return [block];
-          if (request.method === 'eth_getTransactionReceipt') {
-            if (first === CREATE_TX_ID) return [createReceipt(order)];
-            return [first === txIds[0] ? receipt(txIds[0]) : second];
-          }
-          const { data, to } = first as { data: string; to: string };
-          if (data === '0x313ce567') return [uint256(6)];
-          expect(tag).toEqual({
-            blockHash: block.hash,
-            requireCanonical: true,
-          });
-          if (data.startsWith('0x70a08231')) {
-            expect(to.toLowerCase()).toBe(USDC);
-            expect(data.endsWith(USER_ADDRESS.slice(2))).toBe(true);
-            return [uint256(balance)];
-          }
-          // Independently generated CoW UID for this signed plan, owner and inclusive expiry 4599.
-          expect(to).toBe('0x9008D19f58AAbD9eD0D60971565AA8510560ab41');
-          expect(data).toContain(
-            '184c58fe5b54c552f639ef311673830cb18e7ca020ecb003563eb7924339e4c799f2c780ff000000000000000000000000000001000011f7',
-          );
-          return [uint256(filled)];
-        },
-      );
-      return {
-        service,
-        history,
-        getSwapHistoryList,
-        ordersById,
-        swapHistoryPendingList,
-        notification,
-        proxyRPCCall,
-      };
-    }
-
-    it.each([
-      [0, 500_000, '2.5'],
-      [1_500_000, 500_000, '1'],
-      [1_500_000, 0, '1.5'],
-    ] as const)(
-      'uses live fill %s and pinned balance %s without relying on net growth',
-      async (filled, balance, expected) => {
-        const { service } = await setup({ filled, balance });
-        await expect(service.getTwapTopUpDeficit(query)).resolves.toEqual({
-          deficit: expected,
-          blockNumber: 8,
-        });
-      },
-    );
-
-    it('rechecks a settled order at or above its verified block without old receipts', async () => {
-      const { service, history, notification, proxyRPCCall } = await setup();
-      history.mockResolvedValue({
-        ...notification,
-        swapHistoryPendingList: [],
-      });
-      const verified = { ...query, arrivalKeys: [], minBlock: 8 };
-      await expect(service.getTwapTopUpDeficit(verified)).resolves.toEqual({
-        deficit: '2.5',
-        blockNumber: 8,
-      });
-      await expect(
-        service.getTwapTopUpDeficit({ ...verified, minBlock: 9 }),
-      ).resolves.toBeUndefined();
-      expect(proxyRPCCall).not.toHaveBeenCalledWith(
-        expect.objectContaining({
-          request: expect.objectContaining({
-            method: 'eth_getTransactionReceipt',
-          }),
-        }),
-      );
-    });
-
-    it.each(['before', 'during'] as const)(
-      'blocks a matching Private Send pending %s the RPC reads',
-      async (when) => {
-        const {
-          service,
-          history,
-          notification,
-          swapHistoryPendingList,
-          proxyRPCCall,
-        } = await setup();
-        const first = swapHistoryPendingList[0];
-        const pending = {
-          ...first,
-          protocol: EProtocolOfExchange.PRIVATE_SEND,
-          status: ESwapTxHistoryStatus.PENDING,
-          swapInfo: { ...first.swapInfo, orderId: '' },
-        };
-        if (when === 'during')
-          history.mockResolvedValueOnce({
-            ...notification,
-            swapHistoryPendingList,
-          });
-        history.mockResolvedValue({
-          ...notification,
-          swapHistoryPendingList: [...swapHistoryPendingList, pending],
-        });
-        await expect(
-          service.getTwapTopUpDeficit(query),
-        ).resolves.toBeUndefined();
-        expect(proxyRPCCall.mock.calls.length > 0).toBe(when === 'during');
-      },
-    );
-
-    it('looks up pruned market arrivals without trusting another recipient or Private Send', async () => {
-      const {
-        service,
-        history,
-        notification,
-        swapHistoryPendingList: [first, second],
-        getSwapHistoryList,
-      } = await setup();
-      const other = {
-        ...second,
-        txInfo: { ...second.txInfo, receiver: AddressZero },
-      };
-      history.mockResolvedValue({
-        ...notification,
-        swapHistoryPendingList: [
-          first,
-          { ...other, status: ESwapTxHistoryStatus.PENDING },
-        ],
-      });
-      getSwapHistoryList.mockResolvedValue([
-        other,
-        { ...second, protocol: EProtocolOfExchange.PRIVATE_SEND },
-      ]);
-      await expect(service.getTwapTopUpDeficit(query)).resolves.toBeUndefined();
-      getSwapHistoryList.mockResolvedValue([second]);
-      await expect(service.getTwapTopUpDeficit(query)).resolves.toEqual({
-        deficit: '2.5',
-        blockNumber: 8,
-      });
-    });
-
-    it('requires the receipt even when both arrivals are persisted', async () => {
-      const {
-        service,
-        history,
-        notification,
-        swapHistoryPendingList,
-        getSwapHistoryList,
-        proxyRPCCall,
-      } = await setup({ second: null });
-      history.mockResolvedValue({
-        ...notification,
-        swapHistoryPendingList: [],
-      });
-      getSwapHistoryList.mockResolvedValue(swapHistoryPendingList);
-      await expect(service.getTwapTopUpDeficit(query)).resolves.toBeUndefined();
-      expect(proxyRPCCall).toHaveBeenCalled();
-    });
-
-    it('uses the verified creation plan when the recovered order has no static input', async () => {
-      const { service, ordersById } = await setup();
-      const recovered = {
-        ...order,
-        accountId: undefined,
-        twapSalt: '',
-        twapStaticInput: '',
-      };
-      ordersById.set(order.id, { ...recovered, createTxId: CANCEL_TX_ID });
-      await expect(service.getTwapTopUpDeficit(query)).resolves.toBeUndefined();
-      ordersById.set(order.id, recovered);
-      await expect(service.getTwapTopUpDeficit(query)).resolves.toEqual({
-        deficit: '2.5',
-        blockNumber: 8,
-      });
-    });
-
-    it('refuses a duplicate destination transaction or a missing arrival', async () => {
-      const {
-        service,
-        history,
-        notification,
-        swapHistoryPendingList: [first, second],
-        proxyRPCCall,
-      } = await setup();
-      history.mockResolvedValueOnce({
-        ...notification,
-        swapHistoryPendingList: [first, { ...second, txInfo: first.txInfo }],
-      });
-      await expect(service.getTwapTopUpDeficit(query)).resolves.toBeUndefined();
-      history.mockResolvedValueOnce({
-        ...notification,
-        swapHistoryPendingList: [first],
-      });
-      await expect(service.getTwapTopUpDeficit(query)).resolves.toBeUndefined();
-      expect(proxyRPCCall).not.toHaveBeenCalled();
-    });
-
-    it('drops a snapshot when another transfer arrives during the reads', async () => {
-      const { service, history, notification, swapHistoryPendingList } =
-        await setup();
-      const [first] = swapHistoryPendingList;
-      history
-        .mockResolvedValueOnce({ ...notification, swapHistoryPendingList })
-        .mockResolvedValue({
-          ...notification,
-          swapHistoryPendingList: [
-            ...swapHistoryPendingList,
-            { ...first, swapInfo: { ...first.swapInfo, orderId: 'third' } },
-          ],
-        });
-      await expect(service.getTwapTopUpDeficit(query)).resolves.toBeUndefined();
-    });
-
-    it.each([
-      [1, 1_100_000],
-      [0, 1_200_000],
-      [0, 4_601_000],
-    ])(
-      'leaves an unexpected fill or stale block blank (%s, %s)',
-      async (filled, now) => {
-        const { service } = await setup({ filled });
-        jest.spyOn(Date, 'now').mockReturnValue(now);
-        await expect(
-          service.getTwapTopUpDeficit(query),
-        ).resolves.toBeUndefined();
-      },
-    );
-
-    it.each([
-      null,
-      { ...receipt(CANCEL_TX_ID), status: '0x0' },
-      { ...receipt(CANCEL_TX_ID), blockNumber: '0x9' },
-      { ...receipt(CANCEL_TX_ID), blockHash: HashZero },
-      { ...receipt(CANCEL_TX_ID), logs: [] },
-      receipt(CREATE_TX_ID),
-      {
-        ...receipt(CANCEL_TX_ID),
-        logs: [{ ...receipt(CANCEL_TX_ID).logs[0], address: DAI }],
-      },
-      {
-        ...receipt(CANCEL_TX_ID),
-        logs: [{ ...receipt(CANCEL_TX_ID).logs[0], removed: true }],
-      },
-    ])(
-      'keeps the amount blank without a matching second receipt %#',
-      async (second) => {
-        const { service } = await setup({ second });
-        await expect(
-          service.getTwapTopUpDeficit(query),
-        ).resolves.toBeUndefined();
-      },
-    );
   });
 
   it('accepts only an unused Poller slot for a fresh schedule', () => {
@@ -731,7 +391,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       readTwapRevokeEpoch(slot(SINGLE_ORDER_HASH), identity),
     ).toThrow();
     expect(() => readTwapRevokeEpoch(null, identity)).toThrow();
-    expect(identity).toMatchObject({
+    expect(identity).toEqual({
       hash: order.cowTwapHash,
       owner,
       salt: TWAP_SALT,

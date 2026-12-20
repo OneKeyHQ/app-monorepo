@@ -165,10 +165,8 @@ function TwapOrderDetailContent({
     balance?: string;
     decimals?: number;
     price?: string;
-    arrivalKeys: string[];
-    minBlock?: number;
+    awaitingBalance?: boolean;
   }>({
-    arrivalKeys: [],
     balance: initialFunding?.balance,
     price: initialFunding?.price,
     decimals:
@@ -239,12 +237,12 @@ function TwapOrderDetailContent({
         const token =
           tokenRes.status === 'fulfilled' ? tokenRes.value : undefined;
         if (token && getTwapBalanceAtoms(token.balanceParsed, token.decimals)) {
-          setFunding((prev) => ({
-            ...prev,
+          setFunding({
             balance: token.balanceParsed,
             decimals: token.decimals,
             price: token.price,
-          }));
+            awaitingBalance: false,
+          });
         }
         if (allowanceRes.status === 'fulfilled') {
           setAllowanceCheck({
@@ -387,10 +385,8 @@ function TwapOrderDetailContent({
   );
   useEffect(() => {
     if (!firstSeen?.length) return;
-    setFunding((prev) => ({
-      ...prev,
-      arrivalKeys: [...new Set([...prev.arrivalKeys, ...firstSeen])],
-    }));
+    // The transfer left the pending total but may not be in the balance yet.
+    setFunding((prev) => ({ ...prev, awaitingBalance: true }));
     void loadOrderData();
   }, [firstSeen, loadOrderData]);
 
@@ -427,11 +423,10 @@ function TwapOrderDetailContent({
       if (!order || !canDeposit) return undefined;
       const warning = getWarning(Date.now());
       if (warning?.kind !== 'balance') return undefined;
-      const arrivalKeys = [
-        ...new Set([...funding.arrivalKeys, ...(firstSeen ?? [])]),
-      ];
-      const needsCheck = arrivalKeys.length || funding.minBlock;
-      const request = buildSwapTwapTopUpRequest({
+      const awaitingBalance = Boolean(
+        funding.awaitingBalance || firstSeen?.length,
+      );
+      return buildSwapTwapTopUpRequest({
         account: {
           ...stockFundingAccount,
           twapTarget: {
@@ -442,29 +437,11 @@ function TwapOrderDetailContent({
         },
         payToken: order.fromToken,
         buyToken: order.toToken,
-        deficit: needsCheck ? undefined : warning.deficit,
+        deficit: awaitingBalance ? undefined : warning.deficit,
         pendingAmount:
           funds?.phase === 'pending' ? funds.totalAmount : undefined,
         payTokenUsdPrice: funding.price,
       });
-      if (request && needsCheck && funds?.phase !== 'pending') {
-        request.twapArrivalCheck = {
-          orderId,
-          arrivalKeys,
-          minBlock: funding.minBlock,
-          // Later taps must not fall back to an independently indexed balance.
-          onVerified: (blockNumber) =>
-            setFunding((prev) => ({
-              ...prev,
-              minBlock: Math.max(prev.minBlock ?? 0, blockNumber),
-              arrivalKeys: prev.arrivalKeys.filter(
-                (key) => !arrivalKeys.includes(key),
-              ),
-            })),
-          usdPrice: funding.price,
-        };
-      }
-      return request;
     },
   });
   const handleApproveMissingAllowance = useCallback(async () => {

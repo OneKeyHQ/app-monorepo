@@ -9,17 +9,16 @@ import {
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { EModalRoutes, EModalSwapRoutes } from '@onekeyhq/shared/src/routes';
 import type { IReceiveStockTopUpParams } from '@onekeyhq/shared/src/routes/receive';
-import { createTimeoutPromise } from '@onekeyhq/shared/src/utils/promiseUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { useRouteIsFocused } from '../../../hooks/useRouteIsFocused';
 import { useSwapTokenRiskCheck } from '../../Swap/hooks/useSwapTokenRiskCheck';
-import {
-  buildSwapStockTopUpRoute,
-  buildSwapTwapTopUpRequest,
-} from '../../Swap/utils/swapStockFundingEntryUtils';
+import { buildSwapStockTopUpRoute } from '../../Swap/utils/swapStockFundingEntryUtils';
+
+// Delay pushing the funding modal until the risk reminder dismissal settles on native stacks.
+const RISK_CONFIRM_NAVIGATE_DELAY_MS = 100;
 
 /**
  * Stocks and TWAP offer a swap into the pay token from the deposit page.
@@ -36,24 +35,32 @@ export function useReceiveStockTopUpSwap(
   const isFocused = useRouteIsFocused();
   const checkRiskToken = useSwapTokenRiskCheck();
   const [isSwapBroadcast, setIsSwapBroadcast] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
   const closedRef = useRef(false);
   const attemptRef = useRef<{ confirming: boolean } | undefined>(undefined);
-
-  useLayoutEffect(
-    () => () => {
-      attemptRef.current = undefined;
-    },
-    [request],
+  const openTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
   );
+
+  const clearAttempt = useCallback(() => {
+    attemptRef.current = undefined;
+    if (openTimerRef.current !== undefined) {
+      clearTimeout(openTimerRef.current);
+      openTimerRef.current = undefined;
+    }
+    setIsLoading(false);
+  }, []);
+
+  useLayoutEffect(() => clearAttempt, [clearAttempt, request]);
 
   useLayoutEffect(() => {
     // Blur is expected only while the reminder is open. On confirmation
-    // we resume checking before closing it, so the return to focus is safe.
+    // we clear `confirming` before closing it, so returning to focus is safe.
     const attempt = attemptRef.current;
     if (attempt && (isFocused ? attempt.confirming : !attempt.confirming)) {
-      attemptRef.current = undefined;
+      clearAttempt();
     }
-  }, [isFocused]);
+  }, [clearAttempt, isFocused]);
 
   useEffect(() => {
     if (!request) return;
@@ -91,10 +98,11 @@ export function useReceiveStockTopUpSwap(
     if (!isFocused || attemptRef.current) return;
     const attempt = { confirming: false };
     attemptRef.current = attempt;
+    setIsLoading(true);
 
     const fail = () => {
       if (attemptRef.current !== attempt) return;
-      attemptRef.current = undefined;
+      clearAttempt();
       onError();
     };
 
@@ -120,54 +128,14 @@ export function useReceiveStockTopUpSwap(
       }
       const needsConfirmation = await checkRiskToken(token);
       if (attemptRef.current !== attempt) return;
-      const check = request.twapArrivalCheck;
-      const resolved = {
-        ...request,
-        payToken: token,
-        fromAmount: check ? undefined : request.fromAmount,
-      };
-      const continueToSwap = async () => {
-        const target = request.stockFunding.twapTarget;
-        if (
-          check &&
-          target &&
-          target.networkId === token.networkId &&
-          request.buyToken
-        ) {
-          const snapshot = await createTimeoutPromise({
-            asyncFunc: () =>
-              backgroundApiProxy.serviceSwap
-                .getTwapTopUpDeficit({
-                  orderId: check.orderId,
-                  arrivalKeys: check.arrivalKeys,
-                  minBlock: check.minBlock,
-                  receiverAddress: target.address,
-                  payToken: token,
-                })
-                .catch(() => undefined),
-            timeout: 3000,
-            timeoutResult: undefined,
-          });
-          if (attemptRef.current !== attempt) return;
-          if (snapshot) {
-            check.onVerified(snapshot.blockNumber);
-            resolved.fromAmount = buildSwapTwapTopUpRequest({
-              account: request.stockFunding,
-              payToken: token,
-              buyToken: request.buyToken,
-              deficit: snapshot.deficit,
-              payTokenUsdPrice: check.usdPrice,
-            })?.fromAmount;
-          }
-        }
-        attemptRef.current = undefined;
-        openSwap(resolved);
-      };
+      const resolved = { ...request, payToken: token };
       if (!needsConfirmation) {
-        await continueToSwap();
+        clearAttempt();
+        openSwap(resolved);
         return;
       }
       attempt.confirming = true;
+      setIsLoading(false);
       navigation.pushModal(EModalRoutes.SwapModal, {
         screen: EModalSwapRoutes.TokenRiskReminder,
         params: {
@@ -177,13 +145,17 @@ export function useReceiveStockTopUpSwap(
             if (attemptRef.current !== attempt || !attempt.confirming) return;
             attempt.confirming = false;
             close();
-            void continueToSwap().catch(fail);
+            openTimerRef.current = setTimeout(() => {
+              if (attemptRef.current !== attempt) return;
+              clearAttempt();
+              openSwap(resolved);
+            }, RISK_CONFIRM_NAVIGATE_DELAY_MS);
           },
         },
       });
     };
     void checkDestination().catch(fail);
-  }, [checkRiskToken, isFocused, navigation, onError, request]);
+  }, [checkRiskToken, clearAttempt, isFocused, navigation, onError, request]);
 
-  return { onPress };
+  return { onPress, isLoading };
 }

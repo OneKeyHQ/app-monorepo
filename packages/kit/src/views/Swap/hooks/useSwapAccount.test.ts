@@ -448,7 +448,7 @@ describe('useSwapAddressInfo recipient validation context', () => {
       },
     );
 
-    it('drops an in-flight account lookup after the selected wallet changes', async () => {
+    it('drops an in-flight pinned lookup and resolves the newly selected wallet address', async () => {
       let finish: (account: INetworkAccount) => void = () => {};
       mockGetNetworkAccount.mockReturnValueOnce(
         new Promise((resolve) => {
@@ -465,20 +465,22 @@ describe('useSwapAddressInfo recipient validation context', () => {
       await act(async () => {
         finish(resolved(target.accountId, target.address));
       });
-      expect(result.current.address).toBeUndefined();
-      expect(result.current.isAddressInfoReady).toBe(false);
+      expect(result.current.address).toBe('other-address');
+      expect(result.current.isAddressInfoReady).toBe(true);
     });
 
-    it('does not reuse the pin for a newly selected wallet', async () => {
+    it('releases the pin for a newly selected wallet instead of blocking To resolution', async () => {
       const { result, rerender } = renderHook(
         () => useSwapAddressInfo(ESwapDirectionType.TO),
         { wrapper },
       );
       await act(async () => {});
+      expect(result.current.address).toBe('0xabcd');
       mockAccounts[0] = buildActiveAccount('other', true, target.networkId);
       rerender();
       await act(async () => {});
-      expect(result.current.address).toBeUndefined();
+      expect(result.current.address).toBe('other-address');
+      expect(result.current.isAddressInfoReady).toBe(true);
     });
   });
 

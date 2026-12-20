@@ -16,7 +16,7 @@ import {
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 // Holdings worth less than this are change, not something to fund a buy from.
-const STOCK_FUNDING_SOURCE_MIN_USD = 5;
+export const STOCK_FUNDING_SOURCE_MIN_USD = 5;
 
 // Below this a balance is change left behind by an earlier trade, not money
 // set aside to buy with, and must not pull the default away from the issuer
@@ -65,13 +65,49 @@ export function getStockFundingTokenKey(
   return `${token.networkId}:${normalizeTokenContractAddress(token)}`;
 }
 
-function getStockFundingTokenValue(token: ISwapToken) {
+export function getStockFundingTokenValue(token: ISwapToken) {
   return new BigNumber(
     token.fiatValue ??
       new BigNumber(token.balanceParsed ?? '0')
         .times(token.price ?? '0')
         .toFixed(),
   );
+}
+
+// Whether a contract holding can qualify as a verified stablecoin source for
+// this lookup, so dust and airdrop tokens are excluded before classification.
+export function isStockFundingStableCandidate({
+  token,
+  allowSmallStable,
+  allowUnpricedStable,
+  neededUsd,
+}: {
+  token: ISwapToken;
+  allowSmallStable?: boolean;
+  allowUnpricedStable?: boolean;
+  neededUsd?: string;
+}) {
+  if (token.isNative || !token.contractAddress) return false;
+  const balance = new BigNumber(token.balanceParsed ?? '0');
+  if (!balance.isFinite() || !balance.gt(0)) return false;
+  const needed = allowSmallStable
+    ? parseStockTopUpShortfall(neededUsd)
+    : undefined;
+  const minUsd =
+    needed && needed.lt(STOCK_FUNDING_SOURCE_MIN_USD)
+      ? needed
+      : STOCK_FUNDING_SOURCE_MIN_USD;
+  const value = getStockFundingTokenValue(token);
+  if (value.isFinite() && value.gt(0)) {
+    return value.gte(minUsd);
+  }
+  if (!allowUnpricedStable || !getStockFundingStablecoinFamily(token.symbol)) {
+    return false;
+  }
+  const price = new BigNumber(token.price ?? '');
+  const effective =
+    price.isFinite() && price.gt(0) ? balance.times(price) : balance;
+  return effective.gte(minUsd);
 }
 
 // Whether an account can already pay for a stock on a network. Each pay token

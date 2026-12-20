@@ -10,6 +10,7 @@ import {
   Image,
   Page,
   SizableText,
+  Spinner,
   Toast,
   XStack,
   YStack,
@@ -71,11 +72,14 @@ function ReceiveOptions({
   icon,
   title,
   subtitle,
+  loading,
+  disabled,
   ...props
 }: {
   icon: IKeyOfIcons;
   title: string;
   subtitle: IListItemProps['subtitle'];
+  loading?: boolean;
 } & IListItemProps) {
   return (
     <ListItem
@@ -102,10 +106,15 @@ function ReceiveOptions({
         outlineColor: '$neutral3',
         outlineStyle: 'solid',
       }}
+      disabled={disabled || loading}
       {...props}
     >
       <YStack bg="$neutral3" p="$2" borderRadius="$full">
-        <Icon name={icon} color="$iconActive" />
+        {loading ? (
+          <Spinner size="small" />
+        ) : (
+          <Icon name={icon} color="$iconActive" />
+        )}
       </YStack>
       <ListItem.Text gap="$1" flex={1} primary={title} secondary={subtitle} />
     </ListItem>
@@ -149,10 +158,10 @@ function ReceiveSelectorContent() {
       title: intl.formatMessage({ id: ETranslations.global_an_error_occurred }),
     });
   }, [intl]);
-  const { onPress: handleStockTopUpSwapPress } = useReceiveStockTopUpSwap(
-    stockTopUp,
-    showReceiveError,
-  );
+  const {
+    onPress: handleStockTopUpSwapPress,
+    isLoading: isStockTopUpSwapLoading,
+  } = useReceiveStockTopUpSwap(stockTopUp, showReceiveError);
   const hasExtraOption = Boolean(showSwapEntry || stockTopUp);
 
   // Exchanges cannot withdraw to Lightning invoices, so the
@@ -685,6 +694,7 @@ function ReceiveSelectorContent() {
               subtitle={intl.formatMessage({
                 id: ETranslations.receive_swap_use_other_tokens__desc,
               })}
+              loading={isStockTopUpSwapLoading}
               onPress={handleStockTopUpSwapPress}
             />
           ) : null}
