@@ -28253,6 +28253,7 @@
     "packages/kit/src/views/Staking/components/StakingSkeleton/index.tsx": 18455,
     "packages/kit/src/views/Staking/components/TradeOrBuy.tsx": 20098,
     "packages/kit/src/views/Staking/components/UniversalClaim/index.tsx": 15015,
+    "packages/kit/src/views/Staking/components/UniversalStake/EarnFormFold.tsx": 7667,
     "packages/kit/src/views/Staking/components/UniversalStake/EarnFormSummary.tsx": 14919,
     "packages/kit/src/views/Staking/components/UniversalStake/ProtocolSwitchRow.tsx": 23470,
     "packages/kit/src/views/Staking/components/UniversalStake/StakingConfirmationSummary.tsx": 18911,
