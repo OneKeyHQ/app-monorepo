@@ -7,6 +7,7 @@ import zhMessages from '@onekeyhq/shared/src/locale/json/zh_CN.json';
 import {
   PERP_LIQUIDATION_MAP_DEFAULT_SETTINGS,
   PERP_LIQUIDATION_MAP_WIDTH_PERCENTS,
+  extendPerpLiquidationMapTradedRange,
   formatPerpLiquidationMapPercent,
   formatPerpLiquidationMapPrice,
   formatPerpLiquidationMapUsd,
@@ -787,6 +788,18 @@ describe('getPerpLiquidationMapWhatIf', () => {
     ).toMatchObject({ side: 'long', notionalUsd: 0, positionCount: 0 });
   });
 
+  it('liquidates nothing while the price has not moved, also inside a range', () => {
+    for (const price of [101.5, 97.5]) {
+      expect(
+        getPerpLiquidationMapWhatIf({ buckets, price, referencePrice: price }),
+      ).toMatchObject({
+        distancePercent: 0,
+        notionalUsd: 0,
+        positionCount: 0,
+      });
+    }
+  });
+
   it('reads like the provider label', () => {
     const intl = createIntl({ locale: 'en', messages: enTranslations });
     expect(
@@ -825,5 +838,39 @@ describe('getPerpLiquidationMapWhatIf', () => {
         positionCount: 29,
       }),
     ).toBe('60,263（+1.0%）→ 空头清算 $2.05M · 29 个仓位');
+  });
+});
+
+describe('extendPerpLiquidationMapTradedRange', () => {
+  const asOf = Date.UTC(2026, 11, 17, 8, 24);
+  const candle = (minute: number, h: number, l: number) => ({
+    h,
+    l,
+    t: asOf / 1000 + minute * 60,
+  });
+  const extend = (
+    range: { high: number; low: number },
+    candles: ReturnType<typeof candle>[],
+    prices: number[] = [],
+  ) => extendPerpLiquidationMapTradedRange({ asOf, candles, prices, range });
+  const range = { high: 100, low: 100 };
+
+  it('counts prices and the candles opened since the snapshot', () => {
+    const candles = [candle(-15, 130, 70), candle(0, 102, 99)];
+    expect(
+      extend(range, [...candles, candle(15, 101, 97)], [103, 98]),
+    ).toMatchObject({ high: 103, low: 97 });
+    expect(extend(range, [], [100])).toBe(range);
+  });
+
+  it('counts what the candle of the snapshot gained since it was first seen', () => {
+    // Its high and low may be from before the snapshot.
+    const first = extend(range, [candle(-24, 105, 98)]);
+    expect(first).toMatchObject(range);
+    expect(extend(first, [candle(-24, 105, 98)])).toBe(first);
+    expect(extend(first, [candle(-24, 107, 96)])).toMatchObject({
+      high: 107,
+      low: 96,
+    });
   });
 });
