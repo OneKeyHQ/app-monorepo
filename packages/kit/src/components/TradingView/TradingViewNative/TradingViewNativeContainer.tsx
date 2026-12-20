@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -403,6 +404,7 @@ const TradingViewNativeContent = memo(
     onNativeIndicatorQuickBarChange,
     onNativeChartFullscreenChange,
     onPriceUpdate,
+    candlesRef,
   }: ITradingViewNativeContentProps) => {
     const intl = useIntl();
     const navigation = useAppNavigation();
@@ -778,6 +780,7 @@ const TradingViewNativeContent = memo(
       [intl],
     );
     const sourceCoin = source.kind === 'hyperliquid' ? source.coin : undefined;
+    useImperativeHandle(candlesRef, () => points, [points]);
     const latestPoint = points[points.length - 1];
     const latestPrice = latestPoint?.c;
     const priceAxisDecimalPlaces = useMemo(() => {
