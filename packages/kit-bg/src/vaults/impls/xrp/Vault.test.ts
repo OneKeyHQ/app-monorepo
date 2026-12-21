@@ -5,7 +5,7 @@ Covers the XRP LastLedgerSequence lifecycle around signing and pending history
 (OK-70011): the stamp a tx is built with, the re-stamp right before signing,
 the history record of the payload that was signed, and the dropped detection
 for pending txs whose LastLedgerSequence passed without the ledger including
-them.
+them, which the node has to prove for every ledger up to that one.
 */
 import type { IEncodedTxXrp } from '@onekeyhq/core/src/chains/xrp/types';
 import type { ISignedTxPro, IUnsignedTxPro } from '@onekeyhq/core/src/types';
@@ -110,27 +110,61 @@ const ledgerIndexRequest: IProxyRequest = {
   body: [{ route: 'rpc', params: { method: 'getLedgerIndex', params: [] } }],
 };
 
-function txLookupRequest(
+// Two questions per tx: the account as of the ledger before the searched
+// range, then the tx itself within the range.
+function expiryProofRequest(
   ...txs: { txid: string; lastLedgerSequence: number }[]
 ): IProxyRequest {
   return {
     networkId: NETWORK_ID,
-    body: txs.map(({ txid, lastLedgerSequence }) => ({
-      route: 'rpc',
-      params: {
-        method: 'request',
-        params: [
-          {
-            command: 'tx',
-            transaction: txid,
-            min_ledger: lastLedgerSequence - 1000,
-            max_ledger: lastLedgerSequence,
-          },
-        ],
-      },
-    })),
+    body: txs.flatMap(({ txid, lastLedgerSequence }) =>
+      [
+        {
+          command: 'account_info',
+          account: SENDER,
+          ledger_index: lastLedgerSequence - 50,
+        },
+        {
+          command: 'tx',
+          transaction: txid,
+          min_ledger: lastLedgerSequence - 49,
+          max_ledger: lastLedgerSequence,
+        },
+      ].map((request) => ({
+        route: 'rpc',
+        params: { method: 'request', params: [request] },
+      })),
+    ),
   };
 }
+
+// What the proxy hands back for `account_info` as of a past ledger. The
+// fixture tx spends Sequence 88000001.
+const sequenceUnused = {
+  result: {
+    account_data: { Sequence: 88_000_001 },
+    validated: true,
+    status: 'success',
+  },
+};
+const sequenceUsed = {
+  result: {
+    account_data: { Sequence: 88_000_002 },
+    validated: true,
+    status: 'success',
+  },
+};
+const sequenceNotValidated = {
+  result: {
+    account_data: { Sequence: 88_000_001 },
+    validated: false,
+    status: 'success',
+  },
+};
+const accountMissing = {
+  result: { error: 'actNotFound', validated: true, status: 'error' },
+};
+const ledgerMissing = { result: { error: 'lgrNotFound', status: 'error' } };
 
 // What the proxy hands back for a rippled `tx` lookup.
 const neverIncluded = {
@@ -307,7 +341,7 @@ describe('XrpVault.getDroppedPendingTxs', () => {
   it('drops an expired pending tx the ledger never included', async () => {
     const { vault, sendProxyRequest } = buildVault(
       [VALIDATED_LEDGER_INDEX],
-      [neverIncluded],
+      [sequenceUnused, neverIncluded],
     );
     const expired = buildPendingTx({ txid: 'TX-EXPIRED' });
 
@@ -316,7 +350,7 @@ describe('XrpVault.getDroppedPendingTxs', () => {
     expect(sendProxyRequest).toHaveBeenNthCalledWith(1, ledgerIndexRequest);
     expect(sendProxyRequest).toHaveBeenNthCalledWith(
       2,
-      txLookupRequest({
+      expiryProofRequest({
         txid: 'TX-EXPIRED',
         lastLedgerSequence: STALE_LAST_LEDGER_SEQUENCE,
       }),
@@ -340,7 +374,10 @@ describe('XrpVault.getDroppedPendingTxs', () => {
   });
 
   it('keeps an expired pending tx the ledger did include', async () => {
-    const { vault } = buildVault([VALIDATED_LEDGER_INDEX], [included]);
+    const { vault } = buildVault(
+      [VALIDATED_LEDGER_INDEX],
+      [sequenceUnused, included],
+    );
 
     const dropped = await vault.getDroppedPendingTxs({
       pendingTxs: [buildPendingTx({ txid: 'TX-INCLUDED' })],
@@ -350,13 +387,48 @@ describe('XrpVault.getDroppedPendingTxs', () => {
   });
 
   it.each([
-    ['the node is missing some ledgers of the range', notFoundWithGaps],
-    ['the node does not say what it searched', notFoundWithoutRange],
-    ['the lookup answer is malformed', { unexpected: true }],
+    [
+      'the node is missing some ledgers of the range',
+      sequenceUnused,
+      notFoundWithGaps,
+    ],
+    [
+      'the node does not say what it searched',
+      sequenceUnused,
+      notFoundWithoutRange,
+    ],
+    ['the lookup answer is malformed', sequenceUnused, { unexpected: true }],
+    // A payload whose builder gave it a longer life than the range can have
+    // settled in a ledger before it, where a node that no longer holds that
+    // ledger finds nothing.
+    [
+      'its sequence was spent before the searched range',
+      sequenceUsed,
+      neverIncluded,
+    ],
+    [
+      'the account did not exist before the searched range',
+      accountMissing,
+      neverIncluded,
+    ],
+    [
+      'the node no longer holds the ledger before the range',
+      ledgerMissing,
+      neverIncluded,
+    ],
+    [
+      'the account state is not from a validated ledger',
+      sequenceNotValidated,
+      neverIncluded,
+    ],
+    ['the account answer is malformed', { unexpected: true }, neverIncluded],
   ])(
     'keeps an expired pending tx when %s',
-    async (_description, lookupAnswer) => {
-      const { vault } = buildVault([VALIDATED_LEDGER_INDEX], [lookupAnswer]);
+    async (_description, accountAnswer, lookupAnswer) => {
+      const { vault } = buildVault(
+        [VALIDATED_LEDGER_INDEX],
+        [accountAnswer, lookupAnswer],
+      );
 
       const dropped = await vault.getDroppedPendingTxs({
         pendingTxs: [buildPendingTx({ txid: 'TX-UNSURE' })],
@@ -369,7 +441,7 @@ describe('XrpVault.getDroppedPendingTxs', () => {
   it('looks up every expired tx in one request and keeps the answers aligned', async () => {
     const { vault, sendProxyRequest } = buildVault(
       [VALIDATED_LEDGER_INDEX],
-      [included, neverIncluded],
+      [sequenceUnused, included, sequenceUnused, neverIncluded],
     );
     const landed = buildPendingTx({ txid: 'TX-LANDED' });
     const inFlight = buildPendingTx({
@@ -391,7 +463,7 @@ describe('XrpVault.getDroppedPendingTxs', () => {
 
     expect(sendProxyRequest).toHaveBeenNthCalledWith(
       2,
-      txLookupRequest(
+      expiryProofRequest(
         {
           txid: 'TX-LANDED',
           lastLedgerSequence: STALE_LAST_LEDGER_SEQUENCE,
@@ -405,7 +477,7 @@ describe('XrpVault.getDroppedPendingTxs', () => {
     expect(dropped).toEqual([expired]);
   });
 
-  it('asks nothing for pending txs that carry no LastLedgerSequence or txid', async () => {
+  it('asks nothing for pending txs that carry no LastLedgerSequence, sequence or txid', async () => {
     const { vault, sendProxyRequest } = buildVault();
 
     const dropped = await vault.getDroppedPendingTxs({
@@ -415,6 +487,11 @@ describe('XrpVault.getDroppedPendingTxs', () => {
           encodedTx: buildEncodedTx({ LastLedgerSequence: undefined }),
         }),
         buildPendingTx({ txid: '' }),
+        // A tx that spends a ticket carries Sequence 0.
+        buildPendingTx({
+          txid: 'TX-TICKET',
+          encodedTx: buildEncodedTx({ Sequence: 0 }),
+        }),
         // null, not undefined: undefined would take the fixture's default.
         buildPendingTx({
           txid: 'TX-NO-PAYLOAD',
@@ -438,7 +515,10 @@ describe('XrpVault.getDroppedPendingTxs', () => {
       [VALIDATED_LEDGER_INDEX],
       new Error('proxy down'),
     );
-    const shortAnswer = buildVault([VALIDATED_LEDGER_INDEX], [neverIncluded]);
+    const shortAnswer = buildVault(
+      [VALIDATED_LEDGER_INDEX],
+      [sequenceUnused, neverIncluded, sequenceUnused],
+    );
 
     expect(
       await ledgerLookupDown.vault.getDroppedPendingTxs({ pendingTxs }),

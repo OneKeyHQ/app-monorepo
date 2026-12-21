@@ -81,13 +81,14 @@ const XRP_DESTINATION_TAG_MAX = 4_294_967_295;
 // to 5 seconds, so this is roughly 3 minutes.
 const XRP_LAST_LEDGER_SEQUENCE_OFFSET = 50;
 
-// Widest range rippled takes for a `tx` lookup; one ledger more answers
-// excessiveLgrRange.
-const XRP_TX_LOOKUP_LEDGER_RANGE = 1000;
-
-type IXrpTxLookupResponse = {
+// The answers to the two requests that prove a tx was never included: the
+// account as of a past ledger, and a `tx` lookup within a ledger range.
+type IXrpExpiryProofResponse = {
   result?: {
     error?: string;
+    account_data?: { Sequence?: number };
+    // Whether the account state is from a validated ledger.
+    validated?: boolean;
     // Sent when a lookup with a ledger range found nothing: whether the node
     // holds every ledger of that range.
     searched_all?: boolean;
@@ -280,19 +281,33 @@ export default class Vault extends VaultBase {
 
   // A tx is gone for good once a validated ledger is past its
   // LastLedgerSequence and no validated ledger up to that one holds it
-  // (OK-70011). The node has to state both: a tx shown as dropped invites the
-  // user to send again, so a lookup that merely failed to find the tx is not
-  // enough. `searched_all` is the node saying it holds every ledger it was
-  // asked to search.
+  // (OK-70011). A tx shown as dropped invites the user to send again, so the
+  // node has to prove the second part for every ledger, in two answers:
+  // - as of the ledger before the searched range the account had not spent
+  //   the Sequence of the tx, so no ledger up to there holds it. A payload
+  //   can outlive the range: its builder picks its LastLedgerSequence.
+  // - no ledger of the range holds the tx, and `searched_all` is the node
+  //   saying it holds every one of them.
+  // The range is the life this vault gives a tx it stamps. A tx that spends
+  // a ticket has no Sequence to judge by and stays pending.
   override async getDroppedPendingTxs({
     pendingTxs,
   }: {
     pendingTxs: IAccountHistoryTx[];
   }): Promise<IAccountHistoryTx[]> {
     const candidates = pendingTxs.flatMap((tx) => {
-      const lastLedgerSequence = getLastLedgerSequence(tx.decodedTx.encodedTx);
-      return tx.decodedTx.txid && lastLedgerSequence !== undefined
-        ? [{ tx, lastLedgerSequence }]
+      const encodedTx = tx.decodedTx.encodedTx as
+        | IEncodedTxXrp
+        | null
+        | undefined;
+      const lastLedgerSequence = getLastLedgerSequence(encodedTx);
+      const account = encodedTx?.Account;
+      const sequence = encodedTx?.Sequence;
+      return tx.decodedTx.txid &&
+        lastLedgerSequence !== undefined &&
+        account &&
+        sequence
+        ? [{ tx, lastLedgerSequence, account, sequence }]
         : [];
     });
     if (!candidates.length) {
@@ -310,34 +325,47 @@ export default class Vault extends VaultBase {
       if (!expired.length) {
         return [];
       }
-      const lookups =
-        await this.backgroundApi.serviceAccountProfile.sendProxyRequest<IXrpTxLookupResponse>(
+      const answers =
+        await this.backgroundApi.serviceAccountProfile.sendProxyRequest<IXrpExpiryProofResponse>(
           {
             networkId: this.networkId,
-            body: expired.map(({ tx, lastLedgerSequence }) => ({
-              route: 'rpc',
-              params: {
-                method: 'request',
-                params: [
-                  {
-                    command: 'tx',
-                    transaction: tx.decodedTx.txid,
-                    min_ledger: lastLedgerSequence - XRP_TX_LOOKUP_LEDGER_RANGE,
-                    max_ledger: lastLedgerSequence,
-                  },
-                ],
-              },
-            })),
+            body: expired.flatMap(({ tx, lastLedgerSequence, account }) => {
+              const ledgerBeforeRange =
+                lastLedgerSequence - XRP_LAST_LEDGER_SEQUENCE_OFFSET;
+              return [
+                {
+                  command: 'account_info',
+                  account,
+                  ledger_index: ledgerBeforeRange,
+                },
+                {
+                  command: 'tx',
+                  transaction: tx.decodedTx.txid,
+                  min_ledger: ledgerBeforeRange + 1,
+                  max_ledger: lastLedgerSequence,
+                },
+              ].map((request) => ({
+                route: 'rpc',
+                params: { method: 'request', params: [request] },
+              }));
+            }),
           },
         );
-      if (lookups.length !== expired.length) {
+      if (answers.length !== expired.length * 2) {
         return [];
       }
       return expired
-        .filter((_, index) => {
-          const result = lookups[index]?.result;
+        .filter(({ sequence }, index) => {
+          const accountBeforeRange = answers[index * 2]?.result;
+          const lookup = answers[index * 2 + 1]?.result;
+          const sequenceBeforeRange =
+            accountBeforeRange?.account_data?.Sequence;
           return (
-            result?.error === 'txnNotFound' && result.searched_all === true
+            accountBeforeRange?.validated === true &&
+            typeof sequenceBeforeRange === 'number' &&
+            sequenceBeforeRange <= sequence &&
+            lookup?.error === 'txnNotFound' &&
+            lookup.searched_all === true
           );
         })
         .map(({ tx }) => tx);
