@@ -164,6 +164,7 @@ function buildDiffAndFullFixture({
   const diffManifestJson = JSON.stringify(
     {
       schemaVersion: 1,
+      patchAlgorithm: 'bsdiff-zlib-1',
       appType: 'electron',
       appVersion,
       targetBundleVersion,
@@ -171,6 +172,7 @@ function buildDiffAndFullFixture({
       targetMetadataSha256: metadataSha256,
       changedFiles: changedHashes,
       reusedFiles: reusedHashes,
+      patchedFiles: {},
     },
     null,
     2,
