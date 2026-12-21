@@ -739,19 +739,20 @@ function appendCompareTagCommands({
 }
 
 /**
- * Tops of labels stacked clear of each other and of a label that keeps its
- * place, the main series' own. The labels split between the two sides of
- * that label the way they overlap least, each keeping its own side where
- * that costs nothing, and a side too short for one label takes none. When
- * they do not all fit they overlap each other inside `maxBottom`, as the
- * chart's other price labels do, rather than being left out.
+ * Tops of labels stacked clear of each other and of the labels that keep
+ * their place: the main series' own and a line's that reserves its place.
+ * The labels split between the sides of those the way they overlap least,
+ * each keeping its own side where that costs nothing, and a side too short
+ * for one label takes none. When they do not all fit they overlap each other
+ * inside `maxBottom`, as the chart's other price labels do, rather than
+ * being left out.
  */
 function getCompareLabelTops({
-  fixedTop,
+  fixedTops,
   labels,
   maxBottom,
 }: {
-  fixedTop: number | null;
+  fixedTops: readonly number[];
   labels: readonly { id: string; top: number }[];
   maxBottom: number;
 }): Record<string, number> {
@@ -769,17 +770,17 @@ function getCompareLabelTops({
       maxBottom: bottom,
       minTop,
     });
-  if (fixedTop === null) {
-    return stack(labels, 0, maxBottom);
-  }
-  const fixedBottom = fixedTop + CURRENT_PRICE_LABEL_HEIGHT;
   const ordered = [...labels];
   ordered.sort(
     (left, right) => left.top - right.top || (left.id < right.id ? -1 : 1),
   );
-  const naturalAboveCount = ordered.filter(
-    (label) => label.top <= fixedTop,
-  ).length;
+  const fixed = [...fixedTops];
+  fixed.sort((left, right) => left - right);
+  // The room above the first of them, between each two and below the last.
+  const sides = [...fixed, maxBottom].map((bottom, index) => ({
+    bottom,
+    minTop: index === 0 ? 0 : fixed[index - 1] + CURRENT_PRICE_LABEL_HEIGHT,
+  }));
   // How far apart `count` labels sit on a side `height` tall, as the stacking
   // spaces them: a label's height while they fit, less as they overlap, and
   // -1 when the side cannot hold one.
@@ -797,27 +798,53 @@ function getCompareLabelTops({
           (height - CURRENT_PRICE_LABEL_HEIGHT) / (count - 1),
         );
   };
-  let aboveCount = naturalAboveCount;
-  let bestSpacing = Number.NEGATIVE_INFINITY;
-  for (let count = 0; count <= ordered.length; count += 1) {
+  const ownSides = ordered.map(
+    ({ top }) => fixed.filter((fixedTop) => top > fixedTop).length,
+  );
+  // Every way to deal the labels, in their order, to the sides: the one with
+  // the widest spacing, then the fewest sides between a label and its own.
+  // There are few of either, six symbols at most and a fixed label or two.
+  let best = { moved: 0, sideOf: ownSides, spacing: Number.NEGATIVE_INFINITY };
+  const deal = (sideOf: number[]) => {
+    if (sideOf.length < ordered.length) {
+      const first = sideOf[sideOf.length - 1] ?? 0;
+      for (let side = sides.length - 1; side >= first; side -= 1) {
+        deal([...sideOf, side]);
+      }
+      return;
+    }
     const spacing = Math.min(
-      getSpacing(fixedTop, count),
-      getSpacing(maxBottom - fixedBottom, ordered.length - count),
+      ...sides.map(({ bottom, minTop }, side) =>
+        getSpacing(
+          bottom - minTop,
+          sideOf.filter((own) => own === side).length,
+        ),
+      ),
+    );
+    const moved = sideOf.reduce(
+      (sum, side, index) => sum + Math.abs(side - ownSides[index]),
+      0,
     );
     if (
-      spacing > bestSpacing ||
-      (spacing === bestSpacing &&
-        Math.abs(count - naturalAboveCount) <
-          Math.abs(aboveCount - naturalAboveCount))
+      spacing > best.spacing ||
+      (spacing === best.spacing && moved < best.moved)
     ) {
-      aboveCount = count;
-      bestSpacing = spacing;
+      best = { moved, sideOf, spacing };
     }
-  }
-  return {
-    ...stack(ordered.slice(0, aboveCount), 0, fixedTop),
-    ...stack(ordered.slice(aboveCount), fixedBottom, maxBottom),
   };
+  deal([]);
+  const positions: Record<string, number> = {};
+  sides.forEach(({ bottom, minTop }, side) =>
+    Object.assign(
+      positions,
+      stack(
+        ordered.filter((_, index) => best.sideOf[index] === side),
+        minTop,
+        bottom,
+      ),
+    ),
+  );
+  return positions;
 }
 
 /**
@@ -838,6 +865,7 @@ export function appendTradingViewNativeCompareAxisCommands({
   measureTextWidth,
   prepared,
   priceAxisFontSize,
+  reservedLabelTops,
   showYAxis,
   tagRects,
   visiblePointRange,
@@ -855,6 +883,8 @@ export function appendTradingViewNativeCompareAxisCommands({
   measureTextWidth: (text: string) => number;
   prepared: ITradingViewNativePreparedCompareScene;
   priceAxisFontSize: number;
+  /** Tops of the lines' prices on the axis that keep their place too. */
+  reservedLabelTops: readonly number[];
   showYAxis: boolean;
   /** Takes where the symbols' names are drawn in the plot. */
   tagRects?: ITradingViewNativeChartSceneRect[];
@@ -960,7 +990,10 @@ export function appendTradingViewNativeCompareAxisCommands({
   // of the main series' own, which keeps its place: the ones on the main
   // axis, and the ones on scales of their own that show a name there.
   const positions = getCompareLabelTops({
-    fixedTop: mainLabelTop,
+    fixedTops: [
+      ...(mainLabelTop === null ? [] : [mainLabelTop]),
+      ...reservedLabelTops,
+    ],
     labels: labels.filter(
       (label) => label.columnIndex === null || (label.tag && !label.isOutlined),
     ),
