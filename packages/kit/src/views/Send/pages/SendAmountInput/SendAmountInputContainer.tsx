@@ -3664,9 +3664,19 @@ function SendAmountInputContainer({
             realAmount = chainValueUtils.convertBtcToSats(realAmount);
           }
 
-          const txMessageValue = form.getValues('txMessage');
           const shouldUseTxMessage =
             sendMode === ESendMode.PUBLIC && displayTxMessageForm;
+          // The checks above take time, and the message can be typed on
+          // meanwhile: have it commit again, and read it only after that.
+          if (
+            shouldUseTxMessage &&
+            !(await commitTxMessageComposition(() =>
+              form.getValues('txMessage'),
+            ))
+          ) {
+            return;
+          }
+          const txMessageValue = form.getValues('txMessage');
           let hexData = '';
           if (shouldUseTxMessage) {
             // Parse the submitted value against the recipient validated just
@@ -4212,6 +4222,7 @@ function SendAmountInputContainer({
     [
       account,
       amount,
+      commitTxMessageComposition,
       confirmPrivateSendValueDrop,
       currentAccountId,
       currentSelectedUtxoKeys,

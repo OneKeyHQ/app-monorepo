@@ -98,6 +98,28 @@ describe('useSendTxMessageComposition', () => {
     expect(mockDismissKeyboard).toHaveBeenCalledTimes(1);
   });
 
+  it('commits what is typed after an earlier check passed', async () => {
+    const { result } = renderFocusedInput();
+    let message = '0x';
+    const getMessage = () => message;
+    await expect(result.current.commitComposition(getMessage)).resolves.toBe(
+      true,
+    );
+
+    // Typed while Preview was still checking the recipient.
+    message = '0x\u2006666';
+    mockDismissKeyboard.mockImplementation(() => {
+      setTimeout(() => {
+        message = '0x666';
+      }, 40);
+    });
+    const committed = result.current.commitComposition(getMessage);
+    await jest.advanceTimersByTimeAsync(100);
+
+    await expect(committed).resolves.toBe(true);
+    expect(message).toBe('0x666');
+  });
+
   it('leaves the keyboard up when nothing is left to commit', async () => {
     const { result } = renderFocusedInput();
 
