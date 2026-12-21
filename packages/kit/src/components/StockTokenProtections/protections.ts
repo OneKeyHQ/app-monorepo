@@ -1,29 +1,33 @@
 // cspell:words tokenholder
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { parseUrl } from '@onekeyhq/shared/src/utils/uriUtils';
 import type {
   IMarketStockTokenholderProtection,
   IMarketStockTokenholderProtectionType,
 } from '@onekeyhq/shared/types/marketV2';
 
-export const STOCK_TOKENHOLDER_PROTECTIONS_TITLE = 'Tokenholder Protections';
-
-const STOCK_TOKENHOLDER_PROTECTION_LABELS: Record<
+const STOCK_TOKENHOLDER_PROTECTION_LABEL_IDS: Record<
   IMarketStockTokenholderProtectionType,
-  string
+  ETranslations
 > = {
-  real_asset_backing: 'Real Asset Backing',
-  dividend_reinvestment: 'Dividend Reinvestment',
-  security_interest_in_collateral: 'Security Interest in Collateral',
-  bankruptcy_remote: 'Bankruptcy remote',
-  daily_attestation_reports: 'Daily attestation reports',
-  monthly_attestation_reports: 'Monthly attestation reports',
-  proof_of_reserves: 'Proof of Reserves',
-  proof_of_collateral: 'Proof of Collateral',
+  real_asset_backing: ETranslations.stock_protection_real_asset_backing__title,
+  dividend_reinvestment:
+    ETranslations.stock_protection_dividend_reinvestment__title,
+  security_interest_in_collateral:
+    ETranslations.stock_protection_security_interest_in_collateral__title,
+  bankruptcy_remote: ETranslations.stock_protection_bankruptcy_remote__title,
+  daily_attestation_reports:
+    ETranslations.stock_protection_daily_attestation_reports__title,
+  monthly_attestation_reports:
+    ETranslations.stock_protection_monthly_attestation_reports__title,
+  proof_of_reserves: ETranslations.stock_protection_proof_of_reserves__title,
+  proof_of_collateral:
+    ETranslations.stock_protection_proof_of_collateral__title,
 };
 
 export interface IResolvedStockTokenholderProtection {
   type: IMarketStockTokenholderProtectionType;
-  label: string;
+  labelId: ETranslations;
   url?: string;
 }
 
@@ -31,7 +35,7 @@ function isKnownProtectionType(
   type: string,
 ): type is IMarketStockTokenholderProtectionType {
   return Object.prototype.hasOwnProperty.call(
-    STOCK_TOKENHOLDER_PROTECTION_LABELS,
+    STOCK_TOKENHOLDER_PROTECTION_LABEL_IDS,
     type,
   );
 }
@@ -63,7 +67,7 @@ export function normalizeStockTokenholderProtections(
         if (!existing) {
           resolvedByType.set(rawType, {
             type: rawType,
-            label: STOCK_TOKENHOLDER_PROTECTION_LABELS[rawType],
+            labelId: STOCK_TOKENHOLDER_PROTECTION_LABEL_IDS[rawType],
             ...(url ? { url } : undefined),
           });
         } else if (!existing.url && url) {
@@ -80,8 +84,4 @@ export function hasStockTokenholderProtections(
   protections?: IMarketStockTokenholderProtection[],
 ) {
   return normalizeStockTokenholderProtections(protections).length > 0;
-}
-
-export function formatStockTokenholderProtectionCount(count: number) {
-  return `${count} ${count === 1 ? 'item' : 'items'}`;
 }

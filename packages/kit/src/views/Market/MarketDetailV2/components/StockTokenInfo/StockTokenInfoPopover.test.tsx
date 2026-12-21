@@ -153,7 +153,6 @@ jest.mock('@onekeyhq/kit/src/components/StockTokenDividend', () => ({
   }) => `${symbol ?? ''} · ${issuer}`,
 }));
 jest.mock('@onekeyhq/kit/src/components/StockTokenProtections', () => ({
-  STOCK_TOKENHOLDER_PROTECTIONS_TITLE: 'Tokenholder Protections',
   hasStockTokenholderProtections: (protections?: { type: string }[]) =>
     Boolean(protections?.length),
   StockTokenProtectionsRow: ({
@@ -350,7 +349,7 @@ describe('StockTokenInfoPopover tokenholder protections page', () => {
     expect(screen.queryByTestId('stock-token-info-content')).toBeNull();
     expect(screen.getByTestId('tokenholder-protections-content')).toBeTruthy();
     expect(screen.getByTestId('popover-title').textContent).toBe(
-      'Tokenholder Protections',
+      'stock_tokenholder_protections__title',
     );
     expect(
       screen
