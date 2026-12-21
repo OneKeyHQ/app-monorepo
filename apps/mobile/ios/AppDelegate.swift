@@ -232,6 +232,7 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
   private var hasInitializedEarlyProcessDependencies = false
   private var sentryStarted = false
   private var protectedDataObserver: NSObjectProtocol?
+  private var deferredSilentRemoteNotifications = DeferredSilentRemoteNotificationQueue()
 
   private func initializeFirstLaunch() {
     let fileManager = FileManager.default
@@ -408,6 +409,7 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
     hasCompletedDidFinishLaunching = true
     if launchResult.shouldLatchRecoveryGate {
       needsRecoveryWindow = true
+      deferredSilentRemoteNotifications.discardAll()
       return true
     }
 
@@ -473,7 +475,24 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
       "StartupTiming",
       "ios.app.did_finish_launching.done: \(String(format: "%.0f", (tAfterSuper - didFinishLaunchingStartAt) * 1000))ms (+\(String(format: "%.0f", (tAfterSuper - AppDelegate.appLaunchCFTime) * 1000))ms from launch)"
     )
+    drainDeferredSilentRemoteNotifications(application: application)
     return result
+  }
+
+  private func drainDeferredSilentRemoteNotifications(application: UIApplication) {
+    let pending = deferredSilentRemoteNotifications.drainOnce()
+    guard
+      !pending.isEmpty,
+      !isLaunchDeferredForProtectedData,
+      hasCompletedDidFinishLaunching,
+      !needsRecoveryWindow,
+      reactNativeFactory != nil
+    else {
+      return
+    }
+    for userInfo in pending {
+      self.application(application, didReceiveRemoteNotification: userInfo) { _ in }
+    }
   }
 
   // BootRecovery background transitions are handled in a single place by
@@ -567,7 +586,12 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
 
   // Explicitly define remote notification delegates to ensure compatibility with some third-party libraries
   override func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable : Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
-    guard !isLaunchDeferredForProtectedData else {
+    if isLaunchDeferredForProtectedData {
+      deferredSilentRemoteNotifications.enqueue(userInfo)
+      completionHandler(.noData)
+      return
+    }
+    guard !needsRecoveryWindow, reactNativeFactory != nil else {
       completionHandler(.noData)
       return
     }
@@ -765,6 +789,11 @@ class SceneDelegate: ExpoAppSceneDelegate {
     let mergedLaunchOptions = launchOptions.isEmpty ? nil : launchOptions
     NitroModuleBridge.launchOptionsStore()?.setValue(mergedLaunchOptions, forKey: "launchOptions")
 
+    BootRecoveryCoordinator.shared.handleBeginSceneSurfaceInitialization()
+    defer {
+      BootRecoveryCoordinator.shared.handleEndSceneSurfaceInitialization()
+    }
+
     // Cold links reach Expo subscribers through app-delegate APIs; React Native
     // reads the initial URL from launch options instead of receiving a warm event.
     connectionOptions.urlContexts.forEach { context in
@@ -785,14 +814,12 @@ class SceneDelegate: ExpoAppSceneDelegate {
         restorationHandler: { _ in }
       )
     }
-    BootRecoveryCoordinator.shared.handleBeginSceneSurfaceInitialization()
     factory.startReactNative(
       withModuleName: appDelegate.reactNativeFactoryModuleName,
       in: window,
       initialProperties: initialProperties.isEmpty ? nil : initialProperties,
       launchOptions: mergedLaunchOptions
     )
-    BootRecoveryCoordinator.shared.handleEndSceneSurfaceInitialization()
 
     if let shortcutItem = connectionOptions.shortcutItem {
       self.windowScene(windowScene, performActionFor: shortcutItem) { _ in }

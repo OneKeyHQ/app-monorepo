@@ -95,14 +95,12 @@ static BOOL OneKeyClearTravelModePendingLaunchEpochForRecoveryWithChange(BOOL *d
   @try {
     @synchronized (OneKeyTravelModeLaunchEpoch.class) {
       NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-      if (!OneKeyHasTravelModePendingLaunchEpochLocked(defaults)) {
-        return YES;
-      }
+      BOOL hadPending = OneKeyHasTravelModePendingLaunchEpochLocked(defaults);
       if (!OneKeyClearTravelModePendingLaunchEpochLocked()) {
         return NO;
       }
       if (didChange != NULL) {
-        *didChange = YES;
+        *didChange = hadPending;
       }
       return YES;
     }

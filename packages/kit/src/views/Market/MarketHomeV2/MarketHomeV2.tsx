@@ -395,12 +395,36 @@ const collapsibleSearchHeader = (
   </YStack>
 );
 
+function MarketHomeTabLayoutReadiness({
+  canReport,
+  children,
+}: {
+  canReport: boolean;
+  children: ReactNode;
+}) {
+  const handleTabLayoutBootRecoveryLayout = useIOSBootRecoveryMainUILayout({
+    source: 'MarketHomeTabLayout',
+    enabled: true,
+    canReport,
+  });
+
+  return (
+    <YStack flex={1} onLayout={handleTabLayoutBootRecoveryLayout}>
+      {children}
+    </YStack>
+  );
+}
+
 function MarketHomeLayoutContent({
   isLayoutActive,
   searchHeader,
+  isInTabLayout,
+  isTabLayoutMarketListVisible,
 }: {
   isLayoutActive: boolean;
   searchHeader?: ReactNode;
+  isInTabLayout?: boolean;
+  isTabLayoutMarketListVisible?: boolean;
 }) {
   const { isLoading: isBannerPending } = useMarketBannerState();
   markMarketPerf('market-home-base-layout-render');
@@ -409,11 +433,10 @@ function MarketHomeLayoutContent({
     useMarketHomeLayoutProps();
   const isFocused = useRouteIsFocused();
   useRefreshWatchListV2OnFocus(isFocused);
+  const isLoading =
+    shouldWaitForSpotCategoryReady || (platformEnv.isNative && isBannerPending);
 
-  if (
-    shouldWaitForSpotCategoryReady ||
-    (platformEnv.isNative && isBannerPending)
-  ) {
+  if (isLoading) {
     return (
       <LazyPageContainer eager={platformEnv.isWeb}>
         {md || platformEnv.isNative ? (
@@ -426,16 +449,27 @@ function MarketHomeLayoutContent({
     );
   }
 
+  const loadedContent =
+    md || platformEnv.isNative ? (
+      <MobileLayout
+        {...layoutProps}
+        isFocused={isFocused}
+        searchHeader={searchHeader}
+      />
+    ) : (
+      <DesktopLayout {...layoutProps} isLayoutActive={isLayoutActive} />
+    );
+
   return (
     <LazyPageContainer eager={platformEnv.isWeb}>
-      {md || platformEnv.isNative ? (
-        <MobileLayout
-          {...layoutProps}
-          isFocused={isFocused}
-          searchHeader={searchHeader}
-        />
+      {isInTabLayout ? (
+        <MarketHomeTabLayoutReadiness
+          canReport={Boolean(isTabLayoutMarketListVisible && !isLoading)}
+        >
+          {loadedContent}
+        </MarketHomeTabLayoutReadiness>
       ) : (
-        <DesktopLayout {...layoutProps} isLayoutActive={isLayoutActive} />
+        loadedContent
       )}
     </LazyPageContainer>
   );
@@ -444,14 +478,20 @@ function MarketHomeLayoutContent({
 function BaseMarketHomeLayout({
   freeze,
   searchHeader,
+  isInTabLayout,
+  isTabLayoutMarketListVisible,
 }: {
   freeze: boolean;
   searchHeader?: ReactNode;
+  isInTabLayout?: boolean;
+  isTabLayoutMarketListVisible?: boolean;
 }) {
   const content = (
     <MarketHomeLayoutContent
       isLayoutActive={!freeze}
       searchHeader={searchHeader}
+      isInTabLayout={isInTabLayout}
+      isTabLayoutMarketListVisible={isTabLayoutMarketListVisible}
     />
   );
   if (!platformEnv.isDesktop) {
@@ -517,6 +557,8 @@ function BaseMarketHome({ isInTabLayout }: { isInTabLayout?: boolean }) {
     // is the top of the collapsible header below.
     <YStack bg="$bgApp" height={searchTop} width="100%" />
   );
+  const isTabLayoutMarketListVisible =
+    isFocused && routeName === ETabMarketRoutes.TabMarket;
   const layout = (
     <BaseMarketHomeLayout
       freeze={!platformEnv.isNative && !isFocused && !isCoveredByModal}
@@ -525,26 +567,15 @@ function BaseMarketHome({ isInTabLayout }: { isInTabLayout?: boolean }) {
           ? collapsibleSearchHeader
           : undefined
       }
+      isInTabLayout={isInTabLayout}
+      isTabLayoutMarketListVisible={isTabLayoutMarketListVisible}
     />
   );
-
-  const isTabLayoutMarketListVisible =
-    isFocused && routeName === ETabMarketRoutes.TabMarket;
-  const handleTabLayoutBootRecoveryLayout = useIOSBootRecoveryMainUILayout({
-    source: 'MarketHomeTabLayout',
-    enabled: Boolean(isInTabLayout),
-    canReport: isTabLayoutMarketListVisible,
-  });
 
   // Not a screen there, so it has no page or navigation header of its own.
   if (isInTabLayout) {
     return (
-      <YStack
-        flex={1}
-        bg="$bgApp"
-        testID={MarketTestIDs.marketPage}
-        onLayout={handleTabLayoutBootRecoveryLayout}
-      >
+      <YStack flex={1} bg="$bgApp" testID={MarketTestIDs.marketPage}>
         {nativeSearchHeader}
         {layout}
       </YStack>

@@ -407,7 +407,12 @@ public class RecoveryActivity extends AppCompatActivity {
             OneKeyTravelModeLaunchEpochModule.clearPendingLaunchEpochForRecovery(
                 getApplicationContext()
             );
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            OneKeyLog.warn(
+                "BootRecovery",
+                "clearPendingTravelModeLaunchEpochBestEffort failed: "
+                    + e.getClass().getSimpleName()
+            );
             // The original recovery action must continue if this safeguard fails.
         }
     }

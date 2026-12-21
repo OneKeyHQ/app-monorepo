@@ -775,6 +775,10 @@ describe('HomePageView complete header authority', () => {
   let validationRequired = false;
   let softwareAccountDisabled = false;
   let activeAccountReady = true;
+  let hasNoUsableWallet = false;
+  let walletListResult:
+    | { wallets: { id: string; isMocked?: boolean; deprecated?: boolean }[] }
+    | undefined;
   let runtimeProfileKind: 'normal' | 'travel-mode' = 'normal';
   let lastPageBootRecoveryVisible: boolean | undefined;
   let refreshModule: typeof import('../components/PullToRefresh');
@@ -918,7 +922,7 @@ describe('HomePageView complete header authority', () => {
         },
         '@onekeyhq/shared/src/utils/accountUtils': {
           default: {
-            hasNoUsableWallet: () => false,
+            hasNoUsableWallet: () => hasNoUsableWallet,
             isWalletDeprecatedOrMocked: () => false,
             isHdWallet: () => true,
           },
@@ -929,7 +933,7 @@ describe('HomePageView complete header authority', () => {
           __esModule: true,
         },
         '../../../hooks/usePromiseResult': {
-          usePromiseResult: () => ({ run: noop }),
+          usePromiseResult: () => ({ result: walletListResult, run: noop }),
         },
         '../../../hooks/useRunAfterTokensDone': {
           runAfterTokensDone: () => noop,
@@ -978,10 +982,9 @@ describe('HomePageView complete header authority', () => {
         '../components/HomeStickyHeaderContext': {
           HomeStickyHeaderContext: React.createContext({}),
         },
-        './homePageNoWalletContent': {
-          isWalletListResolvedNoWallet: () => false,
-          shouldShowNoWalletContent: () => false,
-        },
+        './homePageNoWalletContent': jest.requireActual(
+          './homePageNoWalletContent',
+        ),
         './homeTabFreeze': {
           useHomeTabFreeze: () => false,
           useHomeTabOwnerThaw: () => false,
@@ -1142,6 +1145,8 @@ describe('HomePageView complete header authority', () => {
     validationRequired = false;
     softwareAccountDisabled = false;
     activeAccountReady = true;
+    hasNoUsableWallet = false;
+    walletListResult = undefined;
     runtimeProfileKind = 'normal';
     lastPageBootRecoveryVisible = undefined;
     measurements.length = 0;
@@ -2018,18 +2023,36 @@ describe('HomePageView complete header authority', () => {
     expect(mockNativeEvents.headerHeight).toBe(280);
   });
 
-  it('suppresses iOS boot-recovery visibility only for header-only pre-ready home renders', () => {
+  it('suppresses iOS boot-recovery visibility for header-only and unresolved blank no-wallet home renders', () => {
     activeAccountReady = false;
     runtimeProfileKind = 'normal';
     const screen = renderParent();
     expect(lastPageBootRecoveryVisible).toBe(false);
 
+    // Travel Mode intentionally renders NoWalletContent even before normal wallet resolution.
+    hasNoUsableWallet = true;
+    walletListResult = undefined;
     runtimeProfileKind = 'travel-mode';
     rerenderParent(screen);
     expect(lastPageBootRecoveryVisible).toBe(true);
 
+    // Active account error fallback: ready=true & hasNoUsableWallet=true, but
+    // wallet list is still unresolved (showNoWalletContent=false -> blank Stack).
     runtimeProfileKind = 'normal';
     activeAccountReady = true;
+    hasNoUsableWallet = true;
+    walletListResult = undefined;
+    rerenderParent(screen);
+    expect(lastPageBootRecoveryVisible).toBe(false);
+
+    // Once wallet list resolves as empty, NoWalletContent renders -> visible.
+    walletListResult = { wallets: [] };
+    rerenderParent(screen);
+    expect(lastPageBootRecoveryVisible).toBe(true);
+
+    // Actual rendered wallet content -> visible.
+    hasNoUsableWallet = false;
+    walletListResult = undefined;
     rerenderParent(screen);
     expect(lastPageBootRecoveryVisible).toBe(true);
   });

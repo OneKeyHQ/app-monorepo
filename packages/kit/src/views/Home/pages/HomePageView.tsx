@@ -2056,14 +2056,16 @@ function BaseHomePageView({
     contentMaxWidthSx,
   ]);
 
+  const isMainUIVisible =
+    Boolean(ready || isTravelModeRuntime) &&
+    (!hasNoUsableWallet || showNoWalletContent);
+
   return useMemo(() => {
     return (
       <HomeTradeColumnDockedContext.Provider value={showTradeColumn}>
         <HomeStickyHeaderContext.Provider value={stickyHeaderCtx}>
           <HistoryFilterProvider sceneName={sceneName}>
-            <IOSBootRecoveryMainUIVisibilityProvider
-              visible={ready || isTravelModeRuntime}
-            >
+            <IOSBootRecoveryMainUIVisibilityProvider visible={isMainUIVisible}>
               <Page fullPage testID={HomeTestIDs.page}>
                 {homePage}
               </Page>
@@ -2072,14 +2074,7 @@ function BaseHomePageView({
         </HomeStickyHeaderContext.Provider>
       </HomeTradeColumnDockedContext.Provider>
     );
-  }, [
-    homePage,
-    stickyHeaderCtx,
-    showTradeColumn,
-    sceneName,
-    ready,
-    isTravelModeRuntime,
-  ]);
+  }, [homePage, stickyHeaderCtx, showTradeColumn, sceneName, isMainUIVisible]);
 }
 
 // The layout decision and the rendered header read the same token-list context.

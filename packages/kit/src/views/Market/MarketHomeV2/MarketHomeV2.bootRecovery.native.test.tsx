@@ -15,8 +15,13 @@ const mockState: {
   platformOS: 'ios' | 'android';
   isFocused: boolean;
   routeName: string;
+  isBannerPending: boolean;
+  lazyContainerMounted: boolean;
   nativeModules: { OneKeyBootRecovery?: Record<string, jest.Mock> };
   appStateListeners: Set<(state: string) => void>;
+  outerMarketPageOnLayout:
+    | ((event: IBootRecoveryLayoutEvent) => void)
+    | undefined;
   lastMarketPageOnLayout:
     | ((event: IBootRecoveryLayoutEvent) => void)
     | undefined;
@@ -24,8 +29,11 @@ const mockState: {
   platformOS: 'ios',
   isFocused: true,
   routeName: ETabMarketRoutes.TabMarket,
+  isBannerPending: false,
+  lazyContainerMounted: true,
   nativeModules: {},
   appStateListeners: new Set(),
+  outerMarketPageOnLayout: undefined,
   lastMarketPageOnLayout: undefined,
 };
 
@@ -123,6 +131,8 @@ jest.mock('@onekeyhq/components', () => ({
     onLayout?: (event: IBootRecoveryLayoutEvent) => void;
   }) => {
     if (testID === MarketTestIDs.marketPage) {
+      mockState.outerMarketPageOnLayout = onLayout;
+    } else if (onLayout) {
       mockState.lastMarketPageOnLayout = onLayout;
     }
     return <div data-testid={testID}>{children}</div>;
@@ -169,7 +179,8 @@ jest.mock('../../../components/AccountSelector', () => ({
 }));
 
 jest.mock('../../../components/LazyPageContainer', () => ({
-  LazyPageContainer: ({ children }: { children?: ReactNode }) => children,
+  LazyPageContainer: ({ children }: { children?: ReactNode }) =>
+    mockState.lazyContainerMounted ? children : null,
 }));
 
 jest.mock('../../../components/TabPageHeader', () => ({
@@ -236,7 +247,10 @@ jest.mock('../utils/marketReactPerf', () => ({
 
 jest.mock('./components/MarketBanner/MarketBannerList', () => ({
   MarketBannerProvider: ({ children }: { children?: ReactNode }) => children,
-  useMarketBannerState: () => ({ banners: [] }),
+  useMarketBannerState: () => ({
+    banners: [],
+    isLoading: mockState.isBannerPending,
+  }),
 }));
 
 jest.mock('./components/MarketHomeLoadingFallback', () => ({
@@ -276,8 +290,11 @@ describe('MarketHomeV2 iPad tab-layout iOS boot recovery readiness', () => {
     mockState.platformOS = 'ios';
     mockState.isFocused = true;
     mockState.routeName = ETabMarketRoutes.TabMarket;
+    mockState.isBannerPending = false;
+    mockState.lazyContainerMounted = true;
     mockState.nativeModules = {};
     mockState.appStateListeners.clear();
+    mockState.outerMarketPageOnLayout = undefined;
     mockState.lastMarketPageOnLayout = undefined;
     mockAddAppStateListener.mockClear();
   });
@@ -386,5 +403,66 @@ describe('MarketHomeV2 iPad tab-layout iOS boot recovery readiness', () => {
     render(<MarketHomeV2 isInTabLayout />);
     expect(mockState.lastMarketPageOnLayout).toBeUndefined();
     expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
+  });
+
+  it('waits until loading finishes and lazy container mounts loaded content before reporting readiness', async () => {
+    const iosMod = {
+      markMainUIReady: jest.fn(async () => true),
+      markMainUIReadyWithToken: jest.fn<
+        Promise<boolean>,
+        [number, string, boolean, string]
+      >(async () => true),
+      revokeMainUIReady: jest.fn<Promise<boolean>, [number, string]>(
+        async () => true,
+      ),
+      getRuntimeGeneration: jest.fn(async () => 11),
+    };
+    mockState.nativeModules = { OneKeyBootRecovery: iosMod };
+
+    // While banner is still loading, outer YStack has no onLayout and loaded content is not mounted.
+    mockState.isBannerPending = true;
+    const { rerender, unmount } = render(<MarketHomeV2 isInTabLayout />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mockState.outerMarketPageOnLayout).toBeUndefined();
+    expect(mockState.lastMarketPageOnLayout).toBeUndefined();
+    expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
+
+    // Even when loading finishes, LazyPageContainer not mounting children prevents reporting.
+    mockState.isBannerPending = false;
+    mockState.lazyContainerMounted = false;
+    rerender(<MarketHomeV2 isInTabLayout />);
+    expect(mockState.lastMarketPageOnLayout).toBeUndefined();
+    expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
+
+    // Once LazyPageContainer mounts the loaded content, positive layout reports readiness.
+    mockState.lazyContainerMounted = true;
+    rerender(<MarketHomeV2 isInTabLayout />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(typeof mockState.lastMarketPageOnLayout).toBe('function');
+    act(() => {
+      mockState.lastMarketPageOnLayout?.({
+        nativeEvent: { layout: { width: 420, height: 800 } },
+      });
+    });
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+    const token = iosMod.markMainUIReadyWithToken.mock.calls[0][3];
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledWith(
+      11,
+      'MarketHomeTabLayout',
+      true,
+      token,
+    );
+
+    // Returning to loading fallback revokes readiness.
+    mockState.isBannerPending = true;
+    rerender(<MarketHomeV2 isInTabLayout />);
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledTimes(1);
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledWith(11, token);
+
+    unmount();
   });
 });

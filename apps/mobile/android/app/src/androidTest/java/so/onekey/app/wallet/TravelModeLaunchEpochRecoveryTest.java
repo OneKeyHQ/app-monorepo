@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.util.Log;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -88,8 +89,13 @@ public class TravelModeLaunchEpochRecoveryTest {
         if (preferences != null && originalPreferences != null) {
             try {
                 OneKeyTravelModeLaunchEpochModule.clearPendingLaunchEpochForRecovery(context);
-            } catch (RuntimeException ignored) {
+            } catch (RuntimeException e) {
                 // Best-effort reset of recovery retry state before restoring preferences.
+                Log.w(
+                    "TravelModeRecoveryTest",
+                    "Failed to reset pending travel mode launch epoch during teardown: "
+                        + e.getClass().getSimpleName()
+                );
             }
             SharedPreferences.Editor editor = preferences.edit().clear();
             for (Map.Entry<String, Object> entry : originalPreferences.entrySet()) {

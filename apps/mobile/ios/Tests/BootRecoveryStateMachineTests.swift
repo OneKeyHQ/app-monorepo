@@ -259,6 +259,8 @@ struct BootRecoveryStateMachineTests {
     testInvalidNativeWindowSurfaceInvalidatesStabilityChallengeAndProof()
     testNeedsNativeWindowSurfaceRecheckConditions()
     testActiveThresholdHangArmsGraceWithoutHomeAndHandlesAckOrBackground()
+    testForegroundHangGraceLateValidLayoutRevocationAndBoundedCap()
+    testDeferredSilentRemoteNotificationQueue()
     print("BootRecoveryStateMachineTests: ALL \(checks) checks passed")
   }
 
@@ -6054,5 +6056,209 @@ struct BootRecoveryStateMachineTests {
       )
       expect(sm.currentRecord.confirmedFailureCount == 2, "auto-grace-bg: no double count on background reentry")
     }
+  }
+
+  // 55. foregroundHang threshold grace: late valid layout at t+3 gets full 5+2s + fresh ACK;
+  //     no-layout recovers at 7s; revoked/changed layout snaps back; repeated layout is bounded at +14s.
+  private static func testForegroundHangGraceLateValidLayoutRevocationAndBoundedCap() {
+    func setupThresholdHang(tag: String) -> (FakeClock, BootRecoveryStateMachine, Int) {
+      let store = InMemoryPersistence()
+      store.record = BootRecoveryRecord(
+        launchToken: "prev-\(tag)",
+        nativeAppVersion: builtinId.nativeAppVersion,
+        nativeBuildNumber: builtinId.nativeBuildNumber,
+        bundleIdentity: builtinId.bundleIdentity,
+        phase: .foregroundHang,
+        confirmedFailureCount: 1,
+        attemptSettled: true,
+        forcedRecovery: false,
+        lastOutcome: .settledForegroundHang,
+        lastUpdatedAtEpochMs: 1000
+      )
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      let gen = sm.runtimeGeneration
+      clock.advance(25.0)
+      let hangEval = sm.evaluateTimers()
+      expect(
+        hangEval == .foregroundHangDetected(confirmedFailureCount: 2),
+        "grace-cap-\(tag): 25s timeout records count=2"
+      )
+      return (clock, sm, gen)
+    }
+
+    // A. Late genuine valid layout at t+3 finishes 5s stability (t+8) + fresh ACK (t+9) -> healthy.
+    do {
+      let (clock, sm, gen) = setupThresholdHang(tag: "late-t3-ack")
+      clock.advance(3.0)
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#t3"
+        ),
+        "grace-cap-late-t3-ack: layout at t+3 accepted"
+      )
+      // At t+7.0 (original 7s grace), must NOT expire because deadline is t+10.0.
+      clock.advance(4.0)
+      if case .pending(let delay) = sm.evaluateTimers() {
+        expect(delay <= 1.05, "grace-cap-late-t3-ack: next check targets 5s stability at t+8")
+      } else {
+        expect(false, "grace-cap-late-t3-ack: must stay pending at t+7")
+      }
+      // At t+8.0 (5s after t+3), stability challenge is issued.
+      clock.advance(1.0)
+      if case .pending(let delay) = sm.evaluateTimers() {
+        expect(abs(delay - 2.0) < 0.05, "grace-cap-late-t3-ack: next check targets t+10 deadline (2s left)")
+      } else {
+        expect(false, "grace-cap-late-t3-ack: must stay pending awaiting ACK at t+8")
+      }
+      guard let challenge = sm.pendingStabilityChallenge else {
+        expect(false, "grace-cap-late-t3-ack: challenge should be issued at t+8")
+        return
+      }
+      // Fresh ACK at t+9.0 heals to healthy.
+      clock.advance(1.0)
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: gen,
+          sourceToken: "BasicPage#t3",
+          challenge: challenge.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "grace-cap-late-t3-ack: fresh ACK at t+9 accepted"
+      )
+      expect(sm.currentRecord.phase == .healthy, "grace-cap-late-t3-ack: became healthy")
+      expect(sm.currentRecord.confirmedFailureCount == 0, "grace-cap-late-t3-ack: count cleared")
+    }
+
+    // B. No layout still recovers at 7.0s.
+    do {
+      let (clock, sm, _) = setupThresholdHang(tag: "no-layout")
+      clock.advance(6.9)
+      if case .pending(let delay) = sm.evaluateTimers() {
+        expect(abs(delay - 0.1) < 0.05, "grace-cap-no-layout: 0.1s remaining at 6.9s")
+      } else {
+        expect(false, "grace-cap-no-layout: still pending at 6.9s")
+      }
+      clock.advance(0.1)
+      expect(
+        sm.evaluateTimers() == .showRecovery(reason: "foreground_hang_reentry_grace_expired"),
+        "grace-cap-no-layout: recovers at 7.0s"
+      )
+    }
+
+    // C. Revoked layout before initial 7s deadline snaps deadline back to 7.0s;
+    //    revoked layout after 7s recovers immediately on next evaluation.
+    do {
+      let (clock, sm, gen) = setupThresholdHang(tag: "revoked-early")
+      clock.advance(3.0)
+      _ = sm.onMainUIReady(
+        generation: gen,
+        hasJSLayout: true,
+        hasNativeWindowSurface: true,
+        source: "BasicPage",
+        sourceToken: "BasicPage#rev1"
+      )
+      clock.advance(2.0) // t+5.0
+      sm.onMainUIReadyRevoked(generation: gen, sourceToken: "BasicPage#rev1")
+      clock.advance(1.9) // t+6.9
+      if case .pending = sm.evaluateTimers() {
+        // expected
+      } else {
+        expect(false, "grace-cap-revoked-early: pending at t+6.9")
+      }
+      clock.advance(0.1) // t+7.0
+      expect(
+        sm.evaluateTimers() == .showRecovery(reason: "foreground_hang_reentry_grace_expired"),
+        "grace-cap-revoked-early: snaps back and recovers at t+7.0"
+      )
+    }
+    do {
+      let (clock, sm, gen) = setupThresholdHang(tag: "revoked-late")
+      clock.advance(3.0)
+      _ = sm.onMainUIReady(
+        generation: gen,
+        hasJSLayout: true,
+        hasNativeWindowSurface: true,
+        source: "BasicPage",
+        sourceToken: "BasicPage#rev2"
+      )
+      clock.advance(5.0) // t+8.0 (past initial 7s deadline)
+      sm.onMainUIReadyRevoked(generation: gen, sourceToken: "BasicPage#rev2")
+      expect(
+        sm.evaluateTimers() == .showRecovery(reason: "foreground_hang_reentry_grace_expired"),
+        "grace-cap-revoked-late: recovers immediately when revoked past initial 7s deadline"
+      )
+    }
+
+    // D. Repeated layout churn cannot extend past fixed absolute upper cap (initial grace + 7s = 14s).
+    do {
+      let (clock, sm, gen) = setupThresholdHang(tag: "bounded-cap")
+      clock.advance(3.0) // t+3
+      _ = sm.onMainUIReady(
+        generation: gen,
+        hasJSLayout: true,
+        hasNativeWindowSurface: true,
+        source: "AppReady",
+        sourceToken: "AppReady#churn1"
+      )
+      clock.advance(3.0) // t+6
+      sm.onMainUIReadyRevoked(generation: gen, sourceToken: "AppReady#churn1")
+      _ = sm.onMainUIReady(
+        generation: gen,
+        hasJSLayout: true,
+        hasNativeWindowSurface: true,
+        source: "AppReady",
+        sourceToken: "AppReady#churn2"
+      )
+      clock.advance(4.0) // t+10
+      sm.onMainUIReadyRevoked(generation: gen, sourceToken: "AppReady#churn2")
+      _ = sm.onMainUIReady(
+        generation: gen,
+        hasJSLayout: true,
+        hasNativeWindowSurface: true,
+        source: "AppReady",
+        sourceToken: "AppReady#churn3"
+      )
+      clock.advance(3.9) // t+13.9
+      if case .pending(let delay) = sm.evaluateTimers() {
+        expect(abs(delay - 0.1) < 0.05, "grace-cap-bounded-cap: 0.1s remaining before 14s cap")
+      } else {
+        expect(false, "grace-cap-bounded-cap: pending at t+13.9")
+      }
+      clock.advance(0.1) // t+14.0
+      expect(
+        sm.evaluateTimers() == .showRecovery(reason: "foreground_hang_reentry_grace_expired"),
+        "grace-cap-bounded-cap: recovers at fixed 14.0s cap despite repeated layout"
+      )
+    }
+  }
+
+  private static func testDeferredSilentRemoteNotificationQueue() {
+    var queue = DeferredSilentRemoteNotificationQueue()
+    expect(DeferredSilentRemoteNotificationQueue.defaultMaxCount == 8, "deferred-push: default bound is 8")
+    expect(queue.drainOnce().isEmpty, "deferred-push: empty queue drains empty")
+
+    for i in 1...10 {
+      queue.enqueue(["id": i])
+    }
+    expect(queue.count == 8, "deferred-push: overflow caps count at 8")
+
+    let drained = queue.drainOnce().compactMap { $0["id"] as? Int }
+    expect(drained == [3, 4, 5, 6, 7, 8, 9, 10], "deferred-push: drops oldest and preserves FIFO order")
+    expect(queue.count == 0, "deferred-push: drainOnce clears queue")
+    expect(queue.drainOnce().isEmpty, "deferred-push: second drainOnce is empty")
+
+    queue.enqueue(["id": 11])
+    queue.enqueue(["id": 12])
+    queue.discardAll()
+    expect(queue.count == 0, "deferred-push: discardAll clears queued payloads")
+    expect(queue.drainOnce().isEmpty, "deferred-push: drainOnce after discardAll is empty")
   }
 }

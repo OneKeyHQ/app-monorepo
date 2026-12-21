@@ -2443,13 +2443,11 @@ final class BootRecoveryStateMachine {
     if !healthyProofActiveAfterStep1,
        currentRecord.phase == .foregroundHang,
        reentryRecoveryGraceArmed,
-       currentRecord.confirmedFailureCount >= config.failureThreshold {
-      let graceElapsed = currentReentryRecoveryGraceElapsedSeconds(now: now)
-      let graceDuration = reentryRecoveryGraceDurationSeconds()
-      if graceElapsed >= graceDuration {
-        transitionToRecoveryShown(reason: "foreground_hang_reentry_grace_expired")
-        return .showRecovery(reason: "foreground_hang_reentry_grace_expired")
-      }
+       currentRecord.confirmedFailureCount >= config.failureThreshold,
+       let graceDeadline = reentryRecoveryGraceDeadlineMonotonic(),
+       now >= graceDeadline {
+      transitionToRecoveryShown(reason: "foreground_hang_reentry_grace_expired")
+      return .showRecovery(reason: "foreground_hang_reentry_grace_expired")
     }
 
     // 2. Check foreground hang timeout (only once per foreground attempt).
@@ -2487,9 +2485,9 @@ final class BootRecoveryStateMachine {
     if !healthyProofActiveAfterStep1,
        currentRecord.phase == .foregroundHang,
        reentryRecoveryGraceArmed,
-       currentRecord.confirmedFailureCount >= config.failureThreshold {
-      let graceElapsed = currentReentryRecoveryGraceElapsedSeconds(now: now)
-      let remaining = max(0.05, reentryRecoveryGraceDurationSeconds() - graceElapsed)
+       currentRecord.confirmedFailureCount >= config.failureThreshold,
+       let graceDeadline = reentryRecoveryGraceDeadlineMonotonic() {
+      let remaining = max(0.05, graceDeadline - now)
       nextDelay = nextDelay.map { min($0, remaining) } ?? remaining
     }
     if !healthyProofActiveAfterStep1,
@@ -2688,8 +2686,21 @@ final class BootRecoveryStateMachine {
     max(0, config.healthyStabilitySeconds) + max(0, config.reentryRecoveryAckGraceSeconds)
   }
 
-  private func currentReentryRecoveryGraceElapsedSeconds(now: TimeInterval) -> TimeInterval {
-    reentryRecoveryGraceStartMonotonic.map { max(0, now - $0) } ?? 0
+  private func reentryRecoveryGraceDeadlineMonotonic() -> TimeInterval? {
+    guard let graceStart = reentryRecoveryGraceStartMonotonic else {
+      return nil
+    }
+    let graceDuration = reentryRecoveryGraceDurationSeconds()
+    let initialDeadline = graceStart + graceDuration
+    guard
+      hasCurrentGenerationUIReadiness(),
+      hasNativeWindowSurface,
+      let stabilityStart = stabilityStartMonotonic
+    else {
+      return initialDeadline
+    }
+    let maxDeadline = initialDeadline + graceDuration
+    return min(maxDeadline, max(initialDeadline, stabilityStart + graceDuration))
   }
 
   private func transitionToRecoveryShown(reason: String) {
@@ -2900,5 +2911,35 @@ final class BootRecoveryStateMachine {
   private static func incrementFailureCount(_ current: Int) -> Int {
     let clamped = clampedFailureCount(current)
     return clamped < maxPersistedFailureCount ? clamped + 1 : maxPersistedFailureCount
+  }
+}
+
+struct DeferredSilentRemoteNotificationQueue {
+  static let defaultMaxCount = 8
+
+  private let maxCount: Int
+  private var items: [[AnyHashable: Any]] = []
+
+  init(maxCount: Int = defaultMaxCount) {
+    self.maxCount = max(1, maxCount)
+  }
+
+  var count: Int { items.count }
+
+  mutating func enqueue(_ userInfo: [AnyHashable: Any]) {
+    if items.count >= maxCount {
+      items.removeFirst()
+    }
+    items.append(userInfo)
+  }
+
+  mutating func drainOnce() -> [[AnyHashable: Any]] {
+    let snapshot = items
+    items.removeAll()
+    return snapshot
+  }
+
+  mutating func discardAll() {
+    items.removeAll()
   }
 }
