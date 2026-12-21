@@ -5761,6 +5761,72 @@ describe('UniversalWithdraw share approval continuation', () => {
       expect(screen.queryByRole('radio')).toBeNull();
     });
 
+    // OK-69217: where the stakes stand in place of the amount box, a list
+    // that can take the window's height, what the stake picked brings sits
+    // over the button with its fee, in view whatever the list does
+    it('pins what the picked stake brings over the fee where the stakes stand in place of the amount box', async () => {
+      mockEstimateFee.mockResolvedValue({ feeFiatValue: '0.42' });
+      const stakeForm = (
+        <UniversalWithdraw
+          {...underlyingProps}
+          isInModalContext
+          amountSlot={<div data-testid="earn-withdraw-orders" />}
+        />
+      );
+      const screen = render(stakeForm);
+      await act(async () => {
+        mockEstimateResult = await mockEstimateRequest?.();
+      });
+      screen.rerender(stakeForm);
+      const footer = screen.getByTestId('form-footer');
+      const inFooter = Array.from(footer.querySelectorAll('[data-testid]')).map(
+        (node) => node.getAttribute('data-testid'),
+      );
+      expect(inFooter).toContain('summary-outcome');
+      expect(inFooter.indexOf('summary-outcome')).toBeLessThan(
+        inFooter.indexOf('earn-withdraw-network-fee'),
+      );
+      expect(inFooter).not.toContain('earn-withdraw-orders');
+    });
+
+    it('keeps the summary in the form where an amount box or a page holds it', async () => {
+      // No stake picked: nothing over the fee, and no room held for it
+      const unpicked = render(
+        <UniversalWithdraw
+          {...underlyingProps}
+          isInModalContext
+          initialAmount={undefined}
+          amountSlot={<div />}
+        />,
+      );
+      await act(async () => undefined);
+      expect(unpicked.queryByTestId('summary-outcome')).toBeNull();
+      unpicked.unmount();
+
+      // The window's amount box, the summary under it as before
+      const boxed = render(
+        <UniversalWithdraw {...underlyingProps} isInModalContext />,
+      );
+      await act(async () => undefined);
+      expect(
+        boxed
+          .getByTestId('form-footer')
+          .contains(boxed.getByTestId('summary-outcome')),
+      ).toBe(false);
+      boxed.unmount();
+
+      // A page's form, its button right under the rows
+      const page = render(
+        <UniversalWithdraw {...underlyingProps} amountSlot={<div />} />,
+      );
+      await act(async () => undefined);
+      expect(
+        page
+          .getByTestId('form-footer')
+          .contains(page.getByTestId('summary-outcome')),
+      ).toBe(false);
+    });
+
     // WD-12, WAYS-01: the fee sits over the button; a fee the wallet can't
     // pay says why and hands the button to the ways that bring its coin
     it('pins the fee over the button and hands the button to the fee ways when short', async () => {

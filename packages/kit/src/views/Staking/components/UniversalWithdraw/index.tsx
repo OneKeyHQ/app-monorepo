@@ -4017,6 +4017,24 @@ export function UniversalWithdraw({
         disabled: effectiveConfirmDisabled,
       };
 
+  // Where the stakes stand in place of the amount box, what the stake
+  // picked brings sits over the button, over its fee: the list takes the
+  // window's height, and the rows under it would leave view (OK-69217)
+  const pinsSummaryToFoot =
+    usesWithdrawRedesign && Boolean(amountSlot) && !isActionInline;
+  const showsPinnedSummary =
+    pinsSummaryToFoot && new BigNumber(amountValue).gt(0);
+  const formSummary = (
+    <EarnFormSummary
+      outcome={outcome}
+      isLoading={isSummaryUpdating && !isOverBalance}
+      isDimmed={isEmptyHold}
+      rows={summaryRows}
+      footnote={summaryFootnote}
+      hidesEmptyFigures={Boolean(isInModalContext)}
+    />
+  );
+
   return (
     <StakingFormWrapper>
       <Stack position="relative">
@@ -4331,14 +4349,7 @@ export function UniversalWithdraw({
           </NoticeGroup>
         </>
       )}
-      <EarnFormSummary
-        outcome={outcome}
-        isLoading={isSummaryUpdating && !isOverBalance}
-        isDimmed={isEmptyHold}
-        rows={summaryRows}
-        footnote={summaryFootnote}
-        hidesEmptyFigures={Boolean(isInModalContext)}
-      />
+      {pinsSummaryToFoot ? null : formSummary}
       {!usesWithdrawRedesign &&
       amountUnit === 'shares' &&
       !isCancelWithdrawal &&
@@ -4384,13 +4395,21 @@ export function UniversalWithdraw({
         extraContent={
           usesWithdrawRedesign ? (
             <YStack>
+              {pinsSummaryToFoot ? (
+                <EarnFormFold shows={showsPinnedSummary}>
+                  <Stack px="$5" pt="$5">
+                    {formSummary}
+                  </Stack>
+                </EarnFormFold>
+              ) : null}
               <EarnFormFold shows={showsFootFee}>
                 {isActionInline ? (
                   <Stack px="$3.5" pb="$3">
                     {feeRow}
                   </Stack>
                 ) : (
-                  <Stack px="$5" pt="$5">
+                  // Under the pinned rows, a row's distance from them
+                  <Stack px="$5" pt={showsPinnedSummary ? '$3' : '$5'}>
                     <Stack px="$3.5">{feeRow}</Stack>
                   </Stack>
                 )}
