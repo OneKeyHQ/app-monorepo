@@ -7,12 +7,13 @@ import { OneKeyLocalError } from '../errors';
 
 import {
   ESwapTwapFormError,
+  SWAP_TWAP_INTERVAL_PRESETS_SECONDS,
   applySwapTwapTerms,
-  getSwapTwapAveragePrice,
   getSwapTwapDuration,
   getSwapTwapMinPartLimit,
   getSwapTwapOrderProgress,
   getSwapTwapPriceCap,
+  getSwapTwapProgressPercent,
   getSwapTwapProtectionTier,
   getSwapTwapRetainedAllowance,
   getSwapTwapTradeAgainPrefill,
@@ -161,25 +162,6 @@ describe('swapTwapUtils', () => {
     ).toBeUndefined();
   });
 
-  test('average price', () => {
-    expect(
-      getSwapTwapAveragePrice({
-        executedSellAmount: '20000000000',
-        executedBuyAmount: '18080000',
-        fromDecimals: 6,
-        toDecimals: 8,
-      })?.slice(0, 10),
-    ).toBe('110619.469');
-    expect(
-      getSwapTwapAveragePrice({
-        executedSellAmount: '0',
-        executedBuyAmount: '0',
-        fromDecimals: 6,
-        toDecimals: 8,
-      }),
-    ).toBeUndefined();
-  });
-
   test('order progress', () => {
     const part = (
       index: number,
@@ -236,6 +218,14 @@ describe('swapTwapUtils', () => {
         parts: [],
       }),
     ).toMatchObject({ remainingParts: 0 });
+    expect(getSwapTwapProgressPercent(state)).toBe(50);
+    expect(
+      getSwapTwapProgressPercent({
+        ...state,
+        status: ESwapTwapOrderStatus.PARTIALLY_FILLED,
+      }),
+    ).toBe(25);
+    expect(getSwapTwapProgressPercent({ ...state, parts: [] })).toBe(25);
     expect(getSwapTwapOrderProgress(state)).toEqual({
       skippedParts: 1,
       remainingParts: 2,
@@ -633,6 +623,43 @@ describe('swapTwapUtils', () => {
         tokenAddress: '0xa',
       }),
     ).toBe('0');
+  });
+
+  test('Trade Again keeps a legacy 5-minute schedule without offering it as a new preset', () => {
+    const token = {
+      networkId: 'evm--1',
+      contractAddress: '0xa',
+      symbol: 'USDC',
+      decimals: 6,
+    };
+    const prefill = getSwapTwapTradeAgainPrefill({
+      id: 'legacy',
+      networkId: token.networkId,
+      userAddress: '0xuser',
+      twapSalt: '0x1',
+      twapStaticInput: '0x2',
+      createTxId: '0x3',
+      createdAt: 1,
+      fromToken: token,
+      toToken: { ...token, contractAddress: '0xb', symbol: 'USDT' },
+      fromTokenAmount: '1000',
+      numberOfParts: 99,
+      timeBetweenParts: 300,
+    });
+    expect(SWAP_TWAP_INTERVAL_PRESETS_SECONDS).not.toContain(300);
+    expect(prefill).toMatchObject({
+      timeBetweenParts: 300,
+      numberOfParts: 99,
+      priceProtectionPercent: 5,
+    });
+    expect(
+      validateSwapTwapForm({
+        ...prefill,
+        fromAmount: prefill.fromTokenAmount,
+        intervalSeconds: prefill.timeBetweenParts,
+        priceProtectionConfirmed: false,
+      }),
+    ).toBe(ESwapTwapFormError.NONE);
   });
 
   test('Trade Again prefills unsold amount and unfilled parts with min 2', () => {

@@ -1,10 +1,16 @@
 type IPoint = { x: number; y: number };
 
+type ILabelSpan = { left: number; right: number };
+
+export function overlapsZoneLabel(x: number, width: number, zone: ILabelSpan) {
+  return x < zone.right && x + width > zone.left;
+}
+
 type IPlot = {
   x: number;
   width: number;
   height: number;
-  zone?: { above: boolean; left: number; height: number };
+  zone?: ILabelSpan & { above: boolean; height: number };
 };
 const ROW_HEIGHT = 14;
 const INSET = 6;
@@ -49,7 +55,7 @@ function findBox(
     if (x + width > right) return undefined;
     // Reserve space for the warning even before hover so the label stays put.
     const { zone } = plot;
-    if (zone && x + width > zone.left) {
+    if (zone && overlapsZoneLabel(x, width, zone)) {
       const available = zone.above ? y : plot.height - y - height;
       const line = Math.round(lineY);
       const full = zone.above ? line : plot.height - line;

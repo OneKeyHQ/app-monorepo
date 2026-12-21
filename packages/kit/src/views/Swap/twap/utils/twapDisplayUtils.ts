@@ -12,8 +12,8 @@ import {
 import {
   getSwapTwapDuration,
   getSwapTwapOrderProgress,
+  getSwapTwapProgressPercent,
   getSwapTwapTopUpAmount,
-  isSwapTwapOrderEnded,
   isSwapTwapProtectionPercentInRange,
   isValidTokenDecimals,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
@@ -640,7 +640,7 @@ function formatTwapTimeHHmm(unixSeconds: number): string {
   });
 }
 
-export function formatTwapDateTime(unixSeconds: number): string {
+function formatTwapDateTime(unixSeconds: number): string {
   if (!unixSeconds || !Number.isFinite(unixSeconds)) return '--';
   return formatDate(new Date(unixSeconds * 1000), {
     hideYear: true,
@@ -756,14 +756,10 @@ export function getTwapDisplayProgress(
   nowMs = Date.now(),
 ) {
   const progress = getSwapTwapOrderProgress(state);
-  const { status, filledParts, numberOfParts } = state;
-  // Skipped windows advance a live schedule, but only fills count at the end.
-  const completed =
-    filledParts + (isSwapTwapOrderEnded(status) ? 0 : progress.skippedParts);
-  const progressPercent =
-    numberOfParts > 0
-      ? Math.min(100, Math.round((completed / numberOfParts) * 100))
-      : 0;
+  const progressPercent = getSwapTwapProgressPercent(
+    state,
+    progress.skippedParts,
+  );
   if (!state.parts.length) return { ...progress, progressPercent };
   const part = getTwapDisplayPart(state, nowMs);
   return {

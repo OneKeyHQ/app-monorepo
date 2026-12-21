@@ -319,10 +319,29 @@ export function shouldListSwapTwapOrder(order: ISwapTwapLocalOrder) {
   );
 }
 
+function countSkippedParts(state: ISwapTwapOrderState) {
+  return state.parts.reduce(
+    (count, part) =>
+      part.status === ESwapTwapPartStatus.SKIPPED ? count + 1 : count,
+    0,
+  );
+}
+
+export function getSwapTwapProgressPercent(
+  state: ISwapTwapOrderState,
+  skippedParts = countSkippedParts(state),
+) {
+  const { status, filledParts, numberOfParts } = state;
+  // Skipped windows advance a live schedule, but only fills count at the end.
+  const completed =
+    filledParts + (isSwapTwapOrderEnded(status) ? 0 : skippedParts);
+  return numberOfParts > 0
+    ? Math.min(100, Math.round((completed / numberOfParts) * 100))
+    : 0;
+}
+
 export function getSwapTwapOrderProgress(state: ISwapTwapOrderState) {
-  const skippedParts = state.parts.filter(
-    (part) => part.status === ESwapTwapPartStatus.SKIPPED,
-  ).length;
+  const skippedParts = countSkippedParts(state);
   // Flat list results only carry aggregate counts, not individual part statuses.
   const aggregateOnly =
     !state.parts.length && state.status === ESwapTwapOrderStatus.OPEN;
@@ -354,25 +373,6 @@ export function getSwapTwapOrderProgress(state: ISwapTwapOrderState) {
     nextPartTime: nextPendingPart?.validFrom,
     unsoldSellAmount,
   };
-}
-
-export function getSwapTwapAveragePrice({
-  executedSellAmount,
-  executedBuyAmount,
-  fromDecimals,
-  toDecimals,
-}: {
-  executedSellAmount: string;
-  executedBuyAmount: string;
-  fromDecimals: number;
-  toDecimals: number;
-}) {
-  const sold = new BigNumber(executedSellAmount).shiftedBy(-fromDecimals);
-  const bought = new BigNumber(executedBuyAmount).shiftedBy(-toDecimals);
-  if (!sold.isFinite() || !bought.isFinite() || bought.lte(0)) {
-    return undefined;
-  }
-  return sold.dividedBy(bought).toFixed();
 }
 
 function getOrderUnsoldDecimalAmount(order: ISwapTwapLocalOrder): BigNumber {

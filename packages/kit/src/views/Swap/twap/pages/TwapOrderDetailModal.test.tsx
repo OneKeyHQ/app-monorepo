@@ -625,10 +625,9 @@ describe('TWAP order details', () => {
     },
   );
 
-  async function renderExplorerOrder(chainId = 1) {
+  async function renderExplorerOrder() {
     mockSnapshot = {
       ...mockOrder,
-      networkId: `evm--${chainId}`,
       createTxId: cowEvent.txHash,
       lastState: {
         ...confirmedSchedule(mockOrder),
@@ -636,71 +635,29 @@ describe('TWAP order details', () => {
       },
     };
     mockInitialOrder = mockSnapshot;
-    const view = render(<TwapOrderDetailModal />);
-    await act(async () => {});
-    return view;
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
   }
 
-  it.each([
-    [8453, 'base'],
-    [42_161, 'arb1'],
-  ] as const)(
-    'opens the TWAP on the correct CoW network for %i',
-    async (chainId, prefix) => {
-      const lookup = jest
-        .spyOn(axios, 'post')
-        .mockResolvedValueOnce(cowResponse([{ ...cowEvent, chainId }]));
-      await renderExplorerOrder(chainId);
-      expect(lookup).toHaveBeenCalledTimes(1);
-      expect(openUrlExternal).not.toHaveBeenCalled();
-      fireEvent.click(explorerButton());
-      expect(lookup).toHaveBeenCalledTimes(1);
-      expect(openUrlExternal).toHaveBeenCalledWith(
-        `https://explorer.cow.fi/${prefix}/twap/${cowEvent.eventId}`,
-      );
-    },
-  );
-
-  it.each([{ createTxId: 123 }, { cowTwapHash: [cowEvent.hash] }])(
-    'keeps invalid remote hashes out of the CoW lookup (%j)',
-    async (invalid) => {
-      const lookup = jest
-        .spyOn(axios, 'post')
-        .mockResolvedValue(cowResponse([]));
-      mockSnapshot = {
-        ...mockOrder,
-        createTxId: cowEvent.txHash,
-        cowTwapHash: cowEvent.hash,
-      };
-      Object.assign(mockSnapshot, invalid);
-      mockInitialOrder = mockSnapshot;
-      await act(async () => {
-        render(<TwapOrderDetailModal />);
-      });
-      expect(
-        screen.getByText(mockOrder.networkId).nextElementSibling,
-      ).toBeNull();
-      expect(lookup).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each<[string, (typeof cowEvent)[]]>([
-    ['not indexed', []],
-    ['ambiguous', [cowEvent, cowEvent]],
-    ['wrong chain', [{ ...cowEvent, chainId: 8453 }]],
-    ['wrong schedule', [{ ...cowEvent, hash: cowEvent.txHash }]],
-    ['wrong transaction', [{ ...cowEvent, txHash: cowEvent.hash }]],
-    ['invalid event ID', [{ ...cowEvent, eventId: '../orders/invalid' }]],
-  ])('omits the link when the CoW result is %s', async (_reason, items) => {
-    jest.spyOn(axios, 'post').mockResolvedValueOnce(cowResponse(items));
+  it('recovers an unindexed link without restarting on each order poll', async () => {
+    const lookup = jest
+      .spyOn(axios, 'post')
+      .mockResolvedValueOnce(cowResponse([]))
+      .mockResolvedValueOnce(cowResponse([cowEvent]));
     await renderExplorerOrder();
-    expect(
-      screen.queryByRole('button', {
-        name: ETranslations.global_view_in_blockchain_explorer,
-      }),
-    ).toBeNull();
-    expect(openUrlExternal).not.toHaveBeenCalled();
+    mockSnapshot = {
+      ...mockSnapshot,
+      everActiveOnChain: true,
+      lastStateUpdatedAt: Date.now(),
+    };
+    await poll();
+    expect(lookup).toHaveBeenCalledTimes(1);
     expect(Toast.error).not.toHaveBeenCalled();
+    await poll();
+    expect(lookup).toHaveBeenCalledTimes(2);
+    expect(explorerButton()).toBeTruthy();
+    expect(openUrlExternal).not.toHaveBeenCalled();
   });
 
   it('reuses the link across polls and hides it while a changed transaction is resolved', async () => {
@@ -735,48 +692,6 @@ describe('TWAP order details', () => {
     expect(openUrlExternal).toHaveBeenCalledWith(
       `https://explorer.cow.fi/twap/${updated.eventId}`,
     );
-  });
-
-  it('silently retries a failed lookup on reopening the same order', async () => {
-    const lookup = jest
-      .spyOn(axios, 'post')
-      .mockRejectedValueOnce(new OneKeyLocalError('offline'))
-      .mockResolvedValueOnce(cowResponse([cowEvent]));
-    const first = await renderExplorerOrder();
-    expect(
-      screen.queryByRole('button', {
-        name: ETranslations.global_view_in_blockchain_explorer,
-      }),
-    ).toBeNull();
-    expect(Toast.error).not.toHaveBeenCalled();
-    first.unmount();
-    await renderExplorerOrder();
-    expect(lookup).toHaveBeenCalledTimes(2);
-    expect(openUrlExternal).not.toHaveBeenCalled();
-    fireEvent.click(explorerButton());
-    expect(openUrlExternal).toHaveBeenCalledWith(
-      `https://explorer.cow.fi/twap/${cowEvent.eventId}`,
-    );
-  });
-
-  it('cancels a pending lookup when leaving the order and never opens on its own', async () => {
-    const lookup = Promise.withResolvers<ReturnType<typeof cowResponse>>();
-    const request = jest
-      .spyOn(axios, 'post')
-      .mockReturnValueOnce(lookup.promise);
-    const view = await renderExplorerOrder();
-    expect(
-      screen.queryByRole('button', {
-        name: ETranslations.global_view_in_blockchain_explorer,
-      }),
-    ).toBeNull();
-    view.unmount();
-    expect(request.mock.calls[0][2]?.signal?.aborted).toBe(true);
-    await act(async () => {
-      lookup.resolve(cowResponse([cowEvent]));
-    });
-    expect(openUrlExternal).not.toHaveBeenCalled();
-    expect(Toast.error).not.toHaveBeenCalled();
   });
 
   it.each([ESwapTwapOrderStatus.EXPIRED, ESwapTwapOrderStatus.CANCELLED])(

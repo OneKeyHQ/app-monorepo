@@ -1335,6 +1335,45 @@ describe('LightweightChart', () => {
     return { context, draw, mediaSize: scope.mediaSize };
   }
 
+  it.each([20, 80])(
+    'does not move disjoint labels when the series ends early at y=%i',
+    async (line) => {
+      const { chart, series, move } = await renderCrosshairChart([], {
+        pulseLastPoint: false,
+        referenceLine: {
+          price: 15,
+          color: '#888',
+          inlineLabel: {
+            text: 'Rate protection',
+            color: '#666',
+            backgroundColor: '#eee',
+          },
+          hoverZone: { side: 'above', label: 'No fills', labelColor: '#666' },
+        },
+      });
+      series.priceToCoordinate.mockReturnValue(line);
+      chart
+        .timeScale()
+        .timeToCoordinate.mockImplementation((time) => (time - 1) * 100);
+      const { context, draw } = createLabelCanvas(
+        series.attachPrimitive.mock.calls[0][0],
+        320,
+      );
+      move({
+        time: 1,
+        point: { x: 45, y: 10 },
+        seriesData: new Map([[series, { value: 10 }]]),
+      });
+      draw();
+      expect(context.fillText).toHaveBeenCalledWith(
+        'Rate protection',
+        109,
+        line,
+      );
+      expect(context.fillText).toHaveBeenCalledWith('No fills', 94, line - 17);
+    },
+  );
+
   it('keeps the inline label visible and clear of the tooltip on both sides of the line', async () => {
     const { chart, series, move, onHover } = await renderCrosshairChart([], {
       pulseLastPoint: false,

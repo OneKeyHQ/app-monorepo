@@ -187,6 +187,28 @@ describe('twapDisplayUtils', () => {
       expect(average('WETH', 'USDC', '1', 'invalid')).toBeUndefined();
     });
 
+    it('uses token decimals for the executed price and omits unfilled orders', () => {
+      const pair = {
+        fromToken: { symbol: 'USDC', decimals: 6 },
+        toToken: { symbol: 'WBTC', decimals: 8 },
+      };
+      expect(
+        formatTwapAveragePrice({
+          ...pair,
+          state: {
+            executedSellAmount: '20000000000',
+            executedBuyAmount: '18080000',
+          },
+        }),
+      ).toBe('1 WBTC = 110,619.469 USDC');
+      expect(
+        formatTwapAveragePrice({
+          ...pair,
+          state: { executedSellAmount: '0', executedBuyAmount: '0' },
+        }),
+      ).toBeUndefined();
+    });
+
     it('rounds actual fills once, keeping small prices and full units', () => {
       const priceOf = (sell: string, buy = '1') =>
         average('XYZ', 'USDC', sell, buy);

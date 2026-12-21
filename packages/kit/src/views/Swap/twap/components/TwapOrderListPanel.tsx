@@ -13,13 +13,13 @@ import {
   useMedia,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { getSwapTwapProgressPercent } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 
 import { SwapOrdersEmpty } from '../../components/SwapOrdersEmpty';
 import { SwapOrderTabsPanel } from '../../components/SwapOrderTabsPanel';
 import {
   formatTwapNextPartWarning,
-  getTwapDisplayProgress,
   groupTwapOrdersByDay,
   resolveTwapEffectiveOrderState,
 } from '../utils/twapDisplayUtils';
@@ -33,20 +33,18 @@ type ITwapOrderPanelTab = 'open' | 'history';
 
 const TwapOpenOrderCard = memo(function TwapOpenOrderCard({
   order,
-  nowMs,
   warning,
   onPress,
 }: {
   order: ISwapTwapLocalOrder;
-  nowMs?: number;
   warning?: ITwapNextPartWarning;
   onPress: (order: ISwapTwapLocalOrder) => void;
 }) {
   const intl = useIntl();
   const state = useMemo(() => resolveTwapEffectiveOrderState(order), [order]);
-  const progress = useMemo(
-    () => getTwapDisplayProgress(state, nowMs),
-    [state, nowMs],
+  const progressPercent = useMemo(
+    () => getSwapTwapProgressPercent(state),
+    [state],
   );
 
   return (
@@ -65,11 +63,7 @@ const TwapOpenOrderCard = memo(function TwapOpenOrderCard({
     >
       <TwapOrderSummary order={order} state={state} variant="open" />
 
-      <Progress
-        value={progress.progressPercent}
-        size="small"
-        animated={false}
-      />
+      <Progress value={progressPercent} size="small" animated={false} />
 
       {warning ? (
         <Notice
@@ -114,14 +108,12 @@ export const TwapOrderList = memo(function TwapOrderList({
   type,
   orders,
   loading,
-  nowMs,
   warningsByOrderId,
   onOrderPress,
 }: {
   type: ITwapOrderPanelTab;
   orders: ISwapTwapLocalOrder[];
   loading: boolean;
-  nowMs?: number;
   warningsByOrderId?: Record<string, ITwapNextPartWarning | undefined>;
   onOrderPress: (order: ISwapTwapLocalOrder) => void;
 }) {
@@ -158,7 +150,6 @@ export const TwapOrderList = memo(function TwapOrderList({
               <TwapOpenOrderCard
                 key={order.id}
                 order={order}
-                nowMs={nowMs}
                 warning={warningsByOrderId?.[order.id]}
                 onPress={onOrderPress}
               />
@@ -177,14 +168,12 @@ export const TwapOrderListDialogBody = memo(function TwapOrderListDialogBody({
   openOrders,
   historyOrders,
   loading,
-  nowMs,
   warningsByOrderId,
   onOrderPress,
 }: {
   openOrders: ISwapTwapLocalOrder[];
   historyOrders: ISwapTwapLocalOrder[];
   loading: boolean;
-  nowMs?: number;
   warningsByOrderId?: Record<string, ITwapNextPartWarning | undefined>;
   onOrderPress: (order: ISwapTwapLocalOrder) => void;
 }) {
@@ -221,7 +210,6 @@ export const TwapOrderListDialogBody = memo(function TwapOrderListDialogBody({
             type={activeTab}
             orders={orders}
             loading={loading}
-            nowMs={nowMs}
             warningsByOrderId={warningsByOrderId}
             onOrderPress={onOrderPress}
           />
@@ -237,7 +225,6 @@ export const TwapDesktopOrderPanel = memo(function TwapDesktopOrderPanel({
   openOrders,
   historyOrders,
   loading,
-  nowMs,
   warningsByOrderId,
   onOrderPress,
   borderless,
@@ -246,7 +233,6 @@ export const TwapDesktopOrderPanel = memo(function TwapDesktopOrderPanel({
   openOrders: ISwapTwapLocalOrder[];
   historyOrders: ISwapTwapLocalOrder[];
   loading: boolean;
-  nowMs?: number;
   warningsByOrderId?: Record<string, ITwapNextPartWarning | undefined>;
   onOrderPress: (order: ISwapTwapLocalOrder) => void;
   borderless?: boolean;
@@ -264,7 +250,6 @@ export const TwapDesktopOrderPanel = memo(function TwapDesktopOrderPanel({
             type={activeTab}
             loading={loading}
             orders={activeTab === 'open' ? openOrders : historyOrders}
-            nowMs={nowMs}
             warningsByOrderId={warningsByOrderId}
             onOrderPress={onOrderPress}
           />

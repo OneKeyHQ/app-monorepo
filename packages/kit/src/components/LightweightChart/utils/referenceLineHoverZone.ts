@@ -2,6 +2,7 @@ import {
   ZONE_LABEL_GAP,
   getReferenceLabelLayout,
   getZoneLabelRows,
+  overlapsZoneLabel,
 } from './referenceLineLabel';
 
 import type { ILightweightChartReferenceLine } from '../types';
@@ -44,14 +45,14 @@ export function createReferenceLineHoverZone({
         right: number;
         rows: ReturnType<typeof getZoneLabelRows>;
         textHeight: number;
-        left: number;
+        span: { left: number; right: number };
       }
     | undefined;
   // Use the same measured rows for painting and historical tooltip avoidance.
   const getPlacement = () => {
     const pointer = getPointerY();
     if (!zone || !measured || pointer === undefined) return undefined;
-    const { width, height, right, rows, textHeight, left } = measured;
+    const { width, height, right, rows, textHeight, span } = measured;
     const coordinate = getLineY();
     const tail = getTailX();
     if (
@@ -72,7 +73,7 @@ export function createReferenceLineHoverZone({
     )
       return undefined;
     const box = inlineLayout?.box;
-    const sharedColumn = box && left < box.x + box.width;
+    const sharedColumn = box && overlapsZoneLabel(box.x, box.width, span);
     const top = above
       ? Math.min(line, sharedColumn ? box.y : line) -
         ZONE_LABEL_GAP -
@@ -113,7 +114,10 @@ export function createReferenceLineHoverZone({
                 right,
                 rows,
                 textHeight: rows.length * rowHeight - 3,
-                left: Math.min(...rows.map(({ x }) => x)),
+                span: {
+                  left: Math.min(...rows.map(({ x }) => x)),
+                  right: right - ZONE_LABEL_GAP,
+                },
               };
               layoutDirty = true;
             }
@@ -132,7 +136,7 @@ export function createReferenceLineHoverZone({
                   zone: measured?.rows.length
                     ? {
                         above,
-                        left: measured.left,
+                        ...measured.span,
                         height: measured.textHeight + ZONE_LABEL_GAP,
                       }
                     : undefined,
