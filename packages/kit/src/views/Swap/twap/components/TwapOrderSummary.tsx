@@ -13,6 +13,7 @@ import { SwapTxHistoryAvatar } from '../../components/SwapTxHistoryAvatar';
 import {
   formatTwapAtomAmount,
   getTwapOrderStatusBadgeConfig,
+  isTwapOrderAtomAmount,
 } from '../utils/twapDisplayUtils';
 
 function TwapOrderAmount({
@@ -26,10 +27,9 @@ function TwapOrderAmount({
   size: '$bodySm' | '$bodyMd' | '$bodyMdMedium' | '$bodyLgMedium';
   received?: boolean;
 }) {
-  const amount =
-    typeof atoms === 'string' && /^\d+$/.test(atoms)
-      ? formatTwapAtomAmount(atoms, token.decimals)
-      : undefined;
+  const amount = isTwapOrderAtomAmount(atoms)
+    ? formatTwapAtomAmount(atoms, token.decimals)
+    : undefined;
   const showSign = amount !== undefined && amount !== '0';
   const sign = received ? '+' : '-';
   const textProps = {

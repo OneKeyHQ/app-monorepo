@@ -112,13 +112,17 @@ export function TwapOrderExplorerButton({
 
   const url = `https://explorer.cow.fi${network.prefix}/twap/${event.eventId}`;
 
+  const title = intl.formatMessage({
+    id: ETranslations.global_view_in_blockchain_explorer,
+  });
+
   return (
     <IconButton
       testID="swap-twap-detail-explorer"
-      title={intl.formatMessage({
-        id: ETranslations.global_view_in_blockchain_explorer,
-      })}
+      title={title}
+      aria-label={title}
       variant="tertiary"
+      hotKey
       icon="OpenOutline"
       iconSize="$4"
       size="small"

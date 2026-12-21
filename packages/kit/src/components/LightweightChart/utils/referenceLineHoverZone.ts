@@ -20,6 +20,7 @@ export function createReferenceLineHoverZone({
   getPointerY,
   getLineY,
   getTailX,
+  onLayout,
 }: {
   zone: ILightweightChartReferenceLine['hoverZone'];
   inlineLabel: ILightweightChartReferenceLine['inlineLabel'];
@@ -29,24 +30,28 @@ export function createReferenceLineHoverZone({
   getPointerY: () => number | undefined;
   getLineY: () => number | null;
   getTailX: () => number | null;
+  onLayout?: () => void;
 }) {
   const above = zone?.side === 'above';
   const rowHeight = layout.fontSize + 3;
   const inlineFont = `500 12px ${layout.fontFamily}`;
-  let inlineLayout: ReturnType<typeof getReferenceLabelLayout> | null = null;
+  let inlineLayout: ReturnType<typeof getReferenceLabelLayout>;
+  let layoutDirty = true;
   let measured:
     | {
         width: number;
         height: number;
         right: number;
         rows: ReturnType<typeof getZoneLabelRows>;
+        textHeight: number;
+        left: number;
       }
     | undefined;
   // Use the same measured rows for painting and historical tooltip avoidance.
   const getPlacement = () => {
     const pointer = getPointerY();
     if (!zone || !measured || pointer === undefined) return undefined;
-    const { width, height, right, rows } = measured;
+    const { width, height, right, rows, textHeight, left } = measured;
     const coordinate = getLineY();
     const tail = getTailX();
     if (
@@ -66,9 +71,8 @@ export function createReferenceLineHoverZone({
       (above ? y >= line : y <= line)
     )
       return undefined;
-    const textHeight = rows.length * rowHeight - 3;
     const box = inlineLayout?.box;
-    const sharedColumn = box && rows.some(({ x }) => x < box.x + box.width);
+    const sharedColumn = box && left < box.x + box.width;
     const top = above
       ? Math.min(line, sharedColumn ? box.y : line) -
         ZONE_LABEL_GAP -
@@ -103,23 +107,46 @@ export function createReferenceLineHoverZone({
                 (text) => context.measureText(text).width,
               );
               context.restore();
-              measured = { width, height, right, rows };
+              measured = {
+                width,
+                height,
+                right,
+                rows,
+                textHeight: rows.length * rowHeight - 3,
+                left: Math.min(...rows.map(({ x }) => x)),
+              };
+              layoutDirty = true;
             }
           }
-          if (inlineLabel && inlineLayout === null) {
+          if (inlineLabel && layoutDirty) {
+            inlineLayout = undefined;
             const lineY = getLineY();
             if (lineY !== null) {
               context.save();
               context.font = inlineFont;
               inlineLayout = getReferenceLabelLayout(
                 getPoints(),
-                { x: 0, ...mediaSize },
+                {
+                  x: 0,
+                  ...mediaSize,
+                  zone: measured?.rows.length
+                    ? {
+                        above,
+                        left: measured.left,
+                        height: measured.textHeight + ZONE_LABEL_GAP,
+                      }
+                    : undefined,
+                },
                 lineY,
                 inlineLabel.text,
                 (value) => context.measureText(value).width,
               );
               context.restore();
             }
+          }
+          if (layoutDirty) {
+            layoutDirty = false;
+            onLayout?.();
           }
           const placement = getPlacement();
           if (zone && placement) {
@@ -166,9 +193,9 @@ export function createReferenceLineHoverZone({
   const views = [view];
   const primitive: ISeriesPrimitive = {
     paneViews: () => views,
-    // Cache the label position across cursor moves until the chart updates.
+    // Keep the last painted bounds until the next draw has measured the new ones.
     updateAllViews() {
-      inlineLayout = null;
+      layoutDirty = true;
     },
   };
   const getZoneLabel = () => {

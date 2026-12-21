@@ -328,7 +328,18 @@ describe('twapDisplayUtils', () => {
 
     it('requires positive integer amounts on both sides of both rates', () => {
       for (const key of Object.keys(fill)) {
-        for (const value of ['0', '-1', '0.5', 'NaN', 'Infinity', '']) {
+        for (const value of [
+          '0',
+          '-1',
+          '0.5',
+          'NaN',
+          'Infinity',
+          '',
+          '1e6',
+          '0x10',
+          '1.0',
+          '+1',
+        ]) {
           expect(
             formatTwapSurplusPercent({ ...fill, [key]: value }),
           ).toBeUndefined();

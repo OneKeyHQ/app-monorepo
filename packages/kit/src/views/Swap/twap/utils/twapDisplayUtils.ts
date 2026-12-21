@@ -457,6 +457,17 @@ function getTwapPriceAmount(atoms: string, decimals: number) {
     : undefined;
 }
 
+export function isTwapOrderAtomAmount(atoms: unknown): atoms is string {
+  return typeof atoms === 'string' && /^\d+$/.test(atoms);
+}
+
+// Only derive prices from amounts the order summary can display.
+function getOrderPriceAmount(atoms: string, decimals = 0) {
+  return isTwapOrderAtomAmount(atoms)
+    ? getTwapPriceAmount(atoms, decimals)
+    : undefined;
+}
+
 // Order prices are fromToken per toToken. When only the bought token is
 // a stablecoin, flip the pair to put it on the right and show a floor.
 function getTwapPricePair(
@@ -465,8 +476,8 @@ function getTwapPricePair(
   sellAtoms: string,
   buyAtoms: string,
 ) {
-  const sell = getTwapPriceAmount(sellAtoms, fromToken.decimals);
-  const buy = getTwapPriceAmount(buyAtoms, toToken.decimals);
+  const sell = getOrderPriceAmount(sellAtoms, fromToken.decimals);
+  const buy = getOrderPriceAmount(buyAtoms, toToken.decimals);
   if (!sell || !buy) return undefined;
 
   const fromSymbol = fromToken.symbol;
@@ -518,10 +529,10 @@ export function formatTwapSurplusPercent({
   ISwapTwapOrderState,
   'executedSellAmount' | 'executedBuyAmount' | 'partSellAmount' | 'minPartLimit'
 >): string | undefined {
-  const sold = getTwapPriceAmount(executedSellAmount, 0);
-  const received = getTwapPriceAmount(executedBuyAmount, 0);
-  const partSell = getTwapPriceAmount(partSellAmount, 0);
-  const partMinBuy = getTwapPriceAmount(minPartLimit, 0);
+  const sold = getOrderPriceAmount(executedSellAmount);
+  const received = getOrderPriceAmount(executedBuyAmount);
+  const partSell = getOrderPriceAmount(partSellAmount);
+  const partMinBuy = getOrderPriceAmount(minPartLimit);
   if (!sold || !received || !partSell || !partMinBuy) return undefined;
 
   // CoW sell surplus is the extra share of the actual proceeds. Scale both

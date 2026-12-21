@@ -1312,6 +1312,29 @@ describe('LightweightChart', () => {
     };
   }
 
+  function createLabelCanvas(primitive: ISeriesPrimitive, width: number) {
+    const context = {
+      save: jest.fn(),
+      restore: jest.fn(),
+      beginPath: jest.fn(),
+      roundRect: jest.fn(),
+      fill: jest.fn(),
+      fillRect: jest.fn(),
+      measureText: (text: string) => ({ width: text.length * 6 }),
+      fillText: jest.fn(),
+    };
+    const scope = { context, mediaSize: { width, height: 240 } };
+    const view = primitive.paneViews?.()[0];
+    const draw = () => {
+      context.fillText.mockClear();
+      view?.renderer()?.draw({
+        useMediaCoordinateSpace: (renderPane: (args: typeof scope) => void) =>
+          renderPane(scope),
+      } as unknown as Parameters<IPrimitivePaneRenderer['draw']>[0]);
+    };
+    return { context, draw, mediaSize: scope.mediaSize };
+  }
+
   it('keeps the inline label visible and clear of the tooltip on both sides of the line', async () => {
     const { chart, series, move, onHover } = await renderCrosshairChart([], {
       pulseLastPoint: false,
@@ -1330,25 +1353,14 @@ describe('LightweightChart', () => {
     chart
       .timeScale()
       .timeToCoordinate.mockImplementation((time) => (time - 1) * 310);
-    const context = {
-      save: jest.fn(),
-      restore: jest.fn(),
-      beginPath: jest.fn(),
-      roundRect: jest.fn(),
-      fill: jest.fn(),
-      fillRect: jest.fn(),
-      measureText: (text: string) => ({ width: text.length * 6 }),
-      fillText: jest.fn(),
-    };
-    const scope = { context, mediaSize: { width: 320, height: 240 } };
     const primitive = series.attachPrimitive.mock.calls[0][0];
-    const view = primitive.paneViews?.()[0];
+    const {
+      context,
+      draw: paint,
+      mediaSize,
+    } = createLabelCanvas(primitive, 320);
     const draw = (lineY = 100) => {
-      context.fillText.mockClear();
-      view?.renderer()?.draw({
-        useMediaCoordinateSpace: (renderPane: (args: typeof scope) => void) =>
-          renderPane(scope),
-      } as unknown as Parameters<IPrimitivePaneRenderer['draw']>[0]);
+      paint();
       expect(context.fillText).toHaveBeenCalledWith(
         'Rate protection',
         expect.any(Number),
@@ -1371,16 +1383,113 @@ describe('LightweightChart', () => {
       );
     }
     // A resize can leave both labels in the same column.
-    scope.mediaSize.width = 148;
+    mediaSize.width = 148;
     series.priceToCoordinate.mockImplementation((price) => 270 - price * 10);
     primitive.updateAllViews?.();
-    move({ point: { x: 45, y: 140 }, seriesData: new Map() });
+    move({
+      time: 1,
+      point: { x: 45, y: 140 },
+      seriesData: new Map([[series, { value: 10 }]]),
+    });
     draw(120);
     expect(context.fillText).toHaveBeenCalledWith('No fills', 142, 135);
-    move({ seriesData: new Map() });
+    expect(onHover).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        x: 45,
+        y: 140,
+        zoneLabel: { top: 111, bottom: 146 },
+      }),
+    );
+    onHover.mockClear();
     draw(120);
+    expect(onHover).not.toHaveBeenCalled();
+    move({ seriesData: new Map() });
+    primitive.updateAllViews?.();
+    draw(120);
+    expect(onHover).toHaveBeenCalledTimes(1);
     expect(context.fillText).toHaveBeenCalledTimes(1);
   });
+
+  it.each(['above', 'below'] as const)(
+    'leaves room for a two-line %s warning on a narrow chart',
+    async (side) => {
+      const { chart, series, move, onHover } = await renderCrosshairChart([], {
+        pulseLastPoint: false,
+        referenceLine: {
+          price: 15,
+          color: '#888',
+          inlineLabel: {
+            text: 'Protection du taux',
+            color: '#666',
+            backgroundColor: '#eee',
+          },
+          hoverZone: {
+            side,
+            label:
+              side === 'above'
+                ? 'Pas d’exécution au-dessus de ce taux'
+                : 'Pas d’exécution en dessous de ce taux',
+            labelColor: '#666',
+          },
+        },
+      });
+      const above = side === 'above';
+      const line = above ? 38 : 202;
+      series.priceToCoordinate.mockImplementation((price) =>
+        price === 15 ? line : 120,
+      );
+      chart
+        .timeScale()
+        .timeToCoordinate.mockImplementation((time) => (time - 1) * 180);
+      const primitive = series.attachPrimitive.mock.calls[0][0];
+      const { context, draw } = createLabelCanvas(primitive, 190);
+      move({
+        time: 1,
+        point: { x: 45, y: above ? 20 : 220 },
+        seriesData: new Map([[series, { value: 10 }]]),
+      });
+      draw();
+      expect(context.fillText).toHaveBeenCalledTimes(3);
+      expect(context.fillText).toHaveBeenCalledWith(
+        'Protection du taux',
+        expect.any(Number),
+        above ? 50 : 190,
+      );
+      expect(onHover).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          zoneLabel: above ? { top: 7, bottom: 59 } : { top: 181, bottom: 233 },
+        }),
+      );
+
+      // The curve can block the full caption but leave space for two short rows.
+      series.priceToCoordinate.mockImplementation((price) => {
+        if (price === 15) return line;
+        const y = price === 10 ? 140 : 12;
+        return above ? y : 240 - y;
+      });
+      primitive.updateAllViews?.();
+      draw();
+      expect(context.fillText).toHaveBeenCalledTimes(4);
+      expect(onHover).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          zoneLabel: above ? { top: 7, bottom: 73 } : { top: 167, bottom: 233 },
+        }),
+      );
+
+      // Without a free spot on the far side, keep the caption on the line.
+      series.priceToCoordinate.mockImplementation((price) =>
+        price === 15 ? line : line + (above ? 18 : -18),
+      );
+      primitive.updateAllViews?.();
+      draw();
+      expect(context.fillText).toHaveBeenCalledTimes(1);
+      expect(context.fillText).toHaveBeenCalledWith(
+        'Protection du taux',
+        expect.any(Number),
+        line,
+      );
+    },
+  );
 
   it.each(['above', 'below'] as const)(
     'ends the %s highlight at the last point and insets the text by 6px',

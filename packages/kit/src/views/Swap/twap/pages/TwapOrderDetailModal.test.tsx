@@ -165,12 +165,21 @@ jest.mock('@onekeyhq/components', () => {
     Skeleton: () => null,
     Icon: () => null,
     IconButton: ({
-      title,
+      'aria-label': label,
       onPress,
+      hotKey,
     }: {
-      title: string;
+      'aria-label': string;
       onPress: () => void;
-    }) => <button type="button" aria-label={title} onClick={onPress} />,
+      hotKey?: boolean;
+    }) => (
+      <button
+        type="button"
+        aria-label={label}
+        data-hot-key={hotKey}
+        onClick={onPress}
+      />
+    ),
     ButtonFrame: ({
       children,
       onPress,
@@ -518,6 +527,7 @@ describe('TWAP order details', () => {
 
       const network = screen.getByText(mockOrder.networkId);
       expect(network.nextElementSibling).toBe(explorerButton());
+      expect(explorerButton().dataset.hotKey).toBe('true');
       const received = screen.getByText('+3.02');
       const sold = screen.getByText('-0.002');
       expect(received.nextElementSibling?.textContent).toBe('USDC');
@@ -897,6 +907,31 @@ describe('TWAP order details', () => {
     expect(screen.getByTestId('swap-twap-detail-cancel-btn')).toBeTruthy();
     expect(screen.queryByText('$0.45')).toBeNull();
     expect(mockEstimate).not.toHaveBeenCalled();
+  });
+
+  it('withholds the average and surplus when the actual receipt is invalid', async () => {
+    mockSnapshot = {
+      ...mockOrder,
+      lastState: {
+        ...confirmedSchedule(mockOrder),
+        filledParts: 1,
+        executedSellAmount: '500000',
+        executedBuyAmount: '6e5',
+        minPartLimit: '450000',
+      },
+    };
+    mockInitialOrder = mockSnapshot;
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+    const sold = screen.getByText('-0.5');
+    expect(sold.parentElement?.previousElementSibling?.textContent).toBe(
+      '–USDC',
+    );
+    const average = screen.getByText(ETranslations.swap_twap_avg_price__title);
+    expect(average.nextElementSibling?.textContent).toBe('–');
+    const surplus = screen.getByText(ETranslations.swap_twap_surplus__title);
+    expect(surplus.parentElement?.nextElementSibling?.textContent).toBe('–');
   });
 
   it('shows placeholders for an unknown bound and expiry even with a saved percent', async () => {

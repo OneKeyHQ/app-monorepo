@@ -1,6 +1,11 @@
 type IPoint = { x: number; y: number };
 
-type IPlot = { x: number; width: number; height: number };
+type IPlot = {
+  x: number;
+  width: number;
+  height: number;
+  zone?: { above: boolean; left: number; height: number };
+};
 const ROW_HEIGHT = 14;
 const INSET = 6;
 const GAP = 3;
@@ -41,14 +46,20 @@ function findBox(
         }
       }
     }
-    return x + width <= right ? { x, y, width, height, radius: 5 } : undefined;
+    if (x + width > right) return undefined;
+    // Reserve space for the warning even before hover so the label stays put.
+    const { zone } = plot;
+    if (zone && x + width > zone.left) {
+      const available = zone.above ? y : plot.height - y - height;
+      const line = Math.round(lineY);
+      const full = zone.above ? line : plot.height - line;
+      if (available < zone.height && full >= zone.height) return undefined;
+    }
+    return { x, y, width, height, radius: 5 };
   };
   // Try the line first. If the price hugs it, tuck the label against either edge.
-  return (
-    place(lineY) ??
-    place(lineY - height / 2 - GAP) ??
-    place(lineY + height / 2 + GAP)
-  );
+  const offset = height / 2 + GAP;
+  return place(lineY) ?? place(lineY - offset) ?? place(lineY + offset);
 }
 
 export function getReferenceLabelLayout(
@@ -58,11 +69,11 @@ export function getReferenceLabelLayout(
   text: string,
   measureText: (value: string) => number,
 ) {
-  const layout = (lines: string[]) => {
+  const layout = (area: IPlot, lines: string[]) => {
     const widths = lines.map(measureText);
     const box = findBox(
       points,
-      plot,
+      area,
       lineY,
       Math.max(...widths),
       lines.length * ROW_HEIGHT + 4,
@@ -78,11 +89,18 @@ export function getReferenceLabelLayout(
     };
   };
 
-  const single = layout([text]);
-  if (single || !text.includes(' ')) return single;
-  const split = text.lastIndexOf(' ', Math.ceil(text.length / 2));
-  const at = split < 0 ? text.indexOf(' ') : split;
-  return layout([text.slice(0, at), text.slice(at + 1)]);
+  const fit = (area: IPlot) => {
+    const single = layout(area, [text]);
+    if (single || !text.includes(' ')) return single;
+    const split = text.lastIndexOf(' ', Math.ceil(text.length / 2));
+    const at = split < 0 ? text.indexOf(' ') : split;
+    return layout(area, [text.slice(0, at), text.slice(at + 1)]);
+  };
+
+  // If even a wrapped label cannot share the space, keep the protection visible.
+  return (
+    fit(plot) ?? (plot.zone ? fit({ ...plot, zone: undefined }) : undefined)
+  );
 }
 
 export const ZONE_LABEL_GAP = 6;

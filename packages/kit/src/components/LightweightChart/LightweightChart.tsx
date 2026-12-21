@@ -502,6 +502,20 @@ export function LightweightChart({
         let hoverZone:
           | ReturnType<typeof createReferenceLineHoverZone>
           | undefined;
+        let lastHover: Parameters<NonNullable<typeof onHover>>[0] | undefined;
+        // A stationary crosshair can emit before a data or size change is painted.
+        const syncHoverLabel = () => {
+          if (cancelled || !lastHover) return;
+          const zoneLabel = hoverZone?.getZoneLabel();
+          if (
+            lastHover.zoneLabel?.top === zoneLabel?.top &&
+            lastHover.zoneLabel?.bottom === zoneLabel?.bottom
+          ) {
+            return;
+          }
+          lastHover = { ...lastHover, zoneLabel };
+          onHover?.(lastHover);
+        };
         let priceLine: IPriceLine | undefined;
         const syncReferenceLine = () => {
           const { referenceLine: line, priceZone: zone } =
@@ -517,6 +531,7 @@ export function LightweightChart({
                 : defaultAutoscale,
             });
           }
+          if (!line?.hoverZone && !line?.inlineLabel) syncHoverLabel();
           if (!line) {
             if (priceLine) series.removePriceLine(priceLine);
             priceLine = undefined;
@@ -538,6 +553,7 @@ export function LightweightChart({
               color: line.color,
               layout: activeChart.options().layout,
               getPointerY: () => pointerY,
+              onLayout: syncHoverLabel,
               getLineY: () => series.priceToCoordinate(line.price),
               getTailX: () => {
                 const tail = chartConfigRef.current.data.at(-1);
@@ -797,7 +813,7 @@ export function LightweightChart({
                       ? rawSecondary
                       : Number(rawSecondary);
                 }
-                onHover({
+                lastHover = {
                   time:
                     typeof param.time === 'number'
                       ? param.time
@@ -807,8 +823,10 @@ export function LightweightChart({
                   zoneLabel: hoverZone?.getZoneLabel(),
                   x: param.point.x,
                   y: param.point.y,
-                });
+                };
+                onHover(lastHover);
               } else if (clearHoverWhenPrimaryMissingRef.current) {
+                lastHover = undefined;
                 onHover({
                   time: undefined,
                   price: undefined,
@@ -818,6 +836,7 @@ export function LightweightChart({
                 });
               }
             } else {
+              lastHover = undefined;
               onHover({
                 time: undefined,
                 price: undefined,
