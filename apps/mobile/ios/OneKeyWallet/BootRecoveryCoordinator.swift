@@ -597,13 +597,12 @@ final class BootRecoveryCoordinator {
         completion([:])
         return
       }
-      let newGen = self.stateMachine.onPreparePlannedRestart(
+      let currentGen = self.stateMachine.onPreparePlannedRestart(
         reason: reason,
         mode: normalizedMode
       )
-      self.rescheduleTimerLocked()
       completion([
-        "generation": newGen,
+        "generation": currentGen,
         "confirmedFailureCount": self.stateMachine.currentRecord.confirmedFailureCount,
         "phase": self.stateMachine.currentRecord.phase.rawValue,
       ])

@@ -781,8 +781,6 @@ final class BootRecoveryStateMachine {
   private var isSceneSurfaceInitInProgress: Bool = false
   private var wasBackgroundedSinceHang: Bool = false
   private var reloadArmedInProgress: Bool = false
-  private var plannedRestartMode: BootRecoveryRestartMode? = nil
-  private var prePlannedRestartBackgroundCoreReady: Bool = false
 
   private var activeSegmentStartMonotonic: TimeInterval? = nil
   private var accumulatedActiveHangSeconds: TimeInterval = 0
@@ -918,8 +916,6 @@ final class BootRecoveryStateMachine {
     self.isSceneSurfaceInitInProgress = false
     self.wasBackgroundedSinceHang = false
     self.reloadArmedInProgress = false
-    self.plannedRestartMode = nil
-    self.prePlannedRestartBackgroundCoreReady = false
     self.activeSegmentStartMonotonic = nil
     self.accumulatedActiveHangSeconds = 0
     self.stabilityStartMonotonic = nil
@@ -1306,12 +1302,9 @@ final class BootRecoveryStateMachine {
     identity: BootRecoveryIdentity?,
     preserveBackgroundLifetime: Bool,
     preserveBackgroundReadiness: Bool,
-    bumpGeneration: Bool,
     logTag: String
   ) {
-    if bumpGeneration {
-      runtimeGeneration += 1
-    }
+    runtimeGeneration += 1
     let identityChanged = (identity != nil && identity != currentIdentity)
     let keepBackgroundLifetime = preserveBackgroundLifetime && !identityChanged
     if !keepBackgroundLifetime {
@@ -1413,32 +1406,18 @@ final class BootRecoveryStateMachine {
       return
     }
 
-    let effectiveMode: BootRecoveryRestartMode
-    if let attributed = Self.attributedReloadMode(from: reason) {
-      effectiveMode = attributed
-    } else if let planned = plannedRestartMode, planned != .unspecified {
-      effectiveMode = planned
-    } else {
-      effectiveMode = .all
-    }
-
+    let effectiveMode = Self.attributedReloadMode(from: reason) ?? .all
     let identityChanged = identity != currentIdentity
     let preserveBackgroundLifetime = effectiveMode == .ui && !identityChanged
-    let hadBackgroundReady = backgroundCoreReady ||
-      (plannedRestartMode == .unspecified && prePlannedRestartBackgroundCoreReady)
-    let preserveBackgroundReadiness = preserveBackgroundLifetime && hadBackgroundReady
-    let shouldBumpGeneration = (plannedRestartMode == nil)
+    let preserveBackgroundReadiness = preserveBackgroundLifetime && backgroundCoreReady
 
     reloadArmedInProgress = true
-    plannedRestartMode = nil
-    prePlannedRestartBackgroundCoreReady = false
     hostStarted = true
 
     rearmReplacementRuntime(
       identity: identity,
       preserveBackgroundLifetime: preserveBackgroundLifetime,
       preserveBackgroundReadiness: preserveBackgroundReadiness,
-      bumpGeneration: shouldBumpGeneration,
       logTag: "host_reload_will_start"
     )
   }
@@ -1479,7 +1458,6 @@ final class BootRecoveryStateMachine {
           identity: identity,
           preserveBackgroundLifetime: false,
           preserveBackgroundReadiness: false,
-          bumpGeneration: true,
           logTag: "host_started_reconcile"
         )
         return
@@ -1498,15 +1476,10 @@ final class BootRecoveryStateMachine {
     let hasIdentityChange = (identity != nil && identity != currentIdentity)
 
     if wasStarted || hasIdentityChange {
-      let preserveBgLifetime = (plannedRestartMode == .ui) && !hasIdentityChange
-      let preserveBgReadiness = preserveBgLifetime && backgroundCoreReady
-      plannedRestartMode = nil
-      prePlannedRestartBackgroundCoreReady = false
       rearmReplacementRuntime(
         identity: identity,
-        preserveBackgroundLifetime: preserveBgLifetime,
-        preserveBackgroundReadiness: preserveBgReadiness,
-        bumpGeneration: true,
+        preserveBackgroundLifetime: false,
+        preserveBackgroundReadiness: false,
         logTag: wasStarted ? "host_reloaded" : "host_started"
       )
     }
@@ -2275,10 +2248,11 @@ final class BootRecoveryStateMachine {
   }
 
   /// Called by `appRestart` before an intentional JS/runtime reload.
-  /// Invalidates current-generation UI readiness and records restart mode, while preserving
-  /// any active `.foregroundBooting` attempt and hang accounting until the native synchronous
-  /// reload-start event (`onHostReloadWillStart`) actually fires so a failed/aborted restart
-  /// call can never silence foreground hang monitoring.
+  /// Preserves existing runtime generation, live readiness, stability progress, and active
+  /// hang deadlines until the native synchronous reload-start notification
+  /// (`onHostReloadWillStart`) or host replacement (`onHostStarted`) actually fires, so a
+  /// rejected/aborted `BackgroundThread.restart` call never leaves a responsive mounted UI
+  /// stuck on a stale generation or waives foreground hang / crash accounting.
   @discardableResult
   func onPreparePlannedRestart(
     reason: String,
@@ -2296,21 +2270,8 @@ final class BootRecoveryStateMachine {
       return runtimeGeneration
     }
 
-    if plannedRestartMode == nil {
-      prePlannedRestartBackgroundCoreReady = backgroundCoreReady
-    }
-    plannedRestartMode = mode
-    reloadArmedInProgress = false
-    runtimeGeneration += 1
-    clearCurrentGenerationUIReadiness()
-    mainCoreReady = false
-    if mode != .ui {
-      backgroundCoreReady = false
-    }
-    stabilityStartMonotonic = nil
-
     log(
-      "planned_restart: prepared phase=\(currentRecord.phase.rawValue) reason=\(reason) mode=\(mode.rawValue) gen=\(runtimeGeneration) count=\(currentRecord.confirmedFailureCount)"
+      "planned_restart: prepared phase=\(currentRecord.phase.rawValue) reason=\(reason) mode=\(mode.rawValue) gen=\(runtimeGeneration) bgGen=\(backgroundRuntimeGeneration) count=\(currentRecord.confirmedFailureCount)"
     )
     return runtimeGeneration
   }

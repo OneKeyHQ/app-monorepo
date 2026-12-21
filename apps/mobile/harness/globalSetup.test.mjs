@@ -21,7 +21,7 @@ const multiBootedDevices = {
   ],
 };
 
-test('resolveTargetPlatform defaults to ios and honors HARNESS_PLATFORM / --harnessRunner', () => {
+test('resolveTargetPlatform defaults to ios and honors --harnessRunner over HARNESS_PLATFORM', () => {
   assert.equal(
     resolveTargetPlatform({}, ['node', 'jest']),
     DEFAULT_HARNESS_RUNNER,
@@ -38,6 +38,69 @@ test('resolveTargetPlatform defaults to ios and honors HARNESS_PLATFORM / --harn
   );
   assert.equal(
     resolveTargetPlatform({}, ['node', 'jest', '--harnessRunner=android']),
+    'android',
+  );
+  // CLI --harnessRunner must win over conflicting HARNESS_PLATFORM in both forms
+  // (matching @react-native-harness/jest setup.ts cliArgs.harnessRunner ?? config.defaultRunner).
+  assert.equal(
+    resolveTargetPlatform({ HARNESS_PLATFORM: 'ios' }, [
+      'node',
+      'jest',
+      '--harnessRunner',
+      'android',
+    ]),
+    'android',
+  );
+  assert.equal(
+    resolveTargetPlatform({ HARNESS_PLATFORM: 'ios' }, [
+      'node',
+      'jest',
+      '--harnessRunner=android',
+    ]),
+    'android',
+  );
+  assert.equal(
+    resolveTargetPlatform({ HARNESS_PLATFORM: 'android' }, [
+      'node',
+      'jest',
+      '--harnessRunner',
+      'ios',
+    ]),
+    'ios',
+  );
+  assert.equal(
+    resolveTargetPlatform({ HARNESS_PLATFORM: 'android' }, [
+      'node',
+      'jest',
+      '--harnessRunner=ios',
+    ]),
+    'ios',
+  );
+  // Stop parsing options after `--` and fall back to env when CLI value is absent.
+  assert.equal(
+    resolveTargetPlatform({ HARNESS_PLATFORM: 'android' }, [
+      'node',
+      'jest',
+      '--',
+      '--harnessRunner=ios',
+    ]),
+    'android',
+  );
+  assert.equal(
+    resolveTargetPlatform({ HARNESS_PLATFORM: 'android' }, [
+      'node',
+      'jest',
+      '--harnessRunner=',
+    ]),
+    'android',
+  );
+  assert.equal(
+    resolveTargetPlatform({ HARNESS_PLATFORM: 'android' }, [
+      'node',
+      'jest',
+      '--harnessRunner',
+      '--verbose',
+    ]),
     'android',
   );
 });

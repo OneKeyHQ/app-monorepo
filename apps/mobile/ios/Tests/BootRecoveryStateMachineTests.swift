@@ -228,6 +228,7 @@ struct BootRecoveryStateMachineTests {
     testBoundedNavigationHandoffScenarios()
     testSettledHangReentryWithReadyTokenBoundedGraceAndLateAck()
     testHealthyPersistFailureRetainsEvidenceRetriesAndInvalidatesStaleProof()
+    testPlannedRestartDeferredUntilActualHostReplacementAndResponsiveVsHungFailures()
     print("BootRecoveryStateMachineTests: ALL \(checks) checks passed")
   }
 
@@ -584,7 +585,8 @@ struct BootRecoveryStateMachineTests {
     expect(sm.evaluateTimers() == .idle && sm.currentRecord.confirmedFailureCount == 1, "no double settle")
   }
 
-  // 13. Planned restart (`appRestart`) bumps runtimeGeneration and rejects stale JS UI callbacks.
+  // 13. Planned restart (`appRestart`) defers generation bump until actual host replacement,
+  //     then rejects stale JS UI callbacks without double-bumping.
   private static func testStaleGenerationRejectedAfterPlannedRestart() {
     let store = InMemoryPersistence()
     let clock = FakeClock()
@@ -595,12 +597,15 @@ struct BootRecoveryStateMachineTests {
     _ = sm.onForegroundActive(hasValidLayoutSurface: true)
     let oldGen = sm.runtimeGeneration
     let restartGen = sm.onPreparePlannedRestart(reason: "language_switch")
-    expect(restartGen == oldGen + 1, "planned restart bumps generation")
+    expect(restartGen == oldGen, "planned restart defers generation bump until actual host replacement")
     expect(sm.currentRecord.phase == .foregroundBooting, "planned restart preserves active foreground attempt until reload actually starts")
 
-    // Reload finishes in foreground (bumps generation again for the new host)
+    // Actual reload starts and finishes in foreground (bumps generation once at replacement boundary)
+    sm.onHostReloadWillStart(identity: builtinId, reason: "BackgroundThread.restart(ui): language_switch")
+    expect(sm.runtimeGeneration == oldGen + 1, "actual reload-start bumps generation once")
     sm.onHostStarted(identity: builtinId)
     let activeGen = sm.runtimeGeneration
+    expect(activeGen == oldGen + 1, "hostDidStart reconciles without double-bumping generation")
     expect(sm.currentRecord.phase == .foregroundBooting, "reloaded host enters foregroundBooting")
 
     expect(!sm.onMainUIReady(generation: oldGen, hasValidLayoutSurface: true, source: "NavigationContainer"), "stale generation rejected")
@@ -2586,7 +2591,8 @@ struct BootRecoveryStateMachineTests {
       )
       expect(sm.revokedMainUIReadyTokens.isEmpty, "reload: stale revoke did not add tombstone")
 
-      // Planned restart also clears per-generation state.
+      // Planned restart preserves live gen2 readiness until actual reload-start,
+      // then actual host replacement increments generation once and clears tokens & tombstones.
       expect(
         sm.onMainUIReady(
           generation: gen2,
@@ -2598,9 +2604,18 @@ struct BootRecoveryStateMachineTests {
         "planned-restart: gen2 ready accepted"
       )
       _ = sm.onMainUIReadyRevoked(generation: gen2, sourceToken: "BasicPage#31")
-      let gen3 = sm.onPreparePlannedRestart(reason: "test_restart")
-      expect(gen3 == gen2 + 1, "planned-restart: generation incremented")
-      expect(sm.activeMainUIReadyTokens.isEmpty && sm.revokedMainUIReadyTokens.isEmpty, "planned-restart: cleared tokens & tombstones")
+      let genAfterPrepare = sm.onPreparePlannedRestart(reason: "test_restart")
+      expect(genAfterPrepare == gen2, "planned-restart: generation unchanged before actual reload")
+      expect(
+        sm.activeMainUIReadyTokens["BasicPage#30"] == "BasicPage" &&
+        sm.revokedMainUIReadyTokens.contains("BasicPage#31"),
+        "planned-restart: preserves active tokens & tombstones before actual reload"
+      )
+      sm.onHostReloadWillStart(identity: builtinId, reason: "BackgroundThread.restart(all): test_restart")
+      expect(sm.runtimeGeneration == gen2 + 1, "planned-restart: actual reload-start increments generation")
+      expect(sm.activeMainUIReadyTokens.isEmpty && sm.revokedMainUIReadyTokens.isEmpty, "planned-restart: actual reload clears tokens & tombstones")
+      sm.onHostStarted(identity: builtinId)
+      expect(sm.runtimeGeneration == gen2 + 1, "planned-restart: hostDidStart reconciles without double-bumping")
     }
 
     // Subcase D: Legacy untokenized compatibility & post-healthy settlement releases tokens/tombstones
@@ -2690,12 +2705,12 @@ struct BootRecoveryStateMachineTests {
     expect(sm.evaluateTimers() == .becameHealthy, "initial launch becomes healthy")
     expect(sm.runtimeGeneration == 1, "initial gen is 1")
 
-    // Planned restart bumps gen to 2, then native RCTTriggerReloadCommandNotification fires before hostDidStart.
+    // Planned restart preserves generation until native RCTTriggerReloadCommandNotification fires before hostDidStart.
     let genAfterPrepare = sm.onPreparePlannedRestart(reason: "setting.language", mode: .ui)
-    expect(genAfterPrepare == 2, "preparePlannedRestart bumps gen to 2")
+    expect(genAfterPrepare == 1, "preparePlannedRestart defers generation bump until actual reload-start")
 
     sm.onHostReloadWillStart(identity: builtinId, reason: "BackgroundThread.restart(ui): setting.language")
-    expect(sm.runtimeGeneration == 2, "reloadWillStart does not double-bump generation after preparePlannedRestart")
+    expect(sm.runtimeGeneration == 2, "reloadWillStart bumps generation once at actual replacement boundary")
     expect(sm.currentRecord.phase == .foregroundBooting, "reloadWillStart arms foregroundBooting before hostDidStart")
     expect(!sm.currentRecord.attemptSettled, "reloadWillStart marks attempt unsettled before bundle load")
     expect(store.record?.phase == .foregroundBooting && store.record?.attemptSettled == false, "persisted before bundle load")
@@ -2704,14 +2719,16 @@ struct BootRecoveryStateMachineTests {
     clock.advance(25.0)
     expect(sm.evaluateTimers() == .foregroundHangDetected(confirmedFailureCount: 1), "pre-hostDidStart hang detected")
 
-    // Fresh reload: hostDidStart reconciles without double-bumping generation.
+    // Fresh reload: prepare -> reloadWillStart bumps once -> hostDidStart reconciles without double-bumping.
     let sm2 = makeMachine(persistence: InMemoryPersistence(), clock: clock)
     _ = sm2.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
     sm2.onHostStarted(identity: builtinId)
     _ = sm2.onForegroundActive(hasValidLayoutSurface: true)
-    _ = sm2.onPreparePlannedRestart(reason: "ota.install", mode: .all)
+    let genBeforeReload = sm2.onPreparePlannedRestart(reason: "ota.install", mode: .all)
+    expect(genBeforeReload == 1, "sm2: preparePlannedRestart keeps gen 1")
     sm2.onHostReloadWillStart(identity: builtinId, reason: "BackgroundThread.restart(all): ota.install")
     let genBeforeHostStart = sm2.runtimeGeneration
+    expect(genBeforeHostStart == 2, "sm2: reloadWillStart bumps gen to 2")
     sm2.onHostStarted(identity: builtinId)
     expect(sm2.runtimeGeneration == genBeforeHostStart, "hostDidStart reconciles armed reload without double generation bump")
 
@@ -4535,6 +4552,333 @@ struct BootRecoveryStateMachineTests {
       clock.advance(5.0)
       expect(sm.evaluateTimers() == .becameHealthy, "stale-proof: fresh 5s stability succeeds")
       expect(sm.currentRecord.phase == .healthy, "stale-proof: phase is healthy")
+    }
+  }
+
+  // 50. Planned restart defers generation bump and readiness clearing until actual host replacement:
+  //     - Responsive storage error screen whose BackgroundThread.restart rejects stays eligible on its
+  //       original generation and heals via probe ACK instead of falsely counting a hang.
+  //     - Hung/unresponsive restart failure keeps its active deadline intact (pending intent never waives hang)
+  //       and pre-notification BG teardown fatal crashes are still counted.
+  //     - Actual synchronous reload-start bumps generation once (no double bump on hostDidStart),
+  //       rejects delayed old-generation UI/core checkpoints, and honors native attributed mode.
+  private static func testPlannedRestartDeferredUntilActualHostReplacementAndResponsiveVsHungFailures() {
+    // A. Responsive restart failure: NativeStorageBootstrapErrorScreen stays mounted after
+    //    BackgroundThread.restart rejects before RCTTriggerReloadCommandNotification.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted(identity: builtinId)
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+
+      let initialGen = sm.currentRuntimeGeneration(for: "main")
+      let initialBgGen = sm.currentRuntimeGeneration(for: "background")
+      sm.onBackgroundRuntimeReady(source: "background_entry", generation: initialBgGen)
+      expect(sm.backgroundCoreReady, "responsive-restart-fail: bg ready before restart attempt")
+
+      // Responsive storage error screen mounts and reports tokenized layout readiness at t=2s.
+      clock.advance(2.0)
+      expect(
+        sm.onMainUIReady(
+          generation: initialGen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "NativeStorageBootstrapErrorScreen",
+          sourceToken: "NativeStorageBootstrapErrorScreen#1"
+        ),
+        "responsive-restart-fail: error screen ready accepted on gen 1"
+      )
+
+      // At t=4s (inside 5s stability window), user taps Retry/Restart -> appRestart calls preparePlannedRestart,
+      // then BackgroundThread.restart rejects before RCTTriggerReloadCommandNotification fires.
+      clock.advance(2.0)
+      let returnedGen = sm.onPreparePlannedRestart(reason: "storage.migration.repaired", mode: .all)
+      expect(returnedGen == initialGen, "responsive-restart-fail: prepare keeps gen 1")
+      expect(sm.runtimeGeneration == initialGen, "responsive-restart-fail: runtimeGeneration unchanged")
+      expect(sm.backgroundRuntimeGeneration == initialBgGen, "responsive-restart-fail: bg generation unchanged")
+      expect(
+        sm.activeMainUIReadyTokens["NativeStorageBootstrapErrorScreen#1"] == "NativeStorageBootstrapErrorScreen",
+        "responsive-restart-fail: mounted screen token preserved"
+      )
+      expect(sm.hasJSLayoutEvidence, "responsive-restart-fail: live UI readiness preserved")
+      expect(sm.backgroundCoreReady, "responsive-restart-fail: live bg readiness preserved")
+      expect(sm.currentRecord.phase == .foregroundBooting, "responsive-restart-fail: phase preserved")
+
+      // Mounted screen refocus/re-layout on its captured gen 1 remains eligible after rejection.
+      expect(
+        sm.onMainUIReady(
+          generation: initialGen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "NativeStorageBootstrapErrorScreen",
+          sourceToken: "NativeStorageBootstrapErrorScreen#1"
+        ),
+        "responsive-restart-fail: re-layout on original gen 1 still accepted"
+      )
+
+      // At t=7.1s (5.1s after initial layout at t=2s), stability challenge fires on gen 1 and responsive JS ACKs.
+      clock.advance(3.1)
+      _ = sm.evaluateTimers()
+      let challenge = sm.pendingStabilityChallenge
+      expect(
+        challenge != nil && challenge?.generation == initialGen,
+        "responsive-restart-fail: stability probe issued for preserved gen 1"
+      )
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: initialGen,
+          sourceToken: "NativeStorageBootstrapErrorScreen#1",
+          challenge: challenge!.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "responsive-restart-fail: responsive screen ACKs probe on gen 1"
+      )
+      expect(sm.currentRecord.phase == .healthy, "responsive-restart-fail: heals to healthy without false hang")
+      expect(sm.currentRecord.confirmedFailureCount == 0, "responsive-restart-fail: zero failure count")
+
+      // Passing 25s does not falsely count a hang.
+      clock.advance(30.0)
+      expect(sm.evaluateTimers() == .idle, "responsive-restart-fail: no false hang after healing")
+    }
+
+    // B. Hung restart failure: pending restart intent must NOT waive or reset the active 25s hang deadline,
+    //    whether no UI mounted or a wedged tokenized UI never ACKs its stability probe.
+    do {
+      // B1. No UI ready; preparePlannedRestart called at t=10s; restart rejects -> hangs at t=25s (not t=35s).
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted(identity: builtinId)
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+
+      clock.advance(10.0)
+      _ = sm.onPreparePlannedRestart(reason: "storage.retry", mode: .all)
+      clock.advance(15.0)
+      expect(
+        sm.evaluateTimers() == .foregroundHangDetected(confirmedFailureCount: 1),
+        "hung-restart-no-ui: active deadline preserved and hang counted at original 25s"
+      )
+    }
+    do {
+      // B2. Tokenized UI mounted at t=2s, preparePlannedRestart at t=3s, restart rejects, JS wedges (no ACK) -> hangs at t=25s.
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted(identity: builtinId)
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+
+      clock.advance(2.0)
+      expect(
+        sm.onMainUIReady(
+          generation: sm.runtimeGeneration,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "NativeStorageBootstrapErrorScreen",
+          sourceToken: "NativeStorageBootstrapErrorScreen#2"
+        ),
+        "hung-restart-wedged-ui: initial token registered"
+      )
+      clock.advance(1.0)
+      _ = sm.onPreparePlannedRestart(reason: "storage.retry", mode: .all)
+
+      clock.advance(4.5)
+      _ = sm.evaluateTimers()
+      expect(sm.pendingStabilityChallenge != nil, "hung-restart-wedged-ui: probe issued for wedged UI")
+      // Wedged JS never ACKs the probe; advancing to original 25s deadline must still count hang.
+      clock.advance(17.6)
+      expect(
+        sm.evaluateTimers() == .foregroundHangDetected(confirmedFailureCount: 1),
+        "hung-restart-wedged-ui: pending intent does not waive hang when JS fails to ACK"
+      )
+    }
+
+    // C. Pre-notification BG teardown fatal crash is still counted in both foregroundBooting and initializing.
+    do {
+      // C1. Fatal crash during SDK BG teardown before RCTTriggerReloadCommandNotification while foregroundBooting.
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm1 = makeMachine(persistence: store, clock: clock)
+      _ = sm1.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm1.onHostStarted(identity: builtinId)
+      _ = sm1.onForegroundActive(hasValidLayoutSurface: true)
+      _ = sm1.onPreparePlannedRestart(reason: "ota.install", mode: .all)
+      // Process crashes fatally during BackgroundThreadManager BG teardown before reload notification.
+
+      let sm2 = makeMachine(persistence: store, clock: clock)
+      let launch2 = sm2.onProcessLaunch(
+        identity: builtinId,
+        crashEvidence: .confirmedNativeCrash,
+        isHarnessMode: false
+      )
+      expect(launch2.record.confirmedFailureCount == 1, "pre-notif-crash-fg: fatal crash counted")
+      expect(launch2.record.lastOutcome == .settledForegroundAbnormalExit, "pre-notif-crash-fg: settled as foreground abnormal exit")
+    }
+    do {
+      // C2. Fatal crash during SDK BG teardown before RCTTriggerReloadCommandNotification while initializing.
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm1 = makeMachine(persistence: store, clock: clock)
+      _ = sm1.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm1.onHostStarted(identity: builtinId)
+      _ = sm1.onPreparePlannedRestart(reason: "ota.install", mode: .all)
+      // Process crashes fatally before backgroundReady or reload notification.
+
+      let sm2 = makeMachine(persistence: store, clock: clock)
+      let launch2 = sm2.onProcessLaunch(
+        identity: builtinId,
+        crashEvidence: .confirmedNativeCrash,
+        isHarnessMode: false
+      )
+      expect(launch2.record.confirmedFailureCount == 1, "pre-notif-crash-init: fatal crash counted")
+      expect(launch2.record.lastOutcome == .settledEarlyCrash, "pre-notif-crash-init: settled as early crash")
+    }
+
+    // D. Old delayed checkpoints (UI + core + probe ACK + legacy) rejected AFTER actual reload,
+    //    with NO double generation bump across prepare -> onHostReloadWillStart -> onHostStarted.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted(identity: builtinId)
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+
+      let oldMainGen = sm.currentRuntimeGeneration(for: "main")
+      let oldBgGen = sm.currentRuntimeGeneration(for: "background")
+      expect(oldMainGen == 1 && oldBgGen == 1, "post-reload-reject: initial gens are 1")
+
+      // Gen 1 UI reports ready and receives a stability challenge (not yet ACKed).
+      expect(
+        sm.onMainUIReady(
+          generation: oldMainGen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#old"
+        ),
+        "post-reload-reject: gen 1 UI ready accepted"
+      )
+      clock.advance(5.1)
+      _ = sm.evaluateTimers()
+      let oldChallenge = sm.pendingStabilityChallenge
+      expect(oldChallenge != nil, "post-reload-reject: gen 1 challenge issued")
+
+      // Prepare planned restart does NOT bump generation yet.
+      let genAfterPrepare = sm.onPreparePlannedRestart(reason: "ota.install", mode: .all)
+      expect(genAfterPrepare == oldMainGen, "post-reload-reject: prepare does not bump gen")
+      expect(sm.currentRuntimeGeneration(for: "background") == oldBgGen, "post-reload-reject: prepare does not bump bg gen")
+
+      // Actual synchronous reload-start bumps main & bg generations ONCE (1 -> 2) and clears gen 1 readiness.
+      sm.onHostReloadWillStart(identity: builtinId, reason: "BackgroundThread.restart(all): ota.install")
+      expect(sm.runtimeGeneration == 2, "post-reload-reject: reloadWillStart bumps main gen once to 2")
+      expect(sm.backgroundRuntimeGeneration == 2, "post-reload-reject: reloadWillStart bumps bg gen once to 2")
+      expect(sm.activeMainUIReadyTokens.isEmpty, "post-reload-reject: gen 1 tokens cleared on reload")
+      expect(sm.pendingStabilityChallenge == nil, "post-reload-reject: gen 1 challenge cleared on reload")
+
+      // Delayed gen 1 checkpoints arriving AFTER actual reload must ALL be rejected.
+      expect(
+        !sm.onMainUIStabilityProbeAck(
+          generation: oldMainGen,
+          sourceToken: "BasicPage#old",
+          challenge: oldChallenge!.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "post-reload-reject: delayed gen 1 probe ACK rejected"
+      )
+      expect(
+        !sm.onMainUIReady(
+          generation: oldMainGen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#old-delayed"
+        ),
+        "post-reload-reject: delayed gen 1 UI ready rejected"
+      )
+      expect(
+        !sm.onMainUIReadyRevoked(generation: oldMainGen, sourceToken: "BasicPage#old"),
+        "post-reload-reject: delayed gen 1 UI revoke rejected"
+      )
+      expect(
+        !sm.onLegacyMarkBootSuccessObserved(hasValidLayoutSurface: true, observedGeneration: oldMainGen),
+        "post-reload-reject: delayed gen 1 legacy markBootSuccess rejected"
+      )
+      sm.onBackgroundRuntimeReady(source: "main_storage_bootstrap", generation: oldMainGen)
+      sm.onBackgroundRuntimeReady(source: "background_entry", generation: oldBgGen)
+      expect(!sm.mainCoreReady && !sm.backgroundCoreReady, "post-reload-reject: delayed gen 1 core checkpoints rejected")
+
+      // Replacement host finishes starting -> NO double bump!
+      sm.onHostStarted(identity: builtinId)
+      expect(sm.runtimeGeneration == 2, "post-reload-reject: hostDidStart does not double-bump main gen")
+      expect(sm.backgroundRuntimeGeneration == 2, "post-reload-reject: hostDidStart does not double-bump bg gen")
+
+      // New gen 2 checkpoints are accepted and heal cleanly.
+      sm.onBackgroundRuntimeReady(source: "main_storage_bootstrap", generation: 2)
+      sm.onBackgroundRuntimeReady(source: "background_entry", generation: 2)
+      expect(sm.mainCoreReady && sm.backgroundCoreReady, "post-reload-reject: gen 2 core checkpoints accepted")
+      expect(
+        sm.onMainUIReady(
+          generation: 2,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#new"
+        ),
+        "post-reload-reject: gen 2 UI ready accepted"
+      )
+      clock.advance(5.1)
+      _ = sm.evaluateTimers()
+      let newChallenge = sm.pendingStabilityChallenge
+      expect(newChallenge != nil && newChallenge?.generation == 2, "post-reload-reject: gen 2 probe issued")
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: 2,
+          sourceToken: "BasicPage#new",
+          challenge: newChallenge!.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "post-reload-reject: gen 2 probe ACK accepted"
+      )
+      expect(sm.currentRecord.phase == .healthy, "post-reload-reject: gen 2 heals cleanly")
+    }
+
+    // E. Native attributed mode always wins: abandoned `.ui` prepare cannot leak into a later
+    //    unattributed reload, while an attributed `.ui` reload retains BG even after `.all` prepare.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted(identity: builtinId)
+      sm.onBackgroundRuntimeReady(source: "background_entry", generation: 1)
+      expect(sm.backgroundCoreReady, "attributed-mode: bg ready initially")
+
+      // Abandoned UI prepare followed by unattributed reload must NOT retain BG.
+      _ = sm.onPreparePlannedRestart(reason: "setting.language", mode: .ui)
+      sm.onHostReloadWillStart(identity: builtinId, reason: "RCTReloadCommand")
+      expect(!sm.backgroundCoreReady, "attributed-mode: unattributed reload clears BG despite earlier ui prepare")
+      expect(sm.backgroundRuntimeGeneration == 2, "attributed-mode: unattributed reload bumps BG gen")
+      sm.onHostStarted(identity: builtinId)
+      expect(sm.runtimeGeneration == 2 && sm.backgroundRuntimeGeneration == 2, "attributed-mode: no double bump")
+
+      // Attributed same-identity UI reload wins even if an earlier prepare passed `.all`.
+      sm.onBackgroundRuntimeReady(source: "background_entry", generation: 2)
+      expect(sm.backgroundCoreReady, "attributed-mode: gen 2 bg ready")
+      _ = sm.onPreparePlannedRestart(reason: "stale.all", mode: .all)
+      sm.onHostReloadWillStart(identity: builtinId, reason: "BackgroundThread.restart(ui): setting.language")
+      expect(sm.runtimeGeneration == 3, "attributed-mode: attributed ui reload bumps main gen to 3")
+      expect(sm.backgroundRuntimeGeneration == 2, "attributed-mode: attributed ui reload retains BG gen 2")
+      expect(sm.backgroundCoreReady, "attributed-mode: attributed ui reload retains BG readiness")
+      sm.onHostStarted(identity: builtinId)
+      expect(sm.runtimeGeneration == 3 && sm.backgroundRuntimeGeneration == 2, "attributed-mode: no double bump on ui reload")
     }
   }
 }

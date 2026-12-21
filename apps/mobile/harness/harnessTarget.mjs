@@ -14,24 +14,31 @@ export function resolveHarnessTargetConfig(env = process.env) {
 }
 
 export function resolveTargetPlatform(env = process.env, argv = process.argv) {
-  const fromEnv = (env.HARNESS_PLATFORM || '').trim().toLowerCase();
-  if (fromEnv) {
-    return fromEnv;
-  }
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === '--harnessRunner' && typeof argv[i + 1] === 'string') {
+    if (arg === '--') {
+      break;
+    }
+    if (
+      arg === '--harnessRunner' &&
+      typeof argv[i + 1] === 'string' &&
+      !argv[i + 1].startsWith('-')
+    ) {
       const value = argv[i + 1].trim().toLowerCase();
       if (value) {
         return value;
       }
-    }
-    if (arg.startsWith('--harnessRunner=')) {
+      i += 1;
+    } else if (arg.startsWith('--harnessRunner=')) {
       const value = arg.slice('--harnessRunner='.length).trim().toLowerCase();
       if (value) {
         return value;
       }
     }
+  }
+  const fromEnv = (env.HARNESS_PLATFORM || '').trim().toLowerCase();
+  if (fromEnv) {
+    return fromEnv;
   }
   return DEFAULT_HARNESS_RUNNER;
 }

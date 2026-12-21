@@ -144,7 +144,8 @@ function setIOSHarnessFlag() {
 }
 
 export default async function globalSetup() {
-  // HARNESS_PLATFORM (or --harnessRunner) narrows which platform runs and MUST
+  // --harnessRunner (taking precedence over HARNESS_PLATFORM, matching
+  // react-native-harness CLI) narrows which platform runs and MUST
   // succeed (set by platform-specific npm scripts, e.g. harness:test:android).
   const targetPlatform = resolveTargetPlatform(process.env, process.argv);
   delete process.env[MARKED_IOS_SIMULATORS_ENV];
