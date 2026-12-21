@@ -30,10 +30,6 @@ import {
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/chartSettings/TradingViewSettingsPrimitives';
 import { usePerpsCustomSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { IPerpsLiquidationMapSettings } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import {
-  getDevSettingsPerpsLiquidationMapEnabled,
-  useDevSettingsPersistAtom,
-} from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { usePerpLiquidationMapColors } from '../hooks/usePerpsNativeChartLiquidationMap';
@@ -432,13 +428,6 @@ function PerpLiquidationMapSettingsSection({
   disabled,
 }: ITradingViewChartSettingsExtraSectionProps) {
   const copy = useSettingsCopy();
-  // An open dialog drops this section once its developer setting goes off,
-  // e.g. from the page under a floating window. Until it does, the section
-  // locks, checks no key, and confirm and reset leave the saved map
-  // settings alone.
-  const [devSettings] = useDevSettingsPersistAtom();
-  const isOffered = getDevSettingsPerpsLiquidationMapEnabled(devSettings);
-  const isDisabled = disabled || !isOffered;
   const [
     {
       liquidationMapPublishableKey,
@@ -482,12 +471,7 @@ function PerpLiquidationMapSettingsSection({
   }>();
   // Tells whether the key works on this site before the dialog confirms.
   useEffect(() => {
-    if (
-      !isOffered ||
-      !isSelected ||
-      !isLiveDataSupported ||
-      !isDraftKeyUsable
-    ) {
+    if (!isSelected || !isLiveDataSupported || !isDraftKeyUsable) {
       return undefined;
     }
     let isCurrent = true;
@@ -513,7 +497,7 @@ function PerpLiquidationMapSettingsSection({
       isCurrent = false;
       clearTimeout(timer);
     };
-  }, [draftKey, isDraftKeyUsable, isLiveDataSupported, isOffered, isSelected]);
+  }, [draftKey, isDraftKeyUsable, isLiveDataSupported, isSelected]);
   const save = useCallback(
     (next: IDraft) => {
       const key = normalizePerpLiquidationMapKey(next.key);
@@ -540,12 +524,11 @@ function PerpLiquidationMapSettingsSection({
     ref,
     () => ({
       confirm: () => {
-        if (isOffered && draft !== savedDraft) {
+        if (draft !== savedDraft) {
           save(draft);
         }
       },
       reset: () => {
-        if (!isOffered) return;
         // The key is not a display setting: a reset keeps the saved one.
         const next: IDraft = {
           isOn: false,
@@ -556,14 +539,14 @@ function PerpLiquidationMapSettingsSection({
         save(next);
       },
     }),
-    [draft, isOffered, save, savedDraft],
+    [draft, save, savedDraft],
   );
 
   if (!isSelected) return null;
   const isRibbon = settings.layout === 'ribbons';
   const testID = PerpTestIDs.LiquidationMapSettings;
   // The settings only matter while the map shows.
-  const isLocked = isDisabled || !draft.isOn;
+  const isLocked = disabled || !draft.isOn;
   const keyStatus = getKeyStatus({ checked: checkedKey, draftKey });
   return (
     <YStack testID={`${testID}-section`}>
@@ -572,7 +555,7 @@ function PerpLiquidationMapSettingsSection({
           testID={`${testID}-enabled`}
           label={copy.title}
           value={draft.isOn}
-          disabled={isDisabled}
+          disabled={disabled}
           onChange={handleEnabledChange}
         />
       </SettingsGroup>
@@ -590,7 +573,7 @@ function PerpLiquidationMapSettingsSection({
               size="small"
               value={draft.key}
               placeholder={KEY_COPY.placeholder}
-              disabled={isDisabled}
+              disabled={disabled}
               error={keyStatus?.tone === 'critical'}
               secureTextEntry
               allowSecureTextEye
@@ -761,17 +744,13 @@ const LIQUIDATION_MAP_SECTION_ID = 'liquidationMap';
 
 /**
  * The chart settings sections the Perps chart adds: the liquidation map's, for
- * perp markets. Only the developer setting `enablePerpsLiquidationMap` offers
- * it for now.
+ * perp markets.
  */
 export function usePerpLiquidationMapSettingsSections(isPerpMarket: boolean) {
   const intl = useIntl();
-  const [devSettings] = useDevSettingsPersistAtom();
-  const isOffered =
-    getDevSettingsPerpsLiquidationMapEnabled(devSettings) && isPerpMarket;
   return useMemo<ITradingViewChartSettingsExtraSection[] | undefined>(
     () =>
-      isOffered
+      isPerpMarket
         ? [
             {
               id: LIQUIDATION_MAP_SECTION_ID,
@@ -783,6 +762,6 @@ export function usePerpLiquidationMapSettingsSections(isPerpMarket: boolean) {
             },
           ]
         : undefined,
-    [intl, isOffered],
+    [intl, isPerpMarket],
   );
 }

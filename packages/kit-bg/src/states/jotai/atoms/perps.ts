@@ -1344,8 +1344,7 @@ export interface IPerpsCustomSettings {
   showLiquidationLine?: boolean;
   // Unset means enabled.
   enableChartQuickOrder?: boolean;
-  // Liquidation map on the chart. Off unless switched on, and only offered
-  // in dev mode while it draws mock data.
+  // Liquidation map on the chart. Off unless switched on.
   showLiquidationMap?: boolean;
   liquidationMapSettings?: IPerpsLiquidationMapSettings;
   // The provider's publishable key (`pk_…`) the user entered for the map. It

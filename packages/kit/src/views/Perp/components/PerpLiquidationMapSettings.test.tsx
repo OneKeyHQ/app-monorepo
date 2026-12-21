@@ -20,9 +20,9 @@ import { PerpLiquidationMapClientError } from '../utils/perpLiquidationMapClient
 
 import { usePerpLiquidationMapSettingsSections } from './PerpLiquidationMapSettings';
 
-let mockIsDevMode = true;
-// The developer setting that offers the map.
-let mockIsMapDevSettingOn: boolean | undefined = true;
+// Off for everyone but developers.
+const DEV_MODE_OFF = { enabled: false };
+let mockDevSettings: { enabled: boolean; settings?: object } = DEV_MODE_OFF;
 let mockIsLiveDataSupported = true;
 const mockCheckKey = jest.fn<Promise<void>, [string]>();
 let mockSettings: Partial<IPerpsCustomSettings> = {};
@@ -201,18 +201,10 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   usePerpsCustomSettingsAtom: () => [mockSettings, mockSetSettings],
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings', () => ({
-  getDevSettingsPerpsLiquidationMapEnabled: (devSettings: {
-    enabled: boolean;
-    settings?: { enablePerpsLiquidationMap?: boolean };
-  }) =>
-    devSettings.enabled &&
-    devSettings.settings?.enablePerpsLiquidationMap === true,
-  useDevSettingsPersistAtom: () => [
-    {
-      enabled: mockIsDevMode,
-      settings: { enablePerpsLiquidationMap: mockIsMapDevSettingOn },
-    },
-  ],
+  ...jest.requireActual<object>(
+    '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings',
+  ),
+  useDevSettingsPersistAtom: () => [mockDevSettings],
 }));
 jest.mock('../hooks/usePerpsNativeChartLiquidationMap', () => ({
   usePerpLiquidationMapColors: () => ({
@@ -284,39 +276,40 @@ const countColor = (testID: string, color: string) =>
 describe('usePerpLiquidationMapSettingsSections', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockIsDevMode = true;
-    mockIsMapDevSettingOn = true;
+    mockDevSettings = DEV_MODE_OFF;
     mockIsLiveDataSupported = true;
     mockCheckKey.mockResolvedValue(undefined);
     mockSettings = {};
   });
 
-  it('offers the section to perp markets only while its developer setting is on', () => {
-    expect(
-      renderHook(() => usePerpLiquidationMapSettingsSections(false)).result
-        .current,
-    ).toBeUndefined();
+  it.each([
+    ['dev mode off', DEV_MODE_OFF],
+    ['dev mode on', { enabled: true, settings: {} }],
+    // What an install saved under the developer setting that offered the map.
+    [
+      'the former developer setting saved as on',
+      { enabled: true, settings: { enablePerpsLiquidationMap: true } },
+    ],
+    [
+      'the former developer setting saved as off',
+      { enabled: true, settings: { enablePerpsLiquidationMap: false } },
+    ],
+  ])(
+    'offers the section to perp markets only, its switch off: %s',
+    (_, devSettings) => {
+      mockDevSettings = devSettings;
+      expect(
+        renderHook(() => usePerpLiquidationMapSettingsSections(false)).result
+          .current,
+      ).toBeUndefined();
 
-    // Dev mode alone does not offer it.
-    mockIsMapDevSettingOn = undefined;
-    expect(
-      renderHook(() => usePerpLiquidationMapSettingsSections(true)).result
-        .current,
-    ).toBeUndefined();
-
-    // Nor does the setting once dev mode is off.
-    mockIsDevMode = false;
-    mockIsMapDevSettingOn = true;
-    expect(
-      renderHook(() => usePerpLiquidationMapSettingsSections(true)).result
-        .current,
-    ).toBeUndefined();
-
-    mockIsDevMode = true;
-    const { section } = renderSection();
-    expect(section.id).toBe('liquidationMap');
-    expect(section.label).toBe(ETranslations.perp_liquidation_map__title);
-  });
+      const { section } = renderSection();
+      expect(section.id).toBe('liquidationMap');
+      expect(section.label).toBe(ETranslations.perp_liquidation_map__title);
+      expect(isPressed(ENABLED)).toBe(false);
+      expect(isDisabled(ENABLED)).toBe(false);
+    },
+  );
 
   it('locks the settings while the map is off', () => {
     const { ref } = renderSection();
@@ -783,47 +776,6 @@ describe('usePerpLiquidationMapSettingsSections', () => {
         void ref.current?.confirm();
       });
       expect(mockSettings.liquidationMapPublishableKey).toBe(OTHER_KEY);
-    });
-
-    // The dialog keeps the sections it opened with, so the developer setting
-    // can go off under it, e.g. from the page under a floating window.
-    it('locks the open section once its developer setting goes off', async () => {
-      mockSettings = {
-        showLiquidationMap: true,
-        liquidationMapSettings: { layout: 'rail' },
-        liquidationMapPublishableKey: KEY,
-      };
-      const { ref, show } = renderSection();
-      await finishKeyCheck();
-      mockCheckKey.mockClear();
-      fireEvent.click(screen.getByTestId(`${SETTINGS}-layout-dock`));
-      typeKey(OTHER_KEY);
-
-      mockIsMapDevSettingOn = false;
-      show(true);
-      for (const testID of [
-        ENABLED,
-        `${SETTINGS}-layout-rail`,
-        `${SETTINGS}-what-if`,
-      ]) {
-        expect({ testID, disabled: isDisabled(testID) }).toEqual({
-          testID,
-          disabled: true,
-        });
-      }
-      expect(getKeyField().disabled).toBe(true);
-      // The key typed before goes unchecked.
-      await finishKeyCheck();
-      expect(mockCheckKey).not.toHaveBeenCalled();
-
-      // Confirm and reset leave the saved map settings alone.
-      act(() => {
-        void ref.current?.confirm();
-      });
-      act(() => {
-        void ref.current?.reset();
-      });
-      expect(mockSetSettings).not.toHaveBeenCalled();
     });
   });
 });
