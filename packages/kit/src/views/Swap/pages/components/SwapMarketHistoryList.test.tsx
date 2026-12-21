@@ -225,6 +225,26 @@ describe('SwapMarketHistoryList', () => {
     expect(mockTradeRowRender).not.toHaveBeenCalled();
   });
 
+  it('distinguishes iOS trades created together without swap order IDs', () => {
+    mockIsNativeIOS = true;
+    mockTrades = ['provider-a', 'provider-b', undefined, undefined].map(
+      (orderId) => {
+        const item = trade('', NOON, ESwapTxHistoryStatus.SUCCESS);
+        delete item.swapInfo.orderId;
+        item.txInfo.orderId = orderId;
+        return item;
+      },
+    );
+    const errors = jest.spyOn(console, 'error');
+    try {
+      render(<SwapMarketHistoryList isEmbeddedTab />);
+      expect(mockTradeRowRender).toHaveBeenCalledTimes(4);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
   it('keeps pending stocks and their clear action in the embedded iOS tab', () => {
     mockIsNativeIOS = true;
     mockTrades[0].baseInfo.fromToken.isStock = true;

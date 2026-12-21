@@ -60,6 +60,17 @@ interface ISectionData {
   data: (ISwapTxHistory | IFetchLimitOrderRes)[];
 }
 
+function getHistoryRowKey(
+  item: ISwapTxHistory | IFetchLimitOrderRes,
+  index: number,
+) {
+  if (isLimitOrderHistoryItem(item)) return `limit-${item.orderId}`;
+  if (item.swapInfo.orderId) return `swap-${item.swapInfo.orderId}`;
+  if (item.txInfo.orderId) return `provider-${item.txInfo.orderId}`;
+  // Trades without order IDs can share a transaction or creation time.
+  return `trade-${item.txInfo.txId || item.date.created}-${index}`;
+}
+
 interface ISwapMarketHistoryListProps {
   onTradeAgain?: IModalSwapParamList[EModalSwapRoutes.SwapHistoryDetail]['onTradeAgain'];
   showType?: 'swap' | 'bridge';
@@ -307,14 +318,8 @@ const SwapMarketHistoryList = ({
             {sectionData.map((section) => (
               <YStack key={section.title}>
                 {renderSectionHeader({ section })}
-                {section.data.map((item) => (
-                  <Fragment
-                    key={
-                      isLimitOrderHistoryItem(item)
-                        ? `limit-${item.orderId}`
-                        : `trade-${item.swapInfo.orderId ?? item.txInfo.txId ?? item.date.created}`
-                    }
-                  >
+                {section.data.map((item, index) => (
+                  <Fragment key={getHistoryRowKey(item, index)}>
                     {renderItem({ item })}
                   </Fragment>
                 ))}
