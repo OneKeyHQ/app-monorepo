@@ -3211,24 +3211,12 @@ function SendAmountInputContainer({
   const currentSelectedUtxoKeys = currentSelectedUtxoInfo?.keys;
   const currentUtxoSelectionStrategy = currentSelectedUtxoInfo?.strategy;
 
-  const displayTxMessageForm = useMemo(() => {
-    if (starknetPrivacyKind || sendMode !== ESendMode.PUBLIC) return false;
-    if (!tokenInfo?.isNative) return false;
-    return settings.isCustomTxMessageEnabled && !!vaultSettings?.withTxMessage;
-  }, [
-    starknetPrivacyKind,
-    sendMode,
-    settings.isCustomTxMessageEnabled,
-    tokenInfo?.isNative,
-    vaultSettings?.withTxMessage,
-  ]);
-
   // Handle hex data for EVM chains
   const {
     isComposing: isTxMessageComposing,
     inputProps: txMessageCompositionInputProps,
     commitComposition: commitTxMessageComposition,
-  } = useSendTxMessageComposition({ isMessageUsed: displayTxMessageForm });
+  } = useSendTxMessageComposition();
   const parsedTxMessage = useMemo(
     () =>
       parseSendTxMessage({
@@ -3241,6 +3229,18 @@ function SendAmountInputContainer({
   const isHexTxMessage = parsedTxMessage.format === ESendTxMessageFormat.Hex;
   const isInvalidHexTxMessage =
     parsedTxMessage.format === ESendTxMessageFormat.InvalidHex;
+
+  const displayTxMessageForm = useMemo(() => {
+    if (starknetPrivacyKind || sendMode !== ESendMode.PUBLIC) return false;
+    if (!tokenInfo?.isNative) return false;
+    return settings.isCustomTxMessageEnabled && !!vaultSettings?.withTxMessage;
+  }, [
+    starknetPrivacyKind,
+    sendMode,
+    settings.isCustomTxMessageEnabled,
+    tokenInfo?.isNative,
+    vaultSettings?.withTxMessage,
+  ]);
 
   const validateTxMessage = useCallback(
     (value: string) => {
@@ -4375,10 +4375,14 @@ function SendAmountInputContainer({
     }
     try {
       // Validate and send the message as committed, not as still composing.
-      const isTxMessageCommitted = await commitTxMessageComposition(() =>
-        form.getValues('txMessage'),
-      );
-      if (!isTxMessageCommitted) return;
+      // A hidden field stays mounted and can stay focused, but its message is
+      // not sent: nothing to commit, or to hold the send back for.
+      if (
+        displayTxMessageForm &&
+        !(await commitTxMessageComposition(() => form.getValues('txMessage')))
+      ) {
+        return;
+      }
       const isValid = await form.trigger();
       if (
         !isValid ||
@@ -4405,6 +4409,7 @@ function SendAmountInputContainer({
     }
   }, [
     commitTxMessageComposition,
+    displayTxMessageForm,
     form,
     mounted,
     privateSendAllowedRegionCheckId,
