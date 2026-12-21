@@ -84,6 +84,7 @@ import { PerpsProviderMirror } from '../PerpsProviderMirror';
 import { PerpSimplePairContext } from '../PerpTabLayout/perpTabLayoutState';
 import { getSimpleChartDisplayPerformance } from '../utils/simpleChart';
 import { simplePrice, simpleUsd } from '../utils/simpleDisplay';
+import { getFundingRateTextColor } from '../utils/styleUtils';
 
 import type { ISimpleChartPerformance } from '../utils/simpleChart';
 import type { RouteProp } from '@react-navigation/native';
@@ -457,7 +458,7 @@ function formatSimpleFundingRate(rate?: string) {
   }
   return {
     value: `${(numericRate * 100).toFixed(4)}%`,
-    valueColor: numericRate >= 0 ? '$green11' : '$red11',
+    valueColor: getFundingRateTextColor(numericRate),
   } as const;
 }
 

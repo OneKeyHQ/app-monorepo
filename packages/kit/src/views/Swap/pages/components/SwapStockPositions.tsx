@@ -32,6 +32,7 @@ import type {
 } from '@onekeyhq/shared/types/swap/types';
 import { EProtocolOfExchange } from '@onekeyhq/shared/types/swap/types';
 
+import SwapProPositionListHeader from '../../components/SwapProPositionListHeader';
 import {
   useSwapProPositionsListFilter,
   useSwapProSupportNetworksTokenList,
@@ -143,7 +144,7 @@ export function SwapStockMobilePositions({
         {(tab, isVisible) => {
           if (!isVisible) return null;
           return tab === ETabName.Positions ? (
-            <YStack gap="$2" pt="$3">
+            <YStack gap="$2" pt="$2">
               <SwapStockPositions
                 mobile
                 networks={networks}
@@ -247,15 +248,18 @@ export function SwapStockPositions({
       borderWidth={mobile ? 0 : 1}
       borderColor="$borderSubdued"
       borderRadius={mobile ? '$0' : '$5'}
-      gap={mobile ? '$0' : '$3'}
+      gap={mobile ? '$0' : '$3.5'}
       elevationAndroid={mobile ? undefined : '$1'}
       $platform-web={mobile ? undefined : SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE}
       style={mobile ? undefined : SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE}
     >
       {!mobile ? (
-        <SizableText size="$bodyLgMedium">
-          {intl.formatMessage({ id: ETranslations.title_all_positions })}
-        </SizableText>
+        <YStack gap="$3">
+          <SizableText size="$bodyLgMedium">
+            {intl.formatMessage({ id: ETranslations.title_all_positions })}
+          </SizableText>
+          <SwapProPositionListHeader stockLayout />
+        </YStack>
       ) : null}
       <SwapProPositionsList
         positionTokenList={positions.positionTokenList}
