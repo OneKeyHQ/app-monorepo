@@ -424,6 +424,7 @@ jobs:
         if: ${{ inputs.platform == 'ios' || inputs.platform == 'android' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TEAM_READ_TOKEN: ${{ secrets.OTA_CODEOWNERS_READ_TOKEN }}
           PLATFORM: ${{ inputs.platform }}
           APP_VERSION: ${{ inputs.app_version }}
           SOURCE_COMMIT: ${{ inputs.source_commit }}

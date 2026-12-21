@@ -38,13 +38,15 @@ containing a merged, PR-reviewed release approval record at:
   3. That merged PR has `reviewDecision == "APPROVED"` and a non-stale
      `APPROVED` review on its final head commit from an independent human
      reviewer (`author.__typename == "User"`, not the PR author) whose login
-     matches `approvedBy` in the approval record AND has verified CODEOWNERS
-     authority for `.github/ota-base-approvals/v<appVersion>-<platform>.json`
-     per [CODEOWNERS](../CODEOWNERS) (via GitHub's `onBehalfOf` team
-     attestation on the PR, direct `@user` ownership, sole-approver GitHub
-     `require_code_owner_review` branch rule verification via
-     `GET /repos/{repo}/rules/branches/{branch}`, or active GitHub team
-     membership — failing closed if authority cannot be proven).
+     matches `approvedBy` in the approval record AND whose **final-head
+     `APPROVED` review itself** carries verified CODEOWNERS authority for
+     `.github/ota-base-approvals/v<appVersion>-<platform>.json` per
+     [CODEOWNERS](../CODEOWNERS) (via GitHub's `onBehalfOf` team attestation
+     on that final `APPROVED` review, direct `@user` ownership, or active team
+     membership checked with an optional least-privilege
+     `OTA_CODEOWNERS_READ_TOKEN` secret — never inferred from branch rules or
+     reused from older/comment/dismissed reviews, and failing closed when
+     authority cannot be proven).
   4. `eas build:view <buildId> --json` matches `platform`, `appVersion`,
      `buildId`, owner-qualified/UUID `project`, `sourceCommit`, and optional
      `buildNumber` with `status=FINISHED`, `buildProfile=production-store`,

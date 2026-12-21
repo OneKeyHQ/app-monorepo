@@ -1338,7 +1338,7 @@ test('verifyMobileApprovalProvenance verifies CODEOWNERS authority, rejects bypa
 
   const makeMockGh =
     (overrides = {}) =>
-    (cmd, args) => {
+    (cmd, args, opts) => {
       assert.equal(cmd, 'gh');
       assert.equal(args[0], 'api');
       const endpoint = args[1];
@@ -1370,13 +1370,10 @@ test('verifyMobileApprovalProvenance verifies CODEOWNERS authority, rejects bypa
           },
         });
       }
-      if (endpoint.startsWith(`repos/${repo}/rules/branches/`)) {
-        if (overrides.branchRulesError) {
-          throw new Error(overrides.branchRulesError);
-        }
-        return JSON.stringify(overrides.branchRules || []);
-      }
       if (endpoint.startsWith('orgs/')) {
+        if (overrides.assertTeamToken) {
+          assert.equal(opts?.env?.GH_TOKEN, overrides.assertTeamToken);
+        }
         if (overrides.teamMembershipError) {
           throw new Error(overrides.teamMembershipError);
         }
@@ -1459,6 +1456,7 @@ test('verifyMobileApprovalProvenance verifies CODEOWNERS authority, rejects bypa
         approvalRecordPath: approvalPath,
         approvalRecord: baseApproval,
         codeownersContent: sampleCodeowners,
+        teamReadToken: '',
         execFileSyncImpl: makeMockGh({
           reviews: [
             {
@@ -1470,7 +1468,7 @@ test('verifyMobileApprovalProvenance verifies CODEOWNERS authority, rejects bypa
           ],
         }),
       }),
-    /lacks verified CODEOWNERS authority[\s\S]*403 Forbidden/,
+    /lacks verified CODEOWNERS authority[\s\S]*GH_TEAM_READ_TOKEN is not configured/,
   );
 
   // 1c. reviewDecision !== APPROVED (e.g. REVIEW_REQUIRED merged via admin bypass) is REJECTED
@@ -1484,43 +1482,13 @@ test('verifyMobileApprovalProvenance verifies CODEOWNERS authority, rejects bypa
         approvalRecordPath: approvalPath,
         approvalRecord: baseApproval,
         codeownersContent: sampleCodeowners,
+        teamReadToken: '',
         execFileSyncImpl: makeMockGh({ reviewDecision: 'REVIEW_REQUIRED' }),
       }),
     /reviewDecision "REVIEW_REQUIRED"/,
   );
 
-  // 1d. Sole-approver CODEOWNER deduction via branch rules (works with standard repo GITHUB_TOKEN without org Members:read)
-  const okSoleApproverBranchRule = verifyMobileApprovalProvenance({
-    repo,
-    ref: 'refs/heads/release/6.9.0',
-    headSha: approvalCommitSha,
-    sourceCommit: sourceCommitSha,
-    approvalRecordPath: approvalPath,
-    approvalRecord: baseApproval,
-    codeownersContent: sampleCodeowners,
-    execFileSyncImpl: makeMockGh({
-      reviews: [
-        {
-          state: 'APPROVED',
-          commit: { oid: prHeadSha },
-          author: { __typename: 'User', login: 'reviewer-alice' },
-          onBehalfOf: { nodes: [] },
-        },
-      ],
-      branchRules: [
-        {
-          type: 'pull_request',
-          parameters: { require_code_owner_review: true },
-        },
-      ],
-    }),
-  });
-  assert.deepEqual(okSoleApproverBranchRule.codeOwnerAuthority, {
-    type: 'branchRuleCodeOwnerDecision',
-    owner: '@OneKeyHQ/big-fe-reviewer',
-  });
-
-  // 1e. Multi-approver PR with non-CODEOWNER named in approvedBy is STILL rejected even when branch rules enforce CODEOWNERS
+  // 1d. Older/comment/dismissed review onBehalfOf MUST NOT carry over to final-head APPROVED review lacking onBehalfOf
   assert.throws(
     () =>
       verifyMobileApprovalProvenance({
@@ -1529,13 +1497,22 @@ test('verifyMobileApprovalProvenance verifies CODEOWNERS authority, rejects bypa
         headSha: approvalCommitSha,
         sourceCommit: sourceCommitSha,
         approvalRecordPath: approvalPath,
-        approvalRecord: { ...baseApproval, approvedBy: '@non-owner-dave' },
+        approvalRecord: baseApproval,
         codeownersContent: sampleCodeowners,
+        teamReadToken: '',
         execFileSyncImpl: makeMockGh({
           reviews: [
             {
-              state: 'APPROVED',
-              commit: { oid: prHeadSha },
+              state: 'COMMENTED',
+              commit: { oid: '8'.repeat(40) },
+              author: { __typename: 'User', login: 'reviewer-alice' },
+              onBehalfOf: {
+                nodes: [{ combinedSlug: 'OneKeyHQ/big-fe-reviewer' }],
+              },
+            },
+            {
+              state: 'DISMISSED',
+              commit: { oid: '8'.repeat(40) },
               author: { __typename: 'User', login: 'reviewer-alice' },
               onBehalfOf: {
                 nodes: [{ combinedSlug: 'OneKeyHQ/big-fe-reviewer' }],
@@ -1544,14 +1521,8 @@ test('verifyMobileApprovalProvenance verifies CODEOWNERS authority, rejects bypa
             {
               state: 'APPROVED',
               commit: { oid: prHeadSha },
-              author: { __typename: 'User', login: 'non-owner-dave' },
-              onBehalfOf: { nodes: [{ combinedSlug: 'OneKeyHQ/big-fe' }] },
-            },
-          ],
-          branchRules: [
-            {
-              type: 'pull_request',
-              parameters: { require_code_owner_review: true },
+              author: { __typename: 'User', login: 'reviewer-alice' },
+              onBehalfOf: { nodes: [] },
             },
           ],
         }),
@@ -1559,7 +1530,33 @@ test('verifyMobileApprovalProvenance verifies CODEOWNERS authority, rejects bypa
     /lacks verified CODEOWNERS authority/,
   );
 
-  // 1f. Fallback to active GitHub team membership works when onBehalfOf was cleared and branch rules are absent
+  // 1e. Final-head APPROVED review without onBehalfOf fails closed without branch-rule inference when no teamReadToken is set
+  assert.throws(
+    () =>
+      verifyMobileApprovalProvenance({
+        repo,
+        ref: 'refs/heads/release/6.9.0',
+        headSha: approvalCommitSha,
+        sourceCommit: sourceCommitSha,
+        approvalRecordPath: approvalPath,
+        approvalRecord: baseApproval,
+        codeownersContent: sampleCodeowners,
+        teamReadToken: '',
+        execFileSyncImpl: makeMockGh({
+          reviews: [
+            {
+              state: 'APPROVED',
+              commit: { oid: prHeadSha },
+              author: { __typename: 'User', login: 'reviewer-alice' },
+              onBehalfOf: { nodes: [] },
+            },
+          ],
+        }),
+      }),
+    /lacks verified CODEOWNERS authority/,
+  );
+
+  // 1f. Optional least-privilege teamReadToken verifies active org team membership and surfaces 403 diagnostics on error
   const okTeamMembership = verifyMobileApprovalProvenance({
     repo,
     ref: 'refs/heads/release/6.9.0',
@@ -1568,7 +1565,9 @@ test('verifyMobileApprovalProvenance verifies CODEOWNERS authority, rejects bypa
     approvalRecordPath: approvalPath,
     approvalRecord: baseApproval,
     codeownersContent: sampleCodeowners,
+    teamReadToken: 'least-privilege-team-token',
     execFileSyncImpl: makeMockGh({
+      assertTeamToken: 'least-privilege-team-token',
       reviews: [
         {
           state: 'APPROVED',
@@ -1584,6 +1583,33 @@ test('verifyMobileApprovalProvenance verifies CODEOWNERS authority, rejects bypa
     type: 'teamMembership',
     owner: '@onekeyhq/big-fe-reviewer',
   });
+
+  assert.throws(
+    () =>
+      verifyMobileApprovalProvenance({
+        repo,
+        ref: 'refs/heads/release/6.9.0',
+        headSha: approvalCommitSha,
+        sourceCommit: sourceCommitSha,
+        approvalRecordPath: approvalPath,
+        approvalRecord: baseApproval,
+        codeownersContent: sampleCodeowners,
+        teamReadToken: 'bad-token',
+        execFileSyncImpl: makeMockGh({
+          assertTeamToken: 'bad-token',
+          reviews: [
+            {
+              state: 'APPROVED',
+              commit: { oid: prHeadSha },
+              author: { __typename: 'User', login: 'reviewer-alice' },
+              onBehalfOf: { nodes: [] },
+            },
+          ],
+          teamMembershipError: '403 Forbidden: org team membership unavailable',
+        }),
+      }),
+    /lacks verified CODEOWNERS authority[\s\S]*403 Forbidden/,
+  );
 
   // 2. Tag ref (refs/tags/v6.9.0) is rejected before any GitHub API call
   assert.throws(

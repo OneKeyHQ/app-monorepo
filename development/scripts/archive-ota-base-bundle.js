@@ -1011,7 +1011,7 @@ function computeDesktopRendererPackageSha256(rendererDir) {
 }
 
 function createGhApiHelpers(execFileSyncImpl = execFileSync) {
-  const ghApiJson = (endpoint, { jq = '' } = {}) => {
+  const ghApiJson = (endpoint, { jq = '', env } = {}) => {
     const args = ['api', endpoint];
     if (jq) {
       args.push('--jq', jq);
@@ -1021,6 +1021,7 @@ function createGhApiHelpers(execFileSyncImpl = execFileSync) {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
         maxBuffer: 16 * 1024 * 1024,
+        ...(env ? { env } : {}),
       }),
     );
   };
@@ -1202,6 +1203,7 @@ function verifyMobileApprovalProvenance({
   approvalRecord = null,
   codeownersPath = '.github/CODEOWNERS',
   codeownersContent = '',
+  teamReadToken = process.env.GH_TEAM_READ_TOKEN || '',
   execFileSyncImpl = execFileSync,
 }) {
   const expectedRepo = String(repo || '').trim();
@@ -1394,7 +1396,6 @@ function verifyMobileApprovalProvenance({
   }
 
   const latestByReviewer = new Map();
-  const reviewerOnBehalfOfTeams = new Map();
   for (const review of allReviews) {
     const login = String(review?.author?.login || '')
       .trim()
@@ -1403,47 +1404,48 @@ function verifyMobileApprovalProvenance({
     const state = String(review?.state || '')
       .trim()
       .toUpperCase();
-    if (login && login !== prAuthorLower && authorType === 'User') {
+    if (
+      login &&
+      login !== prAuthorLower &&
+      authorType === 'User' &&
+      (state === 'APPROVED' ||
+        state === 'CHANGES_REQUESTED' ||
+        state === 'DISMISSED')
+    ) {
       const onBehalfNodes = Array.isArray(review?.onBehalfOf?.nodes)
         ? review.onBehalfOf.nodes
         : [];
-      if (onBehalfNodes.length > 0) {
-        let teamSet = reviewerOnBehalfOfTeams.get(login);
-        if (!teamSet) {
-          teamSet = new Set();
-          reviewerOnBehalfOfTeams.set(login, teamSet);
-        }
-        for (const teamNode of onBehalfNodes) {
-          const slug = String(teamNode?.combinedSlug || '')
-            .trim()
-            .toLowerCase();
-          if (slug) teamSet.add(slug);
-        }
+      const onBehalfOfTeams = new Set();
+      for (const teamNode of onBehalfNodes) {
+        const slug = String(teamNode?.combinedSlug || '')
+          .trim()
+          .toLowerCase();
+        if (slug) onBehalfOfTeams.add(slug);
       }
-      if (
-        state === 'APPROVED' ||
-        state === 'CHANGES_REQUESTED' ||
-        state === 'DISMISSED'
-      ) {
-        latestByReviewer.set(login, {
-          login,
-          state,
-          commitId: String(review?.commit?.oid || '')
-            .trim()
-            .toLowerCase(),
-        });
-      }
+      latestByReviewer.set(login, {
+        login,
+        state,
+        commitId: String(review?.commit?.oid || '')
+          .trim()
+          .toLowerCase(),
+        onBehalfOfTeams,
+      });
     }
   }
-  const activeApprovers = [...latestByReviewer.values()]
-    .filter((r) => r.state === 'APPROVED' && r.commitId === prHeadSha)
-    .map((r) => r.login);
+  const activeReviewByLogin = new Map();
+  for (const record of latestByReviewer.values()) {
+    if (record.state === 'APPROVED' && record.commitId === prHeadSha) {
+      activeReviewByLogin.set(record.login, record);
+    }
+  }
+  const activeApprovers = [...activeReviewByLogin.keys()];
   if (activeApprovers.length === 0) {
     throw new Error(
       `Merged PR #${mergedPr.number} for ${normalizedApprovalRelPath} lacks a current non-stale APPROVED review from an independent human reviewer on PR head ${prHeadSha}`,
     );
   }
-  if (!activeApprovers.includes(approvalApprovedBy)) {
+  const finalApprovalReview = activeReviewByLogin.get(approvalApprovedBy);
+  if (!finalApprovalReview) {
     throw new Error(
       `Approval record approvedBy "${rawApproval.approvedBy}" did not independently approve PR #${mergedPr.number} head ${prHeadSha} (active approvers: [${activeApprovers.join(', ')}])`,
     );
@@ -1454,91 +1456,57 @@ function verifyMobileApprovalProvenance({
     codeOwnerAuthority = { type: 'user', owner: `@${approvalApprovedBy}` };
   }
   if (!codeOwnerAuthority) {
-    const attestedTeams = reviewerOnBehalfOfTeams.get(approvalApprovedBy);
-    if (attestedTeams) {
-      const matchedTeam = codeOwners.teamOwners.find((t) =>
-        attestedTeams.has(t),
-      );
-      if (matchedTeam) {
-        codeOwnerAuthority = { type: 'onBehalfOf', owner: `@${matchedTeam}` };
-      }
+    // Bind team attestation strictly to the reviewer's final-head APPROVED review
+    // (never reuse onBehalfOf from older commits, comments, or dismissed reviews).
+    const matchedTeam = codeOwners.teamOwners.find((t) =>
+      finalApprovalReview.onBehalfOfTeams.has(t),
+    );
+    if (matchedTeam) {
+      codeOwnerAuthority = { type: 'onBehalfOf', owner: `@${matchedTeam}` };
     }
   }
   const teamLookupErrors = [];
-  if (!codeOwnerAuthority) {
-    // Check whether the PR base branch enforces require_code_owner_review via
-    // repository rules (readable with standard repo GITHUB_TOKEN contents:read).
-    // When GitHub itself enforces require_code_owner_review AND sets
-    // reviewDecision === 'APPROVED' AND approvalApprovedBy is the SOLE active
-    // approver on prHeadSha, GitHub guarantees approvalApprovedBy satisfied the
-    // CODEOWNERS requirement even if onBehalfOf is absent and GITHUB_TOKEN lacks
-    // organization Members:read scope for team membership lookup.
-    if (activeApprovers.length === 1) {
-      const mergedBaseRef = String(mergedPr?.base?.ref || '').trim();
-      if (mergedBaseRef) {
-        try {
-          const branchRules = ghApiJson(
-            `repos/${expectedRepo}/rules/branches/${encodeURIComponent(mergedBaseRef)}`,
-          );
-          const enforcesCodeOwnerReview =
-            Array.isArray(branchRules) &&
-            branchRules.some(
-              (rule) =>
-                rule?.type === 'pull_request' &&
-                rule?.parameters?.require_code_owner_review === true,
+  const trimmedTeamReadToken = String(teamReadToken || '').trim();
+  if (!codeOwnerAuthority && codeOwners.teamOwners.length > 0) {
+    if (trimmedTeamReadToken) {
+      for (const teamSlug of codeOwners.teamOwners) {
+        const [teamOrg, teamName] = teamSlug.split('/');
+        if (teamOrg && teamName) {
+          try {
+            const membership = ghApiJson(
+              `orgs/${encodeURIComponent(teamOrg)}/teams/${encodeURIComponent(teamName)}/memberships/${encodeURIComponent(approvalApprovedBy)}`,
+              { env: { ...process.env, GH_TOKEN: trimmedTeamReadToken } },
             );
-          if (enforcesCodeOwnerReview) {
-            codeOwnerAuthority = {
-              type: 'branchRuleCodeOwnerDecision',
-              owner: codeOwners.owners.join(', '),
-            };
-          } else {
+            if (
+              String(membership?.state || '')
+                .trim()
+                .toLowerCase() === 'active'
+            ) {
+              codeOwnerAuthority = {
+                type: 'teamMembership',
+                owner: `@${teamSlug}`,
+              };
+              break;
+            }
             teamLookupErrors.push(
-              `branch "${mergedBaseRef}" rules do not report require_code_owner_review=true`,
+              `@${teamSlug}: membership state "${String(membership?.state || 'unknown')}"`,
             );
+          } catch (err) {
+            const detail = err instanceof Error ? err.message : String(err);
+            teamLookupErrors.push(`@${teamSlug}: ${detail}`);
           }
-        } catch (err) {
-          const detail = err instanceof Error ? err.message : String(err);
-          teamLookupErrors.push(
-            `branch "${mergedBaseRef}" rules lookup failed: ${detail}`,
-          );
         }
       }
-    }
-  }
-  if (!codeOwnerAuthority) {
-    for (const teamSlug of codeOwners.teamOwners) {
-      const [teamOrg, teamName] = teamSlug.split('/');
-      if (teamOrg && teamName) {
-        try {
-          const membership = ghApiJson(
-            `orgs/${encodeURIComponent(teamOrg)}/teams/${encodeURIComponent(teamName)}/memberships/${encodeURIComponent(approvalApprovedBy)}`,
-          );
-          if (
-            String(membership?.state || '')
-              .trim()
-              .toLowerCase() === 'active'
-          ) {
-            codeOwnerAuthority = {
-              type: 'teamMembership',
-              owner: `@${teamSlug}`,
-            };
-            break;
-          }
-          teamLookupErrors.push(
-            `@${teamSlug}: membership state "${String(membership?.state || 'unknown')}"`,
-          );
-        } catch (err) {
-          const detail = err instanceof Error ? err.message : String(err);
-          teamLookupErrors.push(`@${teamSlug}: ${detail}`);
-        }
-      }
+    } else {
+      teamLookupErrors.push(
+        'final-head APPROVED review had no matching CODEOWNERS onBehalfOf team attestation and GH_TEAM_READ_TOKEN is not configured',
+      );
     }
   }
   if (!codeOwnerAuthority) {
     const diagSuffix =
       teamLookupErrors.length > 0
-        ? `; team membership lookup failures: ${teamLookupErrors.join('; ')}`
+        ? `; diagnostics: ${teamLookupErrors.join('; ')}`
         : '';
     throw new Error(
       `Approver "${rawApproval.approvedBy}" on PR #${mergedPr.number} lacks verified CODEOWNERS authority for ${normalizedApprovalRelPath} (required owners: [${codeOwners.owners.join(', ')}]${diagSuffix})`,
