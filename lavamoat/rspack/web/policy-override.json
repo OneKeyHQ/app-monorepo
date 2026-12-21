@@ -1,0 +1,154 @@
+{
+  "resources": {
+    "@onekeyhq/core>@onekeyfe/kaspa-wasm": {
+      "globals": {
+        "crypto.getRandomValues": true,
+        "location.protocol": true
+      },
+      "meta": {
+        "reason": "Kaspa WASM browser glue reads crypto.getRandomValues and location.protocol dynamically during initialization, which static policy inference misses."
+      }
+    },
+    "@onekeyhq/core>near-api-js>node-fetch": {
+      "globals": {
+        "Headers": true,
+        "Request": true,
+        "Response": true,
+        "fetch": true
+      },
+      "meta": {
+        "reason": "Browser shim for node-fetch delegates directly to native Fetch API globals."
+      }
+    },
+    "@onekeyhq/core>tronweb": {
+      "globals": {
+        "TronWebProto": "write",
+        "proto": "write"
+      },
+      "meta": {
+        "reason": "tronweb registers generated TronWebProto and proto protobuf namespaces onto globalThis via goog.exportSymbol."
+      }
+    },
+    "@onekeyhq/core>tronweb>google-protobuf": {
+      "globals": {
+        "proto": "write",
+        "proto.google.protobuf": false
+      },
+      "meta": {
+        "reason": "google-protobuf exports generated proto.google.protobuf.* namespaces onto globalThis via goog.exportSymbol, requiring writable top-level proto instead of a read-only nested endowment shell."
+      }
+    },
+    "@onekeyhq/shared>posthog-js": {
+      "globals": {
+        "addEventListener": true,
+        "removeEventListener": true
+      },
+      "meta": {
+        "reason": "posthog-js registers lifecycle listeners through a window alias parameter that static policy inference cannot trace."
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/grpc-web-pull.mjs": {
+      "globals": {
+        "fetch": false
+      },
+      "meta": {
+        "reason": "Revoke ambient browser fetch so Sui gRPC-Web streaming must route exclusively through the wallet-supplied fetch adapter in ClientSui.ts."
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/transport.mjs": {
+      "globals": {
+        "fetch": false
+      },
+      "meta": {
+        "reason": "Revoke ambient browser fetch so Sui gRPC-Web transport must use the wallet-supplied fetch adapter in ClientSui.ts."
+      }
+    },
+    "external:../../node_modules/@protobuf-ts/grpcweb-transport/build/es2015/grpc-web-transport.js": {
+      "globals": {
+        "fetch": false
+      },
+      "meta": {
+        "reason": "Revoke ambient browser fetch so protobuf gRPC-Web transport cannot bypass OneKey's proxy or custom-endpoint fetch adapters."
+      }
+    },
+    "external:../../node_modules/engine.io-client/build/esm/globalThis.browser.js": {
+      "globals": {
+        "WebSocket": true,
+        "clearTimeout": true,
+        "setTimeout": true
+      },
+      "meta": {
+        "reason": "engine.io-client re-exports its Compartment globalThis to util.js (setTimeout/clearTimeout) and websocket-constructor.browser.js (WebSocket), which static policy inference cannot trace across modules."
+      }
+    },
+    "external:../../node_modules/engine.io-client/build/esm/util.js": {
+      "globals": {
+        "clearTimeout": true,
+        "setTimeout": true
+      },
+      "meta": {
+        "reason": "engine.io-client installTimerFunctions binds globalThis.setTimeout and clearTimeout dynamically."
+      }
+    },
+    "external:../../node_modules/react-native-web/dist/exports/Dimensions/index.js": {
+      "globals": {
+        "devicePixelRatio": true,
+        "screen.height": true,
+        "screen.width": true
+      },
+      "meta": {
+        "reason": "react-native-web Dimensions reads screen dimensions and devicePixelRatio on Web."
+      }
+    },
+    "external:../../node_modules/react-native-web/dist/modules/modality/index.js": {
+      "globals": {
+        "addEventListener": true,
+        "removeEventListener": true
+      },
+      "meta": {
+        "reason": "react-native-web modality passes window to addEventListener(window, ...) helper indirectly, which static policy inference cannot trace."
+      }
+    },
+    "external:../../node_modules/react-virtualized/dist/es/vendor/detectElementResize.js": {
+      "globals": {
+        "cancelAnimationFrame": true,
+        "document.createElement": true,
+        "getComputedStyle": true,
+        "requestAnimationFrame": true
+      },
+      "meta": {
+        "reason": "react-virtualized detectElementResize uses rAF and probe DOM elements to observe container resize events."
+      }
+    },
+    "external:../../node_modules/sonner/dist/index.mjs": {
+      "globals": {
+        "DOMParser": true,
+        "DocumentFragment": true,
+        "Element": true,
+        "HTMLFormElement": true,
+        "HTMLTemplateElement": true,
+        "NamedNodeMap": true,
+        "Node": true,
+        "NodeFilter.SHOW_COMMENT": true,
+        "NodeFilter.SHOW_ELEMENT": true,
+        "NodeFilter.SHOW_PROCESSING_INSTRUCTION": true,
+        "NodeFilter.SHOW_TEXT": true,
+        "trustedTypes.createPolicy": true,
+        "trustedTypes.getAttributeType": true
+      },
+      "meta": {
+        "reason": "sonner toast renderer accesses DOM and TrustedTypes globals dynamically for safe HTML/node sanitization."
+      }
+    },
+    "external:../../node_modules/worker-rspack-loader/dist/runtime/inline.js": {
+      "globals": {
+        "Blob": true,
+        "URL.createObjectURL": true,
+        "Worker": true
+      },
+      "meta": {
+        "reason": "worker-rspack-loader inline runtime instantiates Web Workers from Blob URLs at runtime."
+      }
+    }
+  }
+}

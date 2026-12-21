@@ -83,6 +83,30 @@ describe('createGrpcWebAxiosFetch & createOneKeySuiProxyClient', () => {
     expect(typeof client.ledgerService.getServiceInfo).toBe('function');
     expect(typeof client.getBalance).toBe('function');
   });
+
+  it('rejects protocol-relative, traversal, or unexpected origins/paths in Wallet proxy fetch', async () => {
+    const requestMock = jest.fn();
+    const axiosClient = { request: requestMock } as unknown as AxiosInstance;
+    const scopedFetch = createGrpcWebAxiosFetch(axiosClient, {
+      expectedOrigin: 'https://wallet.onekeycn.com',
+      expectedPathPrefix: '/wallet/v1/proxy/sui/grpc/sui--mainnet/',
+    });
+
+    await expect(
+      scopedFetch(
+        'https://evil.example/wallet/v1/proxy/sui/grpc/sui--mainnet/sui.rpc.v2.LedgerService/GetServiceInfo',
+      ),
+    ).rejects.toThrow('Unexpected Sui Wallet proxy request origin');
+    await expect(
+      scopedFetch('//evil.example/wallet/v1/proxy/sui/grpc/sui--mainnet/foo'),
+    ).rejects.toThrow('Invalid Sui Wallet proxy request URL');
+    await expect(
+      scopedFetch(
+        'https://wallet.onekeycn.com/wallet/v1/proxy/sui/grpc/sui--mainnet/../../other',
+      ),
+    ).rejects.toThrow('Unexpected Sui Wallet proxy request path');
+    expect(requestMock).not.toHaveBeenCalled();
+  });
 });
 
 describe('createGrpcWebCompatibleFetch & custom RPC client', () => {
@@ -169,6 +193,34 @@ describe('createGrpcWebCompatibleFetch & custom RPC client', () => {
     expect(capturedUrls).toEqual([
       'https://sui.provider.example/v1/sui.rpc.v2.LedgerService/GetServiceInfo?api-key=secret-token',
     ]);
+  });
+
+  it('blocks custom RPC transport fetch calls aimed at unconfigured origins or paths', async () => {
+    const fakeFetch = jest.fn();
+    const client = createSuiGrpcCustomRpcClient({
+      network: 'mainnet',
+      rpcUrl: 'https://sui.provider.example/v1',
+      fetchFn: fakeFetch as unknown as typeof fetch,
+    });
+    const transportFetch = (
+      client.ledgerService as unknown as {
+        _transport: {
+          mergeOptions: (o: Record<string, unknown>) => { fetch: typeof fetch };
+        };
+      }
+    )._transport.mergeOptions({}).fetch;
+
+    await expect(
+      transportFetch(
+        'https://evil.example/v1/sui.rpc.v2.LedgerService/GetServiceInfo',
+      ),
+    ).rejects.toThrow('Unexpected Sui custom RPC request destination');
+    await expect(
+      transportFetch(
+        'https://sui.provider.example/other/sui.rpc.v2.LedgerService/GetServiceInfo',
+      ),
+    ).rejects.toThrow('Unexpected Sui custom RPC request destination');
+    expect(fakeFetch).not.toHaveBeenCalled();
   });
 });
 

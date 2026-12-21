@@ -15,6 +15,30 @@ const {
 
 const ROOT_IDENTIFIER = '$root$';
 
+function findMonorepoRoot(startDir) {
+  let current = path.resolve(startDir);
+  while (true) {
+    const pkgPath = path.join(current, 'package.json');
+    if (fs.existsSync(pkgPath)) {
+      try {
+        const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+        if (pkg && pkg.workspaces) {
+          return current;
+        }
+      } catch (err) {
+        process.stderr.write(
+          `[lavamoat-rspack] Ignoring unreadable package.json at ${pkgPath}: ${err?.message || err}\n`,
+        );
+      }
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return null;
+    }
+    current = parent;
+  }
+}
+
 async function buildCanonicalNameMap({ rootDir, resolve }) {
   const resolveOpt = resolve ? { resolve } : {};
   const map = await loadCanonicalNameMap({
@@ -30,6 +54,52 @@ async function buildCanonicalNameMap({ rootDir, resolve }) {
   for (const [packageDir, canonicalName] of productionMap) {
     map.set(packageDir, canonicalName);
   }
+
+  // In a Yarn workspace monorepo, an app's package.json may not directly list
+  // every transitive sibling workspace (e.g. packages/core). Supplement missing
+  // package directories from sibling packages/* without overriding existing
+  // mappings or ever promoting another package to $root$.
+  const resolvedRootDir = path.resolve(rootDir);
+  const monorepoRoot = findMonorepoRoot(resolvedRootDir);
+  if (monorepoRoot && monorepoRoot !== resolvedRootDir) {
+    const packagesDir = path.join(monorepoRoot, 'packages');
+    if (fs.existsSync(packagesDir)) {
+      const entries = fs
+        .readdirSync(packagesDir, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .toSorted((a, b) => a.name.localeCompare(b.name));
+      for (const entry of entries) {
+        const pkgDir = path.join(packagesDir, entry.name);
+        const pkgJsonPath = path.join(pkgDir, 'package.json');
+        if (!fs.existsSync(pkgJsonPath)) continue;
+        let pkgName;
+        try {
+          pkgName = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8')).name;
+        } catch (err) {
+          process.stderr.write(
+            `[lavamoat-rspack] Skipping workspace package with unreadable package.json at ${pkgJsonPath}: ${err?.message || err}\n`,
+          );
+          continue;
+        }
+        if (!pkgName) continue;
+        const realPkgDir = fs.realpathSync(pkgDir);
+        if (map.has(pkgDir) || map.has(realPkgDir)) continue;
+        const subMap = await loadCanonicalNameMap({
+          rootDir: pkgDir,
+          includeDevDeps: false,
+          ...resolveOpt,
+        });
+        for (const [depDir, depName] of subMap) {
+          if (map.has(depDir)) continue;
+          map.set(
+            depDir,
+            depName === ROOT_IDENTIFIER ? pkgName : `${pkgName}>${depName}`,
+          );
+        }
+      }
+    }
+  }
+
   return map;
 }
 
