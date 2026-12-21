@@ -7,6 +7,16 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { EarnDesktopEarnTab } from './EarnDesktopEarnTab';
 
+// The catalog the list reads for the networks picked
+const mockFilteredCatalog = {
+  current: {
+    rows: [] as unknown[],
+    isLoading: false,
+    failed: false,
+    retry: jest.fn(async () => undefined),
+  },
+};
+
 jest.mock('@onekeyhq/components', () => {
   const Box = ({
     children,
@@ -36,6 +46,8 @@ jest.mock('@onekeyhq/components', () => {
     YStack: Box,
     View: Box,
     SizableText: Box,
+    // A part of a row still loading
+    Skeleton: () => <div data-testid="earn-loading-part" />,
     Icon: () => null,
     SearchBar: ({
       value,
@@ -101,44 +113,71 @@ jest.mock('../../hooks/useEarnAllProtocols', () => ({
 jest.mock('../../pages/EarnRouter/useWarmOffersDeposit', () => ({}));
 jest.mock('../AprText', () => ({ AprText: () => null }));
 jest.mock('../NetworkFilterControl', () => ({
-  NetworkFilterControl: () => null,
+  NetworkFilterControl: ({
+    onSelectionChange,
+  }: {
+    onSelectionChange: (networkIds: string[]) => void;
+  }) => (
+    <button
+      type="button"
+      data-testid="pick-network"
+      onClick={() => onSelectionChange(['evm--1'])}
+    >
+      network
+    </button>
+  ),
 }));
 jest.mock('../EarnListEmptyState', () => ({
-  EarnListEmptyState: ({
-    isFiltered,
-    ghost,
-  }: {
-    isFiltered?: boolean;
-    ghost?: ReactNode;
-  }) => (
+  EarnEmptyPlaceholder: () => null,
+  EarnListEmptyState: ({ isFiltered }: { isFiltered?: boolean }) => (
     <div
       data-testid="earn-list-empty"
       data-filtered={String(Boolean(isFiltered))}
-      data-ghost={ghost ? 'yes' : 'no'}
     />
+  ),
+  // What a search that found nothing is shown in
+  EarnEmptyFrame: ({
+    kind,
+    title,
+    action,
+  }: {
+    kind?: string;
+    title: string;
+    action?: { testID?: string; label: string; onPress?: () => void };
+  }) => (
+    <div data-testid="earn-search-empty" data-kind={kind}>
+      {title}
+      {action ? (
+        <button
+          type="button"
+          data-testid={action.testID}
+          onClick={action.onPress}
+        >
+          {action.label}
+        </button>
+      ) : null}
+    </div>
   ),
 }));
 jest.mock('./EarnAccountMarketsError', () => ({
   EarnAccountMarketsError: ({
     testID,
     title,
-    ghost,
     onRetry,
   }: {
     testID?: string;
     title?: string;
-    ghost?: ReactNode;
     onRetry: () => Promise<void>;
   }) => (
     <button
       type="button"
       data-testid={testID}
-      data-ghost={ghost ? 'yes' : 'no'}
+      data-title={title ?? 'its own'}
       onClick={() => {
         void onRetry();
       }}
     >
-      {title}
+      retry
     </button>
   ),
 }));
@@ -158,7 +197,10 @@ jest.mock('./useEarnDesktopSurfaces', () => ({
   useEarnDesktopSurfaces: () => ({}),
 }));
 jest.mock('./useDesktopCatalog', () => ({
-  useDesktopCatalog: () => ({ rows: [], isLoading: false, failed: false }),
+  useDesktopCatalog: ({ enabled }: { enabled: boolean }) =>
+    enabled
+      ? mockFilteredCatalog.current
+      : { rows: [], isLoading: false, failed: false, retry: jest.fn() },
 }));
 jest.mock('./useEarnPageAvailableAssets', () => ({
   useEarnStableAssetList: () => ({
@@ -295,11 +337,54 @@ it('keeps the header over an empty list, the empty state where the rows go', () 
   );
   expect(screen.getByTestId('earn-desktop-earn-header')).toBeTruthy();
   const empty = screen.getByTestId('earn-list-empty');
-  expect(empty.dataset.ghost).toBe('yes');
   expect(empty.dataset.filtered).toBe('false');
+  // Grey rows are for a list still on its way
+  expect(screen.queryAllByTestId('earn-loading-part')).toHaveLength(0);
 });
 
-it('says a token list that could not be read under its header, with Retry', () => {
+it('draws its grey rows only while the list is on its way', () => {
+  render(
+    <EarnDesktopEarnTab
+      {...props}
+      trendingAssets={[]}
+      fixedRateAssets={[]}
+      catalogStates={{
+        all: 'loading',
+        trending: 'loading',
+        fixedIncome: 'loading',
+      }}
+    />,
+  );
+  expect(screen.getAllByTestId('earn-loading-part').length).toBeGreaterThan(0);
+  expect(screen.queryByTestId('earn-list-empty')).toBeNull();
+  expect(screen.queryByTestId('earn-tokens-retry')).toBeNull();
+});
+
+// OK-69504: the miss drew three of the list's rows as grey outlines over its
+// line, which read as a search still running
+it('shows a search that found nothing as its line and the way back, with no grey rows, and the list again once cleared', () => {
+  render(<EarnDesktopEarnTab {...props} />);
+  fireEvent.change(screen.getByRole('textbox'), {
+    target: { value: 'usd.ai' },
+  });
+  const miss = screen.getByTestId('earn-search-empty');
+  expect(miss.dataset.kind).toBe('miss');
+  expect(miss.textContent).toContain(
+    ETranslations.earn_search_no_tokens_match__title,
+  );
+  expect(screen.queryAllByTestId('earn-loading-part')).toHaveLength(0);
+  expect(screen.queryAllByTestId(/^earn-desktop-row-earn:/)).toHaveLength(0);
+  // What the list is filtered with stays over the miss
+  expect(screen.getByTestId('earn-desktop-earn-header')).toBeTruthy();
+  expect(screen.getByRole('textbox')).toBeTruthy();
+  fireEvent.click(screen.getByTestId('earn-desktop-earn-clear-search'));
+  expect(screen.queryByTestId('earn-search-empty')).toBeNull();
+  expect(getRows()).toHaveLength(2);
+});
+
+// OK-69806: the failed list drew its rows as grey outlines over a second
+// Retry, worded unlike the page's other failed reads
+it('says a token list that could not be read under its header, in the line every failed read has, with Retry', () => {
   const onRetryCatalog = jest.fn(async () => undefined);
   render(
     <EarnDesktopEarnTab
@@ -316,12 +401,116 @@ it('says a token list that could not be read under its header, with Retry', () =
   );
   expect(screen.getByTestId('earn-desktop-earn-header')).toBeTruthy();
   const retry = screen.getByTestId('earn-tokens-retry');
-  expect(retry.dataset.ghost).toBe('yes');
-  expect(retry.textContent).toBe(ETranslations.referral_perks_load_failed__msg);
-  // An error is no empty list
+  expect(retry.dataset.title).toBe('its own');
+  // An error is no empty list, and no list on its way
   expect(screen.queryByTestId('earn-list-empty')).toBeNull();
+  expect(screen.queryAllByTestId('earn-loading-part')).toHaveLength(0);
   fireEvent.click(retry);
   expect(onRetryCatalog).toHaveBeenCalledTimes(1);
+});
+
+// With a network picked the list reads that network's catalog alone. The
+// whole catalog failing (a refresh, say) was said nowhere then: the line over
+// the tabs leaves it to this list, and this list's Retry read only its own
+describe('a network picked while the whole catalog could not be read', () => {
+  const failedCatalog = {
+    catalogRows: [],
+    catalogStates: {
+      all: 'unavailable',
+      trending: 'unavailable',
+      fixedIncome: 'unavailable',
+    } as const,
+  };
+  beforeEach(() => {
+    mockFilteredCatalog.current = {
+      rows: [],
+      isLoading: false,
+      failed: false,
+      retry: jest.fn(async () => undefined),
+    };
+  });
+
+  it('still says it, and Retry reads the whole catalog again', () => {
+    const onRetryCatalog = jest.fn(async () => undefined);
+    render(
+      <EarnDesktopEarnTab
+        {...props}
+        {...failedCatalog}
+        onRetryCatalog={onRetryCatalog}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('pick-network'));
+    fireEvent.click(screen.getByTestId('earn-tokens-retry'));
+    expect(onRetryCatalog).toHaveBeenCalledTimes(1);
+    expect(mockFilteredCatalog.current.retry).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('earn-list-empty')).toBeNull();
+  });
+
+  it("reads both again when the network's catalog failed too", () => {
+    mockFilteredCatalog.current.failed = true;
+    const onRetryCatalog = jest.fn(async () => undefined);
+    render(
+      <EarnDesktopEarnTab
+        {...props}
+        {...failedCatalog}
+        onRetryCatalog={onRetryCatalog}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('pick-network'));
+    fireEvent.click(screen.getByTestId('earn-tokens-retry'));
+    expect(onRetryCatalog).toHaveBeenCalledTimes(1);
+    expect(mockFilteredCatalog.current.retry).toHaveBeenCalledTimes(1);
+  });
+
+  // Retry turned the line into "nothing found" with Reset while the whole
+  // catalog was read again, as if the network picked had no token
+  it('shows the list on its way while the whole catalog is read again', () => {
+    const view = render(<EarnDesktopEarnTab {...props} {...failedCatalog} />);
+    fireEvent.click(screen.getByTestId('pick-network'));
+    view.rerender(
+      <EarnDesktopEarnTab
+        {...props}
+        {...failedCatalog}
+        catalogStates={{
+          all: 'loading',
+          trending: 'loading',
+          fixedIncome: 'loading',
+        }}
+        isRetryingCatalog
+      />,
+    );
+    expect(screen.queryByTestId('earn-list-empty')).toBeNull();
+    expect(screen.queryAllByTestId('earn-loading-part').length).toBeGreaterThan(
+      0,
+    );
+
+    // In, with nothing on that network: now it is empty
+    view.rerender(
+      <EarnDesktopEarnTab
+        {...props}
+        {...failedCatalog}
+        catalogStates={props.catalogStates}
+      />,
+    );
+    expect(screen.getByTestId('earn-list-empty')).toBeTruthy();
+    expect(screen.queryAllByTestId('earn-loading-part')).toHaveLength(0);
+  });
+
+  it("reads only the network's catalog again when the whole one is in", () => {
+    mockFilteredCatalog.current.failed = true;
+    const onRetryCatalog = jest.fn(async () => undefined);
+    render(
+      <EarnDesktopEarnTab
+        {...props}
+        catalogRows={[]}
+        onRetryCatalog={onRetryCatalog}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('pick-network'));
+    fireEvent.click(screen.getByTestId('earn-tokens-retry'));
+    expect(mockFilteredCatalog.current.retry).toHaveBeenCalledTimes(1);
+    expect(onRetryCatalog).not.toHaveBeenCalled();
+  });
 });
 
 // QA 069: rows with a balance beside rows without one read as a list half
