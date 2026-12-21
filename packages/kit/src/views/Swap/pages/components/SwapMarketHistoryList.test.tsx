@@ -59,6 +59,8 @@ jest.mock('@onekeyhq/components', () => {
   return {
     Empty: () => <div>empty</div>,
     Heading: Stack,
+    Illustration: Stack,
+    SizableText: Stack,
     Skeleton: Stack,
     Stack,
     XStack: Stack,
@@ -81,9 +83,12 @@ jest.mock('@onekeyhq/components', () => {
         ? sections.map((section) => (
             <section key={section.title} data-scroll-enabled={scrollEnabled}>
               {renderSectionHeader({ section })}
-              {section.data.map((item, index) => (
-                <div key={index}>{renderItem({ item })}</div>
-              ))}
+              {/* A disabled virtual list cannot advance its initial window. */}
+              {section.data
+                .slice(0, scrollEnabled ? undefined : 10)
+                .map((item, index) => (
+                  <div key={index}>{renderItem({ item })}</div>
+                ))}
             </section>
           ))
         : ListEmptyComponent,
@@ -94,7 +99,7 @@ jest.mock('react-intl', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/components/ListItem', () => ({}));
 jest.mock('@onekeyhq/kit/src/components/NotificationEnableAlert', () => ({
-  NotificationEnableAlert: () => null,
+  NotificationEnableAlert: () => <div>history alert</div>,
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
@@ -196,13 +201,60 @@ describe('SwapMarketHistoryList', () => {
     mockTradeRowRender.mockClear();
   });
 
-  it('leaves vertical drags to the iOS trade page only for embedded history', () => {
+  it('renders the full embedded iOS history without a nested list', () => {
     mockIsNativeIOS = true;
-    const view = render(<SwapMarketHistoryList isEmbeddedTab />);
+    mockTrades = Array.from({ length: 300 }, (_, index) =>
+      trade(`trade-${index}`, NOON - index, ESwapTxHistoryStatus.SUCCESS),
+    );
+    const onLimitOrderPress = jest.fn();
+    render(
+      <SwapMarketHistoryList
+        isEmbeddedTab
+        onLimitOrderPress={onLimitOrderPress}
+        clearScope="swap"
+      />,
+    );
+    expect(screen.getAllByText(/^trade-/)).toHaveLength(300);
+    expect(screen.getByText('trade-299').closest('section')).toBeNull();
+    expect(screen.getAllByText('history alert')).toHaveLength(1);
+    expect(screen.getAllByText('clear swap icon')).toHaveLength(1);
+    fireEvent.click(screen.getByText('expired'));
+    expect(onLimitOrderPress).toHaveBeenCalledWith(mockLimitOrders[2]);
+    mockTradeRowRender.mockClear();
+    writeLimitOrders(mockLimitOrders.map((order) => ({ ...order })));
+    expect(mockTradeRowRender).not.toHaveBeenCalled();
+  });
+
+  it('keeps pending stocks and their clear action in the embedded iOS tab', () => {
+    mockIsNativeIOS = true;
+    mockTrades[0].baseInfo.fromToken.isStock = true;
+    const view = render(
+      <SwapMarketHistoryList
+        isEmbeddedTab
+        protocol={EProtocolOfExchange.STOCK}
+        clearScope="stock"
+      />,
+    );
+    expect(screen.getByText('pending').closest('section')).toBeNull();
+    expect(screen.queryByText('late')).toBeNull();
+    expect(screen.getAllByText('clear stock icon')).toHaveLength(1);
+    mockTrades = [];
+    view.rerender(
+      <SwapMarketHistoryList
+        isEmbeddedTab
+        protocol={EProtocolOfExchange.STOCK}
+      />,
+    );
+    expect(screen.queryByText('pending')).toBeNull();
+    expect(screen.queryByText('history alert')).toBeNull();
+    expect(screen.queryByText('clear stock icon')).toBeNull();
+  });
+
+  it('keeps standalone iOS and non-iOS history scrollable', () => {
+    mockIsNativeIOS = true;
+    const view = render(<SwapMarketHistoryList />);
     const scrollEnabled = () =>
       screen.getByText('late').closest('section')?.dataset.scrollEnabled;
-    expect(scrollEnabled()).toBe('false');
-    view.rerender(<SwapMarketHistoryList />);
     expect(scrollEnabled()).toBe('true');
     mockIsNativeIOS = false;
     view.rerender(<SwapMarketHistoryList isEmbeddedTab />);

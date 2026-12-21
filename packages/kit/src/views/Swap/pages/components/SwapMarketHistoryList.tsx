@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useRef } from 'react';
+import { Fragment, memo, useCallback, useMemo, useRef } from 'react';
 
 import { isEqual } from 'lodash';
 import { useIntl } from 'react-intl';
@@ -245,85 +245,110 @@ const SwapMarketHistoryList = ({
   const emptyTitle = intl.formatMessage({
     id: ETranslations.global_no_results,
   });
-  // The tab grows to fit its rows. On iOS even a list that fits can bounce
-  // and take vertical drags away from the surrounding trade form.
-  const scrollEnabled = !(isEmbeddedTab && platformEnv.isNativeIOS);
+  const inline = isEmbeddedTab && platformEnv.isNativeIOS;
   // The app-wide atoms read above also change for reasons unrelated to this
   // list. Build the rows again only when what they show changes: a full
   // history is 300 trades, all laid out inside the page.
-  const historyList = useMemo(
-    () => (
+  const historyList = useMemo(() => {
+    const renderSectionHeader = ({ section }: { section: ISectionData }) => {
+      const { title, status } = section;
+      // Section titles are unique (per-day dates + a single "Pending"), so
+      // match by title rather than object identity, which can change when
+      // sectionData is rebuilt.
+      const isFirstSection = sectionData[0]?.title === title;
+      return (
+        <XStack
+          px="$6"
+          py="$2"
+          gap="$3"
+          alignItems="center"
+          justifyContent="space-between"
+        >
+          <XStack gap="$3" alignItems="center" flex={1} minWidth={0}>
+            {status === ESwapTxHistoryStatus.PENDING ? (
+              <Stack
+                w="$2"
+                h="$2"
+                backgroundColor="$textInfo"
+                borderRadius="$full"
+              />
+            ) : null}
+            <Heading
+              size="$headingXs"
+              color={
+                status === ESwapTxHistoryStatus.PENDING
+                  ? '$textInfo'
+                  : '$textSubdued'
+              }
+            >
+              {title}
+            </Heading>
+          </XStack>
+          {isFirstSection && hasTrades && clearScope ? (
+            <SwapHistoryClearButton scope={clearScope} triggerVariant="icon" />
+          ) : null}
+        </XStack>
+      );
+    };
+    const listKey = `swap-history-${swapHistoryAlertDismissed ? 'dismissed' : 'shown'}`;
+    const header =
+      sectionData.length > 0 && !showType ? (
+        <NotificationEnableAlert scene="swapHistory" />
+      ) : null;
+    const footer = <Stack h={bottom || '$2'} />;
+
+    // The outer trade form owns vertical drags on iOS. Its scroll events
+    // cannot advance the render window of a disabled nested FlashList.
+    if (inline) {
+      return (
+        <YStack key={listKey} flex={1} py={8}>
+          {header}
+          <YStack gap="$5">
+            {sectionData.map((section) => (
+              <YStack key={section.title}>
+                {renderSectionHeader({ section })}
+                {section.data.map((item) => (
+                  <Fragment
+                    key={
+                      isLimitOrderHistoryItem(item)
+                        ? `limit-${item.orderId}`
+                        : `trade-${item.swapInfo.orderId ?? item.txInfo.txId ?? item.date.created}`
+                    }
+                  >
+                    {renderItem({ item })}
+                  </Fragment>
+                ))}
+              </YStack>
+            ))}
+          </YStack>
+          {footer}
+        </YStack>
+      );
+    }
+    return (
       <SectionList
-        key={`swap-history-${swapHistoryAlertDismissed ? 'dismissed' : 'shown'}`}
+        key={listKey}
         renderItem={renderItem}
         sections={sectionData}
-        scrollEnabled={scrollEnabled}
         py={8}
-        renderSectionHeader={({ section }) => {
-          const { title, status } = section;
-          // Section titles are unique (per-day dates + a single "Pending"), so
-          // match by title rather than object identity, which can change when
-          // sectionData is rebuilt.
-          const isFirstSection = sectionData[0]?.title === title;
-          return (
-            <XStack
-              px="$6"
-              py="$2"
-              gap="$3"
-              alignItems="center"
-              justifyContent="space-between"
-            >
-              <XStack gap="$3" alignItems="center" flex={1} minWidth={0}>
-                {status === ESwapTxHistoryStatus.PENDING ? (
-                  <Stack
-                    w="$2"
-                    h="$2"
-                    backgroundColor="$textInfo"
-                    borderRadius="$full"
-                  />
-                ) : null}
-                <Heading
-                  size="$headingXs"
-                  color={
-                    status === ESwapTxHistoryStatus.PENDING
-                      ? '$textInfo'
-                      : '$textSubdued'
-                  }
-                >
-                  {title}
-                </Heading>
-              </XStack>
-              {isFirstSection && hasTrades && clearScope ? (
-                <SwapHistoryClearButton
-                  scope={clearScope}
-                  triggerVariant="icon"
-                />
-              ) : null}
-            </XStack>
-          );
-        }}
+        renderSectionHeader={renderSectionHeader}
         estimatedItemSize="$10"
-        ListHeaderComponent={
-          sectionData.length > 0 && !showType ? (
-            <NotificationEnableAlert scene="swapHistory" />
-          ) : null
-        }
+        ListHeaderComponent={header}
         ListEmptyComponent={<Empty illustration="Orders" title={emptyTitle} />}
-        ListFooterComponent={<Stack h={bottom || '$2'} />}
+        ListFooterComponent={footer}
       />
-    ),
-    [
-      bottom,
-      clearScope,
-      emptyTitle,
-      hasTrades,
-      renderItem,
-      scrollEnabled,
-      sectionData,
-      showType,
-      swapHistoryAlertDismissed,
-    ],
-  );
+    );
+  }, [
+    bottom,
+    clearScope,
+    emptyTitle,
+    hasTrades,
+    inline,
+    renderItem,
+    sectionData,
+    showType,
+    swapHistoryAlertDismissed,
+  ]);
   if (isLoading && !swapTxHistoryList?.length) {
     return (
       <YStack flex={1}>
