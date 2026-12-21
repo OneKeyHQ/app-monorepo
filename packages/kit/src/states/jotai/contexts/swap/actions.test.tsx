@@ -149,6 +149,11 @@ import {
   swapTokenFetchingAtom,
   swapTokenListRequestsAtom,
   swapTokenMapAtom,
+  swapTwapPriceProtectionConfirmedAtom,
+  swapTwapPriceProtectionEditedAtom,
+  swapTwapPriceProtectionPercentAtom,
+  swapTwapProtectionDraftAtom,
+  swapTwapProtectionRateAtom,
   swapTypeSwitchAtom,
   useSwapAllNetworkTokenListMapAtom,
   useSwapBalanceDisplayCacheAtom,
@@ -1806,6 +1811,44 @@ describe('useSwapActions', () => {
       },
     );
   });
+
+  it.each([true, false])(
+    'clears draft, locked rate and confirmation on TWAP prefill (edited: %s)',
+    (edited) => {
+      const { store, Wrapper } = createWrapperWithStore((current) => {
+        current.set(swapTwapProtectionDraftAtom(), {
+          field: 'rate',
+          pairKey: 'pair',
+          text: '1200',
+          toIsBase: false,
+        });
+        current.set(swapTwapProtectionRateAtom(), {
+          pairKey: 'pair',
+          rate: '1200',
+          toIsBase: false,
+        });
+        current.set(swapTwapPriceProtectionConfirmedAtom(), {
+          orderKey: 'order',
+          maxPercent: 40,
+        });
+        current.set(swapTwapPriceProtectionEditedAtom(), !edited);
+      });
+      const { result } = renderHook(() => useSwapActions().current, {
+        wrapper: Wrapper,
+      });
+      act(() => {
+        result.current.applyTwapProtectionPrefill({
+          priceProtectionPercent: 10,
+          priceProtectionEdited: edited,
+        });
+      });
+      expect(store.get(swapTwapProtectionDraftAtom())).toBeUndefined();
+      expect(store.get(swapTwapProtectionRateAtom())).toBeUndefined();
+      expect(store.get(swapTwapPriceProtectionConfirmedAtom())).toBeUndefined();
+      expect(store.get(swapTwapPriceProtectionEditedAtom())).toBe(edited);
+      expect(store.get(swapTwapPriceProtectionPercentAtom())).toBe(10);
+    },
+  );
 
   it('quotes the raw amount while keeping the user-entered amount in the request scope', async () => {
     const scaledToken = { ...ethToken, balanceMultiplier: '2' };

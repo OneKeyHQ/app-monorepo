@@ -4,6 +4,7 @@ import { act, fireEvent, render } from '@testing-library/react';
 
 import { SEARCH_ITEM_ID } from '@onekeyhq/shared/src/consts/discovery';
 import { EEnterMethod } from '@onekeyhq/shared/src/logger/scopes/discovery/scenes/dapp';
+import { SearchScene } from '@onekeyhq/shared/src/logger/scopes/universalSearch/scenes/search';
 import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import {
   EUniversalSearchSource,
@@ -108,6 +109,32 @@ const dappItem: IUniversalSearchDapp = {
     tags: [],
   },
 };
+
+// The row the server returns for a typed address. It has no ID.
+function buildTypedAddressItem(dappId?: string): IUniversalSearchDapp {
+  const url = 'https://example.com/reset?token=test';
+  return {
+    type: EUniversalSearchType.Dapp,
+    payload: {
+      ...dappItem.payload,
+      dappId: dappId as string,
+      name: `Visit external site ${url}`,
+      url,
+      isExactUrl: true,
+    },
+  };
+}
+
+// What the logger scene sends for the click the row reported.
+function getLoggedClick() {
+  const scene = new SearchScene();
+  const emitLog = jest
+    .spyOn(scene, '_emitLog')
+    .mockImplementation(() => undefined);
+  expect(mockUniversalSearchClick).toHaveBeenCalledTimes(1);
+  scene.universalSearchClick(mockUniversalSearchClick.mock.calls[0][0]);
+  return emitLog.mock.calls[0][1];
+}
 
 // Presses the row, then lets the credential check and both delayed steps run.
 async function pressItem(
@@ -252,6 +279,45 @@ describe('UniversalSearchDappItem', () => {
       webSite: undefined,
       enterMethod: EEnterMethod.search,
     });
+  });
+
+  it.each([
+    [
+      'a typed address',
+      'https://example.com/reset?token=test',
+      buildTypedAddressItem(),
+      { itemId: '' },
+    ],
+    [
+      'an address typed without a protocol',
+      'example.com/reset?token=test',
+      buildTypedAddressItem(),
+      { itemId: '' },
+    ],
+    [
+      'a typed address whose ID repeats it',
+      'example.com/reset?token=test',
+      buildTypedAddressItem('exact-url:https://example.com/reset?token=test'),
+      { itemId: '' },
+    ],
+    [
+      'the web search row',
+      'reset token',
+      buildGoogleSearchItem('reset token'),
+      { itemId: SEARCH_ITEM_ID },
+    ],
+    [
+      'a listed dApp',
+      'uni',
+      dappItem,
+      { itemId: 'uniswap', itemTitle: 'Uniswap' },
+    ],
+  ])('logs the click on %s', async (_, input, item, loggedItem) => {
+    await pressItem(item, () => input);
+
+    expect(getLoggedClick()).toEqual([
+      { source: EUniversalSearchSource.Browser, type: 'dApps', ...loggedItem },
+    ]);
   });
 
   it('opens a dApp row without the check', async () => {
