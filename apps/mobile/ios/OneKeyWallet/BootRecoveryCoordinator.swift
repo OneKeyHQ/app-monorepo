@@ -81,6 +81,24 @@ private enum BootRecoveryBridge {
     return cls.perform(selector)?.takeUnretainedValue() as? String
   }
 
+  static func currentBundleCommonJSBundle() -> String? {
+    guard let cls = NSClassFromString("ReactNativeBundleUpdate.BundleUpdateStore") as? NSObject.Type else {
+      return nil
+    }
+    let selector = NSSelectorFromString("currentBundleCommonJSBundle")
+    guard cls.responds(to: selector) else { return nil }
+    return cls.perform(selector)?.takeUnretainedValue() as? String
+  }
+
+  static func currentBundleMainJSBundle() -> String? {
+    guard let cls = NSClassFromString("ReactNativeBundleUpdate.BundleUpdateStore") as? NSObject.Type else {
+      return nil
+    }
+    let selector = NSSelectorFromString("currentBundleMainJSBundle")
+    guard cls.responds(to: selector) else { return nil }
+    return cls.perform(selector)?.takeUnretainedValue() as? String
+  }
+
   @discardableResult
   static func clearUpdateBundleData() -> Bool {
     guard let cls = NSClassFromString("ReactNativeBundleUpdate.BundleUpdateStore") as? NSObject.Type else {
@@ -635,6 +653,34 @@ final class BootRecoveryCoordinator {
     }
   }
 
+  // MARK: - Effective Bundle Resolution
+
+  /// Single shared effective bundle resolution used by both `AppDelegate.bundleURL()`
+  /// and `BootRecoveryCoordinator.currentIdentity()`.
+  ///
+  /// - In `DEBUG`: `AppDelegate.bundleURL()` always loads DevSession/embedded dev-vendor or
+  ///   Metro and never loads OTA, so effective bundle resolution returns `.debugMetro`
+  ///   (`effectiveOtaVersion == nil`).
+  /// - In Release: delegates to `BootRecoveryBundleResolver.resolveRelease(...)` using
+  ///   `BundleUpdateStore.currentBundleCommonJSBundle()` / `currentBundleMainJSBundle()` so
+  ///   prelaunch pending install, version/build invalidation, signature/checksum/schema
+  ///   verification, and file existence are evaluated identically for both boot recovery
+  ///   identity and RN bundle loading.
+  static func resolveEffectiveBundle() -> BootRecoveryEffectiveBundleResolution {
+    #if DEBUG
+    return BootRecoveryEffectiveBundleResolution(source: .debugMetro)
+    #else
+    return BootRecoveryBundleResolver.resolveRelease(
+      otaCommonPath: { BootRecoveryBridge.currentBundleCommonJSBundle() },
+      otaMainPath: { BootRecoveryBridge.currentBundleMainJSBundle() },
+      storedBundleVersion: { BootRecoveryBridge.currentBundleVersion() },
+      fileExists: { FileManager.default.fileExists(atPath: $0) },
+      builtinCommonURL: { Bundle.main.url(forResource: "common", withExtension: "bundle") },
+      builtinMainURL: { Bundle.main.url(forResource: "main", withExtension: "jsbundle") }
+    )
+    #endif
+  }
+
   // MARK: - Private helpers
 
   private static func currentIdentity() -> BootRecoveryIdentity {
@@ -642,12 +688,12 @@ final class BootRecoveryCoordinator {
     let appVersion = info?["CFBundleShortVersionString"] as? String ?? ""
     let buildNumber = info?["CFBundleVersion"] as? String ?? ""
     let builtinBundleVersion = info?["BUNDLE_VERSION"] as? String ?? "0"
-    let activeOtaVersion = BootRecoveryBridge.currentBundleVersion()
-    return BootRecoveryIdentity(
+    let resolution = resolveEffectiveBundle()
+    return BootRecoveryBundleResolver.resolveIdentity(
       nativeAppVersion: appVersion,
       nativeBuildNumber: buildNumber,
       builtinBundleVersion: builtinBundleVersion,
-      activeOtaVersion: activeOtaVersion
+      resolution: resolution
     )
   }
 

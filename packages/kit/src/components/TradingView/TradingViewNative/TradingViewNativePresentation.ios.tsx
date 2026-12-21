@@ -11,6 +11,7 @@ import type { ReactNode } from 'react';
 import {
   CommonActions,
   StackActions,
+  useIsFocused,
   useNavigation,
   useRoute,
 } from '@react-navigation/native';
@@ -23,6 +24,7 @@ import {
 } from 'react-native-safe-area-context';
 
 import { Stack, rootNavigationRef } from '@onekeyhq/components';
+import { useIOSBootRecoveryMainUILayout } from '@onekeyhq/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout';
 import { isFoldableIPhone } from '@onekeyhq/shared/src/modules/DualScreenInfo/isFoldableIPhone';
 import { useInterfaceOrientation } from '@onekeyhq/shared/src/modules/InterfaceOrientation';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -167,16 +169,26 @@ export function TradingViewNativeFullscreenPage() {
   const entry = useSyncExternalStore(subscribe, () =>
     entries.get(presentationId),
   );
+  const isFocused = useIsFocused();
   const onCloseRef = useRef(entry?.onClose);
   const { width, height } = useWindowDimensions();
   const isTrailingInsetClear = useIsTrailingInsetClear();
   const layoutRef = useRef({ width: 0, height: 0 });
   const closingRef = useRef(entry?.closing);
-  const revealedRef = useRef(false);
   closingRef.current = entry?.closing;
   const [hasExpectedLayout, setHasExpectedLayout] = useState(false);
+  const [isChartReady, setIsChartReady] = useState(false);
+  const isFullscreenActive = Boolean(entry) && !entry?.closing;
+  const handleBootRecoveryLayout = useIOSBootRecoveryMainUILayout({
+    source: 'TradingViewNativeFullscreenPage',
+    enabled: isFullscreenActive,
+    canReport:
+      isFullscreenActive && isFocused && hasExpectedLayout && isChartReady,
+  });
   const handleLayout = useCallback(
-    ({ nativeEvent: { layout } }: LayoutChangeEvent) => {
+    (event: LayoutChangeEvent) => {
+      handleBootRecoveryLayout?.(event);
+      const { layout } = event.nativeEvent;
       layoutRef.current = layout;
       const hasSize = layout.width > 0 && layout.height > 0;
       if (closingRef.current && hasSize && layout.height >= layout.width) {
@@ -187,13 +199,16 @@ export function TradingViewNativeFullscreenPage() {
         );
       }
     },
-    [presentationId],
+    [handleBootRecoveryLayout, presentationId],
   );
   const handleChartReady = useCallback(() => {
-    if (closingRef.current || revealedRef.current) return;
-    revealedRef.current = true;
+    if (closingRef.current) return;
+    setIsChartReady(true);
+  }, []);
+  useLayoutEffect(() => {
+    if (!isChartReady || closingRef.current) return;
     navigation.setOptions({ contentReady: true });
-  }, [navigation]);
+  }, [isChartReady, navigation]);
   useLayoutEffect(() => {
     if (!entry?.closing) return;
     if (

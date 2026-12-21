@@ -128,6 +128,123 @@ struct BootRecoveryIdentity: Equatable, Sendable {
   }
 }
 
+enum BootRecoveryEffectiveBundleSource: Equatable, Sendable {
+  case otaCommon(url: URL, version: String)
+  case otaMain(url: URL, version: String)
+  case builtinCommon(url: URL)
+  case builtinMain(url: URL)
+  case debugMetro
+  case none
+}
+
+struct BootRecoveryEffectiveBundleResolution: Equatable, Sendable {
+  let source: BootRecoveryEffectiveBundleSource
+
+  var initialBundleURL: URL? {
+    switch source {
+    case .otaCommon(let url, _),
+         .otaMain(let url, _),
+         .builtinCommon(let url),
+         .builtinMain(let url):
+      return url
+    case .debugMetro, .none:
+      return nil
+    }
+  }
+
+  var effectiveOtaVersion: String? {
+    switch source {
+    case .otaCommon(_, let version), .otaMain(_, let version):
+      return version.isEmpty ? nil : version
+    case .builtinCommon, .builtinMain, .debugMetro, .none:
+      return nil
+    }
+  }
+
+  var isOta: Bool {
+    effectiveOtaVersion != nil
+  }
+}
+
+enum BootRecoveryBundleResolver {
+  /// Resolves a filesystem URL from an OTA path (either `file://` URL string or raw path)
+  /// only when the file actually exists on disk.
+  static func resolveExistingFileURL(
+    from bundlePath: String?,
+    fileExists: (String) -> Bool
+  ) -> URL? {
+    guard let bundlePath, !bundlePath.isEmpty else {
+      return nil
+    }
+    let isFileURL = bundlePath.hasPrefix("file://")
+    let filePath = isFileURL ? (URL(string: bundlePath)?.path ?? bundlePath) : bundlePath
+    guard fileExists(filePath) else {
+      return nil
+    }
+    if isFileURL, let fileURL = URL(string: bundlePath) {
+      return fileURL
+    }
+    return URL(fileURLWithPath: bundlePath)
+  }
+
+  /// Single shared Release bundle resolution decision used by both `AppDelegate.bundleURL()`
+  /// and `BootRecoveryCoordinator.currentIdentity()`.
+  ///
+  /// `otaCommonPath()` and `otaMainPath()` invoke `BundleUpdateStore`'s validated selectors
+  /// (which run prelaunch pending install, version/build invalidation, signature/checksum/schema
+  /// checks, and entry-file existence). `storedBundleVersion()` is only read after a validated
+  /// OTA file is confirmed on disk so a stale or invalid marker never misclassifies an
+  /// effective built-in launch as OTA.
+  static func resolveRelease(
+    otaCommonPath: () -> String?,
+    otaMainPath: () -> String?,
+    storedBundleVersion: () -> String?,
+    fileExists: (String) -> Bool,
+    builtinCommonURL: () -> URL?,
+    builtinMainURL: () -> URL?
+  ) -> BootRecoveryEffectiveBundleResolution {
+    if let commonURL = resolveExistingFileURL(from: otaCommonPath(), fileExists: fileExists),
+       let version = storedBundleVersion(),
+       !version.isEmpty {
+      return BootRecoveryEffectiveBundleResolution(
+        source: .otaCommon(url: commonURL, version: version)
+      )
+    }
+
+    if let mainURL = resolveExistingFileURL(from: otaMainPath(), fileExists: fileExists),
+       let version = storedBundleVersion(),
+       !version.isEmpty {
+      return BootRecoveryEffectiveBundleResolution(
+        source: .otaMain(url: mainURL, version: version)
+      )
+    }
+
+    if let builtinCommon = builtinCommonURL() {
+      return BootRecoveryEffectiveBundleResolution(source: .builtinCommon(url: builtinCommon))
+    }
+
+    if let builtinMain = builtinMainURL() {
+      return BootRecoveryEffectiveBundleResolution(source: .builtinMain(url: builtinMain))
+    }
+
+    return BootRecoveryEffectiveBundleResolution(source: .none)
+  }
+
+  static func resolveIdentity(
+    nativeAppVersion: String,
+    nativeBuildNumber: String,
+    builtinBundleVersion: String,
+    resolution: BootRecoveryEffectiveBundleResolution
+  ) -> BootRecoveryIdentity {
+    BootRecoveryIdentity(
+      nativeAppVersion: nativeAppVersion,
+      nativeBuildNumber: nativeBuildNumber,
+      builtinBundleVersion: builtinBundleVersion,
+      activeOtaVersion: resolution.effectiveOtaVersion
+    )
+  }
+}
+
 struct BootRecoveryRecord: Codable, Equatable, Sendable {
   static let currentSchemaVersion = 2
 
@@ -208,14 +325,30 @@ struct BootRecoveryConfig: Equatable, Sendable {
   var failureThreshold: Int
   var healthyStabilitySeconds: TimeInterval
   var foregroundHangTimeoutSeconds: TimeInterval
+  var navigationHandoffGraceSeconds: TimeInterval
   /// When true (dual-thread iOS), transitioning initializing -> backgroundReady requires
   /// both main and background core checkpoints. When false, main core checkpoint suffices.
   var requiresBackgroundRuntimeCheckpoint: Bool
+
+  init(
+    failureThreshold: Int,
+    healthyStabilitySeconds: TimeInterval,
+    foregroundHangTimeoutSeconds: TimeInterval,
+    navigationHandoffGraceSeconds: TimeInterval = 1.0,
+    requiresBackgroundRuntimeCheckpoint: Bool
+  ) {
+    self.failureThreshold = failureThreshold
+    self.healthyStabilitySeconds = healthyStabilitySeconds
+    self.foregroundHangTimeoutSeconds = foregroundHangTimeoutSeconds
+    self.navigationHandoffGraceSeconds = navigationHandoffGraceSeconds
+    self.requiresBackgroundRuntimeCheckpoint = requiresBackgroundRuntimeCheckpoint
+  }
 
   static let `default` = BootRecoveryConfig(
     failureThreshold: 2,
     healthyStabilitySeconds: 5.0,
     foregroundHangTimeoutSeconds: 25.0,
+    navigationHandoffGraceSeconds: 1.0,
     requiresBackgroundRuntimeCheckpoint: true
   )
 }
@@ -578,6 +711,17 @@ final class BootRecoveryAtomicFileStore: BootRecoveryPersistence {
 /// Callers must serialize all invocations (e.g., via a dedicated serial DispatchQueue).
 final class BootRecoveryStateMachine {
   private static let maxPersistedFailureCount = 10_000
+  private static let navigationHandoffEligibleSources: Set<String> = [
+    "BasicPage",
+    "MarketHomeTabLayout",
+    "TradingViewNativeFullscreenPage",
+  ]
+
+  private struct NavigationStabilityHandoffCandidate {
+    let generation: Int
+    let stabilityStartMonotonic: TimeInterval
+    let expiresAtMonotonic: TimeInterval
+  }
 
   private(set) var config: BootRecoveryConfig
   private let persistence: BootRecoveryPersistence
@@ -625,6 +769,7 @@ final class BootRecoveryStateMachine {
   private var activeSegmentStartMonotonic: TimeInterval? = nil
   private var accumulatedActiveHangSeconds: TimeInterval = 0
   private var stabilityStartMonotonic: TimeInterval? = nil
+  private var navigationHandoffCandidate: NavigationStabilityHandoffCandidate? = nil
   private(set) var stabilityEpoch: Int = 0
   private(set) var pendingStabilityChallenge: BootRecoveryStabilityChallenge? = nil
   private var forcedRecoveryRequestedInCurrentProcess: Bool = false
@@ -1639,11 +1784,32 @@ final class BootRecoveryStateMachine {
     hasJSLayoutEvidence = true
     self.hasNativeWindowSurface = hasNativeWindowSurface
 
+    let now = monotonicNow()
+    let restoredStabilityStart: TimeInterval?
+    if !hasNativeWindowSurface {
+      navigationHandoffCandidate = nil
+      restoredStabilityStart = nil
+    } else if let candidate = navigationHandoffCandidate {
+      navigationHandoffCandidate = nil
+      if token != nil,
+         isForegroundActive,
+         (currentRecord.phase == .foregroundBooting || currentRecord.phase == .foregroundHang),
+         candidate.generation == runtimeGeneration,
+         now <= candidate.expiresAtMonotonic,
+         Self.isNavigationHandoffEligibleSource(source) {
+        restoredStabilityStart = candidate.stabilityStartMonotonic
+      } else {
+        restoredStabilityStart = nil
+      }
+    } else {
+      restoredStabilityStart = nil
+    }
+
     log(
-      "main_ui_ready recorded: source=\(source) token=\(token ?? "legacy") gen=\(runtimeGeneration) activeTokens=\(activeMainUIReadyTokens.count) phase=\(currentRecord.phase.rawValue) active=\(isForegroundActive) nativeSurface=\(hasNativeWindowSurface)"
+      "main_ui_ready recorded: source=\(source) token=\(token ?? "legacy") gen=\(runtimeGeneration) activeTokens=\(activeMainUIReadyTokens.count) phase=\(currentRecord.phase.rawValue) active=\(isForegroundActive) nativeSurface=\(hasNativeWindowSurface) handoffRestored=\(restoredStabilityStart != nil)"
     )
 
-    maybeStartStabilityWindow(now: monotonicNow())
+    maybeStartStabilityWindow(now: now, restoredStabilityStart: restoredStabilityStart)
     return true
   }
 
@@ -1701,12 +1867,28 @@ final class BootRecoveryStateMachine {
     mainUIReadyGeneration = hasJSLayoutEvidence ? runtimeGeneration : nil
 
     let stillReady = hasCurrentGenerationUIReadiness()
-    if !stillReady {
+    var startedHandoffGrace = false
+    if let removedSource, !stillReady {
+      let priorStabilityStart = stabilityStartMonotonic
       invalidateStabilityWindow()
+      if let priorStabilityStart,
+         isForegroundActive,
+         hasNativeWindowSurface,
+         (currentRecord.phase == .foregroundBooting || currentRecord.phase == .foregroundHang),
+         config.navigationHandoffGraceSeconds > 0,
+         Self.isNavigationHandoffEligibleSource(removedSource) {
+        let now = monotonicNow()
+        navigationHandoffCandidate = NavigationStabilityHandoffCandidate(
+          generation: runtimeGeneration,
+          stabilityStartMonotonic: priorStabilityStart,
+          expiresAtMonotonic: now + config.navigationHandoffGraceSeconds
+        )
+        startedHandoffGrace = true
+      }
     }
 
     log(
-      "main_ui_ready_revoked: token=\(token) source=\(removedSource ?? "pending") gen=\(runtimeGeneration) remainingTokens=\(activeMainUIReadyTokens.count) stillReady=\(stillReady)"
+      "main_ui_ready_revoked: token=\(token) source=\(removedSource ?? "pending") gen=\(runtimeGeneration) remainingTokens=\(activeMainUIReadyTokens.count) stillReady=\(stillReady) handoffGrace=\(startedHandoffGrace)"
     )
     return true
   }
@@ -1863,6 +2045,11 @@ final class BootRecoveryStateMachine {
 
     let now = monotonicNow()
 
+    if let candidate = navigationHandoffCandidate,
+       candidate.generation != runtimeGeneration || now >= candidate.expiresAtMonotonic {
+      navigationHandoffCandidate = nil
+    }
+
     // 1. Check 5s active stability window (can recover from foregroundBooting or foregroundHang).
     if (currentRecord.phase == .foregroundBooting || currentRecord.phase == .foregroundHang),
        hasCurrentGenerationUIReadiness(),
@@ -1897,8 +2084,13 @@ final class BootRecoveryStateMachine {
     if currentRecord.phase == .foregroundBooting && !currentRecord.attemptSettled {
       let activeElapsed = currentActiveElapsedSeconds(now: now)
       if activeElapsed >= config.foregroundHangTimeoutSeconds {
-        recordForegroundHang()
-        return .foregroundHangDetected(confirmedFailureCount: currentRecord.confirmedFailureCount)
+        if let candidate = navigationHandoffCandidate, now < candidate.expiresAtMonotonic {
+          // Allow only the remaining bounded handoff grace when the 25s deadline lands
+          // inside an eligible navigation transition.
+        } else {
+          recordForegroundHang()
+          return .foregroundHangDetected(confirmedFailureCount: currentRecord.confirmedFailureCount)
+        }
       }
     }
 
@@ -1914,7 +2106,14 @@ final class BootRecoveryStateMachine {
     }
     if currentRecord.phase == .foregroundBooting && !currentRecord.attemptSettled {
       let activeElapsed = currentActiveElapsedSeconds(now: now)
-      let remaining = max(0.05, config.foregroundHangTimeoutSeconds - activeElapsed)
+      let remaining: TimeInterval
+      if activeElapsed >= config.foregroundHangTimeoutSeconds,
+         let candidate = navigationHandoffCandidate,
+         now < candidate.expiresAtMonotonic {
+        remaining = max(0.05, candidate.expiresAtMonotonic - now)
+      } else {
+        remaining = max(0.05, config.foregroundHangTimeoutSeconds - activeElapsed)
+      }
       nextDelay = nextDelay.map { min($0, remaining) } ?? remaining
     }
 
@@ -2090,6 +2289,12 @@ final class BootRecoveryStateMachine {
     )
   }
 
+  private static func isNavigationHandoffEligibleSource(_ source: String) -> Bool {
+    navigationHandoffEligibleSources.contains(
+      source.trimmingCharacters(in: .whitespacesAndNewlines)
+    )
+  }
+
   private func clearCurrentGenerationUIReadiness() {
     mainUIReadyGeneration = nil
     pendingLegacyUIReadyGeneration = nil
@@ -2098,11 +2303,13 @@ final class BootRecoveryStateMachine {
     activeMainUIReadyTokens.removeAll()
     revokedMainUIReadyTokens.removeAll()
     pendingStabilityChallenge = nil
+    navigationHandoffCandidate = nil
   }
 
   private func invalidateStabilityWindow() {
     stabilityStartMonotonic = nil
     pendingStabilityChallenge = nil
+    navigationHandoffCandidate = nil
   }
 
   private func requiresStabilityProbeAck() -> Bool {
@@ -2144,7 +2351,10 @@ final class BootRecoveryStateMachine {
     return false
   }
 
-  private func maybeStartStabilityWindow(now: TimeInterval) {
+  private func maybeStartStabilityWindow(
+    now: TimeInterval,
+    restoredStabilityStart: TimeInterval? = nil
+  ) {
     guard
       isForegroundActive,
       hasNativeWindowSurface,
@@ -2154,7 +2364,7 @@ final class BootRecoveryStateMachine {
       return
     }
     if stabilityStartMonotonic == nil {
-      stabilityStartMonotonic = now
+      stabilityStartMonotonic = restoredStabilityStart ?? now
       stabilityEpoch += 1
       pendingStabilityChallenge = nil
     }

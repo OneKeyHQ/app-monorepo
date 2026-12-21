@@ -1223,65 +1223,35 @@ class ReactNativeDelegate: ExpoReactNativeFactoryDelegate {
 #else
     // In split-bundle mode the initial bundle is common.bundle (polyfills + shared modules).
     // The entry-specific main.jsbundle is loaded later in handleHostDidStart via SplitBundleLoader.
-
-    // Check for OTA-updated common bundle first
-    if let bundlePath = NitroModuleBridge.currentBundleCommonJSBundle(), !bundlePath.isEmpty {
-      let isFileURL = bundlePath.hasPrefix("file://")
-      let bundleFilePath = isFileURL ? (URL(string: bundlePath)?.path ?? bundlePath) : bundlePath
-      let exists = FileManager.default.fileExists(atPath: bundleFilePath)
-      NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): OTA common path=\(bundlePath), exists=\(exists)")
-
-      if exists {
-        initialBundleKind = .common
-        if isFileURL, let fileURL = URL(string: bundlePath) {
-          NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): using OTA common file URL=\(fileURL.absoluteString)")
-          return fileURL
-        }
-        let fileURL = URL(fileURLWithPath: bundlePath)
-        NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): using OTA common file path=\(fileURL.absoluteString)")
-        return fileURL
-      }
-
-      NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): OTA common path not found, will fallback")
+    // Share the exact same effective bundle resolution decision with BootRecoveryCoordinator
+    // so boot recovery identity and the loaded bundle can never diverge.
+    let resolution = BootRecoveryCoordinator.resolveEffectiveBundle()
+    switch resolution.source {
+    case .otaCommon(let url, let version):
+      initialBundleKind = .common
+      NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): using OTA common version=\(version) URL=\(url.absoluteString)")
+      return url
+    case .otaMain(let url, let version):
+      initialBundleKind = .main
+      NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): using OTA main version=\(version) URL=\(url.absoluteString)")
+      return url
+    case .builtinCommon(let url):
+      initialBundleKind = .common
+      let fileSize = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+      NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): fallback common.bundle=\(url.absoluteString)")
+      NitroModuleBridge.logInfo("SplitBundle", "bundleURL: \(url.lastPathComponent) (\(fileSize / 1024)KB)")
+      return url
+    case .builtinMain(let url):
+      initialBundleKind = .main
+      let fileSize = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+      NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): fallback main.jsbundle=\(url.absoluteString)")
+      NitroModuleBridge.logInfo("SplitBundle", "bundleURL: \(url.lastPathComponent) (\(fileSize / 1024)KB)")
+      return url
+    case .debugMetro, .none:
+      initialBundleKind = .none
+      NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): no bundle found (common.bundle / main.jsbundle)")
+      return nil
     }
-
-    // Fallback: check for OTA main bundle path (legacy single-bundle OTA)
-    if let bundlePath = NitroModuleBridge.currentBundleMainJSBundle(), !bundlePath.isEmpty {
-      let isFileURL = bundlePath.hasPrefix("file://")
-      let bundleFilePath = isFileURL ? (URL(string: bundlePath)?.path ?? bundlePath) : bundlePath
-      let exists = FileManager.default.fileExists(atPath: bundleFilePath)
-      NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): OTA main path=\(bundlePath), exists=\(exists)")
-
-      if exists {
-        initialBundleKind = .main
-        if isFileURL, let fileURL = URL(string: bundlePath) {
-          NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): using OTA main file URL=\(fileURL.absoluteString)")
-          return fileURL
-        }
-        let fileURL = URL(fileURLWithPath: bundlePath)
-        NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): using OTA main file path=\(fileURL.absoluteString)")
-        return fileURL
-      }
-
-      NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): OTA main path not found, will fallback")
-    }
-
-    // Three-bundle mode: initial bundle is common.bundle (polyfills + shared modules).
-    // Single-bundle mode: fall back to main.jsbundle (standard react-native bundle output).
-    let candidates: [(String, String)] = [("common", "bundle"), ("main", "jsbundle")]
-    for (name, ext) in candidates {
-      if let url = Bundle.main.url(forResource: name, withExtension: ext) {
-        initialBundleKind = (name == "common") ? .common : .main
-        let fileSize = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-        NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): fallback \(name).\(ext)=\(url.absoluteString)")
-        NitroModuleBridge.logInfo("SplitBundle", "bundleURL: \(url.lastPathComponent) (\(fileSize / 1024)KB)")
-        return url
-      }
-    }
-
-    initialBundleKind = .none
-    NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): no bundle found (common.bundle / main.jsbundle)")
-    return nil
 #endif
   }
 

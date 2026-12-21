@@ -218,10 +218,12 @@ struct BootRecoveryStateMachineTests {
     testTokenizedReadinessRevocationMultiSourceTombstonesAndHealthySettlement()
     testUnifiedNativeReloadWillStartArmsBeforeHostDidStartAndReconcilesOnce()
     testInterruptedOffscreenReloadReArmsInitializingAndCountsConfirmedCrash()
+    testEffectiveBundleResolutionStaleOtaMarkerValidOtaAndReloadReconciliation()
     testUIOnlyRestartPreservesRetainedBackgroundReadinessWhileAllOrIdentityChangeClearsIt()
     testDuplicateRecoveryUserActionPreservesFirstCompletedAction()
     try testHarnessSentryPreviousProcessProvenanceSidecarAndEdgeCases()
     testTokenizedStabilityProbeAck()
+    testBoundedNavigationHandoffScenarios()
     print("BootRecoveryStateMachineTests: ALL \(checks) checks passed")
   }
 
@@ -3326,6 +3328,640 @@ struct BootRecoveryStateMachineTests {
         "reentry: ACK succeeds after offscreen/background reentry"
       )
       expect(sm.currentRecord.phase == .healthy, "reentry: transitions to healthy")
+    }
+  }
+
+  private static func testEffectiveBundleResolutionStaleOtaMarkerValidOtaAndReloadReconciliation() {
+    let builtinCommon = URL(fileURLWithPath: "/app/common.bundle")
+    let builtinMain = URL(fileURLWithPath: "/app/main.jsbundle")
+
+    // 1. Stale/invalid OTA marker (currentBundleVersion present, but validated OTA selectors
+    // return nil or missing files) resolves to built-in and reaches native recovery on crashes
+    // instead of falsely attempting OTA rollback.
+    do {
+      let persistence = InMemoryPersistence()
+      let ota = MockOtaAdapter()
+      let clock = FakeClock()
+
+      let staleResolution = BootRecoveryBundleResolver.resolveRelease(
+        otaCommonPath: { nil },
+        otaMainPath: { "/missing/ota/main.jsbundle" },
+        storedBundleVersion: { "5.22.0-20261221" },
+        fileExists: { _ in false },
+        builtinCommonURL: { builtinCommon },
+        builtinMainURL: { builtinMain }
+      )
+      expect(staleResolution.source == .builtinCommon(url: builtinCommon), "stale OTA falls back to builtin common")
+      expect(staleResolution.effectiveOtaVersion == nil, "stale OTA has nil effectiveOtaVersion")
+
+      let effectiveIdentity = BootRecoveryBundleResolver.resolveIdentity(
+        nativeAppVersion: "5.22.0",
+        nativeBuildNumber: "100",
+        builtinBundleVersion: "20260101",
+        resolution: staleResolution
+      )
+      expect(effectiveIdentity.bundleIdentity == "builtin:20260101", "stale OTA resolves to builtin identity")
+
+      // Launch 1: early native crash on effective built-in bundle.
+      let sm1 = BootRecoveryStateMachine(
+        persistence: persistence,
+        otaAdapter: ota,
+        nowEpochMs: { clock.epochMs },
+        monotonicNow: { clock.monotonic }
+      )
+      let r1 = sm1.onProcessLaunch(
+        identity: effectiveIdentity,
+        crashEvidence: .noNativeCrash,
+        isHarnessMode: false
+      )
+      expect(!r1.shouldLatchRecoveryGate, "stale OTA launch 1: normal")
+
+      // Launch 2: confirmed crash #1 -> count=1, still normal.
+      let sm2 = BootRecoveryStateMachine(
+        persistence: persistence,
+        otaAdapter: ota,
+        nowEpochMs: { clock.epochMs },
+        monotonicNow: { clock.monotonic }
+      )
+      let r2 = sm2.onProcessLaunch(
+        identity: effectiveIdentity,
+        crashEvidence: .confirmedNativeCrash,
+        isHarnessMode: false
+      )
+      expect(!r2.shouldLatchRecoveryGate, "stale OTA launch 2: count=1 normal")
+      expect(r2.record.confirmedFailureCount == 1, "stale OTA launch 2: count=1")
+
+      // Launch 3: confirmed crash #2 -> latches native recovery (NO OTA rollback).
+      let sm3 = BootRecoveryStateMachine(
+        persistence: persistence,
+        otaAdapter: ota,
+        nowEpochMs: { clock.epochMs },
+        monotonicNow: { clock.monotonic }
+      )
+      let r3 = sm3.onProcessLaunch(
+        identity: effectiveIdentity,
+        crashEvidence: .confirmedNativeCrash,
+        isHarnessMode: false
+      )
+      expect(r3.shouldLatchRecoveryGate, "stale OTA launch 3: latches native recovery")
+      expect(r3.rolledBackOtaBundleVersion == nil, "stale OTA launch 3: does not trigger OTA rollback")
+      expect(ota.clearCalls == 0 && ota.persistedTargets.isEmpty, "stale OTA: zero OTA rollback calls")
+    }
+
+    // 2. Valid OTA target (validated common.bundle exists, including file:// URL) resolved
+    // before host callback -> genuine crashes roll back OTA and reset to built-in.
+    do {
+      let persistence = InMemoryPersistence()
+      let ota = MockOtaAdapter()
+      let clock = FakeClock()
+
+      let otaCommonPath = "file:///var/mobile/Documents/onekey-bundle/5.22.0-20261221/common.bundle"
+      let validResolution = BootRecoveryBundleResolver.resolveRelease(
+        otaCommonPath: { otaCommonPath },
+        otaMainPath: { nil },
+        storedBundleVersion: { "5.22.0-20261221" },
+        fileExists: { $0 == "/var/mobile/Documents/onekey-bundle/5.22.0-20261221/common.bundle" },
+        builtinCommonURL: { builtinCommon },
+        builtinMainURL: { builtinMain }
+      )
+      expect(validResolution.isOta, "valid OTA common is recognized as OTA")
+      expect(validResolution.effectiveOtaVersion == "5.22.0-20261221", "valid OTA version preserved")
+
+      let otaIdentity = BootRecoveryBundleResolver.resolveIdentity(
+        nativeAppVersion: "5.22.0",
+        nativeBuildNumber: "100",
+        builtinBundleVersion: "20260101",
+        resolution: validResolution
+      )
+      expect(otaIdentity.bundleIdentity == "ota:5.22.0-20261221", "valid OTA canonical identity")
+
+      // Launch 1 & 2 crash before host callback; Launch 3 eagerly rolls back OTA.
+      let sm1 = BootRecoveryStateMachine(
+        persistence: persistence,
+        otaAdapter: ota,
+        nowEpochMs: { clock.epochMs },
+        monotonicNow: { clock.monotonic }
+      )
+      _ = sm1.onProcessLaunch(identity: otaIdentity, crashEvidence: .noNativeCrash, isHarnessMode: false)
+
+      let sm2 = BootRecoveryStateMachine(
+        persistence: persistence,
+        otaAdapter: ota,
+        nowEpochMs: { clock.epochMs },
+        monotonicNow: { clock.monotonic }
+      )
+      let r2 = sm2.onProcessLaunch(identity: otaIdentity, crashEvidence: .confirmedNativeCrash, isHarnessMode: false)
+      expect(r2.record.confirmedFailureCount == 1, "valid OTA launch 2: count=1")
+
+      let sm3 = BootRecoveryStateMachine(
+        persistence: persistence,
+        otaAdapter: ota,
+        nowEpochMs: { clock.epochMs },
+        monotonicNow: { clock.monotonic }
+      )
+      let r3 = sm3.onProcessLaunch(identity: otaIdentity, crashEvidence: .confirmedNativeCrash, isHarnessMode: false)
+      expect(!r3.shouldLatchRecoveryGate, "valid OTA launch 3: rolls back without latching recovery")
+      expect(r3.rolledBackOtaBundleVersion == "20261221", "valid OTA launch 3: rolled back bundle version")
+      expect(r3.record.bundleIdentity == "builtin:20260101", "valid OTA launch 3: reset to builtin")
+      expect(ota.clearCalls == 1 && ota.persistedTargets.count == 1, "valid OTA launch 3: rollback persisted & cleared")
+    }
+
+    // 3. Reload target recomputation before initial bundle load and host reconciliation
+    // when effective identity changes on actual host start.
+    do {
+      let persistence = InMemoryPersistence()
+      let ota = MockOtaAdapter()
+      let clock = FakeClock()
+
+      let builtinIdentity = BootRecoveryIdentity(
+        nativeAppVersion: "5.22.0",
+        nativeBuildNumber: "100",
+        builtinBundleVersion: "20260101",
+        activeOtaVersion: nil
+      )
+      let otaIdentity = BootRecoveryIdentity(
+        nativeAppVersion: "5.22.0",
+        nativeBuildNumber: "100",
+        builtinBundleVersion: "20260101",
+        activeOtaVersion: "5.22.0-20261222"
+      )
+
+      let sm = BootRecoveryStateMachine(
+        persistence: persistence,
+        otaAdapter: ota,
+        nowEpochMs: { clock.epochMs },
+        monotonicNow: { clock.monotonic }
+      )
+      _ = sm.onProcessLaunch(identity: builtinIdentity, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted(identity: builtinIdentity)
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+
+      // Reload starts with validated OTA target before hostDidStart.
+      sm.onHostReloadWillStart(identity: otaIdentity, reason: "OTA apply")
+      expect(sm.currentRecord.bundleIdentity == "ota:5.22.0-20261222", "reload will start updates effective OTA identity")
+      expect(sm.currentRecord.phase == .foregroundBooting, "reload will start arms foregroundBooting")
+
+      // If effective identity falls back to built-in by the time hostDidStart fires, reconcile it.
+      sm.onHostStarted(identity: builtinIdentity)
+      expect(sm.currentRecord.bundleIdentity == "builtin:20260101", "hostDidStart reconciles changed effective identity")
+      expect(sm.currentRecord.lastOutcome == .identityReset, "hostDidStart reconcile records identityReset")
+    }
+
+    // 4. DEBUG Metro resolution never counts as real OTA.
+    do {
+      let debugResolution = BootRecoveryEffectiveBundleResolution(source: .debugMetro)
+      expect(!debugResolution.isOta && debugResolution.effectiveOtaVersion == nil, "debugMetro is never OTA")
+      let debugIdentity = BootRecoveryBundleResolver.resolveIdentity(
+        nativeAppVersion: "5.22.0",
+        nativeBuildNumber: "100",
+        builtinBundleVersion: "20260101",
+        resolution: debugResolution
+      )
+      expect(debugIdentity.bundleIdentity == "builtin:20260101", "debugMetro maps to builtin identity")
+    }
+  }
+
+  private static func testBoundedNavigationHandoffScenarios() {
+    // 1. Rapid navigation across normal interactive pages (<5s per page, brief revoke/layout gap)
+    //    preserves continuous stability, passes after first ~5s with NEW epoch/challenge + ACK,
+    //    and also never falsely hits 25s hang if user keeps navigating rapidly.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      let gen = sm.runtimeGeneration
+
+      let pages: [(String, String)] = [
+        ("BasicPage", "BasicPage#p1"),
+        ("MarketHomeTabLayout", "MarketHomeTabLayout#p2"),
+        ("TradingViewNativeFullscreenPage", "TradingViewNativeFullscreenPage#p3"),
+        ("BasicPage", "BasicPage#p4"),
+      ]
+
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: pages[0].0,
+          sourceToken: pages[0].1
+        ),
+        "rapid-nav: initial BasicPage accepted"
+      )
+      let initialEpoch = sm.stabilityEpoch
+
+      // Navigate at t=1.8s with 0.2s revoke->layout gap (within 1.0s grace).
+      clock.advance(1.8)
+      _ = sm.evaluateTimers()
+      expect(sm.pendingStabilityChallenge == nil, "rapid-nav: no challenge at 1.8s")
+      expect(sm.onMainUIReadyRevoked(generation: gen, sourceToken: pages[0].1), "rapid-nav: revoke p1")
+      expect(sm.pendingStabilityChallenge == nil, "rapid-nav: no challenge during gap")
+
+      clock.advance(0.2)
+      _ = sm.evaluateTimers()
+      expect(sm.pendingStabilityChallenge == nil, "rapid-nav: still no challenge with no active token")
+
+      // Stale/duplicate/unregistered token revokes during the gap must tombstone the token
+      // without canceling the ongoing bounded handoff candidate.
+      expect(
+        sm.onMainUIReadyRevoked(generation: gen, sourceToken: pages[0].1),
+        "rapid-nav: duplicate revoke of p1 accepted"
+      )
+      expect(
+        sm.onMainUIReadyRevoked(generation: gen, sourceToken: "BasicPage#unregistered"),
+        "rapid-nav: unknown token revoke tombstoned"
+      )
+      expect(
+        !sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#unregistered"
+        ),
+        "rapid-nav: tombstoned unknown token cannot resurrect"
+      )
+
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: pages[1].0,
+          sourceToken: pages[1].1
+        ),
+        "rapid-nav: MarketHomeTabLayout replacement accepted"
+      )
+      expect(sm.stabilityEpoch == initialEpoch + 1, "rapid-nav: handoff increments stabilityEpoch")
+
+      // Navigate again at t=3.8s with 0.2s gap to TradingViewNativeFullscreenPage.
+      clock.advance(1.8)
+      _ = sm.evaluateTimers()
+      expect(sm.pendingStabilityChallenge == nil, "rapid-nav: no challenge at 3.8s")
+      expect(sm.onMainUIReadyRevoked(generation: gen, sourceToken: pages[1].1), "rapid-nav: revoke p2")
+      clock.advance(0.2)
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: pages[2].0,
+          sourceToken: pages[2].1
+        ),
+        "rapid-nav: TradingViewNativeFullscreenPage replacement accepted"
+      )
+      expect(sm.stabilityEpoch == initialEpoch + 2, "rapid-nav: second handoff increments stabilityEpoch")
+
+      // At t=5.1s (1.1s on p3, 5.1s continuous since p1), challenge is issued!
+      clock.advance(1.1)
+      _ = sm.evaluateTimers()
+      let challenge = sm.pendingStabilityChallenge
+      expect(challenge != nil, "rapid-nav: challenge issued after ~5s continuous navigation")
+      expect(challenge?.stabilityEpoch == sm.stabilityEpoch, "rapid-nav: challenge uses new epoch")
+
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: gen,
+          sourceToken: pages[2].1,
+          challenge: challenge!.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "rapid-nav: ACK on current page transitions to healthy"
+      )
+      expect(sm.currentRecord.phase == .healthy, "rapid-nav: healthy after ~5s")
+      expect(sm.currentRecord.confirmedFailureCount == 0, "rapid-nav: zero failures")
+
+      // Continuing rapid navigation past 25s stays healthy without hang.
+      clock.advance(25.0)
+      expect(sm.evaluateTimers() == .idle, "rapid-nav: stays idle/healthy past 25s")
+      expect(sm.currentRecord.phase == .healthy, "rapid-nav: still healthy past 25s")
+    }
+
+    // 2. Last page disappearing with no replacement (or gap > grace) resets full stability,
+    //    never issues/accepts challenge with no active token, and if 25s deadline lands in
+    //    bounded eligible handoff, allows only remaining grace before counting foregroundHang.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      let gen = sm.runtimeGeneration
+
+      // Long gap (>1.0s) resets full stability.
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#gap1"
+        ),
+        "no-replacement: initial BasicPage accepted"
+      )
+      clock.advance(4.0)
+      expect(sm.onMainUIReadyRevoked(generation: gen, sourceToken: "BasicPage#gap1"), "no-replacement: revoke gap1")
+      clock.advance(1.2) // > 1.0s grace; total 5.2s since gap1
+      _ = sm.evaluateTimers()
+      expect(sm.pendingStabilityChallenge == nil, "no-replacement: no challenge with no active token")
+
+      // Replacement arrives after grace expired -> full 5s stability required.
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#gap2"
+        ),
+        "no-replacement: late replacement accepted"
+      )
+      clock.advance(3.0)
+      _ = sm.evaluateTimers()
+      expect(sm.pendingStabilityChallenge == nil, "no-replacement: 3s after expired gap is not enough")
+
+      // Now advance to t=24.8s (currently at 8.2s, revoke gap2 at 8.2s, wait until 24.5s, show gap3, revoke at 24.8s).
+      expect(sm.onMainUIReadyRevoked(generation: gen, sourceToken: "BasicPage#gap2"), "no-replacement: revoke gap2")
+      clock.advance(16.3) // t = 24.5s
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#deadline"
+        ),
+        "deadline-grace: page ready at 24.5s"
+      )
+      clock.advance(0.3) // t = 24.8s
+      expect(
+        sm.onMainUIReadyRevoked(generation: gen, sourceToken: "BasicPage#deadline"),
+        "deadline-grace: revoked at 24.8s -> grace until 25.8s"
+      )
+
+      // At t = 25.0s (inside bounded 1.0s grace), hang is deferred only for remaining 0.8s grace.
+      clock.advance(0.2) // t = 25.0s
+      let evalAt25 = sm.evaluateTimers()
+      if case .pending(let nextCheck) = evalAt25 {
+        expect(nextCheck <= 0.85 && nextCheck >= 0.75, "deadline-grace: defers only remaining ~0.8s grace")
+      } else {
+        expect(false, "deadline-grace: expected .pending at 25.0s during bounded handoff, got \(evalAt25)")
+      }
+      expect(sm.currentRecord.phase == .foregroundBooting, "deadline-grace: still foregroundBooting during grace")
+
+      // Once grace expires at t = 25.8s with no replacement, foregroundHang is recorded immediately.
+      clock.advance(0.85) // t = 25.85s
+      let evalAfterGrace = sm.evaluateTimers()
+      expect(
+        evalAfterGrace == .foregroundHangDetected(confirmedFailureCount: 1),
+        "deadline-grace: hang fires once bounded grace expires without replacement"
+      )
+      expect(sm.currentRecord.phase == .foregroundHang, "deadline-grace: phase is foregroundHang")
+    }
+
+    // 3. Startup gate (AppResetStartupGate / AppStateLock) disappearance/Retry resets immediately
+    //    (no handoff grace); zero/invalid layout never creates or restores handoff.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      let gen = sm.runtimeGeneration
+
+      // AppResetStartupGate ready for 4.0s, then user taps Retry (revoked), then BasicPage arrives 0.2s later.
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "AppResetStartupGate",
+          sourceToken: "AppResetStartupGate#1"
+        ),
+        "startup-gate: AppResetStartupGate accepted"
+      )
+      clock.advance(4.0)
+      expect(
+        sm.onMainUIReadyRevoked(generation: gen, sourceToken: "AppResetStartupGate#1"),
+        "startup-gate: AppResetStartupGate revoked on Retry"
+      )
+      clock.advance(0.2)
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#afterGate"
+        ),
+        "startup-gate: BasicPage after gate accepted"
+      )
+      // 1.5s later (5.7s total, only 1.5s on BasicPage) -> must NOT issue challenge because gate did not hand off.
+      clock.advance(1.5)
+      _ = sm.evaluateTimers()
+      expect(sm.pendingStabilityChallenge == nil, "startup-gate: no handoff from AppResetStartupGate")
+
+      // Zero/invalid layout (hasJSLayout: false) is rejected and does not create or consume handoff.
+      expect(
+        !sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: false,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#zeroLayout"
+        ),
+        "zero-layout: rejected"
+      )
+      // Revoking a never-laid-out token while BasicPage#afterGate is active does not disturb stability.
+      expect(
+        sm.onMainUIReadyRevoked(generation: gen, sourceToken: "BasicPage#zeroLayout"),
+        "zero-layout: revoke tombstones token"
+      )
+      // AppStateLock also never gets handoff grace.
+      expect(sm.onMainUIReadyRevoked(generation: gen, sourceToken: "BasicPage#afterGate"), "lock-gate: revoke BasicPage")
+      clock.advance(0.2)
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "AppStateLock",
+          sourceToken: "AppStateLock#1"
+        ),
+        "lock-gate: AppStateLock accepted"
+      )
+      clock.advance(4.0)
+      _ = sm.evaluateTimers()
+      expect(sm.pendingStabilityChallenge == nil, "lock-gate: BasicPage handoff NOT restored by AppStateLock")
+      expect(sm.onMainUIReadyRevoked(generation: gen, sourceToken: "AppStateLock#1"), "lock-gate: revoke AppStateLock")
+      clock.advance(0.2)
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#afterLock"
+        ),
+        "lock-gate: BasicPage after lock accepted"
+      )
+      clock.advance(2.0)
+      _ = sm.evaluateTimers()
+      expect(sm.pendingStabilityChallenge == nil, "lock-gate: no handoff from AppStateLock")
+    }
+
+    // 4. Stale ACK after handoff is rejected; only new token + new epoch + new challenge succeeds.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      let gen = sm.runtimeGeneration
+
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#old"
+        ),
+        "stale-ack: old page accepted"
+      )
+      clock.advance(5.1)
+      _ = sm.evaluateTimers()
+      let oldChallenge = sm.pendingStabilityChallenge
+      expect(oldChallenge != nil, "stale-ack: old challenge issued")
+
+      // User navigates to a new page before old ACK returns.
+      expect(sm.onMainUIReadyRevoked(generation: gen, sourceToken: "BasicPage#old"), "stale-ack: old page revoked")
+      expect(sm.pendingStabilityChallenge == nil, "stale-ack: old challenge cleared on revoke")
+      expect(
+        !sm.onMainUIStabilityProbeAck(
+          generation: gen,
+          sourceToken: "BasicPage#old",
+          challenge: oldChallenge!.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "stale-ack: old ACK rejected while no active token"
+      )
+
+      clock.advance(0.2)
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#new"
+        ),
+        "stale-ack: new page accepted within grace"
+      )
+      _ = sm.evaluateTimers()
+      let newChallenge = sm.pendingStabilityChallenge
+      expect(newChallenge != nil, "stale-ack: new challenge issued immediately after restored 5s")
+      expect(newChallenge!.stabilityEpoch > oldChallenge!.stabilityEpoch, "stale-ack: new epoch")
+      expect(newChallenge!.challenge != oldChallenge!.challenge, "stale-ack: new challenge token")
+
+      // Old challenge with new token -> rejected.
+      expect(
+        !sm.onMainUIStabilityProbeAck(
+          generation: gen,
+          sourceToken: "BasicPage#new",
+          challenge: oldChallenge!.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "stale-ack: old challenge rejected even with new token"
+      )
+      // New challenge with old token -> rejected.
+      expect(
+        !sm.onMainUIStabilityProbeAck(
+          generation: gen,
+          sourceToken: "BasicPage#old",
+          challenge: newChallenge!.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "stale-ack: revoked old token rejected even with new challenge"
+      )
+      // New challenge with new token -> succeeds!
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: gen,
+          sourceToken: "BasicPage#new",
+          challenge: newChallenge!.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "stale-ack: new token + new challenge succeeds"
+      )
+      expect(sm.currentRecord.phase == .healthy, "stale-ack: healthy")
+    }
+
+    // 5. Interrupted focus (resignActive / background / native surface loss) clears handoff candidate.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      let gen = sm.runtimeGeneration
+
+      // 5a. resignActive during handoff clears candidate.
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#focus1"
+        ),
+        "interrupted-focus: page 1 accepted"
+      )
+      clock.advance(4.2)
+      expect(sm.onMainUIReadyRevoked(generation: gen, sourceToken: "BasicPage#focus1"), "interrupted-focus: revoke 1")
+      sm.onWillResignActive()
+      clock.advance(0.1)
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#focus2"
+        ),
+        "interrupted-focus: page 2 accepted after resignActive"
+      )
+      clock.advance(2.0)
+      _ = sm.evaluateTimers()
+      expect(sm.pendingStabilityChallenge == nil, "interrupted-focus: resignActive cleared handoff candidate")
+
+      // 5b. native surface loss during handoff clears candidate.
+      clock.advance(2.2) // 4.2s on focus2
+      expect(sm.onMainUIReadyRevoked(generation: gen, sourceToken: "BasicPage#focus2"), "surface-loss: revoke 2")
+      sm.onNativeWindowSurfaceUpdated(hasValidNativeSurface: false)
+      sm.onNativeWindowSurfaceUpdated(hasValidNativeSurface: true)
+      clock.advance(0.1)
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#focus3"
+        ),
+        "surface-loss: page 3 accepted"
+      )
+      clock.advance(2.0)
+      _ = sm.evaluateTimers()
+      expect(sm.pendingStabilityChallenge == nil, "surface-loss: native surface loss cleared handoff candidate")
     }
   }
 }
