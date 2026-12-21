@@ -33,9 +33,13 @@ let mockLayoutProps:
   | undefined;
 let mockSearchInputProps: Record<string, unknown> | undefined;
 
-jest.mock('@react-navigation/native', () => ({
-  useRoute: () => ({ name: mockRouteName }),
-}));
+jest.mock('@react-navigation/native', () => {
+  const React = jest.requireActual<typeof import('react')>('react');
+  return {
+    NavigationContext: React.createContext(undefined),
+    useRoute: () => ({ name: mockRouteName }),
+  };
+});
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));

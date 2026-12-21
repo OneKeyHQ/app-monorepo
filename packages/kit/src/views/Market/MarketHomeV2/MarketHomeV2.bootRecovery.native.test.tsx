@@ -14,6 +14,7 @@ import { MarketHomeV2 } from './MarketHomeV2';
 const mockState: {
   platformOS: 'ios' | 'android';
   isFocused: boolean;
+  navFocused: boolean;
   routeName: string;
   isBannerPending: boolean;
   lazyContainerMounted: boolean;
@@ -21,6 +22,10 @@ const mockState: {
   travelModeProfileKind: 'standard' | 'travel-mode';
   nativeModules: { OneKeyBootRecovery?: Record<string, jest.Mock> };
   appStateListeners: Set<(state: string) => void>;
+  navListeners: {
+    focus: Set<() => void>;
+    blur: Set<() => void>;
+  };
   outerMarketPageOnLayout:
     | ((event: IBootRecoveryLayoutEvent) => void)
     | undefined;
@@ -31,6 +36,7 @@ const mockState: {
 } = {
   platformOS: 'ios',
   isFocused: true,
+  navFocused: true,
   routeName: ETabMarketRoutes.TabMarket,
   isBannerPending: false,
   lazyContainerMounted: true,
@@ -38,10 +44,19 @@ const mockState: {
   travelModeProfileKind: 'standard',
   nativeModules: {},
   appStateListeners: new Set(),
+  navListeners: {
+    focus: new Set(),
+    blur: new Set(),
+  },
   outerMarketPageOnLayout: undefined,
   lastMarketPageOnLayout: undefined,
   lastPageReportIOSBootRecoveryReady: undefined,
 };
+
+function emitNavEvent(type: 'focus' | 'blur') {
+  mockState.navFocused = type === 'focus';
+  Array.from(mockState.navListeners[type]).forEach((cb) => cb());
+}
 
 const mockAddAppStateListener = jest.fn(
   (_event: string, listener: (state: string) => void) => {
@@ -54,9 +69,21 @@ const mockAddAppStateListener = jest.fn(
   },
 );
 
-jest.mock('@react-navigation/native', () => ({
-  useRoute: () => ({ name: mockState.routeName }),
-}));
+jest.mock('@react-navigation/native', () => {
+  const React = jest.requireActual<typeof import('react')>('react');
+  return {
+    NavigationContext: React.createContext({
+      isFocused: () => mockState.navFocused,
+      addListener: (type: 'focus' | 'blur', callback: () => void) => {
+        mockState.navListeners[type].add(callback);
+        return () => {
+          mockState.navListeners[type].delete(callback);
+        };
+      },
+    }),
+    useRoute: () => ({ name: mockState.routeName }),
+  };
+});
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -314,6 +341,7 @@ describe('MarketHomeV2 iPad tab-layout iOS boot recovery readiness', () => {
   beforeEach(() => {
     mockState.platformOS = 'ios';
     mockState.isFocused = true;
+    mockState.navFocused = true;
     mockState.routeName = ETabMarketRoutes.TabMarket;
     mockState.isBannerPending = false;
     mockState.lazyContainerMounted = true;
@@ -321,6 +349,8 @@ describe('MarketHomeV2 iPad tab-layout iOS boot recovery readiness', () => {
     mockState.travelModeProfileKind = 'standard';
     mockState.nativeModules = {};
     mockState.appStateListeners.clear();
+    mockState.navListeners.focus.clear();
+    mockState.navListeners.blur.clear();
     mockState.outerMarketPageOnLayout = undefined;
     mockState.lastMarketPageOnLayout = undefined;
     mockState.lastPageReportIOSBootRecoveryReady = undefined;
@@ -622,5 +652,105 @@ describe('MarketHomeV2 iPad tab-layout iOS boot recovery readiness', () => {
     expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(3);
 
     unmount();
+  });
+
+  it('revokes synchronously on navigation blur without rerender while React focus state stays true and re-reports on focus', async () => {
+    const iosMod = {
+      markMainUIReady: jest.fn(async () => true),
+      markMainUIReadyWithToken: jest.fn<
+        Promise<boolean>,
+        [number, string, boolean, string]
+      >(async () => true),
+      revokeMainUIReady: jest.fn<Promise<boolean>, [number, string]>(
+        async () => true,
+      ),
+      getRuntimeGeneration: jest.fn(async () => 21),
+    };
+    mockState.nativeModules = { OneKeyBootRecovery: iosMod };
+
+    // 1) Collapsible search header (iPhone loading): blur revokes without rerender, focus re-reports.
+    mockState.isBannerPending = true;
+    mockState.lazyContainerMounted = true;
+    mockState.windowControlsOffset = 0;
+    const collapsible = render(<MarketHomeV2 />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    act(() => {
+      mockState.lastMarketPageOnLayout?.({
+        nativeEvent: { layout: { width: 390, height: 44 } },
+      });
+    });
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+    const collapsibleToken = iosMod.markMainUIReadyWithToken.mock.calls[0][3];
+
+    // Native stack blur under freezeOnBlur: no rerender, mockState.isFocused stays true.
+    emitNavEvent('blur');
+    expect(mockState.isFocused).toBe(true);
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledWith(21, collapsibleToken);
+
+    // Refocus mints a fresh token without requiring a React commit.
+    emitNavEvent('focus');
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(2);
+    const collapsibleRefocusedToken =
+      iosMod.markMainUIReadyWithToken.mock.calls[1][3];
+    expect(collapsibleRefocusedToken).not.toBe(collapsibleToken);
+    collapsible.unmount();
+
+    // 2) Loaded content (iPhone, Travel Mode so only MarketHomeReadiness is active):
+    mockState.isBannerPending = false;
+    mockState.travelModeProfileKind = 'travel-mode';
+    mockState.lastMarketPageOnLayout = undefined;
+    const loaded = render(<MarketHomeV2 />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    act(() => {
+      mockState.lastMarketPageOnLayout?.({
+        nativeEvent: { layout: { width: 390, height: 844 } },
+      });
+    });
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(3);
+    const loadedToken = iosMod.markMainUIReadyWithToken.mock.calls[2][3];
+
+    emitNavEvent('blur');
+    expect(mockState.isFocused).toBe(true);
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledWith(21, loadedToken);
+
+    emitNavEvent('focus');
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(4);
+    const loadedRefocusedToken =
+      iosMod.markMainUIReadyWithToken.mock.calls[3][3];
+    expect(loadedRefocusedToken).not.toBe(loadedToken);
+    loaded.unmount();
+
+    // 3) Pinned search header (iPad window controls offset > 0, loading):
+    mockState.isBannerPending = true;
+    mockState.lazyContainerMounted = false;
+    mockState.travelModeProfileKind = 'standard';
+    mockState.windowControlsOffset = 68;
+    mockState.lastMarketPageOnLayout = undefined;
+    const pinned = render(<MarketHomeV2 isInTabLayout />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    act(() => {
+      mockState.lastMarketPageOnLayout?.({
+        nativeEvent: { layout: { width: 420, height: 52 } },
+      });
+    });
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(5);
+    const pinnedToken = iosMod.markMainUIReadyWithToken.mock.calls[4][3];
+
+    emitNavEvent('blur');
+    expect(mockState.isFocused).toBe(true);
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledWith(21, pinnedToken);
+
+    emitNavEvent('focus');
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(6);
+    const pinnedRefocusedToken =
+      iosMod.markMainUIReadyWithToken.mock.calls[5][3];
+    expect(pinnedRefocusedToken).not.toBe(pinnedToken);
+    pinned.unmount();
   });
 });

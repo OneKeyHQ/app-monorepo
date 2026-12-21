@@ -1,7 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { ReactNode } from 'react';
 
-import { useRoute } from '@react-navigation/native';
+import { NavigationContext, useRoute } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
 
 import {
@@ -26,6 +33,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IMarketCategoryToSelectResult } from '@onekeyhq/shared/src/logger/scopes/market/scenes/navigation';
 import { useIOSBootRecoveryMainUILayout } from '@onekeyhq/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout';
+import type { IBootRecoveryFocusNavigation } from '@onekeyhq/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout';
 import { useWindowControlsLeadingOffset } from '@onekeyhq/shared/src/modules/WindowControlsInsets';
 import { debugLandingLog } from '@onekeyhq/shared/src/performance/init';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -386,15 +394,18 @@ function MarketHomeCollapsibleSearchHeader({
   bootRecoverySource,
   bootRecoveryEnabled,
   canReport,
+  navigation,
 }: {
   bootRecoverySource: string;
   bootRecoveryEnabled: boolean;
   canReport: boolean;
+  navigation?: IBootRecoveryFocusNavigation;
 }) {
   const handleBootRecoveryLayout = useIOSBootRecoveryMainUILayout({
     source: bootRecoverySource,
     enabled: bootRecoveryEnabled,
     canReport,
+    navigation,
   });
 
   return (
@@ -413,16 +424,19 @@ function MarketHomeCollapsibleSearchHeader({
 function MarketHomeReadiness({
   source,
   canReport,
+  navigation,
   children,
 }: {
   source: string;
   canReport: boolean;
+  navigation?: IBootRecoveryFocusNavigation;
   children: ReactNode;
 }) {
   const handleBootRecoveryLayout = useIOSBootRecoveryMainUILayout({
     source,
     enabled: platformEnv.isNativeIOS,
     canReport,
+    navigation,
   });
 
   return (
@@ -436,11 +450,13 @@ function MarketHomeLayoutContent({
   isLayoutActive,
   searchHeader,
   bootRecoverySource,
+  bootRecoveryNavigation,
   isMarketHomeVisible,
 }: {
   isLayoutActive: boolean;
   searchHeader?: ReactNode;
   bootRecoverySource: string;
+  bootRecoveryNavigation?: IBootRecoveryFocusNavigation;
   isMarketHomeVisible: boolean;
 }) {
   const { isLoading: isBannerPending } = useMarketBannerState();
@@ -483,6 +499,7 @@ function MarketHomeLayoutContent({
         <MarketHomeReadiness
           source={bootRecoverySource}
           canReport={isMarketHomeVisible}
+          navigation={bootRecoveryNavigation}
         >
           {loadedContent}
         </MarketHomeReadiness>
@@ -497,11 +514,13 @@ function BaseMarketHomeLayout({
   freeze,
   searchHeader,
   bootRecoverySource,
+  bootRecoveryNavigation,
   isMarketHomeVisible,
 }: {
   freeze: boolean;
   searchHeader?: ReactNode;
   bootRecoverySource: string;
+  bootRecoveryNavigation?: IBootRecoveryFocusNavigation;
   isMarketHomeVisible: boolean;
 }) {
   const content = (
@@ -509,6 +528,7 @@ function BaseMarketHomeLayout({
       isLayoutActive={!freeze}
       searchHeader={searchHeader}
       bootRecoverySource={bootRecoverySource}
+      bootRecoveryNavigation={bootRecoveryNavigation}
       isMarketHomeVisible={isMarketHomeVisible}
     />
   );
@@ -528,6 +548,9 @@ function BaseMarketHomeLayout({
 }
 
 function BaseMarketHome({ isInTabLayout }: { isInTabLayout?: boolean }) {
+  const navigation = useContext(NavigationContext) as
+    | IBootRecoveryFocusNavigation
+    | undefined;
   const isFocused = useRouteIsFocused();
   // In the tab layout this is also the list beside a detail, which is then
   // the focused route.
@@ -579,6 +602,7 @@ function BaseMarketHome({ isInTabLayout }: { isInTabLayout?: boolean }) {
     source: bootRecoverySource,
     enabled: isSearchPinned && isMarketSearchActionable,
     canReport: isMarketHomeVisible,
+    navigation,
   });
   const collapsibleSearchHeader = useMemo(
     () => (
@@ -586,9 +610,15 @@ function BaseMarketHome({ isInTabLayout }: { isInTabLayout?: boolean }) {
         bootRecoverySource={bootRecoverySource}
         bootRecoveryEnabled={isMarketSearchActionable}
         canReport={isMarketHomeVisible}
+        navigation={navigation}
       />
     ),
-    [bootRecoverySource, isMarketSearchActionable, isMarketHomeVisible],
+    [
+      bootRecoverySource,
+      isMarketSearchActionable,
+      isMarketHomeVisible,
+      navigation,
+    ],
   );
 
   const nativeSearchHeader = isSearchPinned ? (
@@ -618,6 +648,7 @@ function BaseMarketHome({ isInTabLayout }: { isInTabLayout?: boolean }) {
           : undefined
       }
       bootRecoverySource={bootRecoverySource}
+      bootRecoveryNavigation={navigation}
       isMarketHomeVisible={isMarketHomeVisible}
     />
   );
