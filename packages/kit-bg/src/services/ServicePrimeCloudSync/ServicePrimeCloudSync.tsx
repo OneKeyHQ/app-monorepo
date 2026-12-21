@@ -124,6 +124,7 @@ import {
   extractSafeAccountSnapshotMetadata,
   extractSafeCloudSyncErrorInfo,
   extractSafeReconciliationContractFields,
+  formatCloudSyncItemFlags,
   logCloudSyncAccountSnapshotUnsupported,
   logCloudSyncApplyTiming,
   logCloudSyncCheckFailed,
@@ -4474,26 +4475,25 @@ class ServicePrimeCloudSync extends ServiceBase {
       }
       obsoletePoolCount = obsoleteKeys.length;
       if (obsoleteKeys.length && isCurrent()) {
-        let removed = false;
         const removeObsolete = async () => {
           try {
-            await db.removeCloudSyncPoolItems({ keys: obsoleteKeys });
-            removed = true;
+            await db.removeCloudSyncPoolItems({
+              keys: obsoleteKeys,
+              receipt: {
+                isCurrent,
+                onCommitted: (committedKeys) => {
+                  for (const key of committedKeys) removedKeySet.add(key);
+                },
+              },
+            });
           } catch (error) {
             removePoolFailed = true;
             errorUtils.autoPrintErrorIgnore(error);
           }
         };
-        if (withWriteLock) {
-          await withWriteLock(removeObsolete);
-        } else {
-          await removeObsolete();
-        }
-        if (removed) {
-          for (const key of obsoleteKeys) {
-            removedKeySet.add(key);
-          }
-        }
+        if (withWriteLock) await withWriteLock(removeObsolete);
+        else await removeObsolete();
+        if (removedKeySet.size < obsoleteKeys.length) removePoolFailed = true;
       }
     }
     if (!activePwdHash || !isCurrent()) return;
@@ -4501,113 +4501,91 @@ class ServicePrimeCloudSync extends ServiceBase {
     const storedIssues = await simpleDb.cloudSyncAccountIssues
       ?.getRawData?.()
       .catch(() => null);
-    const storedIssueSpaceMatches = Boolean(
+    const spaceMatches = Boolean(
       storedIssues && storedIssues.spaceId === activePwdHash,
     );
-    const activeIssues =
-      storedIssueSpaceMatches && storedIssues?.issues
-        ? storedIssues.issues
-        : undefined;
-    const storedIssueEntries = activeIssues ? Object.entries(activeIssues) : [];
-    const storedNeedsUpdateBefore = storedIssueEntries.filter(
-      ([, issue]) => issue === 'needsUpdate',
+    const entries =
+      spaceMatches && storedIssues?.issues
+        ? Object.entries(storedIssues.issues)
+        : [];
+    const storedNeedsUpdate = entries.filter(
+      ([, v]) => v === 'needsUpdate',
     ).length;
-    const currentAtomConfig = await primeCloudSyncPersistAtom
-      .get()
-      .catch(() => undefined);
-    const atomNeedsUpdateBefore =
-      currentAtomConfig?.publicAccountSnapshotStatus?.needsUpdate ?? 0;
-    let prunedOrphanIssueCount = 0;
-    let prunedNeedsUpdateCount = 0;
-    let atomRefreshed = false;
+    const atomNeedsUpdate =
+      (await primeCloudSyncPersistAtom.get().catch(() => undefined))
+        ?.publicAccountSnapshotStatus?.needsUpdate ?? 0;
+    // Check across the full Account pool so retained foreign-pwdHash handoff rows keep their issues.
     const remainingAccountById = new Map<string, IDBCloudSyncItem>();
     for (const row of poolItems) {
       if (
         row.dataType === EPrimeCloudSyncDataType.Account &&
-        (!row.pwdHash || row.pwdHash === activePwdHash) &&
         !removedKeySet.has(row.id)
       ) {
         remainingAccountById.set(row.id, row);
       }
     }
-    const staleIssueEntries = activeIssues
-      ? storedIssueEntries.filter(([id]) => !remainingAccountById.has(id))
-      : [];
-    prunedOrphanIssueCount = staleIssueEntries.length;
-    prunedNeedsUpdateCount = staleIssueEntries.filter(
-      ([, issue]) => issue === 'needsUpdate',
-    ).length;
-    const remainingNeedsUpdateAfter = Math.max(
-      0,
-      storedNeedsUpdateBefore - prunedNeedsUpdateCount,
+    const staleEntries = entries.filter(
+      ([id]) => !remainingAccountById.has(id),
     );
-    if (staleIssueEntries.length && isCurrent()) {
-      await this.publishPublicAccountSnapshotStatus({
-        syncCredential,
-        updates: staleIssueEntries.map(([id]) => ({ id })),
-      });
+    const prunedNeedsUpdate = staleEntries.filter(
+      ([, v]) => v === 'needsUpdate',
+    ).length;
+    const remainingNeedsUpdate = Math.max(
+      0,
+      storedNeedsUpdate - prunedNeedsUpdate,
+    );
+    let atomRefreshed = false;
+    const publishCleanup = async (updates: { id: string }[]) => {
+      try {
+        await this.publishPublicAccountSnapshotStatus({
+          syncCredential,
+          updates,
+        });
+        return true;
+      } catch (error) {
+        errorUtils.autoPrintErrorIgnore(error);
+        return false;
+      }
+    };
+    if (staleEntries.length && isCurrent()) {
+      await publishCleanup(staleEntries.map(([id]) => ({ id })));
     } else if (
-      atomNeedsUpdateBefore > 0 &&
-      remainingNeedsUpdateAfter === 0 &&
+      atomNeedsUpdate > 0 &&
+      remainingNeedsUpdate === 0 &&
       isCurrent()
     ) {
-      await this.publishPublicAccountSnapshotStatus({
-        syncCredential,
-        updates: [],
-      });
-      atomRefreshed = true;
+      atomRefreshed = await publishCleanup([]);
     }
-
-    let remainingNeedsUpdateLocalSceneUpdatedCount = 0;
-    let remainingNeedsUpdatePendingDeletionCount = 0;
-    let remainingNeedsUpdateEmptyRawKeyCount = 0;
-    let remainingNeedsUpdateV4RawKeyCount = 0;
-    let remainingNeedsUpdateLegacyRawKeyCount = 0;
-    if (remainingNeedsUpdateAfter > 0 && activeIssues) {
-      for (const [id, issue] of storedIssueEntries) {
-        if (issue !== 'needsUpdate') continue;
-        const row = remainingAccountById.get(id);
+    const remainingFlags = remainingNeedsUpdate
+      ? { sceneUpdated: 0, pendingDel: 0, emptyKey: 0, v4Key: 0, legacyKey: 0 }
+      : undefined;
+    if (remainingFlags) {
+      for (const [id, v] of entries) {
+        const row =
+          v === 'needsUpdate' ? remainingAccountById.get(id) : undefined;
         if (!row) continue;
-        if (row.localSceneUpdated) {
-          remainingNeedsUpdateLocalSceneUpdatedCount += 1;
-        }
-        if (row.pendingPublicAccountDeletionAt) {
-          remainingNeedsUpdatePendingDeletionCount += 1;
-        }
-        if (!row.rawKey) {
-          remainingNeedsUpdateEmptyRawKeyCount += 1;
-        } else if (
-          row.rawKey.startsWith(WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX)
-        ) {
-          remainingNeedsUpdateV4RawKeyCount += 1;
-        } else if (row.rawKey.startsWith(legacyScatteredPrefix)) {
-          remainingNeedsUpdateLegacyRawKeyCount += 1;
-        }
+        if (row.localSceneUpdated) remainingFlags.sceneUpdated += 1;
+        if (row.pendingPublicAccountDeletionAt) remainingFlags.pendingDel += 1;
+        if (!row.rawKey) remainingFlags.emptyKey += 1;
+        else if (row.rawKey.startsWith(WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX))
+          remainingFlags.v4Key += 1;
+        else if (row.rawKey.startsWith(legacyScatteredPrefix))
+          remainingFlags.legacyKey += 1;
       }
     }
-
     logCloudSyncLegacyCleanup({
-      localPoolTotalCount: poolItems.length,
-      obsoletePoolCount,
-      removedObsoletePoolCount: removedKeySet.size,
-      removePoolFailed,
-      storedIssueSpaceMatches,
-      storedIssueCountBefore: storedIssueEntries.length,
-      storedNeedsUpdateBefore,
-      atomNeedsUpdateBefore,
+      poolCount: poolItems.length,
+      obsoleteCount: obsoletePoolCount,
+      removedCount: removedKeySet.size,
+      removeFailed: removePoolFailed,
+      spaceMatches,
+      storedNeedsUpdate,
+      atomNeedsUpdate,
       ...(atomRefreshed ? { atomRefreshed } : {}),
-      prunedOrphanIssueCount,
-      prunedNeedsUpdateCount,
-      remainingNeedsUpdateAfter,
-      ...(remainingNeedsUpdateAfter > 0
-        ? {
-            remainingNeedsUpdateLocalSceneUpdatedCount,
-            remainingNeedsUpdatePendingDeletionCount,
-            remainingNeedsUpdateEmptyRawKeyCount,
-            remainingNeedsUpdateV4RawKeyCount,
-            remainingNeedsUpdateLegacyRawKeyCount,
-          }
-        : {}),
+      prunedCount: staleEntries.length,
+      prunedNeedsUpdate,
+      remainingNeedsUpdate,
+      ...(remainingFlags ? { remainingFlags } : {}),
     });
   }
 
@@ -5736,18 +5714,20 @@ class ServicePrimeCloudSync extends ServiceBase {
           networkRequests,
         });
       const reconciliationFinishedAt = Date.now();
-      const partialReasons: string[] = [];
-      if (state.status === 'partial') {
-        if (hasPendingAccountWork) partialReasons.push('pendingAccountWork');
-        if (unknownTie) partialReasons.push('unknownTie');
-        if (Boolean(onManualResult) && reportOriginalPartial) {
-          partialReasons.push('deferredWalletName');
-        }
-        if (unresolvedCrossSpaceKeys.size > 0) {
-          partialReasons.push('crossSpaceConflict');
-        }
-      }
-      const accountIssuesSummary = currentConfig.publicAccountSnapshotStatus;
+      const partialReasons =
+        state.status === 'partial'
+          ? [
+              ...(hasPendingAccountWork ? ['pendingAccountWork'] : []),
+              ...(unknownTie ? ['unknownTie'] : []),
+              ...(Boolean(onManualResult) && reportOriginalPartial
+                ? ['deferredWalletName']
+                : []),
+              ...(unresolvedCrossSpaceKeys.size > 0
+                ? ['crossSpaceConflict']
+                : []),
+            ]
+          : [];
+      const iss = currentConfig.publicAccountSnapshotStatus;
       logCloudSyncReconciliationFinished({
         status: state.status,
         reason: state.reason ?? result.reason,
@@ -5769,12 +5749,14 @@ class ServicePrimeCloudSync extends ServiceBase {
         foreignLiveProbeCount: liveProbes.length,
         boundedCheckUnsupported: this.boundedCheckUnsupported,
         manualSync: Boolean(onManualResult),
-        ...(accountIssuesSummary
+        ...(iss
           ? {
-              accountIssueNeedsUpdateCount: accountIssuesSummary.needsUpdate,
-              accountIssuePendingCount: accountIssuesSummary.pending,
-              accountIssueConflictCount: accountIssuesSummary.conflicts,
-              accountIssueRejectedCount: accountIssuesSummary.rejected,
+              accountIssues: {
+                needsUpdate: iss.needsUpdate,
+                pending: iss.pending,
+                conflicts: iss.conflicts,
+                rejected: iss.rejected,
+              },
             }
           : {}),
         ...(partialReasons.length ? { partialReasons } : {}),
@@ -7701,10 +7683,7 @@ class ServicePrimeCloudSync extends ServiceBase {
             if (error instanceof PublicAccountSnapshotUnsupportedError) {
               logCloudSyncAccountSnapshotUnsupported({
                 source: 'pendingDeletion',
-                isDeleted: Boolean(item.isDeleted),
-                serverUploaded: Boolean(item.serverUploaded),
-                localSceneUpdated: Boolean(item.localSceneUpdated),
-                hasRawKey: Boolean(item.rawKey),
+                itemFlags: formatCloudSyncItemFlags(item),
               });
             }
             issueUpdates.push({
@@ -7839,21 +7818,16 @@ class ServicePrimeCloudSync extends ServiceBase {
         }
       } catch (error) {
         if (error instanceof PublicAccountSnapshotUnsupportedError) {
-          let rawDataJsonForDiagnostic: unknown;
+          let parsedRaw: unknown;
           try {
-            rawDataJsonForDiagnostic = item.rawData
-              ? JSON.parse(item.rawData)
-              : undefined;
+            parsedRaw = item.rawData ? JSON.parse(item.rawData) : undefined;
           } catch {
-            rawDataJsonForDiagnostic = undefined;
+            parsedRaw = undefined;
           }
           logCloudSyncAccountSnapshotUnsupported({
             source: 'fillingMissingData',
-            ...extractSafeAccountSnapshotMetadata(rawDataJsonForDiagnostic),
-            isDeleted: Boolean(item.isDeleted),
-            serverUploaded: Boolean(item.serverUploaded),
-            localSceneUpdated: Boolean(item.localSceneUpdated),
-            hasRawKey: Boolean(item.rawKey),
+            ...extractSafeAccountSnapshotMetadata(parsedRaw),
+            itemFlags: formatCloudSyncItemFlags(item),
           });
           issueUpdates.push({ id: item.id, issue: 'needsUpdate' });
           continue;

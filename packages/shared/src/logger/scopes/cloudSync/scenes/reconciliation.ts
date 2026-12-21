@@ -78,10 +78,7 @@ export type ICloudSyncReconciliationFinishedLog = {
   foreignLiveProbeCount: number;
   boundedCheckUnsupported: boolean;
   manualSync: boolean;
-  accountIssueNeedsUpdateCount?: number;
-  accountIssuePendingCount?: number;
-  accountIssueConflictCount?: number;
-  accountIssueRejectedCount?: number;
+  accountIssues?: Record<string, number>;
   partialReasons?: string[];
   transportFailure?: string;
   nextRetryDelayMs?: number;
@@ -89,38 +86,29 @@ export type ICloudSyncReconciliationFinishedLog = {
 };
 
 export type ICloudSyncLegacyCleanupLog = {
-  localPoolTotalCount: number;
-  obsoletePoolCount: number;
-  removedObsoletePoolCount: number;
-  removePoolFailed: boolean;
-  storedIssueSpaceMatches: boolean;
-  storedIssueCountBefore: number;
-  storedNeedsUpdateBefore: number;
-  atomNeedsUpdateBefore?: number;
+  poolCount: number;
+  obsoleteCount: number;
+  removedCount: number;
+  removeFailed: boolean;
+  spaceMatches: boolean;
+  storedNeedsUpdate: number;
+  atomNeedsUpdate: number;
   atomRefreshed?: boolean;
-  prunedOrphanIssueCount: number;
-  prunedNeedsUpdateCount: number;
-  remainingNeedsUpdateAfter?: number;
-  remainingNeedsUpdateLocalSceneUpdatedCount?: number;
-  remainingNeedsUpdatePendingDeletionCount?: number;
-  remainingNeedsUpdateEmptyRawKeyCount?: number;
-  remainingNeedsUpdateV4RawKeyCount?: number;
-  remainingNeedsUpdateLegacyRawKeyCount?: number;
+  prunedCount: number;
+  prunedNeedsUpdate: number;
+  remainingNeedsUpdate: number;
+  remainingFlags?: Record<string, number>;
   suppressedCount?: number;
 };
 
 export type ICloudSyncAccountSnapshotUnsupportedLog = {
   source: 'syncToScene' | 'fillingMissingData' | 'pendingDeletion';
-  snapshotSchema?: string;
-  snapshotVersion?: number;
-  capabilityCount?: number;
-  firstCapability?: string;
+  schema?: string;
+  version?: number;
+  cap?: string;
   walletKind?: string;
-  accountImpl?: string;
-  isDeleted: boolean;
-  serverUploaded: boolean;
-  localSceneUpdated: boolean;
-  hasRawKey: boolean;
+  impl?: string;
+  itemFlags: string;
   suppressedCount?: number;
 };
 

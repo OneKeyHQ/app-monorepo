@@ -25,6 +25,7 @@ import { EIndexedDBBucketNames } from '../../../dbs/local/types';
 import { logHardwareCloudSyncDiagnostic } from '../../ServiceKeylessCloudSync/hardwareCloudSyncLog';
 import {
   extractSafeAccountSnapshotMetadata,
+  formatCloudSyncItemFlags,
   logCloudSyncAccountSnapshotUnsupported,
 } from '../cloudSyncDiagnosticLog';
 import cloudSyncItemBuilder from '../cloudSyncItemBuilder';
@@ -1382,10 +1383,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
           logCloudSyncAccountSnapshotUnsupported({
             source: 'syncToScene',
             ...extractSafeAccountSnapshotMetadata(rawDataJsonForDiagnostic),
-            isDeleted: Boolean(item.isDeleted),
-            serverUploaded: Boolean(item.serverUploaded),
-            localSceneUpdated: Boolean(item.localSceneUpdated),
-            hasRawKey: Boolean(item.rawKey),
+            itemFlags: formatCloudSyncItemFlags(item),
           });
         } else {
           rejected += 1;

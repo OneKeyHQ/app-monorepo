@@ -310,7 +310,7 @@ describe('cloudSyncDiagnosticLog', () => {
     expect(spy).toHaveBeenCalledTimes(1);
   });
 
-  it('extracts only safe snapshot metadata without leaking addresses, keys, or names', () => {
+  it('extracts only allowlisted snapshot metadata and redacts sensitive values placed inside metadata fields', () => {
     const metadata = extractSafeAccountSnapshotMetadata({
       dataType: EPrimeCloudSyncDataType.Account,
       rawKey: 'Account >> public-account:secret-key',
@@ -335,19 +335,36 @@ describe('cloudSyncDiagnosticLog', () => {
     });
 
     expect(metadata).toEqual({
-      snapshotSchema: 'onekey-public-account',
-      snapshotVersion: 5,
-      capabilityCount: 2,
-      firstCapability: 'wallet-accounts-v5',
+      schema: 'onekey-public-account',
+      version: 5,
+      cap: 'wallet-accounts-v5',
       walletKind: 'hardware',
-      accountImpl: 'evm',
+      impl: 'evm',
     });
-    const serialized = JSON.stringify(metadata);
+
+    const hostile = extractSafeAccountSnapshotMetadata({
+      payload: {
+        publicAccountSnapshot: {
+          schema: '0x1234567890abcdef1234567890abcdef12345678',
+          version: 9,
+          capabilities: ['a'.repeat(64)],
+          wallet: { kind: 'secret-wallet-name' },
+          account: { impl: 'MySavingsAccount' },
+        },
+      },
+    });
+    expect(hostile).toEqual({
+      schema: 'unknown',
+      version: 9,
+      cap: 'unknown',
+      walletKind: 'other',
+      impl: 'unknown',
+    });
+    const serialized = JSON.stringify({ metadata, hostile });
     expect(serialized).not.toContain('secret');
     expect(serialized).not.toContain('0x1234567890abcdef');
-    expect(serialized).not.toContain('deadbeef');
-    expect(serialized).not.toContain('xpub');
-    expect(serialized).not.toContain('Vault');
+    expect(serialized).not.toContain('a'.repeat(64));
+    expect(serialized).not.toContain('MySavingsAccount');
   });
 
   it('skips legacyCleanup log when idle and emits when cleanup or needsUpdate occurs', () => {
@@ -362,45 +379,39 @@ describe('cloudSyncDiagnosticLog', () => {
       .mockImplementation(() => ({}) as never);
 
     logCloudSyncLegacyCleanup({
-      localPoolTotalCount: 20,
-      obsoletePoolCount: 0,
-      removedObsoletePoolCount: 0,
-      removePoolFailed: false,
-      storedIssueSpaceMatches: true,
-      storedIssueCountBefore: 0,
-      storedNeedsUpdateBefore: 0,
-      atomNeedsUpdateBefore: 0,
-      prunedOrphanIssueCount: 0,
-      prunedNeedsUpdateCount: 0,
-      remainingNeedsUpdateAfter: 0,
+      poolCount: 20,
+      obsoleteCount: 0,
+      removedCount: 0,
+      removeFailed: false,
+      spaceMatches: true,
+      storedNeedsUpdate: 0,
+      atomNeedsUpdate: 0,
+      prunedCount: 0,
+      prunedNeedsUpdate: 0,
+      remainingNeedsUpdate: 0,
     });
     expect(cleanupSpy).not.toHaveBeenCalled();
 
     logCloudSyncLegacyCleanup({
-      localPoolTotalCount: 20,
-      obsoletePoolCount: 2,
-      removedObsoletePoolCount: 2,
-      removePoolFailed: false,
-      storedIssueSpaceMatches: true,
-      storedIssueCountBefore: 3,
-      storedNeedsUpdateBefore: 2,
-      atomNeedsUpdateBefore: 2,
-      prunedOrphanIssueCount: 2,
-      prunedNeedsUpdateCount: 2,
-      remainingNeedsUpdateAfter: 0,
+      poolCount: 20,
+      obsoleteCount: 2,
+      removedCount: 2,
+      removeFailed: false,
+      spaceMatches: true,
+      storedNeedsUpdate: 2,
+      atomNeedsUpdate: 2,
+      prunedCount: 2,
+      prunedNeedsUpdate: 2,
+      remainingNeedsUpdate: 0,
     });
     expect(cleanupSpy).toHaveBeenCalledTimes(1);
 
     logCloudSyncAccountSnapshotUnsupported({
       source: 'syncToScene',
-      snapshotSchema: 'onekey-public-account',
-      snapshotVersion: 5,
-      capabilityCount: 1,
-      firstCapability: 'wallet-accounts-v5',
-      isDeleted: false,
-      serverUploaded: true,
-      localSceneUpdated: false,
-      hasRawKey: false,
+      schema: 'onekey-public-account',
+      version: 5,
+      cap: 'wallet-accounts-v5',
+      itemFlags: 'up',
     });
     expect(unsupportedSpy).toHaveBeenCalledTimes(1);
   });

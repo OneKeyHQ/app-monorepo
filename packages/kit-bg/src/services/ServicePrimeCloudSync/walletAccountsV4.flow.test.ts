@@ -818,12 +818,24 @@ describe('wallet-accounts-v4 integration', () => {
       isDeleted: false,
     } as unknown as IDBCloudSyncItem;
 
+    const foreignHandoffRow = {
+      id: 'foreign-handoff-pending-account',
+      dataType: EPrimeCloudSyncDataType.Account,
+      rawKey: '',
+      data: 'cipher-foreign',
+      rawData: '',
+      dataTime: 1500,
+      pwdHash: 'other-space-pwd-hash',
+      serverUploaded: true,
+      localSceneUpdated: false,
+      isDeleted: false,
+    } as unknown as IDBCloudSyncItem;
     const atomSpy = jest
       .spyOn(primeCloudSyncPersistAtom, 'get')
       .mockResolvedValue({
         publicAccountSnapshotStatus: {
           needsUpdate: 2,
-          pending: 1,
+          pending: 2,
           conflicts: 0,
           rejected: 0,
           added: 0,
@@ -839,10 +851,21 @@ describe('wallet-accounts-v4 integration', () => {
             [unownedStaleRow.id]: 'needsUpdate',
             'already-removed-orphan-id': 'needsUpdate',
             [liveOwnedRow.id]: 'pending',
+            [foreignHandoffRow.id]: 'pending',
           },
         })),
       } as unknown as typeof simpleDb.cloudSyncAccountIssues);
-    const removeCloudSyncPoolItems = jest.fn(async () => undefined);
+    const removeCloudSyncPoolItems = jest.fn(
+      async ({
+        keys,
+        receipt,
+      }: {
+        keys: string[];
+        receipt?: { onCommitted: (committedKeys: string[]) => void };
+      }) => {
+        receipt?.onCommitted(keys);
+      },
+    );
     const publishPublicAccountSnapshotStatus = jest.fn(
       async (_params: {
         syncCredential: ICloudSyncCredential;
@@ -856,7 +879,7 @@ describe('wallet-accounts-v4 integration', () => {
         },
       },
       getAllLocalSyncItems: jest.fn(async () => ({
-        items: [unownedStaleRow, liveOwnedRow],
+        items: [unownedStaleRow, liveOwnedRow, foreignHandoffRow],
       })),
       collectKnownLocalAccountSyncKeys: jest.fn(
         async () => new Set<string>([liveOwnedRow.id]),
@@ -877,9 +900,11 @@ describe('wallet-accounts-v4 integration', () => {
         isCurrent: () => true,
       });
 
-      expect(removeCloudSyncPoolItems).toHaveBeenCalledWith({
-        keys: [unownedStaleRow.id],
-      });
+      expect(removeCloudSyncPoolItems).toHaveBeenCalledWith(
+        expect.objectContaining({
+          keys: [unownedStaleRow.id],
+        }),
+      );
       expect(publishPublicAccountSnapshotStatus).toHaveBeenCalledTimes(1);
       expect(publishPublicAccountSnapshotStatus).toHaveBeenCalledWith({
         syncCredential: TEST_CREDENTIAL,
@@ -897,7 +922,7 @@ describe('wallet-accounts-v4 integration', () => {
     }
   });
 
-  it('retains needsUpdate issue if removeCloudSyncPoolItems fails, while still clearing already-orphaned IDs', async () => {
+  it('retains needsUpdate issue when removeCloudSyncPoolItems resolves without commit receipt and does not abort on publish failure', async () => {
     const pwdHash = TEST_CREDENTIAL.keylessCredential?.pwdHash ?? '';
     const unownedStaleRow = {
       id: 'unowned-failed-remove',
@@ -935,14 +960,15 @@ describe('wallet-accounts-v4 integration', () => {
           },
         })),
       } as unknown as typeof simpleDb.cloudSyncAccountIssues);
-    const removeCloudSyncPoolItems = jest.fn(async () => {
-      throw new OneKeyLocalError('db write failed');
-    });
+    // Simulate LocalDbBase.txRemoveCloudSyncPoolItems swallowing DB error and resolving without onCommitted.
+    const removeCloudSyncPoolItems = jest.fn(async () => undefined);
     const publishPublicAccountSnapshotStatus = jest.fn(
       async (_params: {
         syncCredential: ICloudSyncCredential;
         updates: { id: string; issue?: string }[];
-      }) => undefined,
+      }) => {
+        throw new OneKeyLocalError('status write failed');
+      },
     );
     const fakeService = {
       backgroundApi: {
