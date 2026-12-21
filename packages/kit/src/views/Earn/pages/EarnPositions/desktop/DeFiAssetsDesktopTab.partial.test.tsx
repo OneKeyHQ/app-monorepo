@@ -21,6 +21,27 @@ jest.mock('@onekeyhq/components', () => ({
     </button>
   ),
   Spinner: () => <div>loading</div>,
+  // The product's empty state, showing what it was given
+  Empty: ({
+    testID,
+    illustration,
+    title,
+    buttonProps,
+  }: {
+    testID?: string;
+    illustration?: string;
+    title?: React.ReactNode;
+    buttonProps?: { onPress?: () => void; children?: React.ReactNode };
+  }) => (
+    <div data-testid={testID} data-illustration={illustration}>
+      <span>{title}</span>
+      {buttonProps ? (
+        <button type="button" onClick={buttonProps.onPress}>
+          {buttonProps.children}
+        </button>
+      ) : null}
+    </div>
+  ),
   SizableText: ({ children }: { children?: React.ReactNode }) => (
     <span>{children}</span>
   ),
@@ -150,7 +171,7 @@ it('does not show empty or loading when the market data is unavailable', () => {
   expect(screen.queryByText('total overview')).toBeNull();
 });
 
-it('uses the desktop empty design off native and the list ghost rows on native, leaving loading and error unchanged', () => {
+it("uses the desktop empty design off native and the product's empty state on native, leaving loading and error unchanged", () => {
   const props = { protocols: [], pendingCountByProvider: {} };
   const view = render(<DeFiAssetsDesktopTab {...props} isLoading />);
   expect(screen.getByText('loading')).toBeTruthy();
@@ -178,10 +199,12 @@ it('uses the desktop empty design off native and the list ghost rows on native, 
   expect(screen.queryByTestId('earn-desktop-portfolio-empty')).toBeNull();
   platformEnv.isNative = true;
   view.rerender(<DeFiAssetsDesktopTab {...props} isLoading={false} />);
-  // Ghost rows and one line, as every Earn list, not the old illustration
-  // (GLOBAL-09)
-  expect(screen.getByTestId('earn-list-empty')).toBeTruthy();
-  expect(screen.getByTestId('earn-empty-ghost')).toBeTruthy();
+  // As every Earn list: its picture over one line, and no rows drawn as
+  // outlines, which read as a list still loading
+  expect(screen.getByTestId('earn-list-empty').dataset.illustration).toBe(
+    'BlockCoins',
+  );
+  expect(screen.queryByTestId('earn-empty-ghost')).toBeNull();
   expect(screen.getByText('earn_no_assets_deposited')).toBeTruthy();
   expect(screen.queryByTestId('earn-desktop-portfolio-empty')).toBeNull();
   const onClear = jest.fn();
