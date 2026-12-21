@@ -1329,12 +1329,27 @@ test('verifyMobileApprovalProvenance verifies CODEOWNERS authority, rejects bypa
     '/.github/ @OneKeyHQ/big-fe-reviewer',
   ].join('\n');
 
-  // Verify CODEOWNERS last-match-wins resolution on real repo CODEOWNERS too
-  const resolvedOwners = resolveCodeownersForPath(
-    sampleCodeowners,
-    approvalPath,
+  // Verify CODEOWNERS last-match-wins & wildcard resolution against real repo .github/CODEOWNERS
+  const realCodeowners = fs.readFileSync(
+    path.join(REPO_ROOT, '.github/CODEOWNERS'),
+    'utf8',
   );
+  const resolvedOwners = resolveCodeownersForPath(realCodeowners, approvalPath);
   assert.deepEqual(resolvedOwners.teamOwners, ['onekeyhq/big-fe-reviewer']);
+  assert.equal(resolvedOwners.matchedPattern, '/.github/');
+
+  const privateKeyOwners = resolveCodeownersForPath(
+    realCodeowners,
+    'packages/core/src/MyPrivateKeyHelper.ts',
+  );
+  assert.equal(privateKeyOwners.matchedPattern, '*PrivateKey*.ts');
+  assert.deepEqual(privateKeyOwners.teamOwners, ['onekeyhq/big-fe-reviewer']);
+
+  const nonMatchingPrivateKey = resolveCodeownersForPath(
+    realCodeowners,
+    'packages/core/src/MyPrivateKeyHelper.js',
+  );
+  assert.notEqual(nonMatchingPrivateKey.matchedPattern, '*PrivateKey*.ts');
 
   const makeMockGh =
     (overrides = {}) =>

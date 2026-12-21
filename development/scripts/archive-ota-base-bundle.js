@@ -1090,7 +1090,7 @@ function createGhApiHelpers(execFileSyncImpl = execFileSync) {
 }
 
 function escapeRegExpSegment(text) {
-  return text.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function codeownersPatternToRegex(rawPattern) {
@@ -1107,7 +1107,7 @@ function codeownersPatternToRegex(rawPattern) {
       if (segment === '**') return '.*';
       return escapeRegExpSegment(segment)
         .replace(/\\\*/g, '[^/]*')
-        .replace(/\?/g, '[^/]');
+        .replace(/\\\?/g, '[^/]');
     })
     .join('/');
   const prefix = anchored ? '^' : '(?:^|/)';
