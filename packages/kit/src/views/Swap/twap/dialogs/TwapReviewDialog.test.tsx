@@ -421,6 +421,18 @@ describe('native TWAP wrap', () => {
     await finishPendingWrap();
   });
 
+  it('chains the wrap nonce only during the original execution', async () => {
+    mockReceipt.mockResolvedValue(ESwapTxHistoryStatus.SUCCESS);
+    await submit();
+    expect(mockBuild.mock.calls.at(-1)?.[0].prevNonce).toBe(43);
+  });
+
+  it('lets the background refresh the nonce when another transfer can have landed between clicks', async () => {
+    await submit();
+    await finishPendingWrap();
+    expect(mockBuild.mock.calls.at(-1)?.[0].prevNonce).toBeUndefined();
+  });
+
   it('retries only creation after the wrap succeeds and creation fails', async () => {
     mockReceipt.mockResolvedValue(ESwapTxHistoryStatus.SUCCESS);
     mockSend.mockRejectedValueOnce(new Error('Create failed'));

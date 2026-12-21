@@ -1075,8 +1075,6 @@ const SwapActionsState = ({
           swapToAnotherAccountSwitchOn: settings.swapToAnotherAccountSwitchOn,
         };
       });
-      setRecipientEnabled(nextSettings.swapToAnotherAccountSwitchOn);
-
       cleanQuoteInterval();
       closeQuoteEvent(quoteActionLock.quoteRequestId);
       setSwapManualSelectQuoteProvider(undefined);
@@ -1087,6 +1085,8 @@ const SwapActionsState = ({
         swapToAnotherAccountSwitchOn &&
         !nextSettings.swapToAnotherAccountSwitchOn
       ) {
+        // Preserving an enabled switch must not claim another window's recipient.
+        setRecipientEnabled(false);
         return;
       }
 

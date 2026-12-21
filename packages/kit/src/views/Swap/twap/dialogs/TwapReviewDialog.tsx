@@ -781,8 +781,9 @@ function TwapReviewDialogContent({
               wrappedInfo: getWrapInfo(plan.wrappedToken),
             }));
           if (!mountedRef.current) return;
-          broadcastWrap.current = wrapRes;
-          lastBroadcastNonce = wrapRes.nonce ?? lastBroadcastNonce;
+          // onSubmission keeps the hash across clicks. Another transfer can
+          // consume the next nonce before this review resumes.
+          if (!previous) lastBroadcastNonce = wrapRes.nonce;
           const readWrap = () => readWrapReceipt(wrapRes.txid, wrapAttemptId);
           let state = previous?.replay ? await readWrap() : undefined;
           if (!mountedRef.current) return;
