@@ -43,6 +43,12 @@ function NoEvmAddressHintView({ wallet, onCreated }: INoEvmAddressHintProps) {
         const ready = await ensureLedgerCoreAppsReady({
           walletId: wallet.id,
           requiredApps: ['Ethereum'],
+          title: intl.formatMessage({
+            id: ETranslations.referral_ledger_eth_app__title,
+          }),
+          description: intl.formatMessage({
+            id: ETranslations.referral_ledger_eth_app__desc,
+          }),
         }).catch(() => undefined);
         // An unreachable device still gets the install offer from the create
         // flow itself; only a declined install stops here.
@@ -68,7 +74,7 @@ function NoEvmAddressHintView({ wallet, onCreated }: INoEvmAddressHintProps) {
     } finally {
       isCreatingRef.current = false;
     }
-  }, [needsEthereumApp, wallet.id, createAddress, onCreated]);
+  }, [needsEthereumApp, wallet.id, createAddress, onCreated, intl]);
 
   return (
     <XStack gap="$3" alignItems="center" flexWrap="wrap">
@@ -83,11 +89,9 @@ function NoEvmAddressHintView({ wallet, onCreated }: INoEvmAddressHintProps) {
         onPress={onPress}
       >
         {needsEthereumApp
-          ? intl.formatMessage(
-              { id: ETranslations.hardware_third_party_install_app__title },
-              // Ledger's own name; "Install Ethereum" reads as the coin.
-              { appName: 'Ethereum App' },
-            )
+          ? intl.formatMessage({
+              id: ETranslations.referral_ledger_install_eth_app__action,
+            })
           : intl.formatMessage({ id: ETranslations.global_create_address })}
       </SizableText>
     </XStack>

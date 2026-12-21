@@ -507,7 +507,7 @@ export function InviteCodeDialog({
 
   // Normal state with wallet selector and form
   return (
-    <YStack mt="$-3">
+    <YStack>
       <YStack pb="$5" gap="$1.5">
         <SizableText size="$bodyMdMedium">
           {intl.formatMessage({
@@ -639,12 +639,12 @@ export function InviteCodeDialog({
                 )}
           </SizableText>
         ) : null}
+        <SizableText size="$bodyMd" color="$textSubdued">
+          {intl.formatMessage({
+            id: ETranslations.referral_wallet_code_desc,
+          })}
+        </SizableText>
       </YStack>
-      <SizableText mt="$3" size="$bodyMd" color="$textSubdued">
-        {intl.formatMessage({
-          id: ETranslations.referral_wallet_code_desc,
-        })}
-      </SizableText>
       <Dialog.Footer
         showCancelButton={false}
         onConfirm={handleConfirm}

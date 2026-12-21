@@ -13,8 +13,7 @@ const mockEnsureLedgerCoreAppsReady = jest.fn<Promise<unknown>, unknown[]>();
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({
-    formatMessage: ({ id }: { id: string }, values?: Record<string, string>) =>
-      values?.appName ? `${id}:${values.appName}` : id,
+    formatMessage: ({ id }: { id: string }) => id,
   }),
 }));
 
@@ -90,9 +89,9 @@ async function tapAction(wallet: IDBWallet) {
 describe('NoEvmAddressHint', () => {
   it.each([
     [
-      'Install Ethereum on a Ledger',
+      'Install Ethereum App on Ledger',
       ledger,
-      'hardware_third_party_install_app__title:Ethereum App',
+      'referral_ledger_install_eth_app__action',
     ],
     ['Create address elsewhere', trezor, 'global.create_address'],
   ])('labels the action %s', (_case, wallet, label) => {
@@ -104,9 +103,12 @@ describe('NoEvmAddressHint', () => {
 
   it('offers a Ledger its Ethereum app, then adds the first EVM address', async () => {
     await expect(tapAction(ledger)).resolves.toBe(true);
+    // The install dialog says why the app is needed and that binding goes on.
     expect(mockEnsureLedgerCoreAppsReady).toHaveBeenCalledWith({
       walletId: 'hw-ledger',
       requiredApps: ['Ethereum'],
+      title: 'referral_ledger_eth_app__title',
+      description: 'referral_ledger_eth_app__desc',
     });
     expect(mockCreateAddress).toHaveBeenCalledWith({
       num: 0,

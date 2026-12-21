@@ -3,14 +3,7 @@ import { useEffect, useState } from 'react';
 import { useIntl } from 'react-intl';
 
 import type { IDialogInstance } from '@onekeyhq/components';
-import {
-  Button,
-  Checkbox,
-  Dialog,
-  SizableText,
-  Toast,
-  YStack,
-} from '@onekeyhq/components';
+import { Button, Checkbox, Dialog, Toast, YStack } from '@onekeyhq/components';
 import {
   thirdPartyAppInstallAtom,
   thirdPartyBatchInstallAtom,
@@ -39,19 +32,28 @@ import type {
   IInstallCoreAppsResult,
 } from './ledgerCoreAppsReadyUtils';
 
+// Header copy for a caller that installs an app for one task (e.g. referral
+// binding); setup flows keep the generic "Get started" copy.
+type ILedgerInstallCoreAppsDialogCopy = {
+  title?: string;
+  description?: string;
+};
+
 function InstallCoreAppsContent({
   apps = LEDGER_CORE_APPS,
   connectId,
   onClose,
   onResult,
   installCtx,
+  title,
+  description,
 }: {
   apps?: readonly ILedgerCoreAppName[];
   connectId: string;
   onClose: () => void;
   onResult?: (result: IInstallCoreAppsResult) => void;
   installCtx?: { started: boolean };
-}) {
+} & ILedgerInstallCoreAppsDialogCopy) {
   const intl = useIntl();
   const [selected, setSelected] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(apps.map((appName) => [appName, true])),
@@ -131,17 +133,19 @@ function InstallCoreAppsContent({
   };
 
   return (
-    <YStack gap="$6" pt="$2">
-      <YStack gap="$2">
-        <SizableText size="$heading2xl">
-          {intl.formatMessage({ id: ETranslations.global_get_started })}
-        </SizableText>
-        <SizableText size="$bodyLg" color="$textSubdued">
-          {intl.formatMessage({
+    <YStack gap="$5">
+      {/* In the dialog header, so the title lines up with the close button. */}
+      <Dialog.Header
+        title={
+          title ?? intl.formatMessage({ id: ETranslations.global_get_started })
+        }
+        description={
+          description ??
+          intl.formatMessage({
             id: ETranslations.hardware_third_party_app_install_required_desc,
-          })}
-        </SizableText>
-      </YStack>
+          })
+        }
+      />
       <YStack gap="$3" p="$4" borderRadius="$3" bg="$bgSubdued">
         {apps.map((appName) => (
           <Checkbox
@@ -170,11 +174,13 @@ function InstallCoreAppsContent({
   );
 }
 
-export async function showLedgerInstallCoreAppsDialog(params: {
-  walletId?: string;
-  connectId?: string;
-  requiredApps?: readonly ILedgerCoreAppName[];
-}): Promise<IInstallCoreAppsResult> {
+export async function showLedgerInstallCoreAppsDialog(
+  params: {
+    walletId?: string;
+    connectId?: string;
+    requiredApps?: readonly ILedgerCoreAppName[];
+  } & ILedgerInstallCoreAppsDialogCopy,
+): Promise<IInstallCoreAppsResult> {
   let connectId = params.connectId ?? '';
   if (!connectId && params.walletId) {
     const device = await backgroundApiProxy.serviceAccount.getWalletDevice({
@@ -202,6 +208,10 @@ export async function showLedgerInstallCoreAppsDialog(params: {
     const installCtx = { started: false };
     const holder: { instance?: IDialogInstance } = {};
     holder.instance = Dialog.show({
+      // A caller's own copy is known up front: the header shows it on the
+      // first frame. The default copy is set by the content (needs intl).
+      title: params.title,
+      description: params.description,
       showFooter: false,
       onClose: () => {
         if (!installCtx.started) {
@@ -213,6 +223,8 @@ export async function showLedgerInstallCoreAppsDialog(params: {
           apps={params.requiredApps}
           connectId={connectId}
           installCtx={installCtx}
+          title={params.title}
+          description={params.description}
           onResult={settle}
           onClose={() => {
             void holder.instance?.close();
@@ -223,11 +235,13 @@ export async function showLedgerInstallCoreAppsDialog(params: {
   });
 }
 
-export async function ensureLedgerCoreAppsReady(params: {
-  walletId?: string;
-  connectId?: string;
-  requiredApps?: readonly ILedgerCoreAppName[];
-}): Promise<IEnsureLedgerCoreAppsReadyResult> {
+export async function ensureLedgerCoreAppsReady(
+  params: {
+    walletId?: string;
+    connectId?: string;
+    requiredApps?: readonly ILedgerCoreAppName[];
+  } & ILedgerInstallCoreAppsDialogCopy,
+): Promise<IEnsureLedgerCoreAppsReadyResult> {
   let connectId = params.connectId ?? '';
   if (!connectId && params.walletId) {
     const device = await backgroundApiProxy.serviceAccount.getWalletDevice({
@@ -271,6 +285,8 @@ export async function ensureLedgerCoreAppsReady(params: {
   const dialogResult = await showLedgerInstallCoreAppsDialog({
     connectId,
     requiredApps,
+    title: params.title,
+    description: params.description,
   });
   return dialogResult;
 }
