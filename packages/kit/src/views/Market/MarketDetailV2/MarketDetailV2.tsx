@@ -85,6 +85,7 @@ import {
 } from '../utils/marketDetailAnalytics';
 import {
   finishMarketDetailTabBarTransition,
+  getMarketDetailIOSNavigationOptions,
   isMarketTabDetailRoute,
   isSwapStockTripEnded,
   markSwapTokenLookupResolved,
@@ -803,19 +804,16 @@ function MarketDetailV2Content({
   }, [handleChartFullscreenChange, isChartFullscreen, supportsChartFullscreen]);
 
   useLayoutEffect(() => {
-    if (!platformEnv.isNativeIOS) {
+    const iosOptions = getMarketDetailIOSNavigationOptions({
+      isNativeIOS: Boolean(platformEnv.isNativeIOS),
+      isNativeIOS26Plus: Boolean(platformEnv.isNativeIOS26Plus),
+      isNativeIOSPad: Boolean(platformEnv.isNativeIOSPad),
+      backSwipeEdgeWidth: BACK_SWIPE_EDGE_WIDTH,
+    });
+    if (!iosOptions) {
       return;
     }
-    navigation.setOptions({
-      orientation: platformEnv.isNativeIOSPad ? 'default' : 'portrait',
-      gestureEnabled: true,
-      fullScreenGestureEnabled: true,
-      // Native stack checks the touch position after activation. Leave room
-      // for the initial movement beyond the 32-point edge reserved by children.
-      gestureResponseDistance: {
-        end: BACK_SWIPE_EDGE_WIDTH * 2,
-      },
-    });
+    navigation.setOptions(iosOptions);
   }, [navigation]);
 
   useLayoutEffect(() => {
