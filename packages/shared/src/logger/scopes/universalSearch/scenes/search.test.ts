@@ -117,16 +117,57 @@ describe('SearchScene', () => {
     },
   );
 
-  it('logs the web search row without its title, which is the query', () => {
+  it.each([
+    [
+      'the web search row',
+      'my seed words',
+      SEARCH_ITEM_ID,
+      'Search "my seed words"',
+    ],
+    [
+      'the row of a typed address',
+      'https://example.com/reset?token=test',
+      '',
+      'Visit external site https://example.com/reset?token=test',
+    ],
+    [
+      'the row of an address typed without a protocol',
+      'example.com/reset?token=test',
+      '',
+      'Visit external site https://example.com/reset?token=test',
+    ],
+  ])(
+    'logs %s without its title, which holds the query',
+    (_, searchText, itemId, itemTitle) => {
+      const scene = new SearchScene();
+      const emitLog = emitWith(scene);
+
+      scene.universalSearchClick({
+        source: EUniversalSearchSource.Browser,
+        searchText,
+        type: EUniversalSearchType.Dapp,
+        itemId,
+        itemTitle,
+      });
+
+      expect(emitLog).toHaveBeenCalledWith(
+        'universalSearchClick',
+        [{ source: EUniversalSearchSource.Browser, type: 'dApps', itemId }],
+        logTypes,
+      );
+    },
+  );
+
+  it('logs a listed dApp with its ID and title', () => {
     const scene = new SearchScene();
     const emitLog = emitWith(scene);
 
     scene.universalSearchClick({
       source: EUniversalSearchSource.Browser,
-      searchText: 'my seed words',
+      searchText: 'uni',
       type: EUniversalSearchType.Dapp,
-      itemId: SEARCH_ITEM_ID,
-      itemTitle: 'Search "my seed words"',
+      itemId: 'uniswap',
+      itemTitle: 'Uniswap',
     });
 
     expect(emitLog).toHaveBeenCalledWith(
@@ -135,7 +176,8 @@ describe('SearchScene', () => {
         {
           source: EUniversalSearchSource.Browser,
           type: 'dApps',
-          itemId: SEARCH_ITEM_ID,
+          itemId: 'uniswap',
+          itemTitle: 'Uniswap',
         },
       ],
       logTypes,
