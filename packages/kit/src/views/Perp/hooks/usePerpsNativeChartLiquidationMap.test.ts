@@ -581,6 +581,117 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     expect(tradedPriceRange()).toEqual({ low: 59_700, high: MARK });
   });
 
+  // OK-69779: the hour candle the snapshot was taken in already had a lower
+  // low, or a higher high, so a crossing while the map is off sets no new one.
+  const CROSSINGS = [
+    {
+      coin: 'HYPE',
+      // Longs from 65.265 to 65.298.
+      long: [8359],
+      short: [],
+      notional: '84900',
+      candle: { h: 65.5, l: 65.24 },
+      prices: [65.418, 65.257, 65.302, 65.311],
+      whatIf: 65.27,
+      leftOn: '→ $0 longs liquidated · 0 positions',
+    },
+    {
+      coin: 'BTC',
+      // Three short ranges under 50,500; the first one ends at 50,125.98.
+      long: [],
+      short: [21_649, 21_655, 21_660],
+      notional: '30000',
+      candle: { h: 50_155, l: 49_900 },
+      prices: [50_000, 50_126, 50_000],
+      whatIf: 50_500,
+      leftOn: '→ $60K shorts liquidated · 6 positions',
+    },
+  ];
+  const renderCrossing = async (crossing: (typeof CROSSINGS)[number]) => {
+    const { candle, coin, long, notional, prices, short, whatIf } = crossing;
+    const target: IPerpsChartInstrument = { mode: 'perp', coin };
+    const live: IPerpLiquidationMapLiveData = {
+      ...READY,
+      coin,
+      map: {
+        ...makeMap(coin, 'revision-1', undefined, prices[0]),
+        groups: {
+          '1': {
+            long: side(
+              long,
+              long.map(() => notional),
+            ),
+            short: side(
+              short,
+              short.map(() => notional),
+            ),
+          },
+        },
+      },
+    };
+    mockSettings = { whatIf: true };
+    mockLive = live;
+    const { result, rerender } = renderMap(target);
+    const t = Date.UTC(2026, 11, 1, 6) / 1000;
+    act(() => result.current.candlesRef([{ t, o: 0, c: 0, v: 1, ...candle }]));
+    reportPrice(result, prices[0]);
+    await dragWhatIfLine(result, whatIf);
+    // Back on, the map can have another snapshot or its chart another market.
+    const setMapOn = (
+      isOn: boolean,
+      snapshotId = 'snapshot-1',
+      market = coin,
+    ) => {
+      mockShowLiquidationMap = isOn;
+      mockLive = isOn
+        ? {
+            ...live,
+            coin: market,
+            map: live.map && { ...live.map, market },
+            snapshot: { ...SNAPSHOT, snapshotId },
+          }
+        : { status: 'idle' };
+      rerender({ mode: 'perp', coin: market });
+    };
+    const cross = () =>
+      prices.slice(1).forEach((price) => reportPrice(result, price));
+    return { cross, result, setMapOn };
+  };
+
+  it.each(CROSSINGS)(
+    'counts the same after the map was off while the price went through a range: $coin',
+    async (crossing) => {
+      const leftOn = await renderCrossing(crossing);
+      leftOn.cross();
+      expect(whatIfTitle(leftOn.result)).toContain(crossing.leftOn);
+
+      const switched = await renderCrossing(crossing);
+      switched.setMapOn(false);
+      const renders = mockLiveParams.mock.calls.length;
+      switched.cross();
+      // Off, the prices are kept without a render.
+      expect(mockLiveParams).toHaveBeenCalledTimes(renders);
+      switched.setMapOn(true);
+      expect(whatIfTitle(switched.result)).toContain(crossing.leftOn);
+    },
+  );
+
+  it.each([
+    ['snapshot', 'snapshot-2', 'BTC'],
+    ['market', 'snapshot-1', 'ETH'],
+  ])(
+    'leaves out what came while the map was off once it has another %s',
+    async (_, snapshotId, market) => {
+      const { cross, result, setMapOn } = await renderCrossing(CROSSINGS[1]);
+      setMapOn(false);
+      cross();
+      setMapOn(true, snapshotId, market);
+      reportPrice(result, 50_000);
+      // Those prices are not that map's: all three short ranges still count.
+      expect(whatIfTitle(result)).toContain('→ $90K shorts liquidated · 9 pos');
+    },
+  );
+
   it('keeps its map, and what the price went through, while its chart is hidden', async () => {
     mockSettings = { whatIf: true };
     mockLive = READY;

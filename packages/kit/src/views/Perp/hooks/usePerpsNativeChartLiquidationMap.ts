@@ -130,8 +130,26 @@ export function usePerpsNativeChartLiquidationMap(
 
   // For price updates, which arrive outside of rendering.
   const mapSourceRef = useRef(mapSource);
+  // The lowest and highest price the chart reported while the map had no
+  // snapshot to count them with: off, or its snapshot on its way again. Kept
+  // for the market and snapshot the map had last, without a render, and
+  // counted once that snapshot is back.
+  const unseenPricesRef = useRef<
+    { coin: string; snapshotId: string; prices: number[] } | undefined
+  >(undefined);
   useLayoutEffect(() => {
     mapSourceRef.current = mapSource;
+    if (!mapSource) return;
+    const { snapshotId } = mapSource.snapshot;
+    const unseen = unseenPricesRef.current;
+    // Another market or snapshot: what came before it is not its own.
+    if (unseen?.coin !== mapSource.coin || unseen.snapshotId !== snapshotId) {
+      unseenPricesRef.current = {
+        coin: mapSource.coin,
+        snapshotId,
+        prices: [],
+      };
+    }
   }, [mapSource]);
   // The lowest and highest price since the snapshot: ranges the price went
   // through are faded, their positions already liquidated.
@@ -178,8 +196,11 @@ export function usePerpsNativeChartLiquidationMap(
         latestPrice?.coin === coin ? latestPrice.price : price;
       latestPriceRef.current = { coin, price };
       const source = mapSourceRef.current;
+      const unseen = unseenPricesRef.current;
       if (isEnabled && source?.coin === coin) {
         const candles = candlesRef.current ?? [];
+        const prices = [priceBefore, price, ...(unseen?.prices ?? [])];
+        if (unseen?.prices.length) unseen.prices = [];
         // Updates only when the price reaches a new low or high, so most
         // ticks leave the state as it is.
         setTradedPriceRange((current) => {
@@ -200,11 +221,16 @@ export function usePerpsNativeChartLiquidationMap(
           const range = extendPerpLiquidationMapTradedRange({
             asOf: source.snapshot.asOf,
             candles,
-            prices: [priceBefore, price],
+            prices,
             range: base,
           });
           return range === base ? current : range;
         });
+      } else if (unseen?.coin === coin) {
+        unseen.prices = [
+          Math.min(price, ...unseen.prices),
+          Math.max(price, ...unseen.prices),
+        ];
       }
       if (isWhatIfShown) {
         // Every price counts: the smallest move can take it over the line.
