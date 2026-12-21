@@ -127,6 +127,11 @@ jest.mock('@onekeyhq/shared/src/performance/init', () => ({
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: { market: { navigation: {} } },
 }));
+jest.mock('@onekeyhq/shared/src/travelMode', () => ({
+  travelModeManager: {
+    getRuntimeEnvironmentSync: () => ({ profile: { kind: 'standard' } }),
+  },
+}));
 jest.mock('../../../components/AccountSelector', () => ({
   AccountSelectorProviderMirror: ({ children }: PropsWithChildren) => children,
 }));
