@@ -60,6 +60,7 @@ export function AmountInputSection({
     amountBoxTestID,
     onRefreshBalance,
     isInModalContext,
+    amountInputEditor,
     amountRejectTick = 0,
   } = state;
 
@@ -228,6 +229,11 @@ export function AmountInputSection({
         bottomContent={amountBoxBottom}
         boxTestID={amountBoxTestID}
         onRefreshBalance={onRefreshBalance}
+        keypad={
+          isInAppKeypad && amountInputEditor
+            ? { editor: amountInputEditor, maxDecimals: state.decimals ?? 6 }
+            : undefined
+        }
         inAppKeypad={isInAppKeypad}
         onKeypadFocusChange={isInAppKeypad ? onKeypadFocusChange : undefined}
       />
