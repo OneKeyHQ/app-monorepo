@@ -62,6 +62,13 @@ jest.mock('./TradingFormKeypad', () =>
   ),
 );
 
+// Exercise the device keypad even though Jest resolves .web.tsx first.
+jest.mock('@onekeyhq/kit/src/components/AmountInput/KeypadInput', () =>
+  jest.requireActual<
+    typeof import('@onekeyhq/kit/src/components/AmountInput/KeypadInput')
+  >('@onekeyhq/kit/src/components/AmountInput/KeypadInput.tsx'),
+);
+
 jest.mock('react-native', () => ({
   StyleSheet: {
     flatten: (style: unknown) => style,

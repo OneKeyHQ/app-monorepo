@@ -5,7 +5,7 @@
 OneKey follows the separator behavior observed in Hyperliquid's
 [BTC spot](https://app.hyperliquid.xyz/trade/BTC/USDC) and
 [perpetual](https://app.hyperliquid.xyz/trade/BTC) web order forms.
-The same visible key and pasted character should have the same meaning.
+This convention applies to pasted text.
 The reference uses the browser region. OneKey uses the active app locale
 for its keyboard, editable text and number formatting on every platform.
 The shared separator table avoids differences in native ICU support.
@@ -68,8 +68,11 @@ measurement for scrolling. Dismissal blurs the editor's native field.
   joined value. Buy accepts `1.2300` as `1.23` but rejects `1.239` at two
   decimals. Only redundant trailing zeros may be removed. Do not round an
   edit with the standalone `parseAmountText` helper or use floating point.
-- Web AutoSizeInput requests a decimal keyboard via `inputMode` so it receives
-  the original separators. Native keypad fields receive the original paste
+- On Web, `inputMode` requests a decimal keyboard. Its region can differ from
+  the app locale. Typing either `.` or `,` enters the local decimal mark.
+  For example, typing `5.12` in German displays `5,12` and sends `5.12` to
+  the form. Pasting `5.12` still gives `512` under the locale rule above.
+  Native keypad fields receive the original paste
   directly from the SDK. Perps quantity,
   limit and take-profit/stop-loss prices share the separator convention.
   Keep instrument precision, significant digits, price validation and

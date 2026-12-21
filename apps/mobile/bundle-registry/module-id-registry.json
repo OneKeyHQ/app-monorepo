@@ -26957,6 +26957,7 @@
     "packages/kit/src/views/Perp/components/OrderBook/useRafCoalesced.ts": 10349,
     "packages/kit/src/views/Perp/components/OrderBook/useTickOptions.ts": 12921,
     "packages/kit/src/views/Perp/components/OrderBook/utils.ts": 16971,
+    "packages/kit/src/views/Perp/components/OrderInfoPanel/AddPositionDialog.tsx": 2105,
     "packages/kit/src/views/Perp/components/OrderInfoPanel/AddPositionModal.tsx": 13683,
     "packages/kit/src/views/Perp/components/OrderInfoPanel/AdjustPositionMarginModal.tsx": 2460,
     "packages/kit/src/views/Perp/components/OrderInfoPanel/CancelAllOrdersModal.tsx": 4462,

@@ -451,7 +451,7 @@ const mocks = {
   '../components/TradingPanel/modals/AggressiveLimitPriceWarning': {
     AggressiveLimitPriceWarning: Empty,
   },
-  '../components/OrderInfoPanel/AddPositionModal': {},
+  '../components/OrderInfoPanel/AddPositionDialog': {},
   '../components/OrderInfoPanel/SetTpslModal': {},
   '../components/OrderInfoPanel/ReversePositionModal': {},
   '../components/OrderInfoPanel/Components/PositionFundingDetails': {

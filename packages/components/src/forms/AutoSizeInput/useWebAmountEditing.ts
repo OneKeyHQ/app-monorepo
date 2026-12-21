@@ -360,17 +360,32 @@ export function useWebAmountEditing({
           { start: from, end: to },
         );
       } else if (inputType === 'insertText' && event.data?.length === 1) {
-        const key = event.data;
+        // The keyboard region can differ from the app locale. A single
+        // typed mark is a decimal key. Pasted text keeps the locale grammar.
+        const key = event.data === ',' ? '.' : event.data;
         edit(
           event,
-          key !== '.' && isAmountKeypadKey(key) ? { key } : { paste: key },
-          text.slice(0, start) + key + text.slice(end),
+          isAmountKeypadKey(key) ? { key } : { paste: key },
+          text.slice(0, start) + event.data + text.slice(end),
         );
       }
     };
     // Menu commands can emit input without beforeinput. Observe the
     // browser's committed action before React Native Web calls handleText.
-    const browserInput = ({ inputType }: InputEvent) => {
+    const browserInput = ({ inputType, data, isComposing }: InputEvent) => {
+      // Some keyboards omit beforeinput or deliver it as non-cancelable.
+      // Only replace the character just typed. Leave IME and paste intact.
+      if (
+        inputType === 'insertText' &&
+        !history.composition &&
+        !isComposing &&
+        (data === '.' || data === ',') &&
+        data !== getAppDecimalSeparator()
+      ) {
+        const end = input.selectionEnd;
+        if (end && input.value[end - 1] === data)
+          input.setRangeText(getAppDecimalSeparator(), end - 1, end, 'end');
+      }
       if (inputType === 'historyUndo' || inputType === 'historyRedo') {
         const before =
           history.past.at(-1)?.after ?? history.future.at(-1)?.before;

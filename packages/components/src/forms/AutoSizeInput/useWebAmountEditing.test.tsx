@@ -171,7 +171,7 @@ it('leaves ordinary browser edits and unfinished composition alone', () => {
   expect(before('。', true)).toBe(true);
   expect(read(input)).toEqual(['12', 1, 1]);
   expect(before(',')).toBe(false);
-  expect(read(input)).toEqual(['12', 1, 1]);
+  expect(read(input)).toEqual(['1.2', 2, 2]);
   insert(input, '.');
   expect(read(input)).toEqual(['1.2', 2, 2]);
   view.rerender(<Field initial="12" locked />);
@@ -206,6 +206,57 @@ function insert(input: HTMLInputElement, data: string) {
 function shortcut(input: HTMLInputElement, key: string) {
   return fireEvent.keyDown(input, { ctrlKey: true, key });
 }
+
+it.each([
+  ['de', '.', ','],
+  ['en-US', ',', '.'],
+  ['fr-FR', '.', ','],
+])(
+  'treats either typed decimal key as a decimal in %s',
+  (locale, other, local) => {
+    const previous = appLocale.intl.locale;
+    try {
+      appLocale.intl.locale = locale;
+      const onCommit = jest.fn();
+      const input = render(<Field initial="5" onCommit={onCommit} />).getByRole(
+        'textbox',
+      ) as HTMLInputElement;
+      input.setSelectionRange(1, 1);
+      for (const key of [other, '1', '2']) insert(input, key);
+      expect(read(input)).toEqual([`5${local}12`, 4, 4]);
+      expect(onCommit).toHaveBeenLastCalledWith('5.12');
+      insert(input, local);
+      insert(input, '3');
+      expect(read(input)).toEqual([`5${local}12`, 4, 4]);
+      input.setSelectionRange(1, 2);
+      insert(input, other);
+      expect(read(input)).toEqual([`5${local}12`, 2, 2]);
+      shortcut(input, 'z');
+      expect(input.value).toBe(`5${local}`);
+      shortcut(input, 'y');
+      expect(input.value).toBe(`5${local}12`);
+      input.select();
+      paste(input, `5${other}12`);
+      expect(input.value).toBe(locale === 'fr-FR' ? '5,12' : '512');
+    } finally {
+      appLocale.intl.locale = previous;
+    }
+  },
+);
+
+it.each([true, false])(
+  'normalizes a non-cancelable decimal key (beforeinput=%s)',
+  (before) => {
+    const input = render(<Field initial="5" />).getByRole(
+      'textbox',
+    ) as HTMLInputElement;
+    input.setSelectionRange(1, 1);
+    const event = { inputType: 'insertText', data: ',', bubbles: true };
+    if (before) fireEvent(input, new InputEvent('beforeinput', event));
+    fireEvent.input(input, { ...event, target: { value: '5,' } });
+    expect(read(input)).toEqual(['5.', 2, 2]);
+  },
+);
 
 function forwardDelete(input: HTMLInputElement) {
   return fireEvent(

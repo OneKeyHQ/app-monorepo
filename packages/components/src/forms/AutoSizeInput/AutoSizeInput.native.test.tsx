@@ -161,7 +161,7 @@ it('renders native digits for a read-only order without taking keyboard input', 
 
 it('keeps the ordinary controlled field separate from the keypad', () => {
   const onChangeText = jest.fn();
-  renderAmount({ editable: true, onChangeText });
+  renderAmount({ editable: true, inputAnimation: 'typing', onChangeText });
   expect(mockNativeProps.keypadState).toBeUndefined();
   expect(mockNativeProps.text).toBe('12');
   expect(mockNativeProps.suffixMarginLeft).toBe(2);
