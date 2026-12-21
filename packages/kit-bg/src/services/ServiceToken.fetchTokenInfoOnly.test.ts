@@ -1,6 +1,8 @@
 import ServiceToken from './ServiceToken';
 
 type IMockTokenInfo = {
+  price?: number;
+  currency?: string;
   info: {
     coingeckoId: string;
   };
