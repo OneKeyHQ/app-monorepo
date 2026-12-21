@@ -1829,12 +1829,29 @@ it('does not build a transaction from a proof that completed after a lock', asyn
   expect(buildPrivacyEncodedTx).not.toHaveBeenCalled();
 });
 
-it.each([undefined, 'cny'])(
-  'values a private STRK receipt after Discovery replaces a local send with fee currency %s',
-  async (feeCurrency) => {
+it.each([
+  { token: STRK, currency: 'usd' },
+  { token: STRK, currency: 'usd', feeCurrency: 'cny' },
+  { token: ETH, currency: 'usd' },
+  { token: ETH, currency: 'eur' },
+  { token: ETH, currency: undefined },
+  { token: ETH, currency: 'usd', feeCurrency: 'cny' },
+  { token: ETH, currency: 'usd', failed: true },
+])(
+  'values a private receipt for $token in $currency with fee currency $feeCurrency and STRK failure $failed',
+  async ({ token, currency, feeCurrency, failed }) => {
     const { service, backgroundApi } = build();
     const fetchToken = backgroundApi.serviceToken.fetchTokenInfoOnly;
-    fetchToken.mockResolvedValueOnce({ ...(await fetchToken()), price: 2 });
+    const native = { ...(await fetchToken()), price: 2 };
+    const transferPrice = token === STRK ? native.price : 10;
+    fetchToken.mockClear();
+    fetchToken.mockResolvedValueOnce({
+      info: { ...native.info, address: token, isNative: token === STRK },
+      price: currency ? transferPrice : 0,
+      currency: currency ?? 'usd',
+    });
+    if (failed) fetchToken.mockRejectedValueOnce(new Error('offline'));
+    else fetchToken.mockResolvedValueOnce(native);
     await service.buildRegisterTx(key);
     jest.mocked(fetchStrk20HistoryPage).mockResolvedValue({
       transactions: [
@@ -1854,7 +1871,7 @@ it.each([undefined, 'cny'])(
         kind: 'transfer',
         from: BigInt(ACCOUNT_ADDRESS),
         to: 123n,
-        token: BigInt(STRK),
+        token: BigInt(token),
         amount: 1_000_000_000_000_000_000n,
       },
     ]);
@@ -1880,7 +1897,7 @@ it.each([undefined, 'cny'])(
               privacy: {
                 kind: 'transfer',
                 poolAddress: MAINNET_POOL,
-                tokenAddress: STRK,
+                tokenAddress: token,
                 amount: '1000000000000000000',
                 recipient: '0x7b',
                 protocolFee: PROTOCOL_FEE,
@@ -1892,18 +1909,33 @@ it.each([undefined, 'cny'])(
     );
     const result = await service.fetchPrivateHistory({
       ...key,
-      tokenAddress: STRK,
+      tokenAddress: token,
     });
     expect(result.txs).toHaveLength(1);
+    const expectedFee = feeCurrency ? '7' : '4.4';
     expect(result.txs[0].decodedTx).toMatchObject({
       totalFeeInNative: '2.2',
-      totalFeeFiatValue: feeCurrency ? '7' : '4.4',
+      totalFeeFiatValue: failed ? undefined : expectedFee,
       nonce: 7,
       createdAt: 100,
-      extraInfo: { privacy: { protocolFee: PROTOCOL_FEE, tokenAddress: STRK } },
+      extraInfo: {
+        privacy: { protocolFee: PROTOCOL_FEE, tokenAddress: token },
+      },
     });
-    expect(result.txs[0].fiatCurrency).toBe('usd');
-    expect(result.txs[0].feeFiatCurrency).toBe(feeCurrency);
+    expect(result.txs[0].fiatCurrency).toBe(currency);
+    if (token !== STRK && !feeCurrency) {
+      expect(fetchToken).toHaveBeenCalledTimes(2);
+      expect(fetchToken).toHaveBeenLastCalledWith({
+        networkId: key.networkId,
+        tokenAddress: STRK,
+        requestCurrency: 'usd',
+      });
+    } else {
+      expect(fetchToken).toHaveBeenCalledTimes(1);
+    }
+    expect(result.txs[0].feeFiatCurrency).toBe(
+      feeCurrency ?? (currency === 'usd' ? undefined : 'usd'),
+    );
     expect(result.txs[0].isLocalCreated).toBe(true);
     expect(
       getHistoryTxDetailInfo({
@@ -1912,7 +1944,9 @@ it.each([undefined, 'cny'])(
       }),
     ).toMatchObject({
       gasFee: '2',
-      ...(feeCurrency ? {} : { gasFeeFiatValue: '4', feeFiatValue: '4' }),
+      ...(feeCurrency || failed
+        ? {}
+        : { gasFeeFiatValue: '4', feeFiatValue: '4' }),
     });
   },
 );

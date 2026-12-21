@@ -55,6 +55,19 @@ type IPrivacyHistoryStoreDeps = {
   ) => Promise<IStarknetPrivacyContext | undefined>;
 };
 
+function getUnpricedLocalFee(tx: IAccountHistoryTx) {
+  if (!tx.isLocalCreated || tx.fiatCurrency) return undefined;
+  const fee = new BigNumber(tx.decodedTx.totalFeeInNative ?? NaN);
+  return fee.isFinite() && fee.gte(0) ? fee : undefined;
+}
+
+function getValidQuote(quote?: IFetchTokenDetailItem) {
+  const price = new BigNumber(quote?.price ?? NaN);
+  return quote?.currency && price.isFinite() && price.gt(0)
+    ? { price, currency: quote.currency }
+    : undefined;
+}
+
 /**
  * Background-only store for STRK20 private history pagination cursors
  * (so channelKeys never cross IPC), in-memory pending private txs
@@ -365,8 +378,25 @@ export class PrivacyHistoryStore {
         };
       }),
     );
-    const quote = await quotePromise;
+    const quote = getValidQuote(await quotePromise);
     ctx.assertSession();
+    const tokenAddress = new BigNumber(p.tokenAddress);
+    let feeQuote = quote;
+    if (
+      !tokenAddress.eq(STRK_TOKEN_ADDRESS) &&
+      datedTxs.some(getUnpricedLocalFee)
+    ) {
+      feeQuote = getValidQuote(
+        await this.deps.backgroundApi.serviceToken
+          .fetchTokenInfoOnly({
+            networkId: p.networkId,
+            tokenAddress: STRK_TOKEN_ADDRESS,
+            requestCurrency: USD_CURRENCY_ID,
+          })
+          .catch(() => undefined),
+      );
+      ctx.assertSession();
+    }
     this.rememberDiscoveredRawTxs(scopeKey, page.transactions);
     for (const tx of datedTxs) {
       this.rememberResolvedTx(scopeKey, tx);
@@ -383,37 +413,38 @@ export class PrivacyHistoryStore {
           }),
         }
       : undefined;
-    const price = new BigNumber(quote?.price ?? NaN);
-    const currency = quote?.currency;
-    let displayTxs = datedTxs;
-    if (currency && price.isFinite() && price.gt(0)) {
-      const priceText = price.toFixed();
-      const tokenAddress = new BigNumber(p.tokenAddress);
-      const isNativeFeeQuote = tokenAddress.eq(STRK_TOKEN_ADDRESS);
-      displayTxs = datedTxs.map((tx) => {
-        const pricedTx = mapHistoryTransfers(tx, (transfer) =>
-          new BigNumber(transfer.tokenIdOnNetwork).eq(tokenAddress)
-            ? { ...transfer, price: priceText }
-            : transfer,
-        );
-        if (pricedTx === tx) return tx;
-        // Changed transfers already have a fresh transaction and decodedTx.
-        pricedTx.fiatCurrency = currency;
-        const { totalFeeInNative, totalFeeFiatValue } = tx.decodedTx;
-        if (isNativeFeeQuote && tx.isLocalCreated && !tx.fiatCurrency) {
-          const fee = new BigNumber(totalFeeInNative ?? NaN);
-          if (fee.isFinite() && fee.gte(0)) {
-            pricedTx.decodedTx.totalFeeFiatValue = fee.times(price).toFixed();
-          }
-        } else if (
-          totalFeeFiatValue !== undefined &&
-          tx.fiatCurrency !== currency
+    const priceText = quote?.price.toFixed();
+    const displayTxs = datedTxs.map((tx) => {
+      const pricedTx = priceText
+        ? mapHistoryTransfers(tx, (transfer) =>
+            new BigNumber(transfer.tokenIdOnNetwork).eq(tokenAddress)
+              ? { ...transfer, price: priceText }
+              : transfer,
+          )
+        : tx;
+      if (pricedTx !== tx) {
+        pricedTx.fiatCurrency = quote?.currency;
+        if (
+          tx.decodedTx.totalFeeFiatValue !== undefined &&
+          tx.fiatCurrency !== pricedTx.fiatCurrency
         ) {
           pricedTx.feeFiatCurrency = tx.fiatCurrency;
         }
-        return pricedTx;
-      });
-    }
+      }
+      const fee = getUnpricedLocalFee(tx);
+      if (!fee || !feeQuote) return pricedTx;
+      // A fee can be priced even when no transfer matched the tab token.
+      return {
+        ...pricedTx,
+        ...(feeQuote.currency !== pricedTx.fiatCurrency
+          ? { feeFiatCurrency: feeQuote.currency }
+          : {}),
+        decodedTx: {
+          ...pricedTx.decodedTx,
+          totalFeeFiatValue: fee.times(feeQuote.price).toFixed(),
+        },
+      };
+    });
     return {
       txs: sortHistoryTxsByTime({ txs: displayTxs }),
       discoveryTxIds,
