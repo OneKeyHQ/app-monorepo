@@ -664,7 +664,17 @@ export function useAppUpdateForegroundEffects(enabled = true) {
           await backgroundApiProxy.serviceAppUpdate.shouldResumeStalledDownload();
         if (cancelled) return;
         if (resumeStep === 'verifyASC') {
-          void verifyASC();
+          void verifyASC()
+            .catch(() => undefined)
+            .finally(() => {
+              if (!cancelled) {
+                // Ensure the initial background sync & periodic update checks
+                // are armed even if resumed verification fails again without a
+                // URL refresh (so repaired diff metadata or newer releases are
+                // still discovered).
+                scheduleFetchUpdateInfo(true);
+              }
+            });
         } else {
           // Preserve the pause on the frozen/ignored target without restarting
           // foreground download/verify, while still running the initial service

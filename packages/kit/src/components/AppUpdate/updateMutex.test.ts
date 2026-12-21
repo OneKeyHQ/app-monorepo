@@ -11,8 +11,12 @@
 // yarn jest packages/kit/src/components/AppUpdate/updateMutex.test.ts
 
 import {
+  DEFAULT_PENDING_NATIVE_WAIT_TIMEOUT_MS,
+  DownloadMutexBlockedError,
   __resetDownloadMutexForTests,
   getInFlightDownloadPackage,
+  hasPendingNativeOperation,
+  retainDownloadMutexUntil,
   withDownloadMutex,
 } from './updateMutex';
 
@@ -104,5 +108,120 @@ describe('__resetDownloadMutexForTests', () => {
     expect(getInFlightDownloadPackage()).not.toBeNull();
     __resetDownloadMutexForTests();
     expect(getInFlightDownloadPackage()).toBeNull();
+  });
+});
+
+describe('retainDownloadMutexUntil bounded recovery', () => {
+  test('fails fast with DownloadMutexBlockedError after bounded wait without running overlapping work or dropping pending lock', async () => {
+    jest.useFakeTimers();
+    try {
+      let resolveNative!: () => void;
+      const hungNative = new Promise<void>((resolve) => {
+        resolveNative = resolve;
+      });
+      retainDownloadMutexUntil(hungNative);
+      expect(hasPendingNativeOperation()).toBe(true);
+
+      const overlappingRun = jest.fn(() => Promise.resolve());
+      const attempt = withDownloadMutex(overlappingRun);
+      let caught: unknown;
+      const settled = attempt.catch((error: unknown) => {
+        caught = error;
+      });
+
+      await jest.advanceTimersByTimeAsync(
+        DEFAULT_PENDING_NATIVE_WAIT_TIMEOUT_MS + 10,
+      );
+      await settled;
+
+      expect(caught).toBeInstanceOf(DownloadMutexBlockedError);
+      expect((caught as DownloadMutexBlockedError).reason).toBe(
+        'PENDING_NATIVE_OPERATION',
+      );
+      expect((caught as DownloadMutexBlockedError).requiresAppRestart).toBe(
+        true,
+      );
+      // Must NOT have started overlapping native work, and must keep tracking
+      // the unsettled native promise until it genuinely settles.
+      expect(overlappingRun).not.toHaveBeenCalled();
+      expect(hasPendingNativeOperation()).toBe(true);
+
+      // A subsequent attempt while still unsettled also fails cleanly in bounded
+      // time (never hangs forever), and still prevents overlap.
+      const secondRun = jest.fn(() => Promise.resolve());
+      const secondAttempt = withDownloadMutex(secondRun, {
+        pendingWaitTimeoutMs: 50,
+      });
+      let secondCaught: unknown;
+      const secondSettled = secondAttempt.catch((error: unknown) => {
+        secondCaught = error;
+      });
+      await jest.advanceTimersByTimeAsync(60);
+      await secondSettled;
+      expect(secondCaught).toBeInstanceOf(DownloadMutexBlockedError);
+      expect(secondRun).not.toHaveBeenCalled();
+      expect(hasPendingNativeOperation()).toBe(true);
+
+      // Once the stalled native operation finally settles, recovery succeeds.
+      resolveNative();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(hasPendingNativeOperation()).toBe(false);
+
+      const recoveredRun = jest.fn(() => Promise.resolve());
+      await withDownloadMutex(recoveredRun);
+      expect(recoveredRun).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('executes run immediately if retained native operation settles within the bounded wait', async () => {
+    jest.useFakeTimers();
+    try {
+      let resolveNative!: () => void;
+      retainDownloadMutexUntil(
+        new Promise<void>((resolve) => {
+          resolveNative = resolve;
+        }),
+      );
+      const run = jest.fn(() => Promise.resolve());
+      const attempt = withDownloadMutex(run, { pendingWaitTimeoutMs: 1000 });
+
+      await jest.advanceTimersByTimeAsync(200);
+      expect(run).not.toHaveBeenCalled();
+
+      resolveNative();
+      await attempt;
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(hasPendingNativeOperation()).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('invokes onPendingTimeout and resolves cleanly when provided', async () => {
+    jest.useFakeTimers();
+    try {
+      retainDownloadMutexUntil(new Promise<void>(() => {}));
+      const run = jest.fn(() => Promise.resolve());
+      const onPendingTimeout = jest.fn();
+      const attempt = withDownloadMutex(run, {
+        pendingWaitTimeoutMs: 100,
+        onPendingTimeout,
+      });
+
+      await jest.advanceTimersByTimeAsync(150);
+      await attempt;
+
+      expect(run).not.toHaveBeenCalled();
+      expect(onPendingTimeout).toHaveBeenCalledTimes(1);
+      expect(onPendingTimeout.mock.calls[0][0]).toBeInstanceOf(
+        DownloadMutexBlockedError,
+      );
+      expect(hasPendingNativeOperation()).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

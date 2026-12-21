@@ -179,7 +179,7 @@ describe('runDownloadWithRetry — OCDS §5.11 service-instance budget', () => {
     expect(op).toHaveBeenCalledTimes(6);
   });
 
-  test('preserves retryable refresh error instead of urlDead when refreshUrl fails transiently on 403', async () => {
+  test('preserves retryable refresh error instead of urlDead after bounded refresh retries on 403 without retrying expired URL', async () => {
     const op = jest.fn(async () => {
       throw createUpdateError({
         code: EUpdateErrorCode.httpError,
@@ -187,17 +187,18 @@ describe('runDownloadWithRetry — OCDS §5.11 service-instance budget', () => {
         httpStatus: 403,
       });
     });
+    const refreshUrl = jest.fn(async () => ({
+      refreshed: false,
+      retryableError: {
+        code: EUpdateErrorCode.networkError,
+        step: 'verifyASC' as const,
+      },
+    }));
     let caught: unknown;
     try {
       await runDownloadWithRetry(op, 'verifyASC', {
         step: 'verifyASC',
-        refreshUrl: async () => ({
-          refreshed: false,
-          retryableError: {
-            code: EUpdateErrorCode.networkError,
-            step: 'verifyASC',
-          },
-        }),
+        refreshUrl,
       });
     } catch (e) {
       caught = e;
@@ -207,7 +208,114 @@ describe('runDownloadWithRetry — OCDS §5.11 service-instance budget', () => {
       code: EUpdateErrorCode.networkError,
       step: 'verifyASC',
     });
+    // Expired URL is never retried while URL refresh fails transiently.
     expect(op).toHaveBeenCalledTimes(1);
+    // Initial refresh + 3 bounded retries.
+    expect(refreshUrl).toHaveBeenCalledTimes(4);
+  });
+
+  test('retries transient refreshUrl failures with bounded backoff and succeeds against the fresh URL without retrying expired URL', async () => {
+    let currentUrl = 'https://cdn.onekey.so/expired.zip';
+    const seenUrls: string[] = [];
+    const op = jest.fn(async () => {
+      seenUrls.push(currentUrl);
+      if (currentUrl.includes('expired')) {
+        throw createUpdateError({
+          code: EUpdateErrorCode.httpError,
+          step: 'download',
+          httpStatus: 401,
+        });
+      }
+      return 'downloaded-fresh';
+    });
+    let refreshCalls = 0;
+    const refreshUrl = jest.fn(async () => {
+      refreshCalls += 1;
+      if (refreshCalls < 3) {
+        return {
+          refreshed: false,
+          retryableError: {
+            code: EUpdateErrorCode.networkError,
+            step: 'download' as const,
+          },
+        };
+      }
+      currentUrl = 'https://cdn.onekey.so/fresh.zip';
+      return true;
+    });
+
+    const result = await runDownloadWithRetry(op, 'downloadPackage', {
+      step: 'download',
+      refreshUrl,
+    });
+
+    expect(result).toBe('downloaded-fresh');
+    expect(refreshUrl).toHaveBeenCalledTimes(3);
+    expect(seenUrls).toEqual([
+      'https://cdn.onekey.so/expired.zip',
+      'https://cdn.onekey.so/fresh.zip',
+    ]);
+  });
+
+  test('fails immediately with urlDead on permanent refreshUrl failure without retrying refresh', async () => {
+    const op = jest.fn(async () => {
+      throw createUpdateError({
+        code: EUpdateErrorCode.httpError,
+        step: 'download',
+        httpStatus: 403,
+      });
+    });
+    const refreshUrl = jest.fn(async () => false);
+    let caught: unknown;
+    try {
+      await runDownloadWithRetry(op, 'downloadPackage', {
+        step: 'download',
+        refreshUrl,
+      });
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(DownloadGaveUpError);
+    expect((caught as DownloadGaveUpError).reason).toBe('urlDead');
+    expect(op).toHaveBeenCalledTimes(1);
+    expect(refreshUrl).toHaveBeenCalledTimes(1);
+  });
+
+  test('aborts promptly during signed URL refresh backoff without retrying expired URL', async () => {
+    const controller = new AbortController();
+    const op = jest.fn(async () => {
+      throw createUpdateError({
+        code: EUpdateErrorCode.httpError,
+        step: 'verifyASC',
+        httpStatus: 403,
+      });
+    });
+    const refreshUrl = jest.fn(async () => {
+      setTimeout(() => controller.abort(), 10);
+      return {
+        refreshed: false,
+        retryableError: {
+          code: EUpdateErrorCode.networkError,
+          step: 'verifyASC' as const,
+        },
+      };
+    });
+    let caught: unknown;
+    try {
+      await runDownloadWithRetry(op, 'verifyASC', {
+        step: 'verifyASC',
+        signal: controller.signal,
+        refreshUrl,
+      });
+    } catch (e) {
+      caught = e;
+    }
+    expect(getUpdateError(caught, 'verifyASC')).toEqual({
+      code: EUpdateErrorCode.timeout,
+      step: 'verifyASC',
+    });
+    expect(op).toHaveBeenCalledTimes(1);
+    expect(refreshUrl).toHaveBeenCalledTimes(1);
   });
 
   test('exits promptly with timeout when abort signal fires before next attempt', async () => {

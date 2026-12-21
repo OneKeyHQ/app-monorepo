@@ -13,6 +13,7 @@ import {
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 const DOWNLOAD_RETRY_MAX_ATTEMPTS = 5;
+const URL_REFRESH_MAX_RETRIES = 3;
 const DOWNLOAD_RETRY_BASE_DELAY_MS = 1500;
 const DOWNLOAD_RETRY_MAX_DELAY_MS = 60_000;
 // Cap on how long we'll camp on the NetInfo listener before falling back to
@@ -331,29 +332,63 @@ export async function runDownloadWithRetry<T>(
         defaultLogger.app.appUpdate.log(
           `${context}: 401/403 permanent-this-url — refreshing signed URL`,
         );
-        // eslint-disable-next-line no-await-in-loop
-        const refreshOutcome = await options
-          .refreshUrl()
-          .catch((refreshErr: unknown) => {
-            const classified = getUpdateError(refreshErr, fallbackStep);
-            return isRetryableUpdateError(classified)
-              ? { refreshed: false as const, retryableError: classified }
-              : false;
-          });
-        const refreshedOk =
-          typeof refreshOutcome === 'boolean'
-            ? refreshOutcome
-            : refreshOutcome.refreshed;
-        if (!refreshedOk) {
+        let refreshedOk = false;
+        let lastTransientRefreshError: IUpdateErrorDTO | undefined;
+        for (
+          let refreshAttempt = 0;
+          refreshAttempt <= URL_REFRESH_MAX_RETRIES;
+          refreshAttempt += 1
+        ) {
+          throwIfAborted(options?.signal, fallbackStep);
+          let cancelledRefreshError: IUpdateErrorDTO | undefined;
+          // eslint-disable-next-line no-await-in-loop
+          const refreshOutcome = await options
+            .refreshUrl()
+            .catch((refreshErr: unknown) => {
+              const classified = getUpdateError(refreshErr, fallbackStep);
+              if (classified.code === EUpdateErrorCode.cancelled) {
+                cancelledRefreshError = classified;
+                return false;
+              }
+              return isRetryableUpdateError(classified)
+                ? { refreshed: false as const, retryableError: classified }
+                : false;
+            });
+          if (cancelledRefreshError) {
+            throw createUpdateError(cancelledRefreshError);
+          }
+          throwIfAborted(options?.signal, fallbackStep);
+          refreshedOk =
+            typeof refreshOutcome === 'boolean'
+              ? refreshOutcome
+              : refreshOutcome.refreshed;
+          if (refreshedOk) {
+            break;
+          }
           if (
             typeof refreshOutcome === 'object' &&
             refreshOutcome.retryableError
           ) {
+            lastTransientRefreshError = refreshOutcome.retryableError;
+            if (refreshAttempt < URL_REFRESH_MAX_RETRIES) {
+              defaultLogger.app.appUpdate.log(
+                `${context}: signed URL refresh transient failure (${refreshAttempt + 1}/${URL_REFRESH_MAX_RETRIES}) — retrying refresh after backoff code=${refreshOutcome.retryableError.code}`,
+              );
+              // eslint-disable-next-line no-await-in-loop
+              await waitBeforeRetry(
+                refreshAttempt,
+                `${context}:refreshUrl`,
+                options?.signal,
+              );
+              throwIfAborted(options?.signal, fallbackStep);
+              // eslint-disable-next-line no-continue
+              continue;
+            }
             defaultLogger.app.appUpdate.log(
-              `${context}: signed URL refresh failed transiently — preserving retryable error code=${refreshOutcome.retryableError.code}`,
+              `${context}: signed URL refresh failed transiently after ${URL_REFRESH_MAX_RETRIES + 1} attempts — preserving retryable error code=${refreshOutcome.retryableError.code}`,
             );
             throw createUpdateError({
-              ...refreshOutcome.retryableError,
+              ...lastTransientRefreshError,
               step: fallbackStep,
             });
           }

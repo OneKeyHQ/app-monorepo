@@ -12,8 +12,66 @@
 // happens synchronously before any await suspension point, so a second
 // caller in any subsequent task / microtask sees the in-flight Promise.
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+
+export const DEFAULT_PENDING_NATIVE_WAIT_TIMEOUT_MS = 5000;
+
+export class DownloadMutexBlockedError extends OneKeyLocalError {
+  readonly reason = 'PENDING_NATIVE_OPERATION' as const;
+
+  readonly requiresAppRestart = true;
+
+  constructor() {
+    super(
+      'A previous native update operation is still unsettled; wait for it to finish or restart the app to recover.',
+    );
+  }
+}
+
+export interface IWithDownloadMutexOptions {
+  /**
+   * Maximum time (ms) to wait for an unsettled prior native operation retained
+   * via `retainDownloadMutexUntil()` before failing fast without starting a
+   * concurrent native call. Defaults to `DEFAULT_PENDING_NATIVE_WAIT_TIMEOUT_MS`.
+   */
+  pendingWaitTimeoutMs?: number;
+  /**
+   * Optional handler invoked when the bounded wait expires while the prior
+   * native operation is still unsettled. When provided, `withDownloadMutex`
+   * runs this handler and resolves cleanly instead of rejecting.
+   */
+  onPendingTimeout?: (error: DownloadMutexBlockedError) => Promise<void> | void;
+}
+
 let inFlightDownloadPackage: Promise<void> | null = null;
 let pendingNativeOperation: Promise<void> | null = null;
+
+function waitForPromiseWithTimeout(
+  promise: Promise<void>,
+  timeoutMs: number,
+): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    const finish = (didSettle: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+      resolve(didSettle);
+    };
+    timerId = setTimeout(() => {
+      finish(false);
+    }, timeoutMs);
+    (timerId as { unref?: () => void })?.unref?.();
+    void promise.then(
+      () => finish(true),
+      () => finish(true),
+    );
+  });
+}
 
 /**
  * Retains exclusive download/verify mutex ownership until an unsettled native
@@ -34,6 +92,14 @@ export function retainDownloadMutexUntil(pending: Promise<unknown>): void {
 }
 
 /**
+ * Returns true when an unsettled prior native operation still holds exclusive
+ * native transfer ownership.
+ */
+export function hasPendingNativeOperation(): boolean {
+  return pendingNativeOperation !== null;
+}
+
+/**
  * Returns the in-flight download Promise if one exists, otherwise null.
  * Callers should await the returned promise (matching the original
  * caller's outcome) instead of starting a second native download.
@@ -48,15 +114,43 @@ export function getInFlightDownloadPackage(): Promise<void> | null {
  * Promise (chained with a finalizer that clears the slot); subsequent
  * callers in the same JS tick see the stored Promise and await it
  * directly.
+ *
+ * When a prior timed-out native operation is still unsettled, callers wait for
+ * at most `pendingWaitTimeoutMs` before failing fast (or invoking
+ * `onPendingTimeout`) without releasing `pendingNativeOperation` or starting a
+ * concurrent native call. Resume artifacts remain intact and recovery succeeds
+ * automatically if the prior operation settles later (or after app restart).
  */
-export function withDownloadMutex(run: () => Promise<void>): Promise<void> {
+export function withDownloadMutex(
+  run: () => Promise<void>,
+  options?: IWithDownloadMutexOptions,
+): Promise<void> {
   if (inFlightDownloadPackage) {
     return inFlightDownloadPackage;
   }
   const waitForPrior = pendingNativeOperation;
-  inFlightDownloadPackage = (
-    waitForPrior ? waitForPrior.then(() => run()) : run()
-  ).finally(() => {
+  const waitMs = Math.max(
+    0,
+    options?.pendingWaitTimeoutMs ?? DEFAULT_PENDING_NATIVE_WAIT_TIMEOUT_MS,
+  );
+  const execute = async () => {
+    if (waitForPrior) {
+      const priorSettled = await waitForPromiseWithTimeout(
+        waitForPrior,
+        waitMs,
+      );
+      if (!priorSettled && pendingNativeOperation !== null) {
+        const blockedError = new DownloadMutexBlockedError();
+        if (options?.onPendingTimeout) {
+          await options.onPendingTimeout(blockedError);
+          return;
+        }
+        throw blockedError;
+      }
+    }
+    await run();
+  };
+  inFlightDownloadPackage = execute().finally(() => {
     inFlightDownloadPackage = null;
   });
   return inFlightDownloadPackage;

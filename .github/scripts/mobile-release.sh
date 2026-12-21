@@ -98,14 +98,92 @@ unset ASC_API_KEY CREDENTIALS_JSON DIST_CERT_P12 ADHOC_PROFILE \
   ADHOC_MARKET_WIDGET_PROFILE APPSTORE_MARKET_WIDGET_PROFILE \
   ADHOC_LIVE_ACTIVITY_PROFILE APPSTORE_LIVE_ACTIVITY_PROFILE
 
-ARGS=(build --platform "$PLATFORM" --non-interactive --no-wait)
+record_eas_build() {
+  local build_profile="$1"
+  local auto_submit="$2"
+  local output_file="$3"
+  [[ -n "${EAS_BUILD_RECORD_PATH:-}" ]] || return 0
+  node - "$EAS_BUILD_RECORD_PATH" "$output_file" "$PLATFORM" "$build_profile" "$auto_submit" <<'NODE'
+const fs = require('node:fs');
+const path = require('node:path');
+
+const [recordPath, outputPath, platform, profile, autoSubmitFlag] = process.argv.slice(2);
+const raw = fs.existsSync(outputPath) ? fs.readFileSync(outputPath, 'utf8').trim() : '';
+if (!raw) {
+  process.exit(0);
+}
+let parsed;
+try {
+  parsed = JSON.parse(raw);
+} catch {
+  // Some EAS CLI versions emit log lines before JSON; extract the final JSON value if present.
+  const firstBrace = raw.search(/[\[{]/u);
+  if (firstBrace < 0) process.exit(0);
+  parsed = JSON.parse(raw.slice(firstBrace));
+}
+const items = Array.isArray(parsed) ? parsed : [parsed];
+const existing = fs.existsSync(recordPath)
+  ? JSON.parse(fs.readFileSync(recordPath, 'utf8'))
+  : [];
+const sourceCommit = process.env.WORKFLOW_GITHUB_SHA || process.env.GITHUB_SHA || '';
+const appVersion = process.env.BUILD_APP_VERSION || '';
+const buildNumber = process.env.BUILD_NUMBER || process.env.WORKFLOW_BUILD_NUMBER || '';
+const skipGpg = process.env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION === 'true';
+
+for (const item of items) {
+  if (!item || typeof item !== 'object') continue;
+  const project =
+    item.project?.fullName ||
+    item.project?.slug ||
+    item.projectId ||
+    '';
+  existing.push({
+    project,
+    buildId: item.id || '',
+    platform,
+    profile,
+    sourceCommit,
+    appVersion,
+    buildNumber,
+    autoSubmit: autoSubmitFlag === 'true',
+    eligibleForOfficialOtaBase: profile === 'production-store' && !skipGpg,
+  });
+}
+fs.mkdirSync(path.dirname(path.resolve(recordPath)), { recursive: true });
+fs.writeFileSync(recordPath, JSON.stringify(existing, null, 2) + '\n');
+NODE
+}
+
+run_eas_build() {
+  local build_profile="$1"
+  local auto_submit="$2"
+  local cmd_args=("${ARGS[@]}" "--profile=${build_profile}")
+  if [[ "$auto_submit" == true ]]; then
+    cmd_args+=(--auto-submit)
+  fi
+  local output_file
+  output_file="$(mktemp)"
+  local status=0
+  if node "$EAS_CLI" "${cmd_args[@]}" > "$output_file"; then
+    cat "$output_file"
+    record_eas_build "$build_profile" "$auto_submit" "$output_file"
+  else
+    status=$?
+    cat "$output_file"
+  fi
+  rm -f "$output_file"
+  return "$status"
+}
+
+ARGS=(build --platform "$PLATFORM" --non-interactive --no-wait --json)
 if [[ "$PLATFORM" == android ]]; then
   ARGS+=(--resource-class large)
   if [[ "$PROFILE" == "$STORE_PROFILE" ]]; then
-    node "$EAS_CLI" "${ARGS[@]}" --profile="$INTERNAL_PROFILE"
+    run_eas_build "$INTERNAL_PROFILE" false
   fi
 fi
 if [[ "$PROFILE" == "$STORE_PROFILE" ]]; then
-  ARGS+=(--auto-submit)
+  run_eas_build "$PROFILE" true
+else
+  run_eas_build "$PROFILE" false
 fi
-node "$EAS_CLI" "${ARGS[@]}" --profile="$PROFILE"

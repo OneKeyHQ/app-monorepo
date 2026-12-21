@@ -360,3 +360,213 @@ test('CLI subcommands work end-to-end', () => {
     /requires version >= 6\.8\.0/,
   );
 });
+
+test('checkOrPullBaseManifest validates base-release.json integrity and rejects mismatched or corrupted pulls', () =>
+  withTempDir((tmpDir) => {
+    const validMetadata = JSON.stringify({
+      'main.jsbundle.hbc': 'a'.repeat(64),
+    });
+    const validSha = crypto
+      .createHash('sha256')
+      .update(validMetadata)
+      .digest('hex');
+
+    const okDir = path.join(tmpDir, 'ok');
+    const ok = checkOrPullBaseManifest({
+      appVersion: '6.9.0',
+      platform: 'ios',
+      outputDir: okDir,
+      expectedDigest: `sha256:${'f'.repeat(64)}`,
+      requireReleaseRecord: true,
+      execFileSyncImpl: (_cmd, args) => {
+        assert.equal(
+          args[3],
+          `ghcr.io/onekeyhq/ota-base-bundle@sha256:${'f'.repeat(64)}`,
+        );
+        fs.writeFileSync(path.join(okDir, 'base-metadata.json'), validMetadata);
+        fs.writeFileSync(
+          path.join(okDir, 'base-release.json'),
+          JSON.stringify({
+            schemaVersion: 1,
+            appVersion: '6.9.0',
+            platform: 'ios',
+            metadataSha256: validSha,
+            buildId: 'eas-123',
+          }),
+        );
+        return '';
+      },
+    });
+    assert.equal(ok.found, true);
+    assert.equal(ok.metadataSha256, validSha);
+    assert.equal(ok.baseRelease.buildId, 'eas-123');
+
+    // Mismatched metadataSha256 invalidates and removes base-metadata.json
+    const badShaDir = path.join(tmpDir, 'bad-sha');
+    const badSha = checkOrPullBaseManifest({
+      appVersion: '6.9.0',
+      platform: 'ios',
+      outputDir: badShaDir,
+      execFileSyncImpl: () => {
+        fs.writeFileSync(
+          path.join(badShaDir, 'base-metadata.json'),
+          validMetadata,
+        );
+        fs.writeFileSync(
+          path.join(badShaDir, 'base-release.json'),
+          JSON.stringify({
+            schemaVersion: 1,
+            appVersion: '6.9.0',
+            platform: 'ios',
+            metadataSha256: '0'.repeat(64),
+          }),
+        );
+        return '';
+      },
+    });
+    assert.equal(badSha.found, false);
+    assert.equal(badSha.invalid, true);
+    assert.match(badSha.reason, /metadataSha256 mismatch/);
+    assert.equal(
+      fs.existsSync(path.join(badShaDir, 'base-metadata.json')),
+      false,
+    );
+
+    // Wrong platform in base-release.json invalidates pull
+    const badPlatDir = path.join(tmpDir, 'bad-plat');
+    const badPlat = checkOrPullBaseManifest({
+      appVersion: '6.9.0',
+      platform: 'android',
+      outputDir: badPlatDir,
+      execFileSyncImpl: () => {
+        fs.writeFileSync(
+          path.join(badPlatDir, 'base-metadata.json'),
+          validMetadata,
+        );
+        fs.writeFileSync(
+          path.join(badPlatDir, 'base-release.json'),
+          JSON.stringify({
+            schemaVersion: 1,
+            appVersion: '6.9.0',
+            platform: 'ios',
+            metadataSha256: validSha,
+          }),
+        );
+        return '';
+      },
+    });
+    assert.equal(badPlat.found, false);
+    assert.equal(badPlat.invalid, true);
+    assert.match(badPlat.reason, /platform mismatch/);
+  }));
+
+test('pushBaseManifest enforces idempotency and fails closed on conflicting remote digest', () =>
+  withTempDir((tmpDir) => {
+    const metadataPath = path.join(tmpDir, 'metadata.json');
+    const metadataBytes = Buffer.from(
+      JSON.stringify({ 'index.html': 'a'.repeat(128) }),
+      'utf8',
+    );
+    fs.writeFileSync(metadataPath, metadataBytes);
+    const metadataSha = crypto
+      .createHash('sha256')
+      .update(metadataBytes)
+      .digest('hex');
+
+    // Case 1: Remote does not exist → pushes with provenance and parses digest
+    const pushResult = pushBaseManifest({
+      appVersion: '6.9.0',
+      platform: 'desktop',
+      metadataPath,
+      sourceCommit: '1'.repeat(40),
+      buildId: 'run-42',
+      buildNumber: '2026122001',
+      profile: 'desktop-release',
+      packageSha256: '2'.repeat(64),
+      checkConflict: true,
+      execFileSyncImpl: (_cmd, args) => {
+        if (args[0] === 'pull') {
+          const err = new Error('not found');
+          err.stderr = 'manifest unknown';
+          throw err;
+        }
+        assert.equal(args[0], 'push');
+        return `Pushed ghcr.io/onekeyhq/ota-base-bundle:v6.9.0-desktop\nDigest: sha256:${'c'.repeat(64)}\n`;
+      },
+    });
+    assert.equal(pushResult.pushed, true);
+    assert.equal(pushResult.digest, `sha256:${'c'.repeat(64)}`);
+    assert.equal(pushResult.baseRelease.buildId, 'run-42');
+    assert.equal(pushResult.baseRelease.profile, 'desktop-release');
+    assert.equal(pushResult.baseRelease.packageSha256, '2'.repeat(64));
+
+    // Case 2: Remote has identical metadataSha256 and buildId → idempotent skip
+    const idempotentResult = pushBaseManifest({
+      appVersion: '6.9.0',
+      platform: 'desktop',
+      metadataPath,
+      buildId: 'run-42',
+      checkConflict: true,
+      execFileSyncImpl: (_cmd, args) => {
+        assert.equal(args[0], 'pull');
+        const outDir = args[2];
+        fs.writeFileSync(
+          path.join(outDir, 'base-metadata.json'),
+          metadataBytes,
+        );
+        fs.writeFileSync(
+          path.join(outDir, 'base-release.json'),
+          JSON.stringify({
+            schemaVersion: 1,
+            appVersion: '6.9.0',
+            platform: 'desktop',
+            metadataSha256: metadataSha,
+            buildId: 'run-42',
+          }),
+        );
+        return '';
+      },
+    });
+    assert.equal(idempotentResult.pushed, false);
+    assert.equal(idempotentResult.alreadyExists, true);
+    assert.equal(idempotentResult.idempotent, true);
+
+    // Case 3: Remote has different metadataSha256 → fail closed
+    assert.throws(
+      () =>
+        pushBaseManifest({
+          appVersion: '6.9.0',
+          platform: 'desktop',
+          metadataPath,
+          buildId: 'run-99',
+          checkConflict: true,
+          execFileSyncImpl: (_cmd, args) => {
+            assert.equal(args[0], 'pull');
+            const outDir = args[2];
+            const otherBytes = Buffer.from(
+              JSON.stringify({ 'index.html': 'b'.repeat(128) }),
+            );
+            const otherSha = crypto
+              .createHash('sha256')
+              .update(otherBytes)
+              .digest('hex');
+            fs.writeFileSync(
+              path.join(outDir, 'base-metadata.json'),
+              otherBytes,
+            );
+            fs.writeFileSync(
+              path.join(outDir, 'base-release.json'),
+              JSON.stringify({
+                schemaVersion: 1,
+                appVersion: '6.9.0',
+                platform: 'desktop',
+                metadataSha256: otherSha,
+                buildId: 'run-42',
+              }),
+            );
+            return '';
+          },
+        }),
+      /Conflict: existing OTA base manifest/,
+    );
+  }));

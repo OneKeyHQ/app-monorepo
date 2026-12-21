@@ -5475,6 +5475,161 @@ describe('useDownloadPackage incremental diff orchestration', () => {
     expect(svc.downloadPackage).not.toHaveBeenCalled();
   });
 
+  test('cold-start AppUpdateForeground schedules background sync after resumed verifyASC fails again without URL refresh', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const {
+      __resetAppUpdateForegroundForTests,
+      useAppUpdateForegroundEffects,
+    } = require('./AppUpdateForeground') as {
+      __resetAppUpdateForegroundForTests: () => void;
+      useAppUpdateForegroundEffects: (enabled: boolean) => void;
+    };
+    __resetAppUpdateForegroundForTests();
+    const info = {
+      latestVersion: '1.0.0',
+      jsBundleVersion: '59',
+      status: EAppUpdateStatus.verifyASCFailed,
+      updateStrategy: EUpdateStrategy.seamless,
+      updateError: {
+        code: EUpdateErrorCode.networkError,
+        step: 'verifyASC' as const,
+      },
+      downloadedEvent: {
+        latestVersion: '1.0.0',
+        bundleVersion: '59',
+        downloadUrl: 'https://cdn.onekey.so/full.zip',
+        sha256: 'a'.repeat(64),
+        signature: 'full-sig',
+      },
+    };
+    setAtom(info);
+    svc.reconcileAppShellPackage.mockResolvedValue(info);
+    svc.getUpdateInfo.mockResolvedValue(info);
+    svc.getDownloadEvent.mockResolvedValue(info.downloadedEvent);
+    svc.shouldResumeStalledDownload.mockResolvedValue('verifyASC');
+    svc.fetchAppUpdateInfo.mockClear();
+    svc.fetchAppUpdateInfo.mockResolvedValue(info);
+    svc.verifyASC.mockClear();
+    svc.verifyASCFailed.mockClear();
+    bundleUpd.verifyBundleASC.mockRejectedValue(
+      createUpdateError({
+        code: EUpdateErrorCode.networkError,
+        step: 'verifyASC',
+      }),
+    );
+
+    const { unmount } = renderHook(() => useAppUpdateForegroundEffects(true));
+
+    await act(async () => {
+      await jest.runAllTimersAsync();
+      for (let i = 0; i < 12; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await Promise.resolve();
+      }
+    });
+    unmount();
+
+    expect(svc.shouldResumeStalledDownload).toHaveBeenCalledTimes(1);
+    expect(svc.verifyASC).toHaveBeenCalledTimes(1);
+    expect(svc.verifyASCFailed).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: EUpdateErrorCode.networkError,
+        step: 'verifyASC',
+      }),
+    );
+    // Background sync still runs after resumed verifyASC fails again so
+    // periodic checks are armed and repaired diff metadata / newer releases
+    // can be discovered.
+    expect(svc.fetchAppUpdateInfo).toHaveBeenCalledWith(true);
+  });
+
+  test('never-settling native verifyBundleASC after timeout returns bounded feedback on retry without overlapping calls or wiping resume artifacts', async () => {
+    jest.useFakeTimers();
+    try {
+      const jsBundle = {
+        downloadUrl: 'https://cdn.onekey.so/full.zip',
+        fileSize: 1024,
+        sha256: 'a'.repeat(64),
+        signature: 'full-sig',
+        diffDownloadUrl: 'https://cdn.onekey.so/diff.zip',
+        diffFileSize: 256,
+        diffSha256: 'b'.repeat(64),
+        diffSignature: 'diff-sig',
+      };
+      const verifyInfo = {
+        latestVersion: '1.0.0',
+        jsBundleVersion: '62',
+        jsBundle,
+        status: EAppUpdateStatus.verifyASC,
+        updateStrategy: EUpdateStrategy.manual,
+      };
+      svc.getUpdateInfo.mockResolvedValue(verifyInfo);
+      svc.getDownloadEvent.mockResolvedValue({
+        latestVersion: '1.0.0',
+        bundleVersion: '62',
+        downloadUrl: jsBundle.downloadUrl,
+        fileSize: jsBundle.fileSize,
+        sha256: jsBundle.sha256,
+        signature: jsBundle.signature,
+        diffDownloadUrl: jsBundle.diffDownloadUrl,
+        diffFileSize: jsBundle.diffFileSize,
+        diffSha256: jsBundle.diffSha256,
+        diffSignature: jsBundle.diffSignature,
+      });
+
+      bundleUpd.verifyBundleASC.mockReset();
+      bundleUpd.verifyBundleASC.mockImplementationOnce(
+        () => new Promise<void>(() => undefined),
+      );
+      bundleUpd.clearDownload.mockClear();
+      mockToastError.mockClear();
+
+      const { result } = renderHook(() => useDownloadPackage());
+      let firstVerify!: Promise<void>;
+      act(() => {
+        firstVerify = result.current.verifyASC();
+      });
+      await act(async () => {
+        for (let i = 0; i < 8; i += 1) {
+          // eslint-disable-next-line no-await-in-loop
+          await Promise.resolve();
+        }
+        await jest.advanceTimersByTimeAsync(60 * 60 * 1000 + 6000);
+        await firstVerify;
+      });
+
+      // Manual retry while prior native verifyBundleASC never settles must
+      // settle after the bounded 5s wait (not hang forever), surface toast
+      // feedback, preserve resume artifacts, and not overlap native calls.
+      let retryDone = false;
+      let manualRetry!: Promise<void>;
+      act(() => {
+        manualRetry = result.current
+          .downloadPackage({ userInitiated: true })
+          .then(() => {
+            retryDone = true;
+          });
+      });
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(5100);
+        await manualRetry;
+      });
+
+      expect(retryDone).toBe(true);
+      expect(bundleUpd.verifyBundleASC).toHaveBeenCalledTimes(1);
+      expect(bundleUpd.downloadBundle).not.toHaveBeenCalled();
+      expect(bundleUpd.clearDownload).not.toHaveBeenCalled();
+      expect(mockToastError).toHaveBeenCalledTimes(1);
+    } finally {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const { __resetDownloadMutexForTests } = require('./updateMutex') as {
+        __resetDownloadMutexForTests: () => void;
+      };
+      __resetDownloadMutexForTests();
+      jest.useRealTimers();
+    }
+  });
+
   test('cold-start background sync from paused verifyASCFailed opens force update preview when server pushes a newer mandatory release', async () => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const {

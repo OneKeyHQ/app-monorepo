@@ -178,3 +178,28 @@ Native build scripts (`project.pbxproj`, `build.gradle`, `electron-builder-files
   - Every file on disk in `<stagingDir>` (excluding `metadata.json` and `.DS_Store`) exists in `metadata.json` (rejects any unverified extra files).
 - Atomically rename `<stagingDir>` to `onekey-bundle/<appVersion>-<bundleVersion>`.
 - If any file in `reusedFiles` is missing or mismatches hash, clean up `.diff-staging` and `.diff/<appVersion>-<bundleVersion>.diff.zip`, mark `fallbackRequired: true` in `.diff.zip.meta.json` (and `(appVersion, bundleVersion)` in `diffFallbackTargets`), and fall back to downloading the full `<platform>-bundle.zip`.
+
+---
+
+## 5. Trusted Base Manifest Provisioning & Archival Prerequisites
+
+Incremental diff generation requires a verified `base-metadata.json` for each `(appVersion, platform)` shell (`>= 6.8.0`), stored as an OCI artifact at `ghcr.io/onekeyhq/ota-base-bundle:v<appVersion>-<platform>` (`application/vnd.onekey.ota-base-bundle.v1`).
+
+### 5.1 Separation of Privilege
+
+- **Write path (protected archival only)**: Only `.github/workflows/release-ota-base-archive.yml` (manual `workflow_dispatch` on protected release refs `x`, `release/*`, or `v*` tags) holds `packages: write` for GHCR. QA, PR, internal, and `ONEKEY_ALLOW_SKIP_GPG_VERIFICATION=true` builds have no official baseline write permission and are rejected by `development/scripts/archive-ota-base-bundle.js`.
+- **Read path (hot-update workflows)**: `.github/workflows/release-native-bundle.yml` and `.github/workflows/release-desktop-bundle.yml` remain strictly read-only (`packages: read`). When a base manifest is missing, unreadable, or fails provenance/digest validation, the hot-update workflow emits a warning and continues with the full bundle + GPG signature checks intact.
+
+### 5.2 Per-Platform Official Baseline Sources
+
+1. **iOS & Android (EAS `production-store` builds)**:
+   - `.github/scripts/mobile-release.sh` runs `eas build --non-interactive --no-wait --json` and records per-invocation metadata (`project`, `buildId`, `platform`, `profile`, `sourceCommit`, `appVersion`, `buildNumber`, `autoSubmit`, `eligibleForOfficialOtaBase`). Android store runs launch two builds (`production` and `production-store`); never select "latest successful" build.
+   - After store release approval, `release-ota-base-archive.yml` runs `development/scripts/archive-ota-base-bundle.js mobile` with the exact approved `production-store` EAS `buildId`. It inspects the build via locked `eas build:view <ID> --json`, rejects non-`FINISHED`, non-`production-store`, skip-GPG, wrong-project, wrong-commit, or wrong-version builds, extracts and hashes only OTA-reconstructable files from the shipped IPA/AAB without executing any package code, and excludes Android non-preserved `assets/raw*` and `assets/drawable*` paths consistently with `isBuiltinNonPreservedFile`.
+2. **Desktop (`electron`)**:
+   - `release-ota-base-archive.yml` verifies an approved, succeeded `release-desktop-all.yml` run (`desktop_release_run_id`), downloads its `desktop-renderer-<source_commit>` artifact, and runs `development/scripts/archive-ota-base-bundle.js desktop` (no Expo dependency). It hashes shipped renderer files with SHA-512 while excluding asar-excluded icons/binaries via `isBuiltinNonPreservedFile`.
+
+### 5.3 Provenance, Conflict Guard, and Pinned Pull Verification
+
+- Every archived OCI artifact stores both `base-metadata.json` and `base-release.json` (`appVersion`, `platform`, `sourceCommit`, `metadataSha256`, `buildId`, `buildNumber`, `profile`, `packageSha256`, and optional `project`).
+- `ota-base-bundle-oci.js push` (with conflict checking enabled by default on CLI and archival runs) is **idempotent** when the remote tag already contains the identical `metadataSha256` and compatible `buildId`, and **fails closed** when the remote tag contains a different `metadataSha256`, invalid manifest, or conflicting `buildId`.
+- `ota-base-bundle-oci.js pull` verifies `base-metadata.json` JSON validity and `base-release.json` provenance (`appVersion`, `platform`, `metadataSha256`), deleting `base-metadata.json` on mismatch so hot-update workflows cleanly warn and fall back to full-only. Hot-update dispatches may also pass `base_manifest_digest` (`sha256:<64-hex>`) to pin an immutable OCI digest and enforce `--require-release-record`.

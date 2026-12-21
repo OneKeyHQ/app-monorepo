@@ -238,6 +238,7 @@ jobs:
           development/scripts/review-score-gate.node-test.js
           development/scripts/run-ios-account-switch-heating-repro.node-test.js
           development/scripts/tamagui-animation-initial-style.node-test.js
+          development/scripts/__tests__/archive-ota-base-bundle.node-test.js
           development/scripts/__tests__/generate-ota-diff-bundle.node-test.js
           development/scripts/__tests__/ota-base-bundle-oci.node-test.js
           development/scripts/__tests__/ota-build-determinism.node-test.js
