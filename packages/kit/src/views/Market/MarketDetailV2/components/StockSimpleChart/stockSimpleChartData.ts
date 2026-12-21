@@ -1023,6 +1023,7 @@ function resolveStockShareChartRequest({
 }
 
 async function resolveTokenChartCoinGeckoId({
+  silentTokenErrors,
   coinGeckoId,
   networkId,
   tokenAddress,
@@ -1030,6 +1031,7 @@ async function resolveTokenChartCoinGeckoId({
   coinGeckoId?: string;
   networkId: string;
   tokenAddress: string;
+  silentTokenErrors?: boolean;
 }) {
   const normalizedCoinGeckoId = coinGeckoId?.trim();
   if (normalizedCoinGeckoId) {
@@ -1038,6 +1040,7 @@ async function resolveTokenChartCoinGeckoId({
 
   try {
     const tokenInfo = await backgroundApiProxy.serviceToken.fetchTokenInfoOnly({
+      ...(silentTokenErrors && { autoHandleError: false }),
       networkId,
       tokenAddress,
     });
@@ -1048,7 +1051,7 @@ async function resolveTokenChartCoinGeckoId({
 }
 
 export async function fetchStockSimpleChartPoints(
-  params: IStockSimpleChartRequestParams,
+  params: IStockSimpleChartRequestParams & { silentTokenErrors?: boolean },
 ): Promise<IMarketTokenChart> {
   const {
     coinGeckoId,
@@ -1131,6 +1134,7 @@ export async function fetchStockSimpleChartPoints(
     const resolvedCoinGeckoId =
       range === 'All'
         ? await resolveTokenChartCoinGeckoId({
+            silentTokenErrors: params.silentTokenErrors,
             coinGeckoId,
             networkId,
             tokenAddress,
@@ -1140,6 +1144,7 @@ export async function fetchStockSimpleChartPoints(
       resolvedCoinGeckoId,
       COINGECKO_CHART_DAYS[range],
       {
+        ...(params.silentTokenErrors && { autoHandleError: false }),
         requestCurrency: 'usd',
         ...(!resolvedCoinGeckoId ? { networkId, tokenAddress } : undefined),
       },
@@ -1172,6 +1177,7 @@ export async function fetchStockSimpleChartPoints(
   const response =
     await backgroundApiProxy.serviceMarketV2.fetchMarketTokenKline({
       interval: tokenInterval,
+      ...(params.silentTokenErrors && { autoToast: false }),
       networkId,
       tokenAddress,
       timeFrom,
