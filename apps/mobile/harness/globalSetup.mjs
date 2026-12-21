@@ -6,7 +6,68 @@
 
 import { execFileSync } from 'node:child_process';
 
+import {
+  resolveHarnessTargetConfig,
+  resolveTargetPlatform,
+} from './harnessTarget.mjs';
+
 const MARKED_IOS_SIMULATORS_ENV = 'ONEKEY_HARNESS_IOS_SIMULATOR_UDIDS';
+
+export { resolveTargetPlatform };
+
+function runtimeMatchesIOSVersion(runtimeKey, version) {
+  if (!version) {
+    return false;
+  }
+  const normalized = version.trim().replace(/\./g, '-');
+  return (
+    runtimeKey === normalized ||
+    runtimeKey.endsWith(`.iOS-${normalized}`) ||
+    runtimeKey.endsWith(`iOS-${normalized}`)
+  );
+}
+
+export function selectTargetIOSSimulator(devicesByRuntime, env = process.env) {
+  const bootedDevices = [];
+  for (const [runtimeKey, runtimeDevices] of Object.entries(
+    devicesByRuntime || {},
+  )) {
+    if (Array.isArray(runtimeDevices)) {
+      for (const device of runtimeDevices) {
+        if (
+          device &&
+          device.state === 'Booted' &&
+          typeof device.udid === 'string' &&
+          device.udid.length > 0
+        ) {
+          bootedDevices.push({
+            udid: device.udid,
+            name: device.name,
+            runtimeKey,
+          });
+        }
+      }
+    }
+  }
+
+  if (bootedDevices.length === 0) {
+    return { device: null, reason: 'no_booted_simulators' };
+  }
+
+  const { iosDevice, iosVersion } = resolveHarnessTargetConfig(env);
+  const exactMatches = bootedDevices.filter(
+    (d) =>
+      d.name === iosDevice &&
+      runtimeMatchesIOSVersion(d.runtimeKey, iosVersion),
+  );
+  if (exactMatches.length === 1) {
+    return { device: exactMatches[0], reason: 'runner_target' };
+  }
+  if (exactMatches.length > 1) {
+    return { device: null, reason: 'ambiguous_runner_target' };
+  }
+  return { device: null, reason: 'target_not_booted' };
+}
 
 function setAndroidHarnessFlag() {
   // Create a marker file in the app's data directory.
@@ -30,12 +91,11 @@ function setAndroidHarnessFlag() {
   console.log('[harness-globalSetup] Android harness_mode flag set');
 }
 
-/** @returns {boolean} true if at least one booted simulator was updated */
+/** @returns {boolean} true if the selected booted simulator was updated */
 function setIOSHarnessFlag() {
-  // Write a UserDefaults flag on all booted iOS simulators.
+  // Write a UserDefaults flag only on the selected iOS harness target.
   // AppDelegate.swift checks for this flag and skips recovery.
-  const markedDeviceIds = [];
-  process.env[MARKED_IOS_SIMULATORS_ENV] = JSON.stringify(markedDeviceIds);
+  delete process.env[MARKED_IOS_SIMULATORS_ENV];
 
   const out = execFileSync(
     'xcrun',
@@ -46,63 +106,67 @@ function setIOSHarnessFlag() {
     },
   );
   const { devices } = JSON.parse(out);
-  for (const runtime of Object.values(devices)) {
-    for (const device of runtime) {
-      if (device.state === 'Booted') {
-        try {
-          execFileSync(
-            'xcrun',
-            [
-              'simctl',
-              'spawn',
-              device.udid,
-              'defaults',
-              'write',
-              'so.onekey.wallet',
-              'onekey_harness_mode',
-              '-bool',
-              'YES',
-            ],
-            { stdio: 'pipe', timeout: 5000 },
-          );
-          markedDeviceIds.push(device.udid);
-          console.log(
-            `[harness-globalSetup] iOS harness_mode flag set on ${device.name} (${device.udid})`,
-          );
-        } catch (e) {
-          console.log(
-            `[harness-globalSetup] iOS flag failed on ${device.name}: ${e.message}`,
-          );
-        }
-      }
-    }
+  const { device, reason } = selectTargetIOSSimulator(devices, process.env);
+  if (!device) {
+    console.log(
+      `[harness-globalSetup] iOS flag skipped (${reason}): no unique booted target simulator matched`,
+    );
+    return false;
   }
-  process.env[MARKED_IOS_SIMULATORS_ENV] = JSON.stringify(markedDeviceIds);
-  return markedDeviceIds.length > 0;
+
+  try {
+    execFileSync(
+      'xcrun',
+      [
+        'simctl',
+        'spawn',
+        device.udid,
+        'defaults',
+        'write',
+        'so.onekey.wallet',
+        'onekey_harness_mode',
+        '-bool',
+        'YES',
+      ],
+      { stdio: 'pipe', timeout: 5000 },
+    );
+    process.env[MARKED_IOS_SIMULATORS_ENV] = JSON.stringify([device.udid]);
+    console.log(
+      `[harness-globalSetup] iOS harness_mode flag set on ${device.name} (${device.udid}, match=${reason})`,
+    );
+    return true;
+  } catch (e) {
+    console.log(
+      `[harness-globalSetup] iOS flag failed on ${device.name} (${device.udid}): ${e.message}`,
+    );
+    return false;
+  }
 }
 
 export default async function globalSetup() {
-  // HARNESS_PLATFORM narrows which platform MUST succeed (set by
-  // platform-specific npm scripts, e.g. harness:test:android).
-  const targetPlatform = (process.env.HARNESS_PLATFORM || '').toLowerCase();
+  // HARNESS_PLATFORM (or --harnessRunner) narrows which platform runs and MUST
+  // succeed (set by platform-specific npm scripts, e.g. harness:test:android).
+  const targetPlatform = resolveTargetPlatform(process.env, process.argv);
+  delete process.env[MARKED_IOS_SIMULATORS_ENV];
 
   let androidOk = false;
   let iosOk = false;
-  try {
-    setAndroidHarnessFlag();
-    androidOk = true;
-  } catch (e) {
-    // No Android device/emulator connected — expected on iOS runs
-    console.log(`[harness-globalSetup] Android flag skipped: ${e.message}`);
-  }
-  try {
-    iosOk = setIOSHarnessFlag();
-    if (!iosOk) {
-      console.log('[harness-globalSetup] iOS: no booted simulators found');
+  if (targetPlatform !== 'ios') {
+    try {
+      setAndroidHarnessFlag();
+      androidOk = true;
+    } catch (e) {
+      // No Android device/emulator connected — expected on iOS runs
+      console.log(`[harness-globalSetup] Android flag skipped: ${e.message}`);
     }
-  } catch (e) {
-    // No booted iOS simulator — expected on Android runs
-    console.log(`[harness-globalSetup] iOS flag skipped: ${e.message}`);
+  }
+  if (targetPlatform !== 'android') {
+    try {
+      iosOk = setIOSHarnessFlag();
+    } catch (e) {
+      // No booted iOS simulator — expected on Android runs
+      console.log(`[harness-globalSetup] iOS flag skipped: ${e.message}`);
+    }
   }
   console.log(
     `[harness-globalSetup] Result: Android=${androidOk ? 'ok' : 'skipped'}, iOS=${iosOk ? 'ok' : 'skipped'}`,

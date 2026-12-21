@@ -36,6 +36,7 @@ export const appRestart: IAppRestart = async (opts: IAppRestartOptions) => {
   try {
     const planned = await BootRecovery.preparePlannedRestart(
       opts.reason || 'app_restart',
+      opts.mode,
     );
     if (planned.usedCoordinator) {
       defaultLogger.app.bootRecovery.log(

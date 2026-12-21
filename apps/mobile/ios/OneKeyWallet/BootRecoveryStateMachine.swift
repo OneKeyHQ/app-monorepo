@@ -35,7 +35,7 @@ enum BootRecoveryLastOutcome: String, Codable, Equatable, Sendable {
   case forcedRecoveryRequested
 }
 
-enum PreviousCrashEvidence: String, Equatable, Sendable {
+enum PreviousCrashEvidence: String, Codable, Equatable, Sendable {
   /// Native crash reporter (Sentry) started and confirmed a fatal crash on the previous run.
   case confirmedNativeCrash
   /// Native crash reporter started and reported no fatal crash on the previous run.
@@ -44,9 +44,39 @@ enum PreviousCrashEvidence: String, Equatable, Sendable {
   case unavailable
 }
 
+struct BootRecoveryHarnessProvenanceRecord: Codable, Equatable, Sendable {
+  static let currentSchemaVersion = 1
+
+  var schemaVersion: Int
+  var productionLaunchToken: String
+  var capturedCrashEvidence: PreviousCrashEvidence
+  var isFinalized: Bool
+  var updatedAtEpochMs: Int64
+
+  init(
+    schemaVersion: Int = BootRecoveryHarnessProvenanceRecord.currentSchemaVersion,
+    productionLaunchToken: String,
+    capturedCrashEvidence: PreviousCrashEvidence,
+    isFinalized: Bool,
+    updatedAtEpochMs: Int64
+  ) {
+    self.schemaVersion = schemaVersion
+    self.productionLaunchToken = productionLaunchToken
+    self.capturedCrashEvidence = capturedCrashEvidence
+    self.isFinalized = isFinalized
+    self.updatedAtEpochMs = updatedAtEpochMs
+  }
+}
+
 enum BootRecoveryUserAction: String, Equatable, Sendable {
   case tryAgain = "try_again"
   case autoRepair = "auto_repair"
+}
+
+enum BootRecoveryRestartMode: String, Equatable, Sendable {
+  case all
+  case ui
+  case unspecified
 }
 
 struct BootRecoveryIdentity: Equatable, Sendable {
@@ -219,10 +249,20 @@ enum BootRecoveryTimerEvaluation: Equatable, Sendable {
   case foregroundHangDetected(confirmedFailureCount: Int)
 }
 
+struct BootRecoveryStabilityChallenge: Equatable, Sendable {
+  let generation: Int
+  let stabilityEpoch: Int
+  let challenge: String
+}
+
 protocol BootRecoveryPersistence: AnyObject {
   func loadRecord() -> BootRecoveryRecord?
   @discardableResult
   func saveRecord(_ record: BootRecoveryRecord) -> Bool
+  func loadHarnessProvenance() -> BootRecoveryHarnessProvenanceRecord?
+  @discardableResult
+  func saveHarnessProvenance(_ record: BootRecoveryHarnessProvenanceRecord) -> Bool
+  func clearHarnessProvenance()
   func readLegacyFailCount() -> Int
   func readLegacyAppVersion() -> String
   func writeLegacyMirror(failCount: Int, appVersion: String)
@@ -233,6 +273,10 @@ protocol BootRecoveryPersistence: AnyObject {
 }
 
 extension BootRecoveryPersistence {
+  func loadHarnessProvenance() -> BootRecoveryHarnessProvenanceRecord? { nil }
+  @discardableResult
+  func saveHarnessProvenance(_ record: BootRecoveryHarnessProvenanceRecord) -> Bool { false }
+  func clearHarnessProvenance() {}
   func readRecoveryAction() -> String? { nil }
   func clearRecoveryAction() {}
 }
@@ -256,6 +300,8 @@ extension BootRecoveryOtaRollbackAdapter {
 final class BootRecoveryAtomicFileStore: BootRecoveryPersistence {
   private let fileURL: URL
   private let fallbackFileURL: URL
+  private let harnessProvenanceFileURL: URL
+  private let harnessProvenanceFallbackFileURL: URL
   private let defaults: UserDefaults
   private let legacyFallbackDefaultsKey: String
   private let log: (String) -> Void
@@ -270,11 +316,18 @@ final class BootRecoveryAtomicFileStore: BootRecoveryPersistence {
     log: @escaping (String) -> Void = { _ in }
   ) {
     self.fileURL = fileURL
-    self.fallbackFileURL =
+    let resolvedFallbackURL =
       fallbackFileURL
       ?? fileURL
         .deletingLastPathComponent()
         .appendingPathComponent("fallback-\(fileURL.lastPathComponent)", isDirectory: false)
+    self.fallbackFileURL = resolvedFallbackURL
+    self.harnessProvenanceFileURL = fileURL
+      .deletingLastPathComponent()
+      .appendingPathComponent("harness-provenance-v1.json", isDirectory: false)
+    self.harnessProvenanceFallbackFileURL = resolvedFallbackURL
+      .deletingLastPathComponent()
+      .appendingPathComponent("fallback-harness-provenance-v1.json", isDirectory: false)
     self.defaults = defaults
     self.legacyFallbackDefaultsKey = legacyFallbackDefaultsKey
     self.log = log
@@ -417,6 +470,68 @@ final class BootRecoveryAtomicFileStore: BootRecoveryPersistence {
     return primaryPersisted || fallbackPersisted
   }
 
+  private func readHarnessProvenance(from url: URL) -> BootRecoveryHarnessProvenanceRecord? {
+    guard
+      let data = try? Data(contentsOf: url),
+      let decoded = try? decoder.decode(BootRecoveryHarnessProvenanceRecord.self, from: data),
+      decoded.schemaVersion == BootRecoveryHarnessProvenanceRecord.currentSchemaVersion,
+      !decoded.productionLaunchToken.isEmpty
+    else {
+      return nil
+    }
+    return decoded
+  }
+
+  func loadHarnessProvenance() -> BootRecoveryHarnessProvenanceRecord? {
+    let primary = readHarnessProvenance(from: harnessProvenanceFileURL)
+    let fallback = readHarnessProvenance(from: harnessProvenanceFallbackFileURL)
+
+    switch (primary, fallback) {
+    case (nil, nil):
+      return nil
+    case (let p?, nil):
+      return p
+    case (nil, let f?):
+      return f
+    case (let p?, let f?):
+      if p.productionLaunchToken == f.productionLaunchToken, p.isFinalized != f.isFinalized {
+        return f.isFinalized ? f : p
+      }
+      if f.updatedAtEpochMs != p.updatedAtEpochMs {
+        return f.updatedAtEpochMs > p.updatedAtEpochMs ? f : p
+      }
+      return p
+    }
+  }
+
+  @discardableResult
+  func saveHarnessProvenance(_ record: BootRecoveryHarnessProvenanceRecord) -> Bool {
+    guard let data = try? encoder.encode(record) else {
+      return false
+    }
+    let primaryPersisted = writeAtomicRecord(
+      data,
+      to: harnessProvenanceFileURL,
+      requireBackupExclusion: true
+    )
+    let fallbackPersisted = writeAtomicRecord(
+      data,
+      to: harnessProvenanceFallbackFileURL,
+      requireBackupExclusion: false
+    )
+    return primaryPersisted || fallbackPersisted
+  }
+
+  func clearHarnessProvenance() {
+    let fm = FileManager.default
+    if fm.fileExists(atPath: harnessProvenanceFileURL.path) {
+      try? fm.removeItem(at: harnessProvenanceFileURL)
+    }
+    if fm.fileExists(atPath: harnessProvenanceFallbackFileURL.path) {
+      try? fm.removeItem(at: harnessProvenanceFallbackFileURL)
+    }
+  }
+
   func readLegacyFailCount() -> Int {
     defaults.integer(forKey: BootRecoveryKeys.consecutiveBootFailCount)
   }
@@ -503,11 +618,19 @@ final class BootRecoveryStateMachine {
   private(set) var backgroundCoreReady: Bool = false
   private var isSceneSurfaceInitInProgress: Bool = false
   private var wasBackgroundedSinceHang: Bool = false
+  private var reloadArmedInProgress: Bool = false
+  private var plannedRestartMode: BootRecoveryRestartMode? = nil
+  private var prePlannedRestartBackgroundCoreReady: Bool = false
 
   private var activeSegmentStartMonotonic: TimeInterval? = nil
   private var accumulatedActiveHangSeconds: TimeInterval = 0
   private var stabilityStartMonotonic: TimeInterval? = nil
+  private(set) var stabilityEpoch: Int = 0
+  private(set) var pendingStabilityChallenge: BootRecoveryStabilityChallenge? = nil
   private var forcedRecoveryRequestedInCurrentProcess: Bool = false
+  private var hasPreparedHarnessMarkerInCurrentProcess: Bool = false
+  private var harnessProvenanceOwnedByCurrentProcess: Bool = false
+  private var harnessProvenanceTokenForCurrentProcess: String? = nil
   private(set) var lastExpectedLegacyMirrorValue: Int = 0
   private(set) var hasSyncedLegacyMirror: Bool = false
 
@@ -552,6 +675,39 @@ final class BootRecoveryStateMachine {
     )
   }
 
+  /// Called as early as possible during harness launch (after `initializeFirstLaunch` and
+  /// BEFORE `initializeNativeSentry`) so a crash during Sentry/MMKV initialization on the
+  /// first harness run still leaves an `.unavailable` sidecar correlated with the previous
+  /// production `launchToken` instead of letting a later production launch mistake the
+  /// harness crash for a production crash. Never mutates production ledger or action bytes.
+  func onHarnessEarlyLaunchMarker() {
+    hasPreparedHarnessMarkerInCurrentProcess = true
+    harnessProvenanceOwnedByCurrentProcess = false
+    harnessProvenanceTokenForCurrentProcess = nil
+
+    guard let previous = persistence.loadRecord(), !previous.launchToken.isEmpty else {
+      return
+    }
+    if let existing = persistence.loadHarnessProvenance(),
+       existing.productionLaunchToken == previous.launchToken {
+      log(
+        "harness_provenance: early_marker preserved token_match=true evidence=\(existing.capturedCrashEvidence.rawValue) finalized=\(existing.isFinalized)"
+      )
+      return
+    }
+    let marker = BootRecoveryHarnessProvenanceRecord(
+      productionLaunchToken: previous.launchToken,
+      capturedCrashEvidence: .unavailable,
+      isFinalized: false,
+      updatedAtEpochMs: nowEpochMs()
+    )
+    if persistence.saveHarnessProvenance(marker) {
+      harnessProvenanceOwnedByCurrentProcess = true
+      harnessProvenanceTokenForCurrentProcess = previous.launchToken
+      log("harness_provenance: early_marker wrote evidence=unavailable finalized=false")
+    }
+  }
+
   /// Called once per process launch inside `didFinishLaunching`, after native crash SDK init
   /// and before creating the React Native host.
   ///
@@ -592,9 +748,14 @@ final class BootRecoveryStateMachine {
     self.backgroundCoreReady = false
     self.isSceneSurfaceInitInProgress = false
     self.wasBackgroundedSinceHang = false
+    self.reloadArmedInProgress = false
+    self.plannedRestartMode = nil
+    self.prePlannedRestartBackgroundCoreReady = false
     self.activeSegmentStartMonotonic = nil
     self.accumulatedActiveHangSeconds = 0
     self.stabilityStartMonotonic = nil
+    self.stabilityEpoch = 0
+    self.pendingStabilityChallenge = nil
     self.forcedRecoveryRequestedInCurrentProcess = false
     self.hasSyncedLegacyMirror = false
 
@@ -604,6 +765,23 @@ final class BootRecoveryStateMachine {
     if isHarnessMode {
       let identity = resolveIdentity()
       self.currentIdentity = identity
+      // Capture previous production Sentry crash provenance into the distinct sidecar
+      // on the FIRST harness run only, without touching production ledger or action bytes.
+      if hasPreparedHarnessMarkerInCurrentProcess,
+         harnessProvenanceOwnedByCurrentProcess,
+         let token = harnessProvenanceTokenForCurrentProcess {
+        let snapshot = BootRecoveryHarnessProvenanceRecord(
+          productionLaunchToken: token,
+          capturedCrashEvidence: crashEvidence,
+          isFinalized: true,
+          updatedAtEpochMs: nowMs
+        )
+        _ = persistence.saveHarnessProvenance(snapshot)
+        harnessProvenanceOwnedByCurrentProcess = false
+        log(
+          "harness_provenance: finalized evidence=\(crashEvidence.rawValue) finalized=true"
+        )
+      }
       // Strictly isolate harness runs: never consume production recovery intent,
       // never perform deferred OTA cleanup, and never read-settle or overwrite production ledger.
       recoveryGateLatched = false
@@ -629,6 +807,10 @@ final class BootRecoveryStateMachine {
       )
     }
 
+    hasPreparedHarnessMarkerInCurrentProcess = false
+    harnessProvenanceOwnedByCurrentProcess = false
+    harnessProvenanceTokenForCurrentProcess = nil
+
     // Load the backup-excluded native ledger ONCE after harness bypass.
     // Authorize deferred Quick Fix (`auto_repair`) OTA cleanup strictly from the durable
     // native ledger's `lastOutcome` (.userAutoRepair or .autoRepairOtaCleanupFailed), NOT
@@ -638,6 +820,24 @@ final class BootRecoveryStateMachine {
     //   - Runs only once even when Travel Mode defers BG consumption of UserDefaults,
     //     because normal settlement below advances `lastOutcome` away from `.userAutoRepair`.
     let previous = persistence.loadRecord()
+    let harnessProvenance = persistence.loadHarnessProvenance()
+    let effectiveCrashEvidence: PreviousCrashEvidence
+    if let previous,
+       !previous.launchToken.isEmpty,
+       let harnessProvenance,
+       harnessProvenance.productionLaunchToken == previous.launchToken {
+      effectiveCrashEvidence = harnessProvenance.capturedCrashEvidence
+      log(
+        "launch provenance: applied harness snapshot token_match=true evidence=\(effectiveCrashEvidence.rawValue) finalized=\(harnessProvenance.isFinalized) raw=\(crashEvidence.rawValue)"
+      )
+    } else {
+      if let harnessProvenance {
+        log(
+          "launch provenance: ignored mismatched snapshot token_match=false evidence=\(harnessProvenance.capturedCrashEvidence.rawValue) finalized=\(harnessProvenance.isFinalized)"
+        )
+      }
+      effectiveCrashEvidence = crashEvidence
+    }
     let needsDeferredAutoRepairCleanup =
       previous?.lastOutcome == .userAutoRepair ||
       previous?.lastOutcome == .autoRepairOtaCleanupFailed
@@ -666,7 +866,10 @@ final class BootRecoveryStateMachine {
           lastOutcome: .autoRepairOtaCleanupFailed,
           lastUpdatedAtEpochMs: nowMs
         )
-        persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
+        let persisted = persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
+        if persisted && harnessProvenance != nil {
+          persistence.clearHarnessProvenance()
+        }
         log(
           "launch latched: deferred_auto_repair_ota_cleanup_failed count=\(preservedCount) bundle=\(identity.bundleIdentity)"
         )
@@ -705,7 +908,7 @@ final class BootRecoveryStateMachine {
         switch previous.phase {
         case .initializing:
           if !previous.attemptSettled {
-            switch crashEvidence {
+            switch effectiveCrashEvidence {
             case .confirmedNativeCrash:
               settledCount = Self.incrementFailureCount(settledCount)
               outcome = .settledEarlyCrash
@@ -733,7 +936,7 @@ final class BootRecoveryStateMachine {
         case .backgroundReady:
           outcome = .settledBackgroundNeutral
           log(
-            "launch settle: prev_phase=backgroundReady crash_evidence=\(crashEvidence.rawValue) neutral -> count=\(settledCount) (+0)"
+            "launch settle: prev_phase=backgroundReady crash_evidence=\(effectiveCrashEvidence.rawValue) neutral -> count=\(settledCount) (+0)"
           )
 
         case .foregroundBooting:
@@ -741,7 +944,7 @@ final class BootRecoveryStateMachine {
             settledCount = Self.incrementFailureCount(settledCount)
             outcome = .settledForegroundAbnormalExit
             log(
-              "launch settle: prev_phase=foregroundBooting abnormal_exit crash_evidence=\(crashEvidence.rawValue) -> count=\(settledCount)"
+              "launch settle: prev_phase=foregroundBooting abnormal_exit crash_evidence=\(effectiveCrashEvidence.rawValue) -> count=\(settledCount)"
             )
           } else {
             outcome = .settledInterrupted
@@ -825,7 +1028,10 @@ final class BootRecoveryStateMachine {
           lastOutcome: .rolledBackOta,
           lastUpdatedAtEpochMs: nowMs
         )
-        persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
+        let persisted = persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
+        if persisted && harnessProvenance != nil {
+          persistence.clearHarnessProvenance()
+        }
         log(
           "launch ota_rolled_back: appVersion=\(builtin.nativeAppVersion) failedBundle=\(failedBundleVersion) nextBundle=\(builtin.bundleIdentity) count=0"
         )
@@ -853,7 +1059,10 @@ final class BootRecoveryStateMachine {
         lastOutcome: .otaRollbackFailedFallback,
         lastUpdatedAtEpochMs: nowMs
       )
-      persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
+      let persisted = persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
+      if persisted && harnessProvenance != nil {
+        persistence.clearHarnessProvenance()
+      }
       log(
         "launch latched: ota_rollback_failed persistedFailedTarget=\(persistedFailedTarget) count=\(settledCount)"
       )
@@ -882,7 +1091,10 @@ final class BootRecoveryStateMachine {
         lastOutcome: outcome,
         lastUpdatedAtEpochMs: nowMs
       )
-      persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
+      let persisted = persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
+      if persisted && harnessProvenance != nil {
+        persistence.clearHarnessProvenance()
+      }
       log(
         "launch latched: recovery_gate=true count=\(settledCount) forced=\(settledForced) bundle=\(identity.bundleIdentity)"
       )
@@ -903,7 +1115,10 @@ final class BootRecoveryStateMachine {
         lastOutcome: outcome,
         lastUpdatedAtEpochMs: nowMs
       )
-      persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
+      let persisted = persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
+      if persisted && harnessProvenance != nil {
+        persistence.clearHarnessProvenance()
+      }
       log(
         "launch ready: phase=initializing count=\(settledCount) bundle=\(identity.bundleIdentity)"
       )
@@ -913,6 +1128,149 @@ final class BootRecoveryStateMachine {
       record: currentRecord,
       shouldLatchRecoveryGate: recoveryGateLatched
     )
+  }
+
+  /// Shared state transition for re-arming a replacement runtime (called from both the
+  /// synchronous native `onHostReloadWillStart` checkpoint and the `onHostStarted` fallback)
+  /// so identity resets, readiness invalidation, and active/offscreen phase re-arming never diverge.
+  private func rearmReplacementRuntime(
+    identity: BootRecoveryIdentity?,
+    preserveBackgroundReadiness: Bool,
+    bumpGeneration: Bool,
+    logTag: String
+  ) {
+    if bumpGeneration {
+      runtimeGeneration += 1
+    }
+    clearCurrentGenerationUIReadiness()
+    mainCoreReady = false
+    backgroundCoreReady = preserveBackgroundReadiness
+    stabilityStartMonotonic = nil
+    accumulatedActiveHangSeconds = 0
+    wasBackgroundedSinceHang = false
+
+    if let identity, identity != currentIdentity {
+      let prevBundle = currentIdentity.bundleIdentity
+      backgroundCoreReady = false
+      currentIdentity = identity
+      currentRecord.nativeAppVersion = identity.nativeAppVersion
+      currentRecord.nativeBuildNumber = identity.nativeBuildNumber
+      currentRecord.bundleIdentity = identity.bundleIdentity
+      currentRecord.confirmedFailureCount = 0
+      if !forcedRecoveryRequestedInCurrentProcess {
+        currentRecord.forcedRecovery = false
+      }
+      currentRecord.lastOutcome = .identityReset
+      currentRecord.lastUpdatedAtEpochMs = nowEpochMs()
+      if isForegroundActive {
+        currentRecord.phase = .foregroundBooting
+        currentRecord.attemptSettled = false
+        activeSegmentStartMonotonic = monotonicNow()
+      } else {
+        currentRecord.phase = .initializing
+        currentRecord.attemptSettled = false
+        activeSegmentStartMonotonic = nil
+      }
+      persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
+      log(
+        "\(logTag): identity_updated prev_bundle=\(prevBundle) cur_bundle=\(identity.bundleIdentity) phase=\(currentRecord.phase.rawValue) gen=\(runtimeGeneration) active=\(isForegroundActive)"
+      )
+      return
+    }
+
+    if isForegroundActive {
+      switch currentRecord.phase {
+      case .initializing, .interrupted, .healthy, .backgroundReady:
+        let previousPhase = currentRecord.phase
+        currentRecord.phase = .foregroundBooting
+        currentRecord.attemptSettled = false
+        activeSegmentStartMonotonic = monotonicNow()
+        currentRecord.lastUpdatedAtEpochMs = nowEpochMs()
+        persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
+        log(
+          "\(logTag): \(previousPhase.rawValue) -> foregroundBooting while active preserveBg=\(backgroundCoreReady) gen=\(runtimeGeneration) count=\(currentRecord.confirmedFailureCount)"
+        )
+      case .foregroundBooting:
+        currentRecord.attemptSettled = false
+        activeSegmentStartMonotonic = monotonicNow()
+        log(
+          "\(logTag): reset foregroundBooting active segment preserveBg=\(backgroundCoreReady) gen=\(runtimeGeneration)"
+        )
+      case .foregroundHang, .recoveryShown:
+        break
+      }
+    } else {
+      switch currentRecord.phase {
+      case .healthy, .backgroundReady, .interrupted:
+        let previousPhase = currentRecord.phase
+        currentRecord.phase = .initializing
+        currentRecord.attemptSettled = false
+        activeSegmentStartMonotonic = nil
+        currentRecord.lastUpdatedAtEpochMs = nowEpochMs()
+        persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
+        log(
+          "\(logTag): \(previousPhase.rawValue) -> initializing while offscreen preserveBg=\(backgroundCoreReady) gen=\(runtimeGeneration) count=\(currentRecord.confirmedFailureCount)"
+        )
+      case .initializing, .foregroundBooting, .foregroundHang, .recoveryShown:
+        break
+      }
+    }
+  }
+
+  /// Native reload-start checkpoint fired synchronously on `RCTTriggerReloadCommandNotification`
+  /// BEFORE `RCTHost` tears down the old instance or loads the replacement bundle.
+  /// Re-arms generation, phase, and foreground hang accounting immediately so a hang or crash
+  /// before `hostDidStart:` is never missed, while preserving `backgroundCoreReady` only for
+  /// same-identity UI-only restarts.
+  func onHostReloadWillStart(
+    identity: BootRecoveryIdentity,
+    reason: String? = nil
+  ) {
+    guard
+      !isHarnessMode,
+      !recoveryGateLatched,
+      !recoveryCompletedAwaitingRestart,
+      currentRecord.phase != .recoveryShown
+    else {
+      log(
+        "host_reload_will_start ignored: harness=\(isHarnessMode) gate=\(recoveryGateLatched) awaitingRestart=\(recoveryCompletedAwaitingRestart) phase=\(currentRecord.phase.rawValue)"
+      )
+      return
+    }
+
+    let effectiveMode: BootRecoveryRestartMode
+    if let planned = plannedRestartMode, planned != .unspecified {
+      effectiveMode = planned
+    } else if let reason, Self.isUIOnlyReloadReason(reason) {
+      effectiveMode = .ui
+    } else {
+      effectiveMode = .all
+    }
+
+    let identityChanged = identity != currentIdentity
+    let hadBackgroundReady = backgroundCoreReady ||
+      (plannedRestartMode == .unspecified && prePlannedRestartBackgroundCoreReady)
+    let preserveBackgroundReadiness =
+      effectiveMode == .ui && !identityChanged && hadBackgroundReady
+    let shouldBumpGeneration = (plannedRestartMode == nil)
+
+    reloadArmedInProgress = true
+    plannedRestartMode = nil
+    prePlannedRestartBackgroundCoreReady = false
+    hostStarted = true
+
+    rearmReplacementRuntime(
+      identity: identity,
+      preserveBackgroundReadiness: preserveBackgroundReadiness,
+      bumpGeneration: shouldBumpGeneration,
+      logTag: "host_reload_will_start"
+    )
+  }
+
+  private static func isUIOnlyReloadReason(_ reason: String) -> Bool {
+    let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed == "BackgroundThread.restart(ui)" ||
+      trimmed.hasPrefix("BackgroundThread.restart(ui):")
   }
 
   /// Called when the React Native host starts (initial start or in-process reload).
@@ -929,85 +1287,41 @@ final class BootRecoveryStateMachine {
       return
     }
 
-    let wasStarted = hostStarted
-    hostStarted = true
-
-    if wasStarted || (identity != nil && identity != currentIdentity) {
-      // In-process reload or bundle switch invalidates prior runtime readiness and legacy latches.
-      runtimeGeneration += 1
-      clearCurrentGenerationUIReadiness()
-      mainCoreReady = false
-      backgroundCoreReady = false
-      stabilityStartMonotonic = nil
-      accumulatedActiveHangSeconds = 0
-      wasBackgroundedSinceHang = false
-    }
-
-    if let identity, identity != currentIdentity {
-      let prevBundle = currentIdentity.bundleIdentity
-      currentIdentity = identity
-      currentRecord.nativeAppVersion = identity.nativeAppVersion
-      currentRecord.nativeBuildNumber = identity.nativeBuildNumber
-      currentRecord.bundleIdentity = identity.bundleIdentity
-      currentRecord.confirmedFailureCount = 0
-      if !forcedRecoveryRequestedInCurrentProcess {
-        currentRecord.forcedRecovery = false
+    if reloadArmedInProgress {
+      reloadArmedInProgress = false
+      hostStarted = true
+      if let identity, identity != currentIdentity {
+        rearmReplacementRuntime(
+          identity: identity,
+          preserveBackgroundReadiness: false,
+          bumpGeneration: true,
+          logTag: "host_started_reconcile"
+        )
+        return
       }
-      currentRecord.lastOutcome = .identityReset
-      currentRecord.lastUpdatedAtEpochMs = nowEpochMs()
-      if isForegroundActive {
-        currentRecord.phase = .foregroundBooting
-        currentRecord.attemptSettled = false
+      if isForegroundActive, currentRecord.phase == .foregroundBooting, activeSegmentStartMonotonic == nil {
         activeSegmentStartMonotonic = monotonicNow()
-      } else {
-        // Identity changed while in background (e.g. OTA switch after healthy):
-        // reset to initializing so a subsequent foreground open is monitored.
-        currentRecord.phase = .initializing
-        currentRecord.attemptSettled = false
-        activeSegmentStartMonotonic = nil
       }
-      persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
       log(
-        "host_started: identity_updated prev_bundle=\(prevBundle) cur_bundle=\(identity.bundleIdentity) phase=\(currentRecord.phase.rawValue) reload=\(wasStarted) active=\(isForegroundActive)"
+        "host_started: reconciled_armed_reload phase=\(currentRecord.phase.rawValue) gen=\(runtimeGeneration) bgReady=\(backgroundCoreReady)"
       )
       return
     }
 
-    if wasStarted {
-      if isForegroundActive {
-        switch currentRecord.phase {
-        case .initializing, .interrupted, .healthy, .backgroundReady:
-          let previousPhase = currentRecord.phase
-          currentRecord.phase = .foregroundBooting
-          currentRecord.attemptSettled = false
-          activeSegmentStartMonotonic = monotonicNow()
-          currentRecord.lastUpdatedAtEpochMs = nowEpochMs()
-          persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
-          log(
-            "host_reloaded: \(previousPhase.rawValue) -> foregroundBooting while active gen=\(runtimeGeneration) count=\(currentRecord.confirmedFailureCount)"
-          )
-        case .foregroundBooting:
-          activeSegmentStartMonotonic = monotonicNow()
-          log("host_reloaded: reset foregroundBooting active segment gen=\(runtimeGeneration)")
-        case .foregroundHang, .recoveryShown:
-          break
-        }
-      } else {
-        switch currentRecord.phase {
-        case .healthy, .backgroundReady:
-          let previousPhase = currentRecord.phase
-          currentRecord.phase = .initializing
-          currentRecord.attemptSettled = false
-          activeSegmentStartMonotonic = nil
-          currentRecord.lastUpdatedAtEpochMs = nowEpochMs()
-          persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
-          log(
-            "host_reloaded: \(previousPhase.rawValue) -> initializing while offscreen gen=\(runtimeGeneration) count=\(currentRecord.confirmedFailureCount)"
-          )
-        case .initializing, .foregroundBooting, .interrupted, .foregroundHang, .recoveryShown:
-          break
-        }
-      }
+    let wasStarted = hostStarted
+    hostStarted = true
+    let hasIdentityChange = (identity != nil && identity != currentIdentity)
+
+    if wasStarted || hasIdentityChange {
+      let preserveBg = (plannedRestartMode == .ui) && !hasIdentityChange && backgroundCoreReady
+      plannedRestartMode = nil
+      prePlannedRestartBackgroundCoreReady = false
+      rearmReplacementRuntime(
+        identity: identity,
+        preserveBackgroundReadiness: preserveBg,
+        bumpGeneration: true,
+        logTag: wasStarted ? "host_reloaded" : "host_started"
+      )
     }
   }
 
@@ -1177,7 +1491,7 @@ final class BootRecoveryStateMachine {
     currentRecord.lastUpdatedAtEpochMs = nowEpochMs()
     accumulatedActiveHangSeconds = 0
     activeSegmentStartMonotonic = nil
-    stabilityStartMonotonic = nil
+    invalidateStabilityWindow()
     persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
     log(
       "phase transition: \(previousPhase.rawValue) -> foregroundBooting count=\(currentRecord.confirmedFailureCount) bundle=\(currentIdentity.bundleIdentity)"
@@ -1221,7 +1535,7 @@ final class BootRecoveryStateMachine {
     }
     activeSegmentStartMonotonic = nil
     isForegroundActive = false
-    stabilityStartMonotonic = nil
+    invalidateStabilityWindow()
   }
 
   /// Called on `sceneDidEnterBackground`.
@@ -1270,7 +1584,7 @@ final class BootRecoveryStateMachine {
     if hasValidNativeSurface {
       maybeStartStabilityWindow(now: monotonicNow())
     } else {
-      stabilityStartMonotonic = nil
+      invalidateStabilityWindow()
     }
   }
 
@@ -1388,12 +1702,80 @@ final class BootRecoveryStateMachine {
 
     let stillReady = hasCurrentGenerationUIReadiness()
     if !stillReady {
-      stabilityStartMonotonic = nil
+      invalidateStabilityWindow()
     }
 
     log(
       "main_ui_ready_revoked: token=\(token) source=\(removedSource ?? "pending") gen=\(runtimeGeneration) remainingTokens=\(activeMainUIReadyTokens.count) stillReady=\(stillReady)"
     )
+    return true
+  }
+
+  /// Confirms a main-JS roundtrip for a pending tokenized stability challenge after native 5s
+  /// active visible stability has elapsed. Only transitions to `.healthy` when the generation,
+  /// active stability epoch, challenge token, visible source token, active state, and native
+  /// surface are all still current.
+  @discardableResult
+  func onMainUIStabilityProbeAck(
+    generation: Int,
+    sourceToken: String,
+    challenge: String,
+    hasNativeWindowSurface: Bool
+  ) -> Bool {
+    guard !isHarnessMode, !recoveryGateLatched, !recoveryCompletedAwaitingRestart else {
+      return false
+    }
+
+    guard generation == runtimeGeneration else {
+      log(
+        "stability_probe_ack rejected: stale_generation provided=\(generation) current=\(runtimeGeneration)"
+      )
+      return false
+    }
+
+    guard currentRecord.phase == .foregroundBooting || currentRecord.phase == .foregroundHang else {
+      log("stability_probe_ack rejected: phase=\(currentRecord.phase.rawValue)")
+      return false
+    }
+
+    let token = sourceToken.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedChallenge = challenge.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !token.isEmpty, !trimmedChallenge.isEmpty else {
+      return false
+    }
+
+    guard activeMainUIReadyTokens[token] != nil else {
+      log(
+        "stability_probe_ack rejected: inactive_or_revoked_token token=\(token) gen=\(runtimeGeneration)"
+      )
+      return false
+    }
+
+    guard isForegroundActive else {
+      log("stability_probe_ack rejected: not_foreground_active token=\(token)")
+      return false
+    }
+
+    self.hasNativeWindowSurface = hasNativeWindowSurface
+    guard hasNativeWindowSurface else {
+      invalidateStabilityWindow()
+      log("stability_probe_ack rejected: missing_native_surface token=\(token)")
+      return false
+    }
+
+    guard
+      let pending = pendingStabilityChallenge,
+      pending.generation == runtimeGeneration,
+      pending.stabilityEpoch == stabilityEpoch,
+      pending.challenge == trimmedChallenge
+    else {
+      log(
+        "stability_probe_ack rejected: stale_or_missing_challenge token=\(token) gen=\(runtimeGeneration) epoch=\(stabilityEpoch)"
+      )
+      return false
+    }
+
+    transitionToHealthy()
     return true
   }
 
@@ -1486,31 +1868,27 @@ final class BootRecoveryStateMachine {
        hasCurrentGenerationUIReadiness(),
        hasNativeWindowSurface {
       if stabilityStartMonotonic == nil {
-        stabilityStartMonotonic = now
+        maybeStartStabilityWindow(now: now)
       }
       if let start = stabilityStartMonotonic {
         let stableElapsed = max(0, now - start)
         if stableElapsed >= config.healthyStabilitySeconds {
-          let prevPhase = currentRecord.phase
-          let prevCount = currentRecord.confirmedFailureCount
-          currentRecord.phase = .healthy
-          currentRecord.confirmedFailureCount = 0
-          if !forcedRecoveryRequestedInCurrentProcess {
-            currentRecord.forcedRecovery = false
+          if requiresStabilityProbeAck() {
+            if pendingStabilityChallenge == nil {
+              let challengeToken = "g\(runtimeGeneration)-e\(stabilityEpoch)-\(makeLaunchToken())"
+              pendingStabilityChallenge = BootRecoveryStabilityChallenge(
+                generation: runtimeGeneration,
+                stabilityEpoch: stabilityEpoch,
+                challenge: challengeToken
+              )
+              log(
+                "stability_probe issued: gen=\(runtimeGeneration) epoch=\(stabilityEpoch) phase=\(currentRecord.phase.rawValue)"
+              )
+            }
+          } else {
+            transitionToHealthy()
+            return .becameHealthy
           }
-          currentRecord.attemptSettled = true
-          currentRecord.lastOutcome = .settledHealthy
-          currentRecord.lastUpdatedAtEpochMs = nowEpochMs()
-          activeSegmentStartMonotonic = nil
-          stabilityStartMonotonic = nil
-          accumulatedActiveHangSeconds = 0
-          wasBackgroundedSinceHang = false
-          clearCurrentGenerationUIReadiness()
-          persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
-          log(
-            "phase transition: \(prevPhase.rawValue) -> healthy prev_count=\(prevCount) -> count=0"
-          )
-          return .becameHealthy
         }
       }
     }
@@ -1528,6 +1906,7 @@ final class BootRecoveryStateMachine {
     var nextDelay: TimeInterval? = nil
     if (currentRecord.phase == .foregroundBooting || currentRecord.phase == .foregroundHang),
        let start = stabilityStartMonotonic,
+       pendingStabilityChallenge == nil,
        hasCurrentGenerationUIReadiness(),
        hasNativeWindowSurface {
       let remaining = max(0.05, config.healthyStabilitySeconds - max(0, now - start))
@@ -1546,9 +1925,15 @@ final class BootRecoveryStateMachine {
   }
 
   /// Called by `appRestart` before an intentional JS/runtime reload.
-  /// Aborts an in-progress foreground attempt without incrementing or clearing prior failures.
+  /// Invalidates current-generation UI readiness and records restart mode, while preserving
+  /// any active `.foregroundBooting` attempt and hang accounting until the native synchronous
+  /// reload-start event (`onHostReloadWillStart`) actually fires so a failed/aborted restart
+  /// call can never silence foreground hang monitoring.
   @discardableResult
-  func onPreparePlannedRestart(reason: String) -> Int {
+  func onPreparePlannedRestart(
+    reason: String,
+    mode: BootRecoveryRestartMode = .unspecified
+  ) -> Int {
     guard
       !isHarnessMode,
       !recoveryGateLatched,
@@ -1561,28 +1946,22 @@ final class BootRecoveryStateMachine {
       return runtimeGeneration
     }
 
+    if plannedRestartMode == nil {
+      prePlannedRestartBackgroundCoreReady = backgroundCoreReady
+    }
+    plannedRestartMode = mode
+    reloadArmedInProgress = false
     runtimeGeneration += 1
     clearCurrentGenerationUIReadiness()
     mainCoreReady = false
-    backgroundCoreReady = false
-    stabilityStartMonotonic = nil
-    activeSegmentStartMonotonic = nil
-    accumulatedActiveHangSeconds = 0
-
-    if currentRecord.phase == .foregroundBooting {
-      currentRecord.phase = .interrupted
-      currentRecord.attemptSettled = true
-      currentRecord.lastOutcome = .settledInterrupted
-      currentRecord.lastUpdatedAtEpochMs = nowEpochMs()
-      persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
-      log(
-        "planned_restart: foregroundBooting -> interrupted reason=\(reason) gen=\(runtimeGeneration) count=\(currentRecord.confirmedFailureCount)"
-      )
-    } else {
-      log(
-        "planned_restart: phase=\(currentRecord.phase.rawValue) reason=\(reason) gen=\(runtimeGeneration) count=\(currentRecord.confirmedFailureCount)"
-      )
+    if mode != .ui {
+      backgroundCoreReady = false
     }
+    stabilityStartMonotonic = nil
+
+    log(
+      "planned_restart: prepared phase=\(currentRecord.phase.rawValue) reason=\(reason) mode=\(mode.rawValue) gen=\(runtimeGeneration) count=\(currentRecord.confirmedFailureCount)"
+    )
     return runtimeGeneration
   }
 
@@ -1614,6 +1993,13 @@ final class BootRecoveryStateMachine {
   /// behind a cleared ledger.
   @discardableResult
   func onRecoveryUserAction(_ action: BootRecoveryUserAction) -> Bool {
+    if recoveryCompletedAwaitingRestart {
+      log(
+        "recovery_user_action ignored: already_completed_awaiting_restart requested=\(action.rawValue) preserved=\(currentRecord.lastOutcome.rawValue)"
+      )
+      return true
+    }
+
     let previousRecord = currentRecord
     let previousLatched = recoveryGateLatched
     let previousResolved = recoveryGateResolved
@@ -1711,6 +2097,41 @@ final class BootRecoveryStateMachine {
     hasUntokenizedJSLayoutEvidence = false
     activeMainUIReadyTokens.removeAll()
     revokedMainUIReadyTokens.removeAll()
+    pendingStabilityChallenge = nil
+  }
+
+  private func invalidateStabilityWindow() {
+    stabilityStartMonotonic = nil
+    pendingStabilityChallenge = nil
+  }
+
+  private func requiresStabilityProbeAck() -> Bool {
+    if hasUntokenizedJSLayoutEvidence || pendingLegacyUIReadyGeneration == runtimeGeneration {
+      return false
+    }
+    return mainUIReadyGeneration == runtimeGeneration && !activeMainUIReadyTokens.isEmpty
+  }
+
+  private func transitionToHealthy() {
+    let prevPhase = currentRecord.phase
+    let prevCount = currentRecord.confirmedFailureCount
+    currentRecord.phase = .healthy
+    currentRecord.confirmedFailureCount = 0
+    if !forcedRecoveryRequestedInCurrentProcess {
+      currentRecord.forcedRecovery = false
+    }
+    currentRecord.attemptSettled = true
+    currentRecord.lastOutcome = .settledHealthy
+    currentRecord.lastUpdatedAtEpochMs = nowEpochMs()
+    activeSegmentStartMonotonic = nil
+    invalidateStabilityWindow()
+    accumulatedActiveHangSeconds = 0
+    wasBackgroundedSinceHang = false
+    clearCurrentGenerationUIReadiness()
+    persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
+    log(
+      "phase transition: \(prevPhase.rawValue) -> healthy prev_count=\(prevCount) -> count=0"
+    )
   }
 
   private func hasCurrentGenerationUIReadiness() -> Bool {
@@ -1734,6 +2155,8 @@ final class BootRecoveryStateMachine {
     }
     if stabilityStartMonotonic == nil {
       stabilityStartMonotonic = now
+      stabilityEpoch += 1
+      pendingStabilityChallenge = nil
     }
   }
 

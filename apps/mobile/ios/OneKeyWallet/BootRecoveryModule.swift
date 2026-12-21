@@ -65,6 +65,38 @@ final class BootRecoveryModule: NSObject {
     }
   }
 
+  @objc(waitForMainUIStabilityProbe:sourceToken:resolver:rejecter:)
+  func waitForMainUIStabilityProbe(
+    _ generation: NSNumber,
+    sourceToken: String,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    BootRecoveryCoordinator.shared.handleWaitForMainUIStabilityProbe(
+      generation: generation.intValue,
+      sourceToken: sourceToken
+    ) { challenge in
+      resolve(challenge ?? NSNull())
+    }
+  }
+
+  @objc(ackMainUIStabilityProbe:sourceToken:challenge:resolver:rejecter:)
+  func ackMainUIStabilityProbe(
+    _ generation: NSNumber,
+    sourceToken: String,
+    challenge: String,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    BootRecoveryCoordinator.shared.handleAckMainUIStabilityProbe(
+      generation: generation.intValue,
+      sourceToken: sourceToken,
+      challenge: challenge
+    ) { accepted in
+      resolve(accepted)
+    }
+  }
+
   @objc(getRuntimeGeneration:rejecter:)
   func getRuntimeGeneration(
     _ resolve: @escaping RCTPromiseResolveBlock,
@@ -81,7 +113,19 @@ final class BootRecoveryModule: NSObject {
     resolver resolve: @escaping RCTPromiseResolveBlock,
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
-    BootRecoveryCoordinator.shared.preparePlannedRestart(reason: reason) { result in
+    BootRecoveryCoordinator.shared.preparePlannedRestart(reason: reason, mode: nil) { result in
+      resolve(result)
+    }
+  }
+
+  @objc(preparePlannedRestartWithMode:mode:resolver:rejecter:)
+  func preparePlannedRestartWithMode(
+    _ reason: String,
+    mode: String,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    BootRecoveryCoordinator.shared.preparePlannedRestart(reason: reason, mode: mode) { result in
       resolve(result)
     }
   }

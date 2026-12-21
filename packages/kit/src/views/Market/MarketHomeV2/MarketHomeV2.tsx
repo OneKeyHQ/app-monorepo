@@ -25,6 +25,7 @@ import { MARKET_TOP_COINS_CATEGORY_ID } from '@onekeyhq/shared/src/consts/market
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IMarketCategoryToSelectResult } from '@onekeyhq/shared/src/logger/scopes/market/scenes/navigation';
+import { useIOSBootRecoveryMainUILayout } from '@onekeyhq/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout';
 import { useWindowControlsLeadingOffset } from '@onekeyhq/shared/src/modules/WindowControlsInsets';
 import { debugLandingLog } from '@onekeyhq/shared/src/performance/init';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -527,10 +528,23 @@ function BaseMarketHome({ isInTabLayout }: { isInTabLayout?: boolean }) {
     />
   );
 
+  const isTabLayoutMarketListVisible =
+    isFocused && routeName === ETabMarketRoutes.TabMarket;
+  const handleTabLayoutBootRecoveryLayout = useIOSBootRecoveryMainUILayout({
+    source: 'MarketHomeTabLayout',
+    enabled: Boolean(isInTabLayout),
+    canReport: isTabLayoutMarketListVisible,
+  });
+
   // Not a screen there, so it has no page or navigation header of its own.
   if (isInTabLayout) {
     return (
-      <YStack flex={1} bg="$bgApp" testID={MarketTestIDs.marketPage}>
+      <YStack
+        flex={1}
+        bg="$bgApp"
+        testID={MarketTestIDs.marketPage}
+        onLayout={handleTabLayoutBootRecoveryLayout}
+      >
         {nativeSearchHeader}
         {layout}
       </YStack>

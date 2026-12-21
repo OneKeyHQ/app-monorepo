@@ -13,7 +13,6 @@ import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationCo
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useAppIsLockedAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock';
 import LazyLoad from '@onekeyhq/shared/src/lazyLoad';
-import { useIOSBootRecoveryMainUILayout } from '@onekeyhq/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout';
 import { IS_LOW_END_DEVICE } from '@onekeyhq/shared/src/performance/deviceMemory';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -213,11 +212,6 @@ export function AppStateLockContainer({
     };
   }, [isLocked, lockElement]);
 
-  const handleLockLayout = useIOSBootRecoveryMainUILayout({
-    source: 'AppStateLock',
-    enabled: isLocked,
-  });
-
   return (
     <>
       {deferColdStartChildren ? null : children}
@@ -226,7 +220,6 @@ export function AppStateLockContainer({
         {isLocked ? (
           <AppStateLock
             lockContainerRef={handleLockContainerRef}
-            onLayout={handleLockLayout}
             key="unlock-screen"
             transition="quick"
             animateOnly={ANIMATE_ONLY_OPACITY}

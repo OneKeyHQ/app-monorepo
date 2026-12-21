@@ -265,6 +265,182 @@ describe('BootRecovery native compatibility bridge', () => {
     ).toBe(false);
   });
 
+  it('runs one-shot stability probe and ACKs challenge on new iOS native, and skips ACK on null/rejected probe', async () => {
+    let resolveProbe: ((challenge: string | null) => void) | undefined;
+    const iosMod = {
+      markMainUIReady: jest.fn(async () => true),
+      markMainUIReadyWithToken: jest.fn(async () => true),
+      revokeMainUIReady: jest.fn(async () => true),
+      waitForMainUIStabilityProbe: jest.fn(
+        () =>
+          new Promise<string | null>((resolve) => {
+            resolveProbe = resolve;
+          }),
+      ),
+      ackMainUIStabilityProbe: jest.fn(async () => true),
+      getRuntimeGeneration: jest.fn(async () => 7),
+    };
+    const { BootRecovery } = loadModule({
+      platformOS: 'ios',
+      iosNativeModule: iosMod,
+      runtimeKind: 'main',
+    });
+
+    expect(
+      await BootRecovery.reportMainUIReady(
+        'NavigationContainer',
+        true,
+        7,
+        'NavigationContainer#1',
+      ),
+    ).toBe(true);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledWith(
+      7,
+      'NavigationContainer',
+      true,
+      'NavigationContainer#1',
+    );
+    expect(iosMod.waitForMainUIStabilityProbe).toHaveBeenCalledWith(
+      7,
+      'NavigationContainer#1',
+    );
+    expect(iosMod.ackMainUIStabilityProbe).not.toHaveBeenCalled();
+
+    // Resolving probe with challenge triggers ACK.
+    resolveProbe?.('g7-e1-challenge');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(iosMod.ackMainUIStabilityProbe).toHaveBeenCalledWith(
+      7,
+      'NavigationContainer#1',
+      'g7-e1-challenge',
+    );
+
+    // Resolving probe with null (invalidated/revoked/reset) does NOT call ACK.
+    iosMod.ackMainUIStabilityProbe.mockClear();
+    iosMod.waitForMainUIStabilityProbe.mockResolvedValueOnce(null);
+    expect(
+      await BootRecovery.reportMainUIReady(
+        'NavigationContainer',
+        true,
+        7,
+        'NavigationContainer#2',
+      ),
+    ).toBe(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(iosMod.ackMainUIStabilityProbe).not.toHaveBeenCalled();
+
+    // When markMainUIReadyWithToken returns false, probe is not requested.
+    iosMod.waitForMainUIStabilityProbe.mockClear();
+    iosMod.markMainUIReadyWithToken.mockResolvedValueOnce(false);
+    expect(
+      await BootRecovery.reportMainUIReady(
+        'NavigationContainer',
+        true,
+        7,
+        'NavigationContainer#3',
+      ),
+    ).toBe(false);
+    expect(iosMod.waitForMainUIStabilityProbe).not.toHaveBeenCalled();
+
+    // In-flight stale ACK returning false re-arms a fresh wait until a fresh challenge ACKs true.
+    iosMod.waitForMainUIStabilityProbe.mockClear();
+    iosMod.ackMainUIStabilityProbe.mockClear();
+    iosMod.waitForMainUIStabilityProbe
+      .mockResolvedValueOnce('g7-e1-stale')
+      .mockResolvedValueOnce('g7-e2-fresh');
+    iosMod.ackMainUIStabilityProbe
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+
+    expect(
+      await BootRecovery.reportMainUIReady(
+        'NavigationContainer',
+        true,
+        7,
+        'NavigationContainer#4',
+      ),
+    ).toBe(true);
+    for (let i = 0; i < 6; i += 1) {
+      await Promise.resolve();
+    }
+    expect(iosMod.waitForMainUIStabilityProbe).toHaveBeenCalledTimes(2);
+    expect(iosMod.ackMainUIStabilityProbe).toHaveBeenNthCalledWith(
+      1,
+      7,
+      'NavigationContainer#4',
+      'g7-e1-stale',
+    );
+    expect(iosMod.ackMainUIStabilityProbe).toHaveBeenNthCalledWith(
+      2,
+      7,
+      'NavigationContainer#4',
+      'g7-e2-fresh',
+    );
+  });
+
+  it('invokes preparePlannedRestartWithMode when mode is provided and falls back to legacy preparePlannedRestart when unavailable', async () => {
+    const modernCoordinatorMod = {
+      markMainUIReady: jest.fn(async () => true),
+      preparePlannedRestart: jest.fn(async () => ({
+        generation: 2,
+        confirmedFailureCount: 0,
+        phase: 'foregroundBooting',
+      })),
+      preparePlannedRestartWithMode: jest.fn(async () => ({
+        generation: 3,
+        confirmedFailureCount: 1,
+        phase: 'foregroundBooting',
+      })),
+    };
+    const { BootRecovery: modernBootRecovery } = loadModule({
+      platformOS: 'ios',
+      iosNativeModule: modernCoordinatorMod,
+      runtimeKind: 'main',
+    });
+
+    expect(
+      await modernBootRecovery.preparePlannedRestart('setting.language', 'ui'),
+    ).toEqual({
+      usedCoordinator: true,
+      generation: 3,
+      confirmedFailureCount: 1,
+      phase: 'foregroundBooting',
+    });
+    expect(
+      modernCoordinatorMod.preparePlannedRestartWithMode,
+    ).toHaveBeenCalledWith('setting.language', 'ui');
+    expect(modernCoordinatorMod.preparePlannedRestart).not.toHaveBeenCalled();
+
+    jest.resetModules();
+    const legacyCoordinatorMod = {
+      markMainUIReady: jest.fn(async () => true),
+      preparePlannedRestart: jest.fn(async () => ({
+        generation: 2,
+        confirmedFailureCount: 0,
+        phase: 'initializing',
+      })),
+    };
+    const { BootRecovery: legacyBootRecovery } = loadModule({
+      platformOS: 'ios',
+      iosNativeModule: legacyCoordinatorMod,
+      runtimeKind: 'main',
+    });
+
+    expect(
+      await legacyBootRecovery.preparePlannedRestart('setting.language', 'ui'),
+    ).toEqual({
+      usedCoordinator: true,
+      generation: 2,
+      confirmedFailureCount: 0,
+      phase: 'initializing',
+    });
+    expect(legacyCoordinatorMod.preparePlannedRestart).toHaveBeenCalledWith(
+      'setting.language',
+    );
+  });
+
   it('preserves existing Android behavior untouched even if module exists', async () => {
     const iosMod = {
       markBackgroundRuntimeReady: jest.fn(),

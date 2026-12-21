@@ -15,8 +15,25 @@ interface IOneKeyBootRecoveryNativeModule {
     sourceToken: string,
   ): Promise<boolean>;
   revokeMainUIReady?(generation: number, sourceToken: string): Promise<boolean>;
+  waitForMainUIStabilityProbe?(
+    generation: number,
+    sourceToken: string,
+  ): Promise<string | null>;
+  ackMainUIStabilityProbe?(
+    generation: number,
+    sourceToken: string,
+    challenge: string,
+  ): Promise<boolean>;
   getRuntimeGeneration?(): Promise<number>;
   preparePlannedRestart?(reason: string): Promise<{
+    generation: number;
+    confirmedFailureCount: number;
+    phase: string;
+  }>;
+  preparePlannedRestartWithMode?(
+    reason: string,
+    mode: string,
+  ): Promise<{
     generation: number;
     confirmedFailureCount: number;
     phase: string;
@@ -91,12 +108,41 @@ const BootRecovery = {
       normalizedToken &&
       typeof iosModule.markMainUIReadyWithToken === 'function'
     ) {
-      return iosModule.markMainUIReadyWithToken(
+      const accepted = await iosModule.markMainUIReadyWithToken(
         generation,
         source,
         true,
         normalizedToken,
       );
+      if (
+        accepted &&
+        typeof iosModule.waitForMainUIStabilityProbe === 'function' &&
+        typeof iosModule.ackMainUIStabilityProbe === 'function'
+      ) {
+        const runStabilityProbeLoop = async () => {
+          // Each wait is held native-side until the next fresh valid challenge
+          // or null (revoked/generation-changed/terminal), with no polling.
+          while (true) {
+            const challenge = await iosModule.waitForMainUIStabilityProbe?.(
+              generation,
+              normalizedToken,
+            );
+            if (typeof challenge !== 'string' || challenge.length === 0) {
+              return;
+            }
+            const acknowledged = await iosModule.ackMainUIStabilityProbe?.(
+              generation,
+              normalizedToken,
+              challenge,
+            );
+            if (acknowledged) {
+              return;
+            }
+          }
+        };
+        void runStabilityProbeLoop().catch(() => undefined);
+      }
+      return accepted;
     }
     return iosModule.markMainUIReady(generation, source, true);
   },
@@ -119,7 +165,10 @@ const BootRecovery = {
     return iosModule.revokeMainUIReady(generation, normalizedToken);
   },
 
-  async preparePlannedRestart(reason: string): Promise<{
+  async preparePlannedRestart(
+    reason: string,
+    mode?: string,
+  ): Promise<{
     usedCoordinator: boolean;
     confirmedFailureCount?: number;
     phase?: string;
@@ -129,7 +178,12 @@ const BootRecovery = {
     if (!iosModule?.preparePlannedRestart) {
       return { usedCoordinator: false };
     }
-    const result = await iosModule.preparePlannedRestart(reason);
+    const normalizedMode = mode?.trim();
+    const result =
+      normalizedMode &&
+      typeof iosModule.preparePlannedRestartWithMode === 'function'
+        ? await iosModule.preparePlannedRestartWithMode(reason, normalizedMode)
+        : await iosModule.preparePlannedRestart(reason);
     return {
       usedCoordinator: true,
       confirmedFailureCount: result?.confirmedFailureCount,

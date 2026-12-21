@@ -238,10 +238,20 @@ describe('native Travel Mode launch epoch acknowledgement', () => {
     });
   });
 
-  it('forces the persisted profile to standard before a recovery restart', async () => {
+  it('propagates recovery bridge boolean results and errors', async () => {
     const { nativeModule } = installNativeModule();
 
     await expect(forceDisableTravelModeForRecovery()).resolves.toBe(true);
     expect(nativeModule.forceDisableForRecovery).toHaveBeenCalledTimes(1);
+
+    nativeModule.forceDisableForRecovery.mockResolvedValueOnce(false);
+    await expect(forceDisableTravelModeForRecovery()).resolves.toBe(false);
+
+    nativeModule.forceDisableForRecovery.mockRejectedValueOnce(
+      new Error('Travel Mode pending launch epoch clear failed'),
+    );
+    await expect(forceDisableTravelModeForRecovery()).rejects.toThrow(
+      'Travel Mode pending launch epoch clear failed',
+    );
   });
 });

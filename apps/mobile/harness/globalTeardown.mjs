@@ -8,6 +8,8 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 
+import { resolveTargetPlatform } from './harnessTarget.mjs';
+
 const MARKED_IOS_SIMULATORS_ENV = 'ONEKEY_HARNESS_IOS_SIMULATOR_UDIDS';
 const SIMULATOR_CFPREFSD_TARGETS = [
   'user/foreground/com.apple.cfprefsd.xpc.daemon',
@@ -268,13 +270,23 @@ function clearIOSHarnessFlag() {
 }
 
 export default async function globalTeardown() {
-  try {
-    clearAndroidHarnessFlag();
-  } catch (e) {
-    // No Android device/emulator — expected on iOS runs
+  const targetPlatform = resolveTargetPlatform(process.env, process.argv);
+  if (targetPlatform !== 'ios') {
+    try {
+      clearAndroidHarnessFlag();
+    } catch (e) {
+      // No Android device/emulator — expected on iOS runs
+      console.log(
+        `[harness-globalTeardown] Android cleanup skipped: ${e.message}`,
+      );
+    }
+  }
+  if (targetPlatform === 'android') {
+    delete process.env[MARKED_IOS_SIMULATORS_ENV];
     console.log(
-      `[harness-globalTeardown] Android cleanup skipped: ${e.message}`,
+      '[harness-globalTeardown] iOS cleanup skipped: Android-only harness run',
     );
+    return;
   }
   try {
     clearIOSHarnessFlag();

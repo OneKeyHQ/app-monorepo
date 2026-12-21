@@ -187,8 +187,16 @@ final class BootRecoveryCoordinator {
 
   private let queue = DispatchQueue(label: "so.onekey.boot-recovery", qos: .userInitiated)
   private let stateMachine: BootRecoveryStateMachine
+  private struct StabilityProbeWaiterKey: Hashable {
+    let generation: Int
+    let sourceToken: String
+  }
+
   private var evaluationTimer: DispatchSourceTimer?
+  private var stabilityProbeWaiters: [StabilityProbeWaiterKey: (String?) -> Void] = [:]
+  private var lastDeliveredStabilityChallenge: [StabilityProbeWaiterKey: String] = [:]
   private var defaultsObserver: NSObjectProtocol?
+  private var reloadObserver: NSObjectProtocol?
   private var hasLaunched = false
   private var foregroundCrashScheduled = false
   #if DEBUG && targetEnvironment(simulator)
@@ -197,6 +205,10 @@ final class BootRecoveryCoordinator {
 
   var shouldHoldRecoveryWindow: Bool {
     syncOnQueue { stateMachine.shouldHoldRecoveryWindow }
+  }
+
+  var isRecoveryCompletedAwaitingRestart: Bool {
+    syncOnQueue { stateMachine.recoveryCompletedAwaitingRestart }
   }
 
   private func syncOnQueue<T>(_ block: () -> T) -> T {
@@ -235,6 +247,19 @@ final class BootRecoveryCoordinator {
 
   // MARK: - App & Scene Lifecycle
 
+  /// Called early in `didFinishLaunching` (after `initializeFirstLaunch` and BEFORE
+  /// `initializeNativeSentry`) so a harness run records an `.unavailable` provenance
+  /// sidecar correlated with the prior production `launchToken` before any Sentry/MMKV
+  /// crash can occur. No-ops on production launches.
+  func prepareHarnessLaunchProvenanceIfNeeded() {
+    guard UserDefaults.standard.bool(forKey: BootRecoveryKeys.harnessMode) else {
+      return
+    }
+    syncOnQueue {
+      stateMachine.onHarnessEarlyLaunchMarker()
+    }
+  }
+
   @discardableResult
   func handleProcessLaunch(sentryStarted: Bool) -> BootRecoveryLaunchResult {
     let crashEvidence: PreviousCrashEvidence
@@ -261,6 +286,7 @@ final class BootRecoveryCoordinator {
       hasLaunched = true
       if !isHarnessMode {
         installLegacyDefaultsObserverLocked()
+        installReloadObserverLocked()
       }
       return launchResult
     }
@@ -276,6 +302,14 @@ final class BootRecoveryCoordinator {
     #endif
 
     return result
+  }
+
+  func handleHostReloadWillStart(reason: String?) {
+    let identity = Self.currentIdentity()
+    syncOnQueue {
+      stateMachine.onHostReloadWillStart(identity: identity, reason: reason)
+      rescheduleTimerLocked()
+    }
   }
 
   func handleHostStarted() {
@@ -443,6 +477,76 @@ final class BootRecoveryCoordinator {
     }
   }
 
+  func handleWaitForMainUIStabilityProbe(
+    generation: Int,
+    sourceToken: String,
+    completion: @escaping (String?) -> Void
+  ) {
+    let trimmedToken = sourceToken.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard generation > 0, !trimmedToken.isEmpty else {
+      completion(nil)
+      return
+    }
+
+    queue.async { [weak self] in
+      guard let self else {
+        completion(nil)
+        return
+      }
+      guard
+        !self.stateMachine.isHarnessMode,
+        !self.stateMachine.recoveryGateLatched,
+        !self.stateMachine.recoveryCompletedAwaitingRestart,
+        self.stateMachine.currentRecord.phase != .healthy,
+        self.stateMachine.currentRecord.phase != .recoveryShown,
+        generation == self.stateMachine.runtimeGeneration,
+        self.stateMachine.activeMainUIReadyTokens[trimmedToken] != nil
+      else {
+        completion(nil)
+        return
+      }
+
+      let key = StabilityProbeWaiterKey(generation: generation, sourceToken: trimmedToken)
+      if let existing = self.stabilityProbeWaiters.removeValue(forKey: key) {
+        existing(nil)
+      }
+      self.stabilityProbeWaiters[key] = completion
+      self.reconcileStabilityProbeWaitersLocked()
+    }
+  }
+
+  func handleAckMainUIStabilityProbe(
+    generation: Int,
+    sourceToken: String,
+    challenge: String,
+    completion: ((Bool) -> Void)? = nil
+  ) {
+    let trimmedToken = sourceToken.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedChallenge = challenge.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard generation > 0, !trimmedToken.isEmpty, !trimmedChallenge.isEmpty else {
+      completion?(false)
+      return
+    }
+
+    DispatchQueue.main.async { [weak self] in
+      guard let self else {
+        completion?(false)
+        return
+      }
+      let nativeWindowValid = Self.inspectWindowLayoutOnMain(window: nil)
+      self.queue.async {
+        let accepted = self.stateMachine.onMainUIStabilityProbeAck(
+          generation: generation,
+          sourceToken: trimmedToken,
+          challenge: trimmedChallenge,
+          hasNativeWindowSurface: nativeWindowValid
+        )
+        self.rescheduleTimerLocked()
+        completion?(accepted)
+      }
+    }
+  }
+
   func currentRuntimeGeneration(completion: @escaping (Int) -> Void) {
     queue.async { [weak self] in
       guard let self else {
@@ -453,14 +557,30 @@ final class BootRecoveryCoordinator {
     }
   }
 
-  func preparePlannedRestart(reason: String, completion: @escaping ([String: Any]) -> Void) {
+  func preparePlannedRestart(
+    reason: String,
+    mode: String? = nil,
+    completion: @escaping ([String: Any]) -> Void
+  ) {
+    let normalizedMode: BootRecoveryRestartMode
+    switch mode?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+    case "ui":
+      normalizedMode = .ui
+    case "all":
+      normalizedMode = .all
+    default:
+      normalizedMode = .unspecified
+    }
     queue.async { [weak self] in
       guard let self else {
         completion([:])
         return
       }
-      let newGen = self.stateMachine.onPreparePlannedRestart(reason: reason)
-      self.cancelTimerLocked()
+      let newGen = self.stateMachine.onPreparePlannedRestart(
+        reason: reason,
+        mode: normalizedMode
+      )
+      self.rescheduleTimerLocked()
       completion([
         "generation": newGen,
         "confirmedFailureCount": self.stateMachine.currentRecord.confirmedFailureCount,
@@ -575,6 +695,18 @@ final class BootRecoveryCoordinator {
     return nil
   }
 
+  private func installReloadObserverLocked() {
+    guard reloadObserver == nil else { return }
+    reloadObserver = NotificationCenter.default.addObserver(
+      forName: Notification.Name("RCTTriggerReloadCommandNotification"),
+      object: nil,
+      queue: nil
+    ) { [weak self] notification in
+      let reason = notification.userInfo?["reason"] as? String
+      self?.handleHostReloadWillStart(reason: reason)
+    }
+  }
+
   private func installLegacyDefaultsObserverLocked() {
     guard defaultsObserver == nil else { return }
     defaultsObserver = NotificationCenter.default.addObserver(
@@ -630,16 +762,86 @@ final class BootRecoveryCoordinator {
     evaluationTimer?.setEventHandler {}
     evaluationTimer?.cancel()
     evaluationTimer = nil
+    reconcileStabilityProbeWaitersLocked()
+  }
+
+  private func reconcileStabilityProbeWaitersLocked() {
+    let isTerminalOrDisabled =
+      stateMachine.isHarnessMode
+      || stateMachine.recoveryGateLatched
+      || stateMachine.recoveryCompletedAwaitingRestart
+      || stateMachine.currentRecord.phase == .healthy
+      || stateMachine.currentRecord.phase == .recoveryShown
+
+    if isTerminalOrDisabled {
+      let waiters = stabilityProbeWaiters.values
+      stabilityProbeWaiters.removeAll()
+      lastDeliveredStabilityChallenge.removeAll()
+      for waiter in waiters {
+        waiter(nil)
+      }
+      return
+    }
+
+    let currentGen = stateMachine.runtimeGeneration
+    let activeTokens = stateMachine.activeMainUIReadyTokens
+    var staleKeys: [StabilityProbeWaiterKey] = []
+    for key in stabilityProbeWaiters.keys {
+      if key.generation != currentGen || activeTokens[key.sourceToken] == nil {
+        staleKeys.append(key)
+      }
+    }
+    for key in staleKeys {
+      lastDeliveredStabilityChallenge.removeValue(forKey: key)
+      if let waiter = stabilityProbeWaiters.removeValue(forKey: key) {
+        waiter(nil)
+      }
+    }
+    lastDeliveredStabilityChallenge = lastDeliveredStabilityChallenge.filter { key, _ in
+      key.generation == currentGen && activeTokens[key.sourceToken] != nil
+    }
+
+    let canDeliverChallenge =
+      (stateMachine.currentRecord.phase == .foregroundBooting
+        || stateMachine.currentRecord.phase == .foregroundHang)
+      && stateMachine.isForegroundActive
+      && stateMachine.hasNativeWindowSurface
+
+    guard
+      canDeliverChallenge,
+      let pending = stateMachine.pendingStabilityChallenge,
+      pending.generation == currentGen,
+      pending.stabilityEpoch == stateMachine.stabilityEpoch,
+      !stabilityProbeWaiters.isEmpty
+    else {
+      return
+    }
+
+    var deliverableKeys: [StabilityProbeWaiterKey] = []
+    for key in stabilityProbeWaiters.keys {
+      if lastDeliveredStabilityChallenge[key] != pending.challenge {
+        deliverableKeys.append(key)
+      }
+    }
+    for key in deliverableKeys {
+      lastDeliveredStabilityChallenge[key] = pending.challenge
+      if let waiter = stabilityProbeWaiters.removeValue(forKey: key) {
+        waiter(pending.challenge)
+      }
+    }
   }
 
   private func rescheduleTimerLocked() {
-    cancelTimerLocked()
+    evaluationTimer?.setEventHandler {}
+    evaluationTimer?.cancel()
+    evaluationTimer = nil
     var evaluation = stateMachine.evaluateTimers()
     if case .foregroundHangDetected = evaluation {
       // Foreground hang settles the attempt once; re-evaluate immediately so an already
       // started stability window (e.g. slow first layout between 20s-25s) keeps running.
       evaluation = stateMachine.evaluateTimers()
     }
+    reconcileStabilityProbeWaitersLocked()
     switch evaluation {
     case .pending(let delay):
       let timer = DispatchSource.makeTimerSource(queue: queue)

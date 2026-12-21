@@ -133,6 +133,9 @@ export async function prepareTravelModeRuntimeRestart(
   return epoch;
 }
 
+// Legacy bridge name kept for OTA compatibility. On iOS this clears only
+// pending launch-epoch metadata while preserving the persisted Travel Mode
+// setting; Android retains its existing recovery force-disable behavior.
 export async function forceDisableTravelModeForRecovery(): Promise<boolean> {
   return getNativeModule().forceDisableForRecovery();
 }

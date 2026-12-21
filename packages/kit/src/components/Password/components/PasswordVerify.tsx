@@ -28,6 +28,7 @@ import { useForm } from '@onekeyhq/components/src/hooks/useForm';
 import { usePasswordPersistManualLockStateAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { useIOSBootRecoveryMainUILayout } from '@onekeyhq/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { getRequestedNativeStorageRecovery } from '@onekeyhq/shared/src/storage/nativeStorageRecovery';
 import {
@@ -474,9 +475,13 @@ function PasswordVerify({
 
   const retryHint =
     status.value === EPasswordVerifyStatus.RETRY ? status.message : undefined;
+  const handleBootRecoveryLayout = useIOSBootRecoveryMainUILayout({
+    source: 'AppStateLock',
+    enabled: Boolean(inAppStateLock),
+  });
 
   return (
-    <Stack ref={formContainerRef as any}>
+    <Stack ref={formContainerRef as any} onLayout={handleBootRecoveryLayout}>
       <Form form={form}>
         {passwordMode === EPasswordMode.PASSWORD ? (
           <>

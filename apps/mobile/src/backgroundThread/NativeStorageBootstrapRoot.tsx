@@ -4,6 +4,7 @@ import type { ComponentType, ReactNode } from 'react';
 import { OverlayView } from '@onekeyfe/react-native-native-overlay';
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -399,12 +400,15 @@ async function forceDisableTravelModeForRecoveryBestEffort() {
 }
 
 async function retryBootstrapAfterFailure() {
-  const didDisableTravelMode =
+  const didChangeTravelModeRecoveryState =
     await forceDisableTravelModeForRecoveryBestEffort();
-  if (didDisableTravelMode) {
+  if (didChangeTravelModeRecoveryState) {
     return restartAfterBootstrapFailure({
       failureStage: bootstrapFailureStage ?? 'storage',
-      reason: 'storage.bootstrap.retry.travel-mode-disabled',
+      reason:
+        Platform?.OS === 'ios'
+          ? 'storage.bootstrap.retry.travel-mode-pending-epoch-cleared'
+          : 'storage.bootstrap.retry.travel-mode-disabled',
       travelModeRecoveryCompleted: true,
     });
   }

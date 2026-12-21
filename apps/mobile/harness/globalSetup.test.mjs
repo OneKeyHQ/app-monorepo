@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  resolveTargetPlatform,
+  selectTargetIOSSimulator,
+} from './globalSetup.mjs';
+import {
+  DEFAULT_HARNESS_RUNNER,
+  DEFAULT_IOS_DEVICE,
+  DEFAULT_IOS_VERSION,
+  resolveHarnessTargetConfig,
+} from './harnessTarget.mjs';
+
+const multiBootedDevices = {
+  'com.apple.CoreSimulator.SimRuntime.iOS-26-2': [
+    { udid: 'UDID-17-PRO', name: 'iPhone 17 Pro', state: 'Booted' },
+  ],
+  'com.apple.CoreSimulator.SimRuntime.iOS-18-5': [
+    { udid: 'UDID-16', name: 'iPhone 16', state: 'Booted' },
+  ],
+};
+
+test('resolveTargetPlatform defaults to ios and honors HARNESS_PLATFORM / --harnessRunner', () => {
+  assert.equal(
+    resolveTargetPlatform({}, ['node', 'jest']),
+    DEFAULT_HARNESS_RUNNER,
+  );
+  assert.equal(resolveTargetPlatform({}, ['node', 'jest']), 'ios');
+  assert.equal(
+    resolveTargetPlatform({ HARNESS_PLATFORM: 'android' }, []),
+    'android',
+  );
+  assert.equal(resolveTargetPlatform({ HARNESS_PLATFORM: 'iOS' }, []), 'ios');
+  assert.equal(
+    resolveTargetPlatform({}, ['node', 'jest', '--harnessRunner', 'android']),
+    'android',
+  );
+  assert.equal(
+    resolveTargetPlatform({}, ['node', 'jest', '--harnessRunner=android']),
+    'android',
+  );
+});
+
+test('resolveHarnessTargetConfig provides shared defaults and env overrides', () => {
+  assert.deepEqual(resolveHarnessTargetConfig({}), {
+    iosDevice: DEFAULT_IOS_DEVICE,
+    iosVersion: DEFAULT_IOS_VERSION,
+    androidAvd: 'Pixel_7_API_35',
+    androidApi: 35,
+  });
+  assert.deepEqual(
+    resolveHarnessTargetConfig({
+      HARNESS_IOS_DEVICE: 'iPhone 16',
+      HARNESS_IOS_VERSION: '18.5',
+    }),
+    {
+      iosDevice: 'iPhone 16',
+      iosVersion: '18.5',
+      androidAvd: 'Pixel_7_API_35',
+      androidApi: 35,
+    },
+  );
+});
+
+test('selectTargetIOSSimulator selects only the exact runner target when multiple simulators are booted', () => {
+  const result = selectTargetIOSSimulator(multiBootedDevices, {});
+  assert.equal(result.reason, 'runner_target');
+  assert.equal(result.device?.udid, 'UDID-17-PRO');
+});
+
+test('selectTargetIOSSimulator honors HARNESS_IOS_DEVICE and HARNESS_IOS_VERSION and rejects version mismatch', () => {
+  const matched = selectTargetIOSSimulator(multiBootedDevices, {
+    HARNESS_IOS_DEVICE: 'iPhone 16',
+    HARNESS_IOS_VERSION: '18.5',
+  });
+  assert.equal(matched.reason, 'runner_target');
+  assert.equal(matched.device?.udid, 'UDID-16');
+
+  const wrongVersion = selectTargetIOSSimulator(multiBootedDevices, {
+    HARNESS_IOS_DEVICE: 'iPhone 16',
+  });
+  assert.equal(wrongVersion.device, null);
+  assert.equal(wrongVersion.reason, 'target_not_booted');
+});
+
+test('selectTargetIOSSimulator rejects a mismatched sole booted simulator instead of guessing', () => {
+  const soleUnrelated = {
+    'com.apple.CoreSimulator.SimRuntime.iOS-18-5': [
+      { udid: 'UDID-16', name: 'iPhone 16', state: 'Booted' },
+    ],
+  };
+  const result = selectTargetIOSSimulator(soleUnrelated, {});
+  assert.equal(result.device, null);
+  assert.equal(result.reason, 'target_not_booted');
+});
+
+test('selectTargetIOSSimulator rejects ambiguous duplicate booted targets', () => {
+  const duplicateBooted = {
+    'com.apple.CoreSimulator.SimRuntime.iOS-26-2': [
+      { udid: 'UDID-A', name: 'iPhone 17 Pro', state: 'Booted' },
+      { udid: 'UDID-B', name: 'iPhone 17 Pro', state: 'Booted' },
+    ],
+  };
+  const result = selectTargetIOSSimulator(duplicateBooted, {});
+  assert.equal(result.device, null);
+  assert.equal(result.reason, 'ambiguous_runner_target');
+});

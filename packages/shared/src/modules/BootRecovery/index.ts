@@ -23,7 +23,10 @@ const BootRecovery = {
   ): Promise<boolean> {
     return false;
   },
-  async preparePlannedRestart(_reason: string): Promise<{
+  async preparePlannedRestart(
+    _reason: string,
+    _mode?: string,
+  ): Promise<{
     usedCoordinator: boolean;
     confirmedFailureCount?: number;
     phase?: string;

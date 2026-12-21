@@ -22,10 +22,26 @@ RCT_EXTERN_METHOD(revokeMainUIReady:(nonnull NSNumber *)generation
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 
+RCT_EXTERN_METHOD(waitForMainUIStabilityProbe:(nonnull NSNumber *)generation
+                  sourceToken:(NSString *)sourceToken
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+
+RCT_EXTERN_METHOD(ackMainUIStabilityProbe:(nonnull NSNumber *)generation
+                  sourceToken:(NSString *)sourceToken
+                  challenge:(NSString *)challenge
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+
 RCT_EXTERN_METHOD(getRuntimeGeneration:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 
 RCT_EXTERN_METHOD(preparePlannedRestart:(NSString *)reason
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+
+RCT_EXTERN_METHOD(preparePlannedRestartWithMode:(NSString *)reason
+                  mode:(NSString *)mode
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 

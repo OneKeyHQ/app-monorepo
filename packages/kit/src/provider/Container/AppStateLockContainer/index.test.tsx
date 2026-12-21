@@ -12,6 +12,7 @@ let mockLocked = true;
 let mockMountLock: () => void;
 let mockLayer: HTMLDivElement;
 let mockToastsSuppressed = false;
+const mockAppStateLockProps = jest.fn<void, [Record<string, unknown>]>();
 jest.mock('@onekeyhq/components', () => ({
   AnimatePresence: ({ children }: { children?: ReactNode }) => children,
   Spinner: () => null,
@@ -50,9 +51,12 @@ jest.mock('./components/AppStateLock', () => {
     __esModule: true,
     default: function MockLock({
       lockContainerRef,
+      ...rest
     }: {
       lockContainerRef: Ref<HTMLDivElement>;
+      [key: string]: unknown;
     }) {
+      mockAppStateLockProps(rest);
       const [ready, setReady] = React.useState(false);
       mockMountLock = () => setReady(true);
       return ready
@@ -126,6 +130,19 @@ it('lifts toast suppression before a tree that mounts with the unlock runs its e
     </AppStateLockContainer>,
   );
   expect(seenInEffect).toEqual([false]);
+  view.unmount();
+  mockLayer.remove();
+});
+
+it('does not attach boot-recovery onLayout to the outer AppStateLock wrapper', () => {
+  mockLocked = true;
+  mockAppStateLockProps.mockClear();
+  mockLayer = document.createElement('div');
+  document.body.appendChild(mockLayer);
+  const view = render(<AppStateLockContainer>{null}</AppStateLockContainer>);
+  const lastProps = mockAppStateLockProps.mock.calls.at(-1)?.[0];
+  expect(lastProps).toBeDefined();
+  expect(lastProps?.onLayout).toBeUndefined();
   view.unmount();
   mockLayer.remove();
 });

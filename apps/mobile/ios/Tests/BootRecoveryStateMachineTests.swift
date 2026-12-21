@@ -9,10 +9,12 @@ import Foundation
 
 private final class InMemoryPersistence: BootRecoveryPersistence {
   var record: BootRecoveryRecord?
+  var harnessProvenance: BootRecoveryHarnessProvenanceRecord?
   var legacyFailCount: Int = 0
   var legacyAppVersion: String = ""
   var recoveryAction: String?
   var saveRecordShouldSucceed: Bool = true
+  var saveHarnessProvenanceShouldSucceed: Bool = true
   var writeRecoveryActionShouldSucceed: Bool = true
   var loadCount: Int = 0
   var saveCount: Int = 0
@@ -30,6 +32,25 @@ private final class InMemoryPersistence: BootRecoveryPersistence {
     guard saveRecordShouldSucceed else { return false }
     self.record = record
     return true
+  }
+
+  func loadHarnessProvenance() -> BootRecoveryHarnessProvenanceRecord? {
+    harnessProvenance
+  }
+
+  @discardableResult
+  func saveHarnessProvenance(_ record: BootRecoveryHarnessProvenanceRecord) -> Bool {
+    operationLog.append(
+      "saveHarnessProvenance:\(record.productionLaunchToken):\(record.capturedCrashEvidence.rawValue):\(record.isFinalized)"
+    )
+    guard saveHarnessProvenanceShouldSucceed else { return false }
+    self.harnessProvenance = record
+    return true
+  }
+
+  func clearHarnessProvenance() {
+    operationLog.append("clearHarnessProvenance")
+    harnessProvenance = nil
   }
 
   func readLegacyFailCount() -> Int {
@@ -131,13 +152,17 @@ struct BootRecoveryStateMachineTests {
     activeOtaVersion: "6.9.0-42"
   )
 
+  private final class LogCollector {
+    var lines: [String] = []
+  }
+
   private static func makeMachine(
     persistence: BootRecoveryPersistence,
     ota: MockOtaAdapter = MockOtaAdapter(),
     clock: FakeClock = FakeClock(),
     config: BootRecoveryConfig = .default,
     clearPendingTravelModeLaunchEpoch: @escaping () -> Bool = { true },
-    logs: UnsafeMutablePointer<[String]>? = nil
+    logs: LogCollector? = nil
   ) -> BootRecoveryStateMachine {
     BootRecoveryStateMachine(
       config: config,
@@ -147,7 +172,7 @@ struct BootRecoveryStateMachineTests {
       monotonicNow: { clock.monotonic },
       makeLaunchToken: { clock.nextToken() },
       clearPendingTravelModeLaunchEpoch: clearPendingTravelModeLaunchEpoch,
-      log: { line in logs?.pointee.append(line) }
+      log: { line in logs?.lines.append(line) }
     )
   }
 
@@ -191,6 +216,12 @@ struct BootRecoveryStateMachineTests {
     testLegacyOffscreenNeutralPhaseSceneInitDeferAndCrashAccounting()
     testDeferredAutoRepairColdStartCleanupOrderingFailureRetryAndHarnessIsolation()
     testTokenizedReadinessRevocationMultiSourceTombstonesAndHealthySettlement()
+    testUnifiedNativeReloadWillStartArmsBeforeHostDidStartAndReconcilesOnce()
+    testInterruptedOffscreenReloadReArmsInitializingAndCountsConfirmedCrash()
+    testUIOnlyRestartPreservesRetainedBackgroundReadinessWhileAllOrIdentityChangeClearsIt()
+    testDuplicateRecoveryUserActionPreservesFirstCompletedAction()
+    try testHarnessSentryPreviousProcessProvenanceSidecarAndEdgeCases()
+    testTokenizedStabilityProbeAck()
     print("BootRecoveryStateMachineTests: ALL \(checks) checks passed")
   }
 
@@ -424,16 +455,16 @@ struct BootRecoveryStateMachineTests {
   private static func testUncertainEarlyExitWithoutSentryDoesNotIncrement() {
     let store = InMemoryPersistence()
     let clock = FakeClock()
-    var logs: [String] = []
+    let logs = LogCollector()
 
-    let sm1 = makeMachine(persistence: store, clock: clock, logs: &logs)
+    let sm1 = makeMachine(persistence: store, clock: clock, logs: logs)
     _ = sm1.onProcessLaunch(identity: builtinId, crashEvidence: .unavailable, isHarnessMode: false)
 
-    let sm2 = makeMachine(persistence: store, clock: clock, logs: &logs)
+    let sm2 = makeMachine(persistence: store, clock: clock, logs: logs)
     let l2 = sm2.onProcessLaunch(identity: builtinId, crashEvidence: .unavailable, isHarnessMode: false)
     expect(l2.record.confirmedFailureCount == 0, "uncertain initializing exit must not increment")
     expect(l2.record.lastOutcome == .settledUncertainExit, "must record uncertain exit outcome")
-    expect(logs.contains { $0.contains("uncertain_exit") }, "must log uncertain exit explicitly")
+    expect(logs.lines.contains { $0.contains("uncertain_exit") }, "must log uncertain exit explicitly")
   }
 
   // 9. Foreground abnormal exit (crash/watchdog/kill before UI ready) counts +1 even without Sentry.
@@ -559,7 +590,7 @@ struct BootRecoveryStateMachineTests {
     let oldGen = sm.runtimeGeneration
     let restartGen = sm.onPreparePlannedRestart(reason: "language_switch")
     expect(restartGen == oldGen + 1, "planned restart bumps generation")
-    expect(sm.currentRecord.phase == .interrupted, "planned restart aborts active foreground attempt cleanly")
+    expect(sm.currentRecord.phase == .foregroundBooting, "planned restart preserves active foreground attempt until reload actually starts")
 
     // Reload finishes in foreground (bumps generation again for the new host)
     sm.onHostStarted(identity: builtinId)
@@ -796,13 +827,13 @@ struct BootRecoveryStateMachineTests {
     store.legacyFailCount = 3
     store.legacyAppVersion = "6.8.0"
     let clock = FakeClock()
-    var logs: [String] = []
+    let logs = LogCollector()
 
-    let sm = makeMachine(persistence: store, clock: clock, logs: &logs)
+    let sm = makeMachine(persistence: store, clock: clock, logs: logs)
     let launch = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
     expect(!launch.shouldLatchRecoveryGate && launch.record.confirmedFailureCount == 0, "v1 count discarded")
     expect(launch.record.lastOutcome == .migratedFromV1, "recorded migratedFromV1")
-    expect(logs.contains { $0.contains("migrate_v1") }, "diagnostic log emitted for v1 migration")
+    expect(logs.lines.contains { $0.contains("migrate_v1") }, "diagnostic log emitted for v1 migration")
   }
 
   // 21. Harness mode NEVER reads-settles or mutates production ledger.
@@ -1837,7 +1868,7 @@ struct BootRecoveryStateMachineTests {
       )
       var shouldSucceedClear = false
       var clearCalls = 0
-      var logs: [String] = []
+      let logs = LogCollector()
       let sm = makeMachine(
         persistence: store,
         clock: clock,
@@ -1846,7 +1877,7 @@ struct BootRecoveryStateMachineTests {
           store.operationLog.append("clearPendingTravelModeLaunchEpoch:\(shouldSucceedClear)")
           return shouldSucceedClear
         },
-        logs: &logs
+        logs: logs
       )
       let launch = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
       expect(launch.shouldLatchRecoveryGate, "epoch-fail: recovery gate latched")
@@ -1866,7 +1897,7 @@ struct BootRecoveryStateMachineTests {
       expect(!sm.recoveryCompletedAwaitingRestart, "epoch-fail: not awaiting restart")
       expect(sm.shouldHoldRecoveryWindow, "epoch-fail: recovery window still held")
       expect(
-        logs.contains("recovery_user_action failed: clear_pending_travel_mode_epoch_failed action=auto_repair"),
+        logs.lines.contains("recovery_user_action failed: clear_pending_travel_mode_epoch_failed action=auto_repair"),
         "epoch-fail: logs fixed non-sensitive failure line"
       )
 
@@ -2364,7 +2395,19 @@ struct BootRecoveryStateMachineTests {
       _ = sm.evaluateTimers()
       expect(sm.currentRecord.phase == .foregroundHang, "gate-revoke: 3s continuous is not enough for new source")
       clock.advance(2.1)
-      expect(sm.evaluateTimers() == .becameHealthy, "gate-revoke: full 5s continuous recovers to healthy")
+      _ = sm.evaluateTimers()
+      expect(sm.currentRecord.phase == .foregroundHang, "gate-revoke: tokenized 5s issues probe and waits for ACK")
+      let challenge = sm.pendingStabilityChallenge
+      expect(challenge != nil, "gate-revoke: stability challenge issued after 5s")
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: gen,
+          sourceToken: "BasicPage#2",
+          challenge: challenge!.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "gate-revoke: valid ACK recovers from foregroundHang to healthy"
+      )
       expect(sm.currentRecord.phase == .healthy && sm.currentRecord.confirmedFailureCount == 0, "gate-revoke: healthy cleared count")
     }
 
@@ -2434,7 +2477,20 @@ struct BootRecoveryStateMachineTests {
       _ = sm.evaluateTimers()
       expect(sm.currentRecord.phase == .foregroundBooting, "two-sources: stability reset requires fresh 5s")
       clock.advance(3.6)
-      expect(sm.evaluateTimers() == .becameHealthy, "two-sources: source C completes fresh 5s -> healthy")
+      _ = sm.evaluateTimers()
+      expect(sm.currentRecord.phase == .foregroundBooting, "two-sources: tokenized 5s issues probe before healthy")
+      let challenge = sm.pendingStabilityChallenge
+      expect(challenge != nil, "two-sources: stability challenge issued for source C")
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: gen,
+          sourceToken: "BasicPage#12",
+          challenge: challenge!.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "two-sources: valid ACK for source C -> healthy"
+      )
+      expect(sm.currentRecord.phase == .healthy, "two-sources: phase is healthy after ACK")
     }
 
     // Subcase C: Delayed/out-of-order `onMainUIReady` for a revoked token cannot resurrect readiness
@@ -2601,6 +2657,675 @@ struct BootRecoveryStateMachineTests {
         sm.activeMainUIReadyTokens.isEmpty && sm.revokedMainUIReadyTokens.isEmpty,
         "healthy-settle: no unbounded token/tombstone retention after healthy"
       )
+    }
+  }
+
+  // 40. Unified native reload-start checkpoint arms foregroundBooting + timer before hostDidStart,
+  //     and hostDidStart reconciles once without double-bumping runtimeGeneration.
+  private static func testUnifiedNativeReloadWillStartArmsBeforeHostDidStartAndReconcilesOnce() {
+    let store = InMemoryPersistence()
+    let clock = FakeClock()
+    let sm = makeMachine(persistence: store, clock: clock)
+
+    _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+    sm.onHostStarted(identity: builtinId)
+    _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+    expect(sm.onMainUIReady(generation: sm.runtimeGeneration, hasValidLayoutSurface: true, source: "BasicPage"), "initial ready")
+    clock.advance(5.0)
+    expect(sm.evaluateTimers() == .becameHealthy, "initial launch becomes healthy")
+    expect(sm.runtimeGeneration == 1, "initial gen is 1")
+
+    // Planned restart bumps gen to 2, then native RCTTriggerReloadCommandNotification fires before hostDidStart.
+    let genAfterPrepare = sm.onPreparePlannedRestart(reason: "setting.language", mode: .ui)
+    expect(genAfterPrepare == 2, "preparePlannedRestart bumps gen to 2")
+
+    sm.onHostReloadWillStart(identity: builtinId, reason: "BackgroundThread.restart(ui): setting.language")
+    expect(sm.runtimeGeneration == 2, "reloadWillStart does not double-bump generation after preparePlannedRestart")
+    expect(sm.currentRecord.phase == .foregroundBooting, "reloadWillStart arms foregroundBooting before hostDidStart")
+    expect(!sm.currentRecord.attemptSettled, "reloadWillStart marks attempt unsettled before bundle load")
+    expect(store.record?.phase == .foregroundBooting && store.record?.attemptSettled == false, "persisted before bundle load")
+
+    // Hang before hostDidStart is detected by the armed 25s timer.
+    clock.advance(25.0)
+    expect(sm.evaluateTimers() == .foregroundHangDetected(confirmedFailureCount: 1), "pre-hostDidStart hang detected")
+
+    // Fresh reload: hostDidStart reconciles without double-bumping generation.
+    let sm2 = makeMachine(persistence: InMemoryPersistence(), clock: clock)
+    _ = sm2.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+    sm2.onHostStarted(identity: builtinId)
+    _ = sm2.onForegroundActive(hasValidLayoutSurface: true)
+    _ = sm2.onPreparePlannedRestart(reason: "ota.install", mode: .all)
+    sm2.onHostReloadWillStart(identity: builtinId, reason: "BackgroundThread.restart(all): ota.install")
+    let genBeforeHostStart = sm2.runtimeGeneration
+    sm2.onHostStarted(identity: builtinId)
+    expect(sm2.runtimeGeneration == genBeforeHostStart, "hostDidStart reconciles armed reload without double generation bump")
+
+    // Aborted planned restart (reload never fires) must NOT silence foreground hang monitoring.
+    let sm3 = makeMachine(persistence: InMemoryPersistence(), clock: clock)
+    _ = sm3.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+    sm3.onHostStarted(identity: builtinId)
+    _ = sm3.onForegroundActive(hasValidLayoutSurface: true)
+    clock.advance(10.0)
+    _ = sm3.onPreparePlannedRestart(reason: "aborted_restart", mode: .ui)
+    expect(sm3.currentRecord.phase == .foregroundBooting && !sm3.currentRecord.attemptSettled, "aborted prepare keeps foregroundBooting active")
+    clock.advance(15.0)
+    expect(sm3.evaluateTimers() == .foregroundHangDetected(confirmedFailureCount: 1), "aborted planned restart still detects foreground hang at 25s")
+  }
+
+  // 41. Offscreen reload from .interrupted re-arms .initializing (preserving count) so a confirmed crash counts.
+  private static func testInterruptedOffscreenReloadReArmsInitializingAndCountsConfirmedCrash() {
+    let store = InMemoryPersistence()
+    let clock = FakeClock()
+    let sm = makeMachine(persistence: store, clock: clock)
+
+    _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+    sm.onHostStarted(identity: builtinId)
+    _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+    sm.onDidEnterBackground()
+    expect(sm.currentRecord.phase == .interrupted && sm.currentRecord.attemptSettled, "backgrounded into interrupted")
+
+    // Offscreen reload via onHostReloadWillStart re-arms .initializing.
+    sm.onHostReloadWillStart(identity: builtinId, reason: "BackgroundThread.restart(all): ota")
+    expect(sm.currentRecord.phase == .initializing, "offscreen reload from interrupted re-arms initializing")
+    expect(!sm.currentRecord.attemptSettled, "attempt unsettled after offscreen reload")
+    expect(sm.currentRecord.confirmedFailureCount == 0, "failure count preserved")
+
+    // Subsequent Sentry-confirmed crash counts +1.
+    let smNext = makeMachine(persistence: store, clock: clock)
+    let launchNext = smNext.onProcessLaunch(
+      identity: builtinId,
+      crashEvidence: .confirmedNativeCrash,
+      isHarnessMode: false
+    )
+    expect(launchNext.record.confirmedFailureCount == 1, "confirmed crash after interrupted offscreen reload increments count")
+    expect(launchNext.record.lastOutcome == .settledEarlyCrash, "settled as early crash")
+  }
+
+  // 42. UI-only restart preserves retained backgroundCoreReady for same-identity reload;
+  //     mode=.all or identity change clears it.
+  private static func testUIOnlyRestartPreservesRetainedBackgroundReadinessWhileAllOrIdentityChangeClearsIt() {
+    let store = InMemoryPersistence()
+    let clock = FakeClock()
+    let sm = makeMachine(persistence: store, clock: clock)
+
+    _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+    sm.onHostStarted(identity: builtinId)
+    sm.onBackgroundRuntimeReady(source: "background_entry")
+    sm.onBackgroundRuntimeReady(source: "main_storage_bootstrap")
+    expect(sm.currentRecord.phase == .backgroundReady && sm.backgroundCoreReady, "initial dual-runtime ready")
+
+    // Same-identity UI-only restart preserves backgroundCoreReady across prepare + reloadWillStart + hostDidStart.
+    _ = sm.onPreparePlannedRestart(reason: "setting.language", mode: .ui)
+    expect(sm.backgroundCoreReady, "preparePlannedRestart(ui) preserves backgroundCoreReady")
+    sm.onHostReloadWillStart(identity: builtinId, reason: "BackgroundThread.restart(ui): setting.language")
+    sm.onHostStarted(identity: builtinId)
+    expect(sm.backgroundCoreReady, "UI-only reload preserves backgroundCoreReady after hostDidStart")
+    expect(sm.currentRecord.phase == .initializing, "offscreen UI-only reload starts in initializing")
+
+    // Only main checkpoint arrives (background_entry does not re-run); should reach .backgroundReady.
+    sm.onBackgroundRuntimeReady(source: "main_storage_bootstrap")
+    expect(sm.currentRecord.phase == .backgroundReady, "main-only checkpoint reaches backgroundReady when BG retained")
+
+    // Legacy JS calling preparePlannedRestart without mode still preserves BG via native UI reason.
+    _ = sm.onPreparePlannedRestart(reason: "setting.currency")
+    sm.onHostReloadWillStart(identity: builtinId, reason: "BackgroundThread.restart(ui): setting.currency")
+    sm.onHostStarted(identity: builtinId)
+    expect(sm.backgroundCoreReady, "unspecified prepare + native UI reason preserves backgroundCoreReady")
+
+    // mode=.all clears backgroundCoreReady.
+    _ = sm.onPreparePlannedRestart(reason: "auth.resetData", mode: .all)
+    sm.onHostReloadWillStart(identity: builtinId, reason: "BackgroundThread.restart(all): auth.resetData")
+    sm.onHostStarted(identity: builtinId)
+    expect(!sm.backgroundCoreReady, "mode=all clears backgroundCoreReady")
+
+    // Identity change clears backgroundCoreReady even if mode=.ui.
+    sm.onBackgroundRuntimeReady(source: "background_entry")
+    _ = sm.onPreparePlannedRestart(reason: "ota.switch", mode: .ui)
+    sm.onHostReloadWillStart(identity: otaId, reason: "BackgroundThread.restart(ui): ota.switch")
+    sm.onHostStarted(identity: otaId)
+    expect(!sm.backgroundCoreReady, "identity change clears backgroundCoreReady even on ui mode")
+  }
+
+  // 43. Duplicate recovery action after completion preserves first durable action.
+  private static func testDuplicateRecoveryUserActionPreservesFirstCompletedAction() {
+    let store = InMemoryPersistence()
+    let clock = FakeClock()
+    store.record = BootRecoveryRecord(
+      launchToken: "prev",
+      nativeAppVersion: builtinId.nativeAppVersion,
+      nativeBuildNumber: builtinId.nativeBuildNumber,
+      bundleIdentity: builtinId.bundleIdentity,
+      phase: .foregroundBooting,
+      confirmedFailureCount: 1,
+      attemptSettled: false,
+      forcedRecovery: false,
+      lastOutcome: .none,
+      lastUpdatedAtEpochMs: clock.epochMs
+    )
+    var epochClearCalls = 0
+    let sm = makeMachine(
+      persistence: store,
+      clock: clock,
+      clearPendingTravelModeLaunchEpoch: {
+        epochClearCalls += 1
+        return true
+      }
+    )
+    let launch = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+    expect(launch.shouldLatchRecoveryGate, "threshold reached")
+    expect(sm.onForegroundIntent() == .showRecovery(reason: "threshold_reached"), "recovery shown")
+
+    expect(sm.onRecoveryUserAction(.autoRepair), "first action auto_repair succeeds")
+    expect(store.recoveryAction == "auto_repair", "auto_repair persisted")
+    expect(sm.currentRecord.lastOutcome == .userAutoRepair, "ledger records userAutoRepair")
+    expect(sm.recoveryCompletedAwaitingRestart, "awaiting restart")
+    let savesAfterFirst = store.saveCount
+
+    // Second tap (Not Now / tryAgain) must be a no-op and preserve auto_repair.
+    expect(sm.onRecoveryUserAction(.tryAgain), "second action returns true without error")
+    expect(store.recoveryAction == "auto_repair", "second action must NOT overwrite auto_repair")
+    expect(sm.currentRecord.lastOutcome == .userAutoRepair, "ledger must preserve userAutoRepair")
+    expect(epochClearCalls == 1, "must not re-run Travel Mode epoch cleanup")
+    expect(store.saveCount == savesAfterFirst, "must not re-persist ledger")
+  }
+
+  private static func testHarnessSentryPreviousProcessProvenanceSidecarAndEdgeCases() throws {
+    let fm = FileManager.default
+    let tempDir = fm.temporaryDirectory.appendingPathComponent(
+      "BootRecoveryHarnessProvenance-\(UUID().uuidString)",
+      isDirectory: true
+    )
+    try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: tempDir) }
+
+    // 1. Prior production fatal crash -> clean harness run -> next production settles early crash,
+    //    while production ledger bytes & recovery action bytes remain untouched during harness run.
+    do {
+      let stateURL = tempDir.appendingPathComponent("case1-state-v2.json")
+      let suiteName = "BootRecoveryHarnessProvCase1-\(UUID().uuidString)"
+      let defaults = UserDefaults(suiteName: suiteName)!
+      defer { defaults.removePersistentDomain(forName: suiteName) }
+      let store = BootRecoveryAtomicFileStore(fileURL: stateURL, defaults: defaults)
+      let clock = FakeClock()
+
+      let prod1 = makeMachine(persistence: store, clock: clock)
+      _ = prod1.onProcessLaunch(
+        identity: builtinId,
+        crashEvidence: .noNativeCrash,
+        isHarnessMode: false
+      )
+      expect(store.writeRecoveryAction("try_again"), "case1: seed recovery action")
+      let prodLedgerBytesBefore = try Data(contentsOf: stateURL)
+      let prodToken = prod1.currentRecord.launchToken
+
+      // Production run 1 crashes natively during initializing.
+      // First harness run starts cleanly and snapshots Sentry's confirmedNativeCrash.
+      let harness1 = makeMachine(persistence: store, clock: clock)
+      harness1.onHarnessEarlyLaunchMarker()
+      let markerBeforeSentry = store.loadHarnessProvenance()
+      expect(markerBeforeSentry?.productionLaunchToken == prodToken, "case1: early marker correlated with prod token")
+      expect(markerBeforeSentry?.capturedCrashEvidence == .unavailable, "case1: early marker starts unavailable")
+      expect(markerBeforeSentry?.isFinalized == false, "case1: early marker not yet finalized")
+
+      _ = harness1.onProcessLaunch(
+        identity: builtinId,
+        crashEvidence: .confirmedNativeCrash,
+        isHarnessMode: true
+      )
+      let finalized = store.loadHarnessProvenance()
+      expect(finalized?.productionLaunchToken == prodToken, "case1: finalized snapshot keeps prod token")
+      expect(finalized?.capturedCrashEvidence == .confirmedNativeCrash, "case1: finalized snapshot captured fatal")
+      expect(finalized?.isFinalized == true, "case1: snapshot finalized")
+
+      // Production ledger and recovery action bytes must be completely unchanged by harness run.
+      let prodLedgerBytesAfter = try Data(contentsOf: stateURL)
+      expect(prodLedgerBytesBefore == prodLedgerBytesAfter, "case1: production ledger bytes untouched by harness")
+      expect(store.readRecoveryAction() == "try_again", "case1: recovery action untouched by harness")
+
+      // Next production run sees raw noNativeCrash (from clean harness), but settles using snapshot!
+      let prod2 = makeMachine(persistence: store, clock: clock)
+      let res2 = prod2.onProcessLaunch(
+        identity: builtinId,
+        crashEvidence: .noNativeCrash,
+        isHarnessMode: false
+      )
+      expect(res2.record.confirmedFailureCount == 1, "case1: prod2 counts prior prod fatal via provenance")
+      expect(res2.record.lastOutcome == .settledEarlyCrash, "case1: prod2 outcome is settledEarlyCrash")
+      expect(store.loadHarnessProvenance() == nil, "case1: sidecar cleared after successful prod settlement")
+    }
+
+    // 2. Prior production no-crash -> harness fatal crash -> next production does NOT false-positive.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+
+      let prod1 = makeMachine(persistence: store, clock: clock)
+      _ = prod1.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+
+      // Harness 1 sees noNativeCrash from prod1, snapshots it, then crashes fatally.
+      let harness1 = makeMachine(persistence: store, clock: clock)
+      harness1.onHarnessEarlyLaunchMarker()
+      _ = harness1.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: true)
+      expect(store.harnessProvenance?.capturedCrashEvidence == .noNativeCrash, "case2: harness captured noNativeCrash")
+
+      // Prod 2 sees raw confirmedNativeCrash (from harness 1), but must use snapshot (.noNativeCrash).
+      let prod2 = makeMachine(persistence: store, clock: clock)
+      let res2 = prod2.onProcessLaunch(identity: builtinId, crashEvidence: .confirmedNativeCrash, isHarnessMode: false)
+      expect(res2.record.confirmedFailureCount == 0, "case2: harness fatal must not count as prod crash")
+      expect(res2.record.lastOutcome == .settledUncertainExit, "case2: prod2 settles as uncertainExit (+0)")
+      expect(store.harnessProvenance == nil, "case2: sidecar cleared after prod settlement")
+    }
+
+    // 3. Multiple harness runs: first captures prod fatal, second & third crash/clean cannot overwrite.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+
+      let prod1 = makeMachine(persistence: store, clock: clock)
+      _ = prod1.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      let prodToken = prod1.currentRecord.launchToken
+
+      let harness1 = makeMachine(persistence: store, clock: clock)
+      harness1.onHarnessEarlyLaunchMarker()
+      _ = harness1.onProcessLaunch(identity: builtinId, crashEvidence: .confirmedNativeCrash, isHarnessMode: true)
+
+      let harness2 = makeMachine(persistence: store, clock: clock)
+      harness2.onHarnessEarlyLaunchMarker()
+      _ = harness2.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: true)
+
+      let harness3 = makeMachine(persistence: store, clock: clock)
+      harness3.onHarnessEarlyLaunchMarker()
+      _ = harness3.onProcessLaunch(identity: builtinId, crashEvidence: .unavailable, isHarnessMode: true)
+
+      expect(store.harnessProvenance?.productionLaunchToken == prodToken, "case3: token preserved across harness runs")
+      expect(
+        store.harnessProvenance?.capturedCrashEvidence == .confirmedNativeCrash,
+        "case3: subsequent harness runs cannot overwrite first snapshot"
+      )
+
+      let prod2 = makeMachine(persistence: store, clock: clock)
+      let res2 = prod2.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      expect(res2.record.confirmedFailureCount == 1, "case3: prod2 still receives original prod fatal")
+      expect(res2.record.lastOutcome == .settledEarlyCrash, "case3: prod2 outcome is settledEarlyCrash")
+    }
+
+    // 4. First harness crashes BEFORE handleProcessLaunch (before Sentry capture):
+    //    early marker stays .unavailable; second harness cannot overwrite; next prod does not false-positive.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+
+      let prod1 = makeMachine(persistence: store, clock: clock)
+      _ = prod1.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+
+      // Harness 1 writes early marker and crashes before handleProcessLaunch.
+      let harness1 = makeMachine(persistence: store, clock: clock)
+      harness1.onHarnessEarlyLaunchMarker()
+      expect(store.harnessProvenance?.capturedCrashEvidence == .unavailable, "case4: early marker is unavailable")
+      expect(store.harnessProvenance?.isFinalized == false, "case4: early marker unfinalized")
+
+      // Harness 2 sees Sentry confirmedNativeCrash (from harness 1), must NOT overwrite early marker!
+      let harness2 = makeMachine(persistence: store, clock: clock)
+      harness2.onHarnessEarlyLaunchMarker()
+      _ = harness2.onProcessLaunch(identity: builtinId, crashEvidence: .confirmedNativeCrash, isHarnessMode: true)
+      expect(
+        store.harnessProvenance?.capturedCrashEvidence == .unavailable,
+        "case4: harness2 must not overwrite unfinalized unavailable marker with harness1 crash"
+      )
+
+      // Prod 2 sees raw confirmedNativeCrash (from harness), settles using .unavailable -> +0.
+      let prod2 = makeMachine(persistence: store, clock: clock)
+      let res2 = prod2.onProcessLaunch(identity: builtinId, crashEvidence: .confirmedNativeCrash, isHarnessMode: false)
+      expect(res2.record.confirmedFailureCount == 0, "case4: crash before capture stays unavailable, no false positive")
+      expect(res2.record.lastOutcome == .settledUncertainExit, "case4: prod2 outcome is settledUncertainExit")
+    }
+
+    // 5. Stale token: newer production record exists -> do not reuse old sidecar evidence.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+
+      let prod1 = makeMachine(persistence: store, clock: clock)
+      _ = prod1.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      let staleToken = prod1.currentRecord.launchToken
+
+      // Seed a stale sidecar from staleToken with confirmedNativeCrash.
+      store.harnessProvenance = BootRecoveryHarnessProvenanceRecord(
+        productionLaunchToken: staleToken,
+        capturedCrashEvidence: .confirmedNativeCrash,
+        isFinalized: true,
+        updatedAtEpochMs: clock.epochMs
+      )
+
+      // Advance production record to a newer token (prod2) without clearing the stale sidecar.
+      store.record = BootRecoveryRecord(
+        launchToken: "newer-prod-token",
+        nativeAppVersion: builtinId.nativeAppVersion,
+        nativeBuildNumber: builtinId.nativeBuildNumber,
+        bundleIdentity: builtinId.bundleIdentity,
+        phase: .initializing,
+        confirmedFailureCount: 0,
+        attemptSettled: false,
+        forcedRecovery: false,
+        lastOutcome: .none,
+        lastUpdatedAtEpochMs: clock.epochMs
+      )
+
+      // Next production launch with raw noNativeCrash must ignore stale sidecar.
+      let prod3 = makeMachine(persistence: store, clock: clock)
+      let res3 = prod3.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      expect(res3.record.confirmedFailureCount == 0, "case5: stale token sidecar must not be reused")
+      expect(res3.record.lastOutcome == .settledUncertainExit, "case5: prod3 uses raw noNativeCrash")
+      expect(store.harnessProvenance == nil, "case5: stale sidecar cleaned up after successful settlement")
+    }
+
+    // 6. Missing Sentry (unavailable) during harness run -> harness crashes -> next prod sees unavailable.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+
+      let prod1 = makeMachine(persistence: store, clock: clock)
+      _ = prod1.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+
+      let harness1 = makeMachine(persistence: store, clock: clock)
+      harness1.onHarnessEarlyLaunchMarker()
+      _ = harness1.onProcessLaunch(identity: builtinId, crashEvidence: .unavailable, isHarnessMode: true)
+      expect(store.harnessProvenance?.capturedCrashEvidence == .unavailable, "case6: missing Sentry stored as unavailable")
+      expect(store.harnessProvenance?.isFinalized == true, "case6: missing Sentry snapshot finalized")
+
+      let prod2 = makeMachine(persistence: store, clock: clock)
+      let res2 = prod2.onProcessLaunch(identity: builtinId, crashEvidence: .confirmedNativeCrash, isHarnessMode: false)
+      expect(res2.record.confirmedFailureCount == 0, "case6: missing Sentry does not false-positive on later harness crash")
+      expect(res2.record.lastOutcome == .settledUncertainExit, "case6: prod2 settles as uncertainExit")
+    }
+  }
+
+  private static func testTokenizedStabilityProbeAck() {
+    // 1. JS wedge after visible layout before 5s stability:
+    //    5s elapses -> challenge issued, NO ACK -> does NOT clear failure count,
+    //    25s foreground hang deadline remains armed and increments failure count;
+    //    late valid ACK from foregroundHang recovers to healthy.
+    do {
+      let store = InMemoryPersistence()
+      store.record = BootRecoveryRecord(
+        launchToken: "prev",
+        nativeAppVersion: builtinId.nativeAppVersion,
+        nativeBuildNumber: builtinId.nativeBuildNumber,
+        bundleIdentity: builtinId.bundleIdentity,
+        phase: .foregroundHang,
+        confirmedFailureCount: 1,
+        attemptSettled: true,
+        forcedRecovery: false,
+        lastOutcome: .settledForegroundHang,
+        lastUpdatedAtEpochMs: 1_000
+      )
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      let gen = sm.runtimeGeneration
+
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "NavigationContainer",
+          sourceToken: "NavigationContainer#1"
+        ),
+        "wedge: tokenized ready accepted"
+      )
+
+      clock.advance(5.1)
+      let evalAt5s = sm.evaluateTimers()
+      if case .pending(let nextDelay) = evalAt5s {
+        expect(nextDelay > 15.0, "wedge: 25s hang deadline remains armed without busy polling")
+      } else {
+        expect(false, "wedge: expected .pending for hang deadline, got \(evalAt5s)")
+      }
+      expect(sm.currentRecord.phase == .foregroundBooting, "wedge: no ACK keeps foregroundBooting")
+      expect(sm.currentRecord.confirmedFailureCount == 1, "wedge: no ACK preserves prior failure count")
+      let challenge = sm.pendingStabilityChallenge
+      expect(challenge != nil, "wedge: stability challenge issued at 5s")
+
+      // JS stays wedged until 25s -> foregroundHang fires and increments failure count to 2.
+      clock.advance(20.0)
+      let hangEval = sm.evaluateTimers()
+      expect(
+        hangEval == .foregroundHangDetected(confirmedFailureCount: 2),
+        "wedge: 25s hang deadline fires while JS wedged"
+      )
+      expect(sm.currentRecord.phase == .foregroundHang, "wedge: phase is foregroundHang")
+      expect(sm.currentRecord.confirmedFailureCount == 2, "wedge: failure count incremented to 2")
+
+      // Late valid ACK from foregroundHang (same gen, epoch, active token, native surface) recovers.
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: gen,
+          sourceToken: "NavigationContainer#1",
+          challenge: challenge!.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "wedge: late valid ACK recovers from foregroundHang"
+      )
+      expect(sm.currentRecord.phase == .healthy, "wedge: late valid ACK transitions to healthy")
+      expect(sm.currentRecord.confirmedFailureCount == 0, "wedge: late valid ACK clears failure count")
+      expect(sm.pendingStabilityChallenge == nil, "wedge: challenge cleared on healthy")
+    }
+
+    // 2. Stale generation, stale stabilityEpoch (background/resume), wrong challenge,
+    //    and revoked token cannot clear failure count; valid ACK clears.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      let gen = sm.runtimeGeneration
+
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#1"
+        ),
+        "epoch: token 1 accepted"
+      )
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "AppStateLock",
+          sourceToken: "AppStateLock#2"
+        ),
+        "epoch: token 2 accepted"
+      )
+      clock.advance(5.1)
+      _ = sm.evaluateTimers()
+      let challenge1 = sm.pendingStabilityChallenge
+      expect(challenge1 != nil, "epoch: challenge 1 issued")
+
+      // First revocation (another token still active) preserves challenge,
+      // but revoked token itself cannot ACK.
+      expect(
+        sm.onMainUIReadyRevoked(generation: gen, sourceToken: "BasicPage#1"),
+        "epoch: first revoke accepted"
+      )
+      expect(sm.pendingStabilityChallenge == challenge1, "epoch: challenge preserved while token 2 active")
+      expect(
+        !sm.onMainUIStabilityProbeAck(
+          generation: gen,
+          sourceToken: "BasicPage#1",
+          challenge: challenge1!.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "epoch: revoked token cannot ACK"
+      )
+
+      // Wrong challenge and stale generation cannot ACK.
+      expect(
+        !sm.onMainUIStabilityProbeAck(
+          generation: gen,
+          sourceToken: "AppStateLock#2",
+          challenge: "wrong-challenge",
+          hasNativeWindowSurface: true
+        ),
+        "epoch: wrong challenge rejected"
+      )
+      expect(
+        !sm.onMainUIStabilityProbeAck(
+          generation: gen + 1,
+          sourceToken: "AppStateLock#2",
+          challenge: challenge1!.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "epoch: stale generation rejected"
+      )
+
+      // Background / resign active invalidates challenge1; resuming requires fresh 5s + fresh epoch.
+      sm.onDidEnterBackground()
+      expect(sm.pendingStabilityChallenge == nil, "epoch: background invalidates challenge")
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      clock.advance(5.1)
+      _ = sm.evaluateTimers()
+      let challenge2 = sm.pendingStabilityChallenge
+      expect(challenge2 != nil && challenge2 != challenge1, "epoch: fresh challenge issued after resume")
+      expect(challenge2!.stabilityEpoch > challenge1!.stabilityEpoch, "epoch: stabilityEpoch incremented")
+
+      // Stale challenge1 from prior epoch cannot ACK in epoch 2.
+      expect(
+        !sm.onMainUIStabilityProbeAck(
+          generation: gen,
+          sourceToken: "AppStateLock#2",
+          challenge: challenge1!.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "epoch: stale epoch challenge rejected"
+      )
+      // Valid challenge2 ACKs and transitions to healthy.
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: gen,
+          sourceToken: "AppStateLock#2",
+          challenge: challenge2!.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "epoch: fresh challenge2 ACK succeeds"
+      )
+      expect(sm.currentRecord.phase == .healthy, "epoch: phase is healthy after valid ACK")
+    }
+
+    // 3. Last token revocation invalidates challenge; old JS untokenized path stays compatible.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      let gen = sm.runtimeGeneration
+
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#9"
+        ),
+        "last-revoke: token accepted"
+      )
+      clock.advance(5.1)
+      _ = sm.evaluateTimers()
+      let challenge = sm.pendingStabilityChallenge
+      expect(challenge != nil, "last-revoke: challenge issued")
+
+      expect(
+        sm.onMainUIReadyRevoked(generation: gen, sourceToken: "BasicPage#9"),
+        "last-revoke: revoking last token accepted"
+      )
+      expect(sm.pendingStabilityChallenge == nil, "last-revoke: challenge invalidated on last token revoke")
+
+      // Old JS untokenized ready still transitions directly to healthy after 5s without ACK.
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "legacy_markBootSuccess",
+          sourceToken: nil
+        ),
+        "old-js: untokenized ready accepted"
+      )
+      clock.advance(5.1)
+      expect(sm.evaluateTimers() == .becameHealthy, "old-js: untokenized 5s transitions directly to healthy")
+      expect(sm.currentRecord.phase == .healthy, "old-js: phase is healthy")
+    }
+
+    // 4. Startup offscreen layout + mid-5s background/resume reentry with still-active token:
+    //    token reported during initializing/offscreen stays active across foreground entry,
+    //    mid-5s background (.interrupted), and resume, issuing a fresh challenge on resumed 5s.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      let gen = sm.runtimeGeneration
+
+      // Tokenized ready reported while still offscreen/initializing (no native surface yet).
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: false,
+          source: "NavigationContainer",
+          sourceToken: "NavigationContainer#reentry"
+        ),
+        "reentry: offscreen tokenized ready accepted"
+      )
+      expect(
+        sm.activeMainUIReadyTokens["NavigationContainer#reentry"] == "NavigationContainer",
+        "reentry: offscreen token retained"
+      )
+      expect(sm.pendingStabilityChallenge == nil, "reentry: no challenge while offscreen")
+
+      // Enter foreground active -> starts 5s stability; background mid-5s -> interrupted, token stays active.
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      clock.advance(3.0)
+      _ = sm.evaluateTimers()
+      expect(sm.pendingStabilityChallenge == nil, "reentry: no challenge at 3s")
+      sm.onDidEnterBackground()
+      expect(sm.currentRecord.phase == .interrupted, "reentry: mid-5s background -> interrupted")
+      expect(
+        sm.activeMainUIReadyTokens["NavigationContainer#reentry"] == "NavigationContainer",
+        "reentry: token still active after background"
+      )
+
+      // Resume foreground active without re-registering token -> fresh 5s -> challenge issued -> ACK -> healthy.
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      clock.advance(3.0)
+      _ = sm.evaluateTimers()
+      expect(sm.pendingStabilityChallenge == nil, "reentry: 3s after resume is not enough")
+      clock.advance(2.1)
+      _ = sm.evaluateTimers()
+      let challenge = sm.pendingStabilityChallenge
+      expect(challenge != nil, "reentry: fresh challenge issued after resumed 5s")
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: gen,
+          sourceToken: "NavigationContainer#reentry",
+          challenge: challenge!.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "reentry: ACK succeeds after offscreen/background reentry"
+      )
+      expect(sm.currentRecord.phase == .healthy, "reentry: transitions to healthy")
     }
   }
 }

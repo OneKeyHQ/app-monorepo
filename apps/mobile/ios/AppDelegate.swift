@@ -283,6 +283,9 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
     self.launchOptions = launchOptions
     // Must run before MMKV.initialize and boot-recovery UserDefaults writes.
     initializeFirstLaunch()
+    if UserDefaults.standard.bool(forKey: BootRecoveryKeys.harnessMode) {
+      BootRecoveryCoordinator.shared.prepareHarnessLaunchProvenanceIfNeeded()
+    }
     let didFinishLaunchingStartAt = CFAbsoluteTimeGetCurrent()
     let sentryStarted = initializeNativeSentry()
     NitroModuleBridge.logInfo(
@@ -509,6 +512,22 @@ class SceneDelegate: ExpoAppSceneDelegate {
 
     guard let factory = appDelegate.reactNativeFactory else {
       fatalError("The app delegate must create the React Native factory before connecting its scene.")
+    }
+
+    // Record foreground intent BEFORE any potentially synchronous cold-link/subscriber
+    // dispatch or RN surface initialization, ONLY when the scene connection is reliably
+    // foreground (never treating ambiguous unattached/background or ActivePrewarm as foreground).
+    let isPrewarm = ProcessInfo.processInfo.environment["ActivePrewarm"] == "1"
+    let hasProvenForegroundActivation =
+      !isPrewarm &&
+      (windowScene.activationState == .foregroundActive ||
+        windowScene.activationState == .foregroundInactive)
+    if hasProvenForegroundActivation {
+      let resolution = BootRecoveryCoordinator.shared.handleForegroundIntent()
+      if case .showRecovery = resolution {
+        presentRecoveryIfNeeded()
+        return
+      }
     }
 
     // Preserve notification launch options alongside the scene-only link data.
