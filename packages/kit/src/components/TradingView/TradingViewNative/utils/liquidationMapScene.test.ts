@@ -787,6 +787,61 @@ describe('TradingViewNative liquidation map scene', () => {
     });
   });
 
+  describe('without liquidations', () => {
+    const buildNote = (
+      text: string,
+      props: Pick<IMapProps, 'layout' | 'side'>,
+      controlTop = PANE_BOTTOM - 10,
+    ) => {
+      const colors = { backgroundColor: '#ffffff', color: '#999999' };
+      return buildScene(
+        [createMap([], { ...props, emptyNote: { ...colors, text } })],
+        { x: PLOT_RIGHT - 5, y: PANE_BOTTOM - 10 },
+        { cornerControl: { top: controlTop, bottom: PANE_BOTTOM + 40 } },
+      );
+    };
+
+    it.each([
+      { layout: 'dock', side: 'right', x: PLOT_RIGHT - 50, y: -18 },
+      { layout: 'axis', side: 'left', x: PLOT_RIGHT - 50, y: -18 },
+      // Over the control in the corner.
+      { layout: 'ribbons', side: 'left', x: PLOT_LEFT, y: -28 },
+      { layout: 'rail', side: 'left', x: PLOT_LEFT, y: -28 },
+    ] as const)(
+      'says so under the candles, on the edge of the plot ($layout, $side)',
+      ({ layout, side, x, y }) => {
+        const { paintOf, scene } = buildNote('No data', { layout, side });
+        const top = PANE_BOTTOM + y;
+        expect(scene).toEqual({
+          axisCommands: [],
+          coveredRects: [],
+          hidesHorizontalGrid: false,
+          overlayCommands: [],
+          plotBackgroundCommands: [],
+          plotCommands: [
+            expect.objectContaining({ height: 15, width: 50, x, y: top }),
+            expect.objectContaining({ text: 'No data', x: x + 4, y: top + 11 }),
+          ],
+        });
+        const [, text] = scene.plotCommands;
+        expect(paintOf(text)).toEqual({ color: '#999999', opacity: 1 });
+      },
+    );
+
+    it('keeps its start in a narrow plot and its place in a low one', () => {
+      // Too long, and under the control without being at the edge.
+      for (const [chars, x] of [
+        [160, PLOT_LEFT],
+        [63, 14],
+      ]) {
+        const { scene } = buildNote('N'.repeat(chars), { side: 'right' });
+        expect(scene.plotCommands[0]).toMatchObject({ x, y: PANE_BOTTOM - 28 });
+      }
+      const low = buildNote('No data', { side: 'left' }, PANE_TOP + 9).scene;
+      expect(low.plotCommands[0]).toMatchObject({ y: PANE_BOTTOM - 18 });
+    });
+  });
+
   it('shades the plot between the price and a what-if price', () => {
     const { paintOf, scene } = buildScene([
       createMap(
