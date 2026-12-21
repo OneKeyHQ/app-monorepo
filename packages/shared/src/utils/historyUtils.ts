@@ -594,7 +594,7 @@ export function convertHistoryTxsFiatCurrency({
     return txs;
   }
   return txs.map((tx) =>
-    tx.fiatCurrency
+    tx.fiatCurrency || tx.feeFiatCurrency
       ? convertHistoryTxFiatCurrency({
           tx,
           targetCurrency,

@@ -460,6 +460,26 @@ describe('convertHistoryTxsFiatCurrency', () => {
     };
   }
 
+  it('converts fee-only display rows and hides fees without rates', () => {
+    const tx = historyTx({ feeFiatCurrency: 'usd' });
+    const params = {
+      txs: [tx],
+      targetCurrency: 'cny',
+      hideUnconvertible: true,
+    };
+    const [converted] = convertHistoryTxsFiatCurrency({
+      ...params,
+      currencyMap,
+    });
+    expect(fiatOf(converted)).toMatchObject({
+      fiatCurrency: 'cny',
+      fee: '3.25',
+    });
+    const [hidden] = convertHistoryTxsFiatCurrency(params);
+    expect(hidden.decodedTx.totalFeeFiatValue).toBeUndefined();
+    expect(tx.decodedTx.totalFeeFiatValue).toBe('0.5');
+  });
+
   it('converts a row priced in another currency to the display currency', () => {
     const [converted] = convertHistoryTxsFiatCurrency({
       txs: [historyTx({ fiatCurrency: 'usd' })],

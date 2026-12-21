@@ -61,7 +61,9 @@ function getUnpricedLocalFee(tx: IAccountHistoryTx) {
   return fee.isFinite() && fee.gte(0) ? fee : undefined;
 }
 
-function getValidQuote(quote?: IFetchTokenDetailItem) {
+function getValidQuote(
+  quote?: Pick<IFetchTokenDetailItem, 'price' | 'currency'>,
+) {
   const price = new BigNumber(quote?.price ?? NaN);
   return quote?.currency && price.isFinite() && price.gt(0)
     ? { price, currency: quote.currency }
@@ -387,15 +389,12 @@ export class PrivacyHistoryStore {
       datedTxs.some(getUnpricedLocalFee)
     ) {
       feeQuote = getValidQuote(
-        await this.deps.backgroundApi.serviceToken
-          .fetchTokenInfoOnly({
-            networkId: p.networkId,
-            tokenAddress: STRK_TOKEN_ADDRESS,
-            requestCurrency: USD_CURRENCY_ID,
-          })
-          .catch(() => undefined),
+        this.deps.backgroundApi.serviceToken.getCachedTokenQuote({
+          networkId: p.networkId,
+          tokenAddress: STRK_TOKEN_ADDRESS,
+          requestCurrency: USD_CURRENCY_ID,
+        }),
       );
-      ctx.assertSession();
     }
     this.rememberDiscoveredRawTxs(scopeKey, page.transactions);
     for (const tx of datedTxs) {

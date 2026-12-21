@@ -222,6 +222,7 @@ function build(options?: {
       },
     },
     serviceToken: {
+      getCachedTokenQuote: jest.fn(),
       fetchTokenInfoOnly: jest.fn(async () => ({
         price: 0,
         currency: 'usd',
@@ -1850,8 +1851,8 @@ it.each([
       price: currency ? transferPrice : 0,
       currency: currency ?? 'usd',
     });
-    if (failed) fetchToken.mockRejectedValueOnce(new Error('offline'));
-    else fetchToken.mockResolvedValueOnce(native);
+    const cachedQuote = backgroundApi.serviceToken.getCachedTokenQuote;
+    if (!failed) cachedQuote.mockReturnValue(native);
     await service.buildRegisterTx(key);
     jest.mocked(fetchStrk20HistoryPage).mockResolvedValue({
       transactions: [
@@ -1924,15 +1925,15 @@ it.each([
     });
     expect(result.txs[0].fiatCurrency).toBe(currency);
     if (token !== STRK && !feeCurrency) {
-      expect(fetchToken).toHaveBeenCalledTimes(2);
-      expect(fetchToken).toHaveBeenLastCalledWith({
+      expect(cachedQuote).toHaveBeenCalledWith({
         networkId: key.networkId,
         tokenAddress: STRK,
         requestCurrency: 'usd',
       });
     } else {
-      expect(fetchToken).toHaveBeenCalledTimes(1);
+      expect(cachedQuote).not.toHaveBeenCalled();
     }
+    expect(fetchToken).toHaveBeenCalledTimes(1);
     expect(result.txs[0].feeFiatCurrency).toBe(
       feeCurrency ?? (currency === 'usd' ? undefined : 'usd'),
     );
