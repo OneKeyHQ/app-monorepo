@@ -6,6 +6,7 @@ import {
   shouldCheckBrowserInput,
   useBrowserAction,
 } from '@onekeyhq/kit/src/states/jotai/contexts/discovery';
+import { isListedDapp } from '@onekeyhq/shared/src/consts/discovery';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EEnterMethod } from '@onekeyhq/shared/src/logger/scopes/discovery/scenes/dapp';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
@@ -85,7 +86,12 @@ export const useWebSiteHandler = () => {
         }
 
         defaultLogger.discovery.dapp.enterDapp({
-          ...uriUtils.sanitizeWebsiteEntryForTelemetry({ url, title }),
+          ...uriUtils.sanitizeWebsiteEntryForTelemetry({
+            url,
+            // The row of a typed address is titled with the whole address, so
+            // it logs its domain as the name.
+            title: dApp && !isListedDapp(dApp) ? url : title,
+          }),
           enterMethod,
         });
       };

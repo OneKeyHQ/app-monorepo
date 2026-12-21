@@ -298,6 +298,36 @@ describe('useWebSiteHandler', () => {
     },
   );
 
+  it.each([
+    [
+      'the domain as the name of a typed address',
+      {
+        dappId: undefined as unknown as string,
+        name: 'Visit external site https://example.com/reset?token=test',
+        url: 'https://example.com/reset?token=test',
+        isExactUrl: true,
+      },
+      { dappDomain: 'example.com/reset', dappName: 'example.com/reset' },
+    ],
+    [
+      'the name of a listed dApp',
+      { dappId: 'uniswap', name: 'Uniswap', url: 'https://app.uniswap.org' },
+      { dappDomain: 'app.uniswap.org', dappName: 'Uniswap' },
+    ],
+  ])('logs %s', (_, dApp, logged) => {
+    const { result } = renderHook(() => useWebSiteHandler());
+    result.current({
+      dApp: { ...dApp, logo: '', description: '', networkIds: [], tags: [] },
+      enterMethod: EEnterMethod.search,
+    });
+
+    expect(mockEnterDapp).toHaveBeenCalledTimes(1);
+    expect(mockEnterDapp).toHaveBeenCalledWith({
+      ...logged,
+      enterMethod: EEnterMethod.search,
+    });
+  });
+
   it('opens a URL at once, without the check', () => {
     // A transaction hash in a URL has the shape of a private key.
     const url = `https://example.com/tx?hash=0x${'0'.repeat(63)}1`;
