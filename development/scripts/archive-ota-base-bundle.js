@@ -12,6 +12,7 @@ const { stableStringify } = require('fast-safe-stringify');
 
 const {
   isBuiltinNonPreservedFile,
+  sha256Buffer,
   validateFullMetadataSpec,
 } = require('./generate-ota-diff-bundle');
 const {
@@ -32,36 +33,26 @@ const DESKTOP_IGNORE_SUFFIXES = [
   '.js.map',
   '.css.map',
 ];
+const MOBILE_ROOT_FILES = new Set([
+  'common.bundle',
+  'background.bundle',
+  'module-id-map.json',
+]);
+const MOBILE_ROOT_PREFIXES = [
+  'segments/',
+  'segments-background/',
+  'web-embed/',
+];
 
-function sha256File(filePath) {
-  const hash = crypto.createHash('sha256');
-  const fd = fs.openSync(filePath, 'r');
-  try {
-    const buffer = Buffer.alloc(1024 * 1024);
-    let bytesRead = 0;
-    while ((bytesRead = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0) {
-      hash.update(buffer.subarray(0, bytesRead));
-    }
-  } finally {
-    fs.closeSync(fd);
-  }
-  return hash.digest('hex');
-}
+const hashFile = (filePath, algorithm = 'sha256') =>
+  crypto.createHash(algorithm).update(fs.readFileSync(filePath)).digest('hex');
 
-function hashFileWithAlgorithm(filePath, algorithm) {
-  const hash = crypto.createHash(algorithm);
-  const fd = fs.openSync(filePath, 'r');
-  try {
-    const buffer = Buffer.alloc(1024 * 1024);
-    let bytesRead = 0;
-    while ((bytesRead = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0) {
-      hash.update(buffer.subarray(0, bytesRead));
-    }
-  } finally {
-    fs.closeSync(fd);
-  }
-  return hash.digest('hex');
-}
+const sortKeys = (obj) =>
+  Object.fromEntries(
+    Object.keys(obj)
+      .toSorted()
+      .map((k) => [k, obj[k]]),
+  );
 
 function assertCommitSha(sha, label = 'sourceCommit') {
   const trimmed = typeof sha === 'string' ? sha.trim() : '';
@@ -76,18 +67,10 @@ function assertSupportedVersion(appVersion) {
     typeof appVersion === 'string' ? appVersion.trim().replace(/^v/, '') : '';
   if (!isIncrementalSupported(trimmed)) {
     throw new Error(
-      `App version "${String(appVersion)}" is not eligible for OTA base archival (requires >= ${MIN_BASE_VERSION})`,
+      `App version "${String(appVersion)}" requires >= ${MIN_BASE_VERSION}`,
     );
   }
   return trimmed;
-}
-
-function sortObjectKeys(obj) {
-  const sorted = {};
-  for (const key of Object.keys(obj).toSorted()) {
-    sorted[key] = obj[key];
-  }
-  return sorted;
 }
 
 function validateEasBuildRecord(
@@ -110,36 +93,37 @@ function validateEasBuildRecord(
   }
   const validVersion = assertSupportedVersion(appVersion);
   const validCommit = assertCommitSha(sourceCommit);
-
   const actualId = String(record.id || '').trim();
+  const status = String(record.status || '').toUpperCase();
+  const actualPlatform = String(record.platform || '').toLowerCase();
+  const actualProfile = String(record.buildProfile || '').trim();
+  const actualVersion = String(record.appVersion || '')
+    .trim()
+    .replace(/^v/, '');
+  const actualBuildNumber = String(record.appBuildVersion || '').trim();
+  const actualCommit = String(record.gitCommitHash || '')
+    .trim()
+    .toLowerCase();
+  const envMap = record.env || record.metadata?.env || {};
+
   if (!buildId || actualId !== String(buildId).trim()) {
     throw new Error(
       `EAS build ID mismatch: expected "${String(buildId)}", got "${actualId}"`,
     );
   }
-
-  const status = String(record.status || '').toUpperCase();
   if (status !== 'FINISHED') {
-    throw new Error(
-      `EAS build ${actualId} is not FINISHED (status=${status || 'unknown'}); refusing to archive official OTA base`,
-    );
+    throw new Error(`EAS build ${actualId} is not FINISHED (status=${status})`);
   }
-
-  const actualPlatform = String(record.platform || '').toLowerCase();
   if (actualPlatform !== platform) {
     throw new Error(
       `EAS build ${actualId} platform mismatch: expected "${platform}", got "${actualPlatform}"`,
     );
   }
-
-  const actualProfile = String(record.buildProfile || '').trim();
   if (actualProfile !== OFFICIAL_MOBILE_PROFILE) {
     throw new Error(
-      `EAS build ${actualId} profile "${actualProfile}" is not approved; only "${OFFICIAL_MOBILE_PROFILE}" may publish official OTA baselines`,
+      `EAS build ${actualId} profile "${actualProfile}" is not approved; only "${OFFICIAL_MOBILE_PROFILE}" is allowed`,
     );
   }
-
-  const envMap = record.env || record.metadata?.env || {};
   if (
     String(envMap.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION || '').toLowerCase() ===
       'true' ||
@@ -147,31 +131,19 @@ function validateEasBuildRecord(
       'true'
   ) {
     throw new Error(
-      `EAS build ${actualId} has ONEKEY_ALLOW_SKIP_GPG_VERIFICATION=true; refusing to archive skip-GPG build as official OTA base`,
+      `EAS build ${actualId} has ONEKEY_ALLOW_SKIP_GPG_VERIFICATION=true`,
     );
   }
-
-  const actualVersion = String(record.appVersion || '')
-    .trim()
-    .replace(/^v/, '');
   if (actualVersion !== validVersion) {
     throw new Error(
       `EAS build ${actualId} appVersion mismatch: expected "${validVersion}", got "${actualVersion}"`,
     );
   }
-
-  if (buildNumber) {
-    const actualBuildNumber = String(record.appBuildVersion || '').trim();
-    if (actualBuildNumber !== String(buildNumber).trim()) {
-      throw new Error(
-        `EAS build ${actualId} appBuildVersion mismatch: expected "${String(buildNumber)}", got "${actualBuildNumber}"`,
-      );
-    }
+  if (buildNumber && actualBuildNumber !== String(buildNumber).trim()) {
+    throw new Error(
+      `EAS build ${actualId} appBuildVersion mismatch: expected "${String(buildNumber)}", got "${actualBuildNumber}"`,
+    );
   }
-
-  const actualCommit = String(record.gitCommitHash || '')
-    .trim()
-    .toLowerCase();
   if (actualCommit !== validCommit) {
     throw new Error(
       `EAS build ${actualId} gitCommitHash mismatch: expected "${validCommit}", got "${actualCommit}"`,
@@ -186,31 +158,16 @@ function validateEasBuildRecord(
   ]
     .filter((v) => typeof v === 'string' && v.trim().length > 0)
     .map((v) => v.trim());
-
-  if (expectedProject) {
-    const trimmedExpected = expectedProject.trim();
-    if (!projectCandidates.includes(trimmedExpected)) {
-      throw new Error(
-        `EAS build ${actualId} project mismatch: expected "${trimmedExpected}", got [${projectCandidates.join(', ')}]`,
-      );
-    }
+  if (expectedProject && !projectCandidates.includes(expectedProject.trim())) {
+    throw new Error(
+      `EAS build ${actualId} project mismatch: expected "${expectedProject.trim()}", got [${projectCandidates.join(', ')}]`,
+    );
   }
 
   const buildUrl = String(record.artifacts?.buildUrl || '').trim();
   if (!allowLocalArtifactOnly) {
-    if (!buildUrl) {
-      throw new Error(
-        `EAS build ${actualId} is missing artifacts.buildUrl; refusing to archive`,
-      );
-    }
-    let parsedUrl;
-    try {
-      parsedUrl = new URL(buildUrl);
-    } catch {
-      throw new Error(`EAS build ${actualId} has invalid buildUrl`);
-    }
-    if (parsedUrl.protocol !== 'https:') {
-      throw new Error(`EAS build ${actualId} buildUrl must use HTTPS`);
+    if (!buildUrl || new URL(buildUrl).protocol !== 'https:') {
+      throw new Error(`EAS build ${actualId} requires an HTTPS buildUrl`);
     }
   }
 
@@ -218,7 +175,7 @@ function validateEasBuildRecord(
     buildId: actualId,
     platform,
     appVersion: validVersion,
-    buildNumber: String(record.appBuildVersion || buildNumber || '').trim(),
+    buildNumber: actualBuildNumber || String(buildNumber || '').trim(),
     profile: actualProfile,
     sourceCommit: validCommit,
     project: projectCandidates[0] || '',
@@ -226,84 +183,35 @@ function validateEasBuildRecord(
   };
 }
 
-function listZipEntries(archivePath, execFileSyncImpl = execFileSync) {
-  const output = execFileSyncImpl('unzip', ['-Z1', archivePath], {
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  return output
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0 && !line.endsWith('/'));
-}
-
-function readZipEntrySha256(
-  archivePath,
-  entryName,
-  execFileSyncImpl = execFileSync,
-) {
-  const bytes = execFileSyncImpl('unzip', ['-p', archivePath, entryName], {
-    maxBuffer: 256 * 1024 * 1024,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  return crypto.createHash('sha256').update(bytes).digest('hex');
-}
+const isStandardMobileEntry = (rel) =>
+  MOBILE_ROOT_FILES.has(rel) ||
+  MOBILE_ROOT_PREFIXES.some((prefix) => rel.startsWith(prefix));
 
 function mapIosEntryToMetadataKey(entryName, appRootPrefix) {
-  if (!entryName.startsWith(appRootPrefix)) {
-    return null;
-  }
+  if (!entryName.startsWith(appRootPrefix)) return null;
   const rel = entryName.slice(appRootPrefix.length);
-  if (!rel || rel.includes('..') || rel.startsWith('/')) {
-    return null;
-  }
+  if (!rel || rel.includes('..') || rel.startsWith('/')) return null;
   if (rel === 'main.jsbundle' || rel === 'main.jsbundle.hbc') {
     return 'main.jsbundle.hbc';
   }
-  if (
-    rel === 'common.bundle' ||
-    rel === 'background.bundle' ||
-    rel === 'module-id-map.json' ||
-    rel.startsWith('segments/') ||
-    rel.startsWith('segments-background/') ||
-    rel.startsWith('web-embed/')
-  ) {
-    return rel;
-  }
+  if (isStandardMobileEntry(rel)) return rel;
   if (rel.startsWith('assets/')) {
-    if (rel.startsWith('assets/assets/')) {
-      return rel;
-    }
-    return `assets/${rel}`;
+    return rel.startsWith('assets/assets/') ? rel : `assets/${rel}`;
   }
   return null;
 }
 
 function mapAndroidAabEntryToMetadataKey(entryName) {
-  const prefix = 'base/assets/';
-  if (!entryName.startsWith(prefix)) {
-    return null;
-  }
-  const rel = entryName.slice(prefix.length);
-  if (!rel || rel.includes('..') || rel.startsWith('/')) {
-    return null;
-  }
+  if (!entryName.startsWith('base/assets/')) return null;
+  const rel = entryName.slice('base/assets/'.length);
+  if (!rel || rel.includes('..') || rel.startsWith('/')) return null;
   if (rel === 'index.android.bundle' || rel === 'main.jsbundle.hbc') {
     return 'main.jsbundle.hbc';
   }
   if (
-    rel === 'common.bundle' ||
-    rel === 'background.bundle' ||
-    rel === 'module-id-map.json' ||
-    rel.startsWith('segments/') ||
-    rel.startsWith('segments-background/') ||
-    rel.startsWith('web-embed/') ||
-    rel.startsWith('assets/')
+    (isStandardMobileEntry(rel) || rel.startsWith('assets/')) &&
+    !isBuiltinNonPreservedFile('android', rel)
   ) {
-    if (isBuiltinNonPreservedFile('android', rel)) {
-      return null;
-    }
     return rel;
   }
   return null;
@@ -317,18 +225,24 @@ function extractMobileBaseMetadataFromArchive({
   if (!fs.existsSync(archivePath) || !fs.statSync(archivePath).isFile()) {
     throw new Error(`Mobile artifact not found: ${archivePath}`);
   }
-  const entries = listZipEntries(archivePath, execFileSyncImpl);
+  const entries = execFileSyncImpl('unzip', ['-Z1', archivePath], {
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.endsWith('/'));
+
   let iosAppPrefix = '';
   if (platform === 'ios') {
-    const appDirMatch = entries
+    const match = entries
       .map((entry) => entry.match(/^(Payload\/[^/]+\.app\/)/))
       .find(Boolean);
-    if (!appDirMatch) {
-      throw new Error(
-        `Unable to locate Payload/<App>.app/ inside iOS IPA: ${archivePath}`,
-      );
+    if (!match) {
+      throw new Error(`Unable to locate Payload/<App>.app/ in ${archivePath}`);
     }
-    iosAppPrefix = appDirMatch[1];
+    iosAppPrefix = match[1];
   }
 
   const metadata = {};
@@ -338,21 +252,19 @@ function extractMobileBaseMetadataFromArchive({
         ? mapIosEntryToMetadataKey(entryName, iosAppPrefix)
         : mapAndroidAabEntryToMetadataKey(entryName);
     if (key && !key.endsWith('.DS_Store') && key !== 'metadata.json') {
-      metadata[key] = readZipEntrySha256(
-        archivePath,
-        entryName,
-        execFileSyncImpl,
-      );
+      const bytes = execFileSyncImpl('unzip', ['-p', archivePath, entryName], {
+        maxBuffer: 256 * 1024 * 1024,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      metadata[key] = sha256Buffer(bytes);
     }
   }
-
   if (!metadata['main.jsbundle.hbc']) {
     throw new Error(
-      `Extracted ${platform} base metadata is missing main.jsbundle.hbc (from ${archivePath})`,
+      `Extracted ${platform} metadata is missing main.jsbundle.hbc`,
     );
   }
-
-  const sorted = sortObjectKeys(metadata);
+  const sorted = sortKeys(metadata);
   validateFullMetadataSpec(sorted, platform, 'base-metadata.json');
   return sorted;
 }
@@ -363,41 +275,33 @@ function buildDesktopBaseMetadataFromDir(rendererDir) {
     throw new Error(`Desktop renderer directory not found: ${resolvedDir}`);
   }
   const metadata = {};
-  function walk(dirPath, relPrefix) {
-    const entries = fs.readdirSync(dirPath, { withFileTypes: true });
-    entries.sort((a, b) => {
-      if (a.name < b.name) return -1;
-      if (a.name > b.name) return 1;
-      return 0;
-    });
+  const walk = (dirPath, relPrefix) => {
+    const entries = fs
+      .readdirSync(dirPath, { withFileTypes: true })
+      .toSorted((a, b) => (a.name < b.name ? -1 : Number(a.name > b.name)));
     for (const entry of entries) {
       const fullPath = path.join(dirPath, entry.name);
       const relPath = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
       if (entry.isSymbolicLink()) {
-        throw new Error(
-          `Refusing to archive symlink inside desktop renderer directory: ${relPath}`,
-        );
+        throw new Error(`Refusing symlink in desktop renderer: ${relPath}`);
       }
       if (entry.isDirectory()) {
         walk(fullPath, relPath);
       } else if (
         entry.isFile() &&
         relPath !== 'metadata.json' &&
-        !DESKTOP_IGNORE_SUFFIXES.some((suffix) => relPath.endsWith(suffix)) &&
+        !DESKTOP_IGNORE_SUFFIXES.some((s) => relPath.endsWith(s)) &&
         !isBuiltinNonPreservedFile('electron', relPath)
       ) {
-        metadata[relPath] = hashFileWithAlgorithm(fullPath, 'sha512');
+        metadata[relPath] = hashFile(fullPath, 'sha512');
       }
     }
-  }
+  };
   walk(resolvedDir, '');
-
   if (!metadata['index.html']) {
-    throw new Error(
-      `Desktop renderer directory is missing index.html: ${resolvedDir}`,
-    );
+    throw new Error(`Desktop renderer is missing index.html: ${resolvedDir}`);
   }
-  const sorted = sortObjectKeys(metadata);
+  const sorted = sortKeys(metadata);
   validateFullMetadataSpec(sorted, 'electron', 'base-metadata.json');
   return sorted;
 }
@@ -405,7 +309,6 @@ function buildDesktopBaseMetadataFromDir(rendererDir) {
 function fetchEasBuildRecord({
   buildId,
   easCliPath,
-  cwd,
   execFileSyncImpl = execFileSync,
 }) {
   const cli =
@@ -414,47 +317,61 @@ function fetchEasBuildRecord({
       __dirname,
       '../../.github/tools/eas-cli/node_modules/eas-cli/bin/run',
     );
-  if (!fs.existsSync(cli)) {
-    throw new Error(`Locked EAS CLI not found at ${cli}`);
-  }
-  const output = execFileSyncImpl(
-    process.execPath,
-    [cli, 'build:view', String(buildId).trim(), '--json'],
-    {
-      cwd: cwd || path.resolve(__dirname, '../../apps/mobile'),
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    },
-  );
-  const trimmed = String(output || '').trim();
-  const firstBrace = trimmed.indexOf('{');
-  if (firstBrace < 0) {
-    throw new Error('EAS build:view returned no JSON object');
-  }
-  return JSON.parse(trimmed.slice(firstBrace));
+  if (!fs.existsSync(cli)) throw new Error(`Locked EAS CLI not found: ${cli}`);
+  const out = String(
+    execFileSyncImpl(
+      process.execPath,
+      [cli, 'build:view', String(buildId).trim(), '--json'],
+      {
+        cwd: path.resolve(__dirname, '../../apps/mobile'),
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    ) || '',
+  ).trim();
+  const idx = out.indexOf('{');
+  if (idx < 0) throw new Error('EAS build:view returned no JSON object');
+  return JSON.parse(out.slice(idx));
 }
 
-function downloadArtifactHttps(url, destPath, execFileSyncImpl = execFileSync) {
-  const parsed = new URL(url);
-  if (parsed.protocol !== 'https:') {
-    throw new Error(`Refusing non-HTTPS artifact URL: ${url}`);
+function finalizeArchive({
+  metadata,
+  dryRun,
+  registry,
+  repository,
+  execFileSyncImpl,
+  ...provenance
+}) {
+  const metadataJson = stableStringify(metadata, undefined, 2);
+  const metadataSha256 = sha256Buffer(Buffer.from(metadataJson, 'utf8'));
+  const fileCount = Object.keys(metadata).length;
+  if (dryRun) {
+    return {
+      dryRun: true,
+      pushed: false,
+      ...provenance,
+      metadataSha256,
+      fileCount,
+    };
   }
-  execFileSyncImpl(
-    'curl',
-    [
-      '--fail',
-      '--silent',
-      '--show-error',
-      '--location',
-      '--output',
-      destPath,
-      url,
-    ],
-    {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    },
-  );
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ota-archive-push-'));
+  try {
+    const metadataPath = path.join(tmpDir, 'base-metadata.json');
+    fs.writeFileSync(metadataPath, metadataJson, 'utf8');
+    return {
+      ...pushBaseManifest({
+        ...provenance,
+        metadataPath,
+        checkConflict: true,
+        registry,
+        repository,
+        execFileSyncImpl,
+      }),
+      fileCount,
+    };
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 }
 
 function archiveMobileBase({
@@ -484,71 +401,51 @@ function archiveMobileBase({
     expectedProject,
     allowLocalArtifactOnly: Boolean(artifactPath),
   });
-
   const tmpDir = fs.mkdtempSync(
     path.join(os.tmpdir(), `ota-archive-${platform}-`),
   );
   try {
-    let resolvedArtifactPath = artifactPath ? path.resolve(artifactPath) : '';
-    if (!resolvedArtifactPath) {
-      const ext = platform === 'ios' ? 'ipa' : 'aab';
-      resolvedArtifactPath = path.join(tmpDir, `${verified.buildId}.${ext}`);
-      downloadArtifactHttps(
-        verified.buildUrl,
-        resolvedArtifactPath,
-        execFileSyncImpl,
+    let resolvedArtifact = artifactPath ? path.resolve(artifactPath) : '';
+    if (!resolvedArtifact) {
+      resolvedArtifact = path.join(
+        tmpDir,
+        `${verified.buildId}.${platform === 'ios' ? 'ipa' : 'aab'}`,
+      );
+      execFileSyncImpl(
+        'curl',
+        [
+          '--fail',
+          '--silent',
+          '--show-error',
+          '--location',
+          '--output',
+          resolvedArtifact,
+          verified.buildUrl,
+        ],
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
       );
     }
-
-    const packageSha256 = sha256File(resolvedArtifactPath);
+    const packageSha256 = hashFile(resolvedArtifact, 'sha256');
     const metadata = extractMobileBaseMetadataFromArchive({
       platform,
-      archivePath: resolvedArtifactPath,
+      archivePath: resolvedArtifact,
       execFileSyncImpl,
     });
-    const metadataJson = stableStringify(metadata, undefined, 2);
-    const metadataPath = path.join(tmpDir, 'base-metadata.json');
-    fs.writeFileSync(metadataPath, metadataJson, 'utf8');
-    const metadataSha256 = crypto
-      .createHash('sha256')
-      .update(metadataJson, 'utf8')
-      .digest('hex');
-
-    if (dryRun) {
-      return {
-        dryRun: true,
-        pushed: false,
-        platform: verified.platform,
-        appVersion: verified.appVersion,
-        buildId: verified.buildId,
-        buildNumber: verified.buildNumber,
-        profile: verified.profile,
-        project: verified.project,
-        sourceCommit: verified.sourceCommit,
-        packageSha256,
-        metadataSha256,
-        fileCount: Object.keys(metadata).length,
-      };
-    }
-
-    return {
-      ...pushBaseManifest({
-        appVersion: verified.appVersion,
-        platform: verified.platform,
-        metadataPath,
-        sourceCommit: verified.sourceCommit,
-        buildId: verified.buildId,
-        buildNumber: verified.buildNumber,
-        profile: verified.profile,
-        project: verified.project,
-        packageSha256,
-        checkConflict: true,
-        registry,
-        repository,
-        execFileSyncImpl,
-      }),
-      fileCount: Object.keys(metadata).length,
-    };
+    return finalizeArchive({
+      metadata,
+      dryRun,
+      registry,
+      repository,
+      execFileSyncImpl,
+      appVersion: verified.appVersion,
+      platform: verified.platform,
+      sourceCommit: verified.sourceCommit,
+      buildId: verified.buildId,
+      buildNumber: verified.buildNumber,
+      profile: verified.profile,
+      project: verified.project,
+      packageSha256,
+    });
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -568,80 +465,42 @@ function archiveDesktopBase({
 }) {
   if (allowSkipGpg === true || String(allowSkipGpg).toLowerCase() === 'true') {
     throw new Error(
-      'Refusing to archive desktop build with ONEKEY_ALLOW_SKIP_GPG_VERIFICATION=true as official OTA base',
+      'Refusing desktop build with ONEKEY_ALLOW_SKIP_GPG_VERIFICATION=true',
     );
   }
   const validVersion = assertSupportedVersion(appVersion);
   const validCommit = assertCommitSha(sourceCommit);
   const trimmedBuildId = typeof buildId === 'string' ? buildId.trim() : '';
-  if (!trimmedBuildId) {
-    throw new Error('Desktop base archival requires a non-empty buildId');
-  }
-
+  if (!trimmedBuildId)
+    throw new Error('Desktop base archival requires buildId');
   const metadata = buildDesktopBaseMetadataFromDir(rendererDir);
-  const metadataJson = stableStringify(metadata, undefined, 2);
-  const metadataSha256 = crypto
-    .createHash('sha256')
-    .update(metadataJson, 'utf8')
-    .digest('hex');
-  const packageSha256 = crypto
-    .createHash('sha256')
-    .update(
+  const packageSha256 = sha256Buffer(
+    Buffer.from(
       Object.entries(metadata)
         .map(([k, v]) => `${k}:${v}\n`)
         .join(''),
       'utf8',
-    )
-    .digest('hex');
-
-  if (dryRun) {
-    return {
-      dryRun: true,
-      pushed: false,
-      platform: 'desktop',
-      appVersion: validVersion,
-      buildId: trimmedBuildId,
-      buildNumber: String(buildNumber || '').trim(),
-      profile: OFFICIAL_DESKTOP_PROFILE,
-      sourceCommit: validCommit,
-      packageSha256,
-      metadataSha256,
-      fileCount: Object.keys(metadata).length,
-    };
-  }
-
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ota-archive-desktop-'));
-  try {
-    const metadataPath = path.join(tmpDir, 'base-metadata.json');
-    fs.writeFileSync(metadataPath, metadataJson, 'utf8');
-    return {
-      ...pushBaseManifest({
-        appVersion: validVersion,
-        platform: 'desktop',
-        metadataPath,
-        sourceCommit: validCommit,
-        buildId: trimmedBuildId,
-        buildNumber: String(buildNumber || '').trim(),
-        profile: OFFICIAL_DESKTOP_PROFILE,
-        packageSha256,
-        checkConflict: true,
-        registry,
-        repository,
-        execFileSyncImpl,
-      }),
-      fileCount: Object.keys(metadata).length,
-    };
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
+    ),
+  );
+  return finalizeArchive({
+    metadata,
+    dryRun,
+    registry,
+    repository,
+    execFileSyncImpl,
+    appVersion: validVersion,
+    platform: 'desktop',
+    sourceCommit: validCommit,
+    buildId: trimmedBuildId,
+    buildNumber: String(buildNumber || '').trim(),
+    profile: OFFICIAL_DESKTOP_PROFILE,
+    packageSha256,
+  });
 }
 
-function parseCliArgs(argv) {
-  if (argv.length === 0 || argv[0] === '--help' || argv[0] === '-h') {
-    return { command: 'help', options: {} };
-  }
-  const command = argv[0];
-  const flagMap = {
+function runCli(argv = process.argv.slice(2)) {
+  const command = argv[0] || 'help';
+  const flags = {
     '--platform': 'platform',
     '--app-version': 'appVersion',
     '--build-id': 'buildId',
@@ -660,41 +519,12 @@ function parseCliArgs(argv) {
     if (arg === '--dry-run') {
       options.dryRun = true;
     } else {
-      const eqIndex = arg.indexOf('=');
-      let flag = arg;
-      let value;
-      if (eqIndex !== -1) {
-        flag = arg.slice(0, eqIndex);
-        value = arg.slice(eqIndex + 1);
-      } else {
-        if (i + 1 >= argv.length) {
-          throw new Error(`Missing value for argument: ${flag}`);
-        }
-        i += 1;
-        value = argv[i];
-      }
-      const key = flagMap[flag];
-      if (!key) {
-        throw new Error(`Unknown argument: ${flag}`);
-      }
-      options[key] = value;
+      const eq = arg.indexOf('=');
+      const flag = eq >= 0 ? arg.slice(0, eq) : arg;
+      const key = flags[flag];
+      if (!key) throw new Error(`Unknown argument: ${flag}`);
+      options[key] = eq >= 0 ? arg.slice(eq + 1) : argv[(i += 1)];
     }
-  }
-  return { command, options };
-}
-
-function runCli(argv = process.argv.slice(2)) {
-  const { command, options } = parseCliArgs(argv);
-  if (command === 'help') {
-    console.log(
-      [
-        'Usage: node development/scripts/archive-ota-base-bundle.js <mobile|desktop> [options]',
-        '',
-        '  mobile  --platform <ios|android> --app-version <ver> --build-id <easId> --source-commit <40-hex> [--build-number <num>] [--expected-project <slug>] [--artifact-path <file>] [--dry-run]',
-        '  desktop --app-version <ver> --renderer-dir <dir> --build-id <runId> --source-commit <40-hex> [--build-number <num>] [--allow-skip-gpg <bool>] [--dry-run]',
-      ].join('\n'),
-    );
-    return 0;
   }
   if (command === 'mobile') {
     console.log(JSON.stringify(archiveMobileBase(options), null, 2));
@@ -704,7 +534,10 @@ function runCli(argv = process.argv.slice(2)) {
     console.log(JSON.stringify(archiveDesktopBase(options), null, 2));
     return 0;
   }
-  throw new Error(`Unknown command: ${command}`);
+  console.log(
+    'Usage: node development/scripts/archive-ota-base-bundle.js <mobile|desktop> [options]',
+  );
+  return 0;
 }
 
 if (require.main === module) {
