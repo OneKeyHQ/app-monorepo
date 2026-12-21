@@ -83,6 +83,27 @@ function mountEditor(value: string, inputAnimation?: 'typing' | 'instant') {
   return input;
 }
 
+it('forwards focus and blur for an auto-sized keypad but not a display-only amount', () => {
+  const { result } = renderHook(() => useAmountEditor('12'));
+  const onFocus = jest.fn();
+  const onBlur = jest.fn();
+  const props = { onFocus, onBlur, inputAnimation: 'instant' as const };
+  const view = renderAmount({
+    ...props,
+    editor: result.current,
+    onExternalInput: jest.fn(),
+  });
+  act(() => mockNativeProps.onFocus?.());
+  act(() => mockNativeProps.onBlur?.());
+  expect(onFocus).toHaveBeenCalledTimes(1);
+  expect(onBlur).toHaveBeenCalledTimes(1);
+  view.rerender(<Amount {...props} />);
+  act(() => mockNativeProps.onFocus?.());
+  act(() => mockNativeProps.onBlur?.());
+  expect(onFocus).toHaveBeenCalledTimes(1);
+  expect(onBlur).toHaveBeenCalledTimes(1);
+});
+
 it('renders native digits for a read-only order without taking keyboard input', () => {
   renderAmount({ inputAnimation: 'typing' });
   expect(mockNativeProps.keypadState).toEqual({

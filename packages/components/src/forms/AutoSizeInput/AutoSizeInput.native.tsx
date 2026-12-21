@@ -216,12 +216,12 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeFieldProps>(
         }
         onFocus={
           wrapNitroCallback(() => {
-            if (fixed || !keypadState) onFocus?.({} as never);
+            if (!keypadState || keypadInput) onFocus?.({} as never);
           }) as never
         }
         onBlur={
           wrapNitroCallback(() => {
-            if (fixed || !keypadState) onBlur?.({} as never);
+            if (!keypadState || keypadInput) onBlur?.({} as never);
           }) as never
         }
         hybridRef={wrapNitroCallback((hybridViewRef: IAutoSizeNativeRef) => {
