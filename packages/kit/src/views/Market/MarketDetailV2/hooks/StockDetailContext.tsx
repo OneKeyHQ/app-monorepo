@@ -10,6 +10,7 @@ import {
 import type { PropsWithChildren } from 'react';
 
 import { NavigationContext } from '@react-navigation/core';
+import { isEqual } from 'lodash';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useLocaleVariant } from '@onekeyhq/kit/src/hooks/useLocaleVariant';
@@ -392,6 +393,25 @@ export function StockDetailProvider({
     return seeded;
   });
   const stockDetailRequestNonceRef = useRef(0);
+  const lastTokenVariantsFailedRef = useRef(false);
+  const [isTokenVariantsLoading, setIsTokenVariantsLoading] = useState(false);
+  const handleTokenVariantsLoadingChange = useCallback(
+    (loading: boolean) => {
+      if (!loading) {
+        setIsTokenVariantsLoading(false);
+        return;
+      }
+      const hasFreshLoadedVariants =
+        Boolean(tokenVariantsSwrKey) &&
+        successfulTokenVariants.has(tokenVariantsSwrKey!) &&
+        fetchedTokenVariantsStockIdRef.current === normalizedStockId &&
+        !lastTokenVariantsFailedRef.current;
+      if (!hasFreshLoadedVariants) {
+        setIsTokenVariantsLoading(true);
+      }
+    },
+    [normalizedStockId, successfulTokenVariants, tokenVariantsSwrKey],
+  );
 
   const {
     result: stockDetailResult,
@@ -411,9 +431,16 @@ export function StockDetailProvider({
         if (data === null) {
           return { stockId: normalizedStockId, failed: true };
         }
+        const previous = successfulStockDetails.get(stockDetailSwrKey);
+        const stableData =
+          previous?.stockId === normalizedStockId &&
+          previous.data &&
+          isEqual(previous.data, data)
+            ? previous.data
+            : data;
         const result: IStockDetailRequestResult = {
           stockId: normalizedStockId,
-          data,
+          data: stableData,
           fetchedAt: Date.now(),
           requestStartedAt,
           fetchedInSession: stockDetailSessionId,
@@ -464,60 +491,72 @@ export function StockDetailProvider({
     },
   );
 
-  const {
-    result: tokenVariantResult,
-    isLoading: isTokenVariantsLoading,
-    run: retryTokenVariants,
-  } = usePromiseResult<IStockTokenVariantsRequestResult>(
-    async () => {
-      if (!normalizedStockId || !tokenVariantsSwrKey) return { items: [] };
-      try {
-        const response =
-          await backgroundApiProxy.serviceMarketV2.fetchMarketStockTokenVariants(
-            { stockId: normalizedStockId },
-          );
-        const result = {
-          stockId: normalizedStockId,
-          items: response.items,
-          defaultTokenId: response.defaultTokenId,
-        };
-        successfulTokenVariants.set(tokenVariantsSwrKey, result);
-        fetchedTokenVariantsStockIdRef.current = normalizedStockId;
-        return result;
-      } catch (_error) {
-        const cached = tokenVariantsSwrKey
-          ? swrCacheUtils.get<IStockTokenVariantsRequestResult>(
-              tokenVariantsSwrKey,
-            )
-          : undefined;
-        const cachedResult =
-          successfulTokenVariants.get(tokenVariantsSwrKey) ??
-          (cached?.stockId === normalizedStockId && !cached.failed
-            ? cached
-            : undefined);
-        return {
-          stockId: normalizedStockId,
-          items: cachedResult?.items ?? [],
-          defaultTokenId: cachedResult?.defaultTokenId,
-          failed: true,
-        };
-      }
-    },
-    [normalizedStockId, successfulTokenVariants, tokenVariantsSwrKey],
-    {
-      watchLoading: true,
-      // Same focus contract as the detail request above, and `revalidateOnFocus`
-      // is left off for the same reason: it would stack an extra polling chain
-      // on top of the one the focus gate already resumes.
-      pollingInterval: normalizedStockId
-        ? STOCK_TOKEN_VARIANTS_POLLING_INTERVAL
-        : undefined,
-      runImmediatelyOnPollingIntervalChange: true,
-      revalidateOnReconnect: true,
-      swrKey: tokenVariantsSwrKey,
-      swrShouldPersist: (r) => !r.failed,
-    },
-  );
+  const { result: tokenVariantResult, run: retryTokenVariants } =
+    usePromiseResult<IStockTokenVariantsRequestResult>(
+      async () => {
+        if (!normalizedStockId || !tokenVariantsSwrKey) return { items: [] };
+        try {
+          const response =
+            await backgroundApiProxy.serviceMarketV2.fetchMarketStockTokenVariants(
+              { stockId: normalizedStockId },
+            );
+          const previous = successfulTokenVariants.get(tokenVariantsSwrKey);
+          const wasFetchedForStock =
+            fetchedTokenVariantsStockIdRef.current === normalizedStockId;
+          const isUnchanged =
+            wasFetchedForStock &&
+            previous !== undefined &&
+            previous.stockId === normalizedStockId &&
+            previous.defaultTokenId === response.defaultTokenId &&
+            isEqual(previous.items, response.items);
+          const result = isUnchanged
+            ? previous
+            : {
+                stockId: normalizedStockId,
+                items: response.items,
+                defaultTokenId: response.defaultTokenId,
+              };
+          lastTokenVariantsFailedRef.current = false;
+          if (!isUnchanged) {
+            successfulTokenVariants.set(tokenVariantsSwrKey, result);
+          }
+          fetchedTokenVariantsStockIdRef.current = normalizedStockId;
+          return result;
+        } catch (_error) {
+          lastTokenVariantsFailedRef.current = true;
+          const cached = tokenVariantsSwrKey
+            ? swrCacheUtils.get<IStockTokenVariantsRequestResult>(
+                tokenVariantsSwrKey,
+              )
+            : undefined;
+          const cachedResult =
+            successfulTokenVariants.get(tokenVariantsSwrKey) ??
+            (cached?.stockId === normalizedStockId && !cached.failed
+              ? cached
+              : undefined);
+          return {
+            stockId: normalizedStockId,
+            items: cachedResult?.items ?? [],
+            defaultTokenId: cachedResult?.defaultTokenId,
+            failed: true,
+          };
+        }
+      },
+      [normalizedStockId, successfulTokenVariants, tokenVariantsSwrKey],
+      {
+        onIsLoadingChange: handleTokenVariantsLoadingChange,
+        // Same focus contract as the detail request above, and `revalidateOnFocus`
+        // is left off for the same reason: it would stack an extra polling chain
+        // on top of the one the focus gate already resumes.
+        pollingInterval: normalizedStockId
+          ? STOCK_TOKEN_VARIANTS_POLLING_INTERVAL
+          : undefined,
+        runImmediatelyOnPollingIntervalChange: true,
+        revalidateOnReconnect: true,
+        swrKey: tokenVariantsSwrKey,
+        swrShouldPersist: (r) => !r.failed,
+      },
+    );
 
   const currentStockDetail =
     stockDetailResult?.stockId === normalizedStockId
