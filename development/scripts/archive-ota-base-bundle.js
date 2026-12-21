@@ -49,6 +49,12 @@ const DEFAULT_TRUSTED_EAS_PROJECTS = Object.freeze(
 const OFFICIAL_MOBILE_PROFILE = 'production-store';
 const OFFICIAL_DESKTOP_PROFILE = 'desktop-release';
 const COMMIT_SHA_RE = /^[0-9a-f]{40}$/i;
+const APPROVED_DESKTOP_RELEASE_BRANCH_RE = /^(?:x|release\/.+|hotfix\/.+)$/;
+const APPROVED_DESKTOP_RELEASE_REF_RE =
+  /^refs\/heads\/(?:x|release\/.+|hotfix\/.+)$/;
+const QUALIFIED_EAS_PROJECT_RE = /^@[^/\s]+\/[^/\s]+$/;
+const EAS_PROJECT_UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DESKTOP_IGNORE_SUFFIXES = [
   '.DS_Store',
   '.js.LICENSE.txt',
@@ -173,6 +179,17 @@ function validateEasBuildRecord(
     );
   }
 
+  const trimmedExpectedProject =
+    typeof expectedProject === 'string' ? expectedProject.trim() : '';
+  if (
+    trimmedExpectedProject &&
+    !QUALIFIED_EAS_PROJECT_RE.test(trimmedExpectedProject) &&
+    !EAS_PROJECT_UUID_RE.test(trimmedExpectedProject)
+  ) {
+    throw new Error(
+      `Invalid --expected-project "${trimmedExpectedProject}": must be an owner-qualified fullName (@owner/slug) or Expo project UUID (bare slugs are rejected)`,
+    );
+  }
   const projectCandidates = [
     record.project?.fullName,
     record.project?.id,
@@ -180,8 +197,8 @@ function validateEasBuildRecord(
   ]
     .filter((v) => typeof v === 'string' && v.trim().length > 0)
     .map((v) => v.trim());
-  const allowedProjects = expectedProject
-    ? [expectedProject.trim()]
+  const allowedProjects = trimmedExpectedProject
+    ? [trimmedExpectedProject]
     : DEFAULT_TRUSTED_EAS_PROJECTS;
   const allowedLower = new Set(allowedProjects.map((p) => p.toLowerCase()));
   if (
@@ -719,6 +736,190 @@ function archiveMobileBase({
   }
 }
 
+function computeDesktopMetadataPackageSha256(metadata) {
+  return sha256Buffer(
+    Buffer.from(
+      Object.entries(metadata)
+        .map(([k, v]) => `${k}:${v}\n`)
+        .join(''),
+      'utf8',
+    ),
+  );
+}
+
+function computeDesktopRendererPackageSha256(rendererDir) {
+  const metadata = buildDesktopBaseMetadataFromDir(rendererDir, '');
+  return computeDesktopMetadataPackageSha256(metadata);
+}
+
+function verifyDesktopReleaseRun({
+  runId,
+  sourceCommit,
+  repo,
+  execFileSyncImpl = execFileSync,
+}) {
+  const normalizedRunId = String(runId || '').trim();
+  if (!/^\d+$/.test(normalizedRunId)) {
+    throw new Error(`Invalid desktop release run ID: "${runId}"`);
+  }
+  const validCommit = assertCommitSha(sourceCommit);
+  const expectedRepo = String(repo || '').trim();
+  if (!/^[^/\s]+\/[^/\s]+$/.test(expectedRepo)) {
+    throw new Error(`Invalid GitHub repository: "${repo}"`);
+  }
+
+  const ghApiJson = (endpoint) =>
+    JSON.parse(
+      execFileSyncImpl('gh', ['api', endpoint], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }),
+    );
+
+  const run = ghApiJson(
+    `repos/${expectedRepo}/actions/runs/${normalizedRunId}`,
+  );
+  if (run?.head_repository?.full_name !== expectedRepo) {
+    throw new Error(
+      `Run ${normalizedRunId} belongs to fork/other repo ${run?.head_repository?.full_name}, expected ${expectedRepo}`,
+    );
+  }
+  if (run?.path !== '.github/workflows/release-desktop-all.yml') {
+    throw new Error(
+      `Run ${normalizedRunId} belongs to ${run?.path}, expected .github/workflows/release-desktop-all.yml`,
+    );
+  }
+  if (run?.conclusion !== 'success') {
+    throw new Error(
+      `Run ${normalizedRunId} conclusion is ${run?.conclusion}, expected success`,
+    );
+  }
+  const headBranch = String(run?.head_branch || '').trim();
+  if (!APPROVED_DESKTOP_RELEASE_BRANCH_RE.test(headBranch)) {
+    throw new Error(
+      `Run ${normalizedRunId} head_branch "${headBranch}" is not an approved protected desktop release branch (x, release/*, hotfix/*)`,
+    );
+  }
+  const branchInfo = ghApiJson(
+    `repos/${expectedRepo}/branches/${encodeURIComponent(headBranch)}`,
+  );
+  if (branchInfo?.protected !== true) {
+    throw new Error(
+      `Desktop release run branch "${headBranch}" is not protected`,
+    );
+  }
+
+  const runHeadSha = String(run?.head_sha || '')
+    .trim()
+    .toLowerCase();
+  if (!COMMIT_SHA_RE.test(runHeadSha)) {
+    throw new Error(
+      `Run ${normalizedRunId} returned invalid head_sha "${run?.head_sha}"`,
+    );
+  }
+  if (runHeadSha !== validCommit) {
+    const compare = ghApiJson(
+      `repos/${expectedRepo}/compare/${validCommit}...${runHeadSha}`,
+    );
+    const compareStatus = String(compare?.status || '');
+    if (compareStatus !== 'ahead' && compareStatus !== 'identical') {
+      throw new Error(
+        `Run ${normalizedRunId} head_sha ${runHeadSha} does not contain source_commit ${validCommit} (compare status: ${compareStatus})`,
+      );
+    }
+  }
+
+  const jobsResp = ghApiJson(
+    `repos/${expectedRepo}/actions/runs/${normalizedRunId}/jobs?per_page=100`,
+  );
+  const jobs = Array.isArray(jobsResp?.jobs) ? jobsResp.jobs : [];
+  const hasSucceededRendererJob = jobs.some(
+    (job) =>
+      typeof job?.name === 'string' &&
+      job.name.includes('build-renderer') &&
+      job.status === 'completed' &&
+      job.conclusion === 'success',
+  );
+  if (!hasSucceededRendererJob) {
+    throw new Error(
+      `Run ${normalizedRunId} does not have a completed successful build-renderer job`,
+    );
+  }
+  const hasSucceededPackagingJob = jobs.some(
+    (job) =>
+      typeof job?.name === 'string' &&
+      /\bpackage-(?:mac|win|linux)\b/.test(job.name) &&
+      job.status === 'completed' &&
+      job.conclusion === 'success',
+  );
+  if (!hasSucceededPackagingJob) {
+    throw new Error(
+      `Run ${normalizedRunId} does not have a completed successful desktop packaging job`,
+    );
+  }
+
+  const artifactsResp = ghApiJson(
+    `repos/${expectedRepo}/actions/runs/${normalizedRunId}/artifacts?per_page=100`,
+  );
+  const artifacts = Array.isArray(artifactsResp?.artifacts)
+    ? artifactsResp.artifacts
+    : [];
+  const expectedRunNum = Number(normalizedRunId);
+  const findVerifiedArtifact = (expectedName) => {
+    const matches = artifacts.filter(
+      (a) =>
+        typeof a?.name === 'string' &&
+        a.name.toLowerCase() === expectedName.toLowerCase() &&
+        a.expired !== true &&
+        (a.workflow_run?.id === undefined ||
+          Number(a.workflow_run.id) === expectedRunNum),
+    );
+    if (matches.length !== 1) {
+      throw new Error(
+        `Run ${normalizedRunId} expected exactly 1 non-expired artifact "${expectedName}", found ${matches.length}`,
+      );
+    }
+    const found = matches[0];
+    if (!Number.isSafeInteger(found.id) || found.id <= 0) {
+      throw new Error(
+        `Run ${normalizedRunId} artifact "${expectedName}" has invalid id`,
+      );
+    }
+    const digest = typeof found.digest === 'string' ? found.digest.trim() : '';
+    if (digest && !/^sha256:[0-9a-f]{64}$/i.test(digest)) {
+      throw new Error(
+        `Run ${normalizedRunId} artifact "${expectedName}" has invalid digest "${digest}"`,
+      );
+    }
+    return {
+      id: found.id,
+      name: found.name,
+      digest: digest.toLowerCase(),
+    };
+  };
+
+  const rendererArtifact = findVerifiedArtifact(
+    `desktop-renderer-${validCommit}`,
+  );
+  const provenanceArtifact = findVerifiedArtifact(
+    `desktop-renderer-provenance-${validCommit}`,
+  );
+
+  return {
+    runId: expectedRunNum,
+    repo: expectedRepo,
+    headBranch,
+    runHeadSha,
+    sourceCommit: validCommit,
+    rendererArtifactId: rendererArtifact.id,
+    rendererArtifactName: rendererArtifact.name,
+    rendererArtifactDigest: rendererArtifact.digest,
+    provenanceArtifactId: provenanceArtifact.id,
+    provenanceArtifactName: provenanceArtifact.name,
+    provenanceArtifactDigest: provenanceArtifact.digest,
+  };
+}
+
 function archiveDesktopBase({
   appVersion,
   rendererDir,
@@ -743,6 +944,7 @@ function archiveDesktopBase({
   const trimmedBuildId = typeof buildId === 'string' ? buildId.trim() : '';
   if (!trimmedBuildId)
     throw new Error('Desktop base archival requires buildId');
+  let expectedRendererPackageSha256 = '';
   if (provenancePath) {
     if (
       !fs.existsSync(provenancePath) ||
@@ -790,15 +992,22 @@ function archiveDesktopBase({
         );
       }
       const provRef = String(prov?.ref || '').trim();
-      if (
-        !/^refs\/(?:heads\/(?:x|release\/.+)|tags\/v\d+\.\d+\.\d+)$/.test(
-          provRef,
-        )
-      ) {
+      if (!APPROVED_DESKTOP_RELEASE_REF_RE.test(provRef)) {
         throw new Error(
-          `Refusing desktop build: provenance ref "${provRef}" is not an approved release ref`,
+          `Refusing desktop build: provenance ref "${provRef}" is not an approved protected release branch ref`,
         );
       }
+    }
+    if (prov?.rendererPackageSha256 !== undefined) {
+      const rawProvSha = String(prov.rendererPackageSha256 || '')
+        .trim()
+        .toLowerCase();
+      if (!/^[0-9a-f]{64}$/.test(rawProvSha)) {
+        throw new Error(
+          `Desktop provenance rendererPackageSha256 is invalid: "${prov.rendererPackageSha256}"`,
+        );
+      }
+      expectedRendererPackageSha256 = rawProvSha;
     }
   } else if (requireProtectedProvenance) {
     throw new Error(
@@ -813,14 +1022,15 @@ function archiveDesktopBase({
       rendererDir,
       bundleStageDir,
     );
-    const packageSha256 = sha256Buffer(
-      Buffer.from(
-        Object.entries(metadata)
-          .map(([k, v]) => `${k}:${v}\n`)
-          .join(''),
-        'utf8',
-      ),
-    );
+    const packageSha256 = computeDesktopMetadataPackageSha256(metadata);
+    if (
+      expectedRendererPackageSha256 &&
+      packageSha256 !== expectedRendererPackageSha256
+    ) {
+      throw new Error(
+        `Desktop renderer content digest mismatch: provenance recorded ${expectedRendererPackageSha256}, computed ${packageSha256}`,
+      );
+    }
     return finalizeArchive({
       metadata,
       bundleStageDir,
@@ -857,6 +1067,8 @@ function runCli(argv = process.argv.slice(2)) {
     '--allow-skip-gpg': 'allowSkipGpg',
     '--registry': 'registry',
     '--repository': 'repository',
+    '--run-id': 'runId',
+    '--repo': 'repo',
   };
   const options = {};
   for (let i = 1; i < argv.length; i += 1) {
@@ -881,8 +1093,12 @@ function runCli(argv = process.argv.slice(2)) {
     console.log(JSON.stringify(archiveDesktopBase(options), null, 2));
     return 0;
   }
+  if (command === 'verify-desktop-run') {
+    console.log(JSON.stringify(verifyDesktopReleaseRun(options), null, 2));
+    return 0;
+  }
   console.log(
-    'Usage: node development/scripts/archive-ota-base-bundle.js <mobile|desktop> [options]',
+    'Usage: node development/scripts/archive-ota-base-bundle.js <mobile|desktop|verify-desktop-run> [options]',
   );
   return 0;
 }
@@ -902,8 +1118,10 @@ module.exports = {
   archiveDesktopBase,
   archiveMobileBase,
   buildDesktopBaseMetadataFromDir,
+  computeDesktopRendererPackageSha256,
   extractMobileBaseMetadataFromArchive,
   mapAndroidAabEntryToMetadataKey,
   mapIosEntryToMetadataKey,
   validateEasBuildRecord,
+  verifyDesktopReleaseRun,
 };

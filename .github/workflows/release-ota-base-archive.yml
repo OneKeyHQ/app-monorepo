@@ -53,7 +53,7 @@ on:
         type: string
         default: ''
       expected_eas_project:
-        description: 'Optional EAS project slug or fullName to verify against eas build:view (defaults to apps/mobile/app.json)'
+        description: 'Optional owner-qualified EAS project fullName (@owner/slug) or project UUID to verify against eas build:view (defaults to apps/mobile/app.json)'
         required: false
         type: string
         default: ''
@@ -76,6 +76,22 @@ permissions:
   contents: read
 
 jobs:
+  reject-unprotected-ref:
+    if: ${{ !github.ref_protected && (!inputs.dry_run || inputs.platform != 'desktop') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Fail closed on unprotected ref
+        env:
+          GITHUB_REF: ${{ github.ref }}
+          PLATFORM: ${{ inputs.platform }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          echo "::error::Refusing OTA base archival (platform=${PLATFORM}, dry_run=${DRY_RUN}) on unprotected ref '${GITHUB_REF}'. Dispatch from a protected release ref (x, release/*, or v* tag)."
+          exit 1
+
   archive-base-dry-run:
     if: ${{ inputs.dry_run && inputs.platform == 'desktop' }}
     runs-on: ubuntu-24.04
@@ -120,43 +136,41 @@ jobs:
           SOURCE_COMMIT: ${{ inputs.source_commit }}
         run: |
           set -euo pipefail
-          RUN_JSON="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${DESKTOP_RELEASE_RUN_ID}")"
-          HEAD_BRANCH="$(node - "$RUN_JSON" "$SOURCE_COMMIT" "$GITHUB_REPOSITORY" <<'NODE'
-          const [raw, expectedCommit, expectedRepo] = process.argv.slice(2);
-          const run = JSON.parse(raw);
-          if (run.head_repository?.full_name !== expectedRepo) {
-            throw new Error(`Run ${run.id} belongs to fork/other repo ${run.head_repository?.full_name}, expected ${expectedRepo}`);
-          }
-          if (run.path !== '.github/workflows/release-desktop-all.yml') {
-            throw new Error(`Run ${run.id} belongs to ${run.path}, expected .github/workflows/release-desktop-all.yml`);
-          }
-          if (run.conclusion !== 'success') {
-            throw new Error(`Run ${run.id} conclusion is ${run.conclusion}, expected success`);
-          }
-          if (String(run.head_sha || '').toLowerCase() !== expectedCommit.toLowerCase()) {
-            throw new Error(`Run ${run.id} head_sha ${run.head_sha} != source_commit ${expectedCommit}`);
-          }
-          const branch = String(run.head_branch || '').trim();
-          if (!/^(?:x|release\/.+|v\d+\.\d+\.\d+)$/.test(branch)) {
-            throw new Error(`Run ${run.id} head_branch "${branch}" is not an approved release branch/tag (x, release/*, vX.Y.Z)`);
-          }
-          process.stdout.write(branch);
-          NODE
-          )"
-          if [[ ! "$HEAD_BRANCH" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            BRANCH_ENC="$(node -e 'process.stdout.write(encodeURIComponent(process.argv[1]))' "$HEAD_BRANCH")"
-            IS_PROTECTED="$(gh api "repos/${GITHUB_REPOSITORY}/branches/${BRANCH_ENC}" --jq '.protected // false')"
-            if [[ "$IS_PROTECTED" != "true" ]]; then
-              echo "::error::Desktop release run branch '${HEAD_BRANCH}' is not protected"
-              exit 1
+          VERIFIED_JSON="$(node development/scripts/archive-ota-base-bundle.js verify-desktop-run \
+            --run-id "$DESKTOP_RELEASE_RUN_ID" \
+            --source-commit "$SOURCE_COMMIT" \
+            --repo "$GITHUB_REPOSITORY")"
+          echo "$VERIFIED_JSON"
+          read -r RENDERER_ARTIFACT_ID RENDERER_DIGEST PROV_ARTIFACT_ID PROV_DIGEST < <(
+            node - "$VERIFIED_JSON" <<'NODE'
+            const v = JSON.parse(process.argv[2]);
+            process.stdout.write(
+              `${v.rendererArtifactId} ${v.rendererArtifactDigest || '-'} ${v.provenanceArtifactId} ${v.provenanceArtifactDigest || '-'}\n`,
+            );
+            NODE
+          )
+          download_and_verify() {
+            local artifact_id="$1"
+            local expected_digest="$2"
+            local dest_dir="$3"
+            local zip_path="${RUNNER_TEMP}/artifact-${artifact_id}.zip"
+            rm -rf "$zip_path" "$dest_dir"
+            mkdir -p "$dest_dir"
+            gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" > "$zip_path"
+            if [[ "$expected_digest" != "-" ]]; then
+              local expected_hex="${expected_digest#sha256:}"
+              local actual_hex
+              actual_hex="$(sha256sum "$zip_path" | awk '{print $1}')"
+              if [[ "${actual_hex,,}" != "${expected_hex,,}" ]]; then
+                echo "::error::Artifact ${artifact_id} zip sha256 mismatch: expected ${expected_hex}, got ${actual_hex}"
+                exit 1
+              fi
             fi
-          fi
-          OUT_DIR="${RUNNER_TEMP}/desktop-renderer-archive"
-          PROV_DIR="${RUNNER_TEMP}/desktop-renderer-provenance"
-          rm -rf "$OUT_DIR" "$PROV_DIR"
-          mkdir -p "$OUT_DIR" "$PROV_DIR"
-          gh run download "$DESKTOP_RELEASE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "desktop-renderer-${SOURCE_COMMIT}" --dir "$OUT_DIR"
-          gh run download "$DESKTOP_RELEASE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "desktop-renderer-provenance-${SOURCE_COMMIT}" --dir "$PROV_DIR"
+            unzip -qo "$zip_path" -d "$dest_dir"
+            rm -f "$zip_path"
+          }
+          download_and_verify "$RENDERER_ARTIFACT_ID" "$RENDERER_DIGEST" "${RUNNER_TEMP}/desktop-renderer-archive"
+          download_and_verify "$PROV_ARTIFACT_ID" "$PROV_DIGEST" "${RUNNER_TEMP}/desktop-renderer-provenance"
 
       - name: Dry-run verify desktop official OTA base
         env:
@@ -415,43 +429,41 @@ jobs:
           SOURCE_COMMIT: ${{ inputs.source_commit }}
         run: |
           set -euo pipefail
-          RUN_JSON="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${DESKTOP_RELEASE_RUN_ID}")"
-          HEAD_BRANCH="$(node - "$RUN_JSON" "$SOURCE_COMMIT" "$GITHUB_REPOSITORY" <<'NODE'
-          const [raw, expectedCommit, expectedRepo] = process.argv.slice(2);
-          const run = JSON.parse(raw);
-          if (run.head_repository?.full_name !== expectedRepo) {
-            throw new Error(`Run ${run.id} belongs to fork/other repo ${run.head_repository?.full_name}, expected ${expectedRepo}`);
-          }
-          if (run.path !== '.github/workflows/release-desktop-all.yml') {
-            throw new Error(`Run ${run.id} belongs to ${run.path}, expected .github/workflows/release-desktop-all.yml`);
-          }
-          if (run.conclusion !== 'success') {
-            throw new Error(`Run ${run.id} conclusion is ${run.conclusion}, expected success`);
-          }
-          if (String(run.head_sha || '').toLowerCase() !== expectedCommit.toLowerCase()) {
-            throw new Error(`Run ${run.id} head_sha ${run.head_sha} != source_commit ${expectedCommit}`);
-          }
-          const branch = String(run.head_branch || '').trim();
-          if (!/^(?:x|release\/.+|v\d+\.\d+\.\d+)$/.test(branch)) {
-            throw new Error(`Run ${run.id} head_branch "${branch}" is not an approved release branch/tag (x, release/*, vX.Y.Z)`);
-          }
-          process.stdout.write(branch);
-          NODE
-          )"
-          if [[ ! "$HEAD_BRANCH" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            BRANCH_ENC="$(node -e 'process.stdout.write(encodeURIComponent(process.argv[1]))' "$HEAD_BRANCH")"
-            IS_PROTECTED="$(gh api "repos/${GITHUB_REPOSITORY}/branches/${BRANCH_ENC}" --jq '.protected // false')"
-            if [[ "$IS_PROTECTED" != "true" ]]; then
-              echo "::error::Desktop release run branch '${HEAD_BRANCH}' is not protected"
-              exit 1
+          VERIFIED_JSON="$(node development/scripts/archive-ota-base-bundle.js verify-desktop-run \
+            --run-id "$DESKTOP_RELEASE_RUN_ID" \
+            --source-commit "$SOURCE_COMMIT" \
+            --repo "$GITHUB_REPOSITORY")"
+          echo "$VERIFIED_JSON"
+          read -r RENDERER_ARTIFACT_ID RENDERER_DIGEST PROV_ARTIFACT_ID PROV_DIGEST < <(
+            node - "$VERIFIED_JSON" <<'NODE'
+            const v = JSON.parse(process.argv[2]);
+            process.stdout.write(
+              `${v.rendererArtifactId} ${v.rendererArtifactDigest || '-'} ${v.provenanceArtifactId} ${v.provenanceArtifactDigest || '-'}\n`,
+            );
+            NODE
+          )
+          download_and_verify() {
+            local artifact_id="$1"
+            local expected_digest="$2"
+            local dest_dir="$3"
+            local zip_path="${RUNNER_TEMP}/artifact-${artifact_id}.zip"
+            rm -rf "$zip_path" "$dest_dir"
+            mkdir -p "$dest_dir"
+            gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" > "$zip_path"
+            if [[ "$expected_digest" != "-" ]]; then
+              local expected_hex="${expected_digest#sha256:}"
+              local actual_hex
+              actual_hex="$(sha256sum "$zip_path" | awk '{print $1}')"
+              if [[ "${actual_hex,,}" != "${expected_hex,,}" ]]; then
+                echo "::error::Artifact ${artifact_id} zip sha256 mismatch: expected ${expected_hex}, got ${actual_hex}"
+                exit 1
+              fi
             fi
-          fi
-          OUT_DIR="${RUNNER_TEMP}/desktop-renderer-archive"
-          PROV_DIR="${RUNNER_TEMP}/desktop-renderer-provenance"
-          rm -rf "$OUT_DIR" "$PROV_DIR"
-          mkdir -p "$OUT_DIR" "$PROV_DIR"
-          gh run download "$DESKTOP_RELEASE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "desktop-renderer-${SOURCE_COMMIT}" --dir "$OUT_DIR"
-          gh run download "$DESKTOP_RELEASE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "desktop-renderer-provenance-${SOURCE_COMMIT}" --dir "$PROV_DIR"
+            unzip -qo "$zip_path" -d "$dest_dir"
+            rm -f "$zip_path"
+          }
+          download_and_verify "$RENDERER_ARTIFACT_ID" "$RENDERER_DIGEST" "${RUNNER_TEMP}/desktop-renderer-archive"
+          download_and_verify "$PROV_ARTIFACT_ID" "$PROV_DIGEST" "${RUNNER_TEMP}/desktop-renderer-provenance"
 
       - name: Archive desktop official OTA base from verified release renderer
         if: ${{ inputs.platform == 'desktop' }}

@@ -332,6 +332,12 @@ jobs:
           echo "build_app_version=$BUILD_APP_VERSION" >> $GITHUB_OUTPUT
           node - <<'NODE'
           const fs = require('node:fs');
+          const {
+            computeDesktopRendererPackageSha256,
+          } = require('./development/scripts/archive-ota-base-bundle');
+          const rendererPackageSha256 = computeDesktopRendererPackageSha256(
+            './apps/desktop/app/build',
+          );
           const prov = {
             schemaVersion: 1,
             appVersion: process.env.BUILD_APP_VERSION || '',
@@ -342,6 +348,7 @@ jobs:
             ref: process.env.GITHUB_REF || '',
             refName: process.env.GITHUB_REF_NAME || '',
             refProtected: process.env.GITHUB_REF_PROTECTED === 'true',
+            rendererPackageSha256,
           };
           fs.writeFileSync(
             `${process.env.RUNNER_TEMP}/desktop-renderer-provenance.json`,

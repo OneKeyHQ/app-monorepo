@@ -11,7 +11,9 @@ const YAML = require('yaml');
 const {
   archiveDesktopBase,
   archiveMobileBase,
+  computeDesktopRendererPackageSha256,
   validateEasBuildRecord,
+  verifyDesktopReleaseRun,
 } = require('../archive-ota-base-bundle');
 
 const REPO_ROOT = path.resolve(__dirname, '../../..');
@@ -337,6 +339,29 @@ test('workflow separation of privilege: hot-update workflows stay packages:read 
     /github\.ref_protected/,
   );
   assert.equal(archiveWf.jobs['archive-base'].permissions.packages, 'write');
+  assert.ok(archiveWf.jobs['reject-unprotected-ref']);
+  assert.equal(
+    archiveWf.jobs['reject-unprotected-ref'].permissions.contents,
+    'read',
+  );
+  assert.equal(
+    archiveWf.jobs['reject-unprotected-ref'].permissions.packages,
+    undefined,
+  );
+  assert.match(
+    String(archiveWf.jobs['reject-unprotected-ref'].if),
+    /!github\.ref_protected/,
+  );
+  assert.doesNotMatch(
+    YAML.stringify(archiveWf.jobs['reject-unprotected-ref']),
+    /secrets\./u,
+  );
+  assert.match(
+    String(
+      archiveWf.on.workflow_dispatch.inputs.expected_eas_project.description,
+    ),
+    /fullName.*UUID/i,
+  );
   const steps = archiveWf.jobs['archive-base'].steps;
   const easInstallIdx = steps.findIndex(
     (s) => s.name === 'Install locked EAS CLI',
@@ -349,3 +374,275 @@ test('workflow separation of privilege: hot-update workflows stay packages:read 
     assert.doesNotMatch(YAML.stringify(step), /secrets\.EXPO_TOKEN/u);
   }
 });
+
+test('validateEasBuildRecord rejects bare project slug in expectedProject and accepts @owner/slug or UUID', () => {
+  const validRecord = {
+    id: '11111111-1111-4111-8111-111111111111',
+    platform: 'IOS',
+    status: 'FINISHED',
+    buildProfile: 'production-store',
+    appVersion: '6.9.0',
+    appBuildVersion: '2026122001',
+    gitCommitHash: VALID_COMMIT,
+    project: {
+      id: '22222222-2222-4222-8222-222222222222',
+      slug: 'OneKey-Wallet',
+      fullName: '@onekeyhq/OneKey-Wallet',
+    },
+    artifacts: { buildUrl: 'https://expo.dev/artifacts/app.ipa' },
+  };
+
+  assert.throws(
+    () =>
+      validateEasBuildRecord(validRecord, {
+        platform: 'ios',
+        appVersion: '6.9.0',
+        buildId: validRecord.id,
+        sourceCommit: VALID_COMMIT,
+        expectedProject: 'OneKey-Wallet',
+      }),
+    /owner-qualified fullName.*UUID/i,
+  );
+
+  const byUuid = validateEasBuildRecord(validRecord, {
+    platform: 'ios',
+    appVersion: '6.9.0',
+    buildId: validRecord.id,
+    sourceCommit: VALID_COMMIT,
+    expectedProject: '22222222-2222-4222-8222-222222222222',
+  });
+  assert.equal(byUuid.project, '@onekeyhq/OneKey-Wallet');
+});
+
+test('verifyDesktopReleaseRun enforces protected branch, allows pinned ancestor commits, and binds renderer + provenance artifacts', () => {
+  const repo = 'OneKeyHQ/app-monorepo';
+  const dispatchHeadSha = '9'.repeat(40);
+  const pinnedCommitSha = '1'.repeat(40);
+  const rendererDigest = `sha256:${'a'.repeat(64)}`;
+  const provDigest = `sha256:${'b'.repeat(64)}`;
+
+  const makeMockGh =
+    (overrides = {}) =>
+    (cmd, args) => {
+      assert.equal(cmd, 'gh');
+      assert.equal(args[0], 'api');
+      const endpoint = args[1];
+      if (endpoint === `repos/${repo}/actions/runs/9001`) {
+        return JSON.stringify({
+          id: 9001,
+          path: '.github/workflows/release-desktop-all.yml',
+          conclusion: 'success',
+          head_branch: 'release/6.9.0',
+          head_sha: dispatchHeadSha,
+          head_repository: { full_name: repo },
+          ...overrides.run,
+        });
+      }
+      if (endpoint.startsWith(`repos/${repo}/branches/`)) {
+        return JSON.stringify({
+          protected: true,
+          ...overrides.branch,
+        });
+      }
+      if (endpoint.startsWith(`repos/${repo}/compare/`)) {
+        return JSON.stringify({
+          status: 'ahead',
+          ...overrides.compare,
+        });
+      }
+      if (endpoint.includes('/jobs')) {
+        return JSON.stringify({
+          jobs: overrides.jobs || [
+            {
+              name: 'renderer / build-renderer (24.x)',
+              status: 'completed',
+              conclusion: 'success',
+            },
+            {
+              name: 'package-mac (24.x)',
+              status: 'completed',
+              conclusion: 'success',
+            },
+          ],
+        });
+      }
+      if (endpoint.includes('/artifacts')) {
+        return JSON.stringify({
+          artifacts: overrides.artifacts || [
+            {
+              id: 501,
+              name: `desktop-renderer-${pinnedCommitSha}`,
+              expired: false,
+              digest: rendererDigest,
+              workflow_run: { id: 9001 },
+            },
+            {
+              id: 502,
+              name: `desktop-renderer-provenance-${pinnedCommitSha}`,
+              expired: false,
+              digest: provDigest,
+              workflow_run: { id: 9001 },
+            },
+          ],
+        });
+      }
+      throw new Error(`Unexpected gh api endpoint: ${endpoint}`);
+    };
+
+  // 1. Pinned upstream desktop build (head_sha ahead of sourceCommit) succeeds.
+  const pinnedResult = verifyDesktopReleaseRun({
+    runId: '9001',
+    sourceCommit: pinnedCommitSha,
+    repo,
+    execFileSyncImpl: makeMockGh(),
+  });
+  assert.equal(pinnedResult.rendererArtifactId, 501);
+  assert.equal(pinnedResult.rendererArtifactDigest, rendererDigest);
+  assert.equal(pinnedResult.provenanceArtifactId, 502);
+  assert.equal(pinnedResult.provenanceArtifactDigest, provDigest);
+
+  // 2. Unprotected branch masquerading as a release tag (v6.9.0) is rejected.
+  assert.throws(
+    () =>
+      verifyDesktopReleaseRun({
+        runId: '9001',
+        sourceCommit: pinnedCommitSha,
+        repo,
+        execFileSyncImpl: makeMockGh({
+          run: { head_branch: 'v6.9.0' },
+          branch: { protected: false },
+        }),
+      }),
+    /not an approved protected desktop release branch/,
+  );
+
+  // 3. Unprotected release/* branch is rejected via branch API.
+  assert.throws(
+    () =>
+      verifyDesktopReleaseRun({
+        runId: '9001',
+        sourceCommit: pinnedCommitSha,
+        repo,
+        execFileSyncImpl: makeMockGh({
+          branch: { protected: false },
+        }),
+      }),
+    /is not protected/,
+  );
+
+  // 4. Non-ancestor commit (diverged) is rejected.
+  assert.throws(
+    () =>
+      verifyDesktopReleaseRun({
+        runId: '9001',
+        sourceCommit: pinnedCommitSha,
+        repo,
+        execFileSyncImpl: makeMockGh({
+          compare: { status: 'diverged' },
+        }),
+      }),
+    /does not contain source_commit/,
+  );
+
+  // 5. Missing build-renderer or packaging job is rejected.
+  assert.throws(
+    () =>
+      verifyDesktopReleaseRun({
+        runId: '9001',
+        sourceCommit: pinnedCommitSha,
+        repo,
+        execFileSyncImpl: makeMockGh({
+          jobs: [
+            {
+              name: 'renderer / build-renderer (24.x)',
+              status: 'completed',
+              conclusion: 'success',
+            },
+          ],
+        }),
+      }),
+    /desktop packaging job/,
+  );
+});
+
+test('archiveDesktopBase verifies rendererPackageSha256 digest binding and rejects tag refs under requireProtectedProvenance', () =>
+  withTempDir((tmpDir) => {
+    const rendererDir = path.join(tmpDir, 'renderer');
+    fs.mkdirSync(rendererDir, { recursive: true });
+    fs.writeFileSync(path.join(rendererDir, 'index.html'), '<html>ok</html>');
+    fs.writeFileSync(path.join(rendererDir, 'main.js'), 'console.log(1);');
+
+    const digest = computeDesktopRendererPackageSha256(rendererDir);
+    const provPath = path.join(tmpDir, 'prov.json');
+    fs.writeFileSync(
+      provPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        appVersion: '6.9.0',
+        buildNumber: '1',
+        sourceCommit: VALID_COMMIT,
+        allowSkipGpg: false,
+        ref: 'refs/heads/release/6.9.0',
+        refProtected: true,
+        rendererPackageSha256: digest,
+      }),
+    );
+
+    const ok = archiveDesktopBase({
+      appVersion: '6.9.0',
+      rendererDir,
+      provenancePath: provPath,
+      requireProtectedProvenance: true,
+      sourceCommit: VALID_COMMIT,
+      buildId: 'gh-run-9001',
+      buildNumber: '1',
+      dryRun: true,
+    });
+    assert.equal(ok.dryRun, true);
+
+    // Tampered renderer fails digest binding check
+    fs.writeFileSync(path.join(rendererDir, 'main.js'), 'console.log(2);');
+    assert.throws(
+      () =>
+        archiveDesktopBase({
+          appVersion: '6.9.0',
+          rendererDir,
+          provenancePath: provPath,
+          requireProtectedProvenance: true,
+          sourceCommit: VALID_COMMIT,
+          buildId: 'gh-run-9001',
+          buildNumber: '1',
+          dryRun: true,
+        }),
+      /renderer content digest mismatch/,
+    );
+
+    // Unapproved tag ref is rejected under requireProtectedProvenance
+    const tagProvPath = path.join(tmpDir, 'prov-tag.json');
+    fs.writeFileSync(
+      tagProvPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        appVersion: '6.9.0',
+        buildNumber: '1',
+        sourceCommit: VALID_COMMIT,
+        allowSkipGpg: false,
+        ref: 'refs/tags/v6.9.0',
+        refProtected: true,
+      }),
+    );
+    assert.throws(
+      () =>
+        archiveDesktopBase({
+          appVersion: '6.9.0',
+          rendererDir,
+          provenancePath: tagProvPath,
+          requireProtectedProvenance: true,
+          sourceCommit: VALID_COMMIT,
+          buildId: 'gh-run-9001',
+          buildNumber: '1',
+          dryRun: true,
+        }),
+      /not an approved protected release branch ref/,
+    );
+  }));
