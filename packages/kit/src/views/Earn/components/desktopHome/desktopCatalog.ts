@@ -109,6 +109,22 @@ export function isCatalogEntryAvailable(offer: IEarnCatalogOffer) {
   );
 }
 
+/**
+ * An option closed to deposits whose positions are still taken out (Lido,
+ * Babylon). The catalog says so in the offer's actions, the protocols list in
+ * its group. A catalog offer closed for another reason (paused, a region) is
+ * put in that group too (asDesktopOffer), so for those the group says nothing
+ * (OK-69151)
+ */
+export function isWithdrawOnlyOffer(offer: {
+  item: { provider: Pick<IStakeProtocolListItem['provider'], 'group'> };
+  catalogOffer?: Pick<IEarnCatalogOffer, 'actions'>;
+}) {
+  return offer.catalogOffer
+    ? offer.catalogOffer.actions.includes('withdrawOnly')
+    : offer.item.provider.group === EStakeProtocolGroupEnum.WithdrawOnly;
+}
+
 function asDesktopOffer(
   offer: IEarnCatalogOffer,
   asset: Pick<IEarnHolding, 'symbol' | 'logoURI' | 'assetId' | 'category'>,

@@ -90,6 +90,7 @@ import {
   getCatalogDeposits,
   getCatalogMaturity,
   isCatalogEntryAvailable,
+  isWithdrawOnlyOffer,
 } from './desktopCatalog';
 import { EarnAccountMarketsError } from './EarnAccountMarketsError';
 import { ANIMATE_ONLY_BG_COLOR } from './earnDesktopColorEase';
@@ -1213,6 +1214,41 @@ function TokenOffers({
             : (normalizeToEarnProvider(item.provider.name) ??
               item.provider.name);
           const isRedeem = item.aprInfo?.button?.type === 'redeem';
+          // A rate for an option that takes deposits; one closed to them,
+          // its positions still taken out, says so in its place, as a
+          // redeemable one does (OK-69151)
+          let rateCell = (
+            <TableRate
+              missing={Boolean(
+                offer.catalogOffer &&
+                !offer.catalogOffer.rate &&
+                !offer.catalogOffer.aprInfo,
+              )}
+              asset={{
+                aprWithoutFee: item.provider.aprWithoutFee ?? '',
+                aprInfo: item.aprInfo,
+                rewardUnit: item.provider.rewardUnit,
+              }}
+            />
+          );
+          if (isRedeem) {
+            rateCell = (
+              <SizableText size="$bodyLgMedium" color="$textInfo">
+                {item.aprInfo?.button?.text?.text ||
+                  intl.formatMessage({ id: ETranslations.defi_redeemable })}
+              </SizableText>
+            );
+          } else if (isWithdrawOnlyOffer(offer)) {
+            rateCell = (
+              <SizableText
+                size="$bodyLgMedium"
+                color="$textSubdued"
+                testID={`earn-desktop-offer-withdraw-only-${offer.key}`}
+              >
+                {intl.formatMessage({ id: ETranslations.earn_withdrawal_only })}
+              </SizableText>
+            );
+          }
           // The vault under the protocol, as the Protocols page names it; a
           // fixed-rate offer, titled by its maturity, says how long is left
           // (its protocol is the logo)
@@ -1286,25 +1322,7 @@ function TokenOffers({
                 )}
               </Stack>
               <Stack {...COLUMNS.apr}>
-                {isRedeem ? (
-                  <SizableText size="$bodyLgMedium" color="$textInfo">
-                    {item.aprInfo?.button?.text?.text ||
-                      intl.formatMessage({ id: ETranslations.defi_redeemable })}
-                  </SizableText>
-                ) : (
-                  <TableRate
-                    missing={Boolean(
-                      offer.catalogOffer &&
-                      !offer.catalogOffer.rate &&
-                      !offer.catalogOffer.aprInfo,
-                    )}
-                    asset={{
-                      aprWithoutFee: item.provider.aprWithoutFee ?? '',
-                      aprInfo: item.aprInfo,
-                      rewardUnit: item.provider.rewardUnit,
-                    }}
-                  />
-                )}
+                {rateCell}
                 {!isWide && deposited > 0 ? (
                   <DepositedLine value={deposited} />
                 ) : null}

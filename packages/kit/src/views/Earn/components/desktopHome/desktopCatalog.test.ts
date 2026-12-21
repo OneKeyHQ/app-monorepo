@@ -2,11 +2,13 @@ import {
   parseEarnCatalog,
   parseEarnHoldings,
 } from '@onekeyhq/shared/types/earn/desktopCatalog';
+import { EStakeProtocolGroupEnum } from '@onekeyhq/shared/types/staking';
 
 import {
   compareCatalogValues,
   getCatalogDeposits,
   isCatalogEntryAvailable,
+  isWithdrawOnlyOffer,
   projectCatalog,
   projectHolding,
 } from './desktopCatalog';
@@ -103,6 +105,55 @@ it('distinguishes unknown, zero, points and close decimal rates', () => {
   });
   expect(isCatalogEntryAvailable(entry.offers[0])).toBe(false);
   expect(projectCatalog(entry, new Map(), 'eur').offers[0].apr).toBe(0);
+});
+// OK-69151: Lido and Babylon came back closed to deposits, their positions
+// still taken out, and their rows said nothing of it
+it('says an offer is withdraw only where the catalog says so, not wherever deposits are closed', () => {
+  const entry = asCatalog({
+    ...catalogItem,
+    offers: [
+      {
+        ...protocol,
+        offerId: 'lido',
+        provider: 'lido',
+        actionType: undefined,
+        actions: ['withdrawOnly', 'redeem'],
+      },
+      // Paused: no way in for now
+      { ...protocol, offerId: 'paused', actionType: undefined },
+      // Out of reach in a region: its way out only
+      {
+        ...protocol,
+        offerId: 'region',
+        actionType: undefined,
+        actions: ['redeem'],
+      },
+      { ...protocol, offerId: 'open' },
+    ],
+  });
+  const withdrawOnly = Object.fromEntries(
+    projectCatalog(entry, new Map(), 'eur').offers.map((offer) => [
+      offer.key,
+      offer.kind === 'protocol' ? isWithdrawOnlyOffer(offer) : undefined,
+    ]),
+  );
+  expect(withdrawOnly).toEqual({
+    lido: true,
+    paused: false,
+    region: false,
+    open: false,
+  });
+  // The protocols list, with no catalog offer, says so in its group
+  expect(
+    isWithdrawOnlyOffer({
+      item: { provider: { group: EStakeProtocolGroupEnum.WithdrawOnly } },
+    }),
+  ).toBe(true);
+  expect(
+    isWithdrawOnlyOffer({
+      item: { provider: { group: EStakeProtocolGroupEnum.Available } },
+    }),
+  ).toBe(false);
 });
 it('uses the same underlying deposit once without changing either action route', () => {
   const item = asCatalog({
