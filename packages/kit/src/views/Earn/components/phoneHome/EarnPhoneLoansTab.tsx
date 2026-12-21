@@ -132,7 +132,7 @@ function EarnPhoneYourLoans({
   onOpenMarket,
 }: IEarnDesktopYourLoansProps) {
   const earnCopy = useEarnDesktopHomeCopy();
-  const { leading, failed, healthy, pendingCount, folded } =
+  const { leading, failed, healthy, pendingCount, folded, easeKey } =
     useEarnYourLoansEntries({
       loans,
       isLoaded,
@@ -177,7 +177,7 @@ function EarnPhoneYourLoans({
   });
   return (
     // The rows come and go with the room under them, easing the list below
-    <EasedSection>
+    <EasedSection easeKey={easeKey}>
       {rows.length ? (
         <YStack testID="earn-phone-your-loans" pb="$5">
           <EarnPhoneSectionTitle

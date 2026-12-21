@@ -102,6 +102,27 @@ jest.mock('../EarnListEmptyState', () => ({
 jest.mock('./EarnTickingTotal', () => ({ ASTERISK_DROP: 0.16 }));
 jest.mock('./earnDesktopPressable', () => ({
   buildKeyboardPressProps: () => ({}),
+  usePressableSurface: () => ({ surface: '$bgSubdued', handlers: undefined }),
+}));
+jest.mock('./useEarnDesktopSurfaces', () => ({
+  useEarnDesktopSurfaces: () => ({
+    rest: '$bgSubdued',
+    hover: '$gray3',
+    press: '$gray4',
+  }),
+}));
+// The shared fold opens and shuts at once here; its motion is its own
+jest.mock('@onekeyhq/kit/src/components/EarnFormFold', () => ({
+  EarnFormFold: ({
+    shows,
+    children,
+  }: {
+    shows: boolean;
+    children?: React.ReactNode;
+  }) => (shows ? <div>{children}</div> : null),
+}));
+jest.mock('../../utils/earnListFoldTiming', () => ({
+  getListFoldTiming: () => ({}),
 }));
 jest.mock('./EarnEasedSection', () => ({
   EasedSection: ({ children }: { children: React.ReactNode }) => children,

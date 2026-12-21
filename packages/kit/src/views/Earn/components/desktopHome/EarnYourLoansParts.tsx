@@ -16,6 +16,7 @@ import {
 import type { ColorTokens, IYStackProps } from '@onekeyhq/components';
 import { ANIMATE_ONLY_TRANSFORM } from '@onekeyhq/components/src/utils/animationConstants';
 import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
+import { EarnFormFold } from '@onekeyhq/kit/src/components/EarnFormFold';
 import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
 import { useSettingsValuePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -28,6 +29,7 @@ import {
   LOAN_HEALTH_TEXT_COLOR,
   getLoanHealthTone,
 } from '../../pages/EarnLoanRouter/loanRouter.utils';
+import { getListFoldTiming } from '../../utils/earnListFoldTiming';
 import { getListRowMotion } from '../../utils/earnListMotion';
 
 import { readLoanHealth, summarizeLoanPosition } from './earnDesktopHome.utils';
@@ -180,8 +182,8 @@ export function EarnYourLoanCompactCells({
  * (D157, D158, P506, P507): how many, what they hold and owe under the
  * columns when wide, and that they are healthy. The line is the group's
  * header, not a row: open or closed it keeps its place and shape, its chevron
- * turns, and the loans come in under it as the section's height eases (D159,
- * P508)
+ * turns, and the loans unfold under it as the holdings' further rows and My
+ * portfolio's groups do (EarnFormFold; D159, P508)
  */
 export function EarnYourLoansFold({
   loans,
@@ -286,7 +288,7 @@ export function EarnYourLoansFold({
         </XStack>
         {isWide ? <Stack w={YOUR_LOANS_COLUMN.chevron} flexShrink={0} /> : null}
       </XStack>
-      {isOpen ? (
+      <EarnFormFold shows={isOpen} {...getListFoldTiming(isOpen, reduceMotion)}>
         <YStack gap={gap}>
           {loans.map((entry, index) => (
             <YStack
@@ -297,7 +299,7 @@ export function EarnYourLoansFold({
             </YStack>
           ))}
         </YStack>
-      ) : null}
+      </EarnFormFold>
     </YStack>
   );
 }

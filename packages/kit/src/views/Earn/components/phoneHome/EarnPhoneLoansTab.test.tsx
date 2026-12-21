@@ -229,6 +229,19 @@ jest.mock('../desktopHome/EarnDesktopYourLoans', () => ({
     };
   },
 }));
+// The shared fold opens and shuts at once here; its motion is its own
+jest.mock('@onekeyhq/kit/src/components/EarnFormFold', () => ({
+  EarnFormFold: ({
+    shows,
+    children,
+  }: {
+    shows: boolean;
+    children?: ReactNode;
+  }) => (shows ? <div>{children}</div> : null),
+}));
+jest.mock('../../utils/earnListFoldTiming', () => ({
+  getListFoldTiming: () => ({}),
+}));
 jest.mock('../desktopHome/EarnEasedSection', () => ({
   EasedSection: ({ children }: IBoxProps) => <div>{children}</div>,
 }));

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo } from 'react';
 import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -6,7 +6,6 @@ import { useReducedMotion } from 'react-native-reanimated';
 
 import {
   Badge,
-  Button,
   Icon,
   SizableText,
   Skeleton,
@@ -28,14 +27,19 @@ import { useEarnPhonePhase } from '../../earnPhoneRollout';
 import { EarnNavigation } from '../../earnUtils';
 
 import { ANIMATE_ONLY_BG_COLOR } from './earnDesktopColorEase';
+import { EarnDesktopColumnLabel } from './EarnDesktopColumnLabel';
 import {
   sortLoansByRisk,
   summarizeLoanPosition,
 } from './earnDesktopHome.utils';
 import { useEarnDesktopHomeCopy } from './earnDesktopHomeCopy';
-import { buildKeyboardPressProps } from './earnDesktopPressable';
+import {
+  buildKeyboardPressProps,
+  usePressableSurface,
+} from './earnDesktopPressable';
 import { EasedSection } from './EarnEasedSection';
 import { EarnLoanAssetLogos } from './EarnLoanAssetLogos';
+import { EarnRetryButton } from './EarnRetryButton';
 import {
   EarnYourLoanAmount,
   EarnYourLoanCompactCells,
@@ -45,22 +49,19 @@ import {
   isYourLoanHealthy,
   readYourLoanHealth,
 } from './EarnYourLoansParts';
+import { useEarnDesktopSurfaces } from './useEarnDesktopSurfaces';
 import { capYourLoansPending, splitYourLoans } from './yourLoansFold';
 
 import type { IEarnDesktopAccountMarket } from './useEarnDesktopHomeData';
+import type { IEarnDesktopSurface } from './useEarnDesktopSurfaces';
 
-const HOVER_MOTION = {
-  transition: 'quick',
-  animateOnly: ANIMATE_ONLY_BG_COLOR,
-} as const;
-// Every row's frame, loaded, loading or failed: a tile of the card color, as
-// the holdings' rows are (D150)
+// Every row's frame, loaded, loading or failed: a tile in the home's card
+// colors (useEarnDesktopSurfaces), as the holdings' rows are (D150)
 const ROW_FRAME = {
   minHeight: 64,
   px: '$4',
   ai: 'center',
   gap: YOUR_LOANS_COLUMN_GAP,
-  bg: '$bgSubdued',
   borderRadius: '$3',
   borderCurve: 'continuous',
 } as const;
@@ -77,7 +78,7 @@ function WideLoanCells({
   ringColor,
 }: {
   entry: IEarnDesktopAccountMarket;
-  ringColor: '$gray3' | '$bgSubdued';
+  ringColor: IEarnDesktopSurface;
 }) {
   const { market } = entry;
   const position = summarizeLoanPosition(entry.reserves);
@@ -164,8 +165,9 @@ function BasicYourLoanRow({
   onOpenMarket: (market: IBorrowMarketItem) => void;
 }) {
   const reduceMotion = useReducedMotion();
-  // The logos' rings take the row's color as it lights
-  const [isHovered, setIsHovered] = useState(false);
+  // The holdings' steps: opaque, so the logos' rings take the row's color as
+  // it lights
+  const { surface, handlers } = usePressableSurface(true);
   const { market } = entry;
   const open = () => onOpenMarket(market);
   return (
@@ -174,23 +176,17 @@ function BasicYourLoanRow({
       role="button"
       aria-label={`${getBorrowMarketLabel(market)}, ${market.network.name}`}
       {...ROW_FRAME}
+      bg={surface}
+      transition={reduceMotion ? undefined : 'quick'}
+      animateOnly={ANIMATE_ONLY_BG_COLOR}
       cursor="pointer"
       userSelect="none"
-      hoverStyle={{ bg: '$bgHover' }}
-      pressStyle={{ bg: '$bgActive' }}
-      onHoverIn={() => setIsHovered(true)}
-      onHoverOut={() => setIsHovered(false)}
       onPress={open}
-      {...(reduceMotion ? undefined : HOVER_MOTION)}
+      {...handlers}
       {...buildKeyboardPressProps(open, 2)}
     >
       {isWide ? (
-        // The hover color is see-through: a ring in it would show the row
-        // twice over, so the ring takes the solid step the lit row shows as
-        <WideLoanCells
-          entry={entry}
-          ringColor={isHovered ? '$gray3' : '$bgSubdued'}
-        />
+        <WideLoanCells entry={entry} ringColor={surface} />
       ) : (
         <EarnYourLoanCompactCells entry={entry} />
       )}
@@ -201,8 +197,9 @@ function BasicYourLoanRow({
 const YourLoanRow = memo(BasicYourLoanRow);
 
 function YourLoanRowSkeleton({ isWide }: { isWide: boolean }) {
+  const surfaces = useEarnDesktopSurfaces();
   return (
-    <XStack {...ROW_FRAME}>
+    <XStack {...ROW_FRAME} bg={surfaces.rest}>
       <XStack flex={1} minWidth={0} ai="center" gap="$3">
         <Skeleton w="$9" h="$9" borderRadius="$2" />
         {isWide ? (
@@ -252,19 +249,14 @@ function YourLoanFailedRow({
   isWide: boolean;
   onRetry: () => Promise<void>;
 }) {
-  const intl = useIntl();
   const earnCopy = useEarnDesktopHomeCopy();
-  const [isRetrying, setIsRetrying] = useState(false);
-  const retry = async () => {
-    setIsRetrying(true);
-    try {
-      await onRetry();
-    } finally {
-      setIsRetrying(false);
-    }
-  };
+  const surfaces = useEarnDesktopSurfaces();
   return (
-    <XStack testID="earn-desktop-your-loan-failed" {...ROW_FRAME}>
+    <XStack
+      testID="earn-desktop-your-loan-failed"
+      {...ROW_FRAME}
+      bg={surfaces.rest}
+    >
       <XStack flex={1} minWidth={0} ai="center" gap="$3">
         {market ? (
           <ProtocolImage
@@ -294,15 +286,10 @@ function YourLoanFailedRow({
         flexShrink={0}
         jc="flex-end"
       >
-        <Button
+        <EarnRetryButton
           testID="earn-desktop-your-loan-retry"
-          size="small"
-          variant="secondary"
-          loading={isRetrying}
-          onPress={retry}
-        >
-          {intl.formatMessage({ id: ETranslations.global_retry })}
-        </Button>
+          onRetry={onRetry}
+        />
       </XStack>
       {isWide ? <Stack w={YOUR_LOANS_COLUMN.chevron} flexShrink={0} /> : null}
     </XStack>
@@ -314,14 +301,9 @@ function YourLoanFailedRow({
 function YourLoansLabels() {
   const intl = useIntl();
   const label = (id: ETranslations) => (
-    <SizableText
-      size="$bodySmMedium"
-      color="$textSubdued"
-      textAlign="right"
-      numberOfLines={1}
-    >
+    <EarnDesktopColumnLabel align="right">
       {intl.formatMessage({ id })}
-    </SizableText>
+    </EarnDesktopColumnLabel>
   );
   return (
     <XStack h="$8" ai="center" gap={YOUR_LOANS_COLUMN_GAP} px="$4" mt="$3">
@@ -408,16 +390,26 @@ export function useEarnYourLoansEntries({
     failedCount: failed.length,
     isHealthy: isYourLoanHealthy,
   });
+  const shownPending = capYourLoansPending({
+    pendingCount,
+    loadedCount: sortedLoans.length + failed.length,
+    shownCount: leading.length + failed.length + healthy.length,
+  });
   return {
     leading,
     failed,
     healthy,
-    pendingCount: capYourLoansPending({
-      pendingCount,
-      loadedCount: sortedLoans.length + failed.length,
-      shownCount: leading.length + failed.length + healthy.length,
-    }),
+    pendingCount: shownPending,
     folded,
+    // Changes as rows come and go, not as the fold opens: the section eases
+    // to the first, and the fold's own motion carries the second
+    easeKey: [
+      leading.length,
+      failed.length,
+      healthy.length,
+      shownPending,
+      folded.length,
+    ].join(':'),
   };
 }
 
@@ -434,7 +426,7 @@ function BasicEarnDesktopYourLoans({
   const media = useMedia();
   const isWide = media.gtMd;
 
-  const { leading, failed, healthy, pendingCount, folded } =
+  const { leading, failed, healthy, pendingCount, folded, easeKey } =
     useEarnYourLoansEntries({
       loans,
       isLoaded,
@@ -474,7 +466,7 @@ function BasicEarnDesktopYourLoans({
 
   return (
     // The rows come and go with the room under them, easing the list below
-    <EasedSection>
+    <EasedSection easeKey={easeKey}>
       {rows.length ? (
         <YStack testID="earn-desktop-your-loans" pb="$8">
           <SizableText size="$headingMd">{earnCopy.yourLoans}</SizableText>
