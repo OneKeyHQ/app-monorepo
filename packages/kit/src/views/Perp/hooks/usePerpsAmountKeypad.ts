@@ -57,7 +57,7 @@ export function usePerpsAmountKeypad(
     inputProps: {
       maxDecimals,
       trimExcessZeros: true,
-      ...(platformEnv.isNative && { editor, onExternalInput }),
+      ...(platformEnv.isNative && { autoSize: false, editor, onExternalInput }),
     },
     keyProps: {
       onKeyPress,

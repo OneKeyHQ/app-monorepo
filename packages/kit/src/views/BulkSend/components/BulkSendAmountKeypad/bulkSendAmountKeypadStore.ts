@@ -1,18 +1,17 @@
-import { createContext, useContext, useEffect } from 'react';
+import { createContext, useContext, useLayoutEffect } from 'react';
 import type { ReactNode } from 'react';
 
 import { Keyboard } from 'react-native';
 
 import { useScrollView } from '@onekeyhq/components';
-import { parseKeypadAmount } from '@onekeyhq/components/src/forms/AutoSizeInput/amountEditor';
+import type { IAutoSizeExternalInput } from '@onekeyhq/components';
 import {
   type IAmountEditor,
-  useAmountInputEditor,
+  useAmountEditSession,
+  useAmountEditor,
 } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 
-import { filterNumericInput } from '../../utils';
-
-import type { GestureResponderEvent, TextInputFocusEvent } from 'react-native';
+import type { GestureResponderEvent, HostInstance } from 'react-native';
 
 // An amount the keys type into: the value as its field holds it and the field's own change handler, so a key goes
 // through the checks typing does.
@@ -159,20 +158,16 @@ export type IBulkSendAmountKeypadScopeProps = {
   tokenSymbol?: string;
 };
 
-// Every prefix of an accepted edit is a valid fragment. Ignore only
-// the locale grouping marks, accounting for a zero added before ".5".
-function filteredOffset(raw: string, amount: string, offset: number) {
-  const prefix = parseKeypadAmount(raw.slice(0, offset)) ?? '';
-  const padded = prefix.startsWith('.') && amount.startsWith('0.');
-  return prefix.length + (padded ? 1 : 0);
-}
+export const BulkSendPrecisionContext = createContext<number | undefined>(
+  undefined,
+);
 
 // An amount on the in-app keys: the props its input takes, or none (the system keyboard, on the web and desktop).
 export function useBulkSendAmountKeypadField({
   id,
   value,
   onChange,
-  maxDecimals,
+  maxDecimals: fieldDecimals,
   disabled,
 }: {
   id: string;
@@ -184,49 +179,55 @@ export function useBulkSendAmountKeypadField({
 }) {
   const store = useBulkSendAmountKeypadStore();
   const { scrollViewRef, pageOffsetRef } = useScrollView();
-  const { editor, inputProps } = useAmountInputEditor(value ?? '');
+  const tokenDecimals = useContext(BulkSendPrecisionContext);
+  const maxDecimals = fieldDecimals ?? tokenDecimals;
+  const editor = useAmountEditor(value ?? '');
   const isOn = Boolean(store) && !disabled;
+  const canEdit = useAmountEditSession(isOn, id);
   // The keys read the amount as it is now
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!store || !isOn) return;
     store.register(id, { value: value ?? '', editor, onChange, maxDecimals });
   }, [editor, id, isOn, maxDecimals, onChange, store, value]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!store) return undefined;
     return () => store.unregister(id);
   }, [id, store]);
   // An amount turning read-only while it holds the keys puts them away
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (store && disabled && store.isActive(id)) store.dismiss();
   }, [disabled, id, store]);
   if (!store || !isOn) return undefined;
   return {
-    ...inputProps,
-    onChangeText: (text: string) => {
-      // A native paste can arrive after blur or a switch to another recipient.
-      if (!store.isActive(id)) return;
-      const filtered = filterNumericInput(text);
-      if (filtered === undefined) return;
-      editor.onNativeChange(
-        filtered,
-        filtered === text
-          ? undefined
-          : (offset) => filteredOffset(text, filtered, offset),
-      );
-      onChange(filtered);
+    editor,
+    maxDecimals,
+    onExternalInput: (input: IAutoSizeExternalInput) => {
+      if (!canEdit() || !store.isActive(id)) return;
+      const options = {
+        maxDecimals,
+        accept: (next: string) => {
+          onChange(next);
+          return true;
+        },
+      };
+      if (input.type === 'paste')
+        editor.applyPaste(value ?? '', input.text, options);
+      else editor.applyKey(value ?? '', input.key, options);
     },
     onTouchStart: store.keepTouch,
-    onFocus: (event: TextInputFocusEvent) => {
-      const node = event.currentTarget as unknown as IMeasurableNode;
-      store.focus(id, node);
+    onKeypadFocus: (node: HostInstance | null) => {
+      store.focus(id, { blur: editor.blur });
+      const session = store.getSession();
       // Once the keys are up, the amount scrolls clear of the footer over them (a recipient low in the list). The
       // page's scroll view ends where the footer starts; it and the amount are measured alike, inside the page's sheet,
       // so the sheet's own offset cancels out.
       setTimeout(() => {
+        if (store.getSession() !== session) return;
         const scrollView =
           scrollViewRef.current as unknown as IScrollableNode | null;
         scrollView?.measureInWindow?.((_sx, scrollY, _sw, scrollHeight) => {
           node?.measureInWindow?.((_x, y, _width, height) => {
+            if (store.getSession() !== session) return;
             const overlap = y + height + REVEAL_GAP - (scrollY + scrollHeight);
             if (overlap > 0 && typeof scrollView.scrollTo === 'function') {
               scrollView.scrollTo({

@@ -218,9 +218,9 @@ describe('RangeAmountInput', () => {
 
 it.each([
   ['en-US', '1.23456', '1.234,56'],
-  ['de', '1,23456', '1,234.56'],
+  ['de', '1.23456', '1.234,56'],
 ] as const)(
-  'keeps the decimal when the grouping key is inserted inside a %s fraction',
+  'keeps the original range field behavior without a keypad in %s',
   (locale, display, edit) => {
     const original = appLocale.intl.locale;
     jest.useFakeTimers();

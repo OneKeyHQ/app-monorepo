@@ -49,6 +49,7 @@ type IAutoSizeAmountInputProps = {
   tokenSymbol?: string;
   inlineTextAlignMode?: 'auto' | 'center';
   editor?: IAutoSizeInputProps['editor'];
+  autoSize?: boolean;
   inputAnimation?: 'typing' | 'instant';
   // Cap the display font (in px). Defaults to the full 56*scale ramp; pass a
   // smaller value to line the amount up with a sibling hero.
@@ -86,6 +87,7 @@ function AutoSizeAmountInputComponent(
     valueProps,
     tokenSymbol,
     inlineTextAlignMode,
+    autoSize,
     inputAnimation,
     editor,
     maxFontSize: maxFontSizeProp,
@@ -96,6 +98,7 @@ function AutoSizeAmountInputComponent(
   ref: React.Ref<IAutoSizeAmountInputRef>,
 ) {
   const { md } = useMedia();
+  const animation = autoSize === false ? 'instant' : inputAnimation;
   const valueSize = valueProps?.size ?? '$headingLg';
   // Typography-matched: each Skeleton variant's total height equals the same
   // token's lineHeight, so the loading toggle never shifts layout. Keep this
@@ -122,10 +125,17 @@ function AutoSizeAmountInputComponent(
           prefix={inputProps?.leftAddOnProps?.label as string | undefined}
           suffix={tokenSymbol}
           inlineTextAlignMode={inlineTextAlignMode}
+          autoSize={autoSize}
+          textAlign={autoSize === false ? 'center' : undefined}
+          fontWeight={autoSize === false ? '500' : undefined}
+          height={
+            autoSize === false
+              ? Math.ceil((maxFontSizeProp ?? 48) * 1.3)
+              : undefined
+          }
+          fontSize={autoSize === false ? (maxFontSizeProp ?? 48) : undefined}
           animated={
-            inputAnimation === undefined
-              ? undefined
-              : inputAnimation === 'typing'
+            animation === undefined ? undefined : animation === 'typing'
           }
           editor={editor}
           onExternalInput={onExternalInput}

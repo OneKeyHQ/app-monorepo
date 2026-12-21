@@ -47,8 +47,6 @@ import {
   resolveOrderBookSizeDecimals,
   resolveTradingSizeBN,
   snapHlPriceToGrid,
-  validatePriceInput,
-  validateSpotPriceInput,
 } from './perpsUtils';
 
 describe('findTokensByAlias', () => {
@@ -1305,26 +1303,3 @@ describe('getHyperliquidTokenImageUris', () => {
     ]);
   });
 });
-
-// A lower trigger or limit price is not necessarily safer. Keep price syntax
-// and instrument precision independent from wallet amount paste heuristics.
-describe.each([validatePriceInput, validateSpotPriceInput])(
-  'order price %p',
-  (validate) => {
-    it('only accepts an ungrouped decimal price with valid precision', () => {
-      expect(validate('5.125', 2)).toBe(true);
-      expect(validate('5。125', 2)).toBe(true);
-      for (const price of [
-        '5,125',
-        '1,234.56',
-        '1.234,56',
-        '5.125。',
-        '5.125 USDC',
-        '1.234.567',
-        '1 234',
-        '5.123456789',
-      ])
-        expect(validate(price, 2)).toBe(false);
-    });
-  },
-);

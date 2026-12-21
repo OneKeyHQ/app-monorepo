@@ -5,7 +5,6 @@ import {
   editAmount,
   exceedsEditPrecision,
   formatAmountInput,
-  getAmountInputProps,
   parseAmountText,
   parseEditedAmount,
   parseKeypadAmount,
@@ -73,11 +72,7 @@ describe.each(Object.keys(LOCALE_SEPARATORS))(
           caret: value.length,
         });
         expect(parseEditedAmount(formatAmountInput(value))).toBe(value);
-        const onChange = jest.fn();
-        const props = getAmountInputProps(value, onChange);
-        expect(props.value).toBe(value.replace('.', d));
-        props.onChangeText(raw);
-        expect(onChange).toHaveBeenCalledWith(value);
+        expect(formatAmountInput(value)).toBe(value.replace('.', d));
       },
     );
     it.each([
@@ -110,9 +105,6 @@ describe.each(Object.keys(LOCALE_SEPARATORS))(
       expect(editAmount('86', { start: 0, end: 2 }, { paste: raw })).toEqual({
         status: 'rejected',
       });
-      const change = jest.fn();
-      getAmountInputProps('86', change).onChangeText(raw);
-      expect(change).not.toHaveBeenCalled();
     });
     it('recognizes the decimal key but ignores the group mark after 5', () => {
       expect(editAmount('5', undefined, { paste: d })).toEqual({

@@ -6,7 +6,11 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { Provider, atom, createStore, useAtomValue } from 'jotai';
 import { createIntl } from 'react-intl';
 
-import type { IDialogShowProps } from '@onekeyhq/components';
+import type {
+  IAutoSizeInputProps,
+  IDialogShowProps,
+} from '@onekeyhq/components';
+import { formatAmountInput } from '@onekeyhq/components/src/forms/AutoSizeInput/amountEditor';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 
 const intl = createIntl({ locale: 'en', onError: () => {} });
@@ -16,9 +20,7 @@ let keysHaveDecimal: boolean | undefined;
 let keysSize: string | undefined;
 let isTabletWindow = false;
 let windowHeight = 874;
-let inputProps:
-  | { showSoftInputOnFocus?: boolean; disableKeyboardShortcuts?: boolean }
-  | undefined;
+let inputProps: IAutoSizeInputProps | undefined;
 const close = jest.fn();
 const dialogInstance = {
   close,
@@ -76,33 +78,23 @@ const mocks = {
   '@onekeyhq/components': {
     useIsTabletWindow: () => isTabletWindow,
     Button: Box,
-    Input: ({
-      value,
-      onChangeText,
-      onSelectionChange,
-      ...rest
-    }: {
-      value: string;
-      onChangeText: (text: string) => void;
-      onSelectionChange: (event: {
-        nativeEvent: { selection: { start: number; end: number } };
-      }) => void;
-      showSoftInputOnFocus?: boolean;
-      disableKeyboardShortcuts?: boolean;
-    }) => {
-      inputProps = rest;
+    AutoSizeInput: (props: IAutoSizeInputProps) => {
+      inputProps = props;
+      const { editor, value, onChangeText } = props;
       return (
         <input
-          value={value}
-          onChange={(event) => onChangeText(event.currentTarget.value)}
+          value={formatAmountInput(value)}
+          onChange={(event) => {
+            editor?.onSelection({ value, start: 0, end: value.length });
+            editor?.applyPaste(value, event.currentTarget.value, {
+              accept: (next) => onChangeText?.(next) !== false,
+            });
+          }}
           onSelect={({ currentTarget }) =>
-            onSelectionChange({
-              nativeEvent: {
-                selection: {
-                  start: currentTarget.selectionStart ?? 0,
-                  end: currentTarget.selectionEnd ?? 0,
-                },
-              },
+            editor?.onSelection({
+              value,
+              start: currentTarget.selectionStart ?? 0,
+              end: currentTarget.selectionEnd ?? 0,
             })
           }
         />
@@ -290,8 +282,12 @@ it('raises neither the system keyboard nor the iPad shortcut bar', () => {
     intl,
   );
   render(<>{content}</>);
-  expect(inputProps?.showSoftInputOnFocus).toBe(false);
-  expect(inputProps?.disableKeyboardShortcuts).toBe(true);
+  expect(inputProps?.editor).toBeDefined();
+  expect(inputProps).toMatchObject({
+    autoSize: false,
+    animated: false,
+    autoFocus: true,
+  });
 });
 
 it.each([
@@ -339,12 +335,12 @@ it.each([false, true])(
     const input = screen.getByRole('textbox');
     const confirm = screen.getByTestId('perps-simple-order-type-confirm');
     fireEvent.change(input, { target: { value: '0.00' } });
-    const message = input.nextElementSibling;
+    const message = input.parentElement?.nextElementSibling;
     expect(message?.textContent).toBeTruthy();
     expect(confirm.hasAttribute('disabled')).toBe(true);
     fireEvent.change(input, { target: { value: '80' } });
     if (android) {
-      expect(input.nextElementSibling).toBe(message);
+      expect(input.parentElement?.nextElementSibling).toBe(message);
       expect(message?.getAttribute('aria-hidden')).toBe('true');
     } else {
       expect(message?.isConnected).toBe(false);

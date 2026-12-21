@@ -10,7 +10,7 @@ type ISelectionEvent = {
 
 let mockIsAndroid = true;
 let mockInputProps: {
-  preserveDecimalSeparators?: boolean;
+  value?: string;
   onChangeText?: (text: string) => void;
   selection?: { start: number; end: number };
   onSelectionChange?: (event: ISelectionEvent) => void;
@@ -78,24 +78,6 @@ describe('AmountInput selection', () => {
     );
     mockInputProps.onSelectionChange?.(selectAll);
     expect(onSelectionChange).toHaveBeenCalledWith(selectAll);
-  });
-
-  it('keeps a controlled Android selection when the keypad changes the amount', () => {
-    mockIsAndroid = true;
-    const inputProps = {
-      showSoftInputOnFocus: false,
-      selection: { start: 1, end: 2 },
-      onSelectionChange: jest.fn(),
-    };
-    const field = (value: string) => (
-      <AmountInput value={value} onChange={jest.fn()} inputProps={inputProps} />
-    );
-    const { rerender } = render(field('12'));
-    expect(mockInputProps.selection).toEqual(inputProps.selection);
-    act(() => mockInputProps.onFocus?.({}));
-    rerender(field('123'));
-    expect(mockInputProps.selection).toEqual(inputProps.selection);
-    expect(mockInputProps.onSelectionChange).toBe(inputProps.onSelectionChange);
   });
 
   it('leaves the selection to its owner elsewhere', () => {
@@ -185,24 +167,9 @@ describe('AmountInput caret under the in-app keypad on Android', () => {
   });
 });
 
-it('parses unmodified amounts for fields using the system keyboard', () => {
+it('keeps the native system field on the original text callback', () => {
   const onChange = jest.fn();
-  render(<AmountInput value="12" onChange={onChange} />);
-  expect(mockInputProps.preserveDecimalSeparators).toBe(true);
-  for (const text of [
-    '1,234.56',
-    '1.234,56',
-    '5,125',
-    '5.125。',
-    '-1',
-    '1.2.3',
-    '',
-  ])
-    mockInputProps.onChangeText?.(text);
-  expect(onChange.mock.calls).toEqual([
-    ['1234.56'],
-    ['1.23456'],
-    ['5125'],
-    [''],
-  ]);
+  render(<AmountInput value="1.25" onChange={onChange} />);
+  expect(mockInputProps.value).toBe('1.25');
+  expect(mockInputProps.onChangeText).toBe(onChange);
 });

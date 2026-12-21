@@ -8,15 +8,14 @@ import {
   Button,
   DashText,
   Icon,
-  Input,
   SizableText,
   XStack,
   YStack,
   useIsKeyboardShown,
 } from '@onekeyhq/components';
 import type { IInputRef } from '@onekeyhq/components';
-import { getAmountInputProps } from '@onekeyhq/components/src/forms/AutoSizeInput/amountEditor';
 import { BRAND_FONT_NATIVE_FAMILY } from '@onekeyhq/components/src/hocs/Provider/fonts/brandFont';
+import { KeypadInput } from '@onekeyhq/kit/src/components/AmountInput/KeypadInput';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
@@ -25,8 +24,6 @@ import {
   type ITradingKeypadShortcut,
   useTradingKeypadField,
 } from './tradingKeypad';
-
-import type { TextInputFocusEvent } from 'react-native';
 
 export const InputAccessoryDoneButton = ({
   leftContent,
@@ -138,10 +135,6 @@ export const TradingFormInput = memo(
       },
       [validator, onChange],
     );
-    const textProps =
-      keyboardType === 'decimal-pad'
-        ? getAmountInputProps(value, handleInputChange)
-        : { value, onChangeText: handleInputChange };
     const numeric =
       keyboardType === 'decimal-pad' || keyboardType === 'numeric';
     const keypad = useTradingKeypadField({
@@ -157,13 +150,11 @@ export const TradingFormInput = memo(
       replaceOnKeyPress,
     });
     const shouldShowAccessory = !keypad && platformEnv.isNativeIOS && numeric;
-    const handleFocus = (event: TextInputFocusEvent) => {
+    const handleFocus = () => {
       if (ifOnDialog) setIsFocused(true);
-      keypad?.onFocus(event);
       onFocus?.();
     };
     const handleBlur = () => {
-      keypad?.onBlur();
       setIsFocused(false);
     };
     const inputAccessoryLeftContent = inputAccessoryAction ? (
@@ -266,14 +257,15 @@ export const TradingFormInput = memo(
                 }
           }
         >
-          <Input
+          <KeypadInput
             ref={inputRef}
             testID={testID ?? 'perp-input'}
             flex={1}
             h={platformEnv.isNativeAndroid ? 40 : 36}
             size="small"
-            {...textProps}
-            {...keypad}
+            value={value}
+            onChangeText={handleInputChange}
+            keypad={keypad}
             onFocus={handleFocus}
             onBlur={handleBlur}
             placeholder={placeholder}
@@ -360,7 +352,7 @@ export const TradingFormInput = memo(
         }
       >
         <YStack>
-          <Input
+          <KeypadInput
             ref={inputRef}
             testID={testID ?? 'perp-input'}
             h={32}
@@ -378,8 +370,9 @@ export const TradingFormInput = memo(
                 </XStack>
               ),
             }}
-            {...textProps}
-            {...keypad}
+            value={value}
+            onChangeText={handleInputChange}
+            keypad={keypad}
             onFocus={handleFocus}
             onBlur={handleBlur}
             disabled={disabled}

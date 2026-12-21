@@ -23305,6 +23305,7 @@
     "packages/kit/src/components/AddressTypeSelector/AddressTypeSelectorItem.tsx": 9884,
     "packages/kit/src/components/AddressTypeSelector/AddressTypeSelectorTrigger.tsx": 5073,
     "packages/kit/src/components/AmountInput/AutoSizeAmountInput.tsx": 4589,
+    "packages/kit/src/components/AmountInput/KeypadInput.tsx": 20324,
     "packages/kit/src/components/AmountInput/index.tsx": 4797,
     "packages/kit/src/components/AmountKeypad/AmountKeypad.tsx": 19840,
     "packages/kit/src/components/AmountKeypad/AmountKeypadKey.native.tsx": 5579,

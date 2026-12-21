@@ -31,6 +31,7 @@ import {
   BULK_SEND_KEYPAD_FALL_MS,
   BULK_SEND_KEYPAD_RISE_MS,
   BulkSendAmountKeypadContext,
+  BulkSendPrecisionContext,
   createBulkSendAmountKeypadStore,
   useBulkSendAmountKeypadStore,
 } from './bulkSendAmountKeypadStore';
@@ -231,7 +232,9 @@ function BulkSendAmountKeypadPhoneScope({
     <BulkSendAmountKeypadContext.Provider value={store}>
       <KeypadMotionContext.Provider value={motion}>
         <View style={FILL} onTouchStart={store.handlePageTouchStart}>
-          {children}
+          <BulkSendPrecisionContext.Provider value={maxDecimals}>
+            {children}
+          </BulkSendPrecisionContext.Provider>
         </View>
         <BulkSendAmountKeypadHost
           store={store}

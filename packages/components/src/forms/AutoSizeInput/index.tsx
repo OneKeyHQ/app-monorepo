@@ -7,7 +7,11 @@ import {
   useState,
 } from 'react';
 
-import { type LayoutChangeEvent, useWindowDimensions } from 'react-native';
+import {
+  type HostInstance,
+  type LayoutChangeEvent,
+  useWindowDimensions,
+} from 'react-native';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -36,8 +40,13 @@ export type {
   IAutoSizeInputRef,
 } from './AutoSizeInput.types';
 export type { IAmountEditor } from './useAmountEditor';
-export { useAmountEditor, useAmountInputEditor } from './useAmountEditor';
+export { useAmountEditor } from './useAmountEditor';
 
+const FIXED_FONT = {
+  '400': 'regular',
+  '500': 'medium',
+  '600': 'semibold',
+} as const;
 const INLINE_SYMBOL_MAX_LENGTH = 8;
 const WRAPPED_SYMBOL_FONT_SCALE = 0.5;
 const WRAPPED_SYMBOL_MIN_FONT_SIZE = 14;
@@ -170,6 +179,10 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
       inlineTextAlignMode,
       animated,
       autoSize = true,
+      textAlign,
+      fontWeight,
+      onKeypadFocus,
+      onTouchStart,
       editor,
       maxFontSize: maxFontSizeProp,
       minFontSize: minFontSizeProp,
@@ -253,6 +266,16 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
         return accepted;
       },
       [acceptAmount, clearForceWriteBackTimer],
+    );
+
+    const focusKeypad = useCallback<
+      NonNullable<IAutoSizeInputProps['onFocus']>
+    >(
+      (event) => {
+        onKeypadFocus?.(layoutTargetRef.current as HostInstance | null);
+        onFocus?.(event);
+      },
+      [onKeypadFocus, onFocus],
     );
 
     const handleInputLayout = useCallback((event: LayoutChangeEvent) => {
@@ -348,10 +371,14 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
         alignItems="center"
         width="100%"
         onLayout={handleInputLayout}
+        onTouchStart={onTouchStart}
+        collapsable={onKeypadFocus ? false : undefined}
       >
         <AutoSizeInputField
           ref={ref}
           autoSize={autoSize}
+          textAlign={textAlign}
+          fontWeight={fontWeight}
           testID={testID}
           accessibilityLabel={accessibilityLabel}
           autoFocus={autoFocus}
@@ -373,7 +400,7 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
           inlineSuffixGapPx={inlineSuffixGapPx}
           fontFamily={
             !autoSize && platformEnv.isNative
-              ? BRAND_FONT_NATIVE_FAMILY.semibold
+              ? BRAND_FONT_NATIVE_FAMILY[FIXED_FONT[fontWeight ?? '600']]
               : AMOUNT_FONT_FAMILY
           }
           selectionColor={selectionColor}
@@ -383,7 +410,7 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
           editable={editable}
           keyboardType={keyboardType}
           returnKeyType={returnKeyType}
-          onFocus={onFocus}
+          onFocus={onKeypadFocus ? focusKeypad : onFocus}
           onBlur={onBlur}
           textColor={textColor}
           placeholderColor={placeholderColor}

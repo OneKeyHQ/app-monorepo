@@ -4,7 +4,7 @@ import { type ReactNode, createElement } from 'react';
 
 import { act, renderHook } from '@testing-library/react';
 
-import { filterNumericInput } from '../../utils';
+import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 
 import {
   BulkSendAmountKeypadContext,
@@ -12,10 +12,7 @@ import {
   useBulkSendAmountKeypadField,
 } from './bulkSendAmountKeypadStore';
 
-import type {
-  GestureResponderEvent,
-  TextInputSelectionChangeEvent,
-} from 'react-native';
+import type { GestureResponderEvent } from 'react-native';
 
 const mockKeyboardDismiss = jest.fn();
 jest.mock('react-native', () => ({
@@ -173,9 +170,11 @@ it('uses the active range field selection even when the two amounts are equal', 
   );
   act(() => store.focus('range-min'));
   act(() =>
-    result.current.min?.onSelectionChange({
-      nativeEvent: { selection: { start: 1, end: 4 } },
-    } as TextInputSelectionChangeEvent),
+    result.current.min?.editor.onSelection({
+      value: '12.34',
+      start: 1,
+      end: 4,
+    }),
   );
   expect(store.getActiveField()?.editor?.decimalSelected).toBe(true);
   const stale = store.getActiveField()?.editor;
@@ -218,11 +217,11 @@ function renderSpecifiedAmount() {
 
 it('ignores native edits after blur or a transfer of focus to another amount', () => {
   const { store, onChange, result } = renderSpecifiedAmount();
-  const lateChange = result.current?.onChangeText;
+  const lateChange = result.current?.onExternalInput;
   act(() => store.blur('specified'));
-  act(() => lateChange?.('99'));
+  act(() => lateChange?.({ type: 'paste', text: '99' }));
   act(() => store.focus('range-max'));
-  act(() => lateChange?.('8,765'));
+  act(() => lateChange?.({ type: 'paste', text: '8,765' }));
   expect(onChange).not.toHaveBeenCalled();
   act(() => store.focus('specified'));
   act(() => {
@@ -235,23 +234,15 @@ it('ignores native edits after blur or a transfer of focus to another amount', (
 
 it('continues a native paste at its selection before the form echoes the value', () => {
   const { store, onChange, result, rerender } = renderSpecifiedAmount();
-  act(() => result.current?.onChangeText('5 USDC ≈ $5'));
+  const paste = (text: string) =>
+    act(() => result.current?.onExternalInput({ type: 'paste', text }));
+  act(() =>
+    result.current?.editor.onSelection({ value: '1234', start: 1, end: 3 }),
+  );
+  paste('5 USDC ≈ $5');
   expect(onChange).not.toHaveBeenCalled();
-  act(() => result.current?.onChangeText('1,234'));
-  const select = (offset: number) =>
-    act(() =>
-      result.current?.onSelectionChange({
-        nativeEvent: { selection: { start: offset, end: offset } },
-      } as TextInputSelectionChangeEvent),
-    );
-  // The first selection is in the raw paste even after an editor render.
-  select(2);
-  expect(result.current?.selection).toEqual({ start: 1, end: 1 });
-  // Subsequent moves are in the controlled text and must not be remapped.
-  select(2);
-  expect(result.current?.selection).toEqual({ start: 2, end: 2 });
-  act(() => result.current?.onChangeText('1,234'));
-  select(2);
+  paste('4,52');
+  expect(onChange).toHaveBeenCalledWith('14524');
   act(() => {
     expect(
       store
@@ -260,27 +251,13 @@ it('continues a native paste at its selection before the form echoes the value',
     ).toEqual({ status: 'rejected' });
     expect(store.getActiveField()?.editor?.applyKey('1234', '9')).toEqual({
       status: 'accepted',
-      value: '19234',
+      value: '145294',
     });
   });
-  rerender('19234');
-  act(() => {
-    result.current?.onChangeText('14,523');
-    result.current?.onSelectionChange({
-      nativeEvent: { selection: { start: 4, end: 4 } },
-    } as TextInputSelectionChangeEvent);
-    rerender('14523');
-  });
-  expect(onChange).toHaveBeenCalledWith('14523');
-  expect(result.current?.selection).toEqual({ start: 3, end: 3 });
-  act(() => {
-    expect(store.getActiveField()?.editor?.applyKey('14523', '9')).toEqual({
-      status: 'accepted',
-      value: '145923',
-    });
-  });
+  rerender('145294');
+  expect(result.current?.editor.caret).toBe(5);
   rerender('0.2');
-  expect(result.current?.selection).toEqual({ start: 3, end: 3 });
+  expect(result.current?.editor.caret).toBe(3);
 });
 
 it.each<[string, string | undefined]>([
@@ -289,7 +266,7 @@ it.each<[string, string | undefined]>([
   ['1.234,56', '1.23456'],
   ['1,234.56', '1234.56'],
   ['1.234.567', undefined],
-  ['', ''],
+  ['', undefined],
   [',', ''],
   ['.5', '0.5'],
   ['5.', '5.'],
@@ -301,7 +278,13 @@ it.each<[string, string | undefined]>([
 ])(
   'validates the full Bulk Send amount %s before filtering',
   (text, expected) => {
-    expect(filterNumericInput(text)).toBe(expected);
+    const { result, onChange } = renderSpecifiedAmount();
+    act(() =>
+      result.current?.editor.onSelection({ value: '1234', start: 0, end: 4 }),
+    );
+    act(() => result.current?.onExternalInput({ type: 'paste', text }));
+    if (expected === undefined) expect(onChange).not.toHaveBeenCalled();
+    else expect(onChange).toHaveBeenCalledWith(expected);
   },
 );
 
@@ -314,14 +297,15 @@ it.each([
   ['.50', 2, 3],
   ['5,125', 2, 1],
 ] as const)(
-  'maps the caret inside a pasted %s using the complete number',
+  'keeps the native caret after pasting %s and moving it from the prefix %s',
   (text, offset, caret) => {
     const store = createBulkSendAmountKeypadStore();
     const onChange = jest.fn();
-    const { result } = renderHook(
-      () =>
-        useBulkSendAmountKeypadField({ id: 'specified', value: '', onChange }),
+    const { result, rerender } = renderHook(
+      (value: string) =>
+        useBulkSendAmountKeypadField({ id: 'specified', value, onChange }),
       {
+        initialProps: '',
         wrapper: ({ children }: { children: ReactNode }) =>
           createElement(
             BulkSendAmountKeypadContext.Provider,
@@ -331,19 +315,51 @@ it.each([
       },
     );
     act(() => store.focus('specified'));
+    act(() => result.current?.onExternalInput({ type: 'paste', text }));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    const expected = String(onChange.mock.calls[0][0]);
+    // Native selection events now contain the rendered amount. A grouping
+    // character in the clipboard does not count towards that offset.
+    expect(expected).toBe(text.replaceAll(',', '').replace(/^\./, '0.'));
+    expect(caret).toBe(
+      text.slice(0, offset).replaceAll(',', '').replace(/^\./, '0.').length,
+    );
+    rerender(expected);
+    act(() =>
+      result.current?.editor.onSelection({
+        value: expected,
+        start: caret,
+        end: caret,
+      }),
+    );
     act(() => {
-      result.current?.onChangeText(text);
-      result.current?.onSelectionChange({
-        nativeEvent: { selection: { start: offset, end: offset } },
-      } as TextInputSelectionChangeEvent);
-    });
-    expect(onChange).toHaveBeenCalledWith(filterNumericInput(text));
-    const expected = filterNumericInput(text) ?? '';
-    act(() => {
-      expect(store.getActiveField()?.editor?.applyKey('', '9')).toMatchObject({
+      expect(
+        store.getActiveField()?.editor?.applyKey(expected, '9'),
+      ).toMatchObject({
         status: 'accepted',
         value: `${expected.slice(0, caret)}9${expected.slice(caret)}`,
       });
     });
   },
 );
+
+it('ignores queued Bulk Send text from the previous locale', () => {
+  const original = appLocale.intl.locale;
+  try {
+    appLocale.intl.locale = 'en-US';
+    const { result, onChange, rerender } = renderSpecifiedAmount();
+    const queued = result.current?.onExternalInput;
+    appLocale.intl.locale = 'de';
+    rerender('1.25');
+
+    act(() => queued?.({ type: 'paste', text: '1.25' }));
+    expect(onChange).not.toHaveBeenCalled();
+    act(() =>
+      result.current?.editor.onSelection({ value: '1.25', start: 0, end: 4 }),
+    );
+    act(() => result.current?.onExternalInput({ type: 'paste', text: '1,26' }));
+    expect(onChange).toHaveBeenCalledWith('1.26');
+  } finally {
+    appLocale.intl.locale = original;
+  }
+});

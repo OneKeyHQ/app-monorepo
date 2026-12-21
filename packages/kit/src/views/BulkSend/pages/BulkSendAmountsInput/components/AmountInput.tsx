@@ -5,7 +5,6 @@ import { useIntl } from 'react-intl';
 import { useDebouncedCallback } from 'use-debounce';
 
 import {
-  Input,
   NumberSizeableText,
   SegmentControl,
   SizableText,
@@ -14,9 +13,9 @@ import {
   YStack,
   useUpdateEffect,
 } from '@onekeyhq/components';
-import { getAmountInputProps } from '@onekeyhq/components/src/forms/AutoSizeInput/amountEditor';
 import { getSharedInputStyles } from '@onekeyhq/components/src/forms/Input/sharedStyles';
 import { AmountInput as BaseAmountInput } from '@onekeyhq/kit/src/components/AmountInput';
+import { KeypadInput } from '@onekeyhq/kit/src/components/AmountInput/KeypadInput';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -31,6 +30,7 @@ import {
 import { useBulkSendAmountKeypadField } from '../../../components/BulkSendAmountKeypad/bulkSendAmountKeypadStore';
 import { BulkSendTestIDs } from '../../../testIDs';
 import {
+  filterNumericInput,
   generateRandomAmountsFromRange,
   getBulkSendMinTransferDisplayAmount,
   validateRangeInput,
@@ -81,16 +81,17 @@ export function SpecifiedAmountInput() {
 
   const handleChange = useCallback(
     (value: string) => {
+      const filteredValue = filterNumericInput(value);
       setAmountInputValues({
         ...amountInputValues,
-        specifiedAmount: value,
+        specifiedAmount: filteredValue,
       });
 
       // Reset preview state when input changes
       setPreviewState((prev) => ({ ...prev, specifiedPreviewed: false }));
 
       const minTransferAmountBN = new BigNumber(minTransferAmount);
-      const valueBN = new BigNumber(value || '0');
+      const valueBN = new BigNumber(filteredValue || '0');
       if (
         !minTransferAmountBN.isZero() &&
         !valueBN.isZero() &&
@@ -109,7 +110,7 @@ export function SpecifiedAmountInput() {
 
       const { error } = validateTokenAmount({
         token: tokenInfo,
-        amount: new BigNumber(value || '0')
+        amount: new BigNumber(filteredValue || '0')
           .times(transfersInfo.length)
           .toFixed(),
         maxAmount: isOneToMany ? balance : undefined,
@@ -169,6 +170,7 @@ export function SpecifiedAmountInput() {
   return (
     <YStack gap="$1.5" w="100%">
       <BaseAmountInput
+        keypad={amountKeypadField}
         value={
           isMaxMode
             ? intl.formatMessage({
@@ -183,7 +185,6 @@ export function SpecifiedAmountInput() {
           loading: isLoading,
           autoFocus: !isInPreviewMode && !isMaxMode,
           readonly: isMaxMode,
-          ...amountKeypadField,
         }}
         valueProps={{
           value: isMaxMode ? '-' : fiatValue,
@@ -377,9 +378,10 @@ export function RangeAmountInput() {
 
   const handleMinChange = useCallback(
     (value: string) => {
-      setLocalMin(value);
+      const filtered = filterNumericInput(value);
+      setLocalMin(filtered);
       debouncedUpdatePreview({
-        rangeMin: value,
+        rangeMin: filtered,
         rangeMax: localMaxRef.current,
       });
     },
@@ -388,10 +390,11 @@ export function RangeAmountInput() {
 
   const handleMaxChange = useCallback(
     (value: string) => {
-      setLocalMax(value);
+      const filtered = filterNumericInput(value);
+      setLocalMax(filtered);
       debouncedUpdatePreview({
         rangeMin: localMinRef.current,
-        rangeMax: value,
+        rangeMax: filtered,
       });
     },
     [debouncedUpdatePreview],
@@ -438,13 +441,14 @@ export function RangeAmountInput() {
           overflow="hidden"
         >
           <XStack alignItems="center" px="$3.5" pt="$2.5" pb="$1">
-            <Input
+            <KeypadInput
               testID={BulkSendTestIDs.rangeMinInput}
               flex={1}
-              {...getAmountInputProps(localMin, handleMinChange)}
-              {...minKeypadField}
+              value={localMin}
+              onChangeText={handleMinChange}
               placeholder="0"
               keyboardType="decimal-pad"
+              keypad={minKeypadField}
               containerProps={{
                 width: '100%',
                 borderWidth: 0,
@@ -488,13 +492,14 @@ export function RangeAmountInput() {
           overflow="hidden"
         >
           <XStack alignItems="center" px="$3.5" pt="$2.5" pb="$1">
-            <Input
+            <KeypadInput
               testID={BulkSendTestIDs.rangeMaxInput}
               flex={1}
-              {...getAmountInputProps(localMax, handleMaxChange)}
-              {...maxKeypadField}
+              value={localMax}
+              onChangeText={handleMaxChange}
               placeholder="0"
               keyboardType="decimal-pad"
+              keypad={maxKeypadField}
               containerProps={{
                 width: '100%',
                 borderWidth: 0,

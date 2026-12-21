@@ -1147,6 +1147,7 @@ it('keeps the native editor attached while the order is locked', () => {
   rerender(false);
   act(deliver);
   expect(result.current.inputProps?.editor).toBeDefined();
+  expect(result.current.inputProps.autoSize).toBe(false);
   act(() =>
     result.current.inputProps.onExternalInput?.({ type: 'key', key: '8' }),
   );

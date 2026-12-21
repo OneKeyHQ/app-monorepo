@@ -192,22 +192,6 @@ export function parseEditedAmount(text: string): string | undefined {
   return digits === undefined ? undefined : completeAmount(digits);
 }
 
-// Plain Input fields opt in at the edge. Keypad callbacks, preset buttons,
-// quotes and form validators continue to exchange canonical strings.
-export function getAmountInputProps(
-  value: string | undefined,
-  onChange: (value: string) => void,
-) {
-  return {
-    preserveDecimalSeparators: true,
-    value: formatAmountInput(value ?? ''),
-    onChangeText: (raw: string) => {
-      const next = parseEditedAmount(raw);
-      if (next !== undefined) onChange(next);
-    },
-  };
-}
-
 export function parseAmountText(
   text: string,
   { maxDecimals }: { maxDecimals?: number } = {},

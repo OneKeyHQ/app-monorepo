@@ -9,16 +9,12 @@ import {
   ImpactFeedbackStyle,
   useButtonPressHaptic,
 } from '@onekeyhq/components';
-import {
-  useAmountEditor,
-  useAmountInputEditor,
-} from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
+import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 
 import { AmountKeypad } from './AmountKeypad';
 import { AmountKeypadPanel } from './AmountKeypadPanel';
 
 import type { IAmountKeypadKeyProps } from './AmountKeypadKey.types';
-import type { TextInputSelectionChangeEvent } from 'react-native';
 
 jest.mock('@onekeyhq/components', () => {
   const Box = ({ children }: PropsWithChildren) => <div>{children}</div>;
@@ -471,10 +467,10 @@ describe('AmountKeypadPanel slot', () => {
 });
 
 it('keeps the RN caret after rapid edits, replacement, a rejected key and a preset', () => {
-  let field!: ReturnType<typeof useAmountInputEditor>;
+  let field!: ReturnType<typeof useAmountEditor>;
   function Form() {
     const [value, setValue] = useState('123.45');
-    field = useAmountInputEditor(value);
+    field = useAmountEditor(value);
     return (
       <>
         <output data-testid="amount">{value}</output>
@@ -482,7 +478,7 @@ it('keeps the RN caret after rapid edits, replacement, a rejected key and a pres
           Max
         </button>
         <AmountKeypad
-          editor={field.editor}
+          editor={field}
           value={value}
           maxDecimals={2}
           onChange={setValue}
@@ -493,9 +489,11 @@ it('keeps the RN caret after rapid edits, replacement, a rejected key and a pres
   const view = render(<Form />);
   function select(start: number, end = start) {
     act(() =>
-      field.inputProps.onSelectionChange({
-        nativeEvent: { selection: { start, end } },
-      } as TextInputSelectionChangeEvent),
+      field.onSelection({
+        value: view.getByTestId('amount').textContent ?? '',
+        start,
+        end,
+      }),
     );
   }
   select(1);
@@ -504,16 +502,16 @@ it('keeps the RN caret after rapid edits, replacement, a rejected key and a pres
     view.getByText('8').click();
   });
   expect(view.getByTestId('amount').textContent).toBe('19823.45');
-  expect(field.inputProps.selection).toEqual({ start: 3, end: 3 });
+  expect(field.selection).toEqual({ start: 3, end: 3 });
   select(5, 6);
   fireEvent.click(view.getByText('.'));
-  expect(field.inputProps.selection).toEqual({ start: 6, end: 6 });
+  expect(field.selection).toEqual({ start: 6, end: 6 });
   fireEvent.click(view.getByText('1'));
   expect(view.getByTestId('amount').textContent).toBe('19823.45');
-  expect(field.inputProps.selection).toEqual({ start: 6, end: 6 });
+  expect(field.selection).toEqual({ start: 6, end: 6 });
   select(0, 3);
   fireEvent.click(view.getByText('Max'));
-  expect(field.inputProps.selection).toEqual({ start: 4, end: 4 });
+  expect(field.selection).toEqual({ start: 4, end: 4 });
   fireEvent.click(view.getByText('backspace'));
   expect(view.getByTestId('amount').textContent).toBe('0.1');
 });

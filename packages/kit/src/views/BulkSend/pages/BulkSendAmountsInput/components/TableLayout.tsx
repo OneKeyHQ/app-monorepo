@@ -18,7 +18,6 @@ import {
   YStack,
   useUpdateEffect,
 } from '@onekeyhq/components';
-import { getAmountInputProps } from '@onekeyhq/components/src/forms/AutoSizeInput/amountEditor';
 import { getSharedInputStyles } from '@onekeyhq/components/src/forms/Input/sharedStyles';
 import { AmountInput as BaseAmountInput } from '@onekeyhq/kit/src/components/AmountInput';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
@@ -39,6 +38,7 @@ import {
 } from '../../../components/IntervalSettingsContent';
 import {
   BULK_SEND_INTERVAL_MAX_SECONDS,
+  filterNumericInput,
   getBulkSendMinTransferDisplayAmount,
   validateIntervalSettings,
   validateRangeInput,
@@ -354,14 +354,15 @@ function AmountCard() {
   const handleSpecifiedAmountChange = useCallback(
     (value: string) => {
       if (!tokenInfo) return;
+      const filteredValue = filterNumericInput(value);
       const newValues = {
         ...amountInputValues,
-        specifiedAmount: value,
+        specifiedAmount: filteredValue,
       };
       setAmountInputValues(newValues);
 
       // Check per-transfer minTransferAmount first
-      const valueBN = new BigNumber(value || '0');
+      const valueBN = new BigNumber(filteredValue || '0');
       const minTransferAmountBN = new BigNumber(minTransferAmount);
       if (
         !minTransferAmountBN.isZero() &&
@@ -508,9 +509,10 @@ function AmountCard() {
 
   const handleRangeMinChange = useCallback(
     (value: string) => {
-      setLocalRangeMin(value);
+      const filtered = filterNumericInput(value);
+      setLocalRangeMin(filtered);
       debouncedRangeUpdate({
-        rangeMin: value,
+        rangeMin: filtered,
         rangeMax: localRangeMaxRef.current,
       });
     },
@@ -519,10 +521,11 @@ function AmountCard() {
 
   const handleRangeMaxChange = useCallback(
     (value: string) => {
-      setLocalRangeMax(value);
+      const filtered = filterNumericInput(value);
+      setLocalRangeMax(filtered);
       debouncedRangeUpdate({
         rangeMin: localRangeMinRef.current,
-        rangeMax: value,
+        rangeMax: filtered,
       });
     },
     [debouncedRangeUpdate],
@@ -668,7 +671,8 @@ function AmountCard() {
                 <Input
                   testID="bulk-send-input"
                   flex={1}
-                  {...getAmountInputProps(localRangeMin, handleRangeMinChange)}
+                  value={localRangeMin}
+                  onChangeText={handleRangeMinChange}
                   placeholder="0"
                   keyboardType="decimal-pad"
                   containerProps={{
@@ -726,7 +730,8 @@ function AmountCard() {
                 <Input
                   testID="bulk-send-input"
                   flex={1}
-                  {...getAmountInputProps(localRangeMax, handleRangeMaxChange)}
+                  value={localRangeMax}
+                  onChangeText={handleRangeMaxChange}
                   placeholder="0"
                   keyboardType="decimal-pad"
                   containerProps={{
@@ -1139,9 +1144,8 @@ function TransferInfoListSection() {
                   return (
                     <Input
                       testID="bulk-send-input"
-                      {...getAmountInputProps(transfer.amount, (value) =>
-                        handleAmountChange(index, value),
-                      )}
+                      value={transfer.amount}
+                      onChangeText={(value) => handleAmountChange(index, value)}
                       placeholder="0"
                       keyboardType="decimal-pad"
                       textAlign="right"

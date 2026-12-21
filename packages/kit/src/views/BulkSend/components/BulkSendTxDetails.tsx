@@ -9,7 +9,6 @@ import {
   type IYStackProps,
   Icon,
   IconButton,
-  Input,
   NumberSizeableText,
   SizableText,
   Skeleton,
@@ -21,9 +20,9 @@ import {
   YStack,
   useMedia,
 } from '@onekeyhq/components';
-import { getAmountInputProps } from '@onekeyhq/components/src/forms/AutoSizeInput/amountEditor';
 import type { IInputAddOnProps } from '@onekeyhq/components/src/forms/Input/InputAddOnItem';
 import { ANIMATE_ONLY_TRANSFORM } from '@onekeyhq/components/src/utils/animationConstants';
+import { KeypadInput } from '@onekeyhq/kit/src/components/AmountInput/KeypadInput';
 import type { ITransferInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -34,6 +33,8 @@ import {
   type ITransferInfoErrors,
 } from '@onekeyhq/shared/types/bulkSend';
 import type { IToken } from '@onekeyhq/shared/types/token';
+
+import { filterNumericInput } from '../utils';
 
 import { useBulkSendAmountKeypadField } from './BulkSendAmountKeypad/bulkSendAmountKeypadStore';
 
@@ -149,8 +150,9 @@ function TransferListItemBase({
 
   const handleAmountChange = useCallback(
     (text: string) => {
+      const filteredText = filterNumericInput(text);
       if (onAmountChangeByIndex && indices?.length === 1) {
-        onAmountChangeByIndex(indices[0], text);
+        onAmountChangeByIndex(indices[0], filteredText);
       }
     },
     [onAmountChangeByIndex, indices],
@@ -197,13 +199,14 @@ function TransferListItemBase({
               {...(platformEnv.isNative && { open: false })}
             />
           ) : null}
-          <Input
+          <KeypadInput
             testID="bulk-send-render-amount-input"
             width={INPUT_WIDTH}
-            {...getAmountInputProps(amount, handleAmountChange)}
-            {...amountKeypadField}
+            value={amount}
+            onChangeText={handleAmountChange}
             placeholder="0"
             keyboardType="decimal-pad"
+            keypad={amountKeypadField}
             addOns={inputAddOns}
             textAlign="right"
             containerProps={{

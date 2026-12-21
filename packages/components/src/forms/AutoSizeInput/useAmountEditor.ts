@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 
-import { AMOUNT_KEYPAD_INPUT_PROPS, editAmount } from './amountEditor';
+import { editAmount } from './amountEditor';
 
 import type {
   IAmountEdit,
@@ -11,10 +11,10 @@ import type {
   IAmountKeypadAction,
   IAmountSelection,
 } from './amountEditor';
-import type { TextInputSelectionChangeEvent } from 'react-native';
 
 type IEditOptions = IAmountEditOptions & {
   accept?: (value: string) => boolean;
+  replaceAll?: boolean;
 };
 
 type ISelection = IAmountSelection & { value: string };
@@ -25,8 +25,6 @@ type IAmountSource = string | (() => string);
 type IEditState = {
   committed: string;
   selection?: ISelection;
-  pending?: string;
-  mapOffset?: (offset: number) => number;
 };
 
 // Invalidate queued callbacks on a lock, unmount or change of editing
@@ -49,58 +47,60 @@ export function useAmountEditSession(
     };
   }, [session]);
   return useCallback(
-    () => session.enabled && active.current === session,
+    () =>
+      session.enabled &&
+      active.current === session &&
+      session.locale === appLocale.intl.locale,
     [session],
   );
 }
 
-export function useAmountEditor(value: string, controlSelection = false) {
+export function useAmountEditor(
+  value: string,
+  { selectAll = false, synchronous = false } = {},
+) {
   const fieldRef = useRef<{ focus: () => void; blur: () => void } | null>(null);
   const blur = useCallback(() => fieldRef.current?.blur(), []);
   // Overlay taps, hardware keys and paste share one accepted value and
   // selection. Either input surface may still be rendering an older amount.
-  const state = useRef<IEditState>({ committed: value });
+  const state = useRef<IEditState>({
+    committed: value,
+    selection: selectAll ? { value, start: 0, end: value.length } : undefined,
+  });
   // Keep callbacks from earlier renders valid until the form replaces
   // the amount. Returning to the same digits must not revive an old callback.
   const snapshot = useMemo(() => ({ value }), [value]);
   const active = useRef(new WeakSet<typeof snapshot>());
   const awaitingEcho = useRef<string[]>([]);
+  // Synchronous forms may silently decline an edit by rendering the old
+  // value. Keep their last real selection until the next controlled echo.
+  const beforeEdit = useRef<ISelection | undefined>(undefined);
   const [range, setRange] = useState<ISelection>();
   const [revision, setRevision] = useState(0);
-  const [decimalSelected, setDecimalSelected] = useState(false);
-  const update = useCallback(
-    (next?: ISelection, native?: Pick<IEditState, 'pending' | 'mapOffset'>) => {
-      state.current = {
-        committed: state.current.committed,
-        selection: next,
-        ...native,
-      };
-      setRange(next);
-      setDecimalSelected(false);
-      // Also collapse a native selection after replacing it with identical text.
-      setRevision((previous) => previous + 1);
-    },
-    [],
+  const [decimalSelected, setDecimalSelected] = useState(
+    selectAll && value.includes('.'),
   );
+  const update = useCallback((next?: ISelection) => {
+    state.current = {
+      committed: state.current.committed,
+      selection: next,
+    };
+    setRange(next);
+    setDecimalSelected(!!next?.value.slice(next.start, next.end).includes('.'));
+    // Also collapse a native selection after replacing it with identical text.
+    setRevision((previous) => previous + 1);
+  }, []);
   const reset = useCallback(() => {
     // Send also clears its selection when deleting the last digit.
     awaitingEcho.current = awaitingEcho.current.at(-1) === '' ? [''] : [];
     update();
   }, [update]);
-  const onNativeChange = useCallback(
-    (text: string, mapOffset?: (offset: number) => number) => {
-      const previous = state.current.selection;
-      const suffix = previous ? previous.value.length - previous.end : 0;
-      const caret = Math.max(0, text.length - suffix);
-      update(
-        { value: text, start: caret, end: caret },
-        { pending: text, mapOffset },
-      );
-    },
-    [update],
-  );
   useLayoutEffect(() => {
     const { committed, selection } = state.current;
+    if (synchronous && committed === value && awaitingEcho.current.length) {
+      awaitingEcho.current = [];
+      update(beforeEdit.current);
+    }
     if (committed !== value) {
       const echoed = awaitingEcho.current.lastIndexOf(value);
       if (echoed >= 0) {
@@ -119,43 +119,25 @@ export function useAmountEditor(value: string, controlSelection = false) {
       }
     }
     active.current.add(snapshot);
-  }, [snapshot, update, value]);
-  const onSelection = useCallback(
-    (event: ISelection) => {
-      // A queued callback can outlive the render that registered it.
-      const {
-        committed,
-        pending,
-        mapOffset,
-        selection: current,
-      } = state.current;
-      if (event.value !== committed && event.value !== pending) return;
-      const text = pending ?? committed;
-      if (current && current.value !== text) return;
-      // Only the selection paired with the raw native edit needs mapping.
-      // Editor renders alone do not mean the form has echoed the edit.
-      const next = {
-        value: text,
-        start: mapOffset ? mapOffset(event.start) : event.start,
-        end: mapOffset ? mapOffset(event.end) : event.end,
-      };
-      state.current.mapOffset = undefined;
-      if (next.start < 0 || next.start > next.end || next.end > text.length)
-        return;
-      if (current?.start === next.start && current.end === next.end) return;
-      state.current.selection = next;
-      // RN TextInput needs to echo the live selection. AutoSizeInput owns
-      // its native range and only needs a caret after a keypad edit.
-      if (controlSelection) setRange(next);
-      const includesDecimal = text.slice(next.start, next.end).includes('.');
-      if (
-        includesDecimal !==
-        !!current?.value.slice(current.start, current.end).includes('.')
-      )
-        setDecimalSelected(includesDecimal);
-    },
-    [controlSelection],
-  );
+  }, [snapshot, update, value, synchronous, revision]);
+  const onSelection = useCallback((event: ISelection) => {
+    // A queued callback can outlive the render that registered it.
+    const { committed, selection: current } = state.current;
+    if (event.value !== committed || (current && current.value !== committed))
+      return;
+    const next = event;
+    const text = event.value;
+    if (next.start < 0 || next.start > next.end || next.end > text.length)
+      return;
+    if (current?.start === next.start && current.end === next.end) return;
+    state.current.selection = next;
+    const includesDecimal = text.slice(next.start, next.end).includes('.');
+    if (
+      includesDecimal !==
+      !!current?.value.slice(current.start, current.end).includes('.')
+    )
+      setDecimalSelected(includesDecimal);
+  }, []);
 
   const apply = useCallback(
     (
@@ -163,7 +145,7 @@ export function useAmountEditor(value: string, controlSelection = false) {
       edit: IAmountEdit,
       options?: IEditOptions,
     ): IAmountKeyResult => {
-      const { committed, pending, selection: current } = state.current;
+      const { committed, selection: current } = state.current;
       const live = typeof source === 'function';
       const valueAtEvent = live ? source() : source;
       if (!active.current.has(snapshot)) return { status: 'rejected' };
@@ -171,18 +153,21 @@ export function useAmountEditor(value: string, controlSelection = false) {
         !live &&
         valueAtEvent !== snapshot.value &&
         valueAtEvent !== committed &&
-        valueAtEvent !== pending &&
         valueAtEvent !== current?.value
       )
         return { status: 'rejected' };
       const selection =
         live && current?.value !== valueAtEvent ? undefined : current;
-      const text =
-        selection?.value ?? (live ? valueAtEvent : (pending ?? committed));
-      const result = editAmount(text, selection, edit, options);
+      const text = selection?.value ?? (live ? valueAtEvent : committed);
+      const target =
+        options?.replaceAll && !awaitingEcho.current.length
+          ? { start: 0, end: text.length }
+          : selection;
+      const result = editAmount(text, target, edit, options);
       if (result.status === 'accepted') {
         if (options?.accept && !options.accept(result.value))
           return { status: 'rejected' };
+        if (!awaitingEcho.current.length) beforeEdit.current = current;
         // Batched edits can return to the original amount without a render.
         if (result.value === committed) awaitingEcho.current = [];
         else awaitingEcho.current.push(result.value);
@@ -213,7 +198,6 @@ export function useAmountEditor(value: string, controlSelection = false) {
       blur,
       applyKey,
       applyPaste,
-      onNativeChange,
       onSelection,
       reset,
       decimalSelected,
@@ -227,7 +211,6 @@ export function useAmountEditor(value: string, controlSelection = false) {
     [
       applyKey,
       applyPaste,
-      onNativeChange,
       blur,
       decimalSelected,
       onSelection,
@@ -240,19 +223,3 @@ export function useAmountEditor(value: string, controlSelection = false) {
 }
 
 export type IAmountEditor = ReturnType<typeof useAmountEditor>;
-
-export function useAmountInputEditor(value: string) {
-  const editor = useAmountEditor(value, true);
-  const { onSelection, selection } = editor;
-  const inputProps = useMemo(
-    () => ({
-      ...AMOUNT_KEYPAD_INPUT_PROPS,
-      autoScrollToTop: false,
-      selection,
-      onSelectionChange: ({ nativeEvent }: TextInputSelectionChangeEvent) =>
-        onSelection({ value, ...nativeEvent.selection }),
-    }),
-    [onSelection, selection, value],
-  );
-  return useMemo(() => ({ editor, inputProps }), [editor, inputProps]);
-}

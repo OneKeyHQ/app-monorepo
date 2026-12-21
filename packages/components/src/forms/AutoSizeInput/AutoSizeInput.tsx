@@ -183,6 +183,8 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeFieldProps>(
       autoFocus,
       height,
       autoSize = true,
+      textAlign,
+      fontWeight,
       maxDecimals,
       trimExcessZeros,
       fontSize,
@@ -429,11 +431,12 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeFieldProps>(
         accessibilityLabel={accessibilityLabel}
         autoFocus={autoFocus}
         ref={inputRef}
-        preserveDecimalSeparators
-        keyboardType={keyboardType ?? 'decimal-pad'}
+        // Request the browser keypad without normalizing locale punctuation
+        // in Input before the amount editor receives the actual text.
+        inputMode={keyboardType === 'number-pad' ? 'numeric' : 'decimal'}
         editable={editable}
         fontSize={effectiveFontSize}
-        fontWeight={autoSize ? '500' : '600'}
+        fontWeight={autoSize ? '500' : (fontWeight ?? '600')}
         fontFamily={fontFamily}
         color={showAnimatedInput ? 'transparent' : '$text'}
         unstyled
@@ -454,7 +457,7 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeFieldProps>(
         }
         value={value}
         onChangeText={handleText}
-        textAlign={autoSize ? desktopAmountTextAlign : 'left'}
+        textAlign={autoSize ? desktopAmountTextAlign : (textAlign ?? 'left')}
         containerProps={containerProps}
         selectionColor={selectionColor}
         cursorColor={selectionColor}

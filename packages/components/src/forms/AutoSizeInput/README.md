@@ -43,6 +43,17 @@ French narrow non-breaking space (U+202F) and Russian non-breaking space
 
 ## Where the rules apply
 
+Only `AutoSizeInput` and its in-app keypads opt in. The base `Input`, ordinary
+`AmountInput` fields, Bulk Send's desktop table and Perps fields outside
+a keypad provider keep their existing editing behavior. This also preserves
+the system keyboard on iPad where Bulk Send has no in-app keypad.
+
+Bulk Send and Perps use fixed font sizes and instant edits on their in-app
+keypads. Each field supplies one editor for the visible keys, hardware keys
+and paste. Nitro owns the live selection. Its focus callback carries no
+layout information, so the surrounding React Native view supplies the
+measurement for scrolling. Dismissal blurs the editor's native field.
+
 - Only parse external text. The model, keypad actions, asset conversions,
   presets, quotes and transaction code use canonical dot decimals. A canonical
   string must never re-enter the localized parser. For example, repeatedly
@@ -51,14 +62,15 @@ French narrow non-breaking space (U+202F) and Russian non-breaking space
   joining the selection. Replacing the 2 in `123` with `05` produces `1053`.
   Replacing the entire field with `05` fails. A leading local decimal is
   displayed with a zero. A standalone decimal is a key, not a payment.
-- Send, Headless Buy and Perps use `applyPaste` at the caret or selected
+- Send, Headless Buy, Bulk Send and Perps use `applyPaste` at the caret or selected
   range. Pasting `9` into `1|23` produces `1923`, over the middle digit
   produces `193`, and over all digits produces `9`. Check precision on the
   joined value. Buy accepts `1.2300` as `1.23` but rejects `1.239` at two
   decimals. Only redundant trailing zeros may be removed. Do not round an
   edit with the standalone `parseAmountText` helper or use floating point.
-- System input, Bulk Send and Perps fields must receive original separators
-  before the generic decimal keyboard can replace a comma. Perps quantity,
+- Web AutoSizeInput requests a decimal keyboard via `inputMode` so it receives
+  the original separators. Native keypad fields receive the original paste
+  directly from the SDK. Perps quantity,
   limit and take-profit/stop-loss prices share the separator convention.
   Keep instrument precision, significant digits, price validation and
   trigger checks separate. Signed return percentages and integer fields
@@ -75,12 +87,13 @@ Run from the repository root.
 ```sh
 yarn jest --runTestsByPath \
   packages/components/src/forms/AutoSizeInput/{amountEditor.test.ts,amountInputTextUtils.test.ts,AutoSizeInput.native.test.tsx,FixedAmountInput.native.test.tsx,useWebAmountEditing.test.tsx} \
-  packages/components/src/forms/Input/decimalInput.test.tsx \
   packages/kit/src/components/AmountInput/AmountInput.selection.test.tsx \
   packages/kit/src/components/AmountKeypad/amountKeypadRules.test.ts \
   packages/kit/src/views/BulkSend/components/BulkSendAmountKeypad/bulkSendAmountKeypadStore.test.ts \
   packages/kit/src/views/Perp/pages/PerpSimpleOrder.test.tsx \
   packages/kit/src/views/Perp/components/Simple/SimpleOrderTypeDialog.test.tsx \
+  packages/kit/src/views/Perp/components/TradingPanel/inputs/SizeInput.test.tsx \
+  packages/kit/src/views/Perp/layouts/PerpMobilePagerLayout.test.tsx \
   packages/shared/src/utils/perpsUtils.test.ts
 ```
 

@@ -68,8 +68,6 @@ export type IInputProps = {
   leftAddOnProps?: IInputAddOnProps;
   addOns?: IInputAddOnProps[];
   allowClear?: boolean; // add clear button when controlled value is not empty
-  /** The amount parser needs the complete input to distinguish decimal and grouping marks. */
-  preserveDecimalSeparators?: boolean;
   allowPaste?: boolean; // add paste button
   allowScan?: boolean; // add scan button
   startScanQrCode?: (params: {
@@ -291,7 +289,6 @@ function BaseInput(
     value,
     onPaste: onPasteProps,
     onChangeText,
-    preserveDecimalSeparators,
     keyboardType,
     InputComponentStyle,
     autoFocusDelayMs,
@@ -585,9 +582,7 @@ function BaseInput(
           {...props}
           onPaste={platformEnv.isNative ? onPaste : undefined}
           onChangeText={
-            isNumberKeyboardType && !preserveDecimalSeparators
-              ? onNumberPadChangeText
-              : onChangeText
+            isNumberKeyboardType ? onNumberPadChangeText : onChangeText
           }
           allowFontScaling={false}
         />

@@ -62,6 +62,8 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeFieldProps>(
       autoFocus,
       height,
       autoSize = true,
+      textAlign,
+      fontWeight,
       maxDecimals,
       trimExcessZeros,
       maxFontSize,
@@ -168,7 +170,7 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeFieldProps>(
         keypadAutoFocus={autoFocus}
         key={keypadState ? keypadRole : 'input'}
         {...keypad}
-        contentCentered={!fixed}
+        contentCentered={!fixed || textAlign === 'center'}
         style={fieldStyle}
         mostRecentEventCount={keypadState ? undefined : mostRecentEventCount}
         text={keypadState ? undefined : formatAmountInput(value)}
@@ -177,9 +179,9 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeFieldProps>(
         suffix={inlineTokenSymbol ?? ''}
         fontSize={maxFontSize}
         minFontSize={minFontSize}
-        textAlign={fixed ? 'left' : autoSizeTextAlign}
+        textAlign={fixed ? (textAlign ?? 'left') : autoSizeTextAlign}
         fontFamily={fontFamily}
-        fontWeight={fixed ? '600' : '500'}
+        fontWeight={fixed ? (fontWeight ?? '600') : '500'}
         editable={keypadInput && onExternalInput ? true : (editable ?? true)}
         keyboardType={mapAutoSizeKeyboardType(keyboardType ?? 'decimal-pad')}
         keyboardAppearance={/dark/.test(themeName) ? 'dark' : 'light'}
@@ -199,7 +201,11 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeFieldProps>(
         }
         showBorder={false}
         inputBackgroundColor={backgroundColor}
-        contentAutoWidth={!fixed}
+        contentAutoWidth={
+          !fixed ||
+          (textAlign === 'center' &&
+            Boolean(currencyLabel || inlineTokenSymbol))
+        }
         onChangeText={
           keypadState
             ? undefined

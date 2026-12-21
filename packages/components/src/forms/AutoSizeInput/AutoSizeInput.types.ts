@@ -1,6 +1,7 @@
 import type { IAmountEditor } from './useAmountEditor';
 import type { IAutoSizeExternalInput } from './useAutoSizeKeypad';
 import type { IInputProps } from '../Input';
+import type { GestureResponderEvent, HostInstance } from 'react-native';
 
 export type { IAutoSizeExternalInput };
 
@@ -20,6 +21,11 @@ export type IAutoSizeInputProps = {
   // False keeps fontSize fixed and scrolls long amounts horizontally.
   autoSize?: boolean;
   animated?: boolean;
+  textAlign?: 'left' | 'center' | 'right';
+  fontWeight?: '400' | '500' | '600';
+  // Nitro focus events carry no RN target. Measure the field's host instead.
+  onKeypadFocus?: (host: HostInstance | null) => void;
+  onTouchStart?: (event: GestureResponderEvent) => void;
   fontSize?: number;
   minFontSize?: number;
   maxFontSize?: number;

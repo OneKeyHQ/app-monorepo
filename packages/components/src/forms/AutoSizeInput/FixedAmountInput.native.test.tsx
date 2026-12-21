@@ -35,7 +35,12 @@ jest.mock('../../primitives/Haptics', () => ({
   },
 }));
 jest.mock('../../primitives/Stack', () => ({
-  Stack: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
+  Stack: ({
+    children,
+    ref,
+  }: React.PropsWithChildren<{ ref?: React.Ref<HTMLDivElement> }>) => (
+    <div ref={ref}>{children}</div>
+  ),
 }));
 jest.mock('../../primitives/SizeableText', () => ({ SizableText: 'span' }));
 jest.mock('../../hooks/useStyle', () => ({
@@ -113,6 +118,37 @@ it('keeps the form in charge of focus with fixed instant digits', () => {
   view.rerender(<Field autoFocus />);
   expect(mockField.keypadAutoFocus).toBe(true);
 });
+
+it.each(['right', 'center'] as const)(
+  'preserves %s alignment and measures the native keypad host',
+  (textAlign) => {
+    const { result } = renderHook(() => useAmountEditor('123'));
+    const focus = jest.fn();
+    render(
+      <AutoSizeInput
+        autoSize={false}
+        animated={false}
+        autoFocus={false}
+        value="123"
+        editor={result.current}
+        onKeypadFocus={focus}
+        textAlign={textAlign}
+        fontSize={16}
+        fontWeight="400"
+      />,
+    );
+    expect(mockField).toMatchObject({
+      textAlign,
+      fontSize: 16,
+      minFontSize: 16,
+      fontWeight: '400',
+      keypadAutoFocus: false,
+      keypadState: { animated: false },
+    });
+    act(() => mockField.onFocus?.());
+    expect(focus).toHaveBeenCalledWith(expect.any(HTMLDivElement));
+  },
+);
 
 it('edits a selected range and preserves pasted zeros and caret position', () => {
   render(<Field />);

@@ -18,6 +18,7 @@ import {
 } from '@onekeyhq/components';
 import type {
   IAmountEditor,
+  IAutoSizeInputProps,
   IImageProps,
   IInputProps,
   IInputRef,
@@ -25,10 +26,6 @@ import type {
   IStackProps,
   IXStackProps,
 } from '@onekeyhq/components';
-import {
-  formatAmountInput,
-  parseEditedAmount,
-} from '@onekeyhq/components/src/forms/AutoSizeInput/amountEditor';
 import { getSharedInputStyles } from '@onekeyhq/components/src/forms/Input/sharedStyles';
 import type { IFormFieldProps } from '@onekeyhq/components/src/forms/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -38,7 +35,10 @@ import type { NUMBER_FORMATTER } from '@onekeyhq/shared/src/utils/numberUtils';
 import { LetterAvatar } from '../LetterAvatar';
 import { SpinningIcon } from '../SpinningIcon';
 
-export type IFixedAmountKeypad = {
+export type IFixedAmountKeypad = Pick<
+  IAutoSizeInputProps,
+  'onTouchStart' | 'onKeypadFocus' | 'onExternalInput'
+> & {
   editor: IAmountEditor;
   maxDecimals?: number;
   onFocus?: () => void;
@@ -180,13 +180,14 @@ export function AmountInput({
 
   const handleChangeText = useCallback(
     (text: string) => {
-      const amount = parseEditedAmount(text);
-      if (amount !== undefined) onChange?.(amount);
+      // Keep compatibility with Chinese keyboard input
+      // Replace the Chinese full-width period with the standard period
+      const sanitizedText = text.replace('。', '.');
+      onChange?.(sanitizedText);
     },
     [onChange],
   );
 
-  const displayValue = formatAmountInput(value ?? '');
   const InputElement = useMemo(() => {
     if (inputProps?.loading)
       return (
@@ -236,7 +237,6 @@ export function AmountInput({
         autoComplete="off"
         textContentType="none"
         keyboardType="decimal-pad"
-        preserveDecimalSeparators
         height="$11"
         fontSize={getFontSize('$heading3xl')}
         fontWeight="600"
@@ -247,32 +247,31 @@ export function AmountInput({
           mt: '$1.5',
           borderWidth: 0,
         }}
-        value={displayValue}
-        onChangeText={handleChangeText}
+        value={value}
+        onChangeText={platformEnv.isNative ? onChange : handleChangeText}
         // maybe should replace with ref.current.setNativeProps({ selection })
         {...inputProps}
-        {...(platformEnv.isNativeAndroid &&
-          !inputProps?.selection && {
-            selection: caretAtEnd
-              ? { start: value?.length ?? 0, end: value?.length ?? 0 }
-              : { start: selection.start, end: selection.end },
-            onSelectionChange: (event) => {
-              setSelection({ ...event.nativeEvent.selection, amount: value });
-              inputProps?.onSelectionChange?.(event);
-            },
-            onFocus: (event) => {
-              setSelection({
-                start: value?.length ?? 0,
-                end: value?.length ?? 0,
-                amount: value,
-              });
-              inputProps?.onFocus?.(event);
-            },
-            onBlur: (event) => {
-              setSelection({ start: 0, end: 0 });
-              inputProps?.onBlur?.(event);
-            },
-          })}
+        {...(platformEnv.isNativeAndroid && {
+          selection: caretAtEnd
+            ? { start: value?.length ?? 0, end: value?.length ?? 0 }
+            : { start: selection.start, end: selection.end },
+          onSelectionChange: (event) => {
+            setSelection({ ...event.nativeEvent.selection, amount: value });
+            inputProps?.onSelectionChange?.(event);
+          },
+          onFocus: (event) => {
+            setSelection({
+              start: value?.length ?? 0,
+              end: value?.length ?? 0,
+              amount: value,
+            });
+            inputProps?.onFocus?.(event);
+          },
+          onBlur: (event) => {
+            setSelection({ start: 0, end: 0 });
+            inputProps?.onBlur?.(event);
+          },
+        })}
       />
     );
   }, [
@@ -281,7 +280,6 @@ export function AmountInput({
     value,
     onChange,
     handleChangeText,
-    displayValue,
     selection,
     caretAtEnd,
   ]);

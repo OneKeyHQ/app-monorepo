@@ -1217,7 +1217,7 @@ function SimpleOrderContent() {
               pt: compactLayout ? compactGap : '$3',
             }}
           >
-            {/* Keep the animated amount attached to one native parent during Android teardown. */}
+            {/* Keep the amount attached to one native parent during Android teardown. */}
             <YStack
               collapsable={platformEnv.isNativeAndroid ? false : undefined}
               flexGrow={1}
@@ -1231,7 +1231,9 @@ function SimpleOrderContent() {
                   testID="perps-simple-amount"
                   {...amountKeypad.inputProps}
                   inputAnimation={
-                    scopedDraft?.source === 'percent' ? 'instant' : 'typing'
+                    platformEnv.isNative || scopedDraft?.source === 'percent'
+                      ? 'instant'
+                      : 'typing'
                   }
                   inlineTextAlignMode="center"
                   value={amount}
