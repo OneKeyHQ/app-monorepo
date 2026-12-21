@@ -325,6 +325,7 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
   });
   jest.spyOn(service, 'getClient').mockResolvedValue(client);
   return {
+    client,
     service,
     post,
     proxyRPCCall,
@@ -1763,6 +1764,36 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       },
     };
   }
+
+  it('rejects a failed TWAP review build and accepts a successful retry without creating a draft', async () => {
+    const { service, client, post, ordersById } = createService();
+    const params = buildRegistrationParams();
+    jest.spyOn(client, 'get').mockResolvedValue({
+      data: { data: { isApproved: true } },
+    });
+    const error = new OneKeyServerApiError({
+      code: 422,
+      message: 'Account not supported',
+    });
+    post
+      .mockRejectedValueOnce(error)
+      .mockResolvedValueOnce({ data: { data: {} } })
+      .mockResolvedValueOnce(buildCreateResponse(params));
+
+    await expect(service.prepareTwapReviewPlan(params)).rejects.toBe(error);
+    await expect(service.prepareTwapReviewPlan(params)).rejects.toThrow(
+      'TWAP create transaction is missing',
+    );
+    const plan = await service.prepareTwapReviewPlan(params);
+    expect(plan.preBuiltCreate.tx.to).toBe(COMPOSABLE_COW_ADDRESS);
+    expect(plan.needsApprove).toBe(false);
+    expect(post.mock.calls.map(([url]) => url)).toEqual([
+      '/swap/v1/build-tx',
+      '/swap/v1/build-tx',
+      '/swap/v1/build-tx',
+    ]);
+    expect(ordersById.size).toBe(0);
+  });
 
   it('passes account eligibility to build-tx and propagates a rejection without creating a draft', async () => {
     const { service, post, ordersById, getDelegationCode } = createService();

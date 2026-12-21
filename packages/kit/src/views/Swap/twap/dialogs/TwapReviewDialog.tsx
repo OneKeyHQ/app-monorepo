@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -24,6 +31,7 @@ import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms'
 import type { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { IWrappedInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
@@ -33,7 +41,6 @@ import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { IFeeInfoUnit } from '@onekeyhq/shared/types/fee';
 import { COMPOSABLE_COW_POLLER_ADDRESS } from '@onekeyhq/shared/types/swap/twapTypes';
 import type {
-  ISwapTwapBuildTxResult,
   ISwapTwapLocalOrder,
   ISwapTwapQuoteResult,
 } from '@onekeyhq/shared/types/swap/twapTypes';
@@ -51,6 +58,10 @@ import { PreSwapTipInfo } from '../../components/PreSwapTipInfo';
 import PreSwapTokenItem from '../../components/PreSwapTokenItem';
 import { SwapProviderMirror } from '../../pages/SwapProviderMirror';
 import { resolveQuoteShowTip } from '../../utils/quoteShowTipUtils';
+import {
+  ESwapReviewRebuildPhase,
+  isSwapReviewConfirmBlocked,
+} from '../../utils/swapReviewRebuildStateMachine';
 import {
   type ITwapFeePresetIndex,
   getSafeTwapErrorToastTitle,
@@ -90,7 +101,15 @@ interface ITwapExecutionPlan {
   requiredApproveAmount: string;
   wrappedToken?: ISwapToken;
   effectiveSellToken: ISwapToken;
-  preBuiltCreate?: ISwapTwapBuildTxResult;
+}
+
+function hasAutoToast(error: unknown) {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'autoToast' in error &&
+    error.autoToast === true
+  );
 }
 
 const STEP_TYPE_BY_KIND: Record<ITwapInternalStepKind, ESwapStepType> = {
@@ -167,7 +186,9 @@ function TwapReviewDialogContent({
     ],
   );
 
-  const [preparing, setPreparing] = useState(true);
+  const [phase, setPhase] = useState(
+    ESwapReviewRebuildPhase.PreparingExecution,
+  );
   const [executing, setExecuting] = useState(false);
   const [feePresetIndex, setFeePresetIndex] = useState<ITwapFeePresetIndex>(1);
   const [gasShortfallInfo, setGasShortfallInfo] = useState<
@@ -214,10 +235,10 @@ function TwapReviewDialogContent({
     };
   }, [sessionId]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     let cancelled = false;
     void (async () => {
-      setPreparing(true);
+      setPhase(ESwapReviewRebuildPhase.PreparingExecution);
       let prepared;
       try {
         prepared = await backgroundApiProxy.serviceSwap.prepareTwapReviewPlan({
@@ -233,8 +254,12 @@ function TwapReviewDialogContent({
           accountId: snapshot.accountId,
         });
       } catch (err) {
-        if (!cancelled && mountedRef.current) {
-          setPreparing(false);
+        if (cancelled || !mountedRef.current) {
+          errorToastUtils.toastIfErrorDisable(err);
+          return;
+        }
+        setPhase(ESwapReviewRebuildPhase.Error);
+        if (!hasAutoToast(err)) {
           Toast.error({
             title: getSafeTwapErrorToastTitle(
               err,
@@ -244,6 +269,7 @@ function TwapReviewDialogContent({
         }
         return;
       }
+      if (cancelled || !mountedRef.current) return;
       const {
         wrappedToken: resolvedWrapped,
         effectiveSellToken: resolvedSellToken,
@@ -420,20 +446,16 @@ function TwapReviewDialogContent({
             ]
           : []),
         ...(needsApprove ? [estimateApproveFees()] : []),
-        ...(preBuiltCreate
-          ? [
-              estimateSingleTx({
-                networkId,
-                accountId: snapshot.accountId,
-                encodedTx: {
-                  from: snapshot.userAddress,
-                  to: preBuiltCreate.tx.to,
-                  data: preBuiltCreate.tx.data,
-                  value: preBuiltCreate.tx.value,
-                },
-              }),
-            ]
-          : []),
+        estimateSingleTx({
+          networkId,
+          accountId: snapshot.accountId,
+          encodedTx: {
+            from: snapshot.userAddress,
+            to: preBuiltCreate.tx.to,
+            data: preBuiltCreate.tx.data,
+            value: preBuiltCreate.tx.value,
+          },
+        }),
       ]);
 
       let shortfall: { symbol: string; requiredReserve: string } | undefined;
@@ -505,7 +527,6 @@ function TwapReviewDialogContent({
         requiredApproveAmount,
         wrappedToken: resolvedWrapped,
         effectiveSellToken: resolvedSellToken,
-        preBuiltCreate,
       });
       setEstimatedFiatFee(
         hasFeeEstimate && totalFiatFee.gt(0)
@@ -518,7 +539,7 @@ function TwapReviewDialogContent({
           : undefined,
       );
       setGasShortfallInfo(shortfall);
-      setPreparing(false);
+      setPhase(ESwapReviewRebuildPhase.Ready);
     })();
     return () => {
       cancelled = true;
@@ -569,6 +590,8 @@ function TwapReviewDialogContent({
     snapshot.toToken,
   ]);
 
+  const confirmBlocked =
+    executing || isSwapReviewConfirmBlocked(phase) || Boolean(gasShortfallInfo);
   const steps = useMemo<ISwapStep[]>(
     () =>
       plan.kinds.map((kind) => {
@@ -598,10 +621,11 @@ function TwapReviewDialogContent({
                   id: ETranslations.swap_process_sign_and_sent_tx,
                 })
               : '',
-          canRetry: status === ESwapStepStatus.FAILED,
+          canRetry: !confirmBlocked && status === ESwapStepStatus.FAILED,
         };
       }),
     [
+      confirmBlocked,
       effectiveSellToken.symbol,
       intl,
       plan.kinds,
@@ -611,7 +635,7 @@ function TwapReviewDialogContent({
   );
 
   const executeSteps = useCallback(async () => {
-    if (executing || preparing || gasShortfallInfo) return;
+    if (confirmBlocked) return;
     setExecuting(true);
 
     let activeKind: ITwapInternalStepKind | undefined;
@@ -778,10 +802,7 @@ function TwapReviewDialogContent({
             : ESwapStepStatus.FAILED,
         }));
       }
-      if (
-        !cancelledByUser &&
-        (err as { autoToast?: boolean } | undefined)?.autoToast !== true
-      ) {
+      if (!cancelledByUser && !hasAutoToast(err)) {
         Toast.error({
           title: getSafeTwapErrorToastTitle(
             err,
@@ -795,15 +816,13 @@ function TwapReviewDialogContent({
       }
     }
   }, [
+    confirmBlocked,
     effectiveReceivingAddress,
-    executing,
     feePresetIndex,
-    gasShortfallInfo,
     intl,
     networkId,
     onOrderCreated,
     plan,
-    preparing,
     sessionId,
     snapshot,
     stepStatuses,
@@ -846,9 +865,14 @@ function TwapReviewDialogContent({
       ?.label ?? intl.formatMessage({ id: ETranslations.transaction_normal });
 
   const renderNetworkFeeValue = () => {
-    if (preparing) {
+    if (phase === ESwapReviewRebuildPhase.PreparingExecution) {
       return <Skeleton width={64} height={18} />;
     }
+    // Keep the preset selector available without showing the previous preset's fee.
+    const fee =
+      phase === ESwapReviewRebuildPhase.Error
+        ? '--'
+        : (estimatedFiatFee ?? estimatedNativeFee ?? '--');
     if (estimatedFiatFee) {
       return (
         <XStack alignItems="center" gap="$2">
@@ -883,14 +907,12 @@ function TwapReviewDialogContent({
             formatter="value"
             formatterOptions={{ currency: settings.currencyInfo.symbol }}
           >
-            {estimatedFiatFee}
+            {fee}
           </NumberSizeableText>
         </XStack>
       );
     }
-    return (
-      <SizableText size="$bodyMd">{estimatedNativeFee ?? '--'}</SizableText>
-    );
+    return <SizableText size="$bodyMd">{fee}</SizableText>;
   };
 
   if (resolvedQuoteShowTip && !tipConfirmed) {
@@ -1020,8 +1042,8 @@ function TwapReviewDialogContent({
         testID="swap-twap-confirm-btn"
         variant="primary"
         size={platformEnv.isNative ? 'large' : 'medium'}
-        loading={executing || preparing}
-        disabled={executing || preparing || Boolean(gasShortfallInfo)}
+        loading={executing}
+        disabled={confirmBlocked}
         onPress={() => {
           void executeSteps();
         }}

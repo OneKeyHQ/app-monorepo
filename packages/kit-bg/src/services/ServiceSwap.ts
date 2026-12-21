@@ -6431,23 +6431,18 @@ export default class ServiceSwap extends ServiceBase {
       needsApprove = false;
     }
 
-    let preBuiltCreate: ISwapTwapBuildTxResult | undefined;
-    try {
-      preBuiltCreate = await this.buildTwapCreateTx({
-        quote,
-        fromToken,
-        toToken,
-        fromTokenAmount,
-        numberOfParts,
-        timeBetweenParts,
-        priceProtectionPercent,
-        userAddress,
-        receivingAddress,
-        accountId,
-      });
-    } catch {
-      preBuiltCreate = undefined;
-    }
+    const preBuiltCreate = await this.buildTwapCreateTx({
+      quote,
+      fromToken,
+      toToken,
+      fromTokenAmount,
+      numberOfParts,
+      timeBetweenParts,
+      priceProtectionPercent,
+      userAddress,
+      receivingAddress,
+      accountId,
+    });
 
     return {
       wrappedToken,
