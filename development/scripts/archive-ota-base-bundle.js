@@ -1011,7 +1011,7 @@ function computeDesktopRendererPackageSha256(rendererDir) {
 }
 
 function createGhApiHelpers(execFileSyncImpl = execFileSync) {
-  const ghApiJson = (endpoint, { jq = '', env } = {}) => {
+  const ghApiJson = (endpoint, { jq = '' } = {}) => {
     const args = ['api', endpoint];
     if (jq) {
       args.push('--jq', jq);
@@ -1021,7 +1021,6 @@ function createGhApiHelpers(execFileSyncImpl = execFileSync) {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
         maxBuffer: 16 * 1024 * 1024,
-        ...(env ? { env } : {}),
       }),
     );
   };
@@ -1203,7 +1202,6 @@ function verifyMobileApprovalProvenance({
   approvalRecord = null,
   codeownersPath = '.github/CODEOWNERS',
   codeownersContent = '',
-  teamReadToken = process.env.GH_TEAM_READ_TOKEN || '',
   execFileSyncImpl = execFileSync,
 }) {
   const expectedRepo = String(repo || '').trim();
@@ -1456,8 +1454,10 @@ function verifyMobileApprovalProvenance({
     codeOwnerAuthority = { type: 'user', owner: `@${approvalApprovedBy}` };
   }
   if (!codeOwnerAuthority) {
-    // Bind team attestation strictly to the reviewer's final-head APPROVED review
-    // (never reuse onBehalfOf from older commits, comments, or dismissed reviews).
+    // Bind team-based authority strictly to GitHub's time-of-approval onBehalfOf
+    // team attestation on the reviewer's final-head APPROVED review. Never fall
+    // back to current org team membership (which cannot prove authority at
+    // approval time) or reuse onBehalfOf from older/comment/dismissed reviews.
     const matchedTeam = codeOwners.teamOwners.find((t) =>
       finalApprovalReview.onBehalfOfTeams.has(t),
     );
@@ -1465,51 +1465,12 @@ function verifyMobileApprovalProvenance({
       codeOwnerAuthority = { type: 'onBehalfOf', owner: `@${matchedTeam}` };
     }
   }
-  const teamLookupErrors = [];
-  const trimmedTeamReadToken = String(teamReadToken || '').trim();
-  if (!codeOwnerAuthority && codeOwners.teamOwners.length > 0) {
-    if (trimmedTeamReadToken) {
-      for (const teamSlug of codeOwners.teamOwners) {
-        const [teamOrg, teamName] = teamSlug.split('/');
-        if (teamOrg && teamName) {
-          try {
-            const membership = ghApiJson(
-              `orgs/${encodeURIComponent(teamOrg)}/teams/${encodeURIComponent(teamName)}/memberships/${encodeURIComponent(approvalApprovedBy)}`,
-              { env: { ...process.env, GH_TOKEN: trimmedTeamReadToken } },
-            );
-            if (
-              String(membership?.state || '')
-                .trim()
-                .toLowerCase() === 'active'
-            ) {
-              codeOwnerAuthority = {
-                type: 'teamMembership',
-                owner: `@${teamSlug}`,
-              };
-              break;
-            }
-            teamLookupErrors.push(
-              `@${teamSlug}: membership state "${String(membership?.state || 'unknown')}"`,
-            );
-          } catch (err) {
-            const detail = err instanceof Error ? err.message : String(err);
-            teamLookupErrors.push(`@${teamSlug}: ${detail}`);
-          }
-        }
-      }
-    } else {
-      teamLookupErrors.push(
-        'final-head APPROVED review had no matching CODEOWNERS onBehalfOf team attestation and GH_TEAM_READ_TOKEN is not configured',
-      );
-    }
-  }
   if (!codeOwnerAuthority) {
-    const diagSuffix =
-      teamLookupErrors.length > 0
-        ? `; diagnostics: ${teamLookupErrors.join('; ')}`
-        : '';
+    const observedTeams = [...finalApprovalReview.onBehalfOfTeams]
+      .map((t) => `@${t}`)
+      .join(', ');
     throw new Error(
-      `Approver "${rawApproval.approvedBy}" on PR #${mergedPr.number} lacks verified CODEOWNERS authority for ${normalizedApprovalRelPath} (required owners: [${codeOwners.owners.join(', ')}]${diagSuffix})`,
+      `Approver "${rawApproval.approvedBy}" on PR #${mergedPr.number} lacks verified time-of-approval CODEOWNERS authority for ${normalizedApprovalRelPath} (required owners: [${codeOwners.owners.join(', ')}]; final-head APPROVED review onBehalfOf: [${observedTeams}])`,
     );
   }
 
