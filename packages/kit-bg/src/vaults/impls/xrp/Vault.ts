@@ -35,7 +35,10 @@ import type {
   IMeasureRpcStatusParams,
   IMeasureRpcStatusResult,
 } from '@onekeyhq/shared/types/customRpc';
-import type { IOnChainHistoryTx } from '@onekeyhq/shared/types/history';
+import type {
+  IAccountHistoryTx,
+  IOnChainHistoryTx,
+} from '@onekeyhq/shared/types/history';
 import {
   EDecodedTxActionType,
   EDecodedTxStatus,
@@ -73,6 +76,31 @@ import type {
 // rejected by the XRPL network at submission time; we catch them client-side
 // so users get an actionable error in the form instead of a rippled failure.
 const XRP_DESTINATION_TAG_MAX = 4_294_967_295;
+
+// Ledgers a tx stays valid for after it is stamped. A ledger closes every 3
+// to 5 seconds, so this is roughly 3 minutes.
+const XRP_LAST_LEDGER_SEQUENCE_OFFSET = 50;
+
+// Widest range rippled takes for a `tx` lookup; one ledger more answers
+// excessiveLgrRange.
+const XRP_TX_LOOKUP_LEDGER_RANGE = 1000;
+
+type IXrpTxLookupResponse = {
+  result?: {
+    error?: string;
+    // Sent when a lookup with a ledger range found nothing: whether the node
+    // holds every ledger of that range.
+    searched_all?: boolean;
+  };
+};
+
+function getLastLedgerSequence(encodedTx: unknown): number | undefined {
+  const lastLedgerSequence = (encodedTx as IEncodedTxXrp | null | undefined)
+    ?.LastLedgerSequence;
+  return Number.isSafeInteger(lastLedgerSequence)
+    ? lastLedgerSequence
+    : undefined;
+}
 
 export default class Vault extends VaultBase {
   override keyringMap: Record<IDBWalletType, typeof KeyringBase | undefined> = {
@@ -134,19 +162,7 @@ export default class Vault extends VaultBase {
       }
     }
 
-    const [currentLedgerIndex] =
-      await this.backgroundApi.serviceAccountProfile.sendProxyRequest<number>({
-        networkId: this.networkId,
-        body: [
-          {
-            route: 'rpc',
-            params: {
-              method: 'getLedgerIndex',
-              params: [],
-            },
-          },
-        ],
-      });
+    const currentLedgerIndex = await this.getValidatedLedgerIndex();
     const [prepared] =
       await this.backgroundApi.serviceAccountProfile.sendProxyRequest<
         Awaited<ReturnType<XRPL.Client['autofill']>>
@@ -164,7 +180,8 @@ export default class Vault extends VaultBase {
                   Amount: XRPL.xrpToDrops(amount),
                   Destination: destination,
                   DestinationTag: destinationTag,
-                  LastLedgerSequence: currentLedgerIndex + 50,
+                  LastLedgerSequence:
+                    currentLedgerIndex + XRP_LAST_LEDGER_SEQUENCE_OFFSET,
                   Memos: memoFields,
                 },
               ],
@@ -176,6 +193,150 @@ export default class Vault extends VaultBase {
     return {
       ...prepared,
     } as IEncodedTxXrp;
+  }
+
+  private async getValidatedLedgerIndex(): Promise<number> {
+    const [ledgerIndex] =
+      await this.backgroundApi.serviceAccountProfile.sendProxyRequest<number>({
+        networkId: this.networkId,
+        body: [
+          {
+            route: 'rpc',
+            params: {
+              method: 'getLedgerIndex',
+              params: [],
+            },
+          },
+        ],
+      });
+    return ledgerIndex;
+  }
+
+  // The confirm page can stay open, and a hardware PIN or confirm can take,
+  // longer than the ledgers the tx was stamped for; the node then refuses it
+  // for good with tefMAX_LEDGER (OK-70011). Sequence is left as built on
+  // purpose: a tx signed again shares it with the earlier payload, so the
+  // ledger can take only one of the two.
+  override async refreshUnsignedTxBeforeSign(
+    unsignedTx: IUnsignedTxPro,
+  ): Promise<IUnsignedTxPro> {
+    const encodedTx = unsignedTx.encodedTx as IEncodedTxXrp;
+    const lastLedgerSequence = getLastLedgerSequence(encodedTx);
+    // A tx without the field never expires.
+    if (lastLedgerSequence === undefined) {
+      return unsignedTx;
+    }
+    let ledgerIndex: number;
+    try {
+      ledgerIndex = await this.getValidatedLedgerIndex();
+    } catch (error) {
+      // Signing with the original stamp is still the best effort when the
+      // ledger cannot be read; a tx that turns out to be expired is settled
+      // by getDroppedPendingTxs.
+      console.error(
+        'XRP refreshUnsignedTxBeforeSign: ledger lookup failed',
+        error,
+      );
+      return unsignedTx;
+    }
+    if (!Number.isSafeInteger(ledgerIndex)) {
+      return unsignedTx;
+    }
+    const freshLastLedgerSequence =
+      ledgerIndex + XRP_LAST_LEDGER_SEQUENCE_OFFSET;
+    // Never shorten a window the builder of the tx chose.
+    if (freshLastLedgerSequence <= lastLedgerSequence) {
+      return unsignedTx;
+    }
+    return {
+      ...unsignedTx,
+      encodedTx: { ...encodedTx, LastLedgerSequence: freshLastLedgerSequence },
+    };
+  }
+
+  override async buildHistoryTx(
+    params: Parameters<VaultBase['buildHistoryTx']>[0],
+  ): Promise<IAccountHistoryTx> {
+    const historyTx = await super.buildHistoryTx(params);
+    // refreshUnsignedTxBeforeSign may have re-stamped LastLedgerSequence after
+    // the decoded tx was built from the original payload. Every XRP keyring
+    // returns the payload it signed as signedTx.encodedTx, and
+    // getDroppedPendingTxs judges the pending tx by that stamp, so persist
+    // the signed one.
+    const signedEncodedTx = params.signedTx?.encodedTx;
+    if (signedEncodedTx) {
+      historyTx.decodedTx.encodedTx = signedEncodedTx;
+    }
+    return historyTx;
+  }
+
+  // A tx is gone for good once a validated ledger is past its
+  // LastLedgerSequence and no validated ledger up to that one holds it
+  // (OK-70011). The node has to state both: a tx shown as dropped invites the
+  // user to send again, so a lookup that merely failed to find the tx is not
+  // enough. `searched_all` is the node saying it holds every ledger it was
+  // asked to search.
+  override async getDroppedPendingTxs({
+    pendingTxs,
+  }: {
+    pendingTxs: IAccountHistoryTx[];
+  }): Promise<IAccountHistoryTx[]> {
+    const candidates = pendingTxs.flatMap((tx) => {
+      const lastLedgerSequence = getLastLedgerSequence(tx.decodedTx.encodedTx);
+      return tx.decodedTx.txid && lastLedgerSequence !== undefined
+        ? [{ tx, lastLedgerSequence }]
+        : [];
+    });
+    if (!candidates.length) {
+      return [];
+    }
+
+    try {
+      const ledgerIndex = await this.getValidatedLedgerIndex();
+      if (!Number.isSafeInteger(ledgerIndex)) {
+        return [];
+      }
+      const expired = candidates.filter(
+        ({ lastLedgerSequence }) => lastLedgerSequence < ledgerIndex,
+      );
+      if (!expired.length) {
+        return [];
+      }
+      const lookups =
+        await this.backgroundApi.serviceAccountProfile.sendProxyRequest<IXrpTxLookupResponse>(
+          {
+            networkId: this.networkId,
+            body: expired.map(({ tx, lastLedgerSequence }) => ({
+              route: 'rpc',
+              params: {
+                method: 'request',
+                params: [
+                  {
+                    command: 'tx',
+                    transaction: tx.decodedTx.txid,
+                    min_ledger: lastLedgerSequence - XRP_TX_LOOKUP_LEDGER_RANGE,
+                    max_ledger: lastLedgerSequence,
+                  },
+                ],
+              },
+            })),
+          },
+        );
+      if (lookups.length !== expired.length) {
+        return [];
+      }
+      return expired
+        .filter((_, index) => {
+          const result = lookups[index]?.result;
+          return (
+            result?.error === 'txnNotFound' && result.searched_all === true
+          );
+        })
+        .map(({ tx }) => tx);
+    } catch (error) {
+      console.error('XRP getDroppedPendingTxs: ledger lookup failed', error);
+      return [];
+    }
   }
 
   override async buildDecodedTx(

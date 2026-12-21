@@ -1,0 +1,430 @@
+/*
+yarn jest packages/kit-bg/src/vaults/impls/xrp/Vault.test.ts
+
+Covers the XRP LastLedgerSequence lifecycle around signing and pending history
+(OK-70011): the stamp a tx is built with, the re-stamp right before signing,
+the history record of the payload that was signed, and the dropped detection
+for pending txs whose LastLedgerSequence passed without the ledger including
+them.
+*/
+import type { IEncodedTxXrp } from '@onekeyhq/core/src/chains/xrp/types';
+import type { ISignedTxPro, IUnsignedTxPro } from '@onekeyhq/core/src/types';
+import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
+import type { IProxyRequestItem } from '@onekeyhq/shared/types/proxy';
+import { EDecodedTxStatus } from '@onekeyhq/shared/types/tx';
+
+// Importing the vault pulls in the localDb singleton, whose constructor opens
+// IndexedDB at module load and crashes under jest's node environment.
+jest.mock('../../../dbs/local/localDbInstance', () => ({
+  __esModule: true,
+  default: {},
+}));
+
+// eslint-disable-next-line import/first
+import XrpVault from './Vault';
+
+const NETWORK_ID = 'xrp--0';
+const SENDER = 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh';
+const RECIPIENT = 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe';
+
+// A tx stamped for ledger 90000050 that reaches the node when ledger
+// 90000084 is already validated: 34 ledgers too late.
+const STALE_LAST_LEDGER_SEQUENCE = 90_000_050;
+const VALIDATED_LEDGER_INDEX = 90_000_084;
+const FRESH_LAST_LEDGER_SEQUENCE = VALIDATED_LEDGER_INDEX + 50;
+
+type IProxyRequest = { networkId: string; body: IProxyRequestItem[] };
+
+// The vault only reaches the network through the wallet proxy, so the proxy
+// is the one boundary stubbed here. Each call takes the next queued answer.
+function buildVault(...proxyAnswers: (unknown[] | Error)[]) {
+  const vault = Object.create(XrpVault.prototype) as XrpVault;
+  vault.networkId = NETWORK_ID;
+  const sendProxyRequest = jest.fn<Promise<unknown[]>, [IProxyRequest]>();
+  for (const answer of proxyAnswers) {
+    if (answer instanceof Error) {
+      sendProxyRequest.mockRejectedValueOnce(answer);
+    } else {
+      sendProxyRequest.mockResolvedValueOnce(answer);
+    }
+  }
+  vault.backgroundApi = {
+    serviceAccountProfile: { sendProxyRequest },
+  } as unknown as XrpVault['backgroundApi'];
+  return { vault, sendProxyRequest };
+}
+
+function buildEncodedTx(overrides: Partial<IEncodedTxXrp> = {}): IEncodedTxXrp {
+  return {
+    TransactionType: 'Payment',
+    Account: SENDER,
+    Amount: '1500000',
+    Destination: RECIPIENT,
+    Fee: '12',
+    Flags: 0,
+    Sequence: 88_000_001,
+    LastLedgerSequence: STALE_LAST_LEDGER_SEQUENCE,
+    ...overrides,
+  };
+}
+
+function buildUnsignedTx(encodedTx: IEncodedTxXrp): IUnsignedTxPro {
+  return { encodedTx, uuid: 'uuid-1' } as IUnsignedTxPro;
+}
+
+function buildPendingTx({
+  txid,
+  encodedTx = buildEncodedTx(),
+}: {
+  txid: string;
+  encodedTx?: IEncodedTxXrp;
+}): IAccountHistoryTx {
+  return {
+    id: `${NETWORK_ID}_${txid}`,
+    isLocalCreated: true,
+    decodedTx: {
+      txid,
+      encodedTx,
+      status: EDecodedTxStatus.Pending,
+      networkId: NETWORK_ID,
+      accountId: 'hd-1--0',
+    },
+  } as unknown as IAccountHistoryTx;
+}
+
+const ledgerIndexRequest: IProxyRequest = {
+  networkId: NETWORK_ID,
+  body: [{ route: 'rpc', params: { method: 'getLedgerIndex', params: [] } }],
+};
+
+function txLookupRequest(
+  ...txs: { txid: string; lastLedgerSequence: number }[]
+): IProxyRequest {
+  return {
+    networkId: NETWORK_ID,
+    body: txs.map(({ txid, lastLedgerSequence }) => ({
+      route: 'rpc',
+      params: {
+        method: 'request',
+        params: [
+          {
+            command: 'tx',
+            transaction: txid,
+            min_ledger: lastLedgerSequence - 1000,
+            max_ledger: lastLedgerSequence,
+          },
+        ],
+      },
+    })),
+  };
+}
+
+// What the proxy hands back for a rippled `tx` lookup.
+const neverIncluded = {
+  result: { error: 'txnNotFound', searched_all: true, status: 'error' },
+};
+const notFoundWithGaps = {
+  result: { error: 'txnNotFound', searched_all: false, status: 'error' },
+};
+const notFoundWithoutRange = {
+  result: { error: 'txnNotFound', status: 'error' },
+};
+const included = {
+  result: { hash: 'TX-INCLUDED', validated: true, status: 'success' },
+};
+
+describe('XrpVault.buildEncodedTx', () => {
+  it('stamps LastLedgerSequence 50 ledgers past the validated ledger', async () => {
+    const { vault, sendProxyRequest } = buildVault(
+      [VALIDATED_LEDGER_INDEX],
+      [buildEncodedTx({ LastLedgerSequence: FRESH_LAST_LEDGER_SEQUENCE })],
+    );
+    vault.getAccount = (async () => ({
+      address: SENDER,
+    })) as unknown as XrpVault['getAccount'];
+
+    await vault.buildEncodedTx({
+      transfersInfo: [
+        { from: SENDER, to: RECIPIENT, amount: '1.5' },
+      ] as Parameters<XrpVault['buildEncodedTx']>[0]['transfersInfo'],
+    });
+
+    expect(sendProxyRequest).toHaveBeenNthCalledWith(1, ledgerIndexRequest);
+    const autofillRequest = sendProxyRequest.mock.calls[1][0];
+    expect(autofillRequest.body[0].params.method).toBe('autofill');
+    expect(autofillRequest.body[0].params.params[0]).toMatchObject({
+      Amount: '1500000',
+      Destination: RECIPIENT,
+      LastLedgerSequence: FRESH_LAST_LEDGER_SEQUENCE,
+    });
+  });
+});
+
+describe('XrpVault.refreshUnsignedTxBeforeSign', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('re-stamps a stale LastLedgerSequence from the validated ledger', async () => {
+    const { vault, sendProxyRequest } = buildVault([VALIDATED_LEDGER_INDEX]);
+    const encodedTx = buildEncodedTx({ DestinationTag: 7 });
+    const unsignedTx = buildUnsignedTx(encodedTx);
+
+    const refreshed = await vault.refreshUnsignedTxBeforeSign(unsignedTx);
+
+    expect(sendProxyRequest).toHaveBeenCalledWith(ledgerIndexRequest);
+    expect(refreshed.encodedTx).toEqual({
+      ...encodedTx,
+      LastLedgerSequence: FRESH_LAST_LEDGER_SEQUENCE,
+    });
+    expect(refreshed.uuid).toBe('uuid-1');
+    // The caller keeps its own copy for a later retry.
+    expect(encodedTx.LastLedgerSequence).toBe(STALE_LAST_LEDGER_SEQUENCE);
+  });
+
+  it('keeps a LastLedgerSequence that already outlasts the fresh one', async () => {
+    const { vault } = buildVault([VALIDATED_LEDGER_INDEX]);
+    const unsignedTx = buildUnsignedTx(
+      buildEncodedTx({ LastLedgerSequence: FRESH_LAST_LEDGER_SEQUENCE + 500 }),
+    );
+
+    expect(await vault.refreshUnsignedTxBeforeSign(unsignedTx)).toBe(
+      unsignedTx,
+    );
+  });
+
+  it('leaves a tx without LastLedgerSequence untouched and asks nothing', async () => {
+    const { vault, sendProxyRequest } = buildVault();
+    const unsignedTx = buildUnsignedTx(
+      buildEncodedTx({ LastLedgerSequence: undefined }),
+    );
+
+    expect(await vault.refreshUnsignedTxBeforeSign(unsignedTx)).toBe(
+      unsignedTx,
+    );
+    expect(sendProxyRequest).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the original tx when the ledger lookup fails', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { vault } = buildVault(new Error('proxy down'));
+    const unsignedTx = buildUnsignedTx(buildEncodedTx());
+
+    expect(await vault.refreshUnsignedTxBeforeSign(unsignedTx)).toBe(
+      unsignedTx,
+    );
+  });
+
+  it('falls back to the original tx when the ledger index is malformed', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { vault } = buildVault([{ unexpected: true }]);
+    const unsignedTx = buildUnsignedTx(buildEncodedTx());
+
+    expect(await vault.refreshUnsignedTxBeforeSign(unsignedTx)).toBe(
+      unsignedTx,
+    );
+  });
+});
+
+describe('XrpVault.buildHistoryTx', () => {
+  function buildDecodedTx(encodedTx: IEncodedTxXrp) {
+    return {
+      txid: 'TX-HISTORY',
+      encodedTx,
+      status: EDecodedTxStatus.Pending,
+      networkId: NETWORK_ID,
+      accountId: 'hd-1--0',
+    } as unknown as Parameters<XrpVault['buildHistoryTx']>[0]['decodedTx'];
+  }
+
+  it('persists the re-stamped payload the keyring signed', async () => {
+    const { vault } = buildVault([VALIDATED_LEDGER_INDEX]);
+    const original = buildEncodedTx();
+    const refreshed = await vault.refreshUnsignedTxBeforeSign(
+      buildUnsignedTx(original),
+    );
+    const signedTx: ISignedTxPro = {
+      txid: 'TX-HISTORY',
+      rawTx: '1200',
+      encodedTx: refreshed.encodedTx,
+    };
+
+    const historyTx = await vault.buildHistoryTx({
+      decodedTx: buildDecodedTx(original),
+      signedTx,
+      isSigner: true,
+      isLocalCreated: true,
+    });
+
+    expect(
+      (historyTx.decodedTx.encodedTx as IEncodedTxXrp).LastLedgerSequence,
+    ).toBe(FRESH_LAST_LEDGER_SEQUENCE);
+  });
+
+  it('keeps the decoded payload when the signed tx carries none', async () => {
+    const { vault } = buildVault();
+    const original = buildEncodedTx();
+
+    const historyTx = await vault.buildHistoryTx({
+      decodedTx: buildDecodedTx(original),
+      signedTx: { txid: 'TX-HISTORY', rawTx: '1200', encodedTx: null },
+      isSigner: true,
+      isLocalCreated: true,
+    });
+
+    expect(historyTx.decodedTx.encodedTx).toBe(original);
+  });
+});
+
+describe('XrpVault.getDroppedPendingTxs', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('drops an expired pending tx the ledger never included', async () => {
+    const { vault, sendProxyRequest } = buildVault(
+      [VALIDATED_LEDGER_INDEX],
+      [neverIncluded],
+    );
+    const expired = buildPendingTx({ txid: 'TX-EXPIRED' });
+
+    const dropped = await vault.getDroppedPendingTxs({ pendingTxs: [expired] });
+
+    expect(sendProxyRequest).toHaveBeenNthCalledWith(1, ledgerIndexRequest);
+    expect(sendProxyRequest).toHaveBeenNthCalledWith(
+      2,
+      txLookupRequest({
+        txid: 'TX-EXPIRED',
+        lastLedgerSequence: STALE_LAST_LEDGER_SEQUENCE,
+      }),
+    );
+    expect(dropped).toEqual([expired]);
+  });
+
+  it('keeps a pending tx whose LastLedgerSequence has not passed, without looking it up', async () => {
+    const { vault, sendProxyRequest } = buildVault([VALIDATED_LEDGER_INDEX]);
+    const inFlight = buildPendingTx({
+      txid: 'TX-IN-FLIGHT',
+      encodedTx: buildEncodedTx({ LastLedgerSequence: VALIDATED_LEDGER_INDEX }),
+    });
+
+    const dropped = await vault.getDroppedPendingTxs({
+      pendingTxs: [inFlight],
+    });
+
+    expect(dropped).toEqual([]);
+    expect(sendProxyRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps an expired pending tx the ledger did include', async () => {
+    const { vault } = buildVault([VALIDATED_LEDGER_INDEX], [included]);
+
+    const dropped = await vault.getDroppedPendingTxs({
+      pendingTxs: [buildPendingTx({ txid: 'TX-INCLUDED' })],
+    });
+
+    expect(dropped).toEqual([]);
+  });
+
+  it.each([
+    ['the node is missing some ledgers of the range', notFoundWithGaps],
+    ['the node does not say what it searched', notFoundWithoutRange],
+    ['the lookup answer is malformed', { unexpected: true }],
+  ])(
+    'keeps an expired pending tx when %s',
+    async (_description, lookupAnswer) => {
+      const { vault } = buildVault([VALIDATED_LEDGER_INDEX], [lookupAnswer]);
+
+      const dropped = await vault.getDroppedPendingTxs({
+        pendingTxs: [buildPendingTx({ txid: 'TX-UNSURE' })],
+      });
+
+      expect(dropped).toEqual([]);
+    },
+  );
+
+  it('looks up every expired tx in one request and keeps the answers aligned', async () => {
+    const { vault, sendProxyRequest } = buildVault(
+      [VALIDATED_LEDGER_INDEX],
+      [included, neverIncluded],
+    );
+    const landed = buildPendingTx({ txid: 'TX-LANDED' });
+    const inFlight = buildPendingTx({
+      txid: 'TX-IN-FLIGHT',
+      encodedTx: buildEncodedTx({
+        LastLedgerSequence: FRESH_LAST_LEDGER_SEQUENCE,
+      }),
+    });
+    const expired = buildPendingTx({
+      txid: 'TX-EXPIRED',
+      encodedTx: buildEncodedTx({
+        LastLedgerSequence: STALE_LAST_LEDGER_SEQUENCE - 5,
+      }),
+    });
+
+    const dropped = await vault.getDroppedPendingTxs({
+      pendingTxs: [landed, inFlight, expired],
+    });
+
+    expect(sendProxyRequest).toHaveBeenNthCalledWith(
+      2,
+      txLookupRequest(
+        {
+          txid: 'TX-LANDED',
+          lastLedgerSequence: STALE_LAST_LEDGER_SEQUENCE,
+        },
+        {
+          txid: 'TX-EXPIRED',
+          lastLedgerSequence: STALE_LAST_LEDGER_SEQUENCE - 5,
+        },
+      ),
+    );
+    expect(dropped).toEqual([expired]);
+  });
+
+  it('asks nothing for pending txs that carry no LastLedgerSequence or txid', async () => {
+    const { vault, sendProxyRequest } = buildVault();
+
+    const dropped = await vault.getDroppedPendingTxs({
+      pendingTxs: [
+        buildPendingTx({
+          txid: 'TX-NO-EXPIRY',
+          encodedTx: buildEncodedTx({ LastLedgerSequence: undefined }),
+        }),
+        buildPendingTx({ txid: '' }),
+        // null, not undefined: undefined would take the fixture's default.
+        buildPendingTx({
+          txid: 'TX-NO-PAYLOAD',
+          encodedTx: null as unknown as IEncodedTxXrp,
+        }),
+      ],
+    });
+
+    expect(dropped).toEqual([]);
+    expect(sendProxyRequest).not.toHaveBeenCalled();
+  });
+
+  it('keeps every pending tx when a request fails or answers short', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const pendingTxs = [
+      buildPendingTx({ txid: 'TX-A' }),
+      buildPendingTx({ txid: 'TX-B' }),
+    ];
+    const ledgerLookupDown = buildVault(new Error('proxy down'));
+    const txLookupDown = buildVault(
+      [VALIDATED_LEDGER_INDEX],
+      new Error('proxy down'),
+    );
+    const shortAnswer = buildVault([VALIDATED_LEDGER_INDEX], [neverIncluded]);
+
+    expect(
+      await ledgerLookupDown.vault.getDroppedPendingTxs({ pendingTxs }),
+    ).toEqual([]);
+    expect(
+      await txLookupDown.vault.getDroppedPendingTxs({ pendingTxs }),
+    ).toEqual([]);
+    expect(
+      await shortAnswer.vault.getDroppedPendingTxs({ pendingTxs }),
+    ).toEqual([]);
+  });
+});
