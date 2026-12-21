@@ -215,7 +215,7 @@ it('continues a native paste at its selection before the form echoes the value',
   act(() => store.focus('specified'));
   act(() => result.current?.onChangeText('5 USDC ≈ $5'));
   expect(onChange).not.toHaveBeenCalled();
-  act(() => result.current?.onChangeText('1 234'));
+  act(() => result.current?.onChangeText('1,234'));
   const select = (offset: number) =>
     act(() =>
       result.current?.onSelectionChange({
@@ -228,7 +228,7 @@ it('continues a native paste at its selection before the form echoes the value',
   // Subsequent moves are in the controlled text and must not be remapped.
   select(2);
   expect(result.current?.selection).toEqual({ start: 2, end: 2 });
-  act(() => result.current?.onChangeText('1 234'));
+  act(() => result.current?.onChangeText('1,234'));
   select(2);
   act(() => {
     expect(
@@ -243,7 +243,7 @@ it('continues a native paste at its selection before the form echoes the value',
   });
   rerender('19234');
   act(() => {
-    result.current?.onChangeText('14 523');
+    result.current?.onChangeText('14,523');
     result.current?.onSelectionChange({
       nativeEvent: { selection: { start: 4, end: 4 } },
     } as TextInputSelectionChangeEvent);
@@ -262,16 +262,16 @@ it('continues a native paste at its selection before the form echoes the value',
 });
 
 it.each<[string, string | undefined]>([
-  ['5,125', '5.125'],
-  ['5.125。', '5.125'],
-  ['1.234,56', '1234.56'],
+  ['5,125', '5125'],
+  ['5.125。', undefined],
+  ['1.234,56', '1.23456'],
   ['1,234.56', '1234.56'],
-  ['1.234.567', '1234567'],
+  ['1.234.567', undefined],
   ['', ''],
-  [',', '0.'],
+  [',', ''],
   ['.5', '0.5'],
   ['5.', '5.'],
-  ['5,00', '5.00'],
+  ['5,00', '500'],
   ['1x23', undefined],
   ['-5', undefined],
   ['5 USDC ≈ $5', undefined],
@@ -285,10 +285,12 @@ it.each<[string, string | undefined]>([
 
 it.each([
   ['1,234.56', 4, 3],
+  ['1,.23', 2, 1],
   ['1.234,56', 6, 5],
-  ['1 234,56', 2, 1],
-  [',50', 2, 3],
-  ['5,125', 2, 2],
+  ['1,234.56', 2, 1],
+  [',50', 2, 1],
+  ['.50', 2, 3],
+  ['5,125', 2, 1],
 ] as const)(
   'maps the caret inside a pasted %s using the complete number',
   (text, offset, caret) => {

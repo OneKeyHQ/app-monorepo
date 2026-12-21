@@ -201,9 +201,8 @@ it('parses unmodified amounts for fields using the system keyboard', () => {
     mockInputProps.onChangeText?.(text);
   expect(onChange.mock.calls).toEqual([
     ['1234.56'],
-    ['1234.56'],
-    ['5.125'],
-    ['5.125'],
+    ['1.23456'],
+    ['5125'],
     [''],
   ]);
 });

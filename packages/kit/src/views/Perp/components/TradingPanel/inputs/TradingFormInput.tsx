@@ -15,6 +15,7 @@ import {
   useIsKeyboardShown,
 } from '@onekeyhq/components';
 import type { IInputRef } from '@onekeyhq/components';
+import { getAmountInputProps } from '@onekeyhq/components/src/forms/AutoSizeInput/amountEditor';
 import { BRAND_FONT_NATIVE_FAMILY } from '@onekeyhq/components/src/hocs/Provider/fonts/brandFont';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -137,6 +138,10 @@ export const TradingFormInput = memo(
       },
       [validator, onChange],
     );
+    const textProps =
+      keyboardType === 'decimal-pad'
+        ? getAmountInputProps(value, handleInputChange)
+        : { value, onChangeText: handleInputChange };
     const numeric =
       keyboardType === 'decimal-pad' || keyboardType === 'numeric';
     const keypad = useTradingKeypadField({
@@ -267,8 +272,7 @@ export const TradingFormInput = memo(
             flex={1}
             h={platformEnv.isNativeAndroid ? 40 : 36}
             size="small"
-            value={value}
-            onChangeText={handleInputChange}
+            {...textProps}
             {...keypad}
             onFocus={handleFocus}
             onBlur={handleBlur}
@@ -374,8 +378,7 @@ export const TradingFormInput = memo(
                 </XStack>
               ),
             }}
-            value={value}
-            onChangeText={handleInputChange}
+            {...textProps}
             {...keypad}
             onFocus={handleFocus}
             onBlur={handleBlur}

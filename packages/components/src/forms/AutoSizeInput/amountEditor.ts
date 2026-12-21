@@ -83,8 +83,8 @@ export function exceedsEditPrecision(
   return !previous.endsWith(next.slice(start));
 }
 
-// Amounts always use '.' as their decimal point; the keypad only shows the
-// app language's separator on its key.
+// The in-app keypad emits logical keys. Only the field and key labels
+// use the localized decimal. The model always stores a dot.
 export function applyAmountKey(
   value: string,
   key: IAmountKeypadAction,
@@ -147,27 +147,73 @@ export function applyAmountKey(
   return { status: 'accepted', value: next };
 }
 
-export function getAppDecimalSeparator(): string {
-  return LOCALE_SEPARATORS[appLocale.intl.locale]?.decimal ?? '.';
+function amountSeparators() {
+  return LOCALE_SEPARATORS[appLocale.intl.locale] ?? LOCALE_SEPARATORS['en-US'];
 }
 
-// Signs a pasted negative can carry: the hyphen-minus, hyphens and dashes,
-// the minus sign, and the small and full-width hyphen-minus
-const MINUS_SIGN = /[-\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/;
-// Accounting writes a negative in parentheses: (1 234,50 €)
-const PARENTHESIZED_NUMBER = /[(\uFF08][^)\uFF09]*\d[^(\uFF08]*[)\uFF09]/;
+export function getAppDecimalSeparator(): string {
+  return amountSeparators().decimal;
+}
 
-// Whole-field paste shares the fragment grammar below. Only a completed
-// amount may discard insignificant zeros or round down to the asset limit.
+// Never group editable text. Replacing one code unit keeps the selection
+// offsets identical in the rendered field and the canonical amount.
+export function formatAmountInput(value: string): string {
+  return value.replace('.', getAppDecimalSeparator());
+}
+
+// Match Hyperliquid's trade inputs (tested on spot and perpetuals).
+// Strip ONLY the active locale's grouping character, including irregular
+// groups. In German "5.12" means 512 and "5,12" means 5.12. Never guess
+// the source locale from the number of digits, currency or asset precision.
+// Reject all other characters, including labels, signs and punctuation.
+// This boundary accepts localized input ONCE. Never feed model values back
+// through it: parsing a canonical decimal again can multiply a payment.
+export function parseKeypadAmount(text: string): string | undefined {
+  const { decimal, grouping } = amountSeparators();
+  const digits = text.replaceAll(grouping, '');
+  if (decimal !== '.' && digits.includes('.')) return undefined;
+  const normalized = digits.replace(decimal, '.');
+  return /^\d*(?:\.\d*)?$/.test(normalized) ? normalized : undefined;
+}
+
+export function isAmountDecimalKey(text: string) {
+  return text === getAppDecimalSeparator();
+}
+
+// Validate leading zeros only on the complete number. "05" is a valid
+// fragment inside "1|2", but "0,125" in English must not silently become 125.
+function completeAmount(digits: string) {
+  if (/^0\d/.test(digits)) return undefined;
+  return digits.startsWith('.') ? `0${digits}` : digits;
+}
+
+export function parseEditedAmount(text: string): string | undefined {
+  const digits = parseKeypadAmount(text);
+  return digits === undefined ? undefined : completeAmount(digits);
+}
+
+// Plain Input fields opt in at the edge. Keypad callbacks, preset buttons,
+// quotes and form validators continue to exchange canonical strings.
+export function getAmountInputProps(
+  value: string | undefined,
+  onChange: (value: string) => void,
+) {
+  return {
+    preserveDecimalSeparators: true,
+    value: formatAmountInput(value ?? ''),
+    onChangeText: (raw: string) => {
+      const next = parseEditedAmount(raw);
+      if (next !== undefined) onChange(next);
+    },
+  };
+}
+
 export function parseAmountText(
   text: string,
-  {
-    maxDecimals,
-    decimalSeparator,
-  }: { maxDecimals?: number; decimalSeparator?: string } = {},
+  { maxDecimals }: { maxDecimals?: number } = {},
 ): string | undefined {
-  const digits = readAmountDigits(text, { decimalSeparator });
-  if (digits === undefined) return undefined;
+  const digits = parseEditedAmount(text);
+  if (!digits || !/\d/.test(text)) return undefined;
   const amount = new BigNumber(digits);
   if (amount.isNaN()) return undefined;
   if (
@@ -177,98 +223,6 @@ export function parseAmountText(
     return amount.toFixed(maxDecimals, BigNumber.ROUND_FLOOR);
   }
   return amount.toFixed();
-}
-
-function extractAmountFragment(text: string) {
-  if (MINUS_SIGN.test(text) || PARENTHESIZED_NUMBER.test(text))
-    return undefined;
-  // Ignore standalone punctuation in labels (e.g. "Env. 5.125 USDC。").
-  // Keep everything between digit-bearing tokens so the parser
-  // can validate space grouping and reject multiple amounts.
-  const tokens = Array.from(text.matchAll(/[\d.,。，]+/g)).filter(([part]) =>
-    /\d/.test(part),
-  );
-  const first = tokens[0];
-  const last = tokens.at(-1);
-  if (!first || !last) return undefined;
-  let numberText = text.slice(first.index, last.index + last[0].length);
-  if (
-    /^[。，]/.test(numberText) &&
-    /\p{L}$/u.test(text.slice(0, first.index))
-  ) {
-    // "Amount，50" could mean 50 or .50. Only a comma between digits
-    // ("金额，1,234") can disambiguate it. A trailing prose comma cannot.
-    if (!/\d,\d/.test(numberText)) return undefined;
-    numberText = numberText.slice(1);
-  }
-  // A second mark after the fractional digits is punctuation ("5.25。").
-  // A lone trailing mark ("5。") still inserts the decimal key.
-  if (/[.,。，]\d/.test(numberText)) {
-    numberText = numberText.replace(/(\d)[。，]+$/, '$1');
-  }
-  return numberText;
-}
-
-// Clipboard text has no source locale. Treat a single point or comma as
-// decimal even with three following digits: stripping it could turn a 5.125
-// payment into 5125. A grouped integer should be copied without separators.
-// Only remove separators after validating the entire grouping pattern.
-function readAmountDigits(
-  text: string,
-  { decimalSeparator }: { decimalSeparator?: string } = {},
-) {
-  const fragment = extractAmountFragment(text);
-  if (!fragment) return undefined;
-  if (/^\d*(?:[.,。，]\d*)?$/.test(fragment))
-    return fragment.replace(/[。，,]/, '.');
-
-  const locale =
-    decimalSeparator === undefined
-      ? LOCALE_SEPARATORS[appLocale.intl.locale]
-      : undefined;
-  const normalized = fragment.replace(/[\u00a0\u202f]/g, ' ');
-  // Space grouping, including French narrow no-break spaces.
-  if (/^[1-9]\d{0,2}(?: \d{3})+(?:[.,]\d+)?$/.test(normalized))
-    return normalized.replace(/ /g, '').replace(',', '.');
-
-  // Full-width punctuation is a decimal key only. Keep the existing
-  // ambiguity guard for e.g. "1,234。89" in comma-decimal languages.
-  const number = fragment.replace(/[。，]/g, '.');
-  if (
-    number !== fragment &&
-    (decimalSeparator ?? locale?.decimal) === ',' &&
-    fragment.indexOf(',') === fragment.lastIndexOf(',')
-  )
-    return undefined;
-  if (
-    /^[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?$/.test(number) ||
-    (locale?.indianGrouping &&
-      /^[1-9]\d?(?:,\d{2})+,\d{3}(?:\.\d+)?$/.test(number))
-  )
-    return number.replace(/,/g, '');
-  if (/^[1-9]\d{0,2}(?:\.\d{3})+(?:,\d+)?$/.test(fragment))
-    return fragment.replace(/\./g, '').replace(',', '.');
-  return undefined;
-}
-
-// Preserve leading dots and zeros until the edited range is joined to
-// the surrounding digits. A bare decimal key is not a whole payment.
-export function parseKeypadAmount(text: string) {
-  return readAmountDigits(text);
-}
-
-export function isAmountDecimalKey(text: string) {
-  return /^[.,。，]$/.test(text);
-}
-
-// System keyboards and Bulk Send deliver a complete TextInput value. A
-// deletion is valid, while undefined must leave the controlled value alone.
-// Validate before removing any characters, including signs and extra dots.
-export function parseEditedAmount(text: string): string | undefined {
-  if (!text || /^\d+(?:\.\d*)?$/.test(text)) return text;
-  if (isAmountDecimalKey(text)) return '0.';
-  const digits = readAmountDigits(text);
-  return digits?.startsWith('.') ? `0${digits}` : digits;
 }
 
 export type IAmountEditOptions = {
@@ -306,12 +260,11 @@ export function editAmount(
   const start = selection?.start ?? text.length;
   const end = selection?.end ?? text.length;
   const fragment = parseKeypadAmount(edit.paste);
-  if (fragment === undefined) return { status: 'rejected' };
+  if (!edit.paste || fragment === undefined) return { status: 'rejected' };
   const suffix = text.slice(end);
-  const joined = (text.slice(0, start) + fragment + suffix)
-    .replace(/^\./, '0.')
-    .replace(/^0+(?=\d)/, '');
-  if (!/^\d+(?:\.\d*)?$/.test(joined)) return { status: 'rejected' };
+  const joined = completeAmount(text.slice(0, start) + fragment + suffix);
+  if (joined === undefined || !/^\d*(?:\.\d*)?$/.test(joined))
+    return { status: 'rejected' };
   let next = joined;
   if (maxDecimals !== undefined && keyStartsNewAmount(joined, maxDecimals)) {
     // Only trailing zeros of the complete amount are redundant. Zeros

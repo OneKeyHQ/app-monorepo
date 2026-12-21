@@ -3,6 +3,8 @@ import { useState } from 'react';
 
 import { act, render, renderHook } from '@testing-library/react';
 
+import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
+
 import { useAmountEditor } from './useAmountEditor';
 
 import type { AutoSizeInputProps } from '@onekeyfe/react-native-auto-size-input';
@@ -119,7 +121,7 @@ it('edits a selected range and preserves pasted zeros and caret position', () =>
   });
   act(() => mockField.onKeypadInput?.('', false));
   expect(mockField.keypadState).toMatchObject({ value: '12045', caret: 3 });
-  act(() => mockField.onKeypadInput?.(',', false));
+  act(() => mockField.onKeypadInput?.('.', false));
   expect(mockField.keypadState).toMatchObject({ value: '120.45', caret: 4 });
   act(() => mockField.onKeypadInput?.('8', false));
   expect(mockWarning).toHaveBeenCalled();
@@ -206,11 +208,24 @@ it('uses the same paste grammar with the native system keyboard', () => {
     const changeText = mockField.onChangeText;
     act(() => changeText?.(text));
   }
-  expect(change.mock.calls).toEqual([
-    ['5.125'],
-    ['5.125'],
-    ['1234.56'],
-    ['1234.56'],
-    [''],
-  ]);
+  expect(change.mock.calls).toEqual([['5125'], ['1234.56'], ['1.23456'], ['']]);
+});
+
+it('keeps German text localized across native selection and repeated edits', () => {
+  const { locale } = appLocale.intl;
+  try {
+    appLocale.intl.locale = 'de';
+    render(<Field initial="5.1" />);
+    expect(mockField.keypadState?.value).toBe('5,1');
+    act(() => mockField.onKeypadSelection?.('5,1', 2, 3));
+    act(() => mockField.onKeypadInput?.('23', true));
+    expect(mockField.keypadState).toMatchObject({ value: '5,23', caret: 4 });
+    act(() => mockField.onKeypadSelection?.('5,23', 0, 4));
+    act(() => mockField.onKeypadInput?.('1.250', true));
+    expect(mockField.keypadState).toMatchObject({ value: '1250', caret: 4 });
+    act(() => mockField.onKeypadInput?.(',', false));
+    expect(mockField.keypadState?.value).toBe('1250,');
+  } finally {
+    appLocale.intl.locale = locale;
+  }
 });

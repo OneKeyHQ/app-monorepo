@@ -4,11 +4,12 @@
 import type { ReactNode } from 'react';
 import { useContext, useMemo } from 'react';
 
-import { render } from '@testing-library/react';
+import { act, fireEvent, render } from '@testing-library/react';
 import BigNumber from 'bignumber.js';
 
 import type { ITransferInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import {
   EAmountInputMode,
   EBulkSendMode,
@@ -27,7 +28,18 @@ jest.mock('@onekeyhq/components', () => {
     createElement('div', null, children);
   const empty = () => null;
   return {
-    Input: empty,
+    Input: ({
+      value,
+      onChangeText,
+    }: {
+      value: string;
+      onChangeText: (raw: string) => void;
+    }) =>
+      createElement('input', {
+        value,
+        onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
+          onChangeText(event.target.value),
+      }),
     NumberSizeableText: empty,
     SegmentControl: empty,
     SizableText: box,
@@ -108,6 +120,7 @@ function renderBeforeVaultSettingsLoad(rangeMax: string) {
   };
   let amountInputErrors: IAmountInputError = {};
 
+  const setAmountInputValues = jest.fn();
   const setPreviewState = jest.fn(
     (update: React.SetStateAction<IPreviewState>) => {
       previewState =
@@ -127,6 +140,7 @@ function renderBeforeVaultSettingsLoad(rangeMax: string) {
     amountInputMode: EAmountInputMode.Range,
     amountInputValues: { specifiedAmount: '', rangeMin: '', rangeMax },
     amountInputErrors,
+    setAmountInputValues,
     setAmountInputErrors,
     setPreviewState,
     minTransferAmount,
@@ -135,6 +149,8 @@ function renderBeforeVaultSettingsLoad(rangeMax: string) {
   const view = render(<Harness overrides={buildOverrides('0')} />);
 
   return {
+    setAmountInputValues,
+    maxInput: view.container.querySelectorAll('input')[1],
     setPreviewState,
     getPreviewState: () => previewState,
     getAmountInputErrors: () => amountInputErrors,
@@ -199,3 +215,31 @@ describe('RangeAmountInput', () => {
     expect(view.setPreviewState).toHaveBeenCalledTimes(callsAfterMount);
   });
 });
+
+it.each([
+  ['en-US', '1.23456', '1.234,56'],
+  ['de', '1,23456', '1,234.56'],
+] as const)(
+  'keeps the decimal when the grouping key is inserted inside a %s fraction',
+  (locale, display, edit) => {
+    const original = appLocale.intl.locale;
+    jest.useFakeTimers();
+    try {
+      appLocale.intl.locale = locale;
+      const { maxInput, setAmountInputValues } =
+        renderBeforeVaultSettingsLoad('1.23456');
+      expect(maxInput.value).toBe(display);
+      fireEvent.change(maxInput, { target: { value: edit } });
+      act(() => {
+        jest.advanceTimersByTime(310);
+      });
+      expect(maxInput.value).toBe(display);
+      expect(setAmountInputValues).toHaveBeenLastCalledWith(
+        expect.objectContaining({ rangeMax: '1.23456' }),
+      );
+    } finally {
+      appLocale.intl.locale = original;
+      jest.useRealTimers();
+    }
+  },
+);

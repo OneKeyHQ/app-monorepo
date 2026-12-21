@@ -1,66 +1,70 @@
-# Amount editing and paste
+# Localized amount editing
 
-## Why the parser treats one separator as a decimal
+## Why the locale determines the number
 
-Clipboard text does not carry the source number format. A German user can copy
-`5.125` from a wallet, an explorer or a payment request. Removing the dot as
-a thousands separator would multiply that payment by 1,000. The same risk
-applies to `5,125` in English. Whole-field replacement and selection edits
-therefore use the same interpretation regardless of the current language.
+OneKey follows the separator behavior observed in Hyperliquid's
+[BTC spot](https://app.hyperliquid.xyz/trade/BTC/USDC) and
+[perpetual](https://app.hyperliquid.xyz/trade/BTC) web order forms.
+The same visible key and pasted character should have the same meaning.
+The reference uses the browser region. OneKey uses the active app locale
+for its keyboard, editable text and number formatting on every platform.
+The shared separator table avoids differences in native ICU support.
 
-There is a trade-off. A user copying a grouped integer such as `5,125` may
-intend 5125. The editor reads it as 5.125. Use an ungrouped, exact decimal
-string for copying and exchanging amounts between components. Never parse a
-rounded balance or fiat estimate to obtain a transaction amount.
+Remove every occurrence of the locale's grouping mark, even in irregular
+positions. Accept at most one local decimal mark and ASCII digits. Never
+infer a different locale from the number of digits, token precision or
+currency. Reject unsupported characters instead of extracting a number
+from prose. This matters for payment requests containing a token name or
+an estimate.
 
-## What an amount field accepts
+The table shows internal values before asset precision. The editor displays
+the local decimal with no grouping. Rejected input leaves the old amount.
 
-| Clipboard text                     | Value before field precision                 | Reason                                                              |
-| ---------------------------------- | -------------------------------------------- | ------------------------------------------------------------------- |
-| `5.125`, `5,125`, `5.125。`        | `5.125`                                      | One separator is decimal, including before a sentence ending.       |
-| `5125`                             | `5125`                                       | No grouping.                                                        |
-| `1,234.56`, `1.234,56`, `1 234,56` | `1234.56`                                    | The entire grouping and fractional part must match.                 |
-| `1,234,567`, `1.234.567`           | `1234567`                                    | Multiple valid groups establish the integer.                        |
-| `12,34,567.89`                     | `1234567.89` in locales with Indian grouping | Locale enables this additional grouping pattern.                    |
-| `.` or `,` after `5`               | `5.`                                         | A decimal key can edit an amount. It is not a standalone payment.   |
-| `-5`, `1.2.3`, `5 USDC ≈ $5`       | Rejected                                     | Stripping signs or joining numeric fragments can change the amount. |
+| Pasted text                          | English   | German    | French    |
+| ------------------------------------ | --------- | --------- | --------- |
+| `1,250`                              | `1250`    | `1.250`   | `1.250`   |
+| `5.125`                              | `5.125`   | `5125`    | Reject    |
+| `5.12`                               | `5.12`    | `512`     | Reject    |
+| `5,12`                               | `512`     | `5.12`    | `5.12`    |
+| `1,234.56`                           | `1234.56` | `1.23456` | Reject    |
+| `1.234,56`                           | `1.23456` | `1234.56` | Reject    |
+| `1 234,56` (U+202F)                  | Reject    | Reject    | `1234.56` |
+| `1,234,567`                          | `1234567` | Reject    | Reject    |
+| `0.125`                              | `0.125`   | Reject    | Reject    |
+| `5.125。`, `1,250 USDC`, `-5`, `1e3` | Reject    | Reject    | Reject    |
 
-The keypad sends a decimal action even where the key label is localized.
-The editor uses ungrouped dot decimals. Localized balances and estimates keep
-their existing format. The parser does not guess from the asset precision,
-available balance or order size.
+**Cross-locale risk.** Copying an English decimal into a German field
+can increase the amount by a factor of 1,000. The inverse can reduce it
+by the same factor. The clipboard does not tell us the source locale.
+Review the amount and quote before confirmation. For an integer, use
+ungrouped digits such as `1250`. For a fraction, use the visible decimal key.
+French narrow non-breaking space (U+202F) and Russian non-breaking space
+(U+00A0) are distinct. An ordinary space is neither.
 
-## Editing boundaries
+## Where the rules apply
 
-- `amountEditor.ts` validates the clipboard before removing any grouping.
-  Whole-field Send and Buy use `parseAmountText` with their existing precision
-  policy. For example, a two-place Buy field rounds 5.125 down to 5.12.
-  `editAmount` keeps zeros and leading decimals in a fragment, splices the
-  selection, then checks precision. It rejects excess nonzero digits. An
-  explicitly rejected edit keeps the original value and selection.
-- Bulk Send and system-keyboard fields receive the entire TextInput value.
-  These fields opt into raw separators in `Input`. Its default first-comma
-  substitution would already turn both `1,234.56` and `1.234,56` into `1.234.56`. An empty string deletes the
-  value. Invalid input leaves it alone. Map the caret using the complete
-  validated number because a prefix can have a different interpretation.
-- Web uses the controlled result when restoring the selection. Even if the
-  rounded value stays the same, an accepted replacement consumes the selected
-  range and creates no extra undo step.
-- Native callbacks expire on lock or unmount. A change of Perps input unit or
-  instrument also starts a new session, even for an empty amount. Normal value
-  echoes keep the same session so fast consecutive keys are preserved.
-
-## Order prices are a separate contract
-
-A lower limit or trigger price can change when an order executes. Do not
-apply wallet amount parsing or rounding to prices. Simple limit orders use
-`SimpleOrderTypeDialog` and check the formatted price against the entered value.
-`PriceInput`, `TpSlFormInput` and `TpslInput` use the trading price validators.
-They check a single ungrouped price against instrument precision. Existing
-decimal-pad fields can convert a single comma to a dot before validation.
-Grouped prices containing both marks fail the single-decimal check.
-Simple Web limit entry only accepts a dot. No price path infers grouping
-from three trailing digits.
+- Only parse external text. The model, keypad actions, asset conversions,
+  presets, quotes and transaction code use canonical dot decimals. A canonical
+  string must never re-enter the localized parser. For example, repeatedly
+  parsing `5,125` in German would change `5.125` to `5125`.
+- `parseKeypadAmount` handles a fragment. Validate leading zeros after
+  joining the selection. Replacing the 2 in `123` with `05` produces `1053`.
+  Replacing the entire field with `05` fails. A leading local decimal is
+  displayed with a zero. A standalone decimal is a key, not a payment.
+- `parseAmountText` handles whole-field Send and Buy with their existing
+  precision rules. Keep exact strings and use BigNumber for rounding.
+  Selection edits reject excess nonzero digits. Never copy a reference UI's
+  floating-point artifacts or its BTC-specific precision into other assets.
+- System input, Bulk Send and Perps fields must receive original separators
+  before the generic decimal keyboard can replace a comma. Perps quantity,
+  limit and take-profit/stop-loss prices share the separator convention.
+  Keep instrument precision, significant digits, price validation and
+  trigger checks separate. Signed return percentages and integer fields
+  retain their own rules.
+- Native selection offsets stay valid because the rendered decimal replaces
+  one character. Expire queued edits on context changes. Clear localized
+  browser undo history when the locale changes. Ordinary controlled echoes
+  preserve rapid keys. A rounded replacement still consumes the selection.
 
 ## Regression tests
 
@@ -78,7 +82,7 @@ yarn jest --runTestsByPath \
   packages/shared/src/utils/perpsUtils.test.ts
 ```
 
-For a device check, switch the app between German and English and paste the
+For a device check, switch the app between German, English and French and paste the
 table values into an editable amount. Check the quote and transaction preview
 without broadcasting. Repeat with a selected range, then lock or switch the
 field before a pending input arrives. No previous callback should change the

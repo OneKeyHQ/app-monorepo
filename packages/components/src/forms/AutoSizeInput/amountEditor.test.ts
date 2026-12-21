@@ -4,6 +4,8 @@ import { LOCALE_SEPARATORS } from '@onekeyhq/shared/src/utils/numberUtils';
 import {
   editAmount,
   exceedsEditPrecision,
+  formatAmountInput,
+  getAmountInputProps,
   parseAmountText,
   parseEditedAmount,
   parseKeypadAmount,
@@ -28,121 +30,139 @@ describe('precision of whole-value input events', () => {
   });
 });
 
-// One explicit decimal can come from a different locale or from an ungrouped
-// wallet amount. It must never disappear just because three digits follow it.
+// Matches the Hyperliquid web trade form. Store exact strings even when the
+// upstream UI converts a large fractional input through a floating-point number.
 describe.each(Object.keys(LOCALE_SEPARATORS))(
-  'amount paste in %s',
+  'amount editing in %s',
   (locale) => {
     const original = appLocale.intl.locale;
+    const { decimal: d, grouping: g } = LOCALE_SEPARATORS[locale];
     beforeEach(() => {
       appLocale.intl.locale = locale;
     });
     afterEach(() => {
       appLocale.intl.locale = original;
     });
-
-    it('recognizes the locale’s own grouping without using it to infer a single separator', () => {
-      const { decimal, grouping, indianGrouping } = LOCALE_SEPARATORS[locale];
-      const integer = (
-        indianGrouping ? ['12', '34', '567'] : ['1', '234', '567']
-      ).join(grouping);
-      expect(parseAmountText([integer, '89'].join(decimal))).toBe('1234567.89');
-      expect(parseAmountText('12,34,567.89')).toBe(
-        indianGrouping ? '1234567.89' : undefined,
-      );
-    });
-
     it.each([
       ['5125', '5125'],
-      ['5.125', '5.125'],
-      ['5,125', '5.125'],
-      ['5.125。', '5.125'],
-      ['5,125。', '5.125'],
-      ['0,125', '0.125'],
-      ['5.12', '5.12'],
-      ['5,12', '5.12'],
-      ['1,234', '1.234'],
-      ['5.125 USDC', '5.125'],
-      ['5，125', '5.125'],
-      ['5。125', '5.125'],
-      ['1.234,56', '1234.56'],
-      ['1,234.56', '1234.56'],
-      ['1 234,56', '1234.56'],
-      ['1\u202f234,56', '1234.56'],
-      ['1\u00a0234.56', '1234.56'],
-      ['1,234,567', '1234567'],
-      ['1.234.567', '1234567'],
-      ['1,234,567.89', '1234567.89'],
-      ['1.234.567,89', '1234567.89'],
+      [`5${d}125`, '5.125'],
+      [`5${g}125`, '5125'],
+      [`5${d}12`, '5.12'],
+      [`5${g}12`, '512'],
+      [`1${g}250`, '1250'],
+      [`0${d}125`, '0.125'],
+      [`1${g}234${d}56`, '1234.56'],
+      [`1${d}234${g}56`, '1.23456'],
+      [`1${g}234${g}567`, '1234567'],
+      [`12${g}34${g}567${d}89`, '1234567.89'],
+      [`5${g}${g}125`, '5125'],
+      [`5${g}12${g}5`, '5125'],
       [
-        '9007199254740993.123456789012345678',
+        `9007199254740993${d}123456789012345678`,
         '9007199254740993.123456789012345678',
       ],
     ])(
-      'reads %s identically for whole amounts and replacements',
-      (paste, value) => {
-        expect(parseAmountText(paste)).toBe(value);
-        expect(parseKeypadAmount(paste)).toBe(value);
-        expect(parseEditedAmount(paste)).toBe(value);
-        expect(editAmount('86', { start: 0, end: 2 }, { paste })).toEqual({
+      'uses the same numeric value for %s across all field types',
+      (raw, value) => {
+        expect(parseAmountText(raw)).toBe(value);
+        expect(parseEditedAmount(raw)).toBe(value);
+        expect(parseKeypadAmount(raw)).toBe(value);
+        expect(editAmount('86', { start: 0, end: 2 }, { paste: raw })).toEqual({
           status: 'accepted',
           value,
           caret: value.length,
         });
-        expect(parseAmountText(value)).toBe(value);
+        expect(parseEditedAmount(formatAmountInput(value))).toBe(value);
+        const onChange = jest.fn();
+        const props = getAmountInputProps(value, onChange);
+        expect(props.value).toBe(value.replace('.', d));
+        props.onChangeText(raw);
+        expect(onChange).toHaveBeenCalledWith(value);
       },
     );
-
     it.each([
       '-100',
       '5 USDC ≈ $5',
-      '1.2.3',
-      '1,2,3',
-      '0,125,000',
-      '0.125.000',
-      '1 23,45',
-      '1,2.34',
-      '1.2,34',
-      '1.234,56.78',
+      '5.125。',
+      '5,125。',
+      '5。125',
+      '5，125',
+      '5 USDC',
+      '1,250 USDC',
+      '1.250 USDC',
+      '+5',
+      '(5)',
       '1e3',
-      '(5,125)',
-    ])('rejects %s without editing the selection', (paste) => {
-      expect(parseAmountText(paste)).toBeUndefined();
-      expect(parseEditedAmount(paste)).toBeUndefined();
-      expect(editAmount('123', { start: 1, end: 2 }, { paste })).toEqual({
+      '１２',
+      ' 5',
+      '5 ',
+      '5\n',
+      '1 234',
+      '00',
+      '001',
+      '01',
+      `0${g}125`,
+      `1${d}234${d}567`,
+      `1${d}${d}5`,
+    ])('rejects %s before changing the field', (raw) => {
+      expect(parseAmountText(raw)).toBeUndefined();
+      expect(parseEditedAmount(raw)).toBeUndefined();
+      expect(editAmount('86', { start: 0, end: 2 }, { paste: raw })).toEqual({
+        status: 'rejected',
+      });
+      const change = jest.fn();
+      getAmountInputProps('86', change).onChangeText(raw);
+      expect(change).not.toHaveBeenCalled();
+    });
+    it('recognizes the decimal key but ignores the group mark after 5', () => {
+      expect(editAmount('5', undefined, { paste: d })).toEqual({
+        status: 'accepted',
+        value: '5.',
+        caret: 2,
+      });
+      expect(editAmount('5', undefined, { paste: g })).toEqual({
+        status: 'unchanged',
+        caret: 1,
+      });
+      expect(editAmount('5', undefined, { key: '.' })).toEqual({
+        status: 'accepted',
+        value: '5.',
+        caret: 2,
+      });
+      expect(parseAmountText(d)).toBeUndefined();
+      expect(parseAmountText(g)).toBeUndefined();
+      expect(parseEditedAmount('')).toBe('');
+    });
+    it('applies leading-zero validation to the completed selection', () => {
+      const range = { start: 1, end: 2 };
+      expect(editAmount('123', range, { paste: `0${g}125` })).toMatchObject({
+        value: '101253',
+        caret: 5,
+      });
+      expect(editAmount('123', range, { paste: '05' })).toMatchObject({
+        value: '1053',
+        caret: 3,
+      });
+      expect(editAmount('123', range, { paste: g })).toMatchObject({
+        value: '13',
+        caret: 1,
+      });
+      expect(editAmount('123', range, { paste: d })).toMatchObject({
+        value: '1.3',
+        caret: 2,
+      });
+      expect(editAmount('123', { start: 0, end: 1 }, { paste: '0' })).toEqual({
         status: 'rejected',
       });
     });
-
-    it.each(['.', ',', '。', '，'])(
-      'treats a standalone %s as an edit only',
-      (paste) => {
-        expect(parseAmountText(paste)).toBeUndefined();
-        for (const [text, start, end, maxDecimals] of [
-          ['5', 1, 1, 2],
-          ['', 0, 0, 2],
-          ['1.5', 1, 2, 2],
-          ['1.5', 3, 3, 2],
-          ['5', 1, 1, 0],
-        ] as const) {
-          expect(
-            editAmount(text, { start, end }, { paste }, { maxDecimals }),
-          ).toEqual(
-            editAmount(text, { start, end }, { key: '.' }, { maxDecimals }),
-          );
-        }
-      },
-    );
-
-    it.each(['5.125', '5,125', '5.125。'])(
-      'applies precision only after parsing %s',
-      (paste) => {
-        expect(parseAmountText(paste, { maxDecimals: 2 })).toBe('5.12');
-        expect(parseAmountText(paste, { maxDecimals: 6 })).toBe('5.125');
-        expect(
-          editAmount('', undefined, { paste }, { maxDecimals: 2 }),
-        ).toEqual({ status: 'rejected' });
-      },
-    );
+    it('applies the field precision only after interpreting the locale', () => {
+      expect(parseAmountText(`5${d}125`, { maxDecimals: 2 })).toBe('5.12');
+      expect(parseAmountText(`5${g}125`, { maxDecimals: 2 })).toBe('5125');
+      expect(
+        editAmount('', undefined, { paste: `5${d}125` }, { maxDecimals: 2 }),
+      ).toEqual({ status: 'rejected' });
+      expect(parseAmountText(`1${d}250`)).toBe('1.25');
+      expect(parseEditedAmount(`1${d}250`)).toBe('1.250');
+    });
   },
 );

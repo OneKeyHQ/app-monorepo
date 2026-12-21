@@ -4,6 +4,8 @@ import type { PropsWithChildren } from 'react';
 
 import { act, render, renderHook } from '@testing-library/react';
 
+import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
+
 import { useAmountEditor } from './useAmountEditor';
 
 import type {
@@ -156,6 +158,7 @@ it('accepts hardware keys and paste on an unanimated buy amount', () => {
   expect(mockNativeProps.editable).toBe(true);
   act(() => {
     mockNativeProps.onKeypadInput?.(',', false);
+    mockNativeProps.onKeypadInput?.('.', false);
     mockNativeProps.onKeypadInput?.('x', false);
     mockNativeProps.onKeypadInput?.('5.67', true);
   });
@@ -328,11 +331,26 @@ it('keeps queued Send keys after clearing the range and echoing the empty edit',
   });
 });
 
-it.each(['.', ',', '。', '，'])(
-  'routes a pasted %s to the decimal key even on a whole-field keypad',
-  (text) => {
-    const input = mountEditor('12');
-    act(() => mockNativeProps.onKeypadInput?.(text, true));
-    expect(input).toHaveBeenCalledWith({ type: 'key', key: '.' });
+it.each([
+  ['en-US', '.'],
+  ['de', ','],
+] as const)(
+  'routes only the local decimal to the keypad in %s',
+  (locale, mark) => {
+    const original = appLocale.intl.locale;
+    try {
+      appLocale.intl.locale = locale;
+      const input = mountEditor('12');
+      const paste = (text: string) =>
+        act(() => mockNativeProps.onKeypadInput?.(text, true));
+      for (const text of ['.', ',', '。', '，']) {
+        paste(text);
+        expect(input).toHaveBeenLastCalledWith(
+          text === mark ? { type: 'key', key: '.' } : { type: 'paste', text },
+        );
+      }
+    } finally {
+      appLocale.intl.locale = original;
+    }
   },
 );

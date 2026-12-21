@@ -7,6 +7,7 @@ import { Provider, atom, createStore, useAtomValue } from 'jotai';
 import { createIntl } from 'react-intl';
 
 import type { IDialogShowProps } from '@onekeyhq/components';
+import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 
 const intl = createIntl({ locale: 'en', onError: () => {} });
 let content: ReactNode;
@@ -352,23 +353,40 @@ it.each([false, true])(
   },
 );
 
-it('keeps grouped clipboard amounts out of the simple limit price', () => {
-  showSimpleOrderTypeDialog(
-    {
-      value: { type: 'limit', price: '87' },
-      side: 'long',
-      coin: 'BTC',
-      szDecimals: 2,
-      onConfirm: jest.fn(),
-    },
-    intl,
-  );
-  render(<>{content}</>);
-  const input = screen.getByRole<HTMLInputElement>('textbox');
-  for (const value of ['5,125', '1.234,56', '1,234.56', '5.125。']) {
-    fireEvent.change(input, { target: { value } });
-    expect(input.value).toBe('87');
-  }
-  fireEvent.change(input, { target: { value: '5.125' } });
-  expect(input.value).toBe('5.125');
-});
+it.each([
+  ['en-US', '5125', '1.23456', '1234.56', '5.125'],
+  ['de', '5,125', '1234,56', '1,23456', '5125'],
+] as const)(
+  'interprets localized limit prices in %s before validation',
+  (locale, comma, european, american, dot) => {
+    const original = appLocale.intl.locale;
+    try {
+      appLocale.intl.locale = locale;
+      showSimpleOrderTypeDialog(
+        {
+          value: { type: 'limit', price: '87' },
+          side: 'long',
+          coin: 'BTC',
+          szDecimals: 2,
+          onConfirm: jest.fn(),
+        },
+        intl,
+      );
+      render(<>{content}</>);
+      const input = screen.getByRole<HTMLInputElement>('textbox');
+      for (const [value, expected] of [
+        ['5.125。', '87'],
+        ['5,125', comma],
+        ['1.234,56', european],
+        ['1,234.56', american],
+        ['5.125', dot],
+        ['1,250 USDC', dot],
+      ]) {
+        fireEvent.change(input, { target: { value } });
+        expect(input.value).toBe(expected);
+      }
+    } finally {
+      appLocale.intl.locale = original;
+    }
+  },
+);

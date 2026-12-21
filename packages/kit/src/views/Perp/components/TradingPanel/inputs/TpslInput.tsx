@@ -14,6 +14,7 @@ import {
   getFontSize,
   useMedia,
 } from '@onekeyhq/components';
+import { getAmountInputProps } from '@onekeyhq/components/src/forms/AutoSizeInput/amountEditor';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -56,17 +57,21 @@ const TpslInputWithDone = ({
     onChange: handleKeypadChange,
     showDecimal: true,
   });
+  const changeText = (next: string) => {
+    if (keypad) handleKeypadChange(next);
+    else onChangeText?.(next);
+  };
+  const displayValue = keypad ? keypadValue : value;
+  const textProps = percentKind
+    ? { value: displayValue, onChangeText: changeText }
+    : getAmountInputProps(displayValue, changeText);
   const showAccessory = platformEnv.isNativeIOS && !keypad;
   return (
     <>
       <Input
         {...inputProps}
         {...keypad}
-        value={keypad ? keypadValue : value}
-        onChangeText={(text) => {
-          const changeText = keypad ? handleKeypadChange : onChangeText;
-          changeText?.(text);
-        }}
+        {...textProps}
         onFocus={(event) => {
           keypad?.onFocus(event);
           inputProps.onFocus?.(event);

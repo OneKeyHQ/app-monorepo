@@ -1,5 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
+import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
+
 import { AMOUNT_KEYPAD_INPUT_PROPS, editAmount } from './amountEditor';
 
 import type {
@@ -33,7 +35,12 @@ export function useAmountEditSession(
   enabled: boolean,
   scope: string | (() => void) | undefined,
 ) {
-  const session = useMemo(() => ({ enabled, scope }), [enabled, scope]);
+  // Never replay an edit captured under a different separator convention.
+  const locale = appLocale.intl.locale;
+  const session = useMemo(
+    () => ({ enabled, scope, locale }),
+    [enabled, scope, locale],
+  );
   const active = useRef<typeof session | null>(null);
   useLayoutEffect(() => {
     active.current = session;

@@ -4,6 +4,8 @@ import { callback as nitroCallback } from 'react-native-nitro-modules';
 
 import {
   type IAmountKeypadKey,
+  formatAmountInput,
+  getAppDecimalSeparator,
   isAmountDecimalKey,
   isAmountKeypadKey,
 } from './amountEditor';
@@ -31,7 +33,8 @@ function forwardKeypadInput(
     return;
   }
   if (!text) emit({ type: 'key', key: 'backspace' });
-  else if (isAmountKeypadKey(text)) emit({ type: 'key', key: text });
+  else if (text !== '.' && isAmountKeypadKey(text))
+    emit({ type: 'key', key: text });
 }
 
 // The native field owns its live selection. Send a new caret only when
@@ -57,7 +60,7 @@ export function useAutoSizeKeypad({
     keypadState:
       editor || animation
         ? {
-            value,
+            value: formatAmountInput(value),
             caret: editor?.caret ?? value.length,
             revision: editor?.revision ?? 0,
             animated: animation === 'typing',
@@ -66,7 +69,12 @@ export function useAutoSizeKeypad({
     onKeypadSelection:
       input && editor
         ? wrapCallback((text: string, start: number, end: number) => {
-            if (canEdit()) editor.onSelection({ value: text, start, end });
+            if (canEdit())
+              editor.onSelection({
+                value: text.replace(getAppDecimalSeparator(), '.'),
+                start,
+                end,
+              });
           })
         : undefined,
     onKeypadInput: input

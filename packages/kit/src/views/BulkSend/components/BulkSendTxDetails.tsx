@@ -21,6 +21,7 @@ import {
   YStack,
   useMedia,
 } from '@onekeyhq/components';
+import { getAmountInputProps } from '@onekeyhq/components/src/forms/AutoSizeInput/amountEditor';
 import type { IInputAddOnProps } from '@onekeyhq/components/src/forms/Input/InputAddOnItem';
 import { ANIMATE_ONLY_TRANSFORM } from '@onekeyhq/components/src/utils/animationConstants';
 import type { ITransferInfo } from '@onekeyhq/kit-bg/src/vaults/types';
@@ -33,8 +34,6 @@ import {
   type ITransferInfoErrors,
 } from '@onekeyhq/shared/types/bulkSend';
 import type { IToken } from '@onekeyhq/shared/types/token';
-
-import { filterNumericInput } from '../utils';
 
 import { useBulkSendAmountKeypadField } from './BulkSendAmountKeypad/bulkSendAmountKeypadStore';
 
@@ -150,10 +149,8 @@ function TransferListItemBase({
 
   const handleAmountChange = useCallback(
     (text: string) => {
-      const filteredText = filterNumericInput(text);
-      if (filteredText === undefined) return;
       if (onAmountChangeByIndex && indices?.length === 1) {
-        onAmountChangeByIndex(indices[0], filteredText);
+        onAmountChangeByIndex(indices[0], text);
       }
     },
     [onAmountChangeByIndex, indices],
@@ -202,13 +199,11 @@ function TransferListItemBase({
           ) : null}
           <Input
             testID="bulk-send-render-amount-input"
-            {...amountKeypadField}
             width={INPUT_WIDTH}
-            value={amount}
-            onChangeText={amountKeypadField?.onChangeText ?? handleAmountChange}
+            {...getAmountInputProps(amount, handleAmountChange)}
+            {...amountKeypadField}
             placeholder="0"
             keyboardType="decimal-pad"
-            preserveDecimalSeparators
             addOns={inputAddOns}
             textAlign="right"
             containerProps={{

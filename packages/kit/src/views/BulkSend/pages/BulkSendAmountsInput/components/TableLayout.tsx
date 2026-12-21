@@ -18,6 +18,7 @@ import {
   YStack,
   useUpdateEffect,
 } from '@onekeyhq/components';
+import { getAmountInputProps } from '@onekeyhq/components/src/forms/AutoSizeInput/amountEditor';
 import { getSharedInputStyles } from '@onekeyhq/components/src/forms/Input/sharedStyles';
 import { AmountInput as BaseAmountInput } from '@onekeyhq/kit/src/components/AmountInput';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
@@ -38,7 +39,6 @@ import {
 } from '../../../components/IntervalSettingsContent';
 import {
   BULK_SEND_INTERVAL_MAX_SECONDS,
-  filterNumericInput,
   getBulkSendMinTransferDisplayAmount,
   validateIntervalSettings,
   validateRangeInput,
@@ -354,16 +354,14 @@ function AmountCard() {
   const handleSpecifiedAmountChange = useCallback(
     (value: string) => {
       if (!tokenInfo) return;
-      const filteredValue = filterNumericInput(value);
-      if (filteredValue === undefined) return;
       const newValues = {
         ...amountInputValues,
-        specifiedAmount: filteredValue,
+        specifiedAmount: value,
       };
       setAmountInputValues(newValues);
 
       // Check per-transfer minTransferAmount first
-      const valueBN = new BigNumber(filteredValue || '0');
+      const valueBN = new BigNumber(value || '0');
       const minTransferAmountBN = new BigNumber(minTransferAmount);
       if (
         !minTransferAmountBN.isZero() &&
@@ -510,11 +508,9 @@ function AmountCard() {
 
   const handleRangeMinChange = useCallback(
     (value: string) => {
-      const filtered = filterNumericInput(value);
-      if (filtered === undefined) return;
-      setLocalRangeMin(filtered);
+      setLocalRangeMin(value);
       debouncedRangeUpdate({
-        rangeMin: filtered,
+        rangeMin: value,
         rangeMax: localRangeMaxRef.current,
       });
     },
@@ -523,12 +519,10 @@ function AmountCard() {
 
   const handleRangeMaxChange = useCallback(
     (value: string) => {
-      const filtered = filterNumericInput(value);
-      if (filtered === undefined) return;
-      setLocalRangeMax(filtered);
+      setLocalRangeMax(value);
       debouncedRangeUpdate({
         rangeMin: localRangeMinRef.current,
-        rangeMax: filtered,
+        rangeMax: value,
       });
     },
     [debouncedRangeUpdate],
@@ -674,11 +668,9 @@ function AmountCard() {
                 <Input
                   testID="bulk-send-input"
                   flex={1}
-                  value={localRangeMin}
-                  onChangeText={handleRangeMinChange}
+                  {...getAmountInputProps(localRangeMin, handleRangeMinChange)}
                   placeholder="0"
                   keyboardType="decimal-pad"
-                  preserveDecimalSeparators
                   containerProps={{
                     flex: 1,
                     borderWidth: 0,
@@ -734,11 +726,9 @@ function AmountCard() {
                 <Input
                   testID="bulk-send-input"
                   flex={1}
-                  value={localRangeMax}
-                  onChangeText={handleRangeMaxChange}
+                  {...getAmountInputProps(localRangeMax, handleRangeMaxChange)}
                   placeholder="0"
                   keyboardType="decimal-pad"
-                  preserveDecimalSeparators
                   containerProps={{
                     flex: 1,
                     borderWidth: 0,
@@ -1149,11 +1139,11 @@ function TransferInfoListSection() {
                   return (
                     <Input
                       testID="bulk-send-input"
-                      value={transfer.amount}
-                      onChangeText={(value) => handleAmountChange(index, value)}
+                      {...getAmountInputProps(transfer.amount, (value) =>
+                        handleAmountChange(index, value),
+                      )}
                       placeholder="0"
                       keyboardType="decimal-pad"
-                      preserveDecimalSeparators
                       textAlign="right"
                       size="small"
                       error={hasAmountError}

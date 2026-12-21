@@ -14,6 +14,7 @@ import { Stack, XStack } from '../../primitives/Stack';
 import { webFontFamily } from '../../utils/webFontFamily';
 import { Input } from '../Input';
 
+import { formatAmountInput } from './amountEditor';
 import { estimateTextWidthPx } from './amountInputTextUtils';
 import { AnimatedAmountText } from './AnimatedAmountText';
 import { useWebAmountEditing } from './useWebAmountEditing';
@@ -176,7 +177,7 @@ function getFittedInlineFontSize({
 export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeFieldProps>(
   (
     {
-      value,
+      value: canonicalValue,
       testID,
       accessibilityLabel,
       autoFocus,
@@ -209,6 +210,7 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeFieldProps>(
   ) => {
     const inputRef = useRef<TextInputInstance>(null);
     const reducedMotion = useReducedMotion();
+    const value = formatAmountInput(canonicalValue);
     const { container, handleText } = useWebAmountEditing({
       value,
       editable,

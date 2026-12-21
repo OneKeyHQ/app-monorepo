@@ -10,26 +10,26 @@ jest.mock('@onekeyhq/shared/src/locale/appLocale', () => ({
 
 const SANITIZE_CASES: Array<[string, string, string | undefined]> = [
   ['empty input', '', ''],
-  ['single decimal comma', '5,125', '5.125'],
-  ['sentence ending', '5.125。', '5.125'],
-  ['grouped German amount', '1.234,56', '1234.56'],
+  ['single decimal comma', '5,125', '5125'],
+  ['sentence ending', '5.125。', undefined],
+  ['grouped German amount', '1.234,56', '1.23456'],
   ['grouped English amount', '1,234.56', '1234.56'],
   ['two amounts', '5 USDC ≈ $5', undefined],
   ['trailing point', '5.', '5.'],
   ['plain integer', '1234', '1234'],
   ['letters inside digits', '1a234g', undefined],
-  ['letters around a leading decimal', 'a.5g', '0.5'],
+  ['letters around a leading decimal', 'a.5g', undefined],
   ['letters only', 'abc', undefined],
   ['negative marker', '-1.2', undefined],
   ['spaces inside digits', ' 1 2 . 3 ', undefined],
-  ['redundant integer zeros', '000123', '123'],
-  ['redundant decimal zeros', '000.12', '0.12'],
+  ['redundant integer zeros', '000123', undefined],
+  ['redundant decimal zeros', '000.12', undefined],
   ['leading decimal', '.5', '0.5'],
   ['consecutive leading decimals', '..5', undefined],
   ['consecutive decimals', '1..23', undefined],
   ['multiple separated decimals', '1.2.3', undefined],
   ['mixed decimal separators', '1，2。3', undefined],
-  ['comma-leading decimal', ',5', '0.5'],
+  ['comma-leading decimal', ',5', '5'],
 ];
 
 describe('sanitizeAmountInputText', () => {

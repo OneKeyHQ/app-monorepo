@@ -13,6 +13,10 @@ import {
   YStack,
   useIsTabletWindow,
 } from '@onekeyhq/components';
+import {
+  formatAmountInput,
+  getAmountInputProps,
+} from '@onekeyhq/components/src/forms/AutoSizeInput/amountEditor';
 import { AmountKeypadKeys } from '@onekeyhq/kit/src/components/AmountKeypad';
 import { AMOUNT_KEYPAD_INPUT_PROPS } from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -144,14 +148,13 @@ function OrderTypeContent({
               <Input
                 testID="perps-simple-limit-price"
                 size="large"
-                value={price}
-                onChangeText={updatePrice}
+                {...getAmountInputProps(price, updatePrice)}
                 placeholder={pricePlaceholder}
                 accessibilityLabel={intl.formatMessage(
                   {
                     id: ETranslations.perp_simple_limit_price_accessibility__desc,
                   },
-                  { price: price || '--' },
+                  { price: formatAmountInput(price) || '--' },
                 )}
                 {...(platformEnv.isNative && {
                   containerProps: {

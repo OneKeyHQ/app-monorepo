@@ -25,7 +25,10 @@ import type {
   IStackProps,
   IXStackProps,
 } from '@onekeyhq/components';
-import { parseEditedAmount } from '@onekeyhq/components/src/forms/AutoSizeInput/amountEditor';
+import {
+  formatAmountInput,
+  parseEditedAmount,
+} from '@onekeyhq/components/src/forms/AutoSizeInput/amountEditor';
 import { getSharedInputStyles } from '@onekeyhq/components/src/forms/Input/sharedStyles';
 import type { IFormFieldProps } from '@onekeyhq/components/src/forms/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -183,6 +186,7 @@ export function AmountInput({
     [onChange],
   );
 
+  const displayValue = formatAmountInput(value ?? '');
   const InputElement = useMemo(() => {
     if (inputProps?.loading)
       return (
@@ -243,7 +247,7 @@ export function AmountInput({
           mt: '$1.5',
           borderWidth: 0,
         }}
-        value={value}
+        value={displayValue}
         onChangeText={handleChangeText}
         // maybe should replace with ref.current.setNativeProps({ selection })
         {...inputProps}
@@ -277,6 +281,7 @@ export function AmountInput({
     value,
     onChange,
     handleChangeText,
+    displayValue,
     selection,
     caretAtEnd,
   ]);

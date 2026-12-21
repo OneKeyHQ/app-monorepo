@@ -14,6 +14,7 @@ import {
   YStack,
   useUpdateEffect,
 } from '@onekeyhq/components';
+import { getAmountInputProps } from '@onekeyhq/components/src/forms/AutoSizeInput/amountEditor';
 import { getSharedInputStyles } from '@onekeyhq/components/src/forms/Input/sharedStyles';
 import { AmountInput as BaseAmountInput } from '@onekeyhq/kit/src/components/AmountInput';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
@@ -30,7 +31,6 @@ import {
 import { useBulkSendAmountKeypadField } from '../../../components/BulkSendAmountKeypad/bulkSendAmountKeypadStore';
 import { BulkSendTestIDs } from '../../../testIDs';
 import {
-  filterNumericInput,
   generateRandomAmountsFromRange,
   getBulkSendMinTransferDisplayAmount,
   validateRangeInput,
@@ -81,18 +81,16 @@ export function SpecifiedAmountInput() {
 
   const handleChange = useCallback(
     (value: string) => {
-      const filteredValue = filterNumericInput(value);
-      if (filteredValue === undefined) return;
       setAmountInputValues({
         ...amountInputValues,
-        specifiedAmount: filteredValue,
+        specifiedAmount: value,
       });
 
       // Reset preview state when input changes
       setPreviewState((prev) => ({ ...prev, specifiedPreviewed: false }));
 
       const minTransferAmountBN = new BigNumber(minTransferAmount);
-      const valueBN = new BigNumber(filteredValue || '0');
+      const valueBN = new BigNumber(value || '0');
       if (
         !minTransferAmountBN.isZero() &&
         !valueBN.isZero() &&
@@ -111,7 +109,7 @@ export function SpecifiedAmountInput() {
 
       const { error } = validateTokenAmount({
         token: tokenInfo,
-        amount: new BigNumber(filteredValue || '0')
+        amount: new BigNumber(value || '0')
           .times(transfersInfo.length)
           .toFixed(),
         maxAmount: isOneToMany ? balance : undefined,
@@ -379,11 +377,9 @@ export function RangeAmountInput() {
 
   const handleMinChange = useCallback(
     (value: string) => {
-      const filtered = filterNumericInput(value);
-      if (filtered === undefined) return;
-      setLocalMin(filtered);
+      setLocalMin(value);
       debouncedUpdatePreview({
-        rangeMin: filtered,
+        rangeMin: value,
         rangeMax: localMaxRef.current,
       });
     },
@@ -392,12 +388,10 @@ export function RangeAmountInput() {
 
   const handleMaxChange = useCallback(
     (value: string) => {
-      const filtered = filterNumericInput(value);
-      if (filtered === undefined) return;
-      setLocalMax(filtered);
+      setLocalMax(value);
       debouncedUpdatePreview({
         rangeMin: localMinRef.current,
-        rangeMax: filtered,
+        rangeMax: value,
       });
     },
     [debouncedUpdatePreview],
@@ -446,13 +440,11 @@ export function RangeAmountInput() {
           <XStack alignItems="center" px="$3.5" pt="$2.5" pb="$1">
             <Input
               testID={BulkSendTestIDs.rangeMinInput}
-              {...minKeypadField}
               flex={1}
-              value={localMin}
-              onChangeText={minKeypadField?.onChangeText ?? handleMinChange}
+              {...getAmountInputProps(localMin, handleMinChange)}
+              {...minKeypadField}
               placeholder="0"
               keyboardType="decimal-pad"
-              preserveDecimalSeparators
               containerProps={{
                 width: '100%',
                 borderWidth: 0,
@@ -498,13 +490,11 @@ export function RangeAmountInput() {
           <XStack alignItems="center" px="$3.5" pt="$2.5" pb="$1">
             <Input
               testID={BulkSendTestIDs.rangeMaxInput}
-              {...maxKeypadField}
               flex={1}
-              value={localMax}
-              onChangeText={maxKeypadField?.onChangeText ?? handleMaxChange}
+              {...getAmountInputProps(localMax, handleMaxChange)}
+              {...maxKeypadField}
               placeholder="0"
               keyboardType="decimal-pad"
-              preserveDecimalSeparators
               containerProps={{
                 width: '100%',
                 borderWidth: 0,

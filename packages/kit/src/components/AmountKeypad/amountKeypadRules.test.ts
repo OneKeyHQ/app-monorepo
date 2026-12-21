@@ -153,64 +153,59 @@ describe('isAmountKeypadKey', () => {
 
 describe('parseAmountText', () => {
   it('reads one number in the app format', () => {
-    expect(parseAmountText('0.01', { decimalSeparator: '.' })).toBe('0.01');
-    expect(parseAmountText(' 1,234.5 ', { decimalSeparator: '.' })).toBe(
-      '1234.5',
-    );
-    expect(parseAmountText('1.234,5', { decimalSeparator: ',' })).toBe(
-      '1234.5',
-    );
-    expect(parseAmountText('.5', { decimalSeparator: '.' })).toBe('0.5');
+    expect(parseAmountText('0.01')).toBe('0.01');
+    expect(parseAmountText('1,234.5')).toBe('1234.5');
+    expect(parseAmountText('1.234,5')).toBe('1.2345');
+    expect(parseAmountText('.5')).toBe('0.5');
   });
 
   it('refuses text that does not read as exactly one number', () => {
-    expect(parseAmountText('1,5', { decimalSeparator: '.' })).toBe('1.5');
-    expect(
-      parseAmountText('0.5 SOL (≈ $33)', { decimalSeparator: '.' }),
-    ).toBeUndefined();
-    expect(parseAmountText('-3', { decimalSeparator: '.' })).toBeUndefined();
-    expect(parseAmountText('abc', { decimalSeparator: '.' })).toBeUndefined();
-    expect(parseAmountText('.', { decimalSeparator: '.' })).toBeUndefined();
+    expect(parseAmountText('1,5')).toBe('15');
+    expect(parseAmountText('0.5 SOL (≈ $33)')).toBeUndefined();
+    expect(parseAmountText('-3')).toBeUndefined();
+    expect(parseAmountText('abc')).toBeUndefined();
+    expect(parseAmountText('.')).toBeUndefined();
   });
 
   it('refuses a negative in any form', () => {
     // Hyphen-minus, minus sign, en dash, full-width and small hyphen-minus
     for (const sign of ['-', '\u2212', '\u2013', '\uFF0D', '\uFE63']) {
-      expect(
-        parseAmountText(`${sign}5`, { decimalSeparator: '.' }),
-      ).toBeUndefined();
+      expect(parseAmountText(`${sign}5`)).toBeUndefined();
     }
     // The sign set apart from the number or after it, or the number in
     // parentheses as accounting writes a negative
     for (const text of ['- 5', '-$1,234.5', '$-5', '5-', '(5)', '($5.00)']) {
-      expect(parseAmountText(text, { decimalSeparator: '.' })).toBeUndefined();
+      expect(parseAmountText(text)).toBeUndefined();
     }
-    // Parentheses without the number leave it positive
-    expect(
-      parseAmountText('5 USDC (Ethereum)', { decimalSeparator: '.' }),
-    ).toBe('5');
+    // Labels are not part of a numeric field.
+    expect(parseAmountText('5 USDC (Ethereum)')).toBeUndefined();
   });
 
   it('reads the app language groups: spaces and Indian grouping', () => {
     const { locale } = appLocale.intl;
     try {
       appLocale.intl.locale = 'fr-FR';
-      expect(parseAmountText('1 234,50')).toBe('1234.5');
-      expect(parseKeypadAmount('Env. 5.125 USDC')).toBe('5.125');
-      expect(parseKeypadAmount('Env. ，5 USDC。')).toBe('.5');
-      expect(parseKeypadAmount('Env. 1\u202F234,50 USDC')).toBe('1234.50');
+      expect(parseAmountText('1\u202F234,50')).toBe('1234.5');
+      expect(parseAmountText('1\u00A0234,50')).toBeUndefined();
+      expect(parseAmountText('1 234,50')).toBeUndefined();
+      expect(parseKeypadAmount('Env. 5.125 USDC')).toBeUndefined();
+      expect(parseKeypadAmount('Env. ，5 USDC。')).toBeUndefined();
+      expect(parseKeypadAmount('Env. 1\u202F234,50 USDC')).toBeUndefined();
       expect(parseKeypadAmount('Env. 1 23 USDC')).toBeUndefined();
       expect(parseKeypadAmount('5 USD et 125 USD')).toBeUndefined();
-      expect(parseAmountText('1\u202F234,50 €')).toBe('1234.5');
-      expect(parseAmountText('1.234,5')).toBe('1234.5');
+      expect(parseAmountText('1\u202F234,50 €')).toBeUndefined();
+      expect(parseAmountText('1.234,5')).toBeUndefined();
       expect(parseAmountText('1 23')).toBeUndefined();
       expect(parseAmountText('-1 234,50 €')).toBeUndefined();
       expect(parseAmountText('(1 234,50 €)')).toBeUndefined();
+      appLocale.intl.locale = 'ru';
+      expect(parseAmountText('1\u00A0234,50')).toBe('1234.5');
+      expect(parseAmountText('1\u202F234,50')).toBeUndefined();
       appLocale.intl.locale = 'hi-IN';
       expect(parseAmountText('1,23,456.78')).toBe('123456.78');
-      expect(parseAmountText('₹1,23,456.78')).toBe('123456.78');
+      expect(parseAmountText('₹1,23,456.78')).toBeUndefined();
       expect(parseAmountText('1,234,567')).toBe('1234567');
-      expect(parseAmountText('1,5')).toBe('1.5');
+      expect(parseAmountText('1,5')).toBe('15');
       expect(parseAmountText('-₹1,23,456.78')).toBeUndefined();
     } finally {
       appLocale.intl.locale = locale;
@@ -218,12 +213,8 @@ describe('parseAmountText', () => {
   });
 
   it('rounds extra decimals down to maxDecimals', () => {
-    expect(
-      parseAmountText('1.239', { decimalSeparator: '.', maxDecimals: 2 }),
-    ).toBe('1.23');
-    expect(
-      parseAmountText('7.9', { decimalSeparator: '.', maxDecimals: 0 }),
-    ).toBe('7');
+    expect(parseAmountText('1.239', { maxDecimals: 2 })).toBe('1.23');
+    expect(parseAmountText('7.9', { maxDecimals: 0 })).toBe('7');
   });
 
   it("falls back to the app language's separator", () => {
@@ -276,115 +267,79 @@ describe('getAmountKeypadRowHeight', () => {
     expect(getAmountKeypadRowHeight('default')).toBe(64);
   });
 });
-
-it('preserves a single comma as a fraction even after an English label', () => {
-  const { locale } = appLocale.intl;
-  try {
-    appLocale.intl.locale = 'en-US';
-    expect(parseKeypadAmount('0,125 USDC')).toBe('0.125');
-    expect(parseKeypadAmount(',125')).toBe('.125');
-    expect(parseKeypadAmount('1,234')).toBe('1.234');
-    expect(parseKeypadAmount('金额，1,234')).toBe('1.234');
-    expect(parseAmountText('0,125')).toBe('0.125');
-  } finally {
-    appLocale.intl.locale = locale;
-  }
-});
-
-it('reads an ungrouped keypad decimal in German without multiplying it by 1000', () => {
-  const { locale } = appLocale.intl;
-  try {
-    appLocale.intl.locale = 'de';
-    expect(parseKeypadAmount('5.125')).toBe('5.125');
-    expect(parseKeypadAmount('5，125')).toBe('5.125');
-    expect(parseKeypadAmount('5。125')).toBe('5.125');
-    expect(parseKeypadAmount('，50')).toBe('.50');
-    expect(parseKeypadAmount('1。234。567')).toBeUndefined();
-    expect(parseKeypadAmount('-，5')).toBeUndefined();
-    expect(parseKeypadAmount('5.125 ETH')).toBe('5.125');
-    expect(parseKeypadAmount('5,125')).toBe('5.125');
-    expect(parseKeypadAmount('0,')).toBe('0.');
-    expect(parseKeypadAmount('12,345 USDC。')).toBe('12.345');
-    expect(parseKeypadAmount('金额， 12,345 USDC')).toBe('12.345');
-    expect(parseKeypadAmount('金额，12,345 USDC')).toBe('12.345');
-    expect(parseKeypadAmount('12,345。')).toBe('12.345');
-    expect(parseKeypadAmount('12,345。。 USDC')).toBe('12.345');
-    expect(parseKeypadAmount('12,345。6')).toBeUndefined();
-    expect(parseKeypadAmount('1.234,56 USDC。')).toBe('1234.56');
-    expect(parseKeypadAmount('5。125 USDC。')).toBe('5.125');
-    expect(parseKeypadAmount('5.125 USDC, memo')).toBe('5.125');
-    expect(parseKeypadAmount('5。125 USDC (4 EUR)')).toBeUndefined();
-    expect(parseKeypadAmount('1.234,25')).toBe('1234.25');
-    expect(parseKeypadAmount('1.234.567')).toBe('1234567');
-    expect(parseKeypadAmount('1.234.567 ETH')).toBe('1234567');
-    expect(parseKeypadAmount('1.23.456')).toBeUndefined();
-    expect(parseKeypadAmount('-1.234.567')).toBeUndefined();
-    expect(parseKeypadAmount('-5.125')).toBeUndefined();
-    expect(parseAmountText('5.125')).toBe('5.125');
-  } finally {
-    appLocale.intl.locale = locale;
-  }
-});
-
-describe('full-width decimal input in German', () => {
-  const { locale } = appLocale.intl;
-  beforeEach(() => {
-    appLocale.intl.locale = 'de';
-  });
-  afterEach(() => {
-    appLocale.intl.locale = locale;
-  });
-
-  it('requires digits on both sides of a comma to disambiguate a label', () => {
-    for (const parse of [parseAmountText, parseKeypadAmount]) {
-      expect(parse('USDC，50, payable today')).toBeUndefined();
-      expect(parse('金额。50,')).toBeUndefined();
-      expect(parse('USDC，50,25')).toBe('50.25');
-      expect(parse('金额，1.234,56')).toBe('1234.56');
-    }
-  });
-
-  it('keeps a leading decimal on whole-field Send and Buy paste', () => {
-    expect(parseAmountText('，50', { maxDecimals: 2 })).toBe('0.5');
-    expect(parseAmountText('。50 USDC')).toBe('0.5');
-    expect(parseAmountText('，509', { maxDecimals: 2 })).toBe('0.50');
-    expect(parseAmountText('-，50')).toBeUndefined();
-    expect(parseAmountText('。，50')).toBeUndefined();
-    expect(parseAmountText('，50 USDC (2 EUR)')).toBeUndefined();
-  });
-
-  it('accepts verified groups and rejects ambiguous mixed separators', () => {
-    for (const parse of [parseAmountText, parseKeypadAmount]) {
-      expect(parse('1,234,567。89')).toBe('1234567.89');
-      expect(parse('1,234,567，89')).toBe('1234567.89');
-      expect(parse('1,234。89')).toBeUndefined();
-      expect(parse('1,23,567。89')).toBeUndefined();
-      expect(parse('0,123,456。78')).toBeUndefined();
-      expect(parse('1,234,567。8。9')).toBeUndefined();
-    }
-  });
-});
-
-it.each(['，', '。'])(
-  'rejects ambiguous label punctuation %s on both paste paths',
-  (mark) => {
-    for (const parse of [parseAmountText, parseKeypadAmount]) {
-      expect(parse(`Amount${mark}50 USDC`)).toBeUndefined();
-      expect(parse(`金额${mark}50`)).toBeUndefined();
-      expect(parse(`Amount${mark} 50 USDC`)).toBe('50');
-      expect(parse('Amount 50 USDC')).toBe('50');
-    }
-    expect(parseAmountText(`${mark}50`)).toBe('0.5');
-    expect(parseKeypadAmount(`${mark}50`)).toBe('.50');
+describe.each([
+  ['en-US', '5.125', '5125', '1.23456', '1234.56'],
+  ['de', '5125', '5.125', '1234.56', '1.23456'],
+  ['fr-FR', undefined, '5.125', undefined, undefined],
+  ['ru', undefined, '5.125', undefined, undefined],
+  ['hi-IN', '5.125', '5125', '1.23456', '1234.56'],
+] as const)(
+  'Hyperliquid separator examples in %s',
+  (locale, dot, comma, european, american) => {
+    const original = appLocale.intl.locale;
+    beforeEach(() => {
+      appLocale.intl.locale = locale;
+    });
+    afterEach(() => {
+      appLocale.intl.locale = original;
+    });
+    it('matches the observed region for complete amounts and keypad fragments', () => {
+      for (const parse of [parseAmountText, parseKeypadAmount]) {
+        expect(parse('5.125')).toBe(dot);
+        expect(parse('5,125')).toBe(comma);
+        expect(parse('1.234,56')).toBe(european);
+        expect(parse('1,234.56')).toBe(american);
+      }
+    });
+    it.each([
+      '0,125 USDC',
+      '金额，1,234',
+      '5，125',
+      '5。125',
+      '，50',
+      '1。234。567',
+      '-，5',
+      '5.125 ETH',
+      '12,345 USDC。',
+      '金额， 12,345 USDC',
+      '金额，12,345 USDC',
+      '12,345。',
+      '12,345。。 USDC',
+      '12,345。6',
+      '1.234,56 USDC。',
+      '5。125 USDC。',
+      '5.125 USDC, memo',
+      '5。125 USDC (4 EUR)',
+      '1.234.567 ETH',
+      '-1.234.567',
+      '-5.125',
+      'USDC，50, payable today',
+      '金额。50,',
+      'USDC，50,25',
+      '金额，1.234,56',
+      '。50 USDC',
+      '，509',
+      '-，50',
+      '。，50',
+      '，50 USDC (2 EUR)',
+      '1,234,567。89',
+      '1,234,567，89',
+      '1,234。89',
+      '1,23,567。89',
+      '0,123,456。78',
+      '1,234,567。8。9',
+      'Amount，50 USDC',
+      '金额，50',
+      'Amount， 50 USDC',
+      'Amount 50 USDC',
+      '5.25。',
+      '5。25，',
+      '5.25。6',
+      '5.25。 6 USDC',
+      '5。',
+    ])('rejects labels or extra punctuation in %s', (text) => {
+      expect(parseAmountText(text)).toBeUndefined();
+      expect(parseKeypadAmount(text)).toBeUndefined();
+    });
   },
 );
-
-it('ignores trailing punctuation after a decimal without losing a decimal key', () => {
-  for (const parse of [parseAmountText, parseKeypadAmount]) {
-    expect(parse('5.25。')).toBe('5.25');
-    expect(parse('5。25，')).toBe('5.25');
-    expect(parse('5.25。6')).toBeUndefined();
-    expect(parse('5.25。 6 USDC')).toBeUndefined();
-  }
-  expect(parseKeypadAmount('5。')).toBe('5.');
-});

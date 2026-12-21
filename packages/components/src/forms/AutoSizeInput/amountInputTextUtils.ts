@@ -1,7 +1,7 @@
 import { parseEditedAmount } from './amountEditor';
 
 export function sanitizeAmountInputText(text: string): string | undefined {
-  return parseEditedAmount(text)?.replace(/^0+(?=\d)/, '');
+  return parseEditedAmount(text);
 }
 
 export type IAmountInputCharacter = {

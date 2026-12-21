@@ -1,6 +1,13 @@
 import { useCallback, useLayoutEffect, useRef } from 'react';
 
-import { editAmount, isAmountKeypadKey } from './amountEditor';
+import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
+
+import {
+  editAmount,
+  formatAmountInput,
+  getAppDecimalSeparator,
+  isAmountKeypadKey,
+} from './amountEditor';
 
 import type { IAmountEdit, IAmountSelection } from './amountEditor';
 import type { IAutoSizeFieldProps } from './AutoSizeInput.types';
@@ -107,6 +114,12 @@ export function useWebAmountEditing({
   const container = useRef<HTMLDivElement>(null);
   const edits = useRef<IHistory>({ past: [], future: [] });
 
+  // Snapshots contain localized text, even if the current draft is an integer.
+  const locale = appLocale.intl.locale;
+  useLayoutEffect(() => {
+    edits.current = { past: [], future: [] };
+  }, [locale]);
+
   const submit = useCallback(
     (step: IStep) => {
       const history = edits.current;
@@ -200,16 +213,25 @@ export function useWebAmountEditing({
 
     const edit = (event: Event, action: IAmountEdit, browserValue: string) => {
       const before = snapshot(input);
-      const result = editAmount(before.value, before, action, {
-        maxDecimals,
-        trimExcessZeros,
-      });
-      if (result.status === 'accepted' && result.value === browserValue) return;
+      const result = editAmount(
+        before.value.replace(getAppDecimalSeparator(), '.'),
+        before,
+        action,
+        {
+          maxDecimals,
+          trimExcessZeros,
+        },
+      );
+      const display =
+        result.status === 'accepted'
+          ? formatAmountInput(result.value)
+          : before.value;
+      if (result.status === 'accepted' && display === browserValue) return;
       event.preventDefault();
       history.browser = undefined;
       if (result.status === 'rejected' || result.caret === undefined) return;
       const after = {
-        value: result.status === 'accepted' ? result.value : before.value,
+        value: display,
         start: result.caret,
         end: result.caret,
       };
@@ -307,13 +329,12 @@ export function useWebAmountEditing({
           text.slice(0, from) + text.slice(end),
         );
       } else if (inputType === 'insertText' && event.data?.length === 1) {
-        const key = event.data.replace(/[。，,]/g, '.');
-        if (isAmountKeypadKey(key))
-          edit(
-            event,
-            { key },
-            text.slice(0, start) + event.data + text.slice(end),
-          );
+        const key = event.data;
+        edit(
+          event,
+          key !== '.' && isAmountKeypadKey(key) ? { key } : { paste: key },
+          text.slice(0, start) + key + text.slice(end),
+        );
       }
     };
     // Menu commands can emit input without beforeinput. Observe the

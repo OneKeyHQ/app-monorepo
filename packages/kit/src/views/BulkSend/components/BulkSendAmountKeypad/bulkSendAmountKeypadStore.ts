@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { Keyboard } from 'react-native';
 
 import { useScrollView } from '@onekeyhq/components';
+import { parseKeypadAmount } from '@onekeyhq/components/src/forms/AutoSizeInput/amountEditor';
 import {
   type IAmountEditor,
   useAmountInputEditor,
@@ -158,20 +159,12 @@ export type IBulkSendAmountKeypadScopeProps = {
   tokenSymbol?: string;
 };
 
-// Map the original range through the *completed* edit. Parsing a prefix
-// such as "1,23" on its own would invent a decimal in "1,234.56".
+// Every prefix of an accepted edit is a valid fragment. Ignore only
+// the locale grouping marks, accounting for a zero added before ".5".
 function filteredOffset(raw: string, amount: string, offset: number) {
-  const prefix = raw.slice(0, offset);
-  const digits = prefix.replace(/\D/g, '').length;
-  const point = amount.indexOf('.');
-  if (point < 0) return digits;
-  const padded =
-    amount.startsWith('0.') &&
-    amount.length > raw.replace(/\D/g, '').length + 1;
-  const whole = padded ? 0 : point;
-  const pastPoint =
-    digits > whole || (digits === whole && /[.,。，]$/.test(prefix));
-  return pastPoint ? digits + (padded ? 2 : 1) : digits;
+  const prefix = parseKeypadAmount(raw.slice(0, offset)) ?? '';
+  const padded = prefix.startsWith('.') && amount.startsWith('0.');
+  return prefix.length + (padded ? 1 : 0);
 }
 
 // An amount on the in-app keys: the props its input takes, or none (the system keyboard, on the web and desktop).

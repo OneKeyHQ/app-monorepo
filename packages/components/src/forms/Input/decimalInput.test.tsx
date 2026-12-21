@@ -57,8 +57,8 @@ it('delivers original separators to amount parsers while preserving the normal d
   expect(received).toEqual(['1.234,56', '1,234.56', '1,234,567', '5,125']);
   expect(received.map(parseEditedAmount)).toEqual([
     '1234.56',
-    '1234.56',
-    '1234567',
+    '1.23456',
+    undefined,
     '5.125',
   ]);
 });

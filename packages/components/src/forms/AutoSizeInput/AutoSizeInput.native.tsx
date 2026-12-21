@@ -17,6 +17,7 @@ import { useThemeName } from '../../hooks/useStyle';
 import { Haptics } from '../../primitives/Haptics';
 import { Stack } from '../../primitives/Stack';
 
+import { formatAmountInput } from './amountEditor';
 import { useAutoSizeKeypad } from './useAutoSizeKeypad';
 
 import type {
@@ -129,7 +130,8 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeFieldProps>(
     // For an ordinary amount the editor accepts hardware keys and paste.
     const handleInput: IAutoSizeFieldProps['onExternalInput'] = (input) => {
       if (!editable || !editor) return;
-      const accept = (next: string) => onChangeText(next) !== false;
+      const accept = (next: string) =>
+        onChangeText(formatAmountInput(next)) !== false;
       const result =
         input.type === 'paste'
           ? editor.applyPaste(value, input.text, {
@@ -167,7 +169,7 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeFieldProps>(
         contentCentered={!fixed}
         style={fieldStyle}
         mostRecentEventCount={keypadState ? undefined : mostRecentEventCount}
-        text={keypadState ? undefined : value}
+        text={keypadState ? undefined : formatAmountInput(value)}
         placeholder={placeholder ?? '0'}
         prefix={currencyLabel ?? ''}
         suffix={inlineTokenSymbol ?? ''}
