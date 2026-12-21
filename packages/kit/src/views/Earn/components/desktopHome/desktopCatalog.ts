@@ -14,7 +14,7 @@ import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
 import { hasPositiveBorrowBalance } from '../../../Borrow/components/borrowBalance.utils';
-import { takesEarnPayWith } from '../../protocols';
+import { canEarnHoldingPayFor } from '../../protocols';
 import { normalizeTaskAccountAddress } from '../../tasks/taskAddress';
 import { getEarnYearlyEstimate } from '../../utils/availableAssetsUtils';
 
@@ -255,38 +255,27 @@ export function projectCatalog(
     ),
   };
 }
-/**
- * Whether a held token pays for an offer: held on the offer's network, or
- * brought there by Pay with first. A market's form (Pendle) takes no Pay with,
- * so only a balance on its own network pays for it (OK-68935)
- */
-function canHoldingPayFor(
-  offer: { networkId: string; provider: string },
-  heldNetworkIds: readonly string[],
-) {
-  return (
-    heldNetworkIds.includes(offer.networkId) || takesEarnPayWith(offer.provider)
-  );
-}
-
 // A holding's recommendation moved to an offer it can pay for: that offer's
-// rate, and what the balance earns a year at it
+// rate, and what the balance earns a year at it. Points or a rate not known
+// write no percentage and earn no figure a year
 function recommendOffer(
   item: IEarnHolding,
   offer: IEarnHolding['protocols'][number],
 ): IEarnHolding {
-  const rate = catalogRateValue(offer.rate) ?? '0';
+  const rate = offer.rate?.kind === 'points' ? undefined : offer.rate?.value;
   return {
     ...item,
     preferredOfferId: offer.offerId,
-    apy: rate,
+    apy: rate ?? '0',
     aprInfo: offer.aprInfo ?? {
-      normal: { text: `${new BigNumber(rate).toFixed(2)}%` },
+      normal: {
+        text: rate === undefined ? '—' : `${new BigNumber(rate).toFixed(2)}%`,
+      },
     },
     annualEarningsFiatValue:
       getEarnYearlyEstimate({
         fiatValue: item.balanceFiatValue,
-        apr: Number(rate),
+        apr: Number(rate ?? 0),
       }) ?? '0',
   };
 }
@@ -303,10 +292,10 @@ export function projectHolding(
   // server's, else the best rate that can be paid. Where none can, the token
   // has no row (OK-68935)
   const heldNetworkIds = item.networks.map((network) => network.networkId);
-  const recommended = canHoldingPayFor(preferred, heldNetworkIds)
+  const recommended = canEarnHoldingPayFor(preferred, heldNetworkIds)
     ? preferred
     : item.protocols
-        .filter((o) => !o.disable && canHoldingPayFor(o, heldNetworkIds))
+        .filter((o) => !o.disable && canEarnHoldingPayFor(o, heldNetworkIds))
         .toSorted((a, b) =>
           compareCatalogValues(
             catalogRateValue(a.rate),

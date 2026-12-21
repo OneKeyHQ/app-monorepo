@@ -1,4 +1,4 @@
-import { getEarnProtocol, takesEarnPayWith } from '.';
+import { canEarnHoldingPayFor, getEarnProtocol, takesEarnPayWith } from '.';
 
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { IMPL_EVM } from '@onekeyhq/shared/src/engine/engineConsts';
@@ -586,5 +586,18 @@ describe('Earn provider policies', () => {
     expect(takesEarnPayWith('pendle')).toBe(false);
     expect(takesEarnPayWith('Morpho')).toBe(true);
     expect(takesEarnPayWith('aave')).toBe(true);
+    // A holding elsewhere pays for neither a market (Pendle) nor USDai, whose
+    // forms take nothing from another network (OK-68935)
+    const pendle = { networkId: 'evm--1', provider: 'pendle' };
+    expect(canEarnHoldingPayFor(pendle, ['evm--42161'])).toBe(false);
+    expect(canEarnHoldingPayFor(pendle, ['evm--42161', 'evm--1'])).toBe(true);
+    const usdAi = { networkId: 'evm--42161', provider: 'USDai' };
+    expect(canEarnHoldingPayFor(usdAi, ['evm--1'])).toBe(false);
+    expect(canEarnHoldingPayFor(usdAi, ['evm--42161'])).toBe(true);
+    expect(
+      canEarnHoldingPayFor({ networkId: 'evm--1', provider: 'aave' }, [
+        'evm--42161',
+      ]),
+    ).toBe(true);
   });
 });

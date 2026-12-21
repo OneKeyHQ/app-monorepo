@@ -1,3 +1,4 @@
+import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import { EEarnProviderEnum } from '@onekeyhq/shared/types/earn';
 
 import { BabylonEarnProtocol } from './babylon';
@@ -85,5 +86,22 @@ export function takesEarnPayWith(providerName: string) {
   return (
     getEarnProtocol(providerName).getStakePresentation().transactionLayout !==
     'market'
+  );
+}
+
+/**
+ * Whether a token held on these networks pays for a deposit: held on the
+ * deposit's network, or brought there by Pay with. A market's form takes no
+ * Pay with and USDai's pays with USDC on its own network alone (StakeSection),
+ * so only a balance on theirs pays for them (OK-68935)
+ */
+export function canEarnHoldingPayFor(
+  { networkId, provider }: { networkId: string; provider: string },
+  heldNetworkIds: readonly string[],
+) {
+  return (
+    heldNetworkIds.includes(networkId) ||
+    (takesEarnPayWith(provider) &&
+      !earnUtils.isUSDaiProvider({ providerName: provider }))
   );
 }

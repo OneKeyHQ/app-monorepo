@@ -190,6 +190,37 @@ it('lists no row for a token that pays for none of its open offers', () => {
   });
   expect(projectHolding(response.items[0], response.currency)).toBeUndefined();
 });
+it('never recommends USDai on a network the token is not held on', () => {
+  // USDai's form pays with USDC on its own network alone
+  const usdAi = {
+    ...candidate,
+    offerId: 'usdai',
+    provider: 'USDai',
+    providerName: 'USD.AI',
+    symbol: 'USDG',
+    vault: '0x0a1a',
+    rate: { kind: 'apy', value: '9' },
+    aprInfo: undefined,
+  };
+  const row = projectHeld(
+    { ...usdg, protocols: [pendle, usdAi, aave('evm--1', '2.5')] },
+    'usd',
+  );
+  expect(getHoldRowTarget(row)).toMatchObject({ offerKey: 'aave-evm--1' });
+});
+it('writes no percentage or yearly figure for points or a rate not known', () => {
+  for (const rate of [null, { kind: 'points', value: '3' }]) {
+    const row = projectHeld(
+      { ...usdg, protocols: [pendle, { ...aave('evm--1', '2.5'), rate }] },
+      'usd',
+    );
+    expect(row.recommendation?.item).toMatchObject({
+      preferredOfferId: 'aave-evm--1',
+      aprInfo: { normal: { text: '—' } },
+      annualEarningsFiatValue: '0',
+    });
+  }
+});
 it('distinguishes unknown, zero, points and close decimal rates', () => {
   expect(compareCatalogValues('3.100000000000000001', '3.1', true)).toBe(-1);
   expect(compareCatalogValues(undefined, '0', false)).toBe(1);

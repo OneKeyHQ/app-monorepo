@@ -197,8 +197,9 @@ function YearlyLine({ row }: { row: IEarnDesktopHoldRow }) {
       fiatValue: row.fiatValueUsd,
       apr: best.apr,
     });
-  // No balance or no rate: nothing a year, so no line
-  if (yearlyAmount === undefined) {
+  // No balance or no rate: nothing a year, so no line. A recommendation says
+  // zero where its offer pays points or has no rate known
+  if (yearlyAmount === undefined || !new BigNumber(yearlyAmount).gt(0)) {
     return null;
   }
   // Under a cent the value formatter writes "< 0.01", a bound already, so no
