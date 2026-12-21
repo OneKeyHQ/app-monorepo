@@ -4386,6 +4386,7 @@
   "perp_liquidation_map_more__desc": "चौड़ाई, होवर विवरण, रंग, अनुमानित मूल्य लाइन, बदलाव",
   "perp_liquidation_map_more_longs__desc": "लॉन्ग, शॉर्ट से {ratio}× ज़्यादा",
   "perp_liquidation_map_more_shorts__desc": "शॉर्ट, लॉन्ग से {ratio}× ज़्यादा",
+  "perp_liquidation_map_no_data__desc": "लिक्विडेशन डेटा उपलब्ध नहीं",
   "perp_liquidation_map_notional__title": "नोशनल वैल्यू",
   "perp_liquidation_map_only_longs__desc": "सिर्फ़ लॉन्ग",
   "perp_liquidation_map_only_shorts__desc": "सिर्फ़ शॉर्ट",

@@ -4386,6 +4386,7 @@
   "perp_liquidation_map_more__desc": "너비, 호버 시 상세 정보, 색, 가정 가격선, 변화 표시",
   "perp_liquidation_map_more_longs__desc": "롱이 숏의 {ratio}배",
   "perp_liquidation_map_more_shorts__desc": "숏이 롱의 {ratio}배",
+  "perp_liquidation_map_no_data__desc": "청산 데이터가 없습니다",
   "perp_liquidation_map_notional__title": "명목 가치",
   "perp_liquidation_map_only_longs__desc": "롱만 있음",
   "perp_liquidation_map_only_shorts__desc": "숏만 있음",

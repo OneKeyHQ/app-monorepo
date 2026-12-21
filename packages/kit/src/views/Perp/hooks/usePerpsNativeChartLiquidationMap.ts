@@ -100,6 +100,7 @@ export function usePerpsNativeChartLiquidationMap(
   const theme = useTheme();
   const themeName = useThemeName();
   const guideColor = theme.text.val;
+  const noDataColor = theme.textSubdued.val;
   const activeInstrument = useActivePerpsChartInstrument();
   const { coin, mode } = target ?? activeInstrument;
   const isOffered = mode === 'perp' && !!coin;
@@ -282,6 +283,14 @@ export function usePerpsNativeChartLiquidationMap(
     );
   }, [isCurrentSource, mapSource, settings.changes]);
 
+  // A read of this market has ended and left nothing to draw. Not before the
+  // first one ends, so a market that has data never says it has none.
+  const hasNoData =
+    isEnabled &&
+    live.coin === coin &&
+    live.status !== 'loading' &&
+    groups.length === 0;
+
   const groupIndex =
     settings.grouping === 'auto'
       ? undefined
@@ -344,9 +353,29 @@ export function usePerpsNativeChartLiquidationMap(
 
   const chartComponents =
     useMemo((): ITradingViewNativeChartComponentNode[] => {
+      const id = `perp-liquidation-map-${coin}`;
+      if (hasNoData) {
+        const text = intl.formatMessage({
+          id: ETranslations.perp_liquidation_map_no_data__desc,
+        });
+        return [
+          {
+            id,
+            type: 'liquidationMap',
+            props: {
+              emptyNote: { backgroundColor, color: noDataColor, text },
+              groups,
+              layout: settings.layout,
+              longColor,
+              shortColor,
+              side: settings.side,
+            },
+          },
+        ];
+      }
       if (groups.length === 0) return EMPTY_COMPONENTS;
       const map: ITradingViewNativeLiquidationMapComponent = {
-        id: `perp-liquidation-map-${coin}`,
+        id,
         type: 'liquidationMap',
         props: {
           backgroundColor,
@@ -417,7 +446,10 @@ export function usePerpsNativeChartLiquidationMap(
       groupIndex,
       groups,
       guideColor,
+      hasNoData,
+      intl,
       longColor,
+      noDataColor,
       settings.changes,
       settings.cumulative,
       settings.cumulativeStyle,
