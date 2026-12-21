@@ -142,11 +142,14 @@ export function usePerpLiquidationMapLiveData({
   coin,
   endpoint,
   isEnabled,
+  isVisible,
   withPrevious,
 }: {
   coin: string;
   endpoint: string;
   isEnabled: boolean;
+  /** False while the chart is hidden: the map is kept, and not refreshed. */
+  isVisible: boolean;
   /** Also request the snapshot before, for change marks. */
   withPrevious: boolean;
 }): IPerpLiquidationMapLiveData {
@@ -160,6 +163,9 @@ export function usePerpLiquidationMapLiveData({
       setState({ data: IDLE });
       return undefined;
     }
+    // A hidden chart keeps its map, asks for nothing and sets no timer. Shown
+    // again, the read below is sent only if its snapshot is due to be replaced.
+    if (!isVisible) return undefined;
     let isStopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let failures = 0;
@@ -271,7 +277,7 @@ export function usePerpLiquidationMapLiveData({
       isStopped = true;
       if (timer) clearTimeout(timer);
     };
-  }, [coin, endpoint, isEnabled, withPrevious]);
+  }, [coin, endpoint, isEnabled, isVisible, withPrevious]);
 
   return data;
 }

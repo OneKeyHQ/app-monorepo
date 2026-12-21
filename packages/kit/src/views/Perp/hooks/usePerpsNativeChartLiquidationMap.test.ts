@@ -276,6 +276,7 @@ describe('usePerpsNativeChartLiquidationMap', () => {
       coin: 'BTC',
       endpoint: mockEndpoint,
       isEnabled: true,
+      isVisible: true,
       withPrevious: false,
     });
     expect(findMap(result.current.chartComponents)?.props.groups).toEqual(
@@ -313,6 +314,7 @@ describe('usePerpsNativeChartLiquidationMap', () => {
       coin: 'ETH',
       endpoint: 'http://127.0.0.1:9010',
       isEnabled: true,
+      isVisible: true,
       withPrevious: false,
     });
     expect(findMap(result.current.chartComponents)?.id).toBe(
@@ -606,5 +608,37 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     // Left on, a new low counts with its candle, the last price unchanged.
     setCandleLow(59_700);
     expect(tradedPriceRange()).toEqual({ low: 59_700, high: MARK });
+  });
+
+  it('keeps its map, and what the price went through, while its chart is hidden', async () => {
+    mockSettings = { whatIf: true };
+    mockLive = READY;
+    const { result, rerender } = renderHook(
+      (isVisible: boolean) => usePerpsNativeChartLiquidationMap(BTC, isVisible),
+      { initialProps: true },
+    );
+    const tradedPriceRange = () =>
+      findMap(result.current.chartComponents)?.props.tradedPriceRange;
+    reportPrice(result, MARK);
+    // In a long range, 59,979 to 60,009.
+    await dragWhatIfLine(result, 59_990);
+    expect(whatIfTitle(result)).toContain('→ $1K longs');
+
+    // Only the refresh stops: the map stays switched on.
+    rerender(false);
+    expect(mockLiveParams).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isEnabled: true, isVisible: false }),
+    );
+    expect(whatIfTitle(result)).toContain('→ $1K longs');
+    // The price goes through that range and comes back.
+    reportPrice(result, 59_900);
+    reportPrice(result, MARK);
+
+    rerender(true);
+    expect(mockLiveParams).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isEnabled: true, isVisible: true }),
+    );
+    expect(tradedPriceRange()).toEqual({ low: 59_900, high: MARK });
+    expect(whatIfTitle(result)).toContain('→ $0 longs liquidated · 0 pos');
   });
 });

@@ -87,9 +87,11 @@ export function usePerpLiquidationMapColors() {
  * offers it. It reads the live map from OneKey's utility backend.
  *
  * Defaults to the active trade instrument; a split-view panel passes its own.
+ * A hidden chart (`isVisible` false) keeps its map without refreshing it.
  */
 export function usePerpsNativeChartLiquidationMap(
   target?: IPerpsChartInstrument,
+  isVisible = true,
 ) {
   const intl = useIntl();
   const [devSettings] = useDevSettingsPersistAtom();
@@ -114,6 +116,7 @@ export function usePerpsNativeChartLiquidationMap(
     coin,
     endpoint,
     isEnabled,
+    isVisible,
     withPrevious: settings.changes,
   });
   const mapSource = useMemo((): IMapSource | undefined => {

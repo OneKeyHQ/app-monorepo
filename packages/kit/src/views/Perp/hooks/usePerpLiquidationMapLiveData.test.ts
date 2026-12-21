@@ -19,12 +19,13 @@ const mockFetchData = jest.fn<
   [{ coin: string; endpoint: string; includePrevious?: boolean }]
 >();
 const mockLog = jest.fn<void, [string]>();
+const mockRequest = jest.fn<Promise<unknown>, [{ coin: string }]>();
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceHyperliquid: {
-      getPerpLiquidationMap: jest.fn(),
+      getPerpLiquidationMap: (params: { coin: string }) => mockRequest(params),
     },
   },
 }));
@@ -78,6 +79,7 @@ const PROPS: IProps = {
   coin: 'BTC',
   endpoint: ENDPOINT,
   isEnabled: true,
+  isVisible: true,
   withPrevious: false,
 };
 
@@ -369,6 +371,93 @@ describe('usePerpLiquidationMapLiveData', () => {
     expect(result.current).toEqual({ status: 'idle' });
     await advance(60 * 60_000);
     expect(mockFetchData).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the map and asks for nothing while its chart is hidden', async () => {
+    const { result, rerender } = renderLive();
+    await settle();
+    const drawn = result.current;
+
+    rerender({ ...PROPS, isVisible: false });
+    currentSequence = 2;
+    await advance(60 * 60_000);
+    expect(result.current).toBe(drawn);
+    expect(mockFetchData).toHaveBeenCalledTimes(1);
+    expect(jest.getTimerCount()).toBe(0);
+
+    // Shown again, it draws that map and reads the latest one at once.
+    rerender(PROPS);
+    expect(result.current).toBe(drawn);
+    expect(mockFetchData).toHaveBeenCalledTimes(2);
+    await settle();
+    expect(result.current.snapshot?.snapshotId).toBe('snapshot-2');
+  });
+
+  it('leaves a retry until its chart is shown again', async () => {
+    const { result, rerender } = renderLive();
+    await settle();
+    const drawn = result.current;
+    mockFetchData.mockRejectedValueOnce(
+      new PerpLiquidationMapClientError('network', 'backend'),
+    );
+    await advance(7 * 60_000 + 5000);
+    expect(mockFetchData).toHaveBeenCalledTimes(2);
+
+    rerender({ ...PROPS, isVisible: false });
+    await advance(60 * 60_000);
+    expect(mockFetchData).toHaveBeenCalledTimes(2);
+    expect(jest.getTimerCount()).toBe(0);
+
+    rerender(PROPS);
+    expect(result.current).toBe(drawn);
+    expect(mockFetchData).toHaveBeenCalledTimes(3);
+    await settle();
+  });
+
+  it('starts once its chart is shown when mounted hidden', async () => {
+    const { result, rerender } = renderLive({ isVisible: false });
+    await advance(60 * 60_000);
+    expect(result.current).toEqual({ status: 'idle' });
+    expect(mockFetchData).not.toHaveBeenCalled();
+
+    rerender(PROPS);
+    await settle();
+    expect(result.current.status).toBe('ready');
+  });
+
+  it('shown again, sends a request only once its snapshot is due to be replaced', async () => {
+    const client: typeof import('../utils/perpLiquidationMapClient') =
+      jest.requireActual('../utils/perpLiquidationMapClient');
+    client.resetPerpLiquidationMapClient();
+    mockFetchData.mockImplementation((params) =>
+      client.fetchPerpLiquidationMapData(params),
+    );
+    mockRequest.mockImplementation(async ({ coin }) => ({
+      coin,
+      status: 'ready',
+      snapshot: makeSnapshot(currentSequence),
+      map: makeMap(coin, `revision-${currentSequence}`),
+    }));
+    const { result, rerender } = renderLive();
+    await settle();
+    expect(mockRequest).toHaveBeenCalledTimes(1);
+
+    // The next snapshot is due in 7 minutes.
+    rerender({ ...PROPS, isVisible: false });
+    await advance(60_000);
+    rerender(PROPS);
+    await settle();
+    expect(mockRequest).toHaveBeenCalledTimes(1);
+    expect(result.current.snapshot?.snapshotId).toBe('snapshot-0');
+
+    rerender({ ...PROPS, isVisible: false });
+    currentSequence = 1;
+    await advance(10 * 60_000);
+    expect(mockRequest).toHaveBeenCalledTimes(1);
+    rerender(PROPS);
+    expect(mockRequest).toHaveBeenCalledTimes(2);
+    await settle();
+    expect(result.current.snapshot?.snapshotId).toBe('snapshot-1');
   });
 
   it('logs failures once while repeating and omits secrets/endpoints', async () => {
