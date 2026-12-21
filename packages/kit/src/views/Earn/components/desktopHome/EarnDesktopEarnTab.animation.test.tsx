@@ -462,6 +462,40 @@ describe('a network picked while the whole catalog could not be read', () => {
     expect(mockFilteredCatalog.current.retry).toHaveBeenCalledTimes(1);
   });
 
+  // Retry turned the line into "nothing found" with Reset while the whole
+  // catalog was read again, as if the network picked had no token
+  it('shows the list on its way while the whole catalog is read again', () => {
+    const view = render(<EarnDesktopEarnTab {...props} {...failedCatalog} />);
+    fireEvent.click(screen.getByTestId('pick-network'));
+    view.rerender(
+      <EarnDesktopEarnTab
+        {...props}
+        {...failedCatalog}
+        catalogStates={{
+          all: 'loading',
+          trending: 'loading',
+          fixedIncome: 'loading',
+        }}
+        isRetryingCatalog
+      />,
+    );
+    expect(screen.queryByTestId('earn-list-empty')).toBeNull();
+    expect(screen.queryAllByTestId('earn-loading-part').length).toBeGreaterThan(
+      0,
+    );
+
+    // In, with nothing on that network: now it is empty
+    view.rerender(
+      <EarnDesktopEarnTab
+        {...props}
+        {...failedCatalog}
+        catalogStates={props.catalogStates}
+      />,
+    );
+    expect(screen.getByTestId('earn-list-empty')).toBeTruthy();
+    expect(screen.queryAllByTestId('earn-loading-part')).toHaveLength(0);
+  });
+
   it("reads only the network's catalog again when the whole one is in", () => {
     mockFilteredCatalog.current.failed = true;
     const onRetryCatalog = jest.fn(async () => undefined);

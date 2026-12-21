@@ -2172,11 +2172,16 @@ function BasicEarnDesktopEarnTab({
   const needsClassification =
     !catalogRows && (category === 'stable' || category === 'other');
   const missingClassification = Boolean(needsClassification && !isStableListIn);
+  // The whole catalog read again under networks picked: the list is on its
+  // way, not empty, until it is in
+  const isWholeCatalogLoading = filtering && catalogStates.all === 'loading';
   const isAssetsLoading =
     catalogState === 'loading' ||
+    isWholeCatalogLoading ||
     (missingClassification && !hasStableListError);
   const isEmpty =
     catalogState === 'ready' &&
+    !isWholeCatalogLoading &&
     !missingClassification &&
     (!rows.length || (filtering && !filteredCatalog.rows.length));
   const isSearchEmpty = Boolean(
