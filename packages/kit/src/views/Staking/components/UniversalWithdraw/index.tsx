@@ -1628,9 +1628,12 @@ export function UniversalWithdraw({
     // And its withdrawal still on the way: the button is this stake's
     setLoading(false);
   }
-  const amountSeedRef = useRef(amountSeed);
+  // Each seeding a mark of its own, as the button's guard keeps for its
+  // scope: the same stake picked again after another is seeded anew, so
+  // what a press made before does when it ends is not for this seeding
+  const seedingRef = useRef<object>({});
   useLayoutEffect(() => {
-    amountSeedRef.current = amountSeed;
+    seedingRef.current = {};
     withdrawAllRef.current = false;
     manualWithdrawTypeRef.current = undefined;
     ethenaCooldownCompletedRef.current = false;
@@ -1973,7 +1976,7 @@ export function UniversalWithdraw({
       }
       sendAttemptRef.current += 1;
       const sendAttempt = sendAttemptRef.current;
-      const pressedSeed = amountSeedRef.current;
+      const pressedSeeding = seedingRef.current;
       const isResultCurrent =
         requiresConfirmedWithdrawal || workflowHandoff
           ? () => isSendScopeCurrent() && sendAttemptRef.current === sendAttempt
@@ -2083,8 +2086,9 @@ export function UniversalWithdraw({
           !isPolicyCurrent() ||
           (isActionCurrent && !isActionCurrent()) ||
           // Another stake was picked while this one's withdrawal was on its
-          // way: what follows a withdrawal is not for the stake now picked
-          amountSeedRef.current !== pressedSeed
+          // way, even if this one was picked again since: what follows a
+          // withdrawal is not for the stake now picked
+          seedingRef.current !== pressedSeeding
         ) {
           return;
         }
