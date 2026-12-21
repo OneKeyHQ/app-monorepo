@@ -1347,11 +1347,6 @@ export interface IPerpsCustomSettings {
   // Liquidation map on the chart. Off unless switched on.
   showLiquidationMap?: boolean;
   liquidationMapSettings?: IPerpsLiquidationMapSettings;
-  // The provider's publishable key (`pk_…`) the user entered for the map. It
-  // is public by design and bound to the page origins registered for it; a
-  // secret key (`sk_…`) is never stored. With it the web app draws the live
-  // map instead of sample data.
-  liquidationMapPublishableKey?: string;
   chartPosition?: IPerpsChartPosition;
   chartMode?: 'native' | 'tradingView';
   simpleMarketChartMode?: 'line' | 'candles';

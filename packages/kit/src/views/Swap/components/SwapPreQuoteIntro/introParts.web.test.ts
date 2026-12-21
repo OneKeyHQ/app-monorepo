@@ -49,8 +49,8 @@ jest.mock('@onekeyhq/components', () => {
   };
 });
 
-const renderRuns = (card: 'swap' | 'twap', playsFirst: boolean) =>
-  renderHook(() => useIntroRuns(card, playsFirst));
+const renderRuns = (playsFirst: boolean) =>
+  renderHook(() => useIntroRuns(playsFirst));
 type IRuns = ReturnType<typeof renderRuns>['result'];
 
 const endRun = (result: IRuns) =>
@@ -70,46 +70,42 @@ describe('useIntroRuns', () => {
     jest.useRealTimers();
   });
 
-  it('plays the first time each card opens, and not when it opens again', () => {
+  it('plays the first time the card opens, and not when it opens again', () => {
     // Opened over a quote, or gone before its run began, it has not played yet.
-    renderRuns('swap', false).unmount();
-    const passing = renderRuns('swap', true);
+    renderRuns(false).unmount();
+    const passing = renderRuns(true);
     wait(ENTER_PAUSE_MS - 1);
     passing.unmount();
     // Loaded ahead of time, on another of the app's tabs.
-    const ahead = renderRuns('swap', true);
+    const ahead = renderRuns(true);
     act(() => mockTabListener?.(false));
     wait(10 * ENTER_PAUSE_MS);
     ahead.unmount();
 
-    const first = renderRuns('swap', true);
+    const first = renderRuns(true);
     expect(first.result.current.autoPlay).toBe(true);
     expect(first.result.current.playing).toBe(true);
     // Another tab inside the trade page, in the middle of the run.
     wait(ENTER_PAUSE_MS);
     first.unmount();
-    const twap = renderRuns('twap', true);
-    expect(twap.result.current.playing).toBe(true);
-    twap.unmount();
-
-    const again = renderRuns('swap', true);
+    const again = renderRuns(true);
     expect(again.result.current.autoPlay).toBe(false);
     expect(again.result.current.playing).toBe(false);
   });
 
   it('does not play by itself after the user has replayed it', () => {
     // Opened as an amount was cleared, so it has not played yet.
-    const opened = renderRuns('twap', false);
+    const opened = renderRuns(false);
     act(() => opened.result.current.playAgain());
     wait(0);
     opened.unmount();
 
-    const again = renderRuns('twap', true);
+    const again = renderRuns(true);
     expect(again.result.current.playing).toBe(false);
   });
 
   it('rests after a run, however long the page is left alone', () => {
-    const { result } = renderRuns('swap', false);
+    const { result } = renderRuns(false);
 
     act(() => result.current.playAgain());
     endRun(result);
@@ -118,7 +114,7 @@ describe('useIntroRuns', () => {
   });
 
   it('plays when the user comes back from another of the app tabs', () => {
-    const { result } = renderRuns('swap', false);
+    const { result } = renderRuns(false);
 
     // A dialog opening and closing is a change of route on the same tab.
     act(() => mockTabListener?.(true));
@@ -135,7 +131,7 @@ describe('useIntroRuns', () => {
   });
 
   it('plays at once on replay', () => {
-    const { result } = renderRuns('swap', false);
+    const { result } = renderRuns(false);
 
     act(() => result.current.playAgain());
     expect(result.current.playing).toBe(true);
@@ -145,7 +141,7 @@ describe('useIntroRuns', () => {
   });
 
   it('starts with a pause as the user comes to the card', () => {
-    const { result } = renderRuns('swap', false);
+    const { result } = renderRuns(false);
     expect(result.current.entering).toBe(true);
 
     act(() => result.current.playAgain());
@@ -155,7 +151,7 @@ describe('useIntroRuns', () => {
   });
 
   it('starts a run over when the pointer leaves a feature that stopped it', () => {
-    const { result } = renderRuns('swap', false);
+    const { result } = renderRuns(false);
     act(() => result.current.playAgain());
 
     act(() => result.current.setHoveredFeature(1));
@@ -179,7 +175,7 @@ describe('useIntroRuns', () => {
   });
 
   it('stays with a feature for a while after the pointer has left', () => {
-    const { result } = renderRuns('swap', false);
+    const { result } = renderRuns(false);
     act(() => result.current.setHoveredFeature(0));
     wait(FEATURE_SETTLE_MS);
 
@@ -194,7 +190,7 @@ describe('useIntroRuns', () => {
   });
 
   it('stays with the feature the keyboard is on as the pointer passes', () => {
-    const { result } = renderRuns('swap', false);
+    const { result } = renderRuns(false);
     act(() => result.current.playAgain());
     act(() => result.current.setFocusedFeature(1));
     wait(FEATURE_SETTLE_MS);
@@ -226,7 +222,7 @@ describe('useIntroRuns', () => {
   });
 
   it('follows whichever of the pointer and the keyboard moved last', () => {
-    const { result } = renderRuns('swap', false);
+    const { result } = renderRuns(false);
     act(() => result.current.setHoveredFeature(0));
     wait(FEATURE_SETTLE_MS);
 
@@ -246,7 +242,7 @@ describe('useIntroRuns', () => {
   });
 
   it('lets the feature go at once for a new run', () => {
-    const { result } = renderRuns('swap', false);
+    const { result } = renderRuns(false);
     const pointAtFeatureAndLeave = () => {
       act(() => result.current.setHoveredFeature(1));
       wait(FEATURE_SETTLE_MS);
