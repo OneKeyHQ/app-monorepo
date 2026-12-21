@@ -830,11 +830,14 @@ describe('TradingViewNative liquidation map scene', () => {
     );
 
     it('keeps its start in a narrow plot and its place in a low one', () => {
-      const long = buildNote('No data '.repeat(20), { side: 'right' }).scene;
-      expect(long.plotCommands[0]).toMatchObject({
-        x: PLOT_LEFT,
-        y: PANE_BOTTOM - 28,
-      });
+      // Too long, and under the control without being at the edge.
+      for (const [chars, x] of [
+        [160, PLOT_LEFT],
+        [63, 14],
+      ]) {
+        const { scene } = buildNote('N'.repeat(chars), { side: 'right' });
+        expect(scene.plotCommands[0]).toMatchObject({ x, y: PANE_BOTTOM - 28 });
+      }
       const low = buildNote('No data', { side: 'left' }, PANE_TOP + 9).scene;
       expect(low.plotCommands[0]).toMatchObject({ y: PANE_BOTTOM - 18 });
     });

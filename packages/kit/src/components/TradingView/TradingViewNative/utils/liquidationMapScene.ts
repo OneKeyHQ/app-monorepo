@@ -55,9 +55,10 @@ const TOTAL_LABEL_TEXT_OPACITY = 0.92;
 const TOTAL_LABEL_FONT: ITradingViewNativeChartSceneFont =
   'liquidationMapLabel';
 const TOTAL_LABEL_BASELINE_OFFSET = 3.5;
-// The size of the totals, without their monospace face: a sentence in it is too
-// wide for a narrow panel.
+// The size of the totals, but not monospace: that is too wide for a panel.
 const EMPTY_NOTE_FONT: ITradingViewNativeChartSceneFont = 'dataPanel';
+// Where the drawing tools toggle ends, from the left edge of the chart.
+const CONTROL_REACH = 26;
 const RAIL_SEPARATOR_OPACITY = 0.35;
 const GUIDE_OPACITY = 0.7;
 const WHAT_IF_OPACITY = 0.08;
@@ -372,7 +373,7 @@ export function getTradingViewNativeLiquidationMapScene({
       // Where the longs total sits, over a control in the corner if it can.
       const labelSpace = TOTAL_LABEL_INSET + TOTAL_LABEL_HEIGHT;
       let y = paneBottom - labelSpace;
-      if (x === plotLeft && cornerControl && y < cornerControl.bottom) {
+      if (x < CONTROL_REACH && cornerControl && y < cornerControl.bottom) {
         const aboveControl = cornerControl.top - labelSpace;
         if (aboveControl >= paneTop) y = Math.min(y, aboveControl);
       }
