@@ -24,7 +24,42 @@ final class BootRecoveryModule: NSObject {
     BootRecoveryCoordinator.shared.handleMainUIReady(
       generation: generation.intValue,
       source: source,
-      hasJSLayout: hasLayout
+      hasJSLayout: hasLayout,
+      sourceToken: nil
+    ) { accepted in
+      resolve(accepted)
+    }
+  }
+
+  @objc(markMainUIReadyWithToken:source:hasLayout:sourceToken:resolver:rejecter:)
+  func markMainUIReadyWithToken(
+    _ generation: NSNumber,
+    source: String,
+    hasLayout: Bool,
+    sourceToken: String,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    BootRecoveryCoordinator.shared.handleMainUIReady(
+      generation: generation.intValue,
+      source: source,
+      hasJSLayout: hasLayout,
+      sourceToken: sourceToken
+    ) { accepted in
+      resolve(accepted)
+    }
+  }
+
+  @objc(revokeMainUIReady:sourceToken:resolver:rejecter:)
+  func revokeMainUIReady(
+    _ generation: NSNumber,
+    sourceToken: String,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    BootRecoveryCoordinator.shared.handleRevokeMainUIReady(
+      generation: generation.intValue,
+      sourceToken: sourceToken
     ) { accepted in
       resolve(accepted)
     }

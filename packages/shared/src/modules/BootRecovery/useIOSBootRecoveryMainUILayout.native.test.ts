@@ -68,6 +68,13 @@ describe('useIOSBootRecoveryMainUILayout', () => {
     let resolveGeneration!: (value: number) => void;
     const iosMod = {
       markMainUIReady: jest.fn(async () => true),
+      markMainUIReadyWithToken: jest.fn<
+        Promise<boolean>,
+        [number, string, boolean, string]
+      >(async () => true),
+      revokeMainUIReady: jest.fn<Promise<boolean>, [number, string]>(
+        async () => true,
+      ),
       getRuntimeGeneration: jest.fn(
         () =>
           new Promise<number>((resolve) => {
@@ -96,7 +103,8 @@ describe('useIOSBootRecoveryMainUILayout', () => {
     act(() => {
       result.current?.({ nativeEvent: { layout: { width: 0, height: 100 } } });
     });
-    expect(iosMod.markMainUIReady).not.toHaveBeenCalled();
+    expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
+    expect(iosMod.revokeMainUIReady).not.toHaveBeenCalled();
 
     // Positive layout before generation resolves latches readiness and fires once generation arrives.
     act(() => {
@@ -104,40 +112,53 @@ describe('useIOSBootRecoveryMainUILayout', () => {
         nativeEvent: { layout: { width: 390, height: 844 } },
       });
     });
-    expect(iosMod.markMainUIReady).not.toHaveBeenCalled();
+    expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
 
     await act(async () => {
       resolveGeneration(3);
       await Promise.resolve();
     });
-    expect(iosMod.markMainUIReady).toHaveBeenCalledTimes(1);
-    expect(iosMod.markMainUIReady).toHaveBeenCalledWith(
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+    const firstToken = iosMod.markMainUIReadyWithToken.mock.calls[0][3];
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledWith(
       3,
       'AppResetStartupGate',
       true,
+      firstToken,
     );
+    expect(firstToken.startsWith('AppResetStartupGate#')).toBe(true);
 
-    // Returning to active foreground re-reports readiness; background does not.
+    // Returning to active foreground re-reports the same active token; background does not.
     act(() => {
       emitAppState('background');
     });
-    expect(iosMod.markMainUIReady).toHaveBeenCalledTimes(1);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
 
     act(() => {
       emitAppState('active');
     });
-    expect(iosMod.markMainUIReady).toHaveBeenCalledTimes(2);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(2);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenLastCalledWith(
+      3,
+      'AppResetStartupGate',
+      true,
+      firstToken,
+    );
 
-    // Disabling returns undefined and resets layout confirmation.
+    // Disabling (e.g. AppResetStartupGate Retry -> null) revokes the active token once
+    // and returns undefined.
     rerender({ enabled: false });
     expect(result.current).toBeUndefined();
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledTimes(1);
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledWith(3, firstToken);
 
     act(() => {
       emitAppState('active');
     });
-    expect(iosMod.markMainUIReady).toHaveBeenCalledTimes(2);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(2);
 
     unmount();
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledTimes(1);
   });
 
   it('returns undefined and installs no listeners on old iOS native binaries without OneKeyBootRecovery', () => {
@@ -172,6 +193,13 @@ describe('useIOSBootRecoveryMainUILayout', () => {
     let nextGeneration = 5;
     const iosMod = {
       markMainUIReady: jest.fn(async () => true),
+      markMainUIReadyWithToken: jest.fn<
+        Promise<boolean>,
+        [number, string, boolean, string]
+      >(async () => true),
+      revokeMainUIReady: jest.fn<Promise<boolean>, [number, string]>(
+        async () => true,
+      ),
       getRuntimeGeneration: jest
         .fn<Promise<number>, []>()
         .mockImplementationOnce(
@@ -205,80 +233,158 @@ describe('useIOSBootRecoveryMainUILayout', () => {
         nativeEvent: { layout: { width: 390, height: 844 } },
       });
     });
-    expect(iosMod.markMainUIReady).not.toHaveBeenCalled();
+    expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
 
     // Focus arrives while initial generation capture is still pending.
     rerender({ enabled: true, canReport: true });
     expect(mockAddEventListener).toHaveBeenCalledTimes(1);
-    expect(iosMod.markMainUIReady).not.toHaveBeenCalled();
+    expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
 
     // Once the single captured generation resolves, the already-laid-out focused view reports immediately.
     await act(async () => {
       resolveInitialGeneration(5);
       await Promise.resolve();
     });
-    expect(iosMod.markMainUIReady).toHaveBeenCalledTimes(1);
-    expect(iosMod.markMainUIReady).toHaveBeenCalledWith(5, 'BasicPage', true);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+    const firstToken = iosMod.markMainUIReadyWithToken.mock.calls[0][3];
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledWith(
+      5,
+      'BasicPage',
+      true,
+      firstToken,
+    );
 
-    // Blur removes AppState listener while preserving layout evidence and captured generation.
+    // Blur removes AppState listener and revokes the active token while preserving layout evidence and captured generation.
     rerender({ enabled: true, canReport: false });
     expect(mockState.appStateListeners.size).toBe(0);
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledTimes(1);
+    expect(iosMod.revokeMainUIReady).toHaveBeenLastCalledWith(5, firstToken);
 
-    // Re-focus (and AppState active) must NOT fetch a new generation for old layout evidence;
-    // native rejects stale generation 5 if a replacement host has moved to 6.
+    // Re-focus (and AppState active) must NOT fetch a new generation for old layout evidence,
+    // and MUST mint a brand-new token (never reusing the revoked token).
     nextGeneration = 6;
     act(() => {
       rerender({ enabled: true, canReport: true });
     });
     expect(iosMod.getRuntimeGeneration).toHaveBeenCalledTimes(1);
-    expect(iosMod.markMainUIReady).toHaveBeenCalledTimes(2);
-    expect(iosMod.markMainUIReady).toHaveBeenLastCalledWith(
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(2);
+    const secondToken = iosMod.markMainUIReadyWithToken.mock.calls[1][3];
+    expect(secondToken).not.toBe(firstToken);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenLastCalledWith(
       5,
       'BasicPage',
       true,
+      secondToken,
     );
 
     act(() => {
       emitAppState('active');
     });
     expect(iosMod.getRuntimeGeneration).toHaveBeenCalledTimes(1);
-    expect(iosMod.markMainUIReady).toHaveBeenCalledTimes(3);
-    expect(iosMod.markMainUIReady).toHaveBeenLastCalledWith(
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(3);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenLastCalledWith(
       5,
       'BasicPage',
       true,
+      secondToken,
     );
 
-    // Disabling resets both layout and generation; re-enabling binds fresh generation only with new layout.
+    // Disabling revokes the active token and resets both layout and generation;
+    // re-enabling binds fresh generation only with new layout.
     rerender({ enabled: false, canReport: true });
     expect(result.current).toBeUndefined();
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledTimes(2);
+    expect(iosMod.revokeMainUIReady).toHaveBeenLastCalledWith(5, secondToken);
+
     await act(async () => {
       rerender({ enabled: true, canReport: true });
       await Promise.resolve();
     });
     expect(iosMod.getRuntimeGeneration).toHaveBeenCalledTimes(2);
-    expect(iosMod.markMainUIReady).toHaveBeenCalledTimes(3);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(3);
 
     act(() => {
       result.current?.({
         nativeEvent: { layout: { width: 390, height: 844 } },
       });
     });
-    expect(iosMod.markMainUIReady).toHaveBeenCalledTimes(4);
-    expect(iosMod.markMainUIReady).toHaveBeenLastCalledWith(
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(4);
+    const thirdToken = iosMod.markMainUIReadyWithToken.mock.calls[3][3];
+    expect(thirdToken).not.toBe(firstToken);
+    expect(thirdToken).not.toBe(secondToken);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenLastCalledWith(
       6,
       'BasicPage',
       true,
+      thirdToken,
     );
 
-    // Shrinking to zero-size clears latched layout.
+    // Shrinking to zero-size revokes the active token and clears latched layout.
     act(() => {
       result.current?.({ nativeEvent: { layout: { width: 0, height: 0 } } });
       emitAppState('active');
     });
-    expect(iosMod.markMainUIReady).toHaveBeenCalledTimes(4);
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledTimes(3);
+    expect(iosMod.revokeMainUIReady).toHaveBeenLastCalledWith(6, thirdToken);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(4);
+
+    // Re-growing after zero-size mints a fresh token; unmount revokes it.
+    act(() => {
+      result.current?.({
+        nativeEvent: { layout: { width: 390, height: 844 } },
+      });
+    });
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(5);
+    const fourthToken = iosMod.markMainUIReadyWithToken.mock.calls[4][3];
+    expect(fourthToken).not.toBe(thirdToken);
 
     unmount();
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledTimes(4);
+    expect(iosMod.revokeMainUIReady).toHaveBeenLastCalledWith(6, fourthToken);
+  });
+
+  it('handles pending generation resolution races cleanly on blur/disable/unmount without leaking ready or revoke', async () => {
+    let resolveGeneration!: (value: number) => void;
+    const iosMod = {
+      markMainUIReady: jest.fn(async () => true),
+      markMainUIReadyWithToken: jest.fn<
+        Promise<boolean>,
+        [number, string, boolean, string]
+      >(async () => true),
+      revokeMainUIReady: jest.fn<Promise<boolean>, [number, string]>(
+        async () => true,
+      ),
+      getRuntimeGeneration: jest.fn(
+        () =>
+          new Promise<number>((resolve) => {
+            resolveGeneration = resolve;
+          }),
+      ),
+    };
+    mockState.nativeModules = { OneKeyBootRecovery: iosMod };
+
+    const { result, unmount } = renderHook(() =>
+      useIOSBootRecoveryMainUILayout({
+        source: 'AppResetStartupGate',
+        enabled: true,
+        canReport: true,
+      }),
+    );
+
+    act(() => {
+      result.current?.({
+        nativeEvent: { layout: { width: 390, height: 844 } },
+      });
+    });
+    // Unmount before generation resolves.
+    unmount();
+
+    await act(async () => {
+      resolveGeneration(9);
+      await Promise.resolve();
+    });
+    expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
+    expect(iosMod.revokeMainUIReady).not.toHaveBeenCalled();
   });
 
   it('returns undefined on non-native platforms', () => {

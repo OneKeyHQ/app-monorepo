@@ -495,6 +495,9 @@ final class BootRecoveryStateMachine {
   private(set) var hasJSLayoutEvidence: Bool = false
   private(set) var mainUIReadyGeneration: Int? = nil
   private(set) var pendingLegacyUIReadyGeneration: Int? = nil
+  private(set) var activeMainUIReadyTokens: [String: String] = [:]
+  private(set) var revokedMainUIReadyTokens: Set<String> = []
+  private var hasUntokenizedJSLayoutEvidence: Bool = false
 
   private(set) var mainCoreReady: Bool = false
   private(set) var backgroundCoreReady: Bool = false
@@ -584,9 +587,7 @@ final class BootRecoveryStateMachine {
     self.runtimeGeneration = 1
     self.isForegroundActive = false
     self.hasNativeWindowSurface = false
-    self.hasJSLayoutEvidence = false
-    self.mainUIReadyGeneration = nil
-    self.pendingLegacyUIReadyGeneration = nil
+    self.clearCurrentGenerationUIReadiness()
     self.mainCoreReady = false
     self.backgroundCoreReady = false
     self.isSceneSurfaceInitInProgress = false
@@ -934,9 +935,7 @@ final class BootRecoveryStateMachine {
     if wasStarted || (identity != nil && identity != currentIdentity) {
       // In-process reload or bundle switch invalidates prior runtime readiness and legacy latches.
       runtimeGeneration += 1
-      mainUIReadyGeneration = nil
-      pendingLegacyUIReadyGeneration = nil
-      hasJSLayoutEvidence = false
+      clearCurrentGenerationUIReadiness()
       mainCoreReady = false
       backgroundCoreReady = false
       stabilityStartMonotonic = nil
@@ -1275,14 +1274,18 @@ final class BootRecoveryStateMachine {
     }
   }
 
-  /// Called when the main UI subtree (NavigationContainer / AppStateLock) confirms real JS layout.
+  /// Called when the main UI subtree (NavigationContainer / AppStateLock / BasicPage / startup gates)
+  /// confirms real JS layout.
   /// Requires the current runtime generation (never accepts nil/stale generation) and real JS layout.
+  /// Tokenized calls track per-activation lifetime so disappearing gates can revoke their readiness
+  /// without disturbing other visible sources; untokenized calls preserve legacy latch compatibility.
   @discardableResult
   func onMainUIReady(
     generation: Int,
     hasJSLayout: Bool,
     hasNativeWindowSurface: Bool,
-    source: String
+    source: String,
+    sourceToken: String? = nil
   ) -> Bool {
     guard !isHarnessMode, !recoveryGateLatched, !recoveryCompletedAwaitingRestart else { return false }
 
@@ -1298,9 +1301,24 @@ final class BootRecoveryStateMachine {
       return false
     }
 
-    guard currentRecord.phase != .recoveryShown else {
-      log("main_ui_ready ignored: phase=recoveryShown source=\(source)")
+    guard currentRecord.phase != .recoveryShown && currentRecord.phase != .healthy else {
+      log("main_ui_ready ignored: phase=\(currentRecord.phase.rawValue) source=\(source)")
       return false
+    }
+
+    let trimmedToken = sourceToken?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let token = (trimmedToken?.isEmpty == false) ? trimmedToken : nil
+
+    if let token {
+      guard !revokedMainUIReadyTokens.contains(token) else {
+        log(
+          "main_ui_ready rejected: revoked_token source=\(source) token=\(token) gen=\(runtimeGeneration)"
+        )
+        return false
+      }
+      activeMainUIReadyTokens[token] = source
+    } else {
+      hasUntokenizedJSLayoutEvidence = true
     }
 
     mainUIReadyGeneration = runtimeGeneration
@@ -1308,7 +1326,7 @@ final class BootRecoveryStateMachine {
     self.hasNativeWindowSurface = hasNativeWindowSurface
 
     log(
-      "main_ui_ready recorded: source=\(source) gen=\(runtimeGeneration) phase=\(currentRecord.phase.rawValue) active=\(isForegroundActive) nativeSurface=\(hasNativeWindowSurface)"
+      "main_ui_ready recorded: source=\(source) token=\(token ?? "legacy") gen=\(runtimeGeneration) activeTokens=\(activeMainUIReadyTokens.count) phase=\(currentRecord.phase.rawValue) active=\(isForegroundActive) nativeSurface=\(hasNativeWindowSurface)"
     )
 
     maybeStartStabilityWindow(now: monotonicNow())
@@ -1320,14 +1338,63 @@ final class BootRecoveryStateMachine {
   func onMainUIReady(
     generation: Int,
     hasValidLayoutSurface: Bool,
-    source: String
+    source: String,
+    sourceToken: String? = nil
   ) -> Bool {
     onMainUIReady(
       generation: generation,
       hasJSLayout: hasValidLayoutSurface,
       hasNativeWindowSurface: hasValidLayoutSurface,
-      source: source
+      source: source,
+      sourceToken: sourceToken
     )
+  }
+
+  /// Revokes a previously reported (or still-in-flight) tokenized UI readiness activation for
+  /// the current pre-healthy generation. Records a per-generation tombstone so a delayed
+  /// `onMainUIReady` for the same token cannot resurrect readiness. Resets the stability timer
+  /// only when no other valid readiness source remains.
+  @discardableResult
+  func onMainUIReadyRevoked(
+    generation: Int,
+    sourceToken: String
+  ) -> Bool {
+    guard !isHarnessMode, !recoveryGateLatched, !recoveryCompletedAwaitingRestart else { return false }
+
+    guard generation == runtimeGeneration else {
+      log(
+        "main_ui_ready_revoked rejected: stale_generation provided=\(generation) current=\(runtimeGeneration) token=\(sourceToken)"
+      )
+      return false
+    }
+
+    guard currentRecord.phase != .recoveryShown && currentRecord.phase != .healthy else {
+      log(
+        "main_ui_ready_revoked ignored: phase=\(currentRecord.phase.rawValue) token=\(sourceToken)"
+      )
+      return false
+    }
+
+    let token = sourceToken.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !token.isEmpty else {
+      return false
+    }
+
+    revokedMainUIReadyTokens.insert(token)
+    let removedSource = activeMainUIReadyTokens.removeValue(forKey: token)
+
+    hasJSLayoutEvidence = hasUntokenizedJSLayoutEvidence || !activeMainUIReadyTokens.isEmpty
+    mainUIReadyGeneration = hasJSLayoutEvidence ? runtimeGeneration : nil
+
+    let stillReady = hasCurrentGenerationUIReadiness()
+    if !stillReady {
+      stabilityStartMonotonic = nil
+    }
+
+    log(
+      "main_ui_ready_revoked: token=\(token) source=\(removedSource ?? "pending") gen=\(runtimeGeneration) remainingTokens=\(activeMainUIReadyTokens.count) stillReady=\(stillReady)"
+    )
+    return true
   }
 
   /// Compatibility handler for old OTA JS calling `ReactNativeDeviceUtils.markBootSuccess()`
@@ -1438,6 +1505,7 @@ final class BootRecoveryStateMachine {
           stabilityStartMonotonic = nil
           accumulatedActiveHangSeconds = 0
           wasBackgroundedSinceHang = false
+          clearCurrentGenerationUIReadiness()
           persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
           log(
             "phase transition: \(prevPhase.rawValue) -> healthy prev_count=\(prevCount) -> count=0"
@@ -1494,9 +1562,7 @@ final class BootRecoveryStateMachine {
     }
 
     runtimeGeneration += 1
-    mainUIReadyGeneration = nil
-    pendingLegacyUIReadyGeneration = nil
-    hasJSLayoutEvidence = false
+    clearCurrentGenerationUIReadiness()
     mainCoreReady = false
     backgroundCoreReady = false
     stabilityStartMonotonic = nil
@@ -1594,6 +1660,7 @@ final class BootRecoveryStateMachine {
     }
 
     recoveryCompletedAwaitingRestart = true
+    clearCurrentGenerationUIReadiness()
     log("recovery_user_action: action=\(action.rawValue) persisted=true awaiting_restart=true")
     return true
   }
@@ -1635,6 +1702,15 @@ final class BootRecoveryStateMachine {
     log(
       "phase transition: foregroundBooting -> foregroundHang count=\(currentRecord.confirmedFailureCount)"
     )
+  }
+
+  private func clearCurrentGenerationUIReadiness() {
+    mainUIReadyGeneration = nil
+    pendingLegacyUIReadyGeneration = nil
+    hasJSLayoutEvidence = false
+    hasUntokenizedJSLayoutEvidence = false
+    activeMainUIReadyTokens.removeAll()
+    revokedMainUIReadyTokens.removeAll()
   }
 
   private func hasCurrentGenerationUIReadiness() -> Bool {

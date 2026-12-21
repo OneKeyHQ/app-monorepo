@@ -13,6 +13,13 @@ const BootRecovery = {
     _source: string,
     _hasLayout: boolean,
     _generation: number | null | undefined,
+    _sourceToken?: string,
+  ): Promise<boolean> {
+    return false;
+  },
+  async revokeMainUIReady(
+    _generation: number | null | undefined,
+    _sourceToken: string,
   ): Promise<boolean> {
     return false;
   },

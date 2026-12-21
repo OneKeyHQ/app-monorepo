@@ -10,6 +10,18 @@ RCT_EXTERN_METHOD(markMainUIReady:(nonnull NSNumber *)generation
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 
+RCT_EXTERN_METHOD(markMainUIReadyWithToken:(nonnull NSNumber *)generation
+                  source:(NSString *)source
+                  hasLayout:(BOOL)hasLayout
+                  sourceToken:(NSString *)sourceToken
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+
+RCT_EXTERN_METHOD(revokeMainUIReady:(nonnull NSNumber *)generation
+                  sourceToken:(NSString *)sourceToken
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+
 RCT_EXTERN_METHOD(getRuntimeGeneration:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 

@@ -169,6 +169,13 @@ describe('BasicPage iOS boot recovery readiness', () => {
   it('does not report while unfocused, rejects false focus, and reports once layout-before-focus becomes truly focused', async () => {
     const iosMod = {
       markMainUIReady: jest.fn(async () => true),
+      markMainUIReadyWithToken: jest.fn<
+        Promise<boolean>,
+        [number, string, boolean, string]
+      >(async () => true),
+      revokeMainUIReady: jest.fn<Promise<boolean>, [number, string]>(
+        async () => true,
+      ),
       getRuntimeGeneration: jest.fn(async () => 4),
     };
     mockState.nativeModules = { OneKeyBootRecovery: iosMod };
@@ -191,24 +198,38 @@ describe('BasicPage iOS boot recovery readiness', () => {
         nativeEvent: { layout: { width: 390, height: 844 } },
       });
     });
-    expect(iosMod.markMainUIReady).not.toHaveBeenCalled();
+    expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
 
     // False focus event while navigation.isFocused() is still false must not report.
     await act(async () => {
       navigation.emitRaw('focus');
       await Promise.resolve();
     });
-    expect(iosMod.markMainUIReady).not.toHaveBeenCalled();
+    expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
 
     // Real focus arrives later without a second onLayout (layout before focus).
     await act(async () => {
       navigation.setFocused(true, 'focus');
       await Promise.resolve();
     });
-    expect(iosMod.markMainUIReady).toHaveBeenCalledTimes(1);
-    expect(iosMod.markMainUIReady).toHaveBeenCalledWith(4, 'BasicPage', true);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+    const token = iosMod.markMainUIReadyWithToken.mock.calls[0][3];
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledWith(
+      4,
+      'BasicPage',
+      true,
+      token,
+    );
+
+    // Blur revokes the active readiness token; unmount does not double-revoke.
+    act(() => {
+      navigation.setFocused(false, 'blur');
+    });
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledTimes(1);
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledWith(4, token);
 
     unmount();
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledTimes(1);
     expect(mockState.appStateListeners.size).toBe(0);
   });
 

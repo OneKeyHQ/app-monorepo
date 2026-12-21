@@ -57,6 +57,8 @@ describe('BootRecovery native compatibility bridge', () => {
     const iosMod = {
       markBackgroundRuntimeReady: jest.fn(),
       markMainUIReady: jest.fn(async () => true),
+      markMainUIReadyWithToken: jest.fn(async () => true),
+      revokeMainUIReady: jest.fn(async () => true),
       getRuntimeGeneration: jest.fn(async () => 4),
       preparePlannedRestart: jest.fn(async () => ({
         generation: 5,
@@ -90,8 +92,9 @@ describe('BootRecovery native compatibility bridge', () => {
       await BootRecovery.reportMainUIReady('NavigationContainer', false, 4),
     ).toBe(false);
     expect(iosMod.markMainUIReady).not.toHaveBeenCalled();
+    expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
 
-    // Valid generation + real layout succeeds!
+    // Valid generation + real layout without token uses legacy 3-arg markMainUIReady.
     expect(
       await BootRecovery.reportMainUIReady('NavigationContainer', true, 4),
     ).toBe(true);
@@ -99,6 +102,41 @@ describe('BootRecovery native compatibility bridge', () => {
       4,
       'NavigationContainer',
       true,
+    );
+
+    // Valid generation + real layout + token uses markMainUIReadyWithToken preserving source label.
+    expect(
+      await BootRecovery.reportMainUIReady(
+        'AppResetStartupGate',
+        true,
+        4,
+        'AppResetStartupGate#1',
+      ),
+    ).toBe(true);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledWith(
+      4,
+      'AppResetStartupGate',
+      true,
+      'AppResetStartupGate#1',
+    );
+
+    // revokeMainUIReady rejects invalid generation or blank token without calling native.
+    expect(
+      await BootRecovery.revokeMainUIReady(null, 'AppResetStartupGate#1'),
+    ).toBe(false);
+    expect(
+      await BootRecovery.revokeMainUIReady(0, 'AppResetStartupGate#1'),
+    ).toBe(false);
+    expect(await BootRecovery.revokeMainUIReady(4, '   ')).toBe(false);
+    expect(iosMod.revokeMainUIReady).not.toHaveBeenCalled();
+
+    // Valid generation + token calls native revokeMainUIReady.
+    expect(
+      await BootRecovery.revokeMainUIReady(4, 'AppResetStartupGate#1'),
+    ).toBe(true);
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledWith(
+      4,
+      'AppResetStartupGate#1',
     );
 
     const planned = await BootRecovery.preparePlannedRestart('language_switch');
@@ -118,6 +156,8 @@ describe('BootRecovery native compatibility bridge', () => {
     const bgIosMod = {
       markBackgroundRuntimeReady: jest.fn(),
       markMainUIReady: jest.fn(async () => true),
+      markMainUIReadyWithToken: jest.fn(async () => true),
+      revokeMainUIReady: jest.fn(async () => true),
       getRuntimeGeneration: jest.fn(async () => 4),
       preparePlannedRestart: jest.fn(async () => ({
         generation: 5,
@@ -134,10 +174,20 @@ describe('BootRecovery native compatibility bridge', () => {
       });
 
     expect(
-      await bgBootRecovery.reportMainUIReady('NavigationContainer', true, 4),
+      await bgBootRecovery.reportMainUIReady(
+        'NavigationContainer',
+        true,
+        4,
+        'NavigationContainer#1',
+      ),
+    ).toBe(false);
+    expect(
+      await bgBootRecovery.revokeMainUIReady(4, 'NavigationContainer#1'),
     ).toBe(false);
     bgBootRecovery.markBootSuccess();
     expect(bgIosMod.markMainUIReady).not.toHaveBeenCalled();
+    expect(bgIosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
+    expect(bgIosMod.revokeMainUIReady).not.toHaveBeenCalled();
     expect(bgDeviceUtils.markBootSuccess).not.toHaveBeenCalled();
   });
 
@@ -170,6 +220,9 @@ describe('BootRecovery native compatibility bridge', () => {
     expect(
       await BootRecovery.reportMainUIReady('NavigationContainer', true, 1),
     ).toBe(false);
+    expect(
+      await BootRecovery.revokeMainUIReady(1, 'NavigationContainer#1'),
+    ).toBe(false);
     expect(await BootRecovery.preparePlannedRestart('ota')).toEqual({
       usedCoordinator: false,
     });
@@ -183,10 +236,41 @@ describe('BootRecovery native compatibility bridge', () => {
     expect(await BootRecovery.getAndClearRecoveryAction()).toBe('auto_repair');
   });
 
+  it('falls back to legacy 3-arg markMainUIReady and no-ops revokeMainUIReady on older iOS native binaries without tokenized methods', async () => {
+    const legacyCoordinatorMod = {
+      markMainUIReady: jest.fn(async () => true),
+      getRuntimeGeneration: jest.fn(async () => 2),
+    };
+    const { BootRecovery } = loadModule({
+      platformOS: 'ios',
+      iosNativeModule: legacyCoordinatorMod,
+      runtimeKind: 'main',
+    });
+
+    expect(
+      await BootRecovery.reportMainUIReady(
+        'AppResetStartupGate',
+        true,
+        2,
+        'AppResetStartupGate#1',
+      ),
+    ).toBe(true);
+    expect(legacyCoordinatorMod.markMainUIReady).toHaveBeenCalledWith(
+      2,
+      'AppResetStartupGate',
+      true,
+    );
+    expect(
+      await BootRecovery.revokeMainUIReady(2, 'AppResetStartupGate#1'),
+    ).toBe(false);
+  });
+
   it('preserves existing Android behavior untouched even if module exists', async () => {
     const iosMod = {
       markBackgroundRuntimeReady: jest.fn(),
       markMainUIReady: jest.fn(async () => true),
+      markMainUIReadyWithToken: jest.fn(async () => true),
+      revokeMainUIReady: jest.fn(async () => true),
       preparePlannedRestart: jest.fn(async () => ({})),
       requestForcedRecovery: jest.fn(async () => true),
     };
@@ -196,12 +280,15 @@ describe('BootRecovery native compatibility bridge', () => {
     });
 
     expect(BootRecovery.isIOSLifecycleCoordinatorAvailable()).toBe(false);
+    expect(await BootRecovery.revokeMainUIReady(1, 'BasicPage#1')).toBe(false);
     expect(await BootRecovery.preparePlannedRestart('ota')).toEqual({
       usedCoordinator: false,
     });
     BootRecovery.markBootSuccess();
     BootRecovery.setConsecutiveBootFailCount(3);
     expect(iosMod.markMainUIReady).not.toHaveBeenCalled();
+    expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
+    expect(iosMod.revokeMainUIReady).not.toHaveBeenCalled();
     expect(iosMod.requestForcedRecovery).not.toHaveBeenCalled();
     expect(deviceUtilsMock.markBootSuccess).toHaveBeenCalledTimes(1);
     expect(deviceUtilsMock.setConsecutiveBootFailCount).toHaveBeenCalledWith(3);

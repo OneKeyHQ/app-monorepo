@@ -8,6 +8,13 @@ interface IOneKeyBootRecoveryNativeModule {
     source: string,
     hasLayout: boolean,
   ): Promise<boolean>;
+  markMainUIReadyWithToken?(
+    generation: number,
+    source: string,
+    hasLayout: boolean,
+    sourceToken: string,
+  ): Promise<boolean>;
+  revokeMainUIReady?(generation: number, sourceToken: string): Promise<boolean>;
   getRuntimeGeneration?(): Promise<number>;
   preparePlannedRestart?(reason: string): Promise<{
     generation: number;
@@ -67,6 +74,7 @@ const BootRecovery = {
     source: string,
     hasLayout: boolean,
     generation: number | null | undefined,
+    sourceToken?: string,
   ): Promise<boolean> {
     const iosModule = getIOSBootRecoveryModule();
     if (
@@ -78,7 +86,37 @@ const BootRecovery = {
     ) {
       return false;
     }
+    const normalizedToken = sourceToken?.trim();
+    if (
+      normalizedToken &&
+      typeof iosModule.markMainUIReadyWithToken === 'function'
+    ) {
+      return iosModule.markMainUIReadyWithToken(
+        generation,
+        source,
+        true,
+        normalizedToken,
+      );
+    }
     return iosModule.markMainUIReady(generation, source, true);
+  },
+
+  async revokeMainUIReady(
+    generation: number | null | undefined,
+    sourceToken: string,
+  ): Promise<boolean> {
+    const iosModule = getIOSBootRecoveryModule();
+    const normalizedToken = sourceToken.trim();
+    if (
+      !iosModule?.revokeMainUIReady ||
+      isBackgroundRuntime() ||
+      typeof generation !== 'number' ||
+      generation <= 0 ||
+      !normalizedToken
+    ) {
+      return false;
+    }
+    return iosModule.revokeMainUIReady(generation, normalizedToken);
   },
 
   async preparePlannedRestart(reason: string): Promise<{

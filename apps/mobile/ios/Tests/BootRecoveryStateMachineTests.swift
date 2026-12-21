@@ -190,6 +190,7 @@ struct BootRecoveryStateMachineTests {
     testSameBundleReloadReArmsHealthyAndBackgroundReadyActiveAndOffscreen()
     testLegacyOffscreenNeutralPhaseSceneInitDeferAndCrashAccounting()
     testDeferredAutoRepairColdStartCleanupOrderingFailureRetryAndHarnessIsolation()
+    testTokenizedReadinessRevocationMultiSourceTombstonesAndHealthySettlement()
     print("BootRecoveryStateMachineTests: ALL \(checks) checks passed")
   }
 
@@ -2292,6 +2293,314 @@ struct BootRecoveryStateMachineTests {
       expect(store.loadCount == 0 && ota.deferredCleanupCalls == 0, "deferred-repair-harness: skips loadRecord & cleanup")
       expect(store.recoveryAction == BootRecoveryUserAction.autoRepair.rawValue, "deferred-repair-harness: preserves production intent")
       expect(store.record == prodRecord && store.saveCount == 0, "deferred-repair-harness: production ledger untouched")
+    }
+  }
+
+  // 39. P2 regression: tokenized UI readiness lifetime, revocation, multi-source handoff,
+  //     delayed-ready tombstone protection, stale generation, legacy latch compatibility,
+  //     and post-healthy bounded release.
+  private static func testTokenizedReadinessRevocationMultiSourceTombstonesAndHealthySettlement() {
+    // Subcase A: Startup gate (e.g. AppResetStartupGate) lays out, then disappears (<5s) on Retry
+    // while check stalls -> must NOT become healthy after >5s, hits foregroundHang at 20s, and
+    // a subsequent real UI source must complete a fresh continuous 5s stability window.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+
+      let gen = sm.runtimeGeneration
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "AppResetStartupGate",
+          sourceToken: "AppResetStartupGate#1"
+        ),
+        "gate-revoke: initial startup gate layout accepted"
+      )
+      expect(sm.hasJSLayoutEvidence && sm.activeMainUIReadyTokens.count == 1, "gate-revoke: 1 active token")
+
+      // Gate stays visible for 3s, then user clicks Retry and gate renders null (<5s).
+      clock.advance(3.0)
+      _ = sm.evaluateTimers()
+      expect(sm.currentRecord.phase == .foregroundBooting, "gate-revoke: not healthy at 3s")
+
+      expect(
+        sm.onMainUIReadyRevoked(generation: gen, sourceToken: "AppResetStartupGate#1"),
+        "gate-revoke: revoking gate token accepted"
+      )
+      expect(!sm.hasJSLayoutEvidence && sm.activeMainUIReadyTokens.isEmpty, "gate-revoke: no active readiness left")
+
+      // Even after +6s (total 9s > 5s), stalled Retry check must NOT settle healthy.
+      clock.advance(6.0)
+      _ = sm.evaluateTimers()
+      expect(sm.currentRecord.phase == .foregroundBooting, "gate-revoke: stalled null gate must NOT become healthy after 5s")
+
+      // Stalling all the way past 25s active foreground time records foregroundHang.
+      clock.advance(17.0) // total 26s >= 25s foregroundHangTimeoutSeconds
+      let hangEval = sm.evaluateTimers()
+      expect(
+        hangEval == .foregroundHangDetected(confirmedFailureCount: 1),
+        "gate-revoke: stalled gate eventually records foregroundHang"
+      )
+      expect(sm.currentRecord.phase == .foregroundHang, "gate-revoke: phase is foregroundHang")
+
+      // Next real UI source appears -> must hold a FULL continuous 5s (not 2s leftover from before).
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#2"
+        ),
+        "gate-revoke: new real UI source accepted"
+      )
+      clock.advance(3.0)
+      _ = sm.evaluateTimers()
+      expect(sm.currentRecord.phase == .foregroundHang, "gate-revoke: 3s continuous is not enough for new source")
+      clock.advance(2.1)
+      expect(sm.evaluateTimers() == .becameHealthy, "gate-revoke: full 5s continuous recovers to healthy")
+      expect(sm.currentRecord.phase == .healthy && sm.currentRecord.confirmedFailureCount == 0, "gate-revoke: healthy cleared count")
+    }
+
+    // Subcase B: Two visible readiness sources hand off without resetting stability timer;
+    // revoking the last remaining source resets stability and requires a fresh 5s window.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      let gen = sm.runtimeGeneration
+
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#10"
+        ),
+        "two-sources: source A accepted"
+      )
+      clock.advance(2.0)
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "AppStateLock",
+          sourceToken: "AppStateLock#11"
+        ),
+        "two-sources: source B accepted"
+      )
+      expect(sm.activeMainUIReadyTokens.count == 2, "two-sources: both tokens active")
+
+      // Revoking source A while source B is still visible MUST preserve the running stability timer.
+      expect(
+        sm.onMainUIReadyRevoked(generation: gen, sourceToken: "BasicPage#10"),
+        "two-sources: revoking A accepted"
+      )
+      expect(sm.activeMainUIReadyTokens.count == 1 && sm.hasJSLayoutEvidence, "two-sources: B remains active")
+      clock.advance(2.0) // total 4s since A started
+      _ = sm.evaluateTimers()
+      expect(sm.currentRecord.phase == .foregroundBooting, "two-sources: still booting at 4s")
+
+      // Revoking the last active source B MUST reset stability timer.
+      expect(
+        sm.onMainUIReadyRevoked(generation: gen, sourceToken: "AppStateLock#11"),
+        "two-sources: revoking B accepted"
+      )
+      expect(sm.activeMainUIReadyTokens.isEmpty && !sm.hasJSLayoutEvidence, "two-sources: all sources revoked")
+
+      // Next source C starts a brand new 5s stability window (1.5s is NOT enough despite 4s prior).
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#12"
+        ),
+        "two-sources: source C accepted"
+      )
+      clock.advance(1.5)
+      _ = sm.evaluateTimers()
+      expect(sm.currentRecord.phase == .foregroundBooting, "two-sources: stability reset requires fresh 5s")
+      clock.advance(3.6)
+      expect(sm.evaluateTimers() == .becameHealthy, "two-sources: source C completes fresh 5s -> healthy")
+    }
+
+    // Subcase C: Delayed/out-of-order `onMainUIReady` for a revoked token cannot resurrect readiness
+    // (covers main-queue hop / debug delay arriving after revoke), stale generation ready/revoke are
+    // rejected, and reload/planned restart clears per-generation tokens & tombstones.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      let gen1 = sm.runtimeGeneration
+
+      // Revoke arrives BEFORE delayed onMainUIReady for the same token (e.g. main-queue/debug delay).
+      expect(
+        sm.onMainUIReadyRevoked(generation: gen1, sourceToken: "AppResetStartupGate#20"),
+        "tombstone: pre-arrival revoke installs tombstone"
+      )
+      expect(
+        !sm.onMainUIReady(
+          generation: gen1,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "AppResetStartupGate",
+          sourceToken: "AppResetStartupGate#20"
+        ),
+        "tombstone: delayed ready for revoked token is rejected"
+      )
+      expect(!sm.hasJSLayoutEvidence && sm.activeMainUIReadyTokens.isEmpty, "tombstone: delayed ready did not resurrect readiness")
+
+      // A newly minted token for a subsequent activation in the same generation succeeds.
+      expect(
+        sm.onMainUIReady(
+          generation: gen1,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "AppResetStartupGate",
+          sourceToken: "AppResetStartupGate#21"
+        ),
+        "tombstone: newly minted token accepted"
+      )
+      expect(
+        sm.onMainUIReadyRevoked(generation: gen1, sourceToken: "AppResetStartupGate#21"),
+        "tombstone: revoking active token accepted"
+      )
+      // Delayed duplicate ready for already-revoked token is also rejected.
+      expect(
+        !sm.onMainUIReady(
+          generation: gen1,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "AppResetStartupGate",
+          sourceToken: "AppResetStartupGate#21"
+        ),
+        "tombstone: late duplicate ready after revoke is rejected"
+      )
+
+      // Stale generation ready & revoke are ignored after host reload / planned restart,
+      // and per-generation tokens + tombstones are cleared.
+      sm.onHostStarted()
+      let gen2 = sm.runtimeGeneration
+      expect(gen2 == gen1 + 1, "reload: generation incremented")
+      expect(sm.activeMainUIReadyTokens.isEmpty && sm.revokedMainUIReadyTokens.isEmpty, "reload: cleared per-generation tokens & tombstones")
+      expect(
+        !sm.onMainUIReadyRevoked(generation: gen1, sourceToken: "BasicPage#99"),
+        "reload: stale generation revoke rejected"
+      )
+      expect(
+        !sm.onMainUIReady(
+          generation: gen1,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#99"
+        ),
+        "reload: stale generation ready rejected"
+      )
+      expect(sm.revokedMainUIReadyTokens.isEmpty, "reload: stale revoke did not add tombstone")
+
+      // Planned restart also clears per-generation state.
+      expect(
+        sm.onMainUIReady(
+          generation: gen2,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#30"
+        ),
+        "planned-restart: gen2 ready accepted"
+      )
+      _ = sm.onMainUIReadyRevoked(generation: gen2, sourceToken: "BasicPage#31")
+      let gen3 = sm.onPreparePlannedRestart(reason: "test_restart")
+      expect(gen3 == gen2 + 1, "planned-restart: generation incremented")
+      expect(sm.activeMainUIReadyTokens.isEmpty && sm.revokedMainUIReadyTokens.isEmpty, "planned-restart: cleared tokens & tombstones")
+    }
+
+    // Subcase D: Legacy untokenized compatibility & post-healthy settlement releases tokens/tombstones
+    // and ignores subsequent navigation ready/revoke signals without un-settling healthy or growing memory.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      let gen = sm.runtimeGeneration
+
+      // Legacy untokenized ready (old JS or legacy_markBootSuccess) stays valid even if a tokenized source revokes.
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "legacy_markBootSuccess",
+          sourceToken: nil
+        ),
+        "legacy-compat: untokenized ready accepted"
+      )
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "AppResetStartupGate",
+          sourceToken: "AppResetStartupGate#40"
+        ),
+        "legacy-compat: tokenized ready accepted alongside legacy latch"
+      )
+      expect(
+        sm.onMainUIReadyRevoked(generation: gen, sourceToken: "AppResetStartupGate#40"),
+        "legacy-compat: tokenized revoke accepted"
+      )
+      expect(sm.hasJSLayoutEvidence, "legacy-compat: untokenized latch preserves readiness")
+
+      clock.advance(5.1)
+      expect(sm.evaluateTimers() == .becameHealthy, "healthy-settle: becomes healthy after 5s")
+      expect(sm.currentRecord.phase == .healthy, "healthy-settle: phase is healthy")
+      expect(
+        sm.activeMainUIReadyTokens.isEmpty && sm.revokedMainUIReadyTokens.isEmpty,
+        "healthy-settle: releases active tokens and revoked tombstones on healthy"
+      )
+
+      // Post-healthy normal page navigation (ready + revoke) is ignored, never revokes healthy,
+      // and never accumulates tokens or tombstones.
+      for i in 1...10 {
+        expect(
+          !sm.onMainUIReady(
+            generation: gen,
+            hasJSLayout: true,
+            hasNativeWindowSurface: true,
+            source: "BasicPage",
+            sourceToken: "BasicPage#post-\(i)"
+          ),
+          "healthy-settle: post-healthy ready \(i) ignored"
+        )
+        expect(
+          !sm.onMainUIReadyRevoked(generation: gen, sourceToken: "BasicPage#post-\(i)"),
+          "healthy-settle: post-healthy revoke \(i) ignored"
+        )
+      }
+      expect(sm.currentRecord.phase == .healthy, "healthy-settle: remains healthy after post-healthy revokes")
+      expect(
+        sm.activeMainUIReadyTokens.isEmpty && sm.revokedMainUIReadyTokens.isEmpty,
+        "healthy-settle: no unbounded token/tombstone retention after healthy"
+      )
     }
   }
 }

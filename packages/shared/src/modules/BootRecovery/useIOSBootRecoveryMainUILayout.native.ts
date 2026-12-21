@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useLayoutEffect, useRef } from 'react';
 
 import { AppState, Platform } from 'react-native';
 
@@ -9,6 +9,13 @@ import type {
   IUseIOSBootRecoveryMainUILayoutParams,
 } from './useIOSBootRecoveryMainUILayout';
 
+let nextSourceTokenSeq = 0;
+
+function mintSourceToken(source: string): string {
+  nextSourceTokenSeq += 1;
+  return `${source}#${nextSourceTokenSeq}`;
+}
+
 export function useIOSBootRecoveryMainUILayout({
   source,
   enabled = true,
@@ -18,32 +25,54 @@ export function useIOSBootRecoveryMainUILayout({
   | undefined {
   const generationRef = useRef<number | null>(null);
   const hasRealLayoutRef = useRef(false);
+  const activeTokenRef = useRef<string | null>(null);
   const isAvailable =
     Platform.OS === 'ios' && BootRecovery.isIOSLifecycleCoordinatorAvailable();
   const isLayoutTracked = isAvailable && enabled;
   const shouldReport = isLayoutTracked && canReport;
 
+  const shouldReportRef = useRef(shouldReport);
+  shouldReportRef.current = shouldReport;
+
+  const revokeActiveToken = useCallback(() => {
+    const token = activeTokenRef.current;
+    if (!token) {
+      return;
+    }
+    activeTokenRef.current = null;
+    const gen = generationRef.current;
+    if (typeof gen !== 'number' || gen <= 0) {
+      return;
+    }
+    void BootRecovery.revokeMainUIReady(gen, token).catch(() => undefined);
+  }, []);
+
   const reportIfReady = useCallback(() => {
-    if (!shouldReport || !hasRealLayoutRef.current) {
+    if (!shouldReportRef.current || !hasRealLayoutRef.current) {
       return;
     }
     const gen = generationRef.current;
     if (typeof gen !== 'number' || gen <= 0) {
       return;
     }
-    void BootRecovery.reportMainUIReady(source, true, gen).catch(
+    const token = activeTokenRef.current ?? mintSourceToken(source);
+    activeTokenRef.current = token;
+    void BootRecovery.reportMainUIReady(source, true, gen, token).catch(
       () => undefined,
     );
-  }, [shouldReport, source]);
+  }, [source]);
 
   const reportIfReadyRef = useRef(reportIfReady);
   reportIfReadyRef.current = reportIfReady;
 
   // Bind runtime generation once per tracked mounted surface so a late
   // callback or refocus from an older JS runtime can never claim a newer
-  // replacement host's generation.
-  useEffect(() => {
+  // replacement host's generation. Runs in useLayoutEffect so disable/unmount
+  // revokes readiness synchronously on React commit rather than waiting for
+  // passive effects (which may never run if JS stalls right after commit).
+  useLayoutEffect(() => {
     if (!isLayoutTracked) {
+      revokeActiveToken();
       hasRealLayoutRef.current = false;
       generationRef.current = null;
       return undefined;
@@ -59,15 +88,20 @@ export function useIOSBootRecoveryMainUILayout({
 
     return () => {
       cancelled = true;
+      revokeActiveToken();
       hasRealLayoutRef.current = false;
       generationRef.current = null;
     };
-  }, [isLayoutTracked]);
+  }, [isLayoutTracked, revokeActiveToken]);
 
   // Focus/canReport and AppState only gate reporting and listener lifetime;
-  // they preserve both layout evidence and the originally captured generation.
-  useEffect(() => {
+  // they preserve both layout evidence and the originally captured generation,
+  // while revoking the active visibility token synchronously on commit during
+  // blur/disable/unmount so a disappearing surface cannot keep a prior
+  // readiness latch alive.
+  useLayoutEffect(() => {
     if (!shouldReport) {
+      revokeActiveToken();
       return undefined;
     }
     reportIfReady();
@@ -80,8 +114,9 @@ export function useIOSBootRecoveryMainUILayout({
 
     return () => {
       subscription.remove();
+      revokeActiveToken();
     };
-  }, [shouldReport, reportIfReady]);
+  }, [shouldReport, reportIfReady, revokeActiveToken]);
 
   const handleLayout = useCallback(
     (event: IBootRecoveryLayoutEvent) => {
@@ -94,9 +129,10 @@ export function useIOSBootRecoveryMainUILayout({
         reportIfReady();
       } else {
         hasRealLayoutRef.current = false;
+        revokeActiveToken();
       }
     },
-    [isLayoutTracked, reportIfReady],
+    [isLayoutTracked, reportIfReady, revokeActiveToken],
   );
 
   return isLayoutTracked ? handleLayout : undefined;

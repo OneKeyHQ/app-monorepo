@@ -64,6 +64,43 @@ function invalidateSimulatorCfprefsd(udid, deviceName) {
   return false;
 }
 
+function verifyHarnessKeyAbsent(containerPlist, key, deviceName) {
+  try {
+    execFileSync('plutil', ['-lint', '-s', containerPlist], {
+      stdio: 'pipe',
+      timeout: 5000,
+    });
+  } catch {
+    console.log(
+      `[harness-globalTeardown] iOS cleanup partial (stage=verify_plist_valid) on ${deviceName}`,
+    );
+    return false;
+  }
+  try {
+    execFileSync(
+      'plutil',
+      ['-extract', key, 'xml1', '-o', '/dev/null', containerPlist],
+      { encoding: 'utf8', stdio: 'pipe', timeout: 5000 },
+    );
+    console.log(
+      `[harness-globalTeardown] iOS cleanup partial (stage=verify_marker_absent) on ${deviceName}: key=${key} still present`,
+    );
+    return false;
+  } catch (e) {
+    const output = [e?.stderr, e?.stdout, e?.message]
+      .filter(Boolean)
+      .map((part) => String(part))
+      .join('\n');
+    if (output.includes('No value at that key path or invalid key path')) {
+      return true;
+    }
+    console.log(
+      `[harness-globalTeardown] iOS cleanup partial (stage=verify_marker_extract) on ${deviceName}: key=${key}`,
+    );
+    return false;
+  }
+}
+
 function clearAndroidHarnessFlag() {
   execFileSync(
     'adb',
@@ -155,6 +192,7 @@ function clearIOSHarnessFlag() {
             );
           }
         }
+        let containerPlist = '';
         try {
           const dataDir = execFileSync(
             'xcrun',
@@ -168,7 +206,7 @@ function clearIOSHarnessFlag() {
             { encoding: 'utf8', stdio: 'pipe', timeout: 5000 },
           ).trim();
           if (dataDir) {
-            const containerPlist = `${dataDir}/Library/Preferences/so.onekey.wallet.plist`;
+            containerPlist = `${dataDir}/Library/Preferences/so.onekey.wallet.plist`;
             if (existsSync(containerPlist)) {
               for (const key of iosHarnessKeys) {
                 try {
@@ -211,6 +249,15 @@ function clearIOSHarnessFlag() {
         // does not resurrect the deleted harness marker from cfprefsd's in-memory cache.
         if (!invalidateSimulatorCfprefsd(device.udid, device.name)) {
           cleanupOk = false;
+        }
+        // Verify on-disk marker absence after cfprefsd invalidation so any cached flush-back
+        // or corrupt container plist is surfaced as a partial cleanup.
+        if (containerPlist && existsSync(containerPlist)) {
+          for (const key of iosHarnessKeys) {
+            if (!verifyHarnessKeyAbsent(containerPlist, key, device.name)) {
+              cleanupOk = false;
+            }
+          }
         }
         console.log(
           `[harness-globalTeardown] iOS cleanup ${cleanupOk ? 'done' : 'partial'} on ${device.name} (${device.udid})`,

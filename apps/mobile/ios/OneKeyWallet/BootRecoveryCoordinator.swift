@@ -365,6 +365,7 @@ final class BootRecoveryCoordinator {
     generation: Int,
     source: String,
     hasJSLayout: Bool,
+    sourceToken: String? = nil,
     completion: ((Bool) -> Void)? = nil
   ) {
     #if DEBUG && targetEnvironment(simulator)
@@ -391,7 +392,8 @@ final class BootRecoveryCoordinator {
           generation: generation,
           hasJSLayout: hasJSLayout,
           hasNativeWindowSurface: nativeWindowValid,
-          source: source
+          source: source,
+          sourceToken: sourceToken
         )
         self.rescheduleTimerLocked()
         completion?(accepted)
@@ -414,6 +416,31 @@ final class BootRecoveryCoordinator {
     #endif
 
     DispatchQueue.main.async(execute: deliverOnMain)
+  }
+
+  func handleRevokeMainUIReady(
+    generation: Int,
+    sourceToken: String,
+    completion: ((Bool) -> Void)? = nil
+  ) {
+    let trimmedToken = sourceToken.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard generation > 0, !trimmedToken.isEmpty else {
+      completion?(false)
+      return
+    }
+
+    queue.async { [weak self] in
+      guard let self else {
+        completion?(false)
+        return
+      }
+      let accepted = self.stateMachine.onMainUIReadyRevoked(
+        generation: generation,
+        sourceToken: trimmedToken
+      )
+      self.rescheduleTimerLocked()
+      completion?(accepted)
+    }
   }
 
   func currentRuntimeGeneration(completion: @escaping (Int) -> Void) {
