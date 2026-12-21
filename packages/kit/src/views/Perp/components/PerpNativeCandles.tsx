@@ -348,7 +348,10 @@ export function PerpNativeSplitPanel({
   const marks = usePerpsNativeChartMarks(isVisible, instrument);
   // Only this desktop-layout chart draws the liquidation map; the mobile chart
   // above leaves it out.
-  const liquidationMap = usePerpsNativeChartLiquidationMap(instrument);
+  const liquidationMap = usePerpsNativeChartLiquidationMap(
+    instrument,
+    isVisible,
+  );
   const liquidationMapSettingsSections = usePerpLiquidationMapSettingsSections(
     instrument.mode === 'perp',
   );
@@ -441,6 +444,7 @@ export function PerpNativeSplitPanel({
         chartComponents={chartComponents}
         onReferenceLineAction={handleReferenceLineAction}
         onPriceUpdate={liquidationMap.onPriceUpdate ?? pageProps.onPriceUpdate}
+        candlesRef={liquidationMap.candlesRef}
         onLiquidationMapHover={liquidationMap.onLiquidationMapHover}
         nativeChartSettingsExtraSections={liquidationMapSettingsSections}
         nativeControlsTrailing={

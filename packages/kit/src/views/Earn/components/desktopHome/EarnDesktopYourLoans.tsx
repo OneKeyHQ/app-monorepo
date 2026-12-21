@@ -45,7 +45,6 @@ import {
 } from './earnDesktopHome.utils';
 import { useEarnDesktopHomeCopy } from './earnDesktopHomeCopy';
 import { buildKeyboardPressProps } from './earnDesktopPressable';
-import { EarnDesktopEmptyPlaceholder } from './EarnDesktopSearchEmpty';
 import { EasedSection } from './EarnEasedSection';
 import { EarnLoanAssetLogos } from './EarnLoanAssetLogos';
 import { ASTERISK_DROP } from './EarnTickingTotal';
@@ -273,8 +272,9 @@ function LoanCardSkeleton() {
 
 /**
  * A market whose account read failed keeps a card in the grid (P190): the
- * market's name where it is known, a figure's faint shape, then what failed
- * and Retry. A failure no market is named for shows one such card unnamed
+ * market's name where it is known, then what failed and Retry, the line every
+ * failed read has. A failure no market is named for shows one such card
+ * unnamed. No grey figures: grey is what a card shows while it loads
  */
 function LoanCardFailed({
   market,
@@ -286,39 +286,23 @@ function LoanCardFailed({
   const earnCopy = useEarnDesktopHomeCopy();
   return (
     <YStack testID="earn-desktop-your-loan-failed" {...CARD_FRAME}>
-      <XStack ai="center" gap="$3">
-        {market ? (
-          <>
-            <ProtocolImage
-              logoURI={market.logoURI}
-              networkLogoURI={market.network.logoURI}
-            />
-            <SizableText
-              size="$bodyLgMedium"
-              numberOfLines={1}
-              flex={1}
-              minWidth={0}
-            >
-              {getBorrowMarketLabel(market)}
-            </SizableText>
-          </>
-        ) : (
-          <>
-            <EarnDesktopEmptyPlaceholder width={36} height={36} />
-            <EarnDesktopEmptyPlaceholder width={96} height={16} />
-          </>
-        )}
-      </XStack>
-      <YStack gap="$2">
-        <XStack h="$6" jc="space-between" ai="center">
-          <EarnDesktopEmptyPlaceholder width={72} />
-          <EarnDesktopEmptyPlaceholder width={64} />
+      {market ? (
+        <XStack ai="center" gap="$3">
+          <ProtocolImage
+            logoURI={market.logoURI}
+            networkLogoURI={market.network.logoURI}
+          />
+          <SizableText
+            size="$bodyLgMedium"
+            numberOfLines={1}
+            flex={1}
+            minWidth={0}
+          >
+            {getBorrowMarketLabel(market)}
+          </SizableText>
         </XStack>
-        <EarnAccountMarketsError
-          title={earnCopy.loadFailed}
-          onRetry={onRetry}
-        />
-      </YStack>
+      ) : null}
+      <EarnAccountMarketsError title={earnCopy.loadFailed} onRetry={onRetry} />
     </YStack>
   );
 }

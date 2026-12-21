@@ -410,6 +410,7 @@ function TokenListFooter(props: IProps) {
       <Stack mx={footerLayout.mx}>
         <TokenListFooterRows
           layout={tableLayout ? 'table' : 'list'}
+          belowTokenRows={hasTokens}
           lowValue={
             showLowValue
               ? {

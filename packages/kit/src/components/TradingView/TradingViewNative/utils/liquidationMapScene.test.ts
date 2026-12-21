@@ -63,8 +63,13 @@ function buildScene(
   pointer?: { x: number; y: number },
   {
     canvasWidth = CANVAS_WIDTH,
+    cornerControl,
     referencePrice = 150,
-  }: { canvasWidth?: number; referencePrice?: number } = {},
+  }: {
+    canvasWidth?: number;
+    cornerControl?: { top: number; bottom: number };
+    referencePrice?: number;
+  } = {},
 ) {
   const customPaintStyles: Record<
     string,
@@ -73,6 +78,7 @@ function buildScene(
   const scene = getTradingViewNativeLiquidationMapScene({
     canvasWidth,
     components,
+    cornerControl,
     customPaintStyles,
     maxPrice: 200,
     measureTextWidth: (text) => text.length * CHAR_WIDTH,
@@ -468,6 +474,55 @@ describe('TradingViewNative liquidation map scene', () => {
       ]);
     });
 
+    it.each([
+      { layout: 'rail', side: 'left', controlTop: -10, total: -28 },
+      { layout: 'dock', side: 'left', controlTop: -10, total: -28 },
+      { layout: 'dock', side: 'right', controlTop: -10, total: -18 },
+      { layout: 'rail', side: 'left', controlTop: 8, total: -18 },
+      // Above this one, it would cover the shorts total.
+      {
+        layout: 'rail',
+        side: 'left',
+        controlTop: 35 - PRICE_CHART_HEIGHT,
+        total: -18,
+      },
+    ] as const)(
+      'puts the longs total $total px from the end of the pane with a control $controlTop px from it ($layout, $side)',
+      ({ layout, side, controlTop, total }) => {
+        const top = PANE_BOTTOM + controlTop;
+        const { scene } = buildScene(
+          [createMap(buckets, { cumulative, layout, side })],
+          undefined,
+          { cornerControl: { top, bottom: PANE_BOTTOM + 40 } },
+        );
+        const markers = [
+          ...scene.plotCommands,
+          ...scene.overlayCommands,
+        ].flatMap((command) =>
+          command.kind === 'rect' && command.width === 2 ? [command.y] : [],
+        );
+        expect(markers).toEqual([PANE_BOTTOM + total, PANE_TOP + 3]);
+      },
+    );
+
+    it('puts the longs total over a control in a low pane without shorts', () => {
+      const top = PANE_TOP + 35;
+      const { scene } = buildScene(
+        [
+          createMap(
+            buckets.filter(({ side }) => side === 'long'),
+            { cumulative, layout: 'rail', side: 'left' },
+          ),
+        ],
+        undefined,
+        { cornerControl: { top, bottom: PANE_BOTTOM + 40 } },
+      );
+      const markers = scene.overlayCommands.flatMap((command) =>
+        command.kind === 'rect' && command.width === 2 ? [command.y] : [],
+      );
+      expect(markers).toEqual([top - 18]);
+    });
+
     it('fills under the line in the area style', () => {
       const { paintOf, scene } = buildScene([
         createMap(buckets, { cumulative: { ...cumulative, style: 'area' } }),
@@ -729,6 +784,61 @@ describe('TradingViewNative liquidation map scene', () => {
       });
 
       expect(scene.hover).toBeUndefined();
+    });
+  });
+
+  describe('without liquidations', () => {
+    const buildNote = (
+      text: string,
+      props: Pick<IMapProps, 'layout' | 'side'>,
+      controlTop = PANE_BOTTOM - 10,
+    ) => {
+      const colors = { backgroundColor: '#ffffff', color: '#999999' };
+      return buildScene(
+        [createMap([], { ...props, emptyNote: { ...colors, text } })],
+        { x: PLOT_RIGHT - 5, y: PANE_BOTTOM - 10 },
+        { cornerControl: { top: controlTop, bottom: PANE_BOTTOM + 40 } },
+      );
+    };
+
+    it.each([
+      { layout: 'dock', side: 'right', x: PLOT_RIGHT - 50, y: -18 },
+      { layout: 'axis', side: 'left', x: PLOT_RIGHT - 50, y: -18 },
+      // Over the control in the corner.
+      { layout: 'ribbons', side: 'left', x: PLOT_LEFT, y: -28 },
+      { layout: 'rail', side: 'left', x: PLOT_LEFT, y: -28 },
+    ] as const)(
+      'says so under the candles, on the edge of the plot ($layout, $side)',
+      ({ layout, side, x, y }) => {
+        const { paintOf, scene } = buildNote('No data', { layout, side });
+        const top = PANE_BOTTOM + y;
+        expect(scene).toEqual({
+          axisCommands: [],
+          coveredRects: [],
+          hidesHorizontalGrid: false,
+          overlayCommands: [],
+          plotBackgroundCommands: [],
+          plotCommands: [
+            expect.objectContaining({ height: 15, width: 50, x, y: top }),
+            expect.objectContaining({ text: 'No data', x: x + 4, y: top + 11 }),
+          ],
+        });
+        const [, text] = scene.plotCommands;
+        expect(paintOf(text)).toEqual({ color: '#999999', opacity: 1 });
+      },
+    );
+
+    it('keeps its start in a narrow plot and its place in a low one', () => {
+      // Too long, and under the control without being at the edge.
+      for (const [chars, x] of [
+        [160, PLOT_LEFT],
+        [63, 14],
+      ]) {
+        const { scene } = buildNote('N'.repeat(chars), { side: 'right' });
+        expect(scene.plotCommands[0]).toMatchObject({ x, y: PANE_BOTTOM - 28 });
+      }
+      const low = buildNote('No data', { side: 'left' }, PANE_TOP + 9).scene;
+      expect(low.plotCommands[0]).toMatchObject({ y: PANE_BOTTOM - 18 });
     });
   });
 

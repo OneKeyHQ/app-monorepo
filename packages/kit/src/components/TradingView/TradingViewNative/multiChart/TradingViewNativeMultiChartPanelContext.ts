@@ -25,6 +25,8 @@ export interface ITradingViewNativeMultiChartDrawingTools {
   /** One collapse state for the column, whichever chart's tools it shows. */
   isCollapsed: boolean;
   onCollapsedChange: (isCollapsed: boolean) => void;
+  /** Whether the column's toggle stands on this panel's chart. */
+  isToggleOver: boolean;
   /**
    * The width the panel's chart gains when the column collapses: what its
    * tracks take of the column, and nothing while they are held at the minimum

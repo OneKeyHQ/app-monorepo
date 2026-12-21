@@ -370,6 +370,8 @@ export interface IBuildTradingViewNativeChartSceneOptions {
    * in the plot. Without it they follow the crosshair.
    */
   liquidationMapPointer?: { x: number; y: number } | null;
+  /** A control over the chart's bottom left corner, which map totals clear. */
+  cornerControl?: { top: number; bottom: number };
   /** The main series' name on its price label while symbols are compared. */
   mainSeriesLabel?: string;
   measureTextWidth: (
@@ -918,6 +920,7 @@ export function buildTradingViewNativeChartScene({
   isMobileLayout = false,
   lastTradedPrice,
   liquidationMapPointer,
+  cornerControl,
   mainSeriesLabel,
   measureTextWidth,
   candleLabels,
@@ -1287,6 +1290,7 @@ export function buildTradingViewNativeChartScene({
   const liquidationMap = getTradingViewNativeLiquidationMapScene({
     canvasWidth: width,
     components: componentNodes,
+    cornerControl,
     customPaintStyles,
     maxPrice,
     measureTextWidth,

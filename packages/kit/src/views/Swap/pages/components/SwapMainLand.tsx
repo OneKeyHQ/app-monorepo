@@ -175,6 +175,7 @@ import { useMarketPresetSwapOverridesEffect } from '../../hooks/useMarketPresetS
 import {
   SwapFormSourceAccountContext,
   SwapTabPrefillPendingContext,
+  SwapTwapFundingContext,
   useSwapAddressInfo,
   useSwapFormSourceAccountState,
 } from '../../hooks/useSwapAccount';
@@ -448,7 +449,11 @@ const SwapMainLoad = ({
   });
   // A value, not a lookup: the review keeps the callback it is confirmed
   // with, so the trade is judged as it stood then, before it clears the form.
-  const isStockTopUpOnTarget = useSwapStockTopUpOnTarget(openerSwapInitParams);
+  const toAddressInfo = useSwapAddressInfo(ESwapDirectionType.TO);
+  const isStockTopUpOnTarget = useSwapStockTopUpOnTarget(
+    openerSwapInitParams,
+    toAddressInfo.address,
+  );
   const onSwapBroadcast = useCallback(
     async (isReviewCurrent?: () => boolean) => {
       // Not the top-up this dialog was opened for: leave it and its opener be.
@@ -525,7 +530,6 @@ const SwapMainLoad = ({
   const [rateDifference] = useRateDifferenceAtom();
   const [settingsPersistAtom] = useSettingsPersistAtom();
   const [{ currencyMap }] = useCurrencyPersistAtom();
-  const toAddressInfo = useSwapAddressInfo(ESwapDirectionType.TO);
   const swapFromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
   const isFormSourceAccountUnresolved =
     swapFromAddressInfo.isImportedSourceAccountUnresolved;
@@ -3245,16 +3249,24 @@ const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
                   <SwapTabPrefillPendingContext.Provider
                     value={isSwapTabPrefillPending}
                   >
-                    <SwapFormSourceAccountContext.Provider value={formSource}>
-                      <SwapMainLoad
-                        {...props}
-                        storeName={storeName}
-                        pageType={pageType}
-                        pendingSwapDraft={pendingSwapDraft}
-                        swapInitParams={effectiveSwapInitParams}
-                        openerSwapInitParams={swapInitParams}
-                      />
-                    </SwapFormSourceAccountContext.Provider>
+                    <SwapTwapFundingContext.Provider
+                      value={
+                        effectiveSwapInitParams?.stockFunding?.twapTarget
+                          ? effectiveSwapInitParams
+                          : undefined
+                      }
+                    >
+                      <SwapFormSourceAccountContext.Provider value={formSource}>
+                        <SwapMainLoad
+                          {...props}
+                          storeName={storeName}
+                          pageType={pageType}
+                          pendingSwapDraft={pendingSwapDraft}
+                          swapInitParams={effectiveSwapInitParams}
+                          openerSwapInitParams={swapInitParams}
+                        />
+                      </SwapFormSourceAccountContext.Provider>
+                    </SwapTwapFundingContext.Provider>
                   </SwapTabPrefillPendingContext.Provider>
                 </SwapHistoryScrollRefContext.Provider>
               </SwapHistoryChannelIntentContext.Provider>

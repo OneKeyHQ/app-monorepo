@@ -71,7 +71,6 @@ export function RewardsPendingList({
       );
     }
     if (isUnavailable) return null;
-    // The list's shape stays (dev-doc §3.8)
     return <PortfolioListEmpty title={emptyTitle} />;
   }
 
