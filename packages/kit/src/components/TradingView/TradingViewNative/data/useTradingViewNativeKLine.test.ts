@@ -19,6 +19,7 @@ import type {
   IMarketTokenKLineResponse,
 } from '@onekeyhq/shared/types/marketV2';
 
+import { shouldReplaceTradingViewNativeChartPoints } from '../native/chartRuntimeData';
 import { calculateTradingViewNativeSimpleMovingAverage } from '../utils/chartIndicators/ma';
 import {
   createTradingViewNativeChartRuntimeState,
@@ -26,6 +27,7 @@ import {
   getTradingViewNativeViewportRequestEvent,
   reduceTradingViewNativeChartRuntime,
 } from '../utils/chartRuntime';
+import { getTradingViewNativeRenderDataRevision } from '../utils/chartType';
 
 import { getTradingViewNativeSourceKey } from './getTradingViewNativeSource';
 import { createTradingViewNativeDataProvider } from './providers/createTradingViewNativeDataProvider';
@@ -37,6 +39,7 @@ import {
 } from './tradingViewNativeIntervalStorage';
 import {
   clearTradingViewNativeHistoryBoundaryPrefetchCache,
+  clearTradingViewNativeRecentCharts,
   useTradingViewNativeKLine,
 } from './useTradingViewNativeKLine';
 
@@ -298,6 +301,7 @@ async function renderPerpsRealtimeGap(
 describe('TradingViewNative K-line data state machine', () => {
   beforeEach(() => {
     clearTradingViewNativeHistoryBoundaryPrefetchCache();
+    clearTradingViewNativeRecentCharts();
     mockIntervalStorage.clear();
     jest.clearAllMocks();
     mockFetchHistory.mockReset();
@@ -1029,6 +1033,279 @@ describe('TradingViewNative K-line data state machine', () => {
       useTradingViewNativeKLine({ source, storageNamespace: 'perps' }),
     );
     expect(expired.result.current.points).toEqual([]);
+  });
+
+  it('shows a Market token its recent candles at once when its chart opens again', async () => {
+    const source = buildMarketSource({ tokenAddress: '0xrecent' });
+    const refresh = createDeferred<IMarketTokenKLineResponse | null>();
+    mockFetchHistory
+      .mockResolvedValueOnce(buildResponse(100, 100_000))
+      .mockReturnValueOnce(refresh.promise);
+    const first = renderHook(() => useTradingViewNativeKLine({ source }));
+    expect(first.result.current.points).toEqual([]);
+    expect(first.result.current.dataState.status).toBe('loading');
+    await waitFor(() => expect(first.result.current.points[0]?.c).toBe(100));
+    expect(first.result.current.isShowingRecentChartData).toBe(false);
+    first.unmount();
+
+    const again = renderHook(() => useTradingViewNativeKLine({ source }));
+    expect(again.result.current.points[0]?.c).toBe(100);
+    expect(again.result.current.isShowingRecentChartData).toBe(true);
+    expect(again.result.current.dataState.status).not.toBe('loading');
+    expect(mockFetchHistory).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      refresh.resolve(buildResponse(110, 100_000));
+      await refresh.promise;
+    });
+    await waitFor(() => expect(again.result.current.points[0]?.c).toBe(110));
+    expect(again.result.current.isShowingRecentChartData).toBe(false);
+  });
+
+  it('draws recent single-value candles as a line again when a Market chart opens again', async () => {
+    mockHistoryBatchSize = 2;
+    mockHistoryRequestCandleCount = 2;
+    const source = buildMarketSource({ tokenAddress: '0xrecent-single' });
+    const refresh = createDeferred<ITradingViewNativeHistoryResponse | null>();
+    mockFetchHistory
+      .mockResolvedValueOnce({
+        ...buildMultiPointResponse([
+          { close: 100, timestamp: 96_400 },
+          { close: 110, timestamp: 100_000 },
+        ]),
+        pointType: 'single',
+      })
+      .mockReturnValueOnce(refresh.promise);
+    const first = renderHook(() => useTradingViewNativeKLine({ source }));
+    await waitFor(() => expect(first.result.current.points).toHaveLength(2));
+    expect(first.result.current.chartType).toBe('line');
+    first.unmount();
+
+    // The chart that opens has no history of its own to tell the type from.
+    const again = renderHook(() => useTradingViewNativeKLine({ source }));
+    expect(again.result.current.points).toHaveLength(2);
+    expect(again.result.current.chartType).toBe('line');
+
+    // The history that replaces the candles tells it again.
+    await act(async () => {
+      refresh.resolve(
+        buildMultiPointResponse([
+          { close: 101, timestamp: 96_400 },
+          { close: 111, timestamp: 100_000 },
+        ]),
+      );
+      await refresh.promise;
+    });
+    await waitFor(() => expect(again.result.current.points[1]?.c).toBe(111));
+    expect(again.result.current.chartType).toBe('candlestick');
+  });
+
+  it('keeps recent candles in the time buckets of their history when a Market chart opens again', async () => {
+    mockHistoryBatchSize = 2;
+    mockHistoryRequestCandleCount = 2;
+    const source = buildMarketSource({ tokenAddress: '0xrecent-time-mode' });
+    const refresh = createDeferred<IMarketTokenKLineResponse | null>();
+    mockFetchHistory
+      .mockResolvedValueOnce(
+        buildMultiPointResponse([
+          { close: 100, timestamp: 96_400 },
+          { close: 110, timestamp: 100_000 },
+        ]),
+      )
+      .mockReturnValueOnce(refresh.promise);
+    // The history came from the source with fixed buckets.
+    mockCandleTimeMode = 'fixed';
+    const first = renderHook(() => useTradingViewNativeKLine({ source }));
+    await waitFor(() => expect(first.result.current.points).toHaveLength(2));
+    expect(first.result.current.candleTimeMode).toBe('fixed');
+    first.unmount();
+
+    // The provider of the chart that opens has not picked a source yet.
+    mockCandleTimeMode = 'calendar';
+    const again = renderHook(() => useTradingViewNativeKLine({ source }));
+    expect(again.result.current.isShowingRecentChartData).toBe(true);
+    expect(again.result.current.candleTimeMode).toBe('fixed');
+
+    // The history that replaces the candles brings its own mode.
+    await act(async () => {
+      refresh.resolve(
+        buildMultiPointResponse([
+          { close: 101, timestamp: 96_400 },
+          { close: 111, timestamp: 100_000 },
+        ]),
+      );
+      await refresh.promise;
+    });
+    await waitFor(() => expect(again.result.current.points[1]?.c).toBe(111));
+    expect(again.result.current.isShowingRecentChartData).toBe(false);
+    expect(again.result.current.candleTimeMode).toBe('calendar');
+  });
+
+  it('has the chart draw every candle again when history replaces as many recent candles', async () => {
+    mockHistoryBatchSize = 2;
+    mockHistoryRequestCandleCount = 2;
+    const source = buildMarketSource({ tokenAddress: '0xrecent-redraw' });
+    const refresh = createDeferred<IMarketTokenKLineResponse | null>();
+    mockFetchHistory
+      .mockResolvedValueOnce(
+        buildMultiPointResponse([
+          { close: 100, timestamp: 96_400 },
+          { close: 110, timestamp: 100_000 },
+        ]),
+      )
+      .mockReturnValueOnce(refresh.promise);
+    const first = renderHook(() => useTradingViewNativeKLine({ source }));
+    await waitFor(() => expect(first.result.current.points).toHaveLength(2));
+    first.unmount();
+
+    // What the native chart compares to pick between drawing every candle
+    // again and moving the last one.
+    const getPicture = ({
+      chartPictureVersion,
+      chartType,
+      points,
+    }: ReturnType<typeof useTradingViewNativeKLine>) => ({
+      pointCount: points.length,
+      renderDataRevision: getTradingViewNativeRenderDataRevision({
+        chartPictureVersion,
+        chartType,
+      }),
+    });
+    const again = renderHook(() => useTradingViewNativeKLine({ source }));
+    const recentPicture = getPicture(again.result.current);
+    expect(recentPicture.pointCount).toBe(2);
+
+    // An earlier candle changed and the last one did not.
+    await act(async () => {
+      refresh.resolve(
+        buildMultiPointResponse([
+          { close: 90, timestamp: 96_400 },
+          { close: 110, timestamp: 100_000 },
+        ]),
+      );
+      await refresh.promise;
+    });
+    await waitFor(() => expect(again.result.current.points[0]?.c).toBe(90));
+    expect(
+      shouldReplaceTradingViewNativeChartPoints({
+        current: getPicture(again.result.current),
+        previous: recentPicture,
+      }),
+    ).toBe(true);
+  });
+
+  it('gives the recent candles of each chart another picture version', async () => {
+    const pending = createDeferred<IMarketTokenKLineResponse | null>();
+    const openAgain = async (tokenAddress: string) => {
+      const source = buildMarketSource({ tokenAddress });
+      mockFetchHistory
+        .mockResolvedValueOnce(buildResponse(100, 100_000))
+        .mockReturnValueOnce(pending.promise);
+      const first = renderHook(() => useTradingViewNativeKLine({ source }));
+      await waitFor(() => expect(first.result.current.points[0]?.c).toBe(100));
+      first.unmount();
+      const again = renderHook(() => useTradingViewNativeKLine({ source }));
+      const { chartPictureVersion } = again.result.current;
+      again.unmount();
+      return chartPictureVersion;
+    };
+
+    const firstVersion = await openAgain('0xrecent-version-a');
+    const secondVersion = await openAgain('0xrecent-version-b');
+    // Loaded history counts from 0.
+    expect(firstVersion).toBeLessThan(0);
+    expect(secondVersion).toBeLessThan(0);
+    expect(secondVersion).not.toBe(firstVersion);
+  });
+
+  it('never shows a Market chart the recent candles of another token, network or interval', async () => {
+    const source = buildMarketSource({ tokenAddress: '0xscoped' });
+    const pending = createDeferred<IMarketTokenKLineResponse | null>();
+    mockFetchHistory
+      .mockResolvedValueOnce(buildResponse(100, 100_000))
+      .mockReturnValue(pending.promise);
+    const first = renderHook(() => useTradingViewNativeKLine({ source }));
+    await waitFor(() => expect(first.result.current.points[0]?.c).toBe(100));
+    first.unmount();
+
+    const otherToken = renderHook(() =>
+      useTradingViewNativeKLine({
+        source: buildMarketSource({ tokenAddress: '0xscoped-other' }),
+      }),
+    );
+    expect(otherToken.result.current.points).toEqual([]);
+    otherToken.unmount();
+
+    const otherNetwork = renderHook(() =>
+      useTradingViewNativeKLine({
+        source: buildMarketSource({
+          networkId: 'evm--56',
+          tokenAddress: '0xscoped',
+        }),
+      }),
+    );
+    expect(otherNetwork.result.current.points).toEqual([]);
+    otherNetwork.unmount();
+
+    mockReadTradingViewNativeActiveInterval.mockReturnValue('15');
+    const otherInterval = renderHook(() =>
+      useTradingViewNativeKLine({ source }),
+    );
+    expect(otherInterval.result.current.intervalConfig.activeInterval).toBe(
+      '15',
+    );
+    expect(otherInterval.result.current.points).toEqual([]);
+  });
+
+  it('drops a Market token its recent candles after one minute', async () => {
+    const source = buildMarketSource({ tokenAddress: '0xexpired' });
+    const pending = createDeferred<IMarketTokenKLineResponse | null>();
+    mockFetchHistory
+      .mockResolvedValueOnce(buildResponse(100, 100_000))
+      .mockReturnValue(pending.promise);
+    const first = renderHook(() => useTradingViewNativeKLine({ source }));
+    await waitFor(() => expect(first.result.current.points[0]?.c).toBe(100));
+    first.unmount();
+
+    const now = Date.now();
+    jest.spyOn(Date, 'now').mockReturnValue(now + 60_001);
+    const expired = renderHook(() => useTradingViewNativeKLine({ source }));
+    expect(expired.result.current.points).toEqual([]);
+    expect(expired.result.current.dataState.status).toBe('loading');
+  });
+
+  it('restores the error and retry path when a Market refresh over recent candles fails', async () => {
+    jest.useFakeTimers();
+    const source = buildMarketSource({ tokenAddress: '0xrecent-failure' });
+    mockFetchHistory.mockResolvedValueOnce(buildResponse(100, 100_000));
+    const first = renderHook(() => useTradingViewNativeKLine({ source }));
+    await waitFor(() => expect(first.result.current.points[0]?.c).toBe(100));
+    first.unmount();
+
+    mockFetchHistory.mockRejectedValue(new Error('history refresh failed'));
+    const again = renderHook(() => useTradingViewNativeKLine({ source }));
+    expect(again.result.current.points[0]?.c).toBe(100);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(4001);
+    });
+    expect(again.result.current.points).toEqual([]);
+    expect(again.result.current.dataState.status).toBe('error');
+
+    const nextMount = renderHook(() => useTradingViewNativeKLine({ source }));
+    expect(nextMount.result.current.points).toEqual([]);
+  });
+
+  it('loads a stock chart every time it opens', async () => {
+    const source: ITradingViewNativeSource = { kind: 'stock', stockId: 'AAPL' };
+    const pending = createDeferred<IMarketTokenKLineResponse | null>();
+    mockFetchHistory
+      .mockResolvedValueOnce(buildResponse(100, 100_000))
+      .mockReturnValue(pending.promise);
+    const first = renderHook(() => useTradingViewNativeKLine({ source }));
+    await waitFor(() => expect(first.result.current.points[0]?.c).toBe(100));
+    first.unmount();
+
+    const again = renderHook(() => useTradingViewNativeKLine({ source }));
+    expect(again.result.current.points).toEqual([]);
   });
 
   it('never reuses Perps snapshots for another interval or the Market chart', async () => {

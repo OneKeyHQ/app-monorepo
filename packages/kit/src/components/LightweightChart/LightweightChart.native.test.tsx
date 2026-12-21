@@ -2,6 +2,7 @@
 
 import type { ReactNode } from 'react';
 
+import { NavigationContext } from '@react-navigation/core';
 import { act, render, renderHook } from '@testing-library/react';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -35,6 +36,10 @@ const mockSelectFont = jest.fn<
 >(() => ({ ...mockFont }));
 const mockResources = jest.fn(() => ({}));
 const mockPan = jest.fn();
+const mockCanvas = jest.fn();
+const mockCancelAnimation = jest.fn();
+const mockWithRepeat = jest.fn<number, unknown[]>(() => 0);
+const mockWithTiming = jest.fn<number, unknown[]>(() => 0);
 const mockSkiaFont = jest.fn((typeface: object | undefined) => {
   if (!typeface)
     throw new OneKeyLocalError('Value is undefined, expected an Object');
@@ -63,6 +68,7 @@ jest.mock('@onekeyhq/components', () => ({
 jest.mock('react-native', () => ({
   Image: { resolveAssetSource: () => ({ uri: 'brand.ttf' }) },
   StyleSheet: {
+    create: <T extends Record<string, unknown>>(styles: T) => styles,
     absoluteFill: {
       position: 'absolute',
       top: 0,
@@ -70,6 +76,27 @@ jest.mock('react-native', () => ({
       right: 0,
       bottom: 0,
     },
+  },
+  View: ({
+    children,
+    style,
+    testID,
+  }: {
+    children?: ReactNode;
+    style?: Record<string, unknown> | Record<string, unknown>[];
+    testID?: string;
+  }) => {
+    const mergedStyle = Array.isArray(style)
+      ? Object.assign({}, ...style)
+      : (style ?? {});
+    return (
+      <div
+        data-testid={testID}
+        data-direction={mergedStyle.direction as string | undefined}
+      >
+        {children}
+      </div>
+    );
   },
 }));
 jest.mock('react-native-gesture-handler', () => ({
@@ -107,6 +134,17 @@ jest.mock('react-native-reanimated', () => {
   let reads: Map<IValue, unknown> | undefined;
   const React = jest.requireActual<typeof import('react')>('react');
   return {
+    __esModule: true,
+    default: {
+      View: ({
+        children,
+        testID,
+      }: {
+        children?: ReactNode;
+        testID?: string;
+      }) => <div data-testid={testID}>{children}</div>,
+    },
+    useAnimatedStyle: (get: () => unknown) => get(),
     useSharedValue: (initial: unknown) => {
       const ref = React.useRef(initial);
       return React.useMemo(() => {
@@ -172,9 +210,11 @@ jest.mock('react-native-reanimated', () => {
         };
       }, [prepare, react]);
     },
-    cancelAnimation: jest.fn(),
-    withRepeat: () => 0,
-    withTiming: () => 0,
+    cancelAnimation: (...args: unknown[]) => {
+      mockCancelAnimation(...args);
+    },
+    withRepeat: (...args: unknown[]) => mockWithRepeat(...args),
+    withTiming: (...args: unknown[]) => mockWithTiming(...args),
   };
 });
 jest.mock(
@@ -193,11 +233,10 @@ jest.mock(
   }),
 );
 jest.mock('@shopify/react-native-skia', () => ({
-  Canvas: ({ children, testID }: { children: ReactNode; testID: string }) => (
-    <div data-testid={testID}>{children}</div>
-  ),
-  Circle: () => null,
-  Group: ({ children }: { children: ReactNode }) => children,
+  Canvas: ({ children, testID }: { children: ReactNode; testID: string }) => {
+    mockCanvas(testID);
+    return <div data-testid={testID}>{children}</div>;
+  },
   Picture: ({ picture }: { picture: { value: unknown } }) => {
     mockPictures.push(picture);
     void picture.value;
@@ -635,4 +674,54 @@ it('splits dotted-area lines by priceZone, draws hoverZone on scrub, widens tool
   );
   expect(tooltipRect).toBeTruthy();
   expect((tooltipRect as { width: number }).width).toBeGreaterThanOrEqual(120);
+});
+
+function createMockNavigation() {
+  const listeners: Record<string, Set<() => void>> = {
+    focus: new Set(),
+    blur: new Set(),
+  };
+  let focused = true;
+  const navigation = {
+    isFocused: () => focused,
+    addListener: (event: 'focus' | 'blur', callback: () => void) => {
+      listeners[event].add(callback);
+      return () => listeners[event].delete(callback);
+    },
+  };
+  return {
+    navigation: navigation as never,
+    setFocused: (next: boolean) => {
+      focused = next;
+      const event = next ? 'focus' : 'blur';
+      listeners[event].forEach((callback) => callback());
+    },
+  };
+}
+
+it('renders pulseLastPoint without a second Skia Canvas and pauses animation on route blur', () => {
+  const { navigation, setFocused } = createMockNavigation();
+  const { getByTestId } = render(
+    <NavigationContext.Provider value={navigation}>
+      <LightweightChart data={chartData} height={280} pulseLastPoint />
+    </NavigationContext.Provider>,
+  );
+
+  const pulseClip = getByTestId('lightweight-chart-pulse');
+  expect(pulseClip).toBeTruthy();
+  expect(pulseClip.getAttribute('data-direction')).toBe('ltr');
+  expect(pulseClip.parentElement?.getAttribute('data-direction')).toBe('ltr');
+  expect(mockCanvas).toHaveBeenCalledWith('lightweight-chart-skia');
+  expect(mockCanvas).not.toHaveBeenCalledWith('lightweight-chart-pulse');
+  expect(mockWithRepeat).toHaveBeenCalledTimes(1);
+
+  act(() => {
+    setFocused(false);
+  });
+  expect(mockCancelAnimation).toHaveBeenCalled();
+
+  act(() => {
+    setFocused(true);
+  });
+  expect(mockWithRepeat).toHaveBeenCalledTimes(2);
 });

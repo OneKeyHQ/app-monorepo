@@ -16,21 +16,16 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import type { IMarketStockTokenholderProtection } from '@onekeyhq/shared/types/marketV2';
 
-import {
-  STOCK_TOKENHOLDER_PROTECTIONS_TITLE,
-  formatStockTokenholderProtectionCount,
-  normalizeStockTokenholderProtections,
-} from './protections';
+import { normalizeStockTokenholderProtections } from './protections';
+
+import type { IntlShape } from 'react-intl';
 
 export {
-  STOCK_TOKENHOLDER_PROTECTIONS_TITLE,
   hasStockTokenholderProtections,
   normalizeStockTokenholderProtections,
 } from './protections';
 
 const PRESSABLE_HOVER_STYLE = { opacity: 0.8 } as const;
-const VIEW_REPORT_LABEL = 'View Report';
-const YES_LABEL = 'Yes';
 const BUTTON_ACTIVATION_KEYS = ['Enter', ' '] as const;
 const LINK_ACTIVATION_KEYS = ['Enter'] as const;
 
@@ -100,7 +95,9 @@ export function StockTokenProtectionsContent({
             />
           ) : null}
           <SizableText size="$headingSm" color="$text" textAlign="center">
-            {STOCK_TOKENHOLDER_PROTECTIONS_TITLE}
+            {intl.formatMessage({
+              id: ETranslations.stock_tokenholder_protections__title,
+            })}
           </SizableText>
         </XStack>
       ) : null}
@@ -122,7 +119,7 @@ export function StockTokenProtectionsContent({
                 color="$textSubdued"
                 flexShrink={1}
               >
-                {item.label}
+                {intl.formatMessage({ id: item.labelId })}
               </SizableText>
               {url ? (
                 <XStack
@@ -142,7 +139,9 @@ export function StockTokenProtectionsContent({
                   onPress={() => openUrlExternal(url)}
                 >
                   <SizableText size="$bodyMd" color="$text">
-                    {VIEW_REPORT_LABEL}
+                    {intl.formatMessage({
+                      id: ETranslations.kyt_view_report__action,
+                    })}
                   </SizableText>
                   <Icon name="OpenOutline" size="$5" color="$iconSubdued" />
                 </XStack>
@@ -154,7 +153,9 @@ export function StockTokenProtectionsContent({
                   testID={`stock-protection-status-${item.type}`}
                 >
                   <SizableText size="$bodyMd" color="$textSuccess">
-                    {YES_LABEL}
+                    {intl.formatMessage({
+                      id: ETranslations.stock_protection_yes__title,
+                    })}
                   </SizableText>
                   <Icon name="CheckRadioSolid" size="$5" color="$iconSuccess" />
                 </XStack>
@@ -169,11 +170,15 @@ export function StockTokenProtectionsContent({
 
 function showStockTokenProtectionsDialog({
   protections,
+  intl,
 }: {
   protections: IMarketStockTokenholderProtection[];
+  intl: IntlShape;
 }) {
   Dialog.show({
-    title: STOCK_TOKENHOLDER_PROTECTIONS_TITLE,
+    title: intl.formatMessage({
+      id: ETranslations.stock_tokenholder_protections__title,
+    }),
     showFooter: false,
     floatingPanelProps: {
       width: 400,
@@ -198,6 +203,7 @@ export function StockTokenProtectionsRow({
   // row opens them in a dialog.
   onOpen?: () => void;
 }) {
+  const intl = useIntl();
   const items = useMemo(
     () => normalizeStockTokenholderProtections(protections),
     [protections],
@@ -209,9 +215,9 @@ export function StockTokenProtectionsRow({
       return;
     }
     if (protections?.length) {
-      showStockTokenProtectionsDialog({ protections });
+      showStockTokenProtectionsDialog({ protections, intl });
     }
-  }, [onOpen, protections]);
+  }, [intl, onOpen, protections]);
 
   const rowKeyboardProps = useMemo(
     () => getWebKeyboardActivationProps(handleOpen, BUTTON_ACTIVATION_KEYS),
@@ -243,7 +249,9 @@ export function StockTokenProtectionsRow({
         color="$textSubdued"
         flexShrink={0}
       >
-        {STOCK_TOKENHOLDER_PROTECTIONS_TITLE}
+        {intl.formatMessage({
+          id: ETranslations.stock_tokenholder_protections__title,
+        })}
       </SizableText>
       <XStack
         flex={1}
@@ -260,7 +268,10 @@ export function StockTokenProtectionsRow({
           flexShrink={1}
           testID="stocks-tokenholder-protections-count"
         >
-          {formatStockTokenholderProtectionCount(items.length)}
+          {intl.formatMessage(
+            { id: ETranslations.stock_protection_count__title },
+            { count: items.length },
+          )}
         </SizableText>
         <Icon name="ChevronRightSmallOutline" size="$4" color="$iconSubdued" />
       </XStack>
