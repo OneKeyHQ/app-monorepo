@@ -4386,6 +4386,7 @@
   "perp_liquidation_map_more__desc": "Larghezza, dettagli al passaggio del mouse, colore, linea ipotetica, variazioni",
   "perp_liquidation_map_more_longs__desc": "{ratio}× più long",
   "perp_liquidation_map_more_shorts__desc": "{ratio}× più short",
+  "perp_liquidation_map_no_data__desc": "Dati di liquidazione non disponibili",
   "perp_liquidation_map_notional__title": "Nozionale",
   "perp_liquidation_map_only_longs__desc": "Solo long",
   "perp_liquidation_map_only_shorts__desc": "Solo short",

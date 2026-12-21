@@ -272,6 +272,20 @@ describe('when the web chart is settled', () => {
     },
   );
 
+  it('does not follow the pointer for the text of a map without data', async () => {
+    const emptyNote = { text: '-', color: 'gray', backgroundColor: 'white' };
+    const props = { emptyNote, groups: [], longColor: '', shortColor: '' };
+    const onLiquidationMapHover = jest.fn();
+    const { getByTestId } = await renderChart({
+      testID: 'chart',
+      chartComponents: [{ id: 'map', type: 'liquidationMap', props }],
+      onLiquidationMapHover,
+    });
+    fireEvent.pointerMove(getByTestId('chart-price-axis-interaction'));
+    act(() => jest.advanceTimersByTime(32));
+    expect(onLiquidationMapHover).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['drawings', [SAVED_PANES, SAVED_DRAWINGS]],
     ['panes', [SAVED_DRAWINGS, SAVED_PANES]],
