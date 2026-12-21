@@ -1467,7 +1467,7 @@ test('verifyMobileApprovalProvenance verifies CODEOWNERS authority, rejects bypa
           ],
         }),
       }),
-    /lacks verified CODEOWNERS authority/,
+    /lacks verified CODEOWNERS authority[\s\S]*403 Forbidden/,
   );
 
   // 1c. reviewDecision !== APPROVED (e.g. REVIEW_REQUIRED merged via admin bypass) is REJECTED

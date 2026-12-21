@@ -1464,6 +1464,7 @@ function verifyMobileApprovalProvenance({
       }
     }
   }
+  const teamLookupErrors = [];
   if (!codeOwnerAuthority) {
     for (const teamSlug of codeOwners.teamOwners) {
       const [teamOrg, teamName] = teamSlug.split('/');
@@ -1483,15 +1484,23 @@ function verifyMobileApprovalProvenance({
             };
             break;
           }
-        } catch {
-          // Fail closed below if neither onBehalfOf nor team membership succeeds.
+          teamLookupErrors.push(
+            `@${teamSlug}: membership state "${String(membership?.state || 'unknown')}"`,
+          );
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : String(err);
+          teamLookupErrors.push(`@${teamSlug}: ${detail}`);
         }
       }
     }
   }
   if (!codeOwnerAuthority) {
+    const diagSuffix =
+      teamLookupErrors.length > 0
+        ? `; team membership lookup failures: ${teamLookupErrors.join('; ')}`
+        : '';
     throw new Error(
-      `Approver "${rawApproval.approvedBy}" on PR #${mergedPr.number} lacks verified CODEOWNERS authority for ${normalizedApprovalRelPath} (required owners: [${codeOwners.owners.join(', ')}])`,
+      `Approver "${rawApproval.approvedBy}" on PR #${mergedPr.number} lacks verified CODEOWNERS authority for ${normalizedApprovalRelPath} (required owners: [${codeOwners.owners.join(', ')}]${diagSuffix})`,
     );
   }
 
