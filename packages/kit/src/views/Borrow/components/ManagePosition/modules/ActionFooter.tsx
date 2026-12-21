@@ -359,9 +359,11 @@ export function ActionFooter({
     return showLiquidationRiskDialog(intl);
   }, [action, intl, riskOfLiquidationAlert]);
 
+  const blurAmount = state.amountInputEditor?.blur;
   // Handle submit with liquidation risk check for borrow
   const handleSubmit = useCallback(async () => {
     try {
+      blurAmount?.();
       Keyboard.dismiss();
 
       const confirmed = await confirmBorrowLiquidationRisk();
@@ -379,6 +381,7 @@ export function ActionFooter({
       setSubmitting(false);
     }
   }, [
+    blurAmount,
     confirmBorrowLiquidationRisk,
     ensureReadyToSubmit,
     onSubmit,
@@ -393,6 +396,7 @@ export function ActionFooter({
       return;
     }
     if (shouldApprove) {
+      blurAmount?.();
       Keyboard.dismiss();
       const confirmed = await confirmBorrowLiquidationRisk();
       if (!confirmed) {
@@ -405,6 +409,7 @@ export function ActionFooter({
   }, [
     checkAmountLoading,
     checkIntent,
+    blurAmount,
     confirmBorrowLiquidationRisk,
     handleSubmit,
     isFeeShort,
@@ -651,10 +656,11 @@ export function ActionFooter({
           ))}
         >
           <AmountKeypad
+            editor={state.amountInputEditor}
             testID="borrow-amount-keypad"
             value={amountValue}
             onChange={onChangeAmountValue}
-            maxDecimals={decimals}
+            maxDecimals={decimals ?? 6}
             onReject={onAmountReject}
             // The keys stay on screen while submitting, so they stop with it
             disabled={amountInputDisabled || submitting}

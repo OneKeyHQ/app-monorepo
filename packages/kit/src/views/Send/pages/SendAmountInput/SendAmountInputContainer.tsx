@@ -59,20 +59,24 @@ import {
   getTokenValue,
   useMedia,
 } from '@onekeyhq/components';
+import type { IAutoSizeExternalInput } from '@onekeyhq/components/src/forms/AutoSizeInput/AutoSizeInput.types';
+import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import { useForm } from '@onekeyhq/components/src/hooks/useForm';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { confirmCexDepositIfUnsupported } from '@onekeyhq/kit/src/components/AddressInput/confirmCexDepositIfUnsupported';
 import AddressTypeSelector from '@onekeyhq/kit/src/components/AddressTypeSelector/AddressTypeSelector';
 import AddressTypeSelectorTrigger from '@onekeyhq/kit/src/components/AddressTypeSelector/AddressTypeSelectorTrigger';
 import {
+  AutoSizeAmountInput,
+  type IAutoSizeAmountInputRef,
+} from '@onekeyhq/kit/src/components/AmountInput/AutoSizeAmountInput';
+import {
   AmountKeypad,
   AmountKeypadPanel,
   AmountKeypadShortcut,
   AmountRejectShake,
-  parseAmountText,
   useAmountKeypadFit,
 } from '@onekeyhq/kit/src/components/AmountKeypad';
-import { useAmountEditor } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
 import { calcPercentBalance } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
 import { PrivacyRegionNotice } from '@onekeyhq/kit/src/components/PrivacyRegionNotice';
 import { useReviewControl } from '@onekeyhq/kit/src/components/ReviewControl';
@@ -212,10 +216,6 @@ import { HomeTokenListProviderMirror } from '../../../Home/components/HomeTokenL
 import { showSimilarAddressDialog } from '../../../SignatureConfirm/components/SimilarAddressDialog/SimilarAddressDialog';
 import { buildBinanceDepositSendHooks } from '../../components/BinanceDeposit/binanceDepositSendHooks';
 import CoinControlBadge from '../../components/CoinControlBadge';
-import {
-  type ISendAmountAutoSizeInputRef,
-  SendAutoSizeAmountInput,
-} from '../../components/SendAutoSizeAmountInput';
 import { SendConfirmProviderMirror } from '../../components/SendConfirmProvider/SendConfirmProviderMirror';
 
 import { AttentionPulse } from './components/AttentionPulse';
@@ -248,7 +248,6 @@ import {
   useLocalWalletSendReadiness,
 } from './useLocalWalletSendReadiness';
 
-import type { IAutoSizeExternalInput } from '../../components/SendAutoSizeAmountInput/AutoSizeInput.types';
 import type { RouteProp } from '@react-navigation/core';
 
 export const amountInputAccessoryViewID = 'send-amount-input-accessory-view';
@@ -3016,7 +3015,7 @@ function SendAmountInputContainer({
   const isScreenFocused = useIsFocused();
 
   // Ref for AmountInput to trigger button focus
-  const amountInputRef = useRef<ISendAmountAutoSizeInputRef>(null);
+  const amountInputRef = useRef<IAutoSizeAmountInputRef>(null);
 
   const dismissAmountInputKeyboardBeforeOverlayOpen = useCallback(async () => {
     if (!platformEnv.isNative) return;
@@ -5107,9 +5106,9 @@ function SendAmountInputContainer({
     setAmountRejectTick((tick) => tick + 1);
   }, []);
   const handleKeypadAmountChange = useCallback(
-    (next: string) => {
+    (next: string, typed = true) => {
       setIsMaxSend(false);
-      setIsAmountTyped(true);
+      setIsAmountTyped(typed);
       // An emptied amount isn't an error while editing. Validating it adds
       // the blank hint row that pushes the centered amount up (as OK-63409).
       if (!next) {
@@ -5125,44 +5124,35 @@ function SendAmountInputContainer({
     },
     [form, resetSelection],
   );
-  // The native field forwards external edits for the same validation as
-  // keypad taps. A valid paste always replaces the entire amount.
+  // Read the live form for either event. A previous edit may have cleared
+  // the amount before React has rendered the next keypad value.
   const handleAmountExternalInput = useCallback(
     (input: IAutoSizeExternalInput) => {
       if (isSubmitting) return;
-      if (input.type === 'key') {
-        const result = amountEditor.applyKey(
-          form.getValues('amount') ?? '',
-          input.key,
-          { maxDecimals: keypadMaxDecimals },
-        );
-        if (result.status === 'rejected') handleAmountReject();
-        if (result.status === 'accepted')
-          handleKeypadAmountChange(result.value);
-        return;
-      }
-      const pasted = parseAmountText(input.text, {
-        maxDecimals: keypadMaxDecimals,
-      });
-      if (pasted === undefined) {
-        Haptics.warning();
+      const readAmount = () => form.getValues('amount') ?? '';
+      const result =
+        input.type === 'paste'
+          ? amountEditor.applyPaste(readAmount, input.text, {
+              maxDecimals: keypadMaxDecimals,
+              trimExcessZeros: true,
+              // A pasted amount is fixed. Max would recalculate it at submission.
+              commitIdenticalPaste: true,
+            })
+          : amountEditor.applyKey(readAmount, input.key, {
+              maxDecimals: keypadMaxDecimals,
+            });
+      if (result.status === 'rejected') {
+        if (input.type === 'paste') Haptics.warning();
         handleAmountReject();
-        return;
+      } else if (result.status === 'accepted') {
+        handleKeypadAmountChange(result.value, input.type === 'key');
       }
-      setIsMaxSend(false);
-      setIsAmountTyped(false);
-      resetSelection();
-      form.setValue('amount', pasted, {
-        shouldValidate: true,
-        shouldDirty: true,
-      });
     },
     [
       form,
       handleAmountReject,
       handleKeypadAmountChange,
       amountEditor,
-      resetSelection,
       isSubmitting,
       keypadMaxDecimals,
     ],
@@ -5232,8 +5222,10 @@ function SendAmountInputContainer({
             onChange: handleAmountInputChange,
           }}
         >
-          <SendAutoSizeAmountInput
+          <AutoSizeAmountInput
+            inputTestID={SendTestIDs.amountInput}
             ref={amountInputRef}
+            commitIdenticalPaste
             inputAnimation={amountInputAnimation}
             editor={isInAppKeypad ? amountEditor : undefined}
             onExternalInput={
@@ -5343,7 +5335,8 @@ function SendAmountInputContainer({
           },
         }}
       >
-        <SendAutoSizeAmountInput
+        <AutoSizeAmountInput
+          inputTestID={SendTestIDs.amountInput}
           tokenSymbol={nft?.metadata?.name ?? nft?.collectionName}
           inputProps={{
             placeholder: '0',

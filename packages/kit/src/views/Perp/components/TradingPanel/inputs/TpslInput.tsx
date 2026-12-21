@@ -1,5 +1,4 @@
 import { memo, useCallback, useEffect, useId, useMemo, useState } from 'react';
-import type { ComponentProps } from 'react';
 
 import { BigNumber } from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -7,13 +6,14 @@ import { InputAccessoryView } from 'react-native';
 
 import {
   Button,
-  Input,
   SizableText,
   XStack,
   YStack,
   getFontSize,
   useMedia,
 } from '@onekeyhq/components';
+import type { IInputProps } from '@onekeyhq/components';
+import { KeypadInput } from '@onekeyhq/kit/src/components/AmountInput/KeypadInput';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -31,7 +31,7 @@ const TpslInputWithDone = ({
   percentKind,
   onChangeText,
   ...inputProps
-}: Omit<ComponentProps<typeof Input>, 'onChangeText'> & {
+}: Omit<IInputProps, 'onChangeText'> & {
   percentKind?: 'tp' | 'sl';
   onChangeText?: (text: string) => boolean | void;
 }) => {
@@ -40,40 +40,23 @@ const TpslInputWithDone = ({
   // A manually entered trigger can imply a loss on TP or a gain on SL.
   // Keep the trigger, but don't display that return under the opposite sign.
   const keypadValue = percentKind && value.startsWith('-') ? '' : value;
-  const handleKeypadChange = (text: string) => {
-    // A pasted sign must match the field. The form takes the magnitude.
-    if (percentKind && /^[+-]/.test(text)) {
-      const sign = percentKind === 'tp' ? '+' : '-';
-      if (text[0] !== sign || !/^[+-][0-9.]/.test(text)) return false;
-      return onChangeText?.(text.slice(1));
-    }
-    return onChangeText?.(text);
-  };
   const keypad = useTradingKeypadField({
     id: accessoryId,
     enabled: !inputProps.disabled,
     value: keypadValue,
-    onChange: handleKeypadChange,
+    onChange: (next) => onChangeText?.(next),
+    percentSign: percentKind && (percentKind === 'tp' ? '+' : '-'),
     showDecimal: true,
   });
   const showAccessory = platformEnv.isNativeIOS && !keypad;
   return (
     <>
-      <Input
+      <KeypadInput
         {...inputProps}
-        {...keypad}
+        keypad={keypad}
         value={keypad ? keypadValue : value}
         onChangeText={(text) => {
-          const changeText = keypad ? handleKeypadChange : onChangeText;
-          changeText?.(text);
-        }}
-        onFocus={(event) => {
-          keypad?.onFocus(event);
-          inputProps.onFocus?.(event);
-        }}
-        onBlur={(event) => {
-          keypad?.onBlur();
-          inputProps.onBlur?.(event);
+          onChangeText?.(text);
         }}
         inputAccessoryViewID={showAccessory ? accessoryId : undefined}
         testID="perp-tpsl-input-with-done-input"

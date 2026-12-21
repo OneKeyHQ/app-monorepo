@@ -10,6 +10,8 @@ type ISelectionEvent = {
 
 let mockIsAndroid = true;
 let mockInputProps: {
+  value?: string;
+  onChangeText?: (text: string) => void;
   selection?: { start: number; end: number };
   onSelectionChange?: (event: ISelectionEvent) => void;
   onFocus?: (event: unknown) => void;
@@ -163,4 +165,11 @@ describe('AmountInput caret under the in-app keypad on Android', () => {
     rerender(<AmountInput value="215" onChange={jest.fn()} />);
     expect(mockInputProps.selection).toEqual(caretAt(1));
   });
+});
+
+it('keeps the native system field on the original text callback', () => {
+  const onChange = jest.fn();
+  render(<AmountInput value="1.25" onChange={onChange} />);
+  expect(mockInputProps.value).toBe('1.25');
+  expect(mockInputProps.onChangeText).toBe(onChange);
 });
