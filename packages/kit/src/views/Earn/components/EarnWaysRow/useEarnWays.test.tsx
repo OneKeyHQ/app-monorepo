@@ -2,6 +2,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 
 import { getFundingTxKey } from '@onekeyhq/kit/src/views/Borrow/pages/BorrowEModeNeedAction/useEModeFundingTx';
+import { useCommittedEarnScopeGuard } from '@onekeyhq/kit/src/views/Staking/hooks/useCommittedEarnScopeGuard';
 import type { ISwapTxHistory } from '@onekeyhq/shared/types/swap/types';
 
 import { isEarnTransferSent } from './earnSentTransfers';
@@ -1016,6 +1017,110 @@ it('opens nothing over a screen the user moved to while a guard waited', async (
   });
   expect(mockPush).not.toHaveBeenCalled();
   expect(result.current.phase).toBe('idle');
+});
+
+function deferWalletCheck() {
+  let release: (blocked: boolean) => void = () => undefined;
+  const check = new Promise<boolean>((resolve) => {
+    release = resolve;
+  });
+  mockEnvelope.mockReturnValueOnce(check);
+  return () => release(false);
+}
+
+function renderStakeWays() {
+  const initialProps: { stake: string; fee?: string } = {
+    stake: 'a',
+    fee: '0.001',
+  };
+  return renderHook(
+    ({ stake, fee }) => {
+      const scope = useCommittedEarnScopeGuard(stake);
+      return useEarnWays(
+        props({
+          need: fee ? { ...need, amount: fee } : undefined,
+          isCurrent: scope.isCurrent,
+        }),
+      );
+    },
+    { initialProps },
+  );
+}
+
+it('drops a Receive press if another stake takes over while the wallet check is pending', async () => {
+  const release = deferWalletCheck();
+  const { result, rerender } = renderStakeWays();
+  await waitFor(() => expect(result.current.visible).toBe(true));
+  act(() => result.current.pick('receive'));
+  let running: Promise<void> | undefined;
+  act(() => {
+    running = result.current.run();
+  });
+  await waitFor(() => expect(mockEnvelope).toHaveBeenCalledTimes(1));
+  rerender({ stake: 'b' });
+  await act(async () => {
+    release();
+    await running;
+  });
+  expect(mockPush).not.toHaveBeenCalled();
+  expect(result.current.phase).toBe('idle');
+});
+
+it('lets the new stake open Receive once while the previous wallet check is pending', async () => {
+  const releaseA = deferWalletCheck();
+  const releaseB = deferWalletCheck();
+  const { result, rerender } = renderStakeWays();
+  await waitFor(() => expect(result.current.visible).toBe(true));
+  act(() => result.current.pick('receive'));
+  let first: Promise<void> | undefined;
+  act(() => {
+    first = result.current.run();
+  });
+  await waitFor(() => expect(mockEnvelope).toHaveBeenCalledTimes(1));
+  rerender({ stake: 'b', fee: '0.002' });
+  expect(result.current.button?.disabled).toBe(false);
+  let second: Promise<void> | undefined;
+  act(() => {
+    second = result.current.run();
+  });
+  await waitFor(() => expect(mockEnvelope).toHaveBeenCalledTimes(2));
+  await act(async () => {
+    releaseA();
+    await first;
+    await result.current.run();
+  });
+  expect(mockEnvelope).toHaveBeenCalledTimes(2);
+  expect(mockPush).not.toHaveBeenCalled();
+  await act(async () => {
+    releaseB();
+    await second;
+  });
+  expect(mockPush).toHaveBeenCalledTimes(1);
+  expect(mockPush.mock.calls[0][1].params.amount).toBe('0.002');
+});
+
+it('keeps a late Buy error off the newly selected stake', async () => {
+  let rejectBuy: (error: Error) => void = () => undefined;
+  mockBuy.mockImplementationOnce(
+    () =>
+      new Promise<boolean>((_, reject) => {
+        rejectBuy = reject;
+      }),
+  );
+  const { result, rerender } = renderStakeWays();
+  await waitFor(() => expect(result.current.visible).toBe(true));
+  act(() => result.current.pick('card'));
+  let running: Promise<void> | undefined;
+  act(() => {
+    running = result.current.run();
+  });
+  await waitFor(() => expect(mockBuy).toHaveBeenCalledTimes(1));
+  rerender({ stake: 'b', fee: '0.002' });
+  await act(async () => {
+    rejectBuy(new Error('widget'));
+    await running;
+  });
+  expect(mockShowError).not.toHaveBeenCalled();
 });
 
 it('lets the card page open only while the form is on screen', async () => {

@@ -477,9 +477,8 @@ export function UniversalWithdraw({
   const tokenPrice = withdrawInputToken?.price ?? inputPrice;
   const price = Number(tokenPrice) > 0 ? tokenPrice : '0';
   const [loading, setLoading] = useState<boolean>(false);
-  const withdrawAllRef = useRef(false);
   const [isWithdrawAll, setIsWithdrawAll] = useState(false);
-  const shouldUseLiveBalanceForMax = maxWithdrawAmountMode !== 'fixed';
+  const withdrawAll = isWithdrawAll && maxWithdrawAmountMode !== 'fixed';
   const isCancelWithdrawal = initialWithdrawType === 'cancel';
   const requiresConfirmedWithdrawal = Boolean(withdrawalSafetyPolicy);
   const earnProtocol = useMemo(
@@ -886,7 +885,7 @@ export function UniversalWithdraw({
         withdrawType: selectedWithdrawType,
         receiptTokenRate,
         decimals: approveTarget?.token?.decimals ?? decimals ?? 0,
-        withdrawAll: isWithdrawAll && shouldUseLiveBalanceForMax,
+        withdrawAll,
       }),
     [
       amountForRequest,
@@ -895,8 +894,7 @@ export function UniversalWithdraw({
       receiptTokenRate,
       approveTarget?.token?.decimals,
       decimals,
-      isWithdrawAll,
-      shouldUseLiveBalanceForMax,
+      withdrawAll,
     ],
   );
 
@@ -1630,8 +1628,9 @@ export function UniversalWithdraw({
   }
   const amountSeedRef = useRef(amountSeed);
   useLayoutEffect(() => {
+    // Suspense reconnects layout effects even when the stake has not changed.
+    if (amountSeedRef.current === amountSeed) return;
     amountSeedRef.current = amountSeed;
-    withdrawAllRef.current = false;
     manualWithdrawTypeRef.current = undefined;
     ethenaCooldownCompletedRef.current = false;
     loadingOwnerRef.current = undefined;
@@ -1650,13 +1649,12 @@ export function UniversalWithdraw({
     allowance,
     amount: approveAmountValue,
   })?.action;
-  const estimateWithdrawAll = isWithdrawAll && shouldUseLiveBalanceForMax;
   const estimateFeeScopeKey = isEtherFiShareWithdrawal
     ? JSON.stringify([
         amountValue,
         amountForRequest,
         estimateAction,
-        estimateWithdrawAll,
+        withdrawAll,
         skipWithdrawFeeEstimate,
         includeTransactionIdentity,
         isDisabled,
@@ -1685,7 +1683,7 @@ export function UniversalWithdraw({
     transactionConfirmationRequestKey,
     amountForRequest,
     estimateAction,
-    estimateWithdrawAll,
+    withdrawAll,
     isDisabled,
     skipWithdrawFeeEstimate,
     selectedWithdrawType,
@@ -1785,7 +1783,7 @@ export function UniversalWithdraw({
           protocolVault: shouldSendProtocolVault ? protocolVault : undefined,
           identity,
           accountAddress: account.address,
-          withdrawAll: estimateWithdrawAll,
+          withdrawAll,
           inputTokenAddress: transactionInputTokenAddress,
           outputTokenAddress: transactionOutputTokenAddress,
           withdrawType: selectedWithdrawType,
@@ -1802,7 +1800,7 @@ export function UniversalWithdraw({
       amountValue,
       amountForRequest,
       estimateAction,
-      estimateWithdrawAll,
+      withdrawAll,
       skipWithdrawFeeEstimate,
       includeTransactionIdentity,
       isDisabled,
@@ -1877,7 +1875,6 @@ export function UniversalWithdraw({
     setCheckAmountAlerts([]);
     setIgnoreAllowanceCheck(false);
     setPendingEthenaCooldownUnstake(false);
-    withdrawAllRef.current = false;
     setIsWithdrawAll(false);
   }, [isCancelWithdrawal]);
 
@@ -1973,7 +1970,6 @@ export function UniversalWithdraw({
       }
       sendAttemptRef.current += 1;
       const sendAttempt = sendAttemptRef.current;
-      const pressedSeed = amountSeedRef.current;
       const isResultCurrent =
         requiresConfirmedWithdrawal || workflowHandoff
           ? () => isSendScopeCurrent() && sendAttemptRef.current === sendAttempt
@@ -2023,7 +2019,12 @@ export function UniversalWithdraw({
         )
           return;
 
-        if (!isPolicyCurrent() || (isActionCurrent && !isActionCurrent()))
+        if (
+          loadingOwnerRef.current !== loadingOwner ||
+          !isSendScopeCurrent() ||
+          !isPolicyCurrent() ||
+          (isActionCurrent && !isActionCurrent())
+        )
           return;
         let workflowRegistered = false;
         const trackedHandoff: IUniversalWithdrawWorkflowHandoff | undefined =
@@ -2041,7 +2042,7 @@ export function UniversalWithdraw({
           (isActionCurrent?.() ?? true);
         const started = await onConfirm?.({
           amount: isCancelWithdrawal ? '0' : amountForRequest,
-          withdrawAll: withdrawAllRef.current && shouldUseLiveBalanceForMax,
+          withdrawAll,
           isTaskIntentCurrent,
           effectiveApy: transactionConfirmation?.effectiveApy,
           withdrawType: selectedWithdrawType,
@@ -2082,9 +2083,8 @@ export function UniversalWithdraw({
           (workflowHandoff && !workflowRegistered) ||
           !isPolicyCurrent() ||
           (isActionCurrent && !isActionCurrent()) ||
-          // Another stake was picked while this one's withdrawal was on its
-          // way: what follows a withdrawal is not for the stake now picked
-          amountSeedRef.current !== pressedSeed
+          // A new pick owns the form even when the user returns to the same stake.
+          loadingOwnerRef.current !== loadingOwner
         ) {
           return;
         }
@@ -2128,7 +2128,7 @@ export function UniversalWithdraw({
       selectedWithdrawType,
       selectedWayReceiveAmount,
       isCancelWithdrawal,
-      shouldUseLiveBalanceForMax,
+      withdrawAll,
     ],
   );
 
@@ -2169,7 +2169,7 @@ export function UniversalWithdraw({
       provider: providerName,
       slippage: pendleSlippage,
       symbol: actionSymbol,
-      withdrawAll: isWithdrawAll && shouldUseLiveBalanceForMax,
+      withdrawAll,
       withdrawType: selectedWithdrawType,
     }),
     [
@@ -2177,8 +2177,7 @@ export function UniversalWithdraw({
       actionSymbol,
       amountForRequest,
       identity,
-      isWithdrawAll,
-      shouldUseLiveBalanceForMax,
+      withdrawAll,
       networkId,
       pendleSlippage,
       protocolVault,
@@ -2619,7 +2618,6 @@ export function UniversalWithdraw({
           setIsEmptyHold(true);
           setAmountValue('');
           setIsWithdrawAll(false);
-          withdrawAllRef.current = false;
         }
         return;
       }
@@ -2640,7 +2638,6 @@ export function UniversalWithdraw({
         if (valueBN.gt(0)) setIsEmptyHold(false);
         setAmountValue(value);
       }
-      withdrawAllRef.current = !!isMax;
       setIsWithdrawAll(!!isMax);
     },
     [decimals, isCancelWithdrawal, amountValue, isWithdrawAll, sendScopeGuard],

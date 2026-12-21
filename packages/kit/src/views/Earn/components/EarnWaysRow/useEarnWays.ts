@@ -912,7 +912,7 @@ export function useEarnWays({
 
   const latest = useRef({ picked, ways, need, needKey, locked });
   latest.current = { picked, ways, need, needKey, locked };
-  const runningRef = useRef(false);
+  const runningRef = useRef<(() => boolean) | undefined>(undefined);
 
   const openOwnWay = useCallback(
     (
@@ -1018,10 +1018,17 @@ export function useEarnWays({
         locked: isLocked,
       } = latest.current;
       const way = key ? rowWays.find((item) => item.key === key) : pickedWay;
-      if (!way || !target || !wayNeedKey || isLocked || runningRef.current)
+      if (!way || !target || !wayNeedKey || isLocked || runningRef.current?.())
         return;
-      runningRef.current = true;
-      const isFormCurrent = () => isCurrentRef.current?.() !== false;
+      // Only deduplicate presses for a live request. A new stake can start
+      // its own wallet check while the previous one is still pending.
+      const isOriginalFormCurrent = isCurrentRef.current;
+      const isFormCurrent = () =>
+        isOriginalFormCurrent?.() !== false &&
+        isCurrentRef.current?.() !== false;
+      runningRef.current = isFormCurrent;
+      const isRunCurrent = () =>
+        runningRef.current === isFormCurrent && isFormCurrent();
       // Nothing opens over a screen the user moved to while a guard waited, or
       // for a need the form left (one only gone for a moment still counts).
       const canOpen = () => {
@@ -1036,6 +1043,7 @@ export function useEarnWays({
         verifyCurrentRef.current ? verifyCurrentRef.current() : true;
       try {
         if (!canOpen() || !(await verifyStillCurrent()) || !canOpen()) return;
+        if (runningRef.current !== isFormCurrent) return;
         if (isOwnWay(way.kind)) {
           // Swap history is matched against the need on screen, so it has to
           // be this one now.
@@ -1050,7 +1058,7 @@ export function useEarnWays({
           })
         )
           return;
-        if (!canOpen()) return;
+        if (runningRef.current !== isFormCurrent || !canOpen()) return;
         if (way.kind === 'card') {
           // A widget that opened nothing (a wallet not backed up, the form
           // gone meanwhile) leaves the row as it was
@@ -1069,7 +1077,7 @@ export function useEarnWays({
               verifyCurrent: verifyStillCurrent,
             },
           });
-          if (!opened || !isFormCurrent()) return;
+          if (!opened || !isRunCurrent()) return;
         } else {
           navigation.pushModal(EModalRoutes.ReceiveModal, {
             screen: EModalReceiveRoutes.ReceiveToken,
@@ -1102,12 +1110,14 @@ export function useEarnWays({
           startHeld: target.held,
         });
       } catch (error) {
+        if (!isRunCurrent()) return;
         showEarnErrorToast(
           error,
           intl.formatMessage({ id: ETranslations.global_failed }),
         );
       } finally {
-        runningRef.current = false;
+        if (runningRef.current === isFormCurrent)
+          runningRef.current = undefined;
       }
     },
     [

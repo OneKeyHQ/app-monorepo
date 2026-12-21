@@ -2330,6 +2330,47 @@ describe('UniversalWithdraw share approval continuation', () => {
     );
   });
 
+  it('keeps Max consistent from fee estimation to confirmation after Suspense reconnects the same form', async () => {
+    const pending = new Promise<never>(() => undefined);
+    function Suspend({ active }: { active: boolean }) {
+      if (active) throw pending;
+      return null;
+    }
+    const form = (suspend: boolean) => (
+      <Suspense fallback={<span>Suspended</span>}>
+        <UniversalWithdraw
+          {...props}
+          providerName="stakefish"
+          tokenSymbol="ETH"
+          identity="validator"
+          withdrawalSafetyPolicy={undefined}
+          amountUnit={undefined}
+          approveTarget={undefined}
+          showSingleWithdrawPath={false}
+        />
+        <Suspend active={suspend} />
+      </Suspense>
+    );
+    const screen = render(form(false));
+    fireEvent.click(screen.getByRole('button', { name: 'max' }));
+    const max = expect.objectContaining({ amount: '2', withdrawAll: true });
+    await waitFor(() => expect(mockCheckAmount).toHaveBeenCalledWith(max));
+
+    screen.rerender(form(true));
+    expect(screen.getByText('Suspended')).toBeTruthy();
+    screen.rerender(form(false));
+    const button = await screen.findByRole('button', {
+      name: 'global.withdraw',
+    });
+    await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false));
+    await act(async () => {
+      await mockEstimateRequest?.();
+    });
+    expect(mockEstimateFee).toHaveBeenLastCalledWith(max);
+    fireEvent.click(button);
+    await waitFor(() => expect(mockConfirm).toHaveBeenCalledWith(max));
+  });
+
   it('preserves the existing live-balance Max behavior when no fixed mode is selected', async () => {
     const screen = render(
       <UniversalWithdraw
@@ -5065,6 +5106,28 @@ describe('UniversalWithdraw share approval continuation', () => {
         expect(mockConfirm.mock.calls[1][0]).toEqual(
           expect.objectContaining({ amount: '2' }),
         );
+      });
+
+      it('ignores a late completion after picking another stake and returning to the first', async () => {
+        const first = <UniversalWithdraw {...stakeProps('stake-a', '1')} />;
+        const screen = render(first);
+        const previous = deferred<boolean>();
+        mockConfirm.mockReturnValueOnce(previous.promise);
+        fireEvent.click(await settle(screen));
+        await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+
+        screen.rerender(<UniversalWithdraw {...stakeProps('stake-b', '2')} />);
+        await waitForCheckOf('stake-b', '2');
+        screen.rerender(first);
+        await waitForCheckOf('stake-a', '1');
+        const button = await settle(screen);
+
+        await act(async () => previous.resolve(true));
+        expect(screen.getByLabelText('amount').getAttribute('value')).toBe('1');
+        expect(button.hasAttribute('disabled')).toBe(false);
+        fireEvent.click(button);
+        await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(2));
+        expect(mockConfirm.mock.calls[1][0].amount).toBe('1');
       });
 
       it('still starts over after a withdrawal of the stake that stays picked', async () => {
