@@ -8,6 +8,7 @@ import type {
 } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyError } from '@onekeyhq/shared/src/errors';
 import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
+import { getBroadcastTxContext } from '@onekeyhq/shared/src/errors/utils/broadcastTxErrorUtils';
 import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
 import type { IFeeInfoUnit } from '@onekeyhq/shared/types/fee';
 import { ESendPreCheckTimingEnum } from '@onekeyhq/shared/types/send';
@@ -25,6 +26,10 @@ export interface ISendTwapDirectTransactionParams {
   encodedTx?: IEncodedTx;
   approveInfo?: IApproveInfo;
   wrappedInfo?: IWrappedInfo;
+  wrapAttempt?: {
+    uuid: string;
+    onSubmission: (txid: string | undefined) => void;
+  };
 }
 
 export interface ISendTwapDirectTransactionResult {
@@ -77,6 +82,7 @@ export async function sendTwapDirectTransaction({
   encodedTx,
   approveInfo,
   wrappedInfo,
+  wrapAttempt,
 }: ISendTwapDirectTransactionParams): Promise<ISendTwapDirectTransactionResult> {
   if (approveInfo || wrappedInfo) {
     await backgroundApiProxy.serviceSwap.assertTwapDirectTxAllowed?.({
@@ -87,7 +93,7 @@ export async function sendTwapDirectTransaction({
       wrapContract: wrappedInfo?.contract,
     });
   }
-  const unsignedTx =
+  const prepared =
     await backgroundApiProxy.serviceSend.prepareSendConfirmUnsignedTx({
       networkId,
       accountId,
@@ -97,6 +103,12 @@ export async function sendTwapDirectTransaction({
       prevNonce,
       isInternalSwap: true,
     });
+  // Keep the background broadcast record addressable even if the bridge
+  // disconnects before it can return the transaction hash.
+  const unsignedTx =
+    wrappedInfo && wrapAttempt
+      ? { ...prepared, uuid: wrapAttempt.uuid }
+      : prepared;
 
   const builtEstimateParams =
     await backgroundApiProxy.serviceGas.buildEstimateFeeParams({
@@ -165,13 +177,25 @@ export async function sendTwapDirectTransaction({
     encodedTx: updatedUnsignedTx.encodedTx,
   });
 
-  const signedTx = await backgroundApiProxy.serviceSend.signAndSendTransaction({
-    networkId,
-    accountId,
-    unsignedTx: updatedUnsignedTx,
-    signOnly: false,
-    stageFeeInfo,
-  });
+  const signedTx = await backgroundApiProxy.serviceSend
+    .signAndSendTransaction({
+      networkId,
+      accountId,
+      unsignedTx: updatedUnsignedTx,
+      signOnly: false,
+      ...(wrapAttempt && { preserveBroadcastTxIdOnError: true }),
+      stageFeeInfo,
+    })
+    .catch((error: unknown) => {
+      if (wrapAttempt) {
+        const context = getBroadcastTxContext(error, networkId);
+        if (context || !isTwapUserCancelledError(error)) {
+          wrapAttempt.onSubmission(context?.txId);
+        }
+      }
+      throw error;
+    });
+  wrapAttempt?.onSubmission(signedTx.txid);
 
   await persistBroadcastedSendHistory({
     buildDecodedTx: () =>
@@ -198,6 +222,7 @@ export async function sendTwapDirectTransaction({
 
   return {
     txid: signedTx.txid,
-    nonce: updatedUnsignedTx.nonce,
+    // A replay used the original payload. Its replacement's nonce was never spent.
+    nonce: signedTx.isReplayedPayload ? undefined : updatedUnsignedTx.nonce,
   };
 }

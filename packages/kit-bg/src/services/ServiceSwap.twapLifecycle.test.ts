@@ -25,6 +25,9 @@ import type {
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
 
+import { settingsAtom } from '../states/jotai/atoms';
+import { globalJotaiStorageReadyHandler } from '../states/jotai/jotaiStorage';
+
 import ServiceSwap from './ServiceSwap';
 import {
   COMPOSABLE_COW_ADDRESS,
@@ -255,6 +258,7 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
   const client = axios.create();
   const post = jest.spyOn(client, 'post');
   const getDelegationCode = jest.fn().mockResolvedValue('0x');
+  const getBroadcastRecord = jest.fn();
   const getOrders = jest.fn(
     async ({
       networkId,
@@ -309,6 +313,7 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
           .mockResolvedValue({ 'X-OneKey-Wallet-Type': 'hd' }),
       },
       simpleDb: {
+        broadcastRecords: { getRecord: getBroadcastRecord },
         swapTwapOrders: {
           getOrders,
           getOrder: jest.fn(async (id: string) => ordersById.get(id)),
@@ -332,6 +337,7 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
     patchOrder,
     ordersById,
     getDelegationCode,
+    getBroadcastRecord,
   };
 }
 
@@ -345,6 +351,103 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
 
   afterAll(() => {
     globalThis.$onekeyIsInBackground = previousBackgroundScope;
+  });
+
+  it('only turns off the recipient that still owns the shared switch in background', async () => {
+    globalJotaiStorageReadyHandler.resolveReady(true);
+    const { service } = createService();
+    const initial = await settingsAtom.get();
+    try {
+      await service.selectSwapRecipient('first');
+      const stale = await settingsAtom.get();
+      expect(stale.swapToAnotherAccountSwitchOn).toBe(true);
+      await service.selectSwapRecipient('second');
+      // A third window saves slippage before it receives the new selection.
+      const updated = { ...stale, swapSlippagePercentageCustomValue: 7 };
+      await settingsAtom.set(updated);
+      await service.clearSwapRecipientSelection('first');
+      expect(await settingsAtom.get()).toBe(updated);
+      await service.clearSwapRecipientSelection('second');
+      expect(await settingsAtom.get()).toEqual({
+        ...updated,
+        swapToAnotherAccountSwitchOn: false,
+      });
+    } finally {
+      await settingsAtom.set(initial);
+    }
+  });
+
+  it('recovers even an unacknowledged wrap hash and refuses unrelated or unreadable records', async () => {
+    const { service, getBroadcastRecord } = createService();
+    const attempt = {
+      uuid: 'wrap-id',
+      accountId: 'hd-1--evm--1',
+      networkId: 'evm--1',
+    };
+    const read = () => service.getTwapWrapAttemptTxId(attempt);
+    await expect(read()).resolves.toBeUndefined();
+    const record = {
+      ...attempt,
+      signedTx: { txid: CREATE_TX_ID },
+      isBroadcast: false,
+    };
+    getBroadcastRecord
+      .mockResolvedValueOnce(record)
+      .mockResolvedValueOnce({ ...record, accountId: 'hd-2--evm--1' })
+      .mockResolvedValueOnce({ ...record, networkId: 'evm--8453' })
+      .mockResolvedValueOnce({ ...record, signedTx: {} })
+      .mockRejectedValueOnce(new Error('Unavailable'));
+    await expect(read()).resolves.toBe(CREATE_TX_ID);
+    await expect(read()).rejects.toThrow();
+    await expect(read()).rejects.toThrow();
+    await expect(read()).rejects.toThrow();
+    await expect(read()).rejects.toThrow('Unavailable');
+  });
+
+  it('only accepts a mined wrap receipt matching the submitted transaction', async () => {
+    const { service, proxyRPCCall } = createService();
+    const read = () =>
+      service.fetchTwapWrapReceipt({
+        networkId: 'evm--1',
+        txId: CREATE_TX_ID,
+        userAddress: USER_ADDRESS,
+      });
+    const receipt = {
+      transactionHash: CREATE_TX_ID,
+      from: USER_ADDRESS,
+      to: WETH,
+      blockHash: SINGLE_ORDER_HASH,
+      blockNumber: '0x12',
+      status: '0x0',
+    };
+    for (const invalid of [
+      null,
+      {},
+      { ...receipt, status: '0x2' },
+      { ...receipt, blockHash: null },
+      { ...receipt, blockHash: `0x${'0'.repeat(64)}` },
+      { ...receipt, blockNumber: '0x0' },
+      { ...receipt, transactionHash: CANCEL_TX_ID },
+      { ...receipt, to: USDC },
+      { ...receipt, from: USDC, status: '0x1' },
+    ]) {
+      proxyRPCCall.mockResolvedValueOnce([invalid]);
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+    }
+    proxyRPCCall
+      .mockResolvedValueOnce([receipt])
+      .mockResolvedValueOnce([{ ...receipt, status: '0x1' }]);
+    await expect(read()).resolves.toBe(ESwapTxHistoryStatus.FAILED);
+    await expect(read()).resolves.toBe(ESwapTxHistoryStatus.SUCCESS);
+    expect(proxyRPCCall).toHaveBeenCalledWith(
+      expect.objectContaining({
+        networkId: 'evm--1',
+        request: expect.objectContaining({
+          method: 'eth_getTransactionReceipt',
+          params: [CREATE_TX_ID],
+        }),
+      }),
+    );
   });
 
   afterEach(() => {

@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 
 import BigNumber from 'bignumber.js';
 
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { ESwapDirection } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/useTradeType';
 import type { IToken } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/types';
 import { buildSwapRecipientAddressSettingsUpdate } from '@onekeyhq/kit/src/views/Swap/utils/incognitoSettings';
@@ -28,7 +29,10 @@ import { useSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { dangerAllNetworkRepresent } from '@onekeyhq/shared/src/config/presetNetworks';
 import { CONTEXT_ATOM_COLD_START_CACHE_KEYS } from '@onekeyhq/shared/src/consts/jotaiConsts';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { ICustomPriorityFeeOverride } from '@onekeyhq/shared/src/utils/marketPresetFeeUtils';
+import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import { clampLimitRateDecimals } from '@onekeyhq/shared/src/utils/numberUtils';
 import type { ISwapSelectedTokensColdStartContext } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
 import { sortSwapQuotes } from '@onekeyhq/shared/src/utils/swapQuoteSortUtils';
@@ -257,6 +261,7 @@ export const {
 } = contextAtom<{
   // Funding owns both recipient controls; other Swap surfaces use global settings.
   enabled?: boolean;
+  selectionId?: string;
   showCustomRecipient?: boolean;
   networkId: string | undefined;
   address: string | undefined;
@@ -272,6 +277,20 @@ export function useSwapToAnotherAccountSwitch() {
     (value: boolean) => {
       if (isScoped) {
         setRecipient((prev) => ({ ...prev, enabled: value }));
+      } else if (platformEnv.isExtensionUi) {
+        // The address stays local. Selecting it again starts a new selection.
+        // Automatic resets (including account sync on refocus) must only clear
+        // the selection from their own window.
+        const selectionId = value ? generateUUID() : recipient.selectionId;
+        if (!selectionId) return;
+        if (value) setRecipient((prev) => ({ ...prev, selectionId }));
+        const service = backgroundApiProxy.serviceSwap;
+        const update = value
+          ? service.selectSwapRecipient(selectionId)
+          : service.clearSwapRecipientSelection(selectionId);
+        void update.catch(() =>
+          defaultLogger.app.error.log('Failed to update Swap recipient'),
+        );
       } else {
         setSettings((prev) => ({
           ...prev,
@@ -279,7 +298,7 @@ export function useSwapToAnotherAccountSwitch() {
         }));
       }
     },
-    [isScoped, setRecipient, setSettings],
+    [isScoped, recipient.selectionId, setRecipient, setSettings],
   );
   return [enabled, setEnabled] as const;
 }

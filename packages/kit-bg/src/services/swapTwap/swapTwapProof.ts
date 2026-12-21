@@ -5,6 +5,7 @@ import BigNumber from 'bignumber.js';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { isValidTokenDecimals } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
+import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
 
 import {
   COMPOSABLE_COW_ADDRESS,
@@ -73,6 +74,31 @@ export function assertUnusedTwapSchedule(result: unknown) {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+// A missing or unrelated receipt cannot authorize another native deposit.
+export function readTwapWrapReceipt(
+  receipt: unknown,
+  txId: string,
+  sender: string,
+  wrapper: string,
+) {
+  if (
+    !isRecord(receipt) ||
+    typeof receipt.transactionHash !== 'string' ||
+    receipt.transactionHash.toLowerCase() !== txId.toLowerCase() ||
+    !isSameAddress(receipt.from, sender) ||
+    !isSameAddress(receipt.to, wrapper) ||
+    typeof receipt.blockHash !== 'string' ||
+    !/^0x[0-9a-f]{64}$/i.test(receipt.blockHash) ||
+    receipt.blockHash.toLowerCase() === HashZero ||
+    typeof receipt.blockNumber !== 'string' ||
+    !/^0x[1-9a-f][0-9a-f]*$/i.test(receipt.blockNumber)
+  )
+    return ESwapTxHistoryStatus.PENDING;
+  if (receipt.status === '0x1') return ESwapTxHistoryStatus.SUCCESS;
+  if (receipt.status === '0x0') return ESwapTxHistoryStatus.FAILED;
+  return ESwapTxHistoryStatus.PENDING;
 }
 
 function rejectOrder(): never {

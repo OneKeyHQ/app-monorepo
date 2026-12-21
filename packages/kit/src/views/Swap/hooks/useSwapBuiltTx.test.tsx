@@ -61,6 +61,7 @@ import {
   swapTwapProtectionDraftAtom,
   swapTwapProtectionRateAtom,
   swapTypeSwitchAtom,
+  useSwapToAnotherAccountSwitch,
 } from '../../../states/jotai/contexts/swap';
 import { getTwapPairKey } from '../twap/utils/twapDisplayUtils';
 import { buildSwapReviewState } from '../utils/buildSwapReviewState';
@@ -145,6 +146,12 @@ const mockGetNextNonce = jest.fn(async () => 11);
 const mockSignMessage = jest.fn<Promise<string>, unknown[]>();
 const mockSaveSendHistory = jest.fn(async () => undefined);
 const mockGenerateSwapHistory = jest.fn(async () => undefined);
+const mockSelectSwapRecipient = jest.fn<Promise<void>, [string]>(
+  async () => undefined,
+);
+const mockClearSwapRecipientSelection = jest.fn<Promise<void>, [string]>(
+  async () => undefined,
+);
 type IApprovalNotificationState = {
   swapApprovingTransaction?: ISwapApproveTransaction;
 };
@@ -294,6 +301,9 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
       getLocalWalletHasPendingSend: () => mockXmrPending(),
     },
     serviceSwap: {
+      selectSwapRecipient: (id: string) => mockSelectSwapRecipient(id),
+      clearSwapRecipientSelection: (id: string) =>
+        mockClearSwapRecipientSelection(id),
       fetchSwapTokenDetails: () => mockFetchSwapTokenDetails(),
       prepareSwapBuildTxContext: (params: {
         accountId: string;
@@ -586,21 +596,78 @@ describe('useSwapBuildTx confirmed execution ownership', () => {
       expect(mockRecipientSettings.swapToAnotherAccountSwitchOn).toBe(false);
     });
 
-    it('preserves a newer shared recipient selection in another extension window', () => {
+    describe('extension recipient ownership', () => {
       const previous = platformEnv.isExtensionUi;
-      platformEnv.isExtensionUi = true;
-      try {
-        const { store, consume, rerender } = reviewTwap();
-        mockRecipientSettings = { ...mockRecipientSettings };
-        rerender();
-        act(consume);
+      beforeEach(() => {
+        platformEnv.isExtensionUi = true;
+        mockSelectSwapRecipient.mockClear();
+        mockClearSwapRecipientSelection.mockClear();
+      });
+      afterEach(() => {
+        platformEnv.isExtensionUi = previous;
+      });
+
+      function selectRecipient(store: ReturnType<typeof createStore>) {
+        const { result } = renderHook(useSwapToAnotherAccountSwitch, {
+          wrapper: ({ children }) => (
+            <ProviderJotaiContextSwap store={store}>
+              {children}
+            </ProviderJotaiContextSwap>
+          ),
+        });
+        act(() => {
+          result.current[1](true);
+          store.set(swapToAnotherAccountAddressAtom(), (prev) => ({
+            ...prev,
+            ...recipient,
+          }));
+        });
+        return {
+          id: store.get(swapToAnotherAccountAddressAtom()).selectionId,
+          reset: () => result.current[1](false),
+        };
+      }
+
+      it('clears only the submitted selection when another window picks the same address', () => {
+        const { result, store } = reviewTwap();
+        const { id: submitted, reset } = selectRecipient(store);
+        const { consumeInput } = result.current.captureTwapReviewInput(
+          recipient.address,
+        );
+        const { id: replacement } = selectRecipient(createStore());
+        expect(submitted).toBeTruthy();
+        expect(replacement).toBeTruthy();
+        expect(replacement).not.toBe(submitted);
+        expect(mockSelectSwapRecipient.mock.calls).toEqual([
+          [submitted],
+          [replacement],
+        ]);
+        act(consumeInput);
+        expect(mockClearSwapRecipientSelection.mock.calls).toEqual([
+          [submitted],
+        ]);
+        // Refocusing with a different target account can reset the switch
+        // again after TWAP has consumed the local address.
+        act(reset);
+        expect(mockClearSwapRecipientSelection).toHaveBeenLastCalledWith(
+          submitted,
+        );
+        expect(mockClearSwapRecipientSelection).toHaveBeenCalledTimes(2);
         expect(mockRecipientSettings.swapToAnotherAccountSwitchOn).toBe(true);
         expect(
           store.get(swapToAnotherAccountAddressAtom()).address,
         ).toBeUndefined();
-      } finally {
-        platformEnv.isExtensionUi = previous;
-      }
+      });
+
+      it('clears only the local draft without a selection ID', () => {
+        const { store, consume } = reviewTwap();
+        act(consume);
+        expect(mockRecipientSettings.swapToAnotherAccountSwitchOn).toBe(true);
+        expect(mockClearSwapRecipientSelection).not.toHaveBeenCalled();
+        expect(
+          store.get(swapToAnotherAccountAddressAtom()).address,
+        ).toBeUndefined();
+      });
     });
 
     function reviewWithFixedRate() {

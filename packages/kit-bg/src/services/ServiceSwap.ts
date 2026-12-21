@@ -214,6 +214,7 @@ import {
   filterSwapHistoryPendingList,
   inAppNotificationAtom,
   perpsDepositOrderAtom,
+  settingsAtom,
   settingsPersistAtom,
   swapLimitOrdersLoadingAtom,
 } from '../states/jotai/atoms';
@@ -268,6 +269,7 @@ import {
   readTwapCreateReceipt,
   readTwapDecimals,
   readTwapRevokeEpoch,
+  readTwapWrapReceipt,
   verifyTwapOrder,
 } from './swapTwap/swapTwapProof';
 import { getSwapHistoryStateTxIdParam } from './utils/swapHistoryStateUtils';
@@ -6841,6 +6843,87 @@ export default class ServiceSwap extends ServiceBase {
       .catch((error: unknown) =>
         this.logTwapDiagnostic('discard-draft', error),
       );
+  }
+
+  // Extension windows write whole settings snapshots. Keep ownership in
+  // background so an unrelated, delayed settings write cannot roll it back.
+  private swapRecipientSelectionId?: string;
+
+  @backgroundMethod()
+  async selectSwapRecipient(selectionId: string) {
+    if (!selectionId) return;
+    this.swapRecipientSelectionId = selectionId;
+    await settingsAtom.set((prev) => ({
+      ...prev,
+      swapToAnotherAccountSwitchOn: true,
+    }));
+  }
+
+  @backgroundMethod()
+  async clearSwapRecipientSelection(selectionId: string) {
+    if (!selectionId) return;
+    await settingsAtom.set((prev) =>
+      prev.swapToAnotherAccountSwitchOn &&
+      this.swapRecipientSelectionId === selectionId
+        ? { ...prev, swapToAnotherAccountSwitchOn: false }
+        : prev,
+    );
+  }
+
+  @backgroundMethod()
+  async getTwapWrapAttemptTxId({
+    uuid,
+    networkId,
+    accountId,
+  }: {
+    uuid: string;
+    networkId: string;
+    accountId: string;
+  }) {
+    // Native broadcasts can land before the node acknowledges them. Even
+    // isBroadcast=false must be reconciled if the original hash is on file.
+    const record =
+      await this.backgroundApi.simpleDb.broadcastRecords.getRecord(uuid);
+    if (!record) return undefined;
+    const txId = record.signedTx?.txid;
+    if (
+      record.uuid !== uuid ||
+      record.networkId !== networkId ||
+      record.accountId !== accountId ||
+      record.supersededSignedTxs?.length ||
+      typeof txId !== 'string' ||
+      !/^0x[0-9a-f]{64}$/i.test(txId)
+    ) {
+      throw new OneKeyLocalError('TWAP wrap attempt cannot be verified');
+    }
+    return txId;
+  }
+
+  @backgroundMethod()
+  async fetchTwapWrapReceipt({
+    networkId,
+    txId,
+    userAddress,
+  }: {
+    networkId: string;
+    txId: string;
+    userAddress: string;
+  }) {
+    const wrapper = resolveVerifiedTwapWrappedToken(networkId);
+    if (typeof txId !== 'string' || !/^0x[0-9a-f]{64}$/i.test(txId)) {
+      return ESwapTxHistoryStatus.PENDING;
+    }
+    const receipt = await this.readTwapRpc(
+      networkId,
+      'eth_getTransactionReceipt',
+      [txId],
+    );
+    return readTwapWrapReceipt(
+      receipt,
+      txId,
+      userAddress,
+      wrapper.contractAddress,
+    );
   }
 
   private async readTwapRpc(

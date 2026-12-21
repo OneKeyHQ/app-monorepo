@@ -63,6 +63,7 @@ import {
   isSwapReviewConfirmBlocked,
 } from '../../utils/swapReviewRebuildStateMachine';
 import {
+  type ISendTwapDirectTransactionResult,
   type ITwapFeePresetIndex,
   getSafeTwapErrorToastTitle,
   isTwapUserCancelledError,
@@ -75,8 +76,6 @@ import {
   formatTwapPriceBound,
   formatTwapScheduleSummary,
 } from '../utils/twapDisplayUtils';
-
-import type { IntlShape } from 'react-intl';
 
 export interface ITwapReviewSnapshot {
   storeName: EJotaiContextStoreNames;
@@ -118,34 +117,39 @@ const STEP_TYPE_BY_KIND: Record<ITwapInternalStepKind, ESwapStepType> = {
   create: ESwapStepType.SEND_TX,
 };
 
-async function waitForEvmTxSettled(
-  intl: IntlShape,
-  networkId: string,
-  txId: string,
+async function pollTransactionStatus(
+  read: () => Promise<ESwapTxHistoryStatus>,
 ) {
   const maxAttempts = 20;
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    let state: ESwapTxHistoryStatus | undefined;
     try {
-      ({ state } = await backgroundApiProxy.serviceSwap.fetchTxState({
-        txId,
-        networkId,
-      }));
+      const state = await read();
+      if (
+        state === ESwapTxHistoryStatus.SUCCESS ||
+        state === ESwapTxHistoryStatus.FAILED
+      ) {
+        return state;
+      }
     } catch {
       // A failed status read is retried on the next attempt.
     }
-    if (state === ESwapTxHistoryStatus.SUCCESS) {
-      return;
-    }
-    if (state === ESwapTxHistoryStatus.FAILED) {
-      throw new OneKeyLocalError(
-        intl.formatMessage({
-          id: ETranslations.swap_review_transaction_failed,
-        }),
-      );
-    }
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
+  return ESwapTxHistoryStatus.PENDING;
+}
+
+function transactionFailed() {
+  // Toast formats the title as a message ID on both native and web.
+  return new OneKeyLocalError(ETranslations.swap_review_transaction_failed);
+}
+
+async function waitForApproval(networkId: string, txId: string) {
+  const state = await pollTransactionStatus(
+    async () =>
+      (await backgroundApiProxy.serviceSwap.fetchTxState({ txId, networkId }))
+        .state,
+  );
+  if (state === ESwapTxHistoryStatus.FAILED) throw transactionFailed();
 }
 
 function TwapReviewDialogContent({
@@ -162,8 +166,21 @@ function TwapReviewDialogContent({
   const networkId = snapshot.fromToken.networkId;
 
   const cowTwap = snapshot.quote.quoteResultCtx?.cowTwap;
-  const effectiveReceivingAddress =
-    snapshot.receivingAddress || snapshot.userAddress;
+  const reviewParams = useMemo(
+    () => ({
+      quote: snapshot.quote,
+      fromToken: snapshot.fromToken,
+      toToken: snapshot.toToken,
+      fromTokenAmount: snapshot.fromAmount,
+      numberOfParts: snapshot.numberOfParts,
+      timeBetweenParts: snapshot.intervalSeconds,
+      priceProtectionPercent: snapshot.priceProtectionPercent,
+      userAddress: snapshot.userAddress,
+      receivingAddress: snapshot.receivingAddress || snapshot.userAddress,
+      accountId: snapshot.accountId,
+    }),
+    [snapshot],
+  );
   const sessionId = useMemo(() => generateUUID(), []);
 
   const [tipConfirmed, setTipConfirmed] = useState(false);
@@ -190,6 +207,27 @@ function TwapReviewDialogContent({
     ESwapReviewRebuildPhase.PreparingExecution,
   );
   const [executing, setExecuting] = useState(false);
+  const executionLock = useRef(false);
+  // An external submission with no hash cannot be retried safely in this review.
+  const [wrapAttemptId, setWrapAttemptId] = useState<string | undefined>(() =>
+    generateUUID(),
+  );
+  const broadcastWrap = useRef<
+    ISendTwapDirectTransactionResult | 'unresolved' | undefined
+  >(undefined);
+  // Resolve a lost bridge response before either repricing or retrying.
+  const recoverWrap = useCallback(async () => {
+    if (broadcastWrap.current !== 'unresolved') return broadcastWrap.current;
+    if (!wrapAttemptId) return undefined;
+    const txid = await backgroundApiProxy.serviceSwap.getTwapWrapAttemptTxId({
+      uuid: wrapAttemptId,
+      networkId,
+      accountId: snapshot.accountId,
+    });
+    // An absent or evicted record does not prove that nothing was sent.
+    if (txid) broadcastWrap.current = { txid };
+    return broadcastWrap.current;
+  }, [networkId, snapshot.accountId, wrapAttemptId]);
   const [feePresetIndex, setFeePresetIndex] = useState<ITwapFeePresetIndex>(1);
   const [gasShortfallInfo, setGasShortfallInfo] = useState<
     { symbol: string; requiredReserve: string } | undefined
@@ -223,6 +261,15 @@ function TwapReviewDialogContent({
     effectiveSellToken: snapshot.quote.shouldWrappedToken ?? snapshot.fromToken,
   }));
   const { effectiveSellToken } = plan;
+  const getWrapInfo = useCallback(
+    (token: ISwapToken): IWrappedInfo => ({
+      from: snapshot.userAddress,
+      type: EWrappedType.DEPOSIT,
+      contract: token.contractAddress,
+      amount: snapshot.fromAmount,
+    }),
+    [snapshot.fromAmount, snapshot.userAddress],
+  );
 
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -236,23 +283,17 @@ function TwapReviewDialogContent({
   }, [sessionId]);
 
   useLayoutEffect(() => {
+    if (!wrapAttemptId) return;
     let cancelled = false;
     void (async () => {
       setPhase(ESwapReviewRebuildPhase.PreparingExecution);
       let prepared;
       try {
-        prepared = await backgroundApiProxy.serviceSwap.prepareTwapReviewPlan({
-          quote: snapshot.quote,
-          fromToken: snapshot.fromToken,
-          toToken: snapshot.toToken,
-          fromTokenAmount: snapshot.fromAmount,
-          numberOfParts: snapshot.numberOfParts,
-          timeBetweenParts: snapshot.intervalSeconds,
-          priceProtectionPercent: snapshot.priceProtectionPercent,
-          userAddress: snapshot.userAddress,
-          receivingAddress: effectiveReceivingAddress,
-          accountId: snapshot.accountId,
-        });
+        prepared =
+          await backgroundApiProxy.serviceSwap.prepareTwapReviewPlan(
+            reviewParams,
+          );
+        if (!cancelled && prepared.wrappedToken) await recoverWrap();
       } catch (err) {
         if (cancelled || !mountedRef.current) {
           errorToastUtils.toastIfErrorDisable(err);
@@ -284,10 +325,11 @@ function TwapReviewDialogContent({
         ...(needsApprove ? (['approve'] as const) : []),
         'create',
       ];
-      // USDT reset is sent before the real approve, same as other swap
-      // providers. The preview fee has to include that extra transaction.
+      // Count a separate reset approval, but never budget an existing deposit twice.
+      const needsDeposit = !broadcastWrap.current;
       const previewTxCount =
-        kinds.length + (needsApprove && shouldResetApprove ? 1 : 0);
+        kinds.filter((kind) => kind !== 'wrap' || needsDeposit).length +
+        (needsApprove && shouldResetApprove ? 1 : 0);
 
       let totalNativeFee = new BigNumber(0);
       let totalFiatFee = new BigNumber(0);
@@ -431,17 +473,12 @@ function TwapReviewDialogContent({
       };
 
       await Promise.allSettled([
-        ...(resolvedWrapped
+        ...(resolvedWrapped && needsDeposit
           ? [
               estimateSingleTx({
                 networkId,
                 accountId: snapshot.accountId,
-                wrappedInfo: {
-                  from: snapshot.userAddress,
-                  type: EWrappedType.DEPOSIT,
-                  contract: resolvedWrapped.contractAddress,
-                  amount: snapshot.fromAmount,
-                },
+                wrappedInfo: getWrapInfo(resolvedWrapped),
               }),
             ]
           : []),
@@ -479,9 +516,10 @@ function TwapReviewDialogContent({
         const requiredGasNative = hasFeeEstimate
           ? totalNativeFee
           : fallbackPerTx.multipliedBy(previewTxCount);
-        const sellNative = snapshot.fromToken.isNative
-          ? new BigNumber(snapshot.fromAmount)
-          : new BigNumber(0);
+        const sellNative =
+          snapshot.fromToken.isNative && needsDeposit
+            ? new BigNumber(snapshot.fromAmount)
+            : new BigNumber(0);
         const totalRequiredNative = sellNative.plus(requiredGasNative);
 
         if (
@@ -545,19 +583,17 @@ function TwapReviewDialogContent({
       cancelled = true;
     };
   }, [
-    effectiveReceivingAddress,
     feePresetIndex,
+    getWrapInfo,
     intl,
     networkId,
+    recoverWrap,
+    reviewParams,
     snapshot.accountId,
     snapshot.fromAmount,
     snapshot.fromToken,
-    snapshot.intervalSeconds,
-    snapshot.numberOfParts,
-    snapshot.priceProtectionPercent,
-    snapshot.quote,
-    snapshot.toToken,
     snapshot.userAddress,
+    wrapAttemptId,
   ]);
 
   const scheduleSummary = useMemo(
@@ -591,7 +627,10 @@ function TwapReviewDialogContent({
   ]);
 
   const confirmBlocked =
-    executing || isSwapReviewConfirmBlocked(phase) || Boolean(gasShortfallInfo);
+    !wrapAttemptId ||
+    executing ||
+    isSwapReviewConfirmBlocked(phase) ||
+    Boolean(gasShortfallInfo);
   const steps = useMemo<ISwapStep[]>(
     () =>
       plan.kinds.map((kind) => {
@@ -635,7 +674,8 @@ function TwapReviewDialogContent({
   );
 
   const executeSteps = useCallback(async () => {
-    if (confirmBlocked) return;
+    if (confirmBlocked || executionLock.current) return;
+    executionLock.current = true;
     setExecuting(true);
 
     let activeKind: ITwapInternalStepKind | undefined;
@@ -646,16 +686,7 @@ function TwapReviewDialogContent({
       const registration =
         await backgroundApiProxy.serviceSwap.prepareTwapCreateRegistration({
           sessionId,
-          quote: snapshot.quote,
-          fromToken: snapshot.fromToken,
-          toToken: snapshot.toToken,
-          fromTokenAmount: snapshot.fromAmount,
-          numberOfParts: snapshot.numberOfParts,
-          timeBetweenParts: snapshot.intervalSeconds,
-          priceProtectionPercent: snapshot.priceProtectionPercent,
-          userAddress: snapshot.userAddress,
-          receivingAddress: effectiveReceivingAddress,
-          accountId: snapshot.accountId,
+          ...reviewParams,
         });
       if (registration.alreadyBroadcastTxId) {
         activeKind = 'create';
@@ -687,29 +718,66 @@ function TwapReviewDialogContent({
         }));
 
         if (kind === 'wrap' && plan.wrappedToken) {
-          const wrappedInfo: IWrappedInfo = {
-            from: snapshot.userAddress,
-            type: EWrappedType.DEPOSIT,
-            contract: plan.wrappedToken.contractAddress,
-            amount: snapshot.fromAmount,
-          };
-          const wrapRes = await sendTwapDirectTransaction({
-            networkId,
-            accountId: snapshot.accountId,
-            userAddress: snapshot.userAddress,
-            feePresetIndex,
-            prevNonce: lastBroadcastNonce,
-            wrappedInfo,
-          });
-          lastBroadcastNonce = wrapRes.nonce ?? lastBroadcastNonce;
-          if (wrapRes.txid && stepNumber < plan.kinds.length) {
-            await waitForEvmTxSettled(intl, networkId, wrapRes.txid);
-          }
+          // A second deposit spends native funds again. Both actions must
+          // reconcile the original broadcast until its receipt proves a revert.
+          const previous = await recoverWrap();
           if (!mountedRef.current) return;
+          if (previous === 'unresolved') {
+            setStepStatuses((prev) => ({
+              ...prev,
+              wrap: ESwapStepStatus.PENDING,
+            }));
+            return;
+          }
+          const wrapRes =
+            previous ??
+            (await sendTwapDirectTransaction({
+              networkId,
+              wrapAttempt: {
+                uuid: wrapAttemptId,
+                onSubmission: (txid) => {
+                  if (txid) {
+                    broadcastWrap.current = { txid };
+                  } else if (
+                    accountUtils.isExternalAccount({
+                      accountId: snapshot.accountId,
+                    })
+                  ) {
+                    // External wallets submit during signing and have no local replay record.
+                    if (mountedRef.current) setWrapAttemptId(undefined);
+                  } else {
+                    broadcastWrap.current = 'unresolved';
+                  }
+                },
+              },
+              accountId: snapshot.accountId,
+              userAddress: snapshot.userAddress,
+              feePresetIndex,
+              prevNonce: lastBroadcastNonce,
+              wrappedInfo: getWrapInfo(plan.wrappedToken),
+            }));
+          if (!mountedRef.current) return;
+          broadcastWrap.current = wrapRes;
+          lastBroadcastNonce = wrapRes.nonce ?? lastBroadcastNonce;
+          const state = await pollTransactionStatus(() =>
+            backgroundApiProxy.serviceSwap.fetchTwapWrapReceipt({
+              networkId,
+              userAddress: snapshot.userAddress,
+              txId: wrapRes.txid,
+            }),
+          );
+          if (!mountedRef.current) return;
+          if (state === ESwapTxHistoryStatus.FAILED) {
+            broadcastWrap.current = undefined;
+            setWrapAttemptId(generateUUID());
+            throw transactionFailed();
+          }
+          const confirmed = state === ESwapTxHistoryStatus.SUCCESS;
           setStepStatuses((prev) => ({
             ...prev,
-            wrap: ESwapStepStatus.SUCCESS,
+            wrap: confirmed ? ESwapStepStatus.SUCCESS : ESwapStepStatus.PENDING,
           }));
+          if (!confirmed) return;
         } else if (kind === 'approve') {
           const sellTokenInfo = {
             ...plan.effectiveSellToken,
@@ -735,7 +803,7 @@ function TwapReviewDialogContent({
             });
             lastBroadcastNonce = resetRes.nonce ?? lastBroadcastNonce;
             if (resetRes.txid) {
-              await waitForEvmTxSettled(intl, networkId, resetRes.txid);
+              await waitForApproval(networkId, resetRes.txid);
             }
           }
           const approveRes = await sendTwapDirectTransaction({
@@ -754,7 +822,7 @@ function TwapReviewDialogContent({
           });
           lastBroadcastNonce = approveRes.nonce ?? lastBroadcastNonce;
           if (approveRes.txid && stepNumber < plan.kinds.length) {
-            await waitForEvmTxSettled(intl, networkId, approveRes.txid);
+            await waitForApproval(networkId, approveRes.txid);
           }
           if (!mountedRef.current) return;
           setStepStatuses((prev) => ({
@@ -811,21 +879,25 @@ function TwapReviewDialogContent({
         });
       }
     } finally {
+      executionLock.current = false;
       if (mountedRef.current) {
         setExecuting(false);
       }
     }
   }, [
     confirmBlocked,
-    effectiveReceivingAddress,
     feePresetIndex,
+    getWrapInfo,
     intl,
     networkId,
     onOrderCreated,
     plan,
+    recoverWrap,
+    reviewParams,
     sessionId,
     snapshot,
     stepStatuses,
+    wrapAttemptId,
   ]);
 
   const isHardware = useMemo(
@@ -878,12 +950,14 @@ function TwapReviewDialogContent({
         <XStack alignItems="center" gap="$2">
           <Select
             testID="swap-twap-fee-preset-select"
+            disabled={executing}
             title={intl.formatMessage({
               id: ETranslations.global_est_network_fee,
             })}
             items={feePresetItems}
             value={String(feePresetIndex)}
             onChange={(val) => {
+              if (executionLock.current) return;
               const parsed = Number.parseInt(String(val), 10);
               if (parsed === 0 || parsed === 1 || parsed === 2) {
                 setFeePresetIndex(parsed);

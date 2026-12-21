@@ -30,7 +30,6 @@ import {
 import {
   useCurrencyPersistAtom,
   useInAppNotificationAtom,
-  useSettingsAtom,
   useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import {
@@ -724,9 +723,7 @@ export function useSwapBuildTx({
   // Keep ownership above the responsive TWAP layout. A delayed create must
   // never consume a newer draft or a recipient selected again at the same address.
   const [recipientDraft] = useSwapToAnotherAccountAddressAtom();
-  const [settings] = useSettingsAtom();
   type ITwapReview = {
-    settings: typeof settings;
     clearedRecipient?: typeof recipientDraft;
     consumeOnReturn?: () => void;
   };
@@ -745,8 +742,6 @@ export function useSwapBuildTx({
     if (!isFocused || !review.clearedRecipient) return;
     const unchanged = recipientDraft === review.clearedRecipient;
     review.clearedRecipient = undefined;
-    // Extension windows have independent focus but share recipient settings.
-    if (platformEnv.isExtensionUi && settings !== review.settings) return;
     if (unchanged && recipientEnabled) setRecipientEnabled(false);
   }, [
     isFocused,
@@ -754,12 +749,11 @@ export function useSwapBuildTx({
     recipientDraft,
     recipientEnabled,
     setRecipientEnabled,
-    settings,
   ]);
 
   const captureTwapReviewInput = useCallback(
     (receivingAddress: string) => {
-      const review: ITwapReview = { settings };
+      const review: ITwapReview = {};
       twapReviewRef.current = review;
       const isCurrent = () =>
         isMounted.current && twapReviewRef.current === review;
@@ -822,7 +816,7 @@ export function useSwapBuildTx({
       };
       return { isCurrent, consumeInput };
     },
-    [clearAmounts, isMounted, recipientEnabled, settings, store],
+    [clearAmounts, isMounted, recipientEnabled, store],
   );
 
   const clearQuoteData = useCallback(() => {
