@@ -92,6 +92,7 @@ import type {
   EHyperLiquidAbstractionMode,
   IPerpLiquidationMapBackendResponse,
 } from '@onekeyhq/shared/types/hyperliquid';
+import { EPerpLiquidationMapErrorCode } from '@onekeyhq/shared/types/hyperliquid/liquidationMap';
 import {
   CACHE_TIME_QUANTIZE_MS,
   DEX_PREFIXES,
@@ -319,11 +320,13 @@ function extractAxiosResponseStatus(error: unknown): number | undefined {
 function buildLiquidationMapStatusError(status: number): OneKeyLocalError {
   if (status === 0) {
     return new OneKeyLocalError({
+      code: EPerpLiquidationMapErrorCode.Network,
       message: 'Perps liquidation map network error',
       autoToast: false,
     });
   }
   return new OneKeyLocalError({
+    code: EPerpLiquidationMapErrorCode.HttpStatus,
     message: `Perps liquidation map request failed with status ${status}`,
     httpStatusCode: status,
     autoToast: false,
@@ -2480,6 +2483,7 @@ export default class ServiceHyperliquid extends ServiceBase {
         controller?.abort();
         reject(
           new OneKeyLocalError({
+            code: EPerpLiquidationMapErrorCode.Timeout,
             message: 'Perps liquidation map request timeout',
             autoToast: false,
           }),
@@ -2493,6 +2497,7 @@ export default class ServiceHyperliquid extends ServiceBase {
       );
       if (info.endpoint !== expectedEndpoint) {
         throw new OneKeyLocalError({
+          code: EPerpLiquidationMapErrorCode.EndpointChanged,
           message: 'Utility endpoint changed during liquidation map request',
           autoToast: false,
         });
@@ -2503,6 +2508,7 @@ export default class ServiceHyperliquid extends ServiceBase {
       });
       if (controller?.signal.aborted) {
         throw new OneKeyLocalError({
+          code: EPerpLiquidationMapErrorCode.Timeout,
           message: 'Perps liquidation map request timeout',
           autoToast: false,
         });
@@ -2519,6 +2525,7 @@ export default class ServiceHyperliquid extends ServiceBase {
         .catch((error: unknown) => {
           if (controller?.signal.aborted) {
             throw new OneKeyLocalError({
+              code: EPerpLiquidationMapErrorCode.Timeout,
               message: 'Perps liquidation map request timeout',
               autoToast: false,
             });
@@ -2552,12 +2559,14 @@ export default class ServiceHyperliquid extends ServiceBase {
     }
     if (!data || typeof data !== 'object' || Array.isArray(data)) {
       throw new OneKeyLocalError({
+        code: EPerpLiquidationMapErrorCode.InvalidResponse,
         message: 'Invalid Perps liquidation map response',
         autoToast: false,
       });
     }
     if (data.code === 30_010) {
       throw new OneKeyLocalError({
+        code: EPerpLiquidationMapErrorCode.UpstreamUnavailable,
         message: 'Perps liquidation map upstream unavailable',
         autoToast: false,
       });
@@ -2569,6 +2578,7 @@ export default class ServiceHyperliquid extends ServiceBase {
       Array.isArray(data.data)
     ) {
       throw new OneKeyLocalError({
+        code: EPerpLiquidationMapErrorCode.InvalidResponse,
         message: 'Invalid Perps liquidation map response',
         autoToast: false,
       });

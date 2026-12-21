@@ -6,6 +6,7 @@ import type {
   IHydromancerLiquidationMap,
   IHydromancerLiquidationMapSnapshot,
 } from '@onekeyhq/shared/types/hyperliquid';
+import { EPerpLiquidationMapErrorCode } from '@onekeyhq/shared/types/hyperliquid/liquidationMap';
 
 // Parsed maps kept in memory: a few markets across endpoints, reused until
 // the next snapshot is due.
@@ -115,6 +116,35 @@ function isLiquidationMap(body: unknown): body is IHydromancerLiquidationMap {
   );
 }
 
+function isRetryableHttpStatus(status: number | undefined) {
+  return (
+    status === 408 || (status !== undefined && status >= 500 && status < 600)
+  );
+}
+
+// A failure `ServiceHyperliquid.getPerpLiquidationMap` raised itself is told
+// by its code, which the background bridge keeps, never by its message.
+function getServiceFailureReason(
+  code: unknown,
+  httpStatus: number | undefined,
+): IPerpLiquidationMapClientErrorReason | undefined {
+  switch (code) {
+    case EPerpLiquidationMapErrorCode.Timeout:
+      return 'timeout';
+    case EPerpLiquidationMapErrorCode.EndpointChanged:
+    case EPerpLiquidationMapErrorCode.Network:
+    case EPerpLiquidationMapErrorCode.UpstreamUnavailable:
+      return 'network';
+    case EPerpLiquidationMapErrorCode.InvalidResponse:
+      return 'invalidResponse';
+    case EPerpLiquidationMapErrorCode.HttpStatus:
+      if (httpStatus === 429) return 'rateLimited';
+      return isRetryableHttpStatus(httpStatus) ? 'network' : 'unexpected';
+    default:
+      return undefined;
+  }
+}
+
 function classifyError(error: unknown): PerpLiquidationMapClientError {
   if (error instanceof PerpLiquidationMapClientError) {
     return error;
@@ -133,6 +163,10 @@ function classifyError(error: unknown): PerpLiquidationMapClientError {
     (typeof plain.httpStatusCode === 'number'
       ? plain.httpStatusCode
       : undefined);
+  const serviceReason = getServiceFailureReason(plain.code, httpStatus);
+  if (serviceReason) {
+    return new PerpLiquidationMapClientError(serviceReason, 'backend');
+  }
 
   if (
     code === 'ECONNABORTED' ||
@@ -144,20 +178,12 @@ function classifyError(error: unknown): PerpLiquidationMapClientError {
   if (httpStatus === 429 || /rate.?limit/i.test(message)) {
     return new PerpLiquidationMapClientError('rateLimited', 'backend');
   }
-  if (message.includes('Invalid Perps liquidation map response')) {
-    return new PerpLiquidationMapClientError('invalidResponse', 'backend');
-  }
-  const isRetryableHttpStatus =
-    httpStatus === 408 ||
-    (httpStatus !== undefined && httpStatus >= 500 && httpStatus < 600);
   if (
     isTransientNetworkLikeError(error) ||
-    isRetryableHttpStatus ||
+    isRetryableHttpStatus(httpStatus) ||
     (httpStatus === undefined &&
       ((isRecord(error) && Boolean(error.isAxiosError)) ||
-        /network|ECONNREFUSED|ENOTFOUND|upstream unavailable|Utility endpoint changed/i.test(
-          message,
-        )))
+        /network|ECONNREFUSED|ENOTFOUND/i.test(message)))
   ) {
     return new PerpLiquidationMapClientError('network', 'backend');
   }

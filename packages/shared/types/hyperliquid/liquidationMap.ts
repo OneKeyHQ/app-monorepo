@@ -66,3 +66,20 @@ export interface IPerpLiquidationMapBackendResponse {
   map: IHydromancerLiquidationMap | null;
   previousMap?: IHydromancerLiquidationMap | null;
 }
+
+/**
+ * Why `ServiceHyperliquid.getPerpLiquidationMap` failed, as the `code` of the
+ * error it throws, which the background bridge keeps. No server sends these.
+ */
+export enum EPerpLiquidationMapErrorCode {
+  Timeout = 915_001,
+  /** The Utility endpoint changed while the request was on its way. */
+  EndpointChanged = 915_002,
+  /** No HTTP answer. */
+  Network = 915_003,
+  /** A non-2xx answer; the error's `httpStatusCode` has its status. */
+  HttpStatus = 915_004,
+  /** The backend could not reach its data source. */
+  UpstreamUnavailable = 915_005,
+  InvalidResponse = 915_006,
+}

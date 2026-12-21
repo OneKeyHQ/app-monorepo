@@ -1,5 +1,6 @@
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { EPerpLiquidationMapErrorCode } from '@onekeyhq/shared/types/hyperliquid/liquidationMap';
 
 import {
   PERP_LIQUIDATION_MAP_INDEX_REUSE_MAX_MS,
@@ -448,6 +449,7 @@ describe('fetchPerpLiquidationMapData', () => {
 
     mockGetPerpLiquidationMap.mockRejectedValueOnce(
       new OneKeyLocalError({
+        code: EPerpLiquidationMapErrorCode.UpstreamUnavailable,
         message: 'Perps liquidation map upstream unavailable',
       }),
     );
@@ -459,6 +461,7 @@ describe('fetchPerpLiquidationMapData', () => {
 
     mockGetPerpLiquidationMap.mockRejectedValueOnce(
       new OneKeyLocalError({
+        code: EPerpLiquidationMapErrorCode.InvalidResponse,
         message: 'Invalid Perps liquidation map response',
       }),
     );
