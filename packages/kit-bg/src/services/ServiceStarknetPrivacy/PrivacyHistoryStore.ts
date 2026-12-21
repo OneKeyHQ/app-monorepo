@@ -1,7 +1,9 @@
 import BigNumber from 'bignumber.js';
 
 import type { IDecodedTxExtraStarknet } from '@onekeyhq/core/src/chains/starknet/types';
+import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import {
+  mapHistoryTransfers,
   scaleFeeFiatValueToNativeFee,
   sortHistoryTxsByTime,
 } from '@onekeyhq/shared/src/utils/historyUtils';
@@ -13,7 +15,10 @@ import type {
   IStrk20AccountKey,
   IStrk20HistoryCursor,
 } from '@onekeyhq/shared/types/starknetPrivacy';
-import type { IToken } from '@onekeyhq/shared/types/token';
+import type {
+  IFetchTokenDetailItem,
+  IToken,
+} from '@onekeyhq/shared/types/token';
 import { EDecodedTxStatus } from '@onekeyhq/shared/types/tx';
 
 import { buildPrivacyCacheKey } from './types';
@@ -245,16 +250,30 @@ export class PrivacyHistoryStore {
     });
     ctx.assertSession();
 
-    let tokenMetadata: Promise<IToken | undefined> | undefined;
-    const getTokenInfo = () => {
-      tokenMetadata ??= this.deps.backgroundApi.serviceToken
-        .fetchTokenInfoOnly({
-          networkId: p.networkId,
-          tokenAddress: p.tokenAddress,
-        })
-        .then((item) => item?.info);
-      return tokenMetadata;
+    const publicToken = {
+      networkId: p.networkId,
+      tokenAddress: p.tokenAddress,
     };
+    let quotePromise: Promise<IFetchTokenDetailItem | undefined> | undefined;
+    let tokenInfo: Promise<IToken | undefined> | undefined;
+    const getTokenInfo = () => {
+      if (tokenInfo) return tokenInfo;
+      const { serviceToken } = this.deps.backgroundApi;
+      quotePromise = serviceToken
+        .fetchTokenInfoOnly({
+          ...publicToken,
+          requestCurrency: USD_CURRENCY_ID,
+        })
+        .catch(() => undefined);
+      tokenInfo = quotePromise.then(
+        async (quote) =>
+          quote?.info ??
+          (await serviceToken.fetchTokenInfoOnly(publicToken))?.info,
+      );
+      return tokenInfo;
+    };
+    const { STRK_TOKEN_ADDRESS } =
+      await import('../../vaults/impls/starknet/sdkStarknet/consts');
     const { buildStrk20HistoryTx } =
       await import('../../vaults/impls/starknet/strk20Protocol');
     const { toHexFelt } = await import('../../vaults/impls/starknet/utils');
@@ -284,6 +303,7 @@ export class PrivacyHistoryStore {
         ctx,
         getTokenInfo,
       });
+    ctx.assertSession();
     const byHash = new Map(
       localTxs.map((tx) => [BigInt(tx.decodedTx.txid).toString(), tx]),
     );
@@ -301,6 +321,7 @@ export class PrivacyHistoryStore {
           | undefined;
         byHash.set(hash, {
           ...tx,
+          fiatCurrency: local?.fiatCurrency ?? tx.fiatCurrency,
           isLocalCreated: local?.isLocalCreated ?? tx.isLocalCreated,
           decodedTx: {
             ...tx.decodedTx,
@@ -324,7 +345,15 @@ export class PrivacyHistoryStore {
       }
     }
     const datedTxs = await Promise.all(
-      [...byHash.values()].map(async (tx) => {
+      [...byHash.values()].map(async (row) => {
+        // Local fee estimates from older sends do not record their currency.
+        const tx =
+          !row.fiatCurrency && row.decodedTx.totalFeeFiatValue !== undefined
+            ? {
+                ...row,
+                decodedTx: { ...row.decodedTx, totalFeeFiatValue: undefined },
+              }
+            : row;
         const { block, createdAt, updatedAt } = tx.decodedTx;
         if (createdAt || updatedAt || block === undefined) return tx;
         const seconds = await ctx.client.getBlockTimestamp(block);
@@ -336,6 +365,7 @@ export class PrivacyHistoryStore {
         };
       }),
     );
+    const quote = await quotePromise;
     ctx.assertSession();
     this.rememberDiscoveredRawTxs(scopeKey, page.transactions);
     for (const tx of datedTxs) {
@@ -353,8 +383,39 @@ export class PrivacyHistoryStore {
           }),
         }
       : undefined;
+    const price = new BigNumber(quote?.price ?? NaN);
+    const currency = quote?.currency;
+    let displayTxs = datedTxs;
+    if (currency && price.isFinite() && price.gt(0)) {
+      const priceText = price.toFixed();
+      const tokenAddress = new BigNumber(p.tokenAddress);
+      const isNativeFeeQuote = tokenAddress.eq(STRK_TOKEN_ADDRESS);
+      displayTxs = datedTxs.map((tx) => {
+        const pricedTx = mapHistoryTransfers(tx, (transfer) =>
+          new BigNumber(transfer.tokenIdOnNetwork).eq(tokenAddress)
+            ? { ...transfer, price: priceText }
+            : transfer,
+        );
+        if (pricedTx === tx) return tx;
+        // Changed transfers already have a fresh transaction and decodedTx.
+        pricedTx.fiatCurrency = currency;
+        const { totalFeeInNative, totalFeeFiatValue } = tx.decodedTx;
+        if (isNativeFeeQuote && tx.isLocalCreated && !tx.fiatCurrency) {
+          const fee = new BigNumber(totalFeeInNative ?? NaN);
+          if (fee.isFinite() && fee.gte(0)) {
+            pricedTx.decodedTx.totalFeeFiatValue = fee.times(price).toFixed();
+          }
+        } else if (
+          totalFeeFiatValue !== undefined &&
+          tx.fiatCurrency !== currency
+        ) {
+          pricedTx.feeFiatCurrency = tx.fiatCurrency;
+        }
+        return pricedTx;
+      });
+    }
     return {
-      txs: sortHistoryTxsByTime({ txs: datedTxs }),
+      txs: sortHistoryTxsByTime({ txs: displayTxs }),
       discoveryTxIds,
       hasMore,
       isEnabled: true,
