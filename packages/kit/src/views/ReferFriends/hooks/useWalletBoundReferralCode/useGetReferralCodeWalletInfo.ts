@@ -11,9 +11,6 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
 import type { IReferralCodeWalletInfo } from './types';
 
-// EVM "Ledger Live" derivation (packages/kit-bg/src/vaults/impls/evm/settings.ts).
-const LEDGER_LIVE_ACCOUNT_ID_SUFFIX = 'LedgerLive';
-
 // ready: the wallet can be checked with the server.
 // unsupported: this wallet can never take a referral code.
 // noAddress: third-party hardware with no first EVM address to sign with
@@ -33,26 +30,38 @@ function isReferralWalletId(walletId: string) {
   );
 }
 
-// The first EVM address of a third-party wallet: the standard account #1,
-// or Ledger Live account #1, which has the same path and address but is
-// stored under a `--LedgerLive` id.
-async function findThirdPartyFirstEvmAccountId(walletId: string) {
-  const accountIds = [
-    `${walletId}--${FIRST_EVM_ADDRESS_PATH}`,
-    accountUtils.buildHDAccountId({
-      walletId,
-      path: FIRST_EVM_ADDRESS_PATH,
-      idSuffix: LEDGER_LIVE_ACCOUNT_ID_SUFFIX,
-    }),
-  ];
-  for (const accountId of accountIds) {
-    if (
-      await backgroundApiProxy.serviceAccount.getDBAccountSafe({ accountId })
-    ) {
-      return accountId;
-    }
+// The account holding a third-party wallet's first EVM address: the standard
+// account #1, or Ledger Live account #1 (same path and address, own id).
+// Only the record's presence is checked here; reading it stays below, so a
+// failed read is reported as such rather than as a missing address.
+async function findThirdPartyFirstEvmAccountId({
+  walletId,
+  standardAccountId,
+}: {
+  walletId: string;
+  standardAccountId: string;
+}) {
+  if (
+    await backgroundApiProxy.serviceAccount.getDBAccountSafe({
+      accountId: standardAccountId,
+    })
+  ) {
+    return standardAccountId;
   }
-  return undefined;
+  const ledgerLiveAccountId =
+    await backgroundApiProxy.serviceAccount.getDbAccountIdFromIndexedAccountId({
+      indexedAccountId: accountUtils.buildIndexedAccountId({
+        walletId,
+        index: 0,
+      }),
+      networkId: getNetworkIdsMap().eth,
+      deriveType: 'ledgerLive',
+    });
+  return (await backgroundApiProxy.serviceAccount.getDBAccountSafe({
+    accountId: ledgerLiveAccountId,
+  }))
+    ? ledgerLiveAccountId
+    : undefined;
 }
 
 async function readReadyReferralWallet(
@@ -83,7 +92,10 @@ async function readReadyReferralWallet(
     : FIRST_EVM_ADDRESS_PATH;
   let accountId = `${walletId}--${accountPath}`;
   if (isThirdParty) {
-    const evmAccountId = await findThirdPartyFirstEvmAccountId(walletId);
+    const evmAccountId = await findThirdPartyFirstEvmAccountId({
+      walletId,
+      standardAccountId: accountId,
+    });
     if (!evmAccountId) {
       return { status: 'noAddress' };
     }

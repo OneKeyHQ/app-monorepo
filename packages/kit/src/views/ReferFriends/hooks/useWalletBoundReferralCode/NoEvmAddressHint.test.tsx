@@ -10,6 +10,17 @@ import { NoEvmAddressHint } from './NoEvmAddressHint';
 
 const mockCreateAddress = jest.fn();
 const mockEnsureLedgerCoreAppsReady = jest.fn<Promise<unknown>, unknown[]>();
+const mockRecordPendingWalletCreations = jest.fn<Promise<void>, unknown[]>();
+
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {
+    serviceReferralCode: {
+      recordPendingWalletCreations: (...args: unknown[]) =>
+        mockRecordPendingWalletCreations(...args),
+    },
+  },
+}));
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({
@@ -74,6 +85,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockCreateAddress.mockResolvedValue(created);
   mockEnsureLedgerCoreAppsReady.mockResolvedValue({ ok: true });
+  mockRecordPendingWalletCreations.mockResolvedValue(undefined);
 });
 
 // Taps the action and resolves whether the dialog was told to re-read.
@@ -150,5 +162,31 @@ describe('NoEvmAddressHint', () => {
   ])('does not report back when %s', async (_case, result) => {
     mockCreateAddress.mockImplementation(result);
     await expect(tapAction(trezor)).resolves.toBe(false);
+  });
+
+  // The server gets the wallet's creation time before the dialog reads its
+  // bind window again, so an old wallet cannot bind past it.
+  it('reports the creation record before the list is re-read', async () => {
+    const order: string[] = [];
+    mockRecordPendingWalletCreations.mockImplementation(async () => {
+      order.push('record');
+    });
+    const onCreated = jest.fn(async () => {
+      order.push('refresh');
+    });
+    render(<NoEvmAddressHint wallet={trezor} onCreated={onCreated} />);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('referral-create-evm-address'));
+    });
+
+    expect(mockRecordPendingWalletCreations).toHaveBeenCalledWith({
+      walletId: 'hw-trezor',
+    });
+    expect(order).toEqual(['record', 'refresh']);
+  });
+
+  it('still refreshes when the creation record cannot be sent', async () => {
+    mockRecordPendingWalletCreations.mockRejectedValue(new Error('offline'));
+    await expect(tapAction(trezor)).resolves.toBe(true);
   });
 });

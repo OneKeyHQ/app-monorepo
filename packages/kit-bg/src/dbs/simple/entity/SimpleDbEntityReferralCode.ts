@@ -53,6 +53,13 @@ export interface IReferralCodeData {
   walletCreationRecordTimestamps?: Record<string, string>;
   cachedInviteCode?: string;
   creationRecordsMigrationDone?: boolean;
+  /**
+   * Wallets the creation-record migration could not report yet because they
+   * had no first EVM address (Ledger without the Ethereum app, ...). Their
+   * timestamp is in `walletCreationRecordTimestamps`; the record is sent once
+   * the address exists.
+   */
+  pendingCreationRecordWalletIds?: string[];
   installReferral?: IInstallReferralRecord;
   /** Successful binds made before the native attribution read completes. */
   pendingBoundReferralCodes?: Record<string, number>;
@@ -193,6 +200,29 @@ export class SimpleDbEntityReferralCode extends SimpleDbEntityBase<IReferralCode
           creationRecordsMigrationDone: true,
         }) as IReferralCodeData,
     );
+  }
+
+  async getPendingCreationRecordWalletIds(): Promise<string[]> {
+    const rawData = await this.getRawData();
+    return rawData?.pendingCreationRecordWalletIds ?? [];
+  }
+
+  async updatePendingCreationRecordWalletIds({
+    add = [],
+    remove = [],
+  }: {
+    add?: string[];
+    remove?: string[];
+  }) {
+    return this.setRawData((rawData) => {
+      const ids = new Set(rawData?.pendingCreationRecordWalletIds ?? []);
+      add.forEach((id) => ids.add(id));
+      remove.forEach((id) => ids.delete(id));
+      return {
+        ...rawData,
+        pendingCreationRecordWalletIds: [...ids],
+      } as IReferralCodeData;
+    });
   }
 
   async resetPostConfig() {

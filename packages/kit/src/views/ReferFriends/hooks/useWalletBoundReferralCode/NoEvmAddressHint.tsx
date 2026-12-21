@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useRef } from 'react';
 
 import { useIntl } from 'react-intl';
 
 import { SizableText, XStack } from '@onekeyhq/components';
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { useAccountSelectorCreateAddress } from '@onekeyhq/kit/src/components/AccountSelector/hooks/useAccountSelectorCreateAddress';
+import { useIsMounted } from '@onekeyhq/kit/src/hooks/useIsMounted';
 import { shouldContinueLedgerAutoCreateForCoreAppsCheckResult } from '@onekeyhq/kit/src/provider/Container/ThirdPartyHardwareUiStateContainer/ledgerCoreAppsReadyUtils';
 import { ensureLedgerCoreAppsReady } from '@onekeyhq/kit/src/provider/Container/ThirdPartyHardwareUiStateContainer/LedgerInstallCoreAppsDialog';
 import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
@@ -27,13 +29,7 @@ function NoEvmAddressHintView({ wallet, onCreated }: INoEvmAddressHintProps) {
       .addAccountDefaultNetworkMode === 'ledgerAppAware';
   const isCreatingRef = useRef(false);
   // Closing the dialog or picking another wallet mid-flow drops the rest.
-  const isMountedRef = useRef(true);
-  useEffect(() => {
-    isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-    };
-  }, []);
+  const isMountedRef = useIsMounted();
 
   const onPress = useCallback(async () => {
     if (isCreatingRef.current) return;
@@ -70,12 +66,25 @@ function NoEvmAddressHintView({ wallet, onCreated }: INoEvmAddressHintProps) {
           deriveType: 'default',
         },
       }).catch(() => undefined);
+      if (!created?.accounts.length) return;
+      // The server learns when this wallet was created before its bind
+      // window is read again.
+      await backgroundApiProxy.serviceReferralCode
+        .recordPendingWalletCreations({ walletId: wallet.id })
+        .catch(() => undefined);
       // Held until the list is re-read, so a second tap cannot run it again.
-      if (created?.accounts.length && isMountedRef.current) await onCreated();
+      if (isMountedRef.current) await onCreated();
     } finally {
       isCreatingRef.current = false;
     }
-  }, [needsEthereumApp, wallet.id, createAddress, onCreated, intl]);
+  }, [
+    needsEthereumApp,
+    wallet.id,
+    createAddress,
+    onCreated,
+    intl,
+    isMountedRef,
+  ]);
 
   return (
     <XStack gap="$3" alignItems="center" flexWrap="wrap">
