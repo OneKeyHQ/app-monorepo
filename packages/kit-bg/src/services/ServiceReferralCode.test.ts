@@ -1998,3 +1998,67 @@ describe('ServiceReferralCode prize claim API', () => {
     });
   });
 });
+
+describe('ServiceReferralCode.getReferralCodeWalletInfo for third-party hardware', () => {
+  function createLookupService(wallet: Record<string, unknown>) {
+    const { service, backgroundApi } = createService();
+    (service.getReferralCodeWalletInfo as jest.Mock).mockRestore();
+    backgroundApi.serviceAccount.getWallet = jest.fn(async () => wallet);
+    backgroundApi.serviceAccount.getAccount = jest.fn(async () => ({
+      address: '0xledger',
+    }));
+    backgroundApi.serviceHardware.isBtcOnlyWallet = jest.fn(async () => true);
+    return { service, backgroundApi };
+  }
+
+  it.each(['ledger', 'trezor', 'keystone'])(
+    'binds a %s wallet with its first EVM address',
+    async (vendor) => {
+      const { service, backgroundApi } = createLookupService({
+        id: `hw-${vendor}`,
+        associatedDeviceInfo: { vendor },
+      });
+
+      await expect(
+        service.getReferralCodeWalletInfo({ walletId: `hw-${vendor}` }),
+      ).resolves.toEqual({
+        walletId: `hw-${vendor}`,
+        networkId: 'evm--1',
+        accountId: `hw-${vendor}--m/44'/60'/0'/0/0`,
+        address: '0xledger',
+      });
+      // BTC-only third-party firmware has no EVM address and is skipped below,
+      // instead of binding a BTC address the same seed could bind again.
+      expect(
+        backgroundApi.serviceHardware.isBtcOnlyWallet,
+      ).not.toHaveBeenCalled();
+    },
+  );
+
+  it('returns null for a third-party wallet without an EVM account', async () => {
+    const { service, backgroundApi } = createLookupService({
+      id: 'hw-ledger',
+      associatedDeviceInfo: { vendor: 'ledger' },
+    });
+    backgroundApi.serviceAccount.getAccount.mockRejectedValue(
+      new Error('account not found'),
+    );
+
+    await expect(
+      service.getReferralCodeWalletInfo({ walletId: 'hw-ledger' }),
+    ).resolves.toBeNull();
+  });
+
+  it('returns null for a Trezor hidden wallet', async () => {
+    const { service, backgroundApi } = createLookupService({
+      id: 'hw-trezor-hidden',
+      passphraseState: 'secret',
+      associatedDeviceInfo: { vendor: 'trezor' },
+    });
+
+    await expect(
+      service.getReferralCodeWalletInfo({ walletId: 'hw-trezor-hidden' }),
+    ).resolves.toBeNull();
+    expect(backgroundApi.serviceAccount.getAccount).not.toHaveBeenCalled();
+  });
+});

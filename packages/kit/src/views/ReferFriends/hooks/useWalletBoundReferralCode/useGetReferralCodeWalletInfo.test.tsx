@@ -6,7 +6,10 @@
 import { renderHook } from '@testing-library/react-native';
 
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
-import { FIRST_BTC_TAPROOT_ADDRESS_PATH } from '@onekeyhq/shared/src/engine/engineConsts';
+import {
+  FIRST_BTC_TAPROOT_ADDRESS_PATH,
+  FIRST_EVM_ADDRESS_PATH,
+} from '@onekeyhq/shared/src/engine/engineConsts';
 import { EHardwareVendor } from '@onekeyhq/shared/types/device';
 
 const globalMockBag = globalThis as typeof globalThis & {
@@ -14,6 +17,7 @@ const globalMockBag = globalThis as typeof globalThis & {
     serviceAccount: {
       getWallet: jest.Mock;
       getAccount: jest.Mock;
+      getDBAccountSafe: jest.Mock;
     };
     serviceHardware: {
       isBtcOnlyWallet: jest.Mock;
@@ -26,6 +30,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => {
     serviceAccount: {
       getWallet: jest.fn(),
       getAccount: jest.fn(),
+      getDBAccountSafe: jest.fn(),
     },
     serviceHardware: {
       isBtcOnlyWallet: jest.fn(),
@@ -56,6 +61,8 @@ describe('useGetReferralCodeWalletInfo', () => {
     bg?.serviceHardware.isBtcOnlyWallet.mockReset();
     bg?.serviceHardware.isBtcOnlyWallet.mockResolvedValue(false);
     bg?.serviceAccount.getAccount.mockResolvedValue(account);
+    bg?.serviceAccount.getDBAccountSafe.mockReset();
+    bg?.serviceAccount.getDBAccountSafe.mockResolvedValue({ id: 'db-account' });
   });
 
   it.each([
@@ -91,19 +98,60 @@ describe('useGetReferralCodeWalletInfo', () => {
     EHardwareVendor.ledger,
     EHardwareVendor.trezor,
     EHardwareVendor.keystone,
-  ])('rejects a %s wallet before looking up an account', async (vendor) => {
+  ])('resolves the first EVM account for a %s wallet', async (vendor) => {
+    const walletId = `hw-${vendor}`;
+    globalMockBag.__referralWalletLookupBg?.serviceAccount.getWallet.mockResolvedValue(
+      { id: walletId, associatedDeviceInfo: { vendor } },
+    );
+    // BTC-only third-party firmware still binds with its EVM address only.
+    globalMockBag.__referralWalletLookupBg?.serviceHardware.isBtcOnlyWallet.mockResolvedValue(
+      true,
+    );
+
+    await expect(lookupReferralCodeWallet(walletId)).resolves.toMatchObject({
+      status: 'ready',
+      walletInfo: {
+        walletId,
+        networkId: getNetworkIdsMap().eth,
+        accountId: `${walletId}--${FIRST_EVM_ADDRESS_PATH}`,
+        address: account.address,
+      },
+    });
+  });
+
+  it('reports a third-party wallet without an EVM account as noAddress', async () => {
     globalMockBag.__referralWalletLookupBg?.serviceAccount.getWallet.mockResolvedValue(
       {
-        id: `hw-${vendor}`,
-        associatedDeviceInfo: { vendor },
+        id: 'hw-ledger',
+        associatedDeviceInfo: { vendor: EHardwareVendor.ledger },
       },
+    );
+    globalMockBag.__referralWalletLookupBg?.serviceAccount.getDBAccountSafe.mockResolvedValue(
+      undefined,
     );
     const { result } = renderHook(() => useGetReferralCodeWalletInfo());
 
-    await expect(lookupReferralCodeWallet(`hw-${vendor}`)).resolves.toEqual({
-      status: 'unsupported',
+    await expect(lookupReferralCodeWallet('hw-ledger')).resolves.toEqual({
+      status: 'noAddress',
     });
-    await expect(result.current(`hw-${vendor}`)).resolves.toBeNull();
+    await expect(result.current('hw-ledger')).resolves.toBeNull();
+    expect(
+      globalMockBag.__referralWalletLookupBg?.serviceAccount.getAccount,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('reports a Trezor hidden wallet as unsupported', async () => {
+    globalMockBag.__referralWalletLookupBg?.serviceAccount.getWallet.mockResolvedValue(
+      {
+        id: 'hw-trezor-hidden',
+        passphraseState: 'secret',
+        associatedDeviceInfo: { vendor: EHardwareVendor.trezor },
+      },
+    );
+
+    await expect(lookupReferralCodeWallet('hw-trezor-hidden')).resolves.toEqual(
+      { status: 'unsupported' },
+    );
     expect(
       globalMockBag.__referralWalletLookupBg?.serviceAccount.getAccount,
     ).not.toHaveBeenCalled();

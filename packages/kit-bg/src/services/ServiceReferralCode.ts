@@ -1515,19 +1515,17 @@ class ServiceReferralCode extends ServiceBase {
       if (accountUtils.isHwHiddenWallet({ wallet })) {
         return null;
       }
-      // Referral binding is a OneKey-specific feature. Third-party hardware
-      // (Ledger / Trezor) hides the ActionList entry in WalletEditButton via
-      // `isThirdPartyVendorWallet`; mirror that here so the onboarding
-      // invite-code dialog also skips these wallets.
-      if (getVendorProfile(wallet?.associatedDeviceInfo?.vendor).isThirdParty) {
-        return null;
-      }
     } catch {
       return null;
     }
 
+    // Third-party hardware (Ledger, Trezor, Keystone) binds only with its
+    // first EVM address, so the same seed is bound once across vendors.
+    // Without one (BTC-only firmware, no Ethereum app) the lookup below
+    // returns null and the onboarding invite-code dialog is skipped.
     const isBtcOnlyWallet =
-      await this.backgroundApi.serviceHardware.isBtcOnlyWallet({ walletId });
+      !getVendorProfile(wallet?.associatedDeviceInfo?.vendor).isThirdParty &&
+      (await this.backgroundApi.serviceHardware.isBtcOnlyWallet({ walletId }));
 
     if (isBtcOnlyWallet) {
       const accountId = `${walletId}--${FIRST_BTC_TAPROOT_ADDRESS_PATH}`;

@@ -3,8 +3,10 @@ export type IReferralBindDisplayStatus =
   | 'bound'
   | 'notApplicable'
   // A wallet that can never take a referral code (QR, watch-only, imported,
-  // external, hidden or third-party hardware, TON mnemonic).
+  // external, hidden hardware, TON mnemonic).
   | 'unsupported'
+  // Third-party hardware that needs its first EVM address created first.
+  | 'noAddress'
   | 'unknown';
 
 type IReferralBindState = {

@@ -455,4 +455,31 @@ describe('useWalletBoundReferralCode', () => {
       globalMockBag.__referralBg?.serviceReferralCode.checkWalletBindStatus,
     ).not.toHaveBeenCalled();
   });
+
+  // A Ledger with only Bitcoin can take a code once its EVM address exists:
+  // not unsupported, and no server check for an address it does not have.
+  it('reports a third-party wallet without an EVM address as noAddress', async () => {
+    globalMockBag.__referralWalletLookupMock?.mockResolvedValue({
+      status: 'noAddress',
+    });
+
+    const { result } = renderHook(() => useWalletBoundReferralCode());
+
+    let displayStatus = 'unknown';
+    let shouldBind = true;
+    await act(async () => {
+      displayStatus = await result.current.getReferralCodeBindDisplayStatus({
+        walletId: 'hw-ledger',
+      });
+      shouldBind = await result.current.getReferralCodeBondStatus({
+        walletId: 'hw-ledger',
+      });
+    });
+
+    expect(displayStatus).toBe('noAddress');
+    expect(shouldBind).toBe(false);
+    expect(
+      globalMockBag.__referralBg?.serviceReferralCode.checkWalletBindStatus,
+    ).not.toHaveBeenCalled();
+  });
 });

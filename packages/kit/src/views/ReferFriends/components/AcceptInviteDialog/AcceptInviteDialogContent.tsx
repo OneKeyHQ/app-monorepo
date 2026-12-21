@@ -81,6 +81,8 @@ function useWalletStatusLabel() {
           });
         case 'unknown':
           return intl.formatMessage({ id: ETranslations.global_unknown });
+        case 'noAddress':
+          return intl.formatMessage({ id: ETranslations.wallet_no_address });
         default:
           return undefined;
       }

@@ -14,12 +14,14 @@ import {
   runAfterActionListClose,
 } from '@onekeyhq/components';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
+import { useAccountSelectorCreateAddress } from '@onekeyhq/kit/src/components/AccountSelector/hooks/useAccountSelectorCreateAddress';
 import { useBotWalletDeactivatedStatus } from '@onekeyhq/kit/src/hooks/useBotWalletDeactivatedStatus';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { showBotWalletDisabledToast } from '@onekeyhq/kit/src/utils/botWalletDisabledToast';
 import { useWalletBoundReferralCode } from '@onekeyhq/kit/src/views/ReferFriends/hooks/useWalletBoundReferralCode';
 import type { IReferralBindDisplayStatus } from '@onekeyhq/kit/src/views/ReferFriends/hooks/useWalletBoundReferralCode/referralBindStatusUtils';
 import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
+import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
@@ -83,6 +85,7 @@ function WalletBoundReferralCodeButtonView({
 }: IWalletBoundReferralCodeButtonProps) {
   const intl = useIntl();
   const { getReferralCodeBindDisplayStatus } = useWalletBoundReferralCode();
+  const { createAddress } = useAccountSelectorCreateAddress();
   const isHdOrHwWallet =
     accountUtils.isHdWallet({ walletId: wallet?.id }) ||
     (accountUtils.isHwWallet({ walletId: wallet?.id }) &&
@@ -122,8 +125,15 @@ function WalletBoundReferralCodeButtonView({
   const shouldBoundReferralCode = referralCodeButtonState?.shouldBound;
   const displayStatus = referralCodeButtonState?.displayStatus ?? 'unknown';
   const isNotBindable = displayStatus === 'notApplicable';
+  const isNoAddress = displayStatus === 'noAddress';
   const showStatusBadge =
-    displayStatus === 'bound' || displayStatus === 'notApplicable';
+    displayStatus === 'bound' || isNotBindable || isNoAddress;
+  let statusBadgeTextId = ETranslations.referral_wallet_bind_code_finish;
+  if (isNotBindable) {
+    statusBadgeTextId = ETranslations.referral_not_applicable;
+  } else if (isNoAddress) {
+    statusBadgeTextId = ETranslations.wallet_no_address;
+  }
   const notApplicableDesc = intl.formatMessage({
     id: ETranslations.referral_not_applicable_desc,
   });
@@ -141,12 +151,29 @@ function WalletBoundReferralCodeButtonView({
       }
       isOpeningRef.current = true;
       try {
-        await runAfterActionListClose(close, () => {
+        await runAfterActionListClose(close, async () => {
           if (isReferralBlocked) {
             showBotWalletDisabledToast('referral');
             return;
           }
-          if (!shouldBoundReferralCode) {
+          // Third-party hardware without an EVM address: create it with the
+          // usual create-address flow (the device asks for its Ethereum app),
+          // then bind. Device errors are shown by that flow.
+          if (isNoAddress && wallet) {
+            const created = await createAddress({
+              num: 0,
+              account: {
+                walletId: wallet.id,
+                networkId: getNetworkIdsMap().eth,
+                // No id: creates account #1 (index 0) even if it was removed.
+                indexedAccountId: undefined,
+                deriveType: 'default',
+              },
+            }).catch(() => undefined);
+            if (!created?.accounts.length) {
+              return;
+            }
+          } else if (!shouldBoundReferralCode) {
             return;
           }
           bindWalletInviteCode({
@@ -164,6 +191,8 @@ function WalletBoundReferralCodeButtonView({
     },
     [
       isReferralBlocked,
+      isNoAddress,
+      createAddress,
       shouldBoundReferralCode,
       wallet,
       bindWalletInviteCode,
@@ -195,14 +224,10 @@ function WalletBoundReferralCodeButtonView({
           <XStack ai="center" gap="$1" flexShrink={0}>
             <Badge
               badgeSize="sm"
-              badgeType={isNotBindable ? 'default' : 'info'}
+              badgeType={isNotBindable || isNoAddress ? 'default' : 'info'}
             >
               <Badge.Text size="$bodySmMedium">
-                {intl.formatMessage({
-                  id: isNotBindable
-                    ? ETranslations.referral_not_applicable
-                    : ETranslations.referral_wallet_bind_code_finish,
-                })}
+                {intl.formatMessage({ id: statusBadgeTextId })}
               </Badge.Text>
             </Badge>
             {isNotBindable ? (
@@ -216,7 +241,9 @@ function WalletBoundReferralCodeButtonView({
       // For deactivated bot wallets we keep the item interactive so
       // handlePress can surface the disabled-bot-wallet toast (ActionList.Item
       // suppresses onPress when `disabled` is true).
-      disabled={Boolean(!shouldBoundReferralCode && !isReferralBlocked)}
+      disabled={Boolean(
+        !shouldBoundReferralCode && !isReferralBlocked && !isNoAddress,
+      )}
       extraInteractiveWhenDisabled={Boolean(isNotBindable)}
     />
   );

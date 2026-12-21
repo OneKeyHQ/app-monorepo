@@ -74,8 +74,8 @@ export function useWalletBoundReferralCode({
       } catch {
         return 'unknown';
       }
-      if (lookup.status === 'unsupported') {
-        return 'unsupported';
+      if (lookup.status === 'unsupported' || lookup.status === 'noAddress') {
+        return lookup.status;
       }
       if (lookup.status !== 'ready') {
         return 'unknown';

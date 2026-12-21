@@ -7,7 +7,7 @@ import { act, renderHook, waitFor } from '@testing-library/react-native';
 
 import { EHardwareVendor } from '@onekeyhq/shared/types/device';
 
-type IWalletInfoGetter = () => Promise<unknown>;
+type IWalletInfoGetter = (walletId: string) => Promise<unknown>;
 
 type IDeferredPromise = {
   promise: Promise<null>;
@@ -66,8 +66,18 @@ jest.mock('@onekeyhq/components', () => ({
   }),
 }));
 
+// The mock returns wallet info, null for an account that cannot be read,
+// or a lookup result such as { status: 'noAddress' }.
 jest.mock('./useGetReferralCodeWalletInfo', () => ({
-  useGetReferralCodeWalletInfo: () => getFetchWalletInfoMock(),
+  lookupReferralCodeWallet: async (walletId: string) => {
+    const result = await getFetchWalletInfoMock()(walletId);
+    if (result && typeof result === 'object' && 'status' in result) {
+      return result;
+    }
+    return result
+      ? { status: 'ready', walletInfo: result }
+      : { status: 'unavailable' };
+  },
 }));
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => {
@@ -131,7 +141,7 @@ describe('useFetchWalletsWithBoundStatus', () => {
     );
   });
 
-  it('excludes Ledger and Trezor before fetching referral wallet info', async () => {
+  it('includes Ledger, Trezor and Keystone but not hidden wallets', async () => {
     const wallets = [
       createWallet(),
       {
@@ -147,7 +157,16 @@ describe('useFetchWalletsWithBoundStatus', () => {
         id: 'hw-trezor',
         associatedDeviceInfo: { vendor: EHardwareVendor.trezor },
       },
+      {
+        id: 'hw-keystone',
+        associatedDeviceInfo: { vendor: EHardwareVendor.keystone },
+      },
       { id: 'hw-hidden', passphraseState: 'hidden' },
+      {
+        id: 'hw-trezor-hidden',
+        passphraseState: 'trezor-passphrase',
+        associatedDeviceInfo: { vendor: EHardwareVendor.trezor },
+      },
       { id: 'watching' },
     ];
     globalMockBag.__referralFetchBg?.serviceAccount.getWallets.mockResolvedValue(
@@ -164,23 +183,63 @@ describe('useFetchWalletsWithBoundStatus', () => {
     await waitFor(() => {
       expect(
         result.current.walletsWithStatus?.map(({ wallet }) => wallet.id),
-      ).toEqual(['hd-1', 'hw-onekey', 'hw-legacy-onekey']);
+      ).toEqual([
+        'hd-1',
+        'hw-onekey',
+        'hw-legacy-onekey',
+        'hw-ledger',
+        'hw-trezor',
+        'hw-keystone',
+      ]);
     });
     expect(globalMockBag.__referralFetchWalletInfoMock?.mock.calls).toEqual([
       ['hd-1'],
       ['hw-onekey'],
       ['hw-legacy-onekey'],
+      ['hw-ledger'],
+      ['hw-trezor'],
+      ['hw-keystone'],
     ]);
   });
 
-  it('returns an empty list without querying referral status for only third-party wallets', async () => {
+  // A Ledger with only Bitcoin, or BTC-only firmware, has no EVM address:
+  // listed as such in wallet order, never as a failed read.
+  it('lists a third-party wallet without an EVM address as noAddress', async () => {
+    const ledger = {
+      id: 'hw-ledger',
+      associatedDeviceInfo: { vendor: EHardwareVendor.ledger },
+    };
+    globalMockBag.__referralFetchBg?.serviceAccount.getWallets.mockResolvedValue(
+      { wallets: [ledger, createWallet()] },
+    );
+    globalMockBag.__referralFetchWalletInfoMock = jest
+      .fn()
+      .mockImplementation(async (walletId: string) =>
+        walletId === 'hw-ledger' ? { status: 'noAddress' } : createWalletInfo(),
+      );
+    globalMockBag.__referralFetchBg?.serviceReferralCode.batchCheckWalletsBoundReferralCodeV2.mockResolvedValue(
+      { 'evm--1:0xabc': { bound: false, bindable: true } },
+    );
+
+    const { result } = renderHook(() => useFetchWalletsWithBoundStatus());
+
+    await waitFor(() => {
+      expect(result.current.walletsWithStatus).toEqual([
+        { wallet: ledger, isBound: false, status: 'noAddress' },
+        expect.objectContaining({ status: 'bindable' }),
+      ]);
+    });
+    expect(result.current.isWalletReadFailed).toBe(false);
+    expect(
+      globalMockBag.__referralFetchBg?.serviceReferralCode
+        .batchCheckWalletsBoundReferralCodeV2,
+    ).toHaveBeenCalledWith([{ address: '0xabc', networkId: 'evm--1' }]);
+  });
+
+  it('does not query referral status when only noAddress wallets remain', async () => {
     globalMockBag.__referralFetchBg?.serviceAccount.getWallets.mockResolvedValue(
       {
         wallets: [
-          {
-            id: 'hw-ledger',
-            associatedDeviceInfo: { vendor: EHardwareVendor.ledger },
-          },
           {
             id: 'hw-trezor',
             associatedDeviceInfo: { vendor: EHardwareVendor.trezor },
@@ -188,13 +247,18 @@ describe('useFetchWalletsWithBoundStatus', () => {
         ],
       },
     );
+    globalMockBag.__referralFetchWalletInfoMock = jest
+      .fn()
+      .mockResolvedValue({ status: 'noAddress' });
 
     const { result } = renderHook(() => useFetchWalletsWithBoundStatus());
 
     await waitFor(() => {
-      expect(result.current.walletsWithStatus).toEqual([]);
+      expect(result.current.walletsWithStatus).toEqual([
+        expect.objectContaining({ status: 'noAddress' }),
+      ]);
     });
-    expect(globalMockBag.__referralFetchWalletInfoMock).not.toHaveBeenCalled();
+    expect(result.current.isWalletReadFailed).toBe(false);
     expect(
       globalMockBag.__referralFetchBg?.serviceReferralCode
         .batchCheckWalletsBoundReferralCodeV2,

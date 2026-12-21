@@ -1,7 +1,10 @@
 import type { IInviteCodeValidity } from '@onekeyhq/shared/src/referralCode/type';
 
 import type { IReferralCodeWalletInfo } from '../../hooks/useWalletBoundReferralCode/types';
-import type { IWalletWithReferralBindStatus } from '../../hooks/useWalletBoundReferralCode/useFetchWalletsWithBoundStatus';
+import type {
+  IWalletWithCheckedBindStatus,
+  IWalletWithReferralBindStatus,
+} from '../../hooks/useWalletBoundReferralCode/useFetchWalletsWithBoundStatus';
 
 export type IAcceptInviteViewState =
   | { kind: 'loading' }
@@ -47,7 +50,7 @@ export function getAcceptInviteViewState({
       : { kind: 'loading' };
   }
   const bindable = walletsWithStatus.filter(
-    (item) => item.status === 'bindable',
+    (item): item is IWalletWithCheckedBindStatus => item.status === 'bindable',
   );
   if (bindable.length === 0) {
     if (walletsWithStatus.some((item) => item.status === 'unknown')) {

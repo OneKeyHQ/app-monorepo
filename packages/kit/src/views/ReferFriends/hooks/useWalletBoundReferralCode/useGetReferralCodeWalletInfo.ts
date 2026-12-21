@@ -1,7 +1,6 @@
 import { useCallback } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import {
   FIRST_BTC_TAPROOT_ADDRESS_PATH,
@@ -14,10 +13,14 @@ import type { IReferralCodeWalletInfo } from './types';
 
 // ready: the wallet can be checked with the server.
 // unsupported: this wallet can never take a referral code.
+// noAddress: third-party hardware with no first EVM address to sign with
+// (BTC-only firmware, no Ethereum app, account not exported); it can take a
+// code once that address is created.
 // unavailable: the wallet or its first account could not be read yet.
 export type IReferralCodeWalletLookup =
   | { status: 'ready'; walletInfo: IReferralCodeWalletInfo }
   | { status: 'unsupported' }
+  | { status: 'noAddress' }
   | { status: 'unavailable' };
 
 function isReferralWalletId(walletId: string) {
@@ -27,28 +30,26 @@ function isReferralWalletId(walletId: string) {
   );
 }
 
-// Hidden wallets and third-party hardware (Ledger, Trezor, Keystone)
-// cannot take a code, matching the bind dialog. A missing vendor
-// stays OneKey.
-function cannotTakeReferralCode(wallet: IDBWallet) {
-  return (
-    accountUtils.isHwHiddenWallet({ wallet }) ||
-    getVendorProfile(wallet.associatedDeviceInfo?.vendor).isThirdParty
-  );
-}
-
 async function readReadyReferralWallet(
   walletId: string,
 ): Promise<IReferralCodeWalletLookup> {
   const wallet = await backgroundApiProxy.serviceAccount.getWallet({
     walletId,
   });
-  if (cannotTakeReferralCode(wallet)) {
+  // Hidden wallets cannot take a code, matching the bind dialog.
+  if (accountUtils.isHwHiddenWallet({ wallet })) {
     return { status: 'unsupported' };
   }
 
+  // Third-party hardware (Ledger, Trezor, Keystone) always binds with its
+  // first EVM address, like ServiceReferralCode.getReferralCodeWalletInfo.
+  // A missing vendor stays OneKey.
+  const isThirdParty = getVendorProfile(
+    wallet.associatedDeviceInfo?.vendor,
+  ).isThirdParty;
   const isBtcOnlyWallet =
-    await backgroundApiProxy.serviceHardware.isBtcOnlyWallet({ walletId });
+    !isThirdParty &&
+    (await backgroundApiProxy.serviceHardware.isBtcOnlyWallet({ walletId }));
   const networkId = isBtcOnlyWallet
     ? getNetworkIdsMap().btc
     : getNetworkIdsMap().eth;
@@ -56,6 +57,12 @@ async function readReadyReferralWallet(
     ? FIRST_BTC_TAPROOT_ADDRESS_PATH
     : FIRST_EVM_ADDRESS_PATH;
   const accountId = `${walletId}--${accountPath}`;
+  if (
+    isThirdParty &&
+    !(await backgroundApiProxy.serviceAccount.getDBAccountSafe({ accountId }))
+  ) {
+    return { status: 'noAddress' };
+  }
   const account = await backgroundApiProxy.serviceAccount.getAccount({
     accountId,
     networkId,

@@ -10,6 +10,11 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { WalletBoundReferralCodeButton } from './WalletBoundReferralCodeButton';
 
+const mockButtonState = {
+  current: { displayStatus: 'bind', shouldBound: true },
+};
+const mockCreateAddress = jest.fn();
+
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
@@ -42,8 +47,24 @@ jest.mock('@onekeyhq/components', () => {
       ),
       SkeletonItem: () => null,
     },
+    Badge: Object.assign(() => null, { Text: () => null }),
+    Icon: () => null,
+    Popover: () => null,
+    SizableText: () => null,
+    Tooltip: () => null,
+    XStack: () => null,
+    YStack: () => null,
   };
 });
+
+jest.mock(
+  '@onekeyhq/kit/src/components/AccountSelector/hooks/useAccountSelectorCreateAddress',
+  () => ({
+    useAccountSelectorCreateAddress: () => ({
+      createAddress: mockCreateAddress,
+    }),
+  }),
+);
 
 jest.mock('@onekeyhq/kit/src/components/AccountSelector', () => ({
   AccountSelectorProviderMirror: ({ children }: { children?: ReactNode }) => (
@@ -57,7 +78,7 @@ jest.mock('@onekeyhq/kit/src/hooks/useBotWalletDeactivatedStatus', () => ({
 
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
   usePromiseResult: () => ({
-    result: { displayStatus: 'bind', shouldBound: true },
+    result: mockButtonState.current,
     run: jest.fn(),
     isLoading: false,
   }),
@@ -79,7 +100,12 @@ jest.mock(
 jest.mock('@onekeyhq/shared/src/utils/accountUtils', () => ({
   __esModule: true,
   default: {
-    isHdWallet: () => true,
+    isHdWallet: ({ walletId }: { walletId?: string }) =>
+      Boolean(walletId?.startsWith('hd-')),
+    isHwWallet: ({ walletId }: { walletId?: string }) =>
+      Boolean(walletId?.startsWith('hw-')),
+    isHwHiddenWallet: ({ wallet }: { wallet?: { passphraseState?: string } }) =>
+      Boolean(wallet?.passphraseState),
   },
 }));
 
@@ -89,6 +115,7 @@ const wasNative = platformEnv.isNative;
 beforeEach(() => {
   jest.useFakeTimers();
   jest.clearAllMocks();
+  mockButtonState.current = { displayStatus: 'bind', shouldBound: true };
   platformEnv.isNative = false;
   jest.mocked(useBotWalletDeactivatedStatus).mockReturnValue({
     isBotWallet: false,
@@ -227,4 +254,83 @@ it('closes the menu before showing the deactivated bot wallet toast', async () =
   });
   expect(showBotWalletDisabledToast).toHaveBeenCalledWith('referral');
   expect(openDialog).not.toHaveBeenCalled();
+});
+
+describe('a third-party wallet without an EVM address', () => {
+  const ledger = { id: 'hw-ledger', name: 'Ledger' } as IDBWallet;
+
+  beforeEach(() => {
+    mockButtonState.current = {
+      displayStatus: 'noAddress',
+      shouldBound: false,
+    };
+  });
+
+  it('creates the first EVM address, then opens the bind dialog', async () => {
+    mockCreateAddress.mockResolvedValue({
+      walletId: 'hw-ledger',
+      accounts: [{ id: "hw-ledger--m/44'/60'/0'/0/0" }],
+    });
+    const openDialog = jest.fn();
+    render(
+      <WalletBoundReferralCodeButton
+        wallet={ledger}
+        onClose={jest.fn()}
+        bindWalletInviteCode={openDialog}
+      />,
+    );
+
+    expect((screen.getByRole('button') as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button'));
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(150);
+    });
+    expect(mockCreateAddress).toHaveBeenCalledWith({
+      num: 0,
+      account: {
+        walletId: 'hw-ledger',
+        networkId: 'evm--1',
+        indexedAccountId: undefined,
+        deriveType: 'default',
+      },
+    });
+    expect(openDialog).toHaveBeenCalledWith({
+      wallet: ledger,
+      onSuccess: expect.any(Function),
+    });
+  });
+
+  it.each([
+    [
+      'the device flow fails',
+      () => Promise.reject(new Error('no Ethereum app')),
+    ],
+    [
+      'no account was created',
+      async () => ({ walletId: 'hw-ledger', accounts: [] }),
+    ],
+  ])('does not open the bind dialog when %s', async (_case, createResult) => {
+    mockCreateAddress.mockImplementation(createResult);
+    const openDialog = jest.fn();
+    render(
+      <WalletBoundReferralCodeButton
+        wallet={ledger}
+        onClose={jest.fn()}
+        bindWalletInviteCode={openDialog}
+      />,
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button'));
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(150);
+    });
+    expect(mockCreateAddress).toHaveBeenCalledTimes(1);
+    expect(openDialog).not.toHaveBeenCalled();
+  });
 });

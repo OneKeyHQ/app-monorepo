@@ -57,9 +57,10 @@ const INVITEE_DISCOUNT_WAIT_MS = 1500;
 // flight when the dialog opens.
 const INSTALL_REFERRAL_CAPTURE_WAIT_MS = 10_000;
 
-// Bound, past the bind window, or of unknown status: listed but cannot be selected.
+// Bound, past the bind window, of unknown status, or without an EVM address:
+// listed but cannot be selected.
 function isUnavailableToBind(status: IWalletReferralBindListStatus) {
-  return status === 'bound' || status === 'expired' || status === 'unknown';
+  return status !== 'bindable';
 }
 
 export function InviteCodeDialog({
@@ -236,7 +237,13 @@ export function InviteCodeDialog({
     );
     return (
       bindable.find((item) => item.wallet.id === preferredWalletId) ??
-      bindable[0]
+      bindable[0] ??
+      // Nothing can bind: show a wallet that only needs an address.
+      walletsWithStatus.find(
+        (item) =>
+          item.status === 'noAddress' && item.wallet.id === preferredWalletId,
+      ) ??
+      walletsWithStatus.find((item) => item.status === 'noAddress')
     )?.wallet.id;
   }, [pickedWalletId, preferredWalletId, walletsWithStatus]);
 
@@ -268,6 +275,10 @@ export function InviteCodeDialog({
         description = intl.formatMessage({
           id: ETranslations.global_unknown,
         });
+      } else if (item.status === 'noAddress') {
+        description = intl.formatMessage({
+          id: ETranslations.wallet_no_address,
+        });
       }
       return {
         label: item.wallet.name,
@@ -291,10 +302,13 @@ export function InviteCodeDialog({
     return walletsWithStatus.every((w) => w.isBound);
   }, [walletsWithStatus]);
 
-  // Check if all wallets are unavailable (bound, window expired, or unknown)
+  // Check if all wallets are unavailable (bound, window expired, or unknown).
+  // A wallet without an EVM address keeps the form, which says what it needs.
   const allWalletsUnavailable = useMemo(() => {
     if (!walletsWithStatus || walletsWithStatus.length === 0) return false;
-    return walletsWithStatus.every((w) => isUnavailableToBind(w.status));
+    return walletsWithStatus.every(
+      (w) => isUnavailableToBind(w.status) && w.status !== 'noAddress',
+    );
   }, [walletsWithStatus]);
 
   // Check if the selected wallet is already bound
@@ -323,6 +337,10 @@ export function InviteCodeDialog({
     return found?.status === 'unknown';
   }, [walletsWithStatus, selectedWalletId]);
 
+  const isSelectedWalletNoAddress =
+    walletsWithStatus?.find((w) => w.wallet.id === selectedWalletId)?.status ===
+    'noAddress';
+
   const currentCode = form.watch('referralCode');
   // Only for a wallet that can still bind: a bound, expired or unknown-status
   // wallet has Apply disabled, and an invite line above it would promise a
@@ -332,7 +350,8 @@ export function InviteCodeDialog({
     isDataReady &&
     !isSelectedWalletBound &&
     !isSelectedWalletNotBindable &&
-    !isSelectedWalletStatusUnknown;
+    !isSelectedWalletStatusUnknown &&
+    !isSelectedWalletNoAddress;
   const isSuggestionVisible =
     isSelectedWalletBindable &&
     isDraftSettled &&
@@ -542,6 +561,21 @@ export function InviteCodeDialog({
               </SizableText>
             );
           }
+          if (isSelectedWalletNoAddress) {
+            // The same notice as anywhere else an address is missing; its
+            // empty {path} leaves a stray space, removed here.
+            return (
+              <SizableText size="$bodySm" color="$textSubdued" mt="$1">
+                {intl
+                  .formatMessage(
+                    { id: ETranslations.global_private_key_error },
+                    { network: 'EVM', path: '' },
+                  )
+                  .replace(/\s+(?=[.,。])/g, '')
+                  .replace(/\s{2,}/g, ' ')}
+              </SizableText>
+            );
+          }
           if (isSelectedWalletStatusUnknown) {
             return (
               <SizableText size="$bodySm" color="$textSubdued" mt="$1">
@@ -620,6 +654,7 @@ export function InviteCodeDialog({
             isSelectedWalletBound ||
             isSelectedWalletNotBindable ||
             isSelectedWalletStatusUnknown ||
+            isSelectedWalletNoAddress ||
             !selectedWallet,
         }}
       />

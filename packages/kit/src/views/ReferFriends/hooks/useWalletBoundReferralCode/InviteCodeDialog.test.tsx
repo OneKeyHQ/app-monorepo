@@ -265,6 +265,32 @@ describe('InviteCodeDialog', () => {
     expect(getMockBag().selectProps).toBeUndefined();
   });
 
+  // A Ledger with only Bitcoin is not past the 14-day window: keep the form
+  // and say it needs an EVM address instead of the "not applicable" empty state.
+  it('keeps the form for a wallet that only needs an EVM address', () => {
+    const ledger = createWallet('hw-ledger', 'Ledger');
+    getMockBag().fetchReturn = {
+      isLoading: false,
+      walletsWithStatus: [
+        { wallet: ledger, isBound: false, status: 'noAddress' },
+      ],
+    };
+
+    render(<InviteCodeDialog confirmBindReferralCode={jest.fn()} />);
+
+    expect(screen.queryByTestId('all-unavailable')).toBeNull();
+    expect(getMockBag().selectProps?.value).toBe('hw-ledger');
+    expect(getMockBag().selectProps?.items).toEqual([
+      expect.objectContaining({
+        value: 'hw-ledger',
+        description: 'wallet.no_address',
+        disabled: true,
+      }),
+    ]);
+    expect(screen.getByText('global.private_key_error')).toBeTruthy();
+    expect(getMockBag().footerProps?.confirmButtonProps?.disabled).toBe(true);
+  });
+
   it.each([
     ['the active wallet when it can still bind', 'hd-active', 'hd-active'],
     ['the first bindable wallet otherwise', 'hd-bound', 'hd-first'],
