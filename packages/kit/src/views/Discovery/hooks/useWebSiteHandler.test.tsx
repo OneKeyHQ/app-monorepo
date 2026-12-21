@@ -298,6 +298,63 @@ describe('useWebSiteHandler', () => {
     },
   );
 
+  const openDapp = (dApp: { dappId?: string; name: string; url: string }) => {
+    const { result } = renderHook(() => useWebSiteHandler());
+    result.current({
+      dApp: {
+        ...dApp,
+        // The row the server returns for a typed address has no ID.
+        dappId: dApp.dappId as string,
+        isExactUrl: !dApp.dappId,
+        logo: '',
+        description: '',
+        networkIds: [],
+        tags: [],
+      },
+      enterMethod: EEnterMethod.search,
+    });
+  };
+
+  it.each([
+    'https://example.com/reset?token=test',
+    'https://example.com/reset/test-token',
+    'https://example.com/reset/?token=test',
+    'https://example.com:8443/reset/test-token',
+  ])('logs only the hostname of the typed address %s', (url) => {
+    openDapp({ name: `Visit external site ${url}`, url });
+
+    expect(mockEnterDapp.mock.calls).toEqual([
+      [
+        {
+          dappDomain: 'example.com',
+          dappName: 'example.com',
+          enterMethod: EEnterMethod.search,
+        },
+      ],
+    ]);
+    expect(mockHandleOpenWebSite).toHaveBeenCalledWith(
+      expect.objectContaining({ dApp: expect.objectContaining({ url }) }),
+    );
+  });
+
+  it('logs the domain with its path and the name of a listed dApp', () => {
+    openDapp({
+      dappId: 'uniswap',
+      name: 'Uniswap',
+      url: 'https://app.uniswap.org/swap',
+    });
+
+    expect(mockEnterDapp.mock.calls).toEqual([
+      [
+        {
+          dappDomain: 'app.uniswap.org/swap',
+          dappName: 'Uniswap',
+          enterMethod: EEnterMethod.search,
+        },
+      ],
+    ]);
+  });
+
   it('opens a URL at once, without the check', () => {
     // A transaction hash in a URL has the shape of a private key.
     const url = `https://example.com/tx?hash=0x${'0'.repeat(63)}1`;
