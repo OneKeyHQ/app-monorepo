@@ -1193,17 +1193,17 @@ class ServicePrimeCloudSync extends ServiceBase {
     syncCredential: ICloudSyncCredential;
     updates: ICloudSyncAccountIssueUpdate[];
     counts?: ICloudSyncAccountStatusCounts;
-  }) {
+  }): Promise<boolean> {
     const spaceId = cloudSyncItemBuilder.getPwdHash(syncCredential);
     const generation = this.publicAccountSnapshotImportGeneration;
-    if (!spaceId) return;
+    if (!spaceId) return false;
     const selected = await this.getSyncCredentialSafe();
-    if (cloudSyncItemBuilder.getPwdHash(selected) !== spaceId) return;
+    if (cloudSyncItemBuilder.getPwdHash(selected) !== spaceId) return false;
     const issues = await simpleDb.cloudSyncAccountIssues.updateIssues({
       spaceId,
       updates,
     });
-    if (generation !== this.publicAccountSnapshotImportGeneration) return;
+    if (generation !== this.publicAccountSnapshotImportGeneration) return false;
     await primeCloudSyncPersistAtom.set((value) => {
       const status = {
         added: 0,
@@ -1227,6 +1227,7 @@ class ServicePrimeCloudSync extends ServiceBase {
             : state,
       };
     });
+    return true;
   }
 
   @backgroundMethod()
@@ -4498,34 +4499,37 @@ class ServicePrimeCloudSync extends ServiceBase {
     }
     if (!activePwdHash || !isCurrent()) return;
     const legacyScatteredPrefix = `${EPrimeCloudSyncDataType.Account} >> ${PUBLIC_ACCOUNT_SNAPSHOT_PREFIX}`;
-    const runIssuePrune = async () => {
-      if (!isCurrent()) return;
-      const latestPoolItems = withWriteLock
-        ? (await this.getAllLocalSyncItems()).items
-        : poolItems;
-      if (!isCurrent()) return;
-      const storedIssues = await simpleDb.cloudSyncAccountIssues
+    const readIssueState = async () => {
+      const raw = await simpleDb.cloudSyncAccountIssues
         ?.getRawData?.()
         .catch(() => null);
-      const spaceMatches = Boolean(
-        storedIssues && storedIssues.spaceId === activePwdHash,
-      );
+      const spaceMatches = Boolean(raw && raw.spaceId === activePwdHash);
       const entries =
-        spaceMatches && storedIssues?.issues
-          ? Object.entries(storedIssues.issues)
-          : [];
-      const storedNeedsUpdate = entries.filter(
-        ([, v]) => v === 'needsUpdate',
-      ).length;
+        spaceMatches && raw?.issues ? Object.entries(raw.issues) : [];
       const atomNeedsUpdate =
         (await primeCloudSyncPersistAtom.get().catch(() => undefined))
           ?.publicAccountSnapshotStatus?.needsUpdate ?? 0;
+      return { spaceMatches, entries, atomNeedsUpdate };
+    };
+    const initial = await readIssueState();
+    const runIssuePrune = async (recheckLocked: boolean) => {
+      if (!isCurrent()) return;
+      const latestPoolItems = recheckLocked
+        ? (await this.getAllLocalSyncItems()).items
+        : poolItems;
+      if (!isCurrent()) return;
+      const { spaceMatches, entries, atomNeedsUpdate } = recheckLocked
+        ? await readIssueState()
+        : initial;
+      const storedNeedsUpdate = entries.filter(
+        ([, v]) => v === 'needsUpdate',
+      ).length;
       // Check across the full Account pool so retained foreign-pwdHash handoff rows keep their issues.
       const remainingAccountById = new Map<string, IDBCloudSyncItem>();
       for (const row of latestPoolItems) {
         if (
           row.dataType === EPrimeCloudSyncDataType.Account &&
-          (withWriteLock || !removedKeySet.has(row.id))
+          (recheckLocked || !removedKeySet.has(row.id))
         ) {
           remainingAccountById.set(row.id, row);
         }
@@ -4540,11 +4544,12 @@ class ServicePrimeCloudSync extends ServiceBase {
       let atomRefreshed = false;
       const publishCleanup = async (updates: { id: string }[]) => {
         try {
-          await this.publishPublicAccountSnapshotStatus({
-            syncCredential,
-            updates,
-          });
-          return true;
+          return Boolean(
+            await this.publishPublicAccountSnapshotStatus({
+              syncCredential,
+              updates,
+            }),
+          );
         } catch (error) {
           errorUtils.autoPrintErrorIgnore(error);
           return false;
@@ -4607,8 +4612,11 @@ class ServicePrimeCloudSync extends ServiceBase {
         ...(remainingFlags ? { remainingFlags } : {}),
       });
     };
-    if (withWriteLock) await withWriteLock(runIssuePrune);
-    else await runIssuePrune();
+    if (withWriteLock && (initial.entries.length || initial.atomNeedsUpdate)) {
+      await withWriteLock(() => runIssuePrune(true));
+    } else {
+      await runIssuePrune(false);
+    }
   }
 
   /**

@@ -871,7 +871,7 @@ describe('wallet-accounts-v4 integration', () => {
       async (_params: {
         syncCredential: ICloudSyncCredential;
         updates: { id: string; issue?: string }[];
-      }) => undefined,
+      }) => true,
     );
     const fakeService = {
       backgroundApi: {
@@ -1060,13 +1060,13 @@ describe('wallet-accounts-v4 integration', () => {
       async (_params: {
         syncCredential: ICloudSyncCredential;
         updates: { id: string; issue?: string }[];
-      }) => undefined,
+      }) => true,
     );
     const getAllLocalSyncItems = jest
       .fn()
       .mockResolvedValueOnce({ items: [] })
       .mockResolvedValueOnce({ items: [pushedRow] });
-    const withWriteLock = jest.fn(async <T>(fn: () => Promise<T>) => fn());
+    const withWriteLock = jest.fn(async (fn: () => Promise<unknown>) => fn());
     const fakeService = {
       backgroundApi: {
         localDb: {
@@ -1090,7 +1090,9 @@ describe('wallet-accounts-v4 integration', () => {
       ).cleanupLegacyScatteredLocalPoolItems.call(fakeService, {
         syncCredential: TEST_CREDENTIAL,
         isCurrent: () => true,
-        withWriteLock,
+        withWriteLock: withWriteLock as unknown as <T>(
+          fn: () => Promise<T>,
+        ) => Promise<T>,
       });
 
       expect(withWriteLock).toHaveBeenCalledTimes(1);
@@ -1124,7 +1126,7 @@ describe('wallet-accounts-v4 integration', () => {
       async (_params: {
         syncCredential: ICloudSyncCredential;
         updates: { id: string; issue?: string }[];
-      }) => undefined,
+      }) => true,
     );
     const fakeService = {
       backgroundApi: {

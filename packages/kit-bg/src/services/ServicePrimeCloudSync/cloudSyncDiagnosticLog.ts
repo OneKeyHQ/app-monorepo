@@ -396,7 +396,10 @@ export function extractSafeAccountSnapshotMetadata(rawDataJson: unknown): {
             schema: s.schema === 'onekey-public-account' ? s.schema : 'unknown',
           }
         : {}),
-      ...(typeof s.version === 'number' && Number.isSafeInteger(s.version)
+      ...(typeof s.version === 'number' &&
+      Number.isSafeInteger(s.version) &&
+      s.version >= 0 &&
+      s.version <= 999
         ? { version: s.version }
         : {}),
       ...(typeof firstCap === 'string'

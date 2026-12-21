@@ -346,7 +346,7 @@ describe('cloudSyncDiagnosticLog', () => {
       payload: {
         publicAccountSnapshot: {
           schema: '0x1234567890abcdef1234567890abcdef12345678',
-          version: 9,
+          version: 987_654_321,
           capabilities: ['a'.repeat(64)],
           wallet: { kind: 'secret-wallet-name' },
           account: { impl: 'MySavingsAccount' },
@@ -355,7 +355,6 @@ describe('cloudSyncDiagnosticLog', () => {
     });
     expect(hostile).toEqual({
       schema: 'unknown',
-      version: 9,
       cap: 'unknown',
       walletKind: 'other',
       impl: 'unknown',

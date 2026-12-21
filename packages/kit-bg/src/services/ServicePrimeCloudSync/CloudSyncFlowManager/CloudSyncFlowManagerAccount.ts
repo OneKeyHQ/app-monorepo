@@ -1323,7 +1323,6 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
             !decrypted.dbItem.serverUploaded &&
             decrypted.dbItem.localSceneUpdated
           ) {
-            issues.set(item.id, undefined);
             return;
           }
           const parsedV4 = parseWalletAccountsV4Record(decrypted.rawDataJson);
