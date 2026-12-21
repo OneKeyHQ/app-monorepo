@@ -4386,6 +4386,7 @@
   "perp_liquidation_map_more__desc": "প্রস্থ, হোভার বিবরণ, রঙ, অনুমান মূল্য লাইন, পরিবর্তন",
   "perp_liquidation_map_more_longs__desc": "লং শর্টের {ratio} গুণ",
   "perp_liquidation_map_more_shorts__desc": "শর্ট লংয়ের {ratio} গুণ",
+  "perp_liquidation_map_no_data__desc": "লিকুইডেশন ডেটা উপলব্ধ নেই",
   "perp_liquidation_map_notional__title": "নোশনাল মূল্য",
   "perp_liquidation_map_only_longs__desc": "শুধু লং",
   "perp_liquidation_map_only_shorts__desc": "শুধু শর্ট",
