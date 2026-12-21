@@ -11,11 +11,29 @@ import { MobileLayout } from './MobileLayout';
 
 let mockStockDetail: { marketStatus: { isOpen: boolean } } | undefined;
 let mockStockDetailError = false;
+let mockIsStockRoute = true;
 let mockChartMode: 'simple' | 'pro' = 'simple';
 let mockPreferNative = true;
 let mockViewportLayout:
-  | ((event: { nativeEvent: { layout: { height: number } } }) => void)
+  | ((event: {
+      nativeEvent: { layout: { height: number; width?: number } };
+    }) => void)
   | undefined;
+let mockPageViewportLayout:
+  | ((event: {
+      nativeEvent: { layout: { height: number; width: number } };
+    }) => void)
+  | undefined;
+let mockHeaderLayout:
+  | ((event: {
+      nativeEvent: { layout: { height: number; width: number } };
+    }) => void)
+  | undefined;
+const mockMobileInformationTabs = jest.fn<
+  void,
+  [{ initialHeaderHeight?: number }]
+>();
+let mockAndroidTabContainerHeight: number | string | undefined;
 const mockSimpleChart = jest.fn();
 const mockNativeChart = jest.fn();
 const mockWebViewChart = jest.fn();
@@ -42,15 +60,33 @@ jest.mock('@onekeyhq/components', () => {
     children,
     testID,
     h,
+    height,
+    pointerEvents,
+    onLayout,
   }: {
     children?: ReactNode;
     testID?: string;
     h?: number | string;
-  }) => (
-    <div data-testid={testID} data-stack-height={h}>
-      {children}
-    </div>
-  );
+    height?: number | string;
+    pointerEvents?: string;
+    onLayout?: (event: {
+      nativeEvent: { layout: { height: number; width: number } };
+    }) => void;
+  }) => {
+    if (pointerEvents === 'box-none' && onLayout) {
+      mockHeaderLayout = onLayout;
+    } else if (onLayout) {
+      mockPageViewportLayout = onLayout;
+    }
+    if (height !== undefined) {
+      mockAndroidTabContainerHeight = height;
+    }
+    return (
+      <div data-testid={testID} data-stack-height={h}>
+        {children}
+      </div>
+    );
+  };
   return {
     useTabSceneWindow: () => ({ width: 402, height: 874 }),
     Stack,
@@ -143,7 +179,12 @@ jest.mock('@onekeyhq/shared/src/lazyLoad', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isNative: true, isNativeIOS: true, isExtension: false },
+  default: {
+    isNative: true,
+    isNativeIOS: true,
+    isNativeAndroid: false,
+    isExtension: false,
+  },
 }));
 jest.mock('@onekeyhq/shared/src/utils/networkUtils', () => ({
   __esModule: true,
@@ -169,9 +210,14 @@ jest.mock('../components/InformationTabs/hooks/useNetworkAccount', () => ({
 jest.mock('../components/InformationTabs/layout/MobileInformationTabs', () => ({
   MobileInformationTabs: ({
     renderHeader,
+    initialHeaderHeight,
   }: {
     renderHeader: () => ReactNode;
-  }) => <>{renderHeader()}</>,
+    initialHeaderHeight?: number;
+  }) => {
+    mockMobileInformationTabs({ initialHeaderHeight });
+    return <>{renderHeader()}</>;
+  },
 }));
 jest.mock(
   '../components/PerpetualTradingBanner/PerpetualTradingBanner',
@@ -191,12 +237,12 @@ jest.mock('../hooks/StockDetailContext', () => {
   >('../hooks/stockPriceSourceState');
   return {
     useStockDetail: () => ({
-      isStockRoute: true,
-      stockId: 'AAPL',
-      stockDetail: mockStockDetail,
+      isStockRoute: mockIsStockRoute,
+      stockId: mockIsStockRoute ? 'AAPL' : undefined,
+      stockDetail: mockIsStockRoute ? mockStockDetail : undefined,
       priceSource: useStockPriceSourceState({
-        stockId: 'AAPL',
-        stockDetail: mockStockDetail,
+        stockId: mockIsStockRoute ? 'AAPL' : undefined,
+        stockDetail: mockIsStockRoute ? mockStockDetail : undefined,
         isStockDetailError: mockStockDetailError,
       }),
     }),
@@ -305,6 +351,53 @@ it('leaves the drawing tools to the desktop layout in a small web window', () =>
   } finally {
     isNative.restore();
     isNativeIOS.restore();
+  }
+});
+
+it('provides an initial header height on Android Pro token detail and reuses measured header and viewport heights', () => {
+  const isNative = jest.replaceProperty(platformEnv, 'isNative', true);
+  const isNativeIOS = jest.replaceProperty(platformEnv, 'isNativeIOS', false);
+  const isNativeAndroid = jest.replaceProperty(
+    platformEnv,
+    'isNativeAndroid',
+    true,
+  );
+  jest.clearAllMocks();
+  mockIsStockRoute = false;
+  mockChartMode = 'pro';
+  mockPreferNative = true;
+  mockHeaderLayout = undefined;
+  mockPageViewportLayout = undefined;
+  mockAndroidTabContainerHeight = undefined;
+  try {
+    const first = render(renderLayout());
+    expect(
+      mockMobileInformationTabs.mock.calls.at(-1)?.[0].initialHeaderHeight,
+    ).toBeGreaterThan(0);
+
+    act(() => {
+      mockPageViewportLayout?.({
+        nativeEvent: { layout: { width: 402, height: 690 } },
+      });
+      mockHeaderLayout?.({
+        nativeEvent: { layout: { width: 402, height: 532 } },
+      });
+    });
+    first.unmount();
+
+    mockMobileInformationTabs.mockClear();
+    mockAndroidTabContainerHeight = undefined;
+    const second = render(renderLayout());
+    expect(mockMobileInformationTabs).toHaveBeenLastCalledWith({
+      initialHeaderHeight: 532,
+    });
+    expect(mockAndroidTabContainerHeight).toBe(690);
+    second.unmount();
+  } finally {
+    mockIsStockRoute = true;
+    isNative.restore();
+    isNativeIOS.restore();
+    isNativeAndroid.restore();
   }
 });
 

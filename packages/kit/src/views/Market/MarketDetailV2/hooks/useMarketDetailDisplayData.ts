@@ -110,39 +110,59 @@ export function preserveMarketDetailPreviewImage({
   previewTokenDetail?: IMarketTokenDetail;
   tokenDetail?: IMarketTokenDetail;
 }): IMarketTokenDetail | undefined {
-  const hasPreviewImage = Boolean(
-    previewTokenDetail?.logoUrl || previewTokenDetail?.logoUrls?.length,
+  const previewImageUris = Array.from(
+    new Set(
+      (previewTokenDetail?.logoUrls?.length
+        ? previewTokenDetail.logoUrls
+        : [previewTokenDetail?.logoUrl ?? '']
+      ).filter(Boolean),
+    ),
   );
-  const previewImageUris = previewTokenDetail?.logoUrls?.length
-    ? previewTokenDetail.logoUrls
-    : [previewTokenDetail?.logoUrl ?? ''];
-  const fullImageUris = tokenDetail?.logoUrls?.length
-    ? tokenDetail.logoUrls
-    : [tokenDetail?.logoUrl ?? ''];
-  const fullDetailConfirmsPreviewImage = previewImageUris
-    .filter(Boolean)
-    .every((uri) => fullImageUris.includes(uri));
-  // Keeping the preview's source mode must not discard new detail fallbacks.
-  const previewIncludesFullImageSources = fullImageUris
-    .filter(Boolean)
-    .every((uri) => previewImageUris.includes(uri));
+  const fullImageUris = Array.from(
+    new Set(
+      (tokenDetail?.logoUrls?.length
+        ? tokenDetail.logoUrls
+        : [tokenDetail?.logoUrl ?? '']
+      ).filter(Boolean),
+    ),
+  );
   if (
     !tokenDetail ||
-    !hasPreviewImage ||
-    !fullDetailConfirmsPreviewImage ||
-    !previewIncludesFullImageSources ||
+    previewImageUris.length === 0 ||
     !isSameTokenIdentity({ previewTokenDetail, tokenDetail })
   ) {
     return tokenDetail;
   }
 
-  // Preserve both the URI and the image component mode used by the preview.
-  // Switching between Image and Image.WithFallbackSources after detail loading
-  // would reload an icon that was already visible in the Market list.
+  const extraFullImageUris = fullImageUris.filter(
+    (uri) => !previewImageUris.includes(uri),
+  );
+  const nextLogoUrl = previewTokenDetail?.logoUrl || previewImageUris[0] || '';
+  const nextLogoUrls =
+    extraFullImageUris.length > 0
+      ? [...previewImageUris, ...extraFullImageUris]
+      : previewTokenDetail?.logoUrls;
+  const hasSameLogoUrls =
+    nextLogoUrls === tokenDetail.logoUrls ||
+    (Array.isArray(nextLogoUrls) &&
+      Array.isArray(tokenDetail.logoUrls) &&
+      nextLogoUrls.length === tokenDetail.logoUrls.length &&
+      nextLogoUrls.every(
+        (uri, index) => uri === tokenDetail.logoUrls?.[index],
+      ));
+
+  if (tokenDetail.logoUrl === nextLogoUrl && hasSameLogoUrls) {
+    return tokenDetail;
+  }
+
+  // Keep the already-visible preview source first so detail responses from a
+  // different host or cache-busted URL do not reset the native image view and
+  // flash blank, while appending full-detail URLs as fallbacks if the preview
+  // source fails to load.
   return {
     ...tokenDetail,
-    logoUrl: previewTokenDetail?.logoUrl ?? '',
-    logoUrls: previewTokenDetail?.logoUrls,
+    logoUrl: nextLogoUrl,
+    logoUrls: nextLogoUrls,
   };
 }
 

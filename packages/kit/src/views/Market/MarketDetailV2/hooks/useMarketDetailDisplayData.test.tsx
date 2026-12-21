@@ -449,18 +449,55 @@ describe('preserveMarketDetailPreviewImage', () => {
     ).toBe(tokenDetail);
   });
 
-  it('uses a corrected full-detail image when it no longer confirms the preview', () => {
-    const correctedTokenDetail = {
+  it('keeps the preview image first and appends differing full-detail images as fallbacks', () => {
+    const differentHostTokenDetail = {
       ...tokenDetail,
-      logoUrl: 'https://example.com/corrected.png',
-      logoUrls: ['https://example.com/corrected.png'],
+      logoUrl: 'https://static.oklink.com/shared-logo.png?v=123',
+      logoUrls: ['https://static.oklink.com/shared-logo.png?v=123'],
     };
 
     expect(
       preserveMarketDetailPreviewImage({
         previewTokenDetail,
-        tokenDetail: correctedTokenDetail,
+        tokenDetail: differentHostTokenDetail,
       }),
-    ).toBe(correctedTokenDetail);
+    ).toEqual({
+      ...differentHostTokenDetail,
+      logoUrl: previewTokenDetail.logoUrl,
+      logoUrls: [
+        previewTokenDetail.logoUrl,
+        'https://static.oklink.com/shared-logo.png?v=123',
+      ],
+    });
+  });
+
+  it('deduplicates preview and full-detail image sources while preserving order', () => {
+    const multiSourceDetail = {
+      ...tokenDetail,
+      logoUrl: 'https://static.oklink.com/shared-logo.png?v=123',
+      logoUrls: [
+        'https://static.oklink.com/shared-logo.png?v=123',
+        previewTokenDetail.logoUrl,
+        'https://example.com/fallback.png',
+      ],
+    };
+
+    expect(
+      preserveMarketDetailPreviewImage({
+        previewTokenDetail: {
+          ...previewTokenDetail,
+          logoUrls: [previewTokenDetail.logoUrl],
+        },
+        tokenDetail: multiSourceDetail,
+      }),
+    ).toEqual({
+      ...multiSourceDetail,
+      logoUrl: previewTokenDetail.logoUrl,
+      logoUrls: [
+        previewTokenDetail.logoUrl,
+        'https://static.oklink.com/shared-logo.png?v=123',
+        'https://example.com/fallback.png',
+      ],
+    });
   });
 });

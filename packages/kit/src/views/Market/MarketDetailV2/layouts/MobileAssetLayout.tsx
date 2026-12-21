@@ -150,6 +150,7 @@ function ModuleLoadingFallback({ minHeight }: { minHeight?: number }) {
 const SWAP_PANEL_BUTTON_HEIGHT = 50;
 // Space between the chart (Simple or Pro) and the information tabs.
 const MOBILE_CHART_BOTTOM_SPACING = 20;
+const DEFAULT_MOBILE_PRICE_HEADER_HEIGHT = 104;
 
 // Stands in for the chart's interval row until the chart can mount, so that
 // row is not an empty band while the token identity resolves.
@@ -204,19 +205,25 @@ const swapPanelFooterLoadingFallback = platformEnv.isNative ? (
 ) : (
   swapPanelLoadingFallback
 );
-// The pages viewport is only known after layout. Remember it per window and
-// page shape so later iOS detail pages size their chart on the first frame.
+// The pages viewport and header heights are only known after layout. Remember
+// them per window and page shape so native detail pages paint immediately
+// without hiding the pager or jumping after the first layout pass.
 const measuredPageViewportHeights = new Map<string, number>();
+const measuredHeaderHeights = new Map<string, number>();
 
 function getPageViewportCacheKey({
   windowWidth,
   windowHeight,
+  safeAreaTop,
+  safeAreaBottom,
   isModalPage,
   hasFooter,
   isAboveTabBar,
 }: {
   windowWidth: number;
   windowHeight: number;
+  safeAreaTop: number;
+  safeAreaBottom: number;
   isModalPage: boolean;
   hasFooter: boolean;
   isAboveTabBar: boolean;
@@ -224,9 +231,29 @@ function getPageViewportCacheKey({
   return [
     windowWidth,
     windowHeight,
+    safeAreaTop,
+    safeAreaBottom,
     isModalPage ? 'modal' : 'page',
     hasFooter ? 'footer' : 'plain',
     isAboveTabBar ? 'tabBar' : 'noTabBar',
+  ].join(':');
+}
+
+function getHeaderHeightCacheKey({
+  pageViewportCacheKey,
+  detailKind,
+  isSimpleChart,
+  chartSubIndicatorCount,
+}: {
+  pageViewportCacheKey: string;
+  detailKind: string;
+  isSimpleChart: boolean;
+  chartSubIndicatorCount: number;
+}) {
+  return [
+    pageViewportCacheKey,
+    detailKind,
+    isSimpleChart ? 'simple' : `pro:${chartSubIndicatorCount}`,
   ].join(':');
 }
 
@@ -658,19 +685,21 @@ export function MobileLayout({
   const { excludeStartEdgeWidth } = useContext(HeaderScrollGestureContext);
   const [containerWidth, setContainerWidth] = useState(0);
   const [containerHeight, setContainerHeight] = useState(0);
+  const { top, bottom } = useSafeAreaInsets();
   const pageViewportCacheKey = getPageViewportCacheKey({
     windowWidth,
     windowHeight,
+    safeAreaTop: top,
+    safeAreaBottom: bottom,
     isModalPage,
     hasFooter: !disableTrade,
     isAboveTabBar: useIsMarketDetailAboveTabBar(),
   });
   const [pageViewportHeight, setPageViewportHeight] = useState(() =>
-    platformEnv.isNativeIOS
+    platformEnv.isNative
       ? (measuredPageViewportHeights.get(pageViewportCacheKey) ?? 0)
       : 0,
   );
-  const { top, bottom } = useSafeAreaInsets();
 
   // Skip top inset for iOS modal pages, as modal has its own safe area handling
   const isIOSModalPage = platformEnv.isNativeIOS && isModalPage;
@@ -820,7 +849,7 @@ export function MobileLayout({
       }
       const { height: nextHeight } = event.nativeEvent.layout;
       if (nextHeight > 0) {
-        if (platformEnv.isNativeIOS) {
+        if (platformEnv.isNative) {
           measuredPageViewportHeights.set(pageViewportCacheKey, nextHeight);
         }
         setPageViewportHeight((previousHeight) =>
@@ -925,9 +954,81 @@ export function MobileLayout({
     shouldReserveNativeIndicatorQuickBar,
   ]);
 
+  const headerHeightCacheKey = getHeaderHeightCacheKey({
+    pageViewportCacheKey,
+    detailKind,
+    isSimpleChart,
+    chartSubIndicatorCount,
+  });
+
+  const handleInformationHeaderLayout = useCallback(
+    (event: { nativeEvent: { layout: { height: number; width: number } } }) => {
+      if (
+        !platformEnv.isNative ||
+        isChartFullscreen ||
+        (preservesAndroidTabHeight && Keyboard.isVisible()) ||
+        preserveInlineViewport ||
+        isTransientLandscapePageLayout({
+          keepsPortraitLayout:
+            preservesPortraitLayout || isTransientWindowRotationActive(),
+          layoutWidth: event.nativeEvent.layout.width,
+          windowHeight,
+          windowWidth,
+        })
+      ) {
+        return;
+      }
+      const nextHeight = Math.ceil(event.nativeEvent.layout.height);
+      if (nextHeight > 0) {
+        measuredHeaderHeights.set(headerHeightCacheKey, nextHeight);
+      }
+    },
+    [
+      headerHeightCacheKey,
+      isChartFullscreen,
+      preserveInlineViewport,
+      preservesAndroidTabHeight,
+      preservesPortraitLayout,
+      windowHeight,
+      windowWidth,
+    ],
+  );
+
+  const initialHeaderHeight = useMemo(() => {
+    if (!platformEnv.isNative) {
+      return undefined;
+    }
+    const cachedHeaderHeight = measuredHeaderHeights.get(headerHeightCacheKey);
+    if (cachedHeaderHeight !== undefined) {
+      return cachedHeaderHeight;
+    }
+    const priceHeaderHeight =
+      detailKind === 'stock'
+        ? STOCK_MOBILE_PRICE_HEADER_HEIGHT
+        : DEFAULT_MOBILE_PRICE_HEADER_HEIGHT;
+    if (isSimpleChart) {
+      return (
+        priceHeaderHeight +
+        MOBILE_SIMPLE_CHART_HEIGHT +
+        MOBILE_CHART_BOTTOM_SPACING +
+        TRADING_VIEW_NATIVE_CHART_CONTROLS_HEIGHT
+      );
+    }
+    if (typeof tradingViewHeight === 'number' && tradingViewHeight > 0) {
+      return (
+        priceHeaderHeight + tradingViewHeight + MOBILE_CHART_BOTTOM_SPACING
+      );
+    }
+    return undefined;
+  }, [detailKind, headerHeightCacheKey, isSimpleChart, tradingViewHeight]);
+
   const informationHeader = useMemo(() => {
     return (
-      <YStack bg="$bgApp" pointerEvents="box-none">
+      <YStack
+        bg="$bgApp"
+        pointerEvents="box-none"
+        onLayout={handleInformationHeaderLayout}
+      >
         <YStack>
           <DelayedFreeze freeze={isChartFullscreen && !platformEnv.isNativeIOS}>
             <InformationPanel
@@ -1153,6 +1254,7 @@ export function MobileLayout({
     chartHeaderSymbol,
     detailKind,
     handleIndicatorsDialogOpenChange,
+    handleInformationHeaderLayout,
     handleInteractionOverlayOpenChange,
     handleNativeChartPriceUpdate,
     handleNativeIndicatorQuickBarChange,
@@ -1339,14 +1441,7 @@ export function MobileLayout({
             height={preservesAndroidTabHeight ? layoutHeight : undefined}
           >
             <MobileInformationTabs
-              initialHeaderHeight={
-                detailKind === 'stock' && isSimpleChart
-                  ? STOCK_MOBILE_PRICE_HEADER_HEIGHT +
-                    MOBILE_SIMPLE_CHART_HEIGHT +
-                    MOBILE_CHART_BOTTOM_SPACING +
-                    TRADING_VIEW_NATIVE_CHART_CONTROLS_HEIGHT
-                  : undefined
-              }
+              initialHeaderHeight={initialHeaderHeight}
               freezeContent={isChartFullscreen && !platformEnv.isNativeIOS}
               renderHeader={renderInformationHeader}
               pendingHeader={informationHeader}
