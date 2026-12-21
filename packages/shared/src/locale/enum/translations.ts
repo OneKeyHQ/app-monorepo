@@ -4391,6 +4391,7 @@ export enum ETranslations {
   perp_liquidation_map_more__desc = 'perp_liquidation_map_more__desc',
   perp_liquidation_map_more_longs__desc = 'perp_liquidation_map_more_longs__desc',
   perp_liquidation_map_more_shorts__desc = 'perp_liquidation_map_more_shorts__desc',
+  perp_liquidation_map_no_data__desc = 'perp_liquidation_map_no_data__desc',
   perp_liquidation_map_notional__title = 'perp_liquidation_map_notional__title',
   perp_liquidation_map_only_longs__desc = 'perp_liquidation_map_only_longs__desc',
   perp_liquidation_map_only_shorts__desc = 'perp_liquidation_map_only_shorts__desc',

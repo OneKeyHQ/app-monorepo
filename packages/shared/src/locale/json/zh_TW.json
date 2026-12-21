@@ -4386,6 +4386,7 @@
   "perp_liquidation_map_more__desc": "寬度、懸停詳情、顏色、假設價格線、變化標記",
   "perp_liquidation_map_more_longs__desc": "多頭為空頭的 {ratio} 倍",
   "perp_liquidation_map_more_shorts__desc": "空頭為多頭的 {ratio} 倍",
+  "perp_liquidation_map_no_data__desc": "暫無清算資料",
   "perp_liquidation_map_notional__title": "名目價值",
   "perp_liquidation_map_only_longs__desc": "僅有多頭",
   "perp_liquidation_map_only_shorts__desc": "僅有空頭",

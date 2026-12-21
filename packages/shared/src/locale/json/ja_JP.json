@@ -4386,6 +4386,7 @@
   "perp_liquidation_map_more__desc": "幅、ホバー時の詳細、色、仮定価格ライン、変化マーク",
   "perp_liquidation_map_more_longs__desc": "ロングがショートの{ratio}倍",
   "perp_liquidation_map_more_shorts__desc": "ショートがロングの{ratio}倍",
+  "perp_liquidation_map_no_data__desc": "清算データがありません",
   "perp_liquidation_map_notional__title": "名目価値",
   "perp_liquidation_map_only_longs__desc": "ロングのみ",
   "perp_liquidation_map_only_shorts__desc": "ショートのみ",
