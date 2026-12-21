@@ -191,6 +191,7 @@ export function TwapOrderStatsCard({
                   testID: 'swap-twap-detail-surplus-info',
                   accessibilityLabel: surplusTitle,
                   size: 'small',
+                  hotKey: true,
                 }}
               />
             </XStack>

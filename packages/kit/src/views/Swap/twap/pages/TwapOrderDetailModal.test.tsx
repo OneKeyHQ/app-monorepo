@@ -192,9 +192,11 @@ jest.mock('@onekeyhq/components', () => {
       Tooltip: function MockTooltip({
         title,
         renderContent,
+        triggerProps,
       }: {
         title: string;
         renderContent: ReactElement;
+        triggerProps?: { hotKey?: boolean };
       }) {
         const { useState } =
           jest.requireActual<typeof import('react')>('react');
@@ -204,6 +206,7 @@ jest.mock('@onekeyhq/components', () => {
             <button
               type="button"
               aria-label={title}
+              data-hot-key={triggerProps?.hotKey}
               onClick={() => setOpen(!open)}
             />
             {open ? renderContent : null}
@@ -558,6 +561,7 @@ describe('TWAP order details', () => {
         name: ETranslations.swap_twap_surplus__title,
       });
       expect(info.parentElement).toBe(surplus.parentElement);
+      expect(info.dataset.hotKey).toBe('true');
       expect(
         screen.queryByText(ETranslations.swap_twap_surplus__desc),
       ).toBeNull();
