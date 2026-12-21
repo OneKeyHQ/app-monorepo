@@ -270,14 +270,19 @@ function PrizeClaimPage() {
       Object.fromEntries(
         nextConfig.fields.map((f) => [
           f.key,
-          carryOverAnswer(previous.get(f.key), f, current[f.key], nextConfig) ??
-            emptyPrizeAnswer(f, nextCountry),
+          carryOverAnswer(
+            previous.get(f.key),
+            f,
+            current[f.key],
+            config,
+            nextConfig,
+          ) ?? emptyPrizeAnswer(f, nextCountry),
         ]),
       ),
     );
     setConfig(nextConfig);
     return 'reloaded';
-  }, [code, config.fields, form, intl.locale, isMounted, navigation]);
+  }, [code, config, form, intl.locale, isMounted, navigation]);
 
   // A code this device already claimed opens its detail instead of an error.
   const openExistingClaim = useCallback(async () => {

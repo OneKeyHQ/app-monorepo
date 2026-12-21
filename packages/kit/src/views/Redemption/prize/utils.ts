@@ -96,12 +96,14 @@ export function pickDefaultCountry(
  * After the campaign's form changed, an answer is kept only where it still
  * means the same: the field itself is unchanged (wording, options, rules)
  * and its country is still offered. Anything else starts empty, so a
- * reworded checkbox has to be ticked again.
+ * reworded checkbox has to be ticked again. A checkbox is also cleared when
+ * the privacy notice changed, since agreeing to it may mean something else.
  */
 export function carryOverAnswer(
   previous: IPrizeClaimField | undefined,
   next: IPrizeClaimField,
   value: IPrizeAnswers[string],
+  previousConfig: IPrizeClaimConfig,
   nextConfig: IPrizeClaimConfig,
 ): IPrizeAnswers[string] | undefined {
   if (value === undefined || !previous) return undefined;
@@ -109,6 +111,11 @@ export function carryOverAnswer(
     stringUtils.stableStringify(previous) !== stringUtils.stableStringify(next)
   ) {
     return undefined;
+  }
+  if (next.type === 'checkbox') {
+    return previousConfig.privacyNotice === nextConfig.privacyNotice
+      ? value
+      : undefined;
   }
   if (next.type !== 'phone' && next.type !== 'address') return value;
   const located = value as IPrizePhoneValue | IPrizeAddressValue;
