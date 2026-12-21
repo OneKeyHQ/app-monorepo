@@ -1099,6 +1099,47 @@ describe('TradingViewNative K-line data state machine', () => {
     expect(again.result.current.chartType).toBe('candlestick');
   });
 
+  it('keeps recent candles in the time buckets of their history when a Market chart opens again', async () => {
+    mockHistoryBatchSize = 2;
+    mockHistoryRequestCandleCount = 2;
+    const source = buildMarketSource({ tokenAddress: '0xrecent-time-mode' });
+    const refresh = createDeferred<IMarketTokenKLineResponse | null>();
+    mockFetchHistory
+      .mockResolvedValueOnce(
+        buildMultiPointResponse([
+          { close: 100, timestamp: 96_400 },
+          { close: 110, timestamp: 100_000 },
+        ]),
+      )
+      .mockReturnValueOnce(refresh.promise);
+    // The history came from the source with fixed buckets.
+    mockCandleTimeMode = 'fixed';
+    const first = renderHook(() => useTradingViewNativeKLine({ source }));
+    await waitFor(() => expect(first.result.current.points).toHaveLength(2));
+    expect(first.result.current.candleTimeMode).toBe('fixed');
+    first.unmount();
+
+    // The provider of the chart that opens has not picked a source yet.
+    mockCandleTimeMode = 'calendar';
+    const again = renderHook(() => useTradingViewNativeKLine({ source }));
+    expect(again.result.current.isShowingRecentChartData).toBe(true);
+    expect(again.result.current.candleTimeMode).toBe('fixed');
+
+    // The history that replaces the candles brings its own mode.
+    await act(async () => {
+      refresh.resolve(
+        buildMultiPointResponse([
+          { close: 101, timestamp: 96_400 },
+          { close: 111, timestamp: 100_000 },
+        ]),
+      );
+      await refresh.promise;
+    });
+    await waitFor(() => expect(again.result.current.points[1]?.c).toBe(111));
+    expect(again.result.current.isShowingRecentChartData).toBe(false);
+    expect(again.result.current.candleTimeMode).toBe('calendar');
+  });
+
   it('has the chart draw every candle again when history replaces as many recent candles', async () => {
     mockHistoryBatchSize = 2;
     mockHistoryRequestCandleCount = 2;

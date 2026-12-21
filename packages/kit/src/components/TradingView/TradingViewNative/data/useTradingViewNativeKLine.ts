@@ -75,6 +75,7 @@ import type {
 } from './tradingViewNativeIntervals';
 import type { ITradingViewNativeIntervalStorageNamespace } from './tradingViewNativeIntervalStorage';
 import type {
+  ITradingViewNativeCandleTimeMode,
   ITradingViewNativeDataState,
   ITradingViewNativeSource,
   ITradingViewNativeStorageNamespace,
@@ -170,6 +171,9 @@ let recentChartPictureVersion = 0;
 const recentCharts = new Map<
   string,
   {
+    // The time mode of the provider that loaded these points. A provider made
+    // for the next open answers with its default until its history arrives.
+    candleTimeMode: ITradingViewNativeCandleTimeMode;
     data: IChartData;
     // What the loaded history said these points are, so that single-value
     // history is drawn as a line again before the next history arrives.
@@ -2032,6 +2036,8 @@ export function useTradingViewNativeKLine({
   const loadedHistoryPointType = visibleHistoryPointTypeScopes?.get(
     getHistoryPointTypeScopeKey(seriesKey, activeInterval),
   );
+  const providerCandleTimeMode =
+    historyProvider.getCandleTimeMode?.() ?? 'calendar';
   useEffect(() => {
     if (
       !keepsRecentChart({ sourceKind, storageNamespace }) ||
@@ -2053,6 +2059,7 @@ export function useTradingViewNativeKLine({
     recentChartPictureVersion -= 1;
     recentCharts.delete(recentChartKey);
     recentCharts.set(recentChartKey, {
+      candleTimeMode: providerCandleTimeMode,
       data: {
         ...chartData,
         chartPictureVersion: recentChartPictureVersion,
@@ -2073,6 +2080,7 @@ export function useTradingViewNativeKLine({
     activeInterval,
     chartData,
     loadedHistoryPointType,
+    providerCandleTimeMode,
     recentChartKey,
     seriesKey,
     sourceKind,
@@ -5041,7 +5049,11 @@ export function useTradingViewNativeKLine({
   return {
     calendarAvailableTimeRange,
     candleIntervalSeconds: displayedInterval.seconds,
-    candleTimeMode: historyProvider.getCandleTimeMode?.() ?? 'calendar',
+    // Kept candles sit in the time buckets of the history they came from.
+    candleTimeMode:
+      isShowingRecentChartData && recentChart
+        ? recentChart.candleTimeMode
+        : providerCandleTimeMode,
     chartType: getTradingViewNativeChartType({
       hasSingleValueHistory: isSingleValueHistoryClassification(
         // Kept candles are drawn as the history they came from was.
