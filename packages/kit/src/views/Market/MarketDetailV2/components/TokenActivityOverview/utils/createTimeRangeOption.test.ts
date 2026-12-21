@@ -1,6 +1,9 @@
 import type { IMarketTokenDetail } from '@onekeyhq/shared/types/marketV2';
 
-import { createTimeRangeOption } from './createTimeRangeOption';
+import {
+  createTimeRangeOption,
+  createTimeRangeOptions,
+} from './createTimeRangeOption';
 
 function detail(priceChange1hPercent?: string) {
   return { priceChange1hPercent } as unknown as IMarketTokenDetail;
@@ -46,5 +49,57 @@ describe('createTimeRangeOption', () => {
 
   it('returns nothing without a value to show', () => {
     expect(option(undefined)).toBeNull();
+  });
+});
+
+describe('createTimeRangeOptions', () => {
+  it('shows a dash in the neutral color in all four cells without any change figure', () => {
+    const placeholders = [
+      { label: '1H', value: '1h' },
+      { label: '4H', value: '4h' },
+      { label: '8H', value: '8h' },
+      { label: '24H', value: '24h' },
+    ].map((cell) => ({
+      ...cell,
+      percentageChange: '--',
+      isPositive: false,
+      isZero: true,
+    }));
+
+    // No detail: before the request, or after it failed.
+    expect(createTimeRangeOptions(undefined)).toEqual(placeholders);
+    // A detail that carries no change figure.
+    expect(createTimeRangeOptions({} as IMarketTokenDetail)).toEqual(
+      placeholders,
+    );
+  });
+
+  it('keeps a real flat price as 0.00%', () => {
+    expect(
+      createTimeRangeOptions({
+        priceChange1hPercent: '0',
+      } as unknown as IMarketTokenDetail),
+    ).toEqual([
+      {
+        label: '1H',
+        value: '1h',
+        percentageChange: '0.00%',
+        isPositive: false,
+        isZero: true,
+      },
+    ]);
+  });
+
+  it('lists the cells the detail has a figure for, in order', () => {
+    const options = createTimeRangeOptions({
+      priceChange24hPercent: '-6.72',
+      priceChange4hPercent: '1.05',
+    } as unknown as IMarketTokenDetail);
+
+    expect(options.map(({ value }) => value)).toEqual(['4h', '24h']);
+    expect(options.map(({ percentageChange }) => percentageChange)).toEqual([
+      '+1.05%',
+      '-6.72%',
+    ]);
   });
 });
