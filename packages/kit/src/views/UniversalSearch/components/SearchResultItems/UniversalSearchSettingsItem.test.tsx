@@ -4,6 +4,7 @@ import { fireEvent, render, waitFor } from '@testing-library/react';
 
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
+  EModalAddressBookRoutes,
   EModalRoutes,
   EModalSettingRoutes,
   ERootRoutes,
@@ -91,6 +92,7 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
     setting: {
       page: {
         settingItemClicked: jest.fn(),
+        enterAddressBook: jest.fn(),
       },
     },
   },
@@ -103,6 +105,10 @@ const mockUniversalSearchClick = jest.spyOn(
 const mockSettingItemClicked = jest.spyOn(
   defaultLogger.setting.page,
   'settingItemClicked',
+);
+const mockEnterAddressBook = jest.spyOn(
+  defaultLogger.setting.page,
+  'enterAddressBook',
 );
 jest.mock('@onekeyhq/shared/src/utils/timerUtils', () => ({
   __esModule: true,
@@ -147,6 +153,112 @@ const dappConnectionsResult: IUniversalSearchSettings = {
     settingRoute: EModalSettingRoutes.SettingDAppConnectionList,
   },
 };
+
+describe('UniversalSearchSettingsItem address book', () => {
+  const mockAddressBookOnPress = jest.fn();
+  // Mirrors the Settings config: its onPress pushes inside the Settings
+  // stack, which search has already closed by then (OK-70009).
+  const addressBookResult: IUniversalSearchSettings = {
+    type: EUniversalSearchType.Settings,
+    payload: {
+      id: 'address-book',
+      title: 'Address book',
+      icon: 'ContactsOutline',
+      sectionName: ESettingsTabNames.Wallet,
+      sectionTitle: 'Wallet',
+      sectionIcon: 'WalletOutline',
+      settingRoute: EModalAddressBookRoutes.ListItemModal,
+      onPress: mockAddressBookOnPress,
+    },
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  const renderAndPress = () => {
+    const { getByTestId } = render(
+      <UniversalSearchSettingsItem
+        item={addressBookResult}
+        getSearchInput={() => 'address'}
+        source={EUniversalSearchSource.Browser}
+      />,
+    );
+    fireEvent.click(getByTestId('settings-result'));
+  };
+  const addressBookPage = {
+    screen: EModalAddressBookRoutes.ListItemModal,
+    initial: false,
+  };
+  const addressBookTabPage = { ...addressBookPage, pop: true };
+
+  it('opens the address book over the Settings list on phones', async () => {
+    mockIsTabNavigator = false;
+
+    renderAndPress();
+
+    await waitFor(() => {
+      expect(mockPushModal).toHaveBeenCalledWith(
+        EModalRoutes.SettingModal,
+        addressBookPage,
+      );
+    });
+    expect(mockPop).toHaveBeenCalledTimes(1);
+    expect(mockAddressBookOnPress).not.toHaveBeenCalled();
+    expect(mockRootNavigate).not.toHaveBeenCalled();
+    expect(mockEnterAddressBook).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens Settings at the Wallet tab with the address book in it on tab layouts', async () => {
+    mockIsTabNavigator = true;
+    mockGetRootState.mockReturnValue({
+      index: 0,
+      routes: [{ name: ERootRoutes.Main }],
+    });
+
+    renderAndPress();
+
+    await waitFor(() => {
+      expect(mockPushModal).toHaveBeenCalledWith(EModalRoutes.SettingModal, {
+        screen: EModalSettingRoutes.SettingListModal,
+        params: {
+          screen: ESettingsTabNames.Wallet,
+          params: addressBookTabPage,
+        },
+      });
+    });
+    expect(mockAddressBookOnPress).not.toHaveBeenCalled();
+    expect(mockRootNavigate).not.toHaveBeenCalled();
+  });
+
+  it('opens the address book in the Wallet tab of an already-open Settings modal', async () => {
+    mockIsTabNavigator = true;
+    mockGetRootState.mockReturnValue({
+      index: 1,
+      routes: [
+        { name: ERootRoutes.Main },
+        {
+          name: ERootRoutes.Modal,
+          state: {
+            index: 0,
+            routes: [{ name: EModalRoutes.SettingModal }],
+          },
+        },
+      ],
+    });
+
+    renderAndPress();
+
+    await waitFor(() => {
+      expect(mockRootNavigate).toHaveBeenCalledWith(
+        EModalSettingRoutes.SettingListModal,
+        { screen: ESettingsTabNames.Wallet, params: addressBookTabPage },
+      );
+    });
+    expect(mockPushModal).not.toHaveBeenCalled();
+    expect(mockAddressBookOnPress).not.toHaveBeenCalled();
+  });
+});
 
 describe('UniversalSearchSettingsItem settings tab navigation', () => {
   beforeEach(() => {

@@ -1,8 +1,10 @@
 import {
+  EModalAddressBookRoutes,
   EModalRoutes,
   EModalSettingRoutes,
   ERootRoutes,
   ESettingsTabNames,
+  type ISettingsTabPage,
 } from '@onekeyhq/shared/src/routes';
 
 import { tryNavigateToSettingsTabInModal } from './navigateToSettingsTab';
@@ -59,6 +61,32 @@ describe('tryNavigateToSettingsTabInModal', () => {
     expect(mockNavigate).toHaveBeenCalledWith(
       EModalSettingRoutes.SettingListModal,
       { screen: ESettingsTabNames.Notifications },
+    );
+  });
+
+  it('opens a page inside the selected tab', () => {
+    mockGetRootState.mockReturnValue({
+      index: 1,
+      routes: [
+        { name: ERootRoutes.Main },
+        {
+          name: ERootRoutes.Modal,
+          params: { screen: EModalRoutes.SettingModal },
+        },
+      ],
+    });
+    const page: ISettingsTabPage = {
+      screen: EModalAddressBookRoutes.ListItemModal,
+      initial: false,
+      pop: true,
+    };
+
+    expect(
+      tryNavigateToSettingsTabInModal(ESettingsTabNames.Wallet, page),
+    ).toBe(true);
+    expect(mockNavigate).toHaveBeenCalledWith(
+      EModalSettingRoutes.SettingListModal,
+      { screen: ESettingsTabNames.Wallet, params: page },
     );
   });
 

@@ -1,5 +1,7 @@
 import type { IServerNetwork } from '@onekeyhq/shared/types';
 
+import type { EModalAddressBookRoutes } from './addressBook';
+
 export type ILocalSecretEnvelopeSelfTestKind =
   | 'debug'
   | 'restore'
@@ -78,12 +80,31 @@ export enum ESettingsTabNames {
   Dev = 'Dev',
 }
 
+/**
+ * A page the Settings modal hosts that can be opened directly. The address
+ * book list is hosted there too, but only as a page reached from Settings.
+ */
+export type ISettingsPageRoute =
+  | EModalSettingRoutes
+  | EModalAddressBookRoutes.ListItemModal;
+
+/** A page to open inside a settings tab's own stack. */
+export type ISettingsTabPage = {
+  screen: ISettingsPageRoute;
+  /** `false` keeps the tab's root page under it. */
+  initial?: boolean;
+  /** Return to the page when it is already open in the tab. */
+  pop?: boolean;
+};
+
 export type IModalSettingParamList = {
   [EModalSettingRoutes.SettingListModal]:
     | {
         flag?: string;
         /** Nested tab-navigator target (tab-navigator layouts only). */
         screen?: ESettingsTabNames;
+        /** Page to open inside that tab (tab-navigator layouts only). */
+        params?: ISettingsTabPage;
       }
     | undefined;
   [EModalSettingRoutes.SettingListSubModal]:
