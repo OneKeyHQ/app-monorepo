@@ -258,6 +258,7 @@ struct BootRecoveryRecord: Codable, Equatable, Sendable {
   var confirmedFailureCount: Int
   var attemptSettled: Bool
   var forcedRecovery: Bool
+  var foregroundBootingInactive: Bool
   var lastOutcome: BootRecoveryLastOutcome
   var lastUpdatedAtEpochMs: Int64
 
@@ -272,6 +273,7 @@ struct BootRecoveryRecord: Codable, Equatable, Sendable {
     confirmedFailureCount: Int,
     attemptSettled: Bool,
     forcedRecovery: Bool,
+    foregroundBootingInactive: Bool = false,
     lastOutcome: BootRecoveryLastOutcome,
     lastUpdatedAtEpochMs: Int64
   ) {
@@ -285,6 +287,7 @@ struct BootRecoveryRecord: Codable, Equatable, Sendable {
     self.confirmedFailureCount = confirmedFailureCount
     self.attemptSettled = attemptSettled
     self.forcedRecovery = forcedRecovery
+    self.foregroundBootingInactive = foregroundBootingInactive
     self.lastOutcome = lastOutcome
     self.lastUpdatedAtEpochMs = lastUpdatedAtEpochMs
   }
@@ -300,6 +303,7 @@ struct BootRecoveryRecord: Codable, Equatable, Sendable {
     case confirmedFailureCount
     case attemptSettled
     case forcedRecovery
+    case foregroundBootingInactive
     case lastOutcome
     case lastUpdatedAtEpochMs
   }
@@ -316,6 +320,8 @@ struct BootRecoveryRecord: Codable, Equatable, Sendable {
     self.confirmedFailureCount = try container.decode(Int.self, forKey: .confirmedFailureCount)
     self.attemptSettled = try container.decode(Bool.self, forKey: .attemptSettled)
     self.forcedRecovery = try container.decode(Bool.self, forKey: .forcedRecovery)
+    self.foregroundBootingInactive =
+      try container.decodeIfPresent(Bool.self, forKey: .foregroundBootingInactive) ?? false
     self.lastOutcome = try container.decode(BootRecoveryLastOutcome.self, forKey: .lastOutcome)
     self.lastUpdatedAtEpochMs = try container.decode(Int64.self, forKey: .lastUpdatedAtEpochMs)
   }
@@ -1339,11 +1345,27 @@ final class BootRecoveryStateMachine {
 
         case .foregroundBooting:
           if !previous.attemptSettled {
-            settledCount = Self.incrementFailureCount(settledCount)
-            outcome = .settledForegroundAbnormalExit
-            log(
-              "launch settle: prev_phase=foregroundBooting abnormal_exit crash_evidence=\(effectiveCrashEvidence.rawValue) -> count=\(settledCount)"
-            )
+            if previous.foregroundBootingInactive {
+              switch effectiveCrashEvidence {
+              case .confirmedNativeCrash:
+                settledCount = Self.incrementFailureCount(settledCount)
+                outcome = .settledForegroundAbnormalExit
+                log(
+                  "launch settle: prev_phase=foregroundBooting inactive=true abnormal_exit crash_evidence=\(effectiveCrashEvidence.rawValue) -> count=\(settledCount)"
+                )
+              case .noNativeCrash, .unavailable:
+                outcome = .settledInterrupted
+                log(
+                  "launch settle: prev_phase=foregroundBooting inactive=true crash_evidence=\(effectiveCrashEvidence.rawValue) neutral -> count=\(settledCount) (+0)"
+                )
+              }
+            } else {
+              settledCount = Self.incrementFailureCount(settledCount)
+              outcome = .settledForegroundAbnormalExit
+              log(
+                "launch settle: prev_phase=foregroundBooting abnormal_exit crash_evidence=\(effectiveCrashEvidence.rawValue) -> count=\(settledCount)"
+              )
+            }
           } else {
             outcome = .settledInterrupted
             log(
@@ -1566,10 +1588,12 @@ final class BootRecoveryStateMachine {
       if isForegroundActive {
         currentRecord.phase = .foregroundBooting
         currentRecord.attemptSettled = false
+        currentRecord.foregroundBootingInactive = false
         activeSegmentStartMonotonic = monotonicNow()
       } else {
         currentRecord.phase = .initializing
         currentRecord.attemptSettled = false
+        currentRecord.foregroundBootingInactive = false
         activeSegmentStartMonotonic = nil
       }
       persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
@@ -1585,6 +1609,7 @@ final class BootRecoveryStateMachine {
         let previousPhase = currentRecord.phase
         currentRecord.phase = .foregroundBooting
         currentRecord.attemptSettled = false
+        currentRecord.foregroundBootingInactive = false
         activeSegmentStartMonotonic = monotonicNow()
         currentRecord.lastUpdatedAtEpochMs = nowEpochMs()
         persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
@@ -1594,6 +1619,11 @@ final class BootRecoveryStateMachine {
       case .foregroundBooting:
         currentRecord.attemptSettled = false
         activeSegmentStartMonotonic = monotonicNow()
+        if currentRecord.foregroundBootingInactive {
+          currentRecord.foregroundBootingInactive = false
+          currentRecord.lastUpdatedAtEpochMs = nowEpochMs()
+          persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
+        }
         log(
           "\(logTag): reset foregroundBooting active segment preserveBg=\(backgroundCoreReady) gen=\(runtimeGeneration) bgGen=\(backgroundRuntimeGeneration)"
         )
@@ -1606,6 +1636,7 @@ final class BootRecoveryStateMachine {
         let previousPhase = currentRecord.phase
         currentRecord.phase = .initializing
         currentRecord.attemptSettled = false
+        currentRecord.foregroundBootingInactive = false
         activeSegmentStartMonotonic = nil
         currentRecord.lastUpdatedAtEpochMs = nowEpochMs()
         persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
@@ -1924,6 +1955,7 @@ final class BootRecoveryStateMachine {
     let previousPhase = currentRecord.phase
     currentRecord.phase = .foregroundBooting
     currentRecord.attemptSettled = false
+    currentRecord.foregroundBootingInactive = false
     currentRecord.lastUpdatedAtEpochMs = nowEpochMs()
     accumulatedActiveHangSeconds = 0
     activeSegmentStartMonotonic = nil
@@ -1955,8 +1987,18 @@ final class BootRecoveryStateMachine {
     }
 
     let now = monotonicNow()
-    if currentRecord.phase == .foregroundBooting && activeSegmentStartMonotonic == nil {
-      activeSegmentStartMonotonic = now
+    if currentRecord.phase == .foregroundBooting {
+      if activeSegmentStartMonotonic == nil {
+        activeSegmentStartMonotonic = now
+      }
+      if currentRecord.foregroundBootingInactive {
+        currentRecord.foregroundBootingInactive = false
+        currentRecord.lastUpdatedAtEpochMs = nowEpochMs()
+        persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
+        log(
+          "foreground_active: cleared foregroundBootingInactive count=\(currentRecord.confirmedFailureCount)"
+        )
+      }
     }
     if currentRecord.phase == .foregroundHang && reentryRecoveryGraceArmed && reentryRecoveryGraceStartMonotonic == nil {
       reentryRecoveryGraceStartMonotonic = now
@@ -1966,20 +2008,17 @@ final class BootRecoveryStateMachine {
     return resolution
   }
 
-  /// Called on `sceneWillResignActive`. Pauses monotonic hang timing and resets the
-  /// stability window without creating a new attempt or marking `.interrupted`.
-  func onWillResignActive() {
-    guard !isDeferredForProtectedData else {
-      return
-    }
+  private func pauseActiveForeground(persistInactiveMarker: Bool) {
+    let wasForegroundActive = isForegroundActive
+    let hadCurrentHealthyProof = isPendingVerifiedHealthyProofCurrent()
     let now = monotonicNow()
-    if isPendingVerifiedHealthyProofCurrent() {
+    if hadCurrentHealthyProof {
       // UI was already verified healthy and was only retrying a failed ledger write.
       // Reset accumulated hang time before invalidating the proof so subsequent
       // `onDidEnterBackground()` or `onForegroundActive()` cannot falsely charge a hang,
       // while preserving the durable phase and failure count until a fresh write succeeds.
       resetHangBudgetForInvalidatedHealthyProof(now: now, keepActiveSegmentRunning: false)
-    } else if isForegroundActive,
+    } else if wasForegroundActive,
               currentRecord.phase == .foregroundBooting,
               let activeStart = activeSegmentStartMonotonic {
       accumulatedActiveHangSeconds += max(0, now - activeStart)
@@ -1988,6 +2027,31 @@ final class BootRecoveryStateMachine {
     reentryRecoveryGraceStartMonotonic = nil
     isForegroundActive = false
     invalidateStabilityWindow()
+
+    if persistInactiveMarker,
+       wasForegroundActive,
+       !isHarnessMode,
+       !recoveryCompletedAwaitingRestart,
+       currentRecord.phase == .foregroundBooting,
+       !currentRecord.attemptSettled,
+       !currentRecord.foregroundBootingInactive,
+       hadCurrentHealthyProof || accumulatedActiveHangSeconds < config.foregroundHangTimeoutSeconds {
+      currentRecord.foregroundBootingInactive = true
+      currentRecord.lastUpdatedAtEpochMs = nowEpochMs()
+      persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
+      log(
+        "will_resign_active: marked foregroundBootingInactive=true count=\(currentRecord.confirmedFailureCount)"
+      )
+    }
+  }
+
+  /// Called on `sceneWillResignActive`. Pauses monotonic hang timing and resets the
+  /// stability window without creating a new attempt or marking `.interrupted`.
+  func onWillResignActive() {
+    guard !isDeferredForProtectedData else {
+      return
+    }
+    pauseActiveForeground(persistInactiveMarker: true)
   }
 
   /// Called on `sceneDidEnterBackground`.
@@ -1999,7 +2063,7 @@ final class BootRecoveryStateMachine {
       return
     }
     let hadCurrentHealthyProof = isPendingVerifiedHealthyProofCurrent()
-    onWillResignActive()
+    pauseActiveForeground(persistInactiveMarker: false)
     reentryRecoveryGraceArmed = false
     reentryRecoveryGraceStartMonotonic = nil
 
@@ -2018,6 +2082,7 @@ final class BootRecoveryStateMachine {
       }
       currentRecord.phase = .interrupted
       currentRecord.attemptSettled = true
+      currentRecord.foregroundBootingInactive = false
       currentRecord.lastOutcome = .settledInterrupted
       currentRecord.lastUpdatedAtEpochMs = nowEpochMs()
       accumulatedActiveHangSeconds = 0
@@ -2664,6 +2729,7 @@ final class BootRecoveryStateMachine {
     }
     currentRecord.phase = .recoveryShown
     currentRecord.attemptSettled = true
+    currentRecord.foregroundBootingInactive = false
     currentRecord.lastUpdatedAtEpochMs = nowEpochMs()
     persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
     log("recovery_gate resolved: show_recovery reason=\(reason) count=\(currentRecord.confirmedFailureCount)")
@@ -2674,6 +2740,7 @@ final class BootRecoveryStateMachine {
     currentRecord.phase = .foregroundHang
     currentRecord.confirmedFailureCount = Self.incrementFailureCount(currentRecord.confirmedFailureCount)
     currentRecord.attemptSettled = true
+    currentRecord.foregroundBootingInactive = false
     currentRecord.lastOutcome = .settledForegroundHang
     currentRecord.lastUpdatedAtEpochMs = nowEpochMs()
     activeSegmentStartMonotonic = nil
@@ -2757,6 +2824,7 @@ final class BootRecoveryStateMachine {
     activeSegmentStartMonotonic = nil
     currentRecord.phase = .recoveryShown
     currentRecord.attemptSettled = true
+    currentRecord.foregroundBootingInactive = false
     currentRecord.lastUpdatedAtEpochMs = nowEpochMs()
     persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
     log(
@@ -2846,6 +2914,7 @@ final class BootRecoveryStateMachine {
       currentRecord.forcedRecovery = false
     }
     currentRecord.attemptSettled = true
+    currentRecord.foregroundBootingInactive = false
     currentRecord.lastOutcome = .settledHealthy
     currentRecord.lastUpdatedAtEpochMs = nowEpochMs()
 

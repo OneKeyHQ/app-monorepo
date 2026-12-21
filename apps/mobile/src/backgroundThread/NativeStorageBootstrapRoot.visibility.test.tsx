@@ -351,4 +351,42 @@ describe('NativeStorageBootstrapRoot iOS boot recovery visibility', () => {
     expect(mockReportMainUIReady.mock.calls[2][1]).toBe(true);
     expect(mockReportMainUIReady.mock.calls[2][2]).toBe(42);
   });
+
+  it('retries failed initial main runtime generation at checkpoint and pins successful value', async () => {
+    mockGetRuntimeGeneration.mockReset();
+    mockMarkBackgroundRuntimeReady.mockReset();
+    mockGetRuntimeGeneration
+      .mockRejectedValueOnce(new Error('transient bridge error'))
+      .mockResolvedValueOnce(99);
+
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      require('./NativeStorageBootstrapRoot');
+    });
+    await flushMicrotasks();
+
+    expect(mockGetRuntimeGeneration).toHaveBeenCalledTimes(2);
+    expect(mockMarkBackgroundRuntimeReady).toHaveBeenCalledWith(
+      'main_storage_bootstrap',
+      99,
+    );
+  });
+
+  it('reuses pinned early main runtime generation without redundant lookup', async () => {
+    mockGetRuntimeGeneration.mockReset();
+    mockMarkBackgroundRuntimeReady.mockReset();
+    mockGetRuntimeGeneration.mockResolvedValueOnce(42);
+
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      require('./NativeStorageBootstrapRoot');
+    });
+    await flushMicrotasks();
+
+    expect(mockGetRuntimeGeneration).toHaveBeenCalledTimes(1);
+    expect(mockMarkBackgroundRuntimeReady).toHaveBeenCalledWith(
+      'main_storage_bootstrap',
+      42,
+    );
+  });
 });

@@ -429,10 +429,11 @@ final class BootRecoveryCoordinator {
   }
 
   func handleWillResignActive() {
-    queue.async { [weak self] in
-      guard let self else { return }
-      self.stateMachine.onWillResignActive()
-      self.cancelTimerLocked()
+    // Persist the inactive boundary before returning the scene callback. The
+    // system can terminate the process before sceneDidEnterBackground.
+    syncOnQueue {
+      stateMachine.onWillResignActive()
+      cancelTimerLocked()
     }
   }
 

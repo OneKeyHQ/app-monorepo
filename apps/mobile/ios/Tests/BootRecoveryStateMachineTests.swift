@@ -275,6 +275,7 @@ struct BootRecoveryStateMachineTests {
     testForegroundHangGraceLateValidLayoutRevocationAndBoundedCap()
     testTokenizedNormalUIRequiresRuntimeCheckpointsAndPreservesRecoveryAndLegacy()
     testDeferredSilentRemoteNotificationQueue()
+    try testForegroundBootingInactivePersistenceAndSettlement()
     print("BootRecoveryStateMachineTests: ALL \(checks) checks passed")
   }
 
@@ -6773,5 +6774,191 @@ struct BootRecoveryStateMachineTests {
     queue.discardAll()
     expect(queue.count == 0, "deferred-push: discardAll clears queued payloads")
     expect(queue.drainOnce().isEmpty, "deferred-push: drainOnce after discardAll is empty")
+  }
+
+  private static func testForegroundBootingInactivePersistenceAndSettlement() throws {
+    let id = builtinId
+
+    // 1. Inactive death is neutral for both .noNativeCrash and .unavailable.
+    for evidence in [PreviousCrashEvidence.noNativeCrash, PreviousCrashEvidence.unavailable] {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm1 = makeMachine(persistence: store, clock: clock)
+      _ = sm1.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm1.onHostStarted(identity: id)
+      _ = sm1.onForegroundActive(hasValidLayoutSurface: true)
+      clock.advance(4.0)
+      sm1.onWillResignActive()
+      expect(sm1.currentRecord.phase == .foregroundBooting, "inactive-\(evidence.rawValue): phase stays foregroundBooting in same process")
+      expect(sm1.currentRecord.foregroundBootingInactive == true, "inactive-\(evidence.rawValue): persisted inactive marker set")
+      expect(store.record?.foregroundBootingInactive == true, "inactive-\(evidence.rawValue): store has inactive marker")
+
+      // Process dies before sceneDidEnterBackground.
+      let sm2 = makeMachine(persistence: store, clock: clock)
+      let res = sm2.onProcessLaunch(identity: id, crashEvidence: evidence, isHarnessMode: false)
+      expect(res.record.confirmedFailureCount == 0, "inactive-\(evidence.rawValue): death while inactive is neutral (+0)")
+      expect(res.record.lastOutcome == .settledInterrupted, "inactive-\(evidence.rawValue): outcome is settledInterrupted")
+      expect(res.record.foregroundBootingInactive == false, "inactive-\(evidence.rawValue): new launch starts with inactive=false")
+    }
+
+    // 2. Confirmed native crash counts even when inactive.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm1 = makeMachine(persistence: store, clock: clock)
+      _ = sm1.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm1.onHostStarted(identity: id)
+      _ = sm1.onForegroundActive(hasValidLayoutSurface: true)
+      clock.advance(3.0)
+      sm1.onWillResignActive()
+      expect(store.record?.foregroundBootingInactive == true, "inactive-crash: marker persisted")
+
+      let sm2 = makeMachine(persistence: store, clock: clock)
+      let res = sm2.onProcessLaunch(identity: id, crashEvidence: .confirmedNativeCrash, isHarnessMode: false)
+      expect(res.record.confirmedFailureCount == 1, "inactive-crash: confirmed native crash still counts (+1)")
+      expect(res.record.lastOutcome == .settledForegroundAbnormalExit, "inactive-crash: outcome is settledForegroundAbnormalExit")
+    }
+
+    // 3. Returning active clears & persists inactive marker, so subsequent death counts.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm1 = makeMachine(persistence: store, clock: clock)
+      _ = sm1.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm1.onHostStarted(identity: id)
+      _ = sm1.onForegroundActive(hasValidLayoutSurface: true)
+      clock.advance(5.0)
+      sm1.onWillResignActive()
+      expect(store.record?.foregroundBootingInactive == true, "return-active: marker set on resign")
+
+      let savesBeforeReturn = store.saveCount
+      _ = sm1.onForegroundActive(hasValidLayoutSurface: true)
+      expect(sm1.currentRecord.foregroundBootingInactive == false, "return-active: marker cleared in memory")
+      expect(store.record?.foregroundBootingInactive == false, "return-active: marker cleared in store")
+      expect(store.saveCount == savesBeforeReturn + 1, "return-active: persisted once on return")
+
+      // Duplicate onForegroundActive does not repeat write.
+      let savesAfterReturn = store.saveCount
+      _ = sm1.onForegroundActive(hasValidLayoutSurface: true)
+      expect(store.saveCount == savesAfterReturn, "return-active: duplicate active callback does not write")
+
+      // Process dies while active -> counts.
+      let sm2 = makeMachine(persistence: store, clock: clock)
+      let res = sm2.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      expect(res.record.confirmedFailureCount == 1, "return-active: active death counts (+1)")
+      expect(res.record.lastOutcome == .settledForegroundAbnormalExit, "return-active: outcome is settledForegroundAbnormalExit")
+    }
+
+    // 4. Hang threshold already reached before resignActive -> does NOT mark inactive, death charges.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm1 = makeMachine(persistence: store, clock: clock)
+      _ = sm1.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm1.onHostStarted(identity: id)
+      _ = sm1.onForegroundActive(hasValidLayoutSurface: true)
+      clock.advance(25.0)
+      let savesBeforeResign = store.saveCount
+      sm1.onWillResignActive()
+      expect(sm1.currentRecord.foregroundBootingInactive == false, "threshold-resign: inactive marker not set at threshold")
+      expect(store.saveCount == savesBeforeResign, "threshold-resign: no inactive write at threshold")
+
+      let sm2 = makeMachine(persistence: store, clock: clock)
+      let res = sm2.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      expect(res.record.confirmedFailureCount == 1, "threshold-resign: death after threshold charges (+1)")
+      expect(res.record.lastOutcome == .settledForegroundAbnormalExit, "threshold-resign: outcome is settledForegroundAbnormalExit")
+    }
+
+    // 5. Old ledger JSON without foregroundBootingInactive decodes as false and charges.
+    do {
+      let oldJson = """
+      {
+        "schemaVersion": 2,
+        "recordRevision": 3,
+        "launchToken": "old-launch",
+        "nativeAppVersion": "\(id.nativeAppVersion)",
+        "nativeBuildNumber": "\(id.nativeBuildNumber)",
+        "bundleIdentity": "\(id.bundleIdentity)",
+        "phase": "foregroundBooting",
+        "confirmedFailureCount": 0,
+        "attemptSettled": false,
+        "forcedRecovery": false,
+        "lastOutcome": "none",
+        "lastUpdatedAtEpochMs": 1000
+      }
+      """
+      let decoded = try JSONDecoder().decode(BootRecoveryRecord.self, from: Data(oldJson.utf8))
+      expect(decoded.foregroundBootingInactive == false, "old-decode: missing field defaults to false")
+
+      let store = InMemoryPersistence()
+      store.record = decoded
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      let res = sm.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      expect(res.record.confirmedFailureCount == 1, "old-decode: legacy foregroundBooting still charges (+1)")
+      expect(res.record.lastOutcome == .settledForegroundAbnormalExit, "old-decode: outcome is settledForegroundAbnormalExit")
+    }
+
+    // 6. Pending verified healthy proof + resignActive resets hang budget and marks inactive (neutral on death).
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm1 = makeMachine(persistence: store, clock: clock)
+      _ = sm1.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm1.onHostStarted(identity: id)
+      _ = sm1.onForegroundActive(hasValidLayoutSurface: true)
+      let gen = sm1.runtimeGeneration
+      sm1.onBackgroundRuntimeReady(source: "main_storage_bootstrap", generation: gen)
+      sm1.onBackgroundRuntimeReady(source: "background_entry", generation: sm1.backgroundRuntimeGeneration)
+      expect(
+        sm1.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "AppStateLock",
+          sourceToken: "AppStateLock#proof"
+        ),
+        "healthy-proof-resign: UI ready recorded"
+      )
+      clock.advance(5.0)
+      _ = sm1.evaluateTimers()
+      guard let challenge = sm1.pendingStabilityChallenge else {
+        expect(false, "healthy-proof-resign: challenge expected")
+        return
+      }
+      // Fail healthy persist so pendingVerifiedHealthyProof is held, then advance past hang threshold.
+      store.saveRecordShouldSucceed = false
+      _ = sm1.onMainUIStabilityProbeAck(
+        generation: gen,
+        sourceToken: "AppStateLock#proof",
+        challenge: challenge.challenge,
+        hasNativeWindowSurface: true
+      )
+      expect(sm1.currentRecord.phase == .foregroundBooting, "healthy-proof-resign: still foregroundBooting after failed persist")
+      clock.advance(26.0)
+      store.saveRecordShouldSucceed = true
+      sm1.onWillResignActive()
+      expect(sm1.currentRecord.foregroundBootingInactive == true, "healthy-proof-resign: marks inactive because healthy proof reset hang budget")
+
+      let sm2 = makeMachine(persistence: store, clock: clock)
+      let res = sm2.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      expect(res.record.confirmedFailureCount == 0, "healthy-proof-resign: inactive death is neutral (+0)")
+    }
+
+    // 7. Duplicate onWillResignActive callbacks do not cause repeated writes.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted(identity: id)
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      let savesBeforeFirstResign = store.saveCount
+      sm.onWillResignActive()
+      expect(store.saveCount == savesBeforeFirstResign + 1, "multi-resign: first resign writes once")
+      sm.onWillResignActive()
+      sm.onWillResignActive()
+      expect(store.saveCount == savesBeforeFirstResign + 1, "multi-resign: duplicate resigns do not write")
+    }
   }
 }

@@ -907,8 +907,8 @@ class SceneDelegate: ExpoAppSceneDelegate {
        appDelegate.isLaunchDeferredForProtectedData {
       return
     }
-    super.sceneWillResignActive(scene)
     BootRecoveryCoordinator.shared.handleWillResignActive()
+    super.sceneWillResignActive(scene)
   }
 
   override func sceneDidEnterBackground(_ scene: UIScene) {

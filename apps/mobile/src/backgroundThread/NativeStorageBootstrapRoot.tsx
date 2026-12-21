@@ -60,9 +60,26 @@ let storageRepairError: string | undefined;
 let storageRepairSummary: INativeAppStorageRepairSummary | undefined;
 let bootstrapGeneration = 0;
 
-const mainRuntimeGenerationPromise = BootRecovery.getRuntimeGeneration?.(
-  'main',
-)?.catch(() => null);
+let mainRuntimeGenerationPromise: Promise<number | null> | undefined =
+  BootRecovery.getRuntimeGeneration?.('main')?.catch(() => null);
+
+async function resolveMainRuntimeGeneration(): Promise<number | null> {
+  const initial = await Promise.resolve(mainRuntimeGenerationPromise).catch(
+    () => null,
+  );
+  if (typeof initial === 'number' && initial > 0) {
+    return initial;
+  }
+  const retryPromise = BootRecovery.getRuntimeGeneration?.('main')?.catch(
+    () => null,
+  );
+  const retried = await Promise.resolve(retryPromise).catch(() => null);
+  if (typeof retried === 'number' && retried > 0) {
+    mainRuntimeGenerationPromise = Promise.resolve(retried);
+    return retried;
+  }
+  return null;
+}
 type IBootstrapFailureStage = 'app' | 'jotai' | 'runtime-launch' | 'storage';
 let bootstrapFailureStage: IBootstrapFailureStage | undefined;
 const subscribers = new Set<() => void>();
@@ -336,21 +353,22 @@ function startBootstrap(force = false) {
       AppComponent = (require('../../App') as typeof import('../../App'))
         .default;
       const bootRecoveryCheckpointStartedAt = Date.now();
-      void Promise.resolve(mainRuntimeGenerationPromise).then(
-        (capturedGeneration) => {
-          try {
-            BootRecovery.markBackgroundRuntimeReady(
-              'main_storage_bootstrap',
-              capturedGeneration,
-            );
-          } catch {
-            logBootstrapStage(
-              'boot recovery main checkpoint failed',
-              bootRecoveryCheckpointStartedAt,
-            );
-          }
-        },
-      );
+      void resolveMainRuntimeGeneration().then((capturedGeneration) => {
+        if (generation !== bootstrapGeneration) {
+          return;
+        }
+        try {
+          BootRecovery.markBackgroundRuntimeReady(
+            'main_storage_bootstrap',
+            capturedGeneration,
+          );
+        } catch {
+          logBootstrapStage(
+            'boot recovery main checkpoint failed',
+            bootRecoveryCheckpointStartedAt,
+          );
+        }
+      });
       if (typeof globalThis.nativePerformanceNow === 'function') {
         globalThis.$$onekeyAppWillMountFromPerformanceNow =
           // eslint-disable-next-line @typescript-eslint/no-unsafe-call

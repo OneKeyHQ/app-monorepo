@@ -1,3 +1,4 @@
+/* cspell:words UDIDS */
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -5,6 +6,7 @@ import {
   resolveTargetPlatform,
   selectTargetIOSSimulator,
 } from './globalSetup.mjs';
+import { clearIOSHarnessFlag } from './globalTeardown.mjs';
 import {
   DEFAULT_HARNESS_RUNNER,
   DEFAULT_IOS_DEVICE,
@@ -264,5 +266,218 @@ test('rn-harness.config.mjs defaultRunner consumes resolveTargetPlatform with CL
       process.env.HARNESS_PLATFORM = originalPlatform;
     }
     process.argv = originalArgv;
+  }
+});
+
+test('clearIOSHarnessFlag cleans marked shutdown simulator via offline metadata fallback without booting or touching unrelated devices', async () => {
+  const prevEnv = process.env.ONEKEY_HARNESS_IOS_SIMULATOR_UDIDS;
+  process.env.ONEKEY_HARNESS_IOS_SIMULATOR_UDIDS = JSON.stringify([
+    'UDID-MARKED-SHUTDOWN',
+  ]);
+  const calls = [];
+  const logs = [];
+  const shutdownDataDir =
+    '/sim/Devices/UDID-MARKED-SHUTDOWN/data/Containers/Data/Application/APP-ONEKEY';
+  const shutdownPlist = `${shutdownDataDir}/Library/Preferences/so.onekey.wallet.plist`;
+  let markerPresent = true;
+  let listCount = 0;
+
+  try {
+    await clearIOSHarnessFlag({
+      execFileSync(cmd, args) {
+        calls.push([cmd, ...args]);
+        if (cmd === 'xcrun' && args[0] === 'simctl' && args[1] === 'list') {
+          listCount += 1;
+          return JSON.stringify({
+            devices: {
+              'com.apple.CoreSimulator.SimRuntime.iOS-26-2': [
+                {
+                  udid: 'UDID-MARKED-SHUTDOWN',
+                  name: 'iPhone 17 Pro',
+                  state: listCount === 1 ? 'Shutting Down' : 'Shutdown',
+                  dataPath: '/sim/Devices/UDID-MARKED-SHUTDOWN/data',
+                },
+                {
+                  udid: 'UDID-UNRELATED-BOOTED',
+                  name: 'iPhone 16',
+                  state: 'Booted',
+                },
+                {
+                  udid: 'UDID-UNRELATED-SHUTDOWN',
+                  name: 'iPhone 15',
+                  state: 'Shutdown',
+                },
+              ],
+            },
+          });
+        }
+        if (
+          cmd === 'xcrun' &&
+          args[0] === 'simctl' &&
+          args[1] === 'get_app_container'
+        ) {
+          throw new Error('get_app_container unsupported while shutdown');
+        }
+        if (
+          cmd === 'plutil' &&
+          args[0] === '-extract' &&
+          args[1] === 'MCMMetadataIdentifier'
+        ) {
+          return args[5].includes('APP-ONEKEY')
+            ? 'so.onekey.wallet\n'
+            : 'com.apple.Preferences\n';
+        }
+        if (
+          cmd === 'plutil' &&
+          args[0] === '-remove' &&
+          args[1] === 'onekey_harness_mode'
+        ) {
+          markerPresent = false;
+          return '';
+        }
+        if (cmd === 'plutil' && args[0] === '-lint') {
+          return '';
+        }
+        if (
+          cmd === 'plutil' &&
+          args[0] === '-extract' &&
+          args[1] === 'onekey_harness_mode'
+        ) {
+          if (markerPresent) {
+            return '<true/>';
+          }
+          const err = new Error(
+            'No value at that key path or invalid key path',
+          );
+          err.stderr = 'No value at that key path or invalid key path';
+          throw err;
+        }
+        throw new Error(`Unexpected command: ${cmd} ${args.join(' ')}`);
+      },
+      existsSync(p) {
+        return (
+          p ===
+            '/sim/Devices/UDID-MARKED-SHUTDOWN/data/Containers/Data/Application' ||
+          p.endsWith('.com.apple.mobile_container_manager.metadata.plist') ||
+          p === shutdownPlist
+        );
+      },
+      readdirSync() {
+        return ['APP-OTHER', 'APP-ONEKEY'];
+      },
+      log(msg) {
+        logs.push(msg);
+      },
+    });
+
+    assert.equal(markerPresent, false);
+    assert.equal(listCount, 2);
+    assert.ok(
+      calls.some(
+        (c) =>
+          c[0] === 'xcrun' &&
+          c[1] === 'simctl' &&
+          c[2] === 'list' &&
+          c[3] === 'devices' &&
+          c[4] === '-j',
+      ),
+      'must enumerate all devices, not only booted',
+    );
+    assert.ok(
+      !calls.some(
+        (c) =>
+          c.includes('boot') ||
+          c.includes('spawn') ||
+          c.includes('UDID-UNRELATED-BOOTED') ||
+          c.includes('UDID-UNRELATED-SHUTDOWN'),
+      ),
+      'must never boot shutdown simulator or touch unrelated simulators',
+    );
+    assert.ok(
+      logs.some((l) =>
+        l.includes(
+          'iOS cleanup done on iPhone 17 Pro (UDID-MARKED-SHUTDOWN) [state=Shutdown]',
+        ),
+      ),
+      `expected done log, got: ${logs.join('; ')}`,
+    );
+  } finally {
+    if (prevEnv === undefined) {
+      delete process.env.ONEKEY_HARNESS_IOS_SIMULATOR_UDIDS;
+    } else {
+      process.env.ONEKEY_HARNESS_IOS_SIMULATOR_UDIDS = prevEnv;
+    }
+  }
+});
+
+test('clearIOSHarnessFlag logs partial failure if shutdown marker remains present after cleanup', async () => {
+  const prevEnv = process.env.ONEKEY_HARNESS_IOS_SIMULATOR_UDIDS;
+  process.env.ONEKEY_HARNESS_IOS_SIMULATOR_UDIDS = JSON.stringify([
+    'UDID-SHUTDOWN-FAIL',
+  ]);
+  const logs = [];
+  const dataDir =
+    '/sim/Devices/UDID-SHUTDOWN-FAIL/data/Containers/Data/Application/APP-ONEKEY';
+  const plistPath = `${dataDir}/Library/Preferences/so.onekey.wallet.plist`;
+
+  try {
+    await clearIOSHarnessFlag({
+      execFileSync(cmd, args) {
+        if (cmd === 'xcrun' && args[1] === 'list') {
+          return JSON.stringify({
+            devices: {
+              'com.apple.CoreSimulator.SimRuntime.iOS-26-2': [
+                {
+                  udid: 'UDID-SHUTDOWN-FAIL',
+                  name: 'iPhone 17 Pro',
+                  state: 'Shutdown',
+                },
+              ],
+            },
+          });
+        }
+        if (cmd === 'xcrun' && args[1] === 'get_app_container') {
+          return `${dataDir}\n`;
+        }
+        if (cmd === 'plutil' && args[0] === '-remove') {
+          throw new Error('permission denied');
+        }
+        if (cmd === 'plutil' && args[0] === '-lint') {
+          return '';
+        }
+        if (cmd === 'plutil' && args[0] === '-extract') {
+          return '<true/>';
+        }
+        throw new Error(`Unexpected command: ${cmd} ${args.join(' ')}`);
+      },
+      existsSync(p) {
+        return p === plistPath;
+      },
+      readdirSync() {
+        return [];
+      },
+      log(msg) {
+        logs.push(msg);
+      },
+    });
+
+    assert.ok(
+      logs.some((l) => l.includes('stage=verify_marker_absent')),
+      `expected verify_marker_absent log, got: ${logs.join('; ')}`,
+    );
+    assert.ok(
+      logs.some((l) =>
+        l.includes(
+          'iOS cleanup partial on iPhone 17 Pro (UDID-SHUTDOWN-FAIL) [state=Shutdown]',
+        ),
+      ),
+      `expected partial log, got: ${logs.join('; ')}`,
+    );
+  } finally {
+    if (prevEnv === undefined) {
+      delete process.env.ONEKEY_HARNESS_IOS_SIMULATOR_UDIDS;
+    } else {
+      process.env.ONEKEY_HARNESS_IOS_SIMULATOR_UDIDS = prevEnv;
+    }
   }
 });

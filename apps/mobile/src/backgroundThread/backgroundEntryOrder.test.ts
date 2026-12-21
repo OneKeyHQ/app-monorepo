@@ -244,4 +244,27 @@ describe('background entry initialization order', () => {
       7,
     );
   });
+
+  it('retries transient initial background runtime generation failure once at checkpoint', async () => {
+    mockGetRuntimeGeneration.mockReset();
+    mockMarkBackgroundRuntimeReady.mockReset();
+    mockGetRuntimeGeneration
+      .mockRejectedValueOnce(new Error('transient bg bridge error'))
+      .mockResolvedValueOnce(19);
+
+    jest.isolateModules(() => {
+      require('../../background');
+    });
+    for (let index = 0; index < 15; index += 1) {
+      await Promise.resolve();
+    }
+
+    expect(mockGetRuntimeGeneration).toHaveBeenCalledTimes(2);
+    expect(mockGetRuntimeGeneration).toHaveBeenNthCalledWith(1, 'background');
+    expect(mockGetRuntimeGeneration).toHaveBeenNthCalledWith(2, 'background');
+    expect(mockMarkBackgroundRuntimeReady).toHaveBeenCalledWith(
+      'background_entry',
+      19,
+    );
+  });
 });

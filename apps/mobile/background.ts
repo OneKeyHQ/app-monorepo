@@ -213,9 +213,16 @@ async function initializeBackgroundRuntime() {
   await getBackgroundApiProxy();
   const bootRecoveryCheckpointStart = Date.now();
   try {
+    let capturedGeneration = await backgroundRuntimeGenerationPromise;
+    if (typeof capturedGeneration !== 'number' || capturedGeneration <= 0) {
+      capturedGeneration =
+        (await BootRecovery?.getRuntimeGeneration?.('background')?.catch(
+          () => null,
+        )) ?? null;
+    }
     BootRecovery?.markBackgroundRuntimeReady(
       'background_entry',
-      await backgroundRuntimeGenerationPromise,
+      capturedGeneration,
     );
   } catch {
     bgEntryLog(
