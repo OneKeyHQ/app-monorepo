@@ -375,6 +375,11 @@ class ServiceAppUpdate extends ServiceBase {
 
   private isResetting = false;
 
+  // Synchronous handoff flag consumed on entry to fetchAppUpdateInfo() so an
+  // explicit 401/403 retry refresh can adopt same-target diff replacement or
+  // disablement while ordinary polling keeps in-flight diff identity intact.
+  private nextFetchAllowInFlightDiffRefresh = false;
+
   // Session-level dedupe: one report per target + event + errorCode per runtime
   private reportedOtaTelemetryKeys = new Set<string>();
 
@@ -2613,7 +2618,14 @@ class ServiceAppUpdate extends ServiceBase {
       // stays the dead one and the retry gives up as `urlDead`. `true` bypasses
       // both the sync gate and `getAppLatestInfo`'s 5-min cache so the server
       // actually re-signs.
-      await this.fetchAppUpdateInfo(true);
+      let fetchPromise: Promise<IAppUpdateInfo>;
+      this.nextFetchAllowInFlightDiffRefresh = true;
+      try {
+        fetchPromise = this.fetchAppUpdateInfo(true);
+      } finally {
+        this.nextFetchAllowInFlightDiffRefresh = false;
+      }
+      await fetchPromise;
     } catch (e) {
       const refreshError = getUpdateError(e, 'download');
       const transientError =
@@ -3397,12 +3409,21 @@ class ServiceAppUpdate extends ServiceBase {
     forceUpdate = false,
     options?: { isManualCheck?: boolean },
   ) {
-    return this.syncAppUpdateInfo(forceUpdate, options);
+    const allowInFlightDiffMetadataRefresh =
+      this.nextFetchAllowInFlightDiffRefresh;
+    this.nextFetchAllowInFlightDiffRefresh = false;
+    return this.syncAppUpdateInfo(forceUpdate, {
+      ...options,
+      allowInFlightDiffMetadataRefresh,
+    });
   }
 
   private async syncAppUpdateInfo(
     forceUpdate: boolean,
-    options?: { isManualCheck?: boolean },
+    options?: {
+      isManualCheck?: boolean;
+      allowInFlightDiffMetadataRefresh?: boolean;
+    },
     revalidation?: {
       release: IResponseAppUpdateInfo;
       matchesTarget: (info: IAppUpdateInfo) => boolean;
@@ -3897,7 +3918,9 @@ class ServiceAppUpdate extends ServiceBase {
             shouldUpdate &&
             isUpdating &&
             !isFailed &&
-            (isDifferentTarget || isDiffIdentityChanged) &&
+            (isDifferentTarget ||
+              (!options?.allowInFlightDiffMetadataRefresh &&
+                isDiffIdentityChanged)) &&
             isInFlightTransferOrVerify
           ) {
             defaultLogger.app.appUpdate.pendingTaskUpsertDecision({

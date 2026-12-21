@@ -7888,4 +7888,177 @@ describe('update self-healing and startup self-check', () => {
         prevBundleVersion;
     }
   });
+
+  test('refreshDownloadUrlForRetry adopts same-target diff replacement or disablement during active download and verifyASC while ordinary polling preserves identity', async () => {
+    const prevVersion = platformEnv.version;
+    const prevBundleVersion = platformEnv.bundleVersion;
+    const fullSha = 'a'.repeat(64);
+    const oldDiffSha = 'b'.repeat(64);
+    const fixedDiffSha = 'c'.repeat(64);
+    try {
+      (platformEnv as { version: string | undefined }).version = '1.0.0';
+      (platformEnv as { bundleVersion: string | undefined }).bundleVersion =
+        '59';
+
+      // 1. Active downloadPackage + server replaces diff metadata:
+      // explicit retry refresh must return the replacement diff and keep status.
+      resetAtom({
+        latestVersion: '1.0.0',
+        jsBundleVersion: '60',
+        status: EAppUpdateStatus.downloadPackage,
+        updateStrategy: EUpdateStrategy.seamless,
+        jsBundle: {
+          downloadUrl: 'https://cdn.onekey.so/full-60.zip?sig=old',
+          sha256: fullSha,
+          signature: 'full-sig',
+          diffDownloadUrl: 'https://cdn.onekey.so/diff-60-old.zip?sig=old',
+          diffFileSize: 512,
+          diffSha256: oldDiffSha,
+          diffSignature: 'diff-sig-old',
+        },
+      });
+      jest.spyOn(service, 'fetchConfig').mockResolvedValueOnce({
+        version: '1.0.0',
+        jsBundleVersion: '60',
+        updateStrategy: EUpdateStrategy.seamless,
+        jsBundle: {
+          downloadUrl: 'https://cdn.onekey.so/full-60.zip?sig=fresh',
+          sha256: fullSha,
+          signature: 'full-sig',
+          diffDownloadUrl: 'https://cdn.onekey.so/diff-60-fixed.zip?sig=fresh',
+          diffFileSize: 640,
+          diffSha256: fixedDiffSha,
+          diffSignature: 'diff-sig-fixed',
+        },
+      });
+      const replaced = await service.refreshDownloadUrlForRetry();
+      expect(replaced).toMatchObject({
+        refreshed: true,
+        jsBundleDownloadUrl: 'https://cdn.onekey.so/full-60.zip?sig=fresh',
+        jsBundleDiffDownloadUrl:
+          'https://cdn.onekey.so/diff-60-fixed.zip?sig=fresh',
+        jsBundleDiffFileSize: 640,
+        jsBundleDiffSha256: fixedDiffSha,
+        jsBundleDiffSignature: 'diff-sig-fixed',
+      });
+      expect(atomValue.status).toBe(EAppUpdateStatus.downloadPackage);
+
+      // 2. Active downloadPackage + server disables diff with unchanged full URL:
+      // explicit retry refresh must report refreshed=true so retry switches to full.
+      jest.spyOn(service, 'fetchConfig').mockResolvedValueOnce({
+        version: '1.0.0',
+        jsBundleVersion: '60',
+        updateStrategy: EUpdateStrategy.seamless,
+        jsBundle: {
+          downloadUrl: 'https://cdn.onekey.so/full-60.zip?sig=fresh',
+          sha256: fullSha,
+          signature: 'full-sig',
+        },
+      });
+      const disabled = await service.refreshDownloadUrlForRetry();
+      expect(disabled.refreshed).toBe(true);
+      expect(disabled.jsBundleDownloadUrl).toBe(
+        'https://cdn.onekey.so/full-60.zip?sig=fresh',
+      );
+      expect(disabled.jsBundleDiffDownloadUrl).toBeUndefined();
+      expect(atomValue.status).toBe(EAppUpdateStatus.downloadPackage);
+
+      // 3. Active verifyASC + server disables diff and re-signs full-bundle URL:
+      // explicit retry refresh must surface the fresh full URL while preserving
+      // verifyASC status and downloadedEvent's attempted diff identity.
+      resetAtom({
+        latestVersion: '1.0.0',
+        jsBundleVersion: '60',
+        status: EAppUpdateStatus.verifyASC,
+        updateStrategy: EUpdateStrategy.seamless,
+        jsBundle: {
+          downloadUrl: 'https://cdn.onekey.so/full-60.zip?sig=expired',
+          sha256: fullSha,
+          signature: 'full-sig',
+          diffDownloadUrl: 'https://cdn.onekey.so/diff-60-old.zip?sig=expired',
+          diffFileSize: 512,
+          diffSha256: oldDiffSha,
+          diffSignature: 'diff-sig-old',
+        },
+        downloadedEvent: {
+          latestVersion: '1.0.0',
+          bundleVersion: '60',
+          downloadUrl: 'https://cdn.onekey.so/full-60.zip?sig=expired',
+          sha256: fullSha,
+          signature: 'full-sig',
+          diffDownloadUrl: 'https://cdn.onekey.so/diff-60-old.zip?sig=expired',
+          diffSha256: oldDiffSha,
+          diffSignature: 'diff-sig-old',
+        } as any,
+      });
+      jest.spyOn(service, 'fetchConfig').mockResolvedValueOnce({
+        version: '1.0.0',
+        jsBundleVersion: '60',
+        updateStrategy: EUpdateStrategy.seamless,
+        jsBundle: {
+          downloadUrl: 'https://cdn.onekey.so/full-60.zip?sig=resigned',
+          sha256: fullSha,
+          signature: 'full-sig',
+        },
+      });
+      const verifyRefreshed = await service.refreshDownloadUrlForRetry();
+      expect(verifyRefreshed.refreshed).toBe(true);
+      expect(verifyRefreshed.jsBundleDownloadUrl).toBe(
+        'https://cdn.onekey.so/full-60.zip?sig=resigned',
+      );
+      expect(verifyRefreshed.jsBundleDiffDownloadUrl).toBeUndefined();
+      expect(atomValue.status).toBe(EAppUpdateStatus.verifyASC);
+      expect(atomValue.downloadedEvent?.diffSha256).toBe(oldDiffSha);
+
+      // 4. Subsequent ordinary poll during active download still preserves diff
+      // identity (flag did not leak) and different-target retry still refuses.
+      resetAtom({
+        latestVersion: '1.0.0',
+        jsBundleVersion: '60',
+        status: EAppUpdateStatus.downloadPackage,
+        updateStrategy: EUpdateStrategy.seamless,
+        jsBundle: {
+          downloadUrl: 'https://cdn.onekey.so/full-60.zip?sig=old',
+          sha256: fullSha,
+          signature: 'full-sig',
+          diffDownloadUrl: 'https://cdn.onekey.so/diff-60-old.zip?sig=old',
+          diffSha256: oldDiffSha,
+          diffSignature: 'diff-sig-old',
+        },
+      });
+      jest.spyOn(service, 'fetchConfig').mockResolvedValueOnce({
+        version: '1.0.0',
+        jsBundleVersion: '60',
+        updateStrategy: EUpdateStrategy.seamless,
+        jsBundle: {
+          downloadUrl: 'https://cdn.onekey.so/full-60.zip?sig=other',
+          sha256: fullSha,
+          signature: 'full-sig',
+          diffDownloadUrl: 'https://cdn.onekey.so/diff-60-fixed.zip?sig=other',
+          diffSha256: fixedDiffSha,
+          diffSignature: 'diff-sig-fixed',
+        },
+      });
+      const ordinaryPoll = await service.fetchAppUpdateInfo(true);
+      expect(ordinaryPoll.jsBundle?.diffSha256).toBe(oldDiffSha);
+
+      jest.spyOn(service, 'fetchConfig').mockResolvedValueOnce({
+        version: '1.0.0',
+        jsBundleVersion: '61',
+        updateStrategy: EUpdateStrategy.seamless,
+        jsBundle: {
+          downloadUrl: 'https://cdn.onekey.so/full-61.zip?sig=new',
+          sha256: 'd'.repeat(64),
+          signature: 'full-sig-61',
+        },
+      });
+      const differentTarget = await service.refreshDownloadUrlForRetry();
+      expect(differentTarget.refreshed).toBe(false);
+      expect(atomValue.jsBundleVersion).toBe('60');
+    } finally {
+      (platformEnv as { version: string | undefined }).version = prevVersion;
+      (platformEnv as { bundleVersion: string | undefined }).bundleVersion =
+        prevBundleVersion;
+    }
+  });
 });
