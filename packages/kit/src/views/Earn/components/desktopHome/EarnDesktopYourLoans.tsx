@@ -43,8 +43,9 @@ import { EarnRetryButton } from './EarnRetryButton';
 import {
   EarnYourLoanAmount,
   EarnYourLoanCompactCells,
+  EarnYourLoanNetApy,
   EarnYourLoansFold,
-  YOUR_LOANS_COLUMN,
+  YOUR_LOANS_CELL,
   YOUR_LOANS_COLUMN_GAP,
   isYourLoanHealthy,
   readYourLoanHealth,
@@ -71,8 +72,8 @@ const ROW_FRAME = {
 const loanCountByAccount = new Map<string, number>();
 
 // A wide row's cells: the market, what backs the loan and what it borrows
-// with their logos, the Health Factor with the server's tag before it once
-// the loan is at risk, and the chevron (D150, D158)
+// with their logos, its Net APY, the Health Factor with the server's tag
+// before it once the loan is at risk, and the chevron (D150, D158)
 function WideLoanCells({
   entry,
   ringColor,
@@ -86,7 +87,7 @@ function WideLoanCells({
   return (
     <>
       {/* One line: the network is the badge on the market's logo */}
-      <XStack flex={1} minWidth={0} ai="center" gap="$3">
+      <XStack {...YOUR_LOANS_CELL.market} ai="center" gap="$3">
         <ProtocolImage
           logoURI={market.logoURI}
           networkLogoURI={market.network.logoURI}
@@ -100,39 +101,24 @@ function WideLoanCells({
           {getBorrowMarketLabel(market)}
         </SizableText>
       </XStack>
-      <XStack
-        w={YOUR_LOANS_COLUMN.amount}
-        flexShrink={0}
-        ai="center"
-        jc="flex-end"
-        gap="$2"
-      >
+      <XStack {...YOUR_LOANS_CELL.amount} ai="center" jc="flex-end" gap="$2">
         <EarnLoanAssetLogos
           assets={position.collateralAssets}
           ringColor={ringColor}
         />
         <EarnYourLoanAmount value={position.collateralValue} />
       </XStack>
-      <XStack
-        w={YOUR_LOANS_COLUMN.amount}
-        flexShrink={0}
-        ai="center"
-        jc="flex-end"
-        gap="$2"
-      >
+      <XStack {...YOUR_LOANS_CELL.amount} ai="center" jc="flex-end" gap="$2">
         <EarnLoanAssetLogos
           assets={position.debtAssets}
           ringColor={ringColor}
         />
         <EarnYourLoanAmount value={position.debtValue} />
       </XStack>
-      <XStack
-        w={YOUR_LOANS_COLUMN.health}
-        flexShrink={0}
-        ai="center"
-        jc="flex-end"
-        gap="$2"
-      >
+      <XStack {...YOUR_LOANS_CELL.netApy} ai="center" jc="flex-end">
+        <EarnYourLoanNetApy entry={entry} />
+      </XStack>
+      <XStack {...YOUR_LOANS_CELL.health} ai="center" jc="flex-end" gap="$2">
         {health.riskStatus ? (
           <Badge badgeType={health.riskStatus.badge}>
             {health.riskStatus.tag}
@@ -148,7 +134,7 @@ function WideLoanCells({
         </SizableText>
       </XStack>
       {/* The market's card on My portfolio opens */}
-      <XStack w={YOUR_LOANS_COLUMN.chevron} flexShrink={0} jc="flex-end">
+      <XStack {...YOUR_LOANS_CELL.chevron} jc="flex-end">
         <Icon name="ChevronRightSmallOutline" size="$5" color="$iconSubdued" />
       </XStack>
     </>
@@ -200,7 +186,12 @@ function YourLoanRowSkeleton({ isWide }: { isWide: boolean }) {
   const surfaces = useEarnDesktopSurfaces();
   return (
     <XStack {...ROW_FRAME} bg={surfaces.rest}>
-      <XStack flex={1} minWidth={0} ai="center" gap="$3">
+      <XStack
+        flex={1}
+        minWidth={isWide ? YOUR_LOANS_CELL.market.minWidth : 0}
+        ai="center"
+        gap="$3"
+      >
         <Skeleton w="$9" h="$9" borderRadius="$2" />
         {isWide ? (
           <Skeleton w={120} h={16} borderRadius="$2" />
@@ -208,21 +199,25 @@ function YourLoanRowSkeleton({ isWide }: { isWide: boolean }) {
           <YStack gap="$2">
             <Skeleton w={96} h={14} borderRadius="$2" />
             <Skeleton w={72} h={12} borderRadius="$2" />
+            <Skeleton w={88} h={12} borderRadius="$2" />
           </YStack>
         )}
       </XStack>
       {isWide ? (
         <>
-          <XStack w={YOUR_LOANS_COLUMN.amount} flexShrink={0} jc="flex-end">
+          <XStack {...YOUR_LOANS_CELL.amount} jc="flex-end">
             <Skeleton w={96} h={16} borderRadius="$2" />
           </XStack>
-          <XStack w={YOUR_LOANS_COLUMN.amount} flexShrink={0} jc="flex-end">
+          <XStack {...YOUR_LOANS_CELL.amount} jc="flex-end">
             <Skeleton w={80} h={16} borderRadius="$2" />
           </XStack>
-          <XStack w={YOUR_LOANS_COLUMN.health} flexShrink={0} jc="flex-end">
+          <XStack {...YOUR_LOANS_CELL.netApy} jc="flex-end">
+            <Skeleton w={56} h={16} borderRadius="$2" />
+          </XStack>
+          <XStack {...YOUR_LOANS_CELL.health} jc="flex-end">
             <Skeleton w={40} h={16} borderRadius="$2" />
           </XStack>
-          <Stack w={YOUR_LOANS_COLUMN.chevron} flexShrink={0} />
+          <Stack {...YOUR_LOANS_CELL.chevron} />
         </>
       ) : (
         <YStack ai="flex-end" gap="$2">
@@ -257,7 +252,12 @@ function YourLoanFailedRow({
       {...ROW_FRAME}
       bg={surfaces.rest}
     >
-      <XStack flex={1} minWidth={0} ai="center" gap="$3">
+      <XStack
+        flex={1}
+        minWidth={isWide ? YOUR_LOANS_CELL.market.minWidth : 0}
+        ai="center"
+        gap="$3"
+      >
         {market ? (
           <ProtocolImage
             logoURI={market.logoURI}
@@ -277,12 +277,13 @@ function YourLoanFailedRow({
       </XStack>
       {isWide ? (
         <>
-          <Stack w={YOUR_LOANS_COLUMN.amount} flexShrink={0} />
-          <Stack w={YOUR_LOANS_COLUMN.amount} flexShrink={0} />
+          <Stack {...YOUR_LOANS_CELL.amount} />
+          <Stack {...YOUR_LOANS_CELL.amount} />
+          <Stack {...YOUR_LOANS_CELL.netApy} />
         </>
       ) : null}
       <XStack
-        w={isWide ? YOUR_LOANS_COLUMN.health : undefined}
+        w={isWide ? YOUR_LOANS_CELL.health.w : undefined}
         flexShrink={0}
         jc="flex-end"
       >
@@ -291,7 +292,7 @@ function YourLoanFailedRow({
           onRetry={onRetry}
         />
       </XStack>
-      {isWide ? <Stack w={YOUR_LOANS_COLUMN.chevron} flexShrink={0} /> : null}
+      {isWide ? <Stack {...YOUR_LOANS_CELL.chevron} /> : null}
     </XStack>
   );
 }
@@ -307,26 +308,30 @@ function YourLoansLabels() {
   );
   return (
     <XStack h="$8" ai="center" gap={YOUR_LOANS_COLUMN_GAP} px="$4" mt="$3">
-      <Stack flex={1} />
-      <Stack w={YOUR_LOANS_COLUMN.amount} flexShrink={0}>
+      <Stack {...YOUR_LOANS_CELL.market} />
+      <Stack {...YOUR_LOANS_CELL.amount}>
         {label(ETranslations.defi_collateral)}
       </Stack>
-      <Stack w={YOUR_LOANS_COLUMN.amount} flexShrink={0}>
+      <Stack {...YOUR_LOANS_CELL.amount}>
         {label(ETranslations.wallet_defi_asset_type_borrowed)}
       </Stack>
-      <Stack w={YOUR_LOANS_COLUMN.health} flexShrink={0}>
+      <Stack {...YOUR_LOANS_CELL.netApy}>
+        {label(ETranslations.defi_net_apy)}
+      </Stack>
+      <Stack {...YOUR_LOANS_CELL.health}>
         {label(ETranslations.defi_health_factor)}
       </Stack>
-      <Stack w={YOUR_LOANS_COLUMN.chevron} flexShrink={0} />
+      <Stack {...YOUR_LOANS_CELL.chevron} />
     </XStack>
   );
 }
 
 /**
  * The account's loans above the Loans list, a row per market it borrows in:
- * the market, then what backs its loans, what is borrowed and the Health
- * Factor, written as the Loans window writes the position, the Health Factor
- * in the Borrow page's words. A row opens that market's card on My portfolio,
+ * the market, then what backs its loans, what is borrowed, its Net APY and
+ * the Health Factor, written as the Loans window writes the position, the
+ * Net APY as My portfolio's card does and the Health Factor in the Borrow
+ * page's words. A row opens that market's card on My portfolio,
  * where its rows withdraw, repay and set collateral
  * (useEarnDesktopOpenYourLoan). Nothing shows without a loan
  */
@@ -424,7 +429,10 @@ function BasicEarnDesktopYourLoans({
 }: IEarnDesktopYourLoansProps) {
   const earnCopy = useEarnDesktopHomeCopy();
   const media = useMedia();
-  const isWide = media.gtMd;
+  // Columns from a window of 1024, the desktop app's narrowest: there the
+  // market keeps room for its name beside the five columns. Narrower, each
+  // loan takes the phone's lines
+  const isWide = media.gtLg;
 
   const { leading, failed, healthy, pendingCount, folded, easeKey } =
     useEarnYourLoansEntries({

@@ -17,6 +17,7 @@ import type { IEarnDesktopAccountMarket } from '../desktopHome/useEarnDesktopHom
 type IBoxProps = {
   children?: ReactNode;
   testID?: string;
+  color?: string;
   onPress?: () => void;
 };
 
@@ -24,9 +25,9 @@ let mockHideValue = false;
 let mockList: Record<string, unknown> = {};
 
 jest.mock('@onekeyhq/components', () => {
-  const Box = ({ children, testID, onPress }: IBoxProps) => (
+  const Box = ({ children, testID, color, onPress }: IBoxProps) => (
     // oxlint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events
-    <div data-testid={testID} onClick={onPress}>
+    <div data-testid={testID} data-color={color} onClick={onPress}>
       {children}
     </div>
   );
@@ -169,6 +170,8 @@ jest.mock('../desktopHome/earnDesktopHome.utils', () => ({
     collateralValue: 0,
     debtValue: reserves.debtValue,
   }),
+  formatLoanPositionNetApy: (reserves?: { netApy?: string }) =>
+    reserves?.netApy,
 }));
 jest.mock('../desktopHome/earnDesktopHomeCopy', () => ({
   useEarnDesktopHomeCopy: () => ({
@@ -303,11 +306,12 @@ const loan = (
   market: typeof aaveCore,
   healthFactor: string,
   debtValue: number,
+  netApy?: string,
 ) =>
   ({
     market,
     healthFactor,
-    reserves: { debtValue },
+    reserves: { debtValue, netApy },
   }) as unknown as IEarnDesktopAccountMarket;
 const pair = {
   key: 'aave:evm--1|weth|usdc',
@@ -385,11 +389,14 @@ beforeEach(() => {
 });
 
 describe('EarnPhoneLoansTab', () => {
-  it('lists the loans with their Health Factor, the amount hidden with the eye, each opening its card in My portfolio (P401, HOME-23)', () => {
+  it('lists the loans with their Net APY and Health Factor, the amount hidden with the eye, each opening its card in My portfolio (P401, HOME-23)', () => {
     mockHideValue = true;
     const onOpenMarket = jest.fn();
     renderTab({
-      loans: [loan(aaveArbitrum, '1.65', 4.75), loan(aaveCore, '1.78', 1.5)],
+      loans: [
+        loan(aaveArbitrum, '1.65', 4.75, '-3.12%'),
+        loan(aaveCore, '1.78', 1.5, '0.85%'),
+      ],
       onOpenMarket,
     });
 
@@ -404,6 +411,15 @@ describe('EarnPhoneLoansTab', () => {
     // Hidden amounts hold for the loans too
     expect(arbitrum.textContent).toContain('****');
     expect(arbitrum.textContent).not.toContain('4.75');
+    // The rate stays in view under what is borrowed: green for a gain, a
+    // loss in the line's color (12-08)
+    expect(arbitrum.textContent).toContain(ETranslations.defi_net_apy);
+    expect(screen.getByText('-3.12%').getAttribute('data-color')).toBe(
+      '$textSubdued',
+    );
+    expect(screen.getByText('0.85%').getAttribute('data-color')).toBe(
+      '$textSuccess',
+    );
 
     fireEvent.click(core);
     expect(onOpenMarket).toHaveBeenCalledWith(aaveCore);

@@ -23,6 +23,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { getBorrowMarketLabel } from '../../../Borrow/borrowMarketDisplayName';
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
+import { withNetApyGainColor } from '../../../Borrow/components/borrowOverview.utils';
 import { resolveHealthFactorValueColor } from '../../../Borrow/components/healthFactorValueColor';
 import { ProtocolImage } from '../../../Staking/components/ProtocolDisplayShared';
 import {
@@ -32,20 +33,28 @@ import {
 import { getListFoldTiming } from '../../utils/earnListFoldTiming';
 import { getListRowMotion } from '../../utils/earnListMotion';
 
-import { readLoanHealth, summarizeLoanPosition } from './earnDesktopHome.utils';
+import {
+  formatLoanPositionNetApy,
+  readLoanHealth,
+  summarizeLoanPosition,
+} from './earnDesktopHome.utils';
 import { useEarnDesktopHomeCopy } from './earnDesktopHomeCopy';
 import { buildKeyboardPressProps } from './earnDesktopPressable';
 import { ASTERISK_DROP } from './EarnTickingTotal';
 
 import type { IEarnDesktopAccountMarket } from './useEarnDesktopHomeData';
 
-// The wide rows' columns (D150): the market takes what is left; what backs
-// the loan, what it borrows and its Health Factor stand right-aligned under
-// their labels, then the row's chevron. The fold's line keeps them (D158)
-export const YOUR_LOANS_COLUMN = {
-  amount: 220,
-  health: 160,
-  chevron: 48,
+// The wide rows' columns (D150): the market takes what is left, keeping room
+// for its name; what backs the loan, what it borrows, its Net APY and its
+// Health Factor stand right-aligned under their labels, then the row's
+// chevron. The two amounts give way as the window narrows, down to their
+// logos and figures. The labels and the fold's line keep them (D158)
+export const YOUR_LOANS_CELL = {
+  market: { flex: 1, minWidth: 148 },
+  amount: { flexBasis: 220, flexShrink: 1, minWidth: 150 },
+  netApy: { w: 112, flexShrink: 0 },
+  health: { w: 160, flexShrink: 0 },
+  chevron: { w: 48, flexShrink: 0 },
 } as const;
 export const YOUR_LOANS_COLUMN_GAP = '$3';
 
@@ -113,9 +122,40 @@ export function EarnYourLoanAmount({
 }
 
 /**
- * A loan in two lines, on a phone (P401) and in a narrow window: the market
- * and what is borrowed in it; its Health Factor, with the server's tag where
- * the label was once the loan is at risk (P507)
+ * A loan's Net APY as its card on My portfolio writes it
+ * (formatLoanPositionNetApy): green for a gain; a loss in the color of the
+ * text around it, the normal cost of a loan, as the Loans list writes it
+ * (12-08); a dash without a figure
+ */
+export function EarnYourLoanNetApy({
+  entry,
+  size = '$bodyLgMedium',
+  color,
+}: {
+  entry: IEarnDesktopAccountMarket;
+  size?: '$bodyLgMedium' | '$bodyMd';
+  /** The color of the text around it, for all but a gain */
+  color?: ColorTokens;
+}) {
+  const text = formatLoanPositionNetApy(entry.reserves);
+  const isGain =
+    withNetApyGainColor(text ? { text } : undefined)?.color === '$textSuccess';
+  return (
+    <SizableText
+      size={size}
+      color={isGain ? '$textSuccess' : color}
+      numberOfLines={1}
+      fontVariant={['tabular-nums']}
+    >
+      {text ?? '–'}
+    </SizableText>
+  );
+}
+
+/**
+ * A loan in three lines, on a phone (P401) and in a narrow window: the
+ * market, what is borrowed in it and its Net APY; its Health Factor, with the
+ * server's tag where the label was once the loan is at risk (P507)
  */
 export function EarnYourLoanCompactCells({
   entry,
@@ -153,6 +193,21 @@ export function EarnYourLoanCompactCells({
             color="$textSubdued"
           />
         </XStack>
+        <XStack ai="center" gap="$1" minWidth={0}>
+          <SizableText
+            size="$bodyMd"
+            color="$textSubdued"
+            numberOfLines={1}
+            flexShrink={0}
+          >
+            {intl.formatMessage({ id: ETranslations.defi_net_apy })}
+          </SizableText>
+          <EarnYourLoanNetApy
+            entry={entry}
+            size="$bodyMd"
+            color="$textSubdued"
+          />
+        </XStack>
       </YStack>
       <YStack ai="flex-end" flexShrink={0}>
         <SizableText
@@ -180,7 +235,8 @@ export function EarnYourLoanCompactCells({
 /**
  * The healthy loans past the first five rows (splitYourLoans) under one line
  * (D157, D158, P506, P507): how many, what they hold and owe under the
- * columns when wide, and that they are healthy. The line is the group's
+ * columns when wide (Net APYs don't add up, so theirs stays empty), and that
+ * they are healthy. The line is the group's
  * header, not a row: open or closed it keeps its place and shape, its chevron
  * turns, and the loans unfold under it as the holdings' further rows and My
  * portfolio's groups do (EarnFormFold; D159, P508)
@@ -232,7 +288,12 @@ export function EarnYourLoansFold({
         onPress={toggle}
         {...buildKeyboardPressProps(toggle, 2)}
       >
-        <XStack flex={1} minWidth={0} ai="center" gap="$3">
+        <XStack
+          flex={1}
+          minWidth={isWide ? YOUR_LOANS_CELL.market.minWidth : 0}
+          ai="center"
+          gap="$3"
+        >
           {/* In the logos' column: the chevron turns from › to ⌄ */}
           <XStack w="$9" flexShrink={0} jc="center">
             <Stack
@@ -255,24 +316,25 @@ export function EarnYourLoansFold({
         </XStack>
         {isWide ? (
           <>
-            <XStack w={YOUR_LOANS_COLUMN.amount} flexShrink={0} jc="flex-end">
+            <XStack {...YOUR_LOANS_CELL.amount} jc="flex-end">
               <EarnYourLoanAmount
                 value={collateralValue}
                 size="$bodyMdMedium"
                 color="$textSubdued"
               />
             </XStack>
-            <XStack w={YOUR_LOANS_COLUMN.amount} flexShrink={0} jc="flex-end">
+            <XStack {...YOUR_LOANS_CELL.amount} jc="flex-end">
               <EarnYourLoanAmount
                 value={debtValue}
                 size="$bodyMdMedium"
                 color="$textSubdued"
               />
             </XStack>
+            <Stack {...YOUR_LOANS_CELL.netApy} />
           </>
         ) : null}
         <XStack
-          w={isWide ? YOUR_LOANS_COLUMN.health : undefined}
+          w={isWide ? YOUR_LOANS_CELL.health.w : undefined}
           flexShrink={0}
           jc="flex-end"
         >
@@ -286,7 +348,7 @@ export function EarnYourLoansFold({
             })}
           </SizableText>
         </XStack>
-        {isWide ? <Stack w={YOUR_LOANS_COLUMN.chevron} flexShrink={0} /> : null}
+        {isWide ? <Stack {...YOUR_LOANS_CELL.chevron} /> : null}
       </XStack>
       <EarnFormFold shows={isOpen} {...getListFoldTiming(isOpen, reduceMotion)}>
         <YStack gap={gap}>

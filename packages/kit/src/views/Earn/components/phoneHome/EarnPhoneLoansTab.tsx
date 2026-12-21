@@ -70,10 +70,10 @@ const NETWORK_TRIGGER_PROPS = {
 } as const;
 
 /**
- * One row per loan (P401): the market, what is borrowed in it, and its
- * Health Factor in the Borrow page's color, the server's tag under it once
- * the loan is at risk (P507). The row opens the market's card in My
- * portfolio, which holds the collateral (P152, P160)
+ * One row per loan (P401): the market, what is borrowed in it and its Net
+ * APY, and its Health Factor in the Borrow page's color, the server's tag
+ * under it once the loan is at risk (P507). The row opens the market's card
+ * in My portfolio, which holds the collateral (P152, P160)
  */
 function BasicLoanRow({
   entry,
@@ -107,6 +107,7 @@ function LoanRowSkeleton() {
       <YStack flex={1} gap="$2">
         <Skeleton w={96} h={14} borderRadius="$2" />
         <Skeleton w={72} h={12} borderRadius="$2" />
+        <Skeleton w={88} h={12} borderRadius="$2" />
       </YStack>
       <YStack ai="flex-end" gap="$2">
         <Skeleton w={40} h={14} borderRadius="$2" />

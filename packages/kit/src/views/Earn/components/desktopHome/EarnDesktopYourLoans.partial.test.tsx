@@ -2,6 +2,8 @@
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+
 import { EarnDesktopYourLoans } from './EarnDesktopYourLoans';
 
 import type { IEarnDesktopAccountMarket } from './useEarnDesktopHomeData';
@@ -22,14 +24,16 @@ jest.mock('@onekeyhq/components', () => {
   const Box = ({
     children,
     testID,
+    color,
     onPress,
   }: {
     children?: React.ReactNode;
     testID?: string;
+    color?: string;
     onPress?: () => void;
   }) => (
     // oxlint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events
-    <div data-testid={testID} onClick={onPress}>
+    <div data-testid={testID} data-color={color} onClick={onPress}>
       {children}
     </div>
   );
@@ -54,7 +58,7 @@ jest.mock('@onekeyhq/components', () => {
     XStack: Box,
     YStack: Box,
     getFontSize: () => 14,
-    useMedia: () => ({ gtMd: mockIsWide }),
+    useMedia: () => ({ gtLg: mockIsWide }),
   };
 });
 jest.mock('react-native-reanimated', () => ({ useReducedMotion: () => true }));
@@ -143,6 +147,8 @@ jest.mock('./earnDesktopHome.utils', () => ({
     debtValue: 1,
   }),
   readLoanHealth: (healthFactor?: unknown) => mockReadLoanHealth(healthFactor),
+  formatLoanPositionNetApy: (reserves?: { netApy?: string }) =>
+    reserves?.netApy,
 }));
 
 const makeMarket = (name: string, marketAddress = `0x${name}`) => ({
@@ -153,8 +159,12 @@ const makeMarket = (name: string, marketAddress = `0x${name}`) => ({
   logoURI: '',
   network: { networkId: 'evm--1', name: 'Ethereum', logoURI: '' },
 });
-const makeLoan = (name: string, healthFactor?: string) =>
-  ({ market: makeMarket(name), healthFactor }) as IEarnDesktopAccountMarket;
+const makeLoan = (name: string, healthFactor?: string, netApy?: string) =>
+  ({
+    market: makeMarket(name),
+    healthFactor,
+    reserves: netApy ? { netApy } : undefined,
+  }) as unknown as IEarnDesktopAccountMarket;
 const entry = makeLoan('Aave');
 
 beforeEach(() => {
@@ -183,7 +193,11 @@ const readFactors = () => {
 };
 const healthyLoans = (count: number) =>
   Array.from({ length: count }, (_, index) =>
-    makeLoan(`Loan ${index + 1}`, (1.6 + index / 10).toFixed(2)),
+    makeLoan(
+      `Loan ${index + 1}`,
+      (1.6 + index / 10).toFixed(2),
+      `-${(2 + index / 10).toFixed(2)}%`,
+    ),
   );
 
 it('keeps a successful loan visible while another market remains unresolved', () => {
@@ -418,6 +432,8 @@ it.each([false, true])(
     // Wide, the line totals what the folded loans hold and owe under the
     // columns; narrow, it has no columns
     expect(screen.queryAllByText('$3')).toHaveLength(isWide ? 2 : 0);
+    // Net APYs don't add up: the line leaves their column empty
+    expect(line.textContent).not.toContain('%');
 
     fireEvent.click(line);
     names.forEach((name) => expect(screen.getByText(name)).toBeTruthy());
@@ -457,3 +473,38 @@ it('never folds a loan at risk, which leads with its tag', () => {
     screen.getByTestId('earn-desktop-your-loans-more').textContent,
   ).toContain('3 more');
 });
+
+it.each([false, true])(
+  "writes each loan's Net APY as its card on My portfolio does, green for a gain only (wide: %s)",
+  (isWide) => {
+    mockIsWide = isWide;
+    // A rate, not an amount: it stays in view with the amounts hidden
+    mockHideValue = true;
+    render(
+      <EarnDesktopYourLoans
+        loans={[
+          makeLoan('Gain', '1.5', '2.35%'),
+          makeLoan('Cost', '1.5', '-4.10%'),
+          makeLoan('Unread', '1.5'),
+        ]}
+        isLoaded
+        hasError={false}
+        accountScope={`net-apy-${String(isWide)}`}
+        onOpenMarket={() => undefined}
+      />,
+    );
+    expect(screen.getByText('2.35%').getAttribute('data-color')).toBe(
+      '$textSuccess',
+    );
+    // A loss is the normal cost of a loan, in the color of the text around
+    // it: red is left for what is at risk (12-08)
+    expect(screen.getByText('-4.10%').getAttribute('data-color')).toBe(
+      isWide ? null : '$textSubdued',
+    );
+    expect(screen.getAllByText('–')).toHaveLength(1);
+    // Wide, the label stands once over its column; narrow, every loan says it
+    expect(screen.getAllByText(ETranslations.defi_net_apy)).toHaveLength(
+      isWide ? 1 : 3,
+    );
+  },
+);
