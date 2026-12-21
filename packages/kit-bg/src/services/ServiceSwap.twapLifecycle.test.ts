@@ -498,6 +498,56 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     ]);
   });
 
+  it('preserves cowEventId across draft recovery and subsequent refreshes without an ID', async () => {
+    const validEventId = '7'.repeat(75);
+    const local = verifiedOrder();
+    const state = local.lastState ?? buildServerState();
+    const draft = { ...local, createTxId: '', isBroadcasted: false };
+    const { service, post, proxyRPCCall } = createService([draft]);
+    proxyRPCCall.mockResolvedValue([createReceipt(local)]);
+
+    post.mockResolvedValueOnce({
+      data: {
+        data: [
+          buildRemoteOrder(local, {
+            ...state,
+            cowEventId: validEventId,
+          }),
+        ],
+      },
+    });
+    const [recovered] = await service.refreshTwapOrders(scope);
+    expect(recovered.isBroadcasted).toBe(true);
+    expect(recovered.cowEventId).toBe(validEventId);
+
+    post.mockResolvedValueOnce({
+      data: {
+        data: [buildRemoteOrder(local, { ...state, cowEventId: undefined })],
+      },
+    });
+    const [refreshed] = await service.refreshTwapOrders(scope);
+    expect(refreshed.cowEventId).toBe(validEventId);
+  });
+
+  it('preserves a valid cowEventId stored only in lastState when a refresh omits it', async () => {
+    const validEventId = '8'.repeat(75);
+    const local = verifiedOrder();
+    const state = local.lastState ?? buildServerState();
+    const cached = {
+      ...local,
+      cowEventId: undefined,
+      lastState: { ...state, cowEventId: validEventId },
+    };
+    const { service, post } = createService([cached]);
+    post.mockResolvedValueOnce({
+      data: {
+        data: [buildRemoteOrder(local, { ...state, cowEventId: '../invalid' })],
+      },
+    });
+    const [refreshed] = await service.refreshTwapOrders(scope);
+    expect(refreshed.cowEventId).toBe(validEventId);
+  });
+
   it('sends the locally derived hash to /swap/v1/cancel-twap-orders and supports silent fee estimation', async () => {
     const order = verifiedOrder();
     const expectedHash = order.cowTwapHash;

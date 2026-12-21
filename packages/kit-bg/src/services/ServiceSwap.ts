@@ -7207,6 +7207,10 @@ export default class ServiceSwap extends ServiceBase {
                     isBroadcasted: true,
                     createTxId: indexed.createTxId,
                     createTxStatus: ESwapTxHistoryStatus.SUCCESS,
+                    cowEventId:
+                      indexed.cowEventId ??
+                      normalizeSwapTwapCowEventId(latest.cowEventId) ??
+                      normalizeSwapTwapCowEventId(latest.lastState?.cowEventId),
                     lastState: indexed.lastState,
                     everActiveOnChain: indexed.everActiveOnChain,
                     lastStateUpdatedAt: indexed.lastStateUpdatedAt,
@@ -7247,7 +7251,10 @@ export default class ServiceSwap extends ServiceBase {
                   twapSalt: latest.twapSalt || indexed.twapSalt,
                   twapStaticInput:
                     latest.twapStaticInput || indexed.twapStaticInput,
-                  cowEventId: indexed.cowEventId || latest.cowEventId,
+                  cowEventId:
+                    indexed.cowEventId ??
+                    normalizeSwapTwapCowEventId(latest.cowEventId) ??
+                    normalizeSwapTwapCowEventId(latest.lastState?.cowEventId),
                   createTxId: latest.createTxId || indexed.createTxId,
                   everActiveOnChain:
                     latest.everActiveOnChain || indexed.everActiveOnChain,
