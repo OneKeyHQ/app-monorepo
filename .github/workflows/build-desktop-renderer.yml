@@ -324,9 +324,20 @@ jobs:
           cd apps/desktop
           node scripts/finalize-renderer-assets.js
 
+      - name: Checkout workflow OTA provenance helper
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          path: .ota-workflow-scripts
+          sparse-checkout: development/scripts
+          fetch-depth: 1
+          persist-credentials: false
+
       - name: Export build metadata
         id: export-metadata
         run: |
+          set -euo pipefail
+          trap 'rm -rf .ota-workflow-scripts' EXIT
           echo "build_number=$BUILD_NUMBER" >> $GITHUB_OUTPUT
           echo "build_bundle_version=$BUILD_BUNDLE_VERSION" >> $GITHUB_OUTPUT
           echo "build_app_version=$BUILD_APP_VERSION" >> $GITHUB_OUTPUT
@@ -334,7 +345,7 @@ jobs:
           const fs = require('node:fs');
           const {
             computeDesktopRendererPackageSha256,
-          } = require('./development/scripts/archive-ota-base-bundle');
+          } = require('./.ota-workflow-scripts/development/scripts/archive-ota-base-bundle');
           const rendererPackageSha256 = computeDesktopRendererPackageSha256(
             './apps/desktop/app/build',
           );

@@ -372,20 +372,23 @@ function packWhitelistedBaseBundleTar(bundleStageDir, archiveOutPath) {
     const split = splitUstarPath(rel);
     if (split.needsPax) {
       const paxData = encodePaxPathRecord(rel);
-      const fallbackName = path.posix
-        .basename(rel)
-        .slice(0, 90)
-        .replace(/[^\x20-\x7e]/g, '_');
+      const paxPrefix = 'PaxHeaders/';
+      const maxPaxFallbackBytes = 100 - paxPrefix.length;
+      const fallbackName =
+        path.posix
+          .basename(rel)
+          .replace(/[^\x20-\x7e]/g, '_')
+          .slice(0, maxPaxFallbackBytes) || 'entry';
       tarChunks.push(
         buildUstarHeader({
-          name: `PaxHeaders/${fallbackName || 'entry'}`,
+          name: `${paxPrefix}${fallbackName}`,
           size: paxData.length,
           mode: 0o644,
           typeflag: 'x',
         }),
         padTarBlock(paxData),
         buildUstarHeader({
-          name: fallbackName || 'entry',
+          name: fallbackName,
           size: content.length,
           mode: 0o644,
           typeflag: '0',
@@ -830,9 +833,20 @@ function verifyDesktopReleaseRun({
   }
 
   const jobsResp = ghApiJson(
-    `repos/${expectedRepo}/actions/runs/${normalizedRunId}/jobs?per_page=100`,
+    `repos/${expectedRepo}/actions/runs/${normalizedRunId}/jobs?filter=all&per_page=100`,
   );
-  const jobs = Array.isArray(jobsResp?.jobs) ? jobsResp.jobs : [];
+  const allJobs = Array.isArray(jobsResp?.jobs) ? jobsResp.jobs : [];
+  const latestJobByName = new Map();
+  for (const job of allJobs) {
+    if (typeof job?.name === 'string' && job.name) {
+      const attempt = Number(job.run_attempt ?? 1);
+      const prev = latestJobByName.get(job.name);
+      if (!prev || attempt >= Number(prev.run_attempt ?? 1)) {
+        latestJobByName.set(job.name, job);
+      }
+    }
+  }
+  const jobs = [...latestJobByName.values()];
   const hasSucceededRendererJob = jobs.some(
     (job) =>
       typeof job?.name === 'string' &&

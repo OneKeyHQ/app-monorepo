@@ -451,15 +451,24 @@ test('verifyDesktopReleaseRun enforces protected branch, allows pinned ancestor 
         });
       }
       if (endpoint.includes('/jobs')) {
+        assert.match(endpoint, /filter=all/);
         return JSON.stringify({
           jobs: overrides.jobs || [
             {
               name: 'renderer / build-renderer (24.x)',
+              run_attempt: 1,
               status: 'completed',
               conclusion: 'success',
             },
             {
               name: 'package-mac (24.x)',
+              run_attempt: 1,
+              status: 'completed',
+              conclusion: 'failure',
+            },
+            {
+              name: 'package-mac (24.x)',
+              run_attempt: 2,
               status: 'completed',
               conclusion: 'success',
             },
@@ -544,7 +553,7 @@ test('verifyDesktopReleaseRun enforces protected branch, allows pinned ancestor 
     /does not contain source_commit/,
   );
 
-  // 5. Missing build-renderer or packaging job is rejected.
+  // 5. Missing build-renderer or packaging job is rejected, as is a later failed attempt.
   assert.throws(
     () =>
       verifyDesktopReleaseRun({
@@ -555,6 +564,7 @@ test('verifyDesktopReleaseRun enforces protected branch, allows pinned ancestor 
           jobs: [
             {
               name: 'renderer / build-renderer (24.x)',
+              run_attempt: 1,
               status: 'completed',
               conclusion: 'success',
             },
@@ -563,6 +573,111 @@ test('verifyDesktopReleaseRun enforces protected branch, allows pinned ancestor 
       }),
     /desktop packaging job/,
   );
+
+  assert.throws(
+    () =>
+      verifyDesktopReleaseRun({
+        runId: '9001',
+        sourceCommit: pinnedCommitSha,
+        repo,
+        execFileSyncImpl: makeMockGh({
+          jobs: [
+            {
+              name: 'renderer / build-renderer (24.x)',
+              run_attempt: 1,
+              status: 'completed',
+              conclusion: 'success',
+            },
+            {
+              name: 'renderer / build-renderer (24.x)',
+              run_attempt: 2,
+              status: 'completed',
+              conclusion: 'failure',
+            },
+            {
+              name: 'package-mac (24.x)',
+              run_attempt: 2,
+              status: 'completed',
+              conclusion: 'success',
+            },
+          ],
+        }),
+      }),
+    /build-renderer job/,
+  );
+});
+
+test('packWhitelistedBaseBundleTar handles >100-byte ASCII basenames via PAX header within 100-byte ustar field', () =>
+  withTempDir((tmpDir) => {
+    const rendererDir = path.join(tmpDir, 'renderer');
+    fs.mkdirSync(path.join(rendererDir, 'assets'), { recursive: true });
+    fs.writeFileSync(path.join(rendererDir, 'index.html'), '<html>ok</html>');
+    const longBasename = `${'x'.repeat(105)}.png`;
+    assert.ok(Buffer.byteLength(longBasename, 'utf8') > 100);
+    const payload = 'over-100-byte-basename-payload';
+    fs.writeFileSync(path.join(rendererDir, 'assets', longBasename), payload);
+
+    let capturedTarGz;
+    const res = archiveDesktopBase({
+      appVersion: '6.9.0',
+      rendererDir,
+      sourceCommit: VALID_COMMIT,
+      buildId: 'gh-run-pax-101',
+      buildNumber: '1',
+      execFileSyncImpl: (cmd, args, opts) => {
+        assert.equal(cmd, 'oras');
+        if (args[0] === 'pull') {
+          const err = new Error('not found');
+          err.stderr = 'manifest unknown';
+          throw err;
+        }
+        capturedTarGz = fs.readFileSync(
+          path.join(opts.cwd, 'base-bundle.tar.gz'),
+        );
+        return `Digest: sha256:${'f'.repeat(64)}\n`;
+      },
+    });
+    assert.equal(res.pushed, true);
+    assert.ok(capturedTarGz && capturedTarGz.length > 0);
+
+    const tarPath = path.join(tmpDir, 'out.tar.gz');
+    const extractDir = path.join(tmpDir, 'extracted');
+    fs.writeFileSync(tarPath, capturedTarGz);
+    fs.mkdirSync(extractDir, { recursive: true });
+    execFileSync('tar', ['-xzf', tarPath, '-C', extractDir], {
+      stdio: 'pipe',
+    });
+    assert.equal(
+      fs.readFileSync(
+        path.join(extractDir, 'build', 'assets', longBasename),
+        'utf8',
+      ),
+      payload,
+    );
+  }));
+
+test('build-desktop-renderer loads OTA provenance helper from workflow revision checkout rather than pinned source tree', () => {
+  const wf = YAML.parse(
+    fs.readFileSync(
+      path.join(REPO_ROOT, '.github/workflows/build-desktop-renderer.yml'),
+      'utf8',
+    ),
+  );
+  const steps = wf.jobs['build-renderer'].steps;
+  const helperCheckout = steps.find(
+    (s) => s.name === 'Checkout workflow OTA provenance helper',
+  );
+  const exportMeta = steps.find((s) => s.name === 'Export build metadata');
+  assert.ok(helperCheckout);
+  assert.match(String(helperCheckout.with.ref), /github\.sha/);
+  assert.equal(helperCheckout.with.path, '.ota-workflow-scripts');
+  assert.equal(helperCheckout.with['sparse-checkout'], 'development/scripts');
+  assert.equal(helperCheckout.with['persist-credentials'], false);
+  assert.match(
+    String(exportMeta.run),
+    /\.\/\.ota-workflow-scripts\/development\/scripts\/archive-ota-base-bundle/,
+  );
+  assert.match(String(exportMeta.run), /rm -rf \.ota-workflow-scripts/);
 });
 
 test('archiveDesktopBase verifies rendererPackageSha256 digest binding and rejects tag refs under requireProtectedProvenance', () =>
