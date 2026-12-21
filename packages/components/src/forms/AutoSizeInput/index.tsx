@@ -21,7 +21,11 @@ import { SizableText } from '../../primitives/SizeableText';
 import { Stack } from '../../primitives/Stack';
 import { webFontFamily } from '../../utils/webFontFamily';
 
-import { exceedsEditPrecision, formatAmountInput } from './amountEditor';
+import {
+  acceptsAmountText,
+  exceedsEditPrecision,
+  formatAmountInput,
+} from './amountEditor';
 import {
   estimateTextWidthPx,
   sanitizeAmountInputText,
@@ -247,7 +251,9 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
 
     const handleLocalizedText = useCallback(
       (text: string) => {
-        const sanitizedText = sanitizeAmountInputText(text);
+        const sanitizedText = acceptsAmountText(text, keyboardType)
+          ? sanitizeAmountInputText(text)
+          : undefined;
         const accepted =
           sanitizedText !== undefined && acceptAmount(sanitizedText);
         if (platformEnv.isNativeIOS) {
@@ -266,7 +272,7 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
         }
         return accepted;
       },
-      [acceptAmount, clearForceWriteBackTimer],
+      [acceptAmount, clearForceWriteBackTimer, keyboardType],
     );
 
     const focusKeypad = useCallback<

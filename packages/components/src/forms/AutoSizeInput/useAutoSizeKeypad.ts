@@ -4,6 +4,7 @@ import { callback as nitroCallback } from 'react-native-nitro-modules';
 
 import {
   type IAmountKeypadKey,
+  acceptsAmountText,
   formatAmountInput,
   getAppDecimalSeparator,
   isAmountDecimalKey,
@@ -42,19 +43,25 @@ function forwardKeypadInput(
 export function useAutoSizeKeypad({
   value,
   editor,
+  keyboardType,
   animation,
   enabled,
   onExternalInput,
 }: {
   value: string;
   editor?: IAmountEditor;
+  keyboardType?: string;
   enabled: boolean;
   animation?: 'typing' | 'instant';
   onExternalInput?: (input: IAutoSizeExternalInput) => void;
 }) {
   const input = editor && onExternalInput;
   const reset = input ? editor?.reset : undefined;
-  const canEdit = useAmountEditSession(enabled && Boolean(input), reset);
+  const canEdit = useAmountEditSession(
+    enabled && Boolean(input),
+    reset,
+    keyboardType,
+  );
   useLayoutEffect(() => reset, [reset]);
   return {
     // Native consumes this once on entry. Subsequent taps own the live range.
@@ -87,7 +94,8 @@ export function useAutoSizeKeypad({
         : undefined,
     onKeypadInput: input
       ? wrapCallback((text: string, paste: boolean) => {
-          if (canEdit()) forwardKeypadInput(text, paste, input);
+          if (canEdit() && acceptsAmountText(text, keyboardType))
+            forwardKeypadInput(text, paste, input);
         })
       : undefined,
   };

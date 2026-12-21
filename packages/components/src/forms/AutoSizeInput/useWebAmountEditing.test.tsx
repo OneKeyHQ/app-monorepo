@@ -15,6 +15,7 @@ jest.mock('@onekeyhq/shared/src/locale/appLocale', () => ({
 
 function Field({
   initial,
+  keyboardType,
   locked = false,
   refuse = false,
   round = false,
@@ -22,6 +23,7 @@ function Field({
   onCommit,
 }: {
   initial: string;
+  keyboardType?: 'number-pad' | 'decimal-pad';
   locked?: boolean;
   refuse?: boolean;
   round?: boolean;
@@ -32,6 +34,7 @@ function Field({
   const { container, handleText } = useWebAmountEditing({
     value: formatAmountInput(value),
     editable: !locked,
+    keyboardType,
     maxDecimals: round ? undefined : 2,
     trimExcessZeros: true,
     commitIdenticalPaste,
@@ -672,3 +675,49 @@ it('never replays a localized undo entry after switching regions', () => {
     appLocale.intl.locale = original;
   }
 });
+
+it.each(['en-US', 'de'])(
+  'rejects non-digits before parsing a number-pad paste in %s',
+  (locale) => {
+    const previous = appLocale.intl.locale;
+    appLocale.intl.locale = locale;
+    try {
+      const onCommit = jest.fn();
+      const view = render(
+        <Field initial="123" keyboardType="number-pad" onCommit={onCommit} />,
+      );
+      const input = view.getByRole('textbox') as HTMLInputElement;
+      input.setSelectionRange(1, 2);
+      for (const text of [
+        '1,5',
+        '1.5',
+        '1,000',
+        '1.000',
+        '1 000',
+        '.',
+        ',',
+        '-1',
+        '12 sats',
+      ]) {
+        expect(paste(input, text)).toBe(false);
+        expect(read(input)).toEqual(['123', 1, 2]);
+      }
+      insert(input, ',');
+      insert(input, '.');
+      expect(read(input)).toEqual(['123', 1, 2]);
+      expect(onCommit).not.toHaveBeenCalled();
+      // Unmodified digits use the browser's normal paste and input events.
+      expect(paste(input, '05')).toBe(true);
+      fireEvent.input(input, { target: { value: '1053' } });
+      expect(input.value).toBe('1053');
+      view.rerender(
+        <Field initial="123" keyboardType="decimal-pad" onCommit={onCommit} />,
+      );
+      input.select();
+      for (const key of '1.5') insert(input, key);
+      expect(onCommit).toHaveBeenLastCalledWith('1.5');
+    } finally {
+      appLocale.intl.locale = previous;
+    }
+  },
+);

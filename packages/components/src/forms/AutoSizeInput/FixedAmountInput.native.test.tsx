@@ -368,3 +368,59 @@ it('keeps the latest controlled iOS value after a grouped system paste', () => {
     jest.useRealTimers();
   }
 });
+
+it('validates raw number-pad system edits before removing separators', () => {
+  const change = jest.fn();
+  render(
+    <AutoSizeInput
+      value="12"
+      keyboardType="number-pad"
+      onChangeText={change}
+    />,
+  );
+  act(() => {
+    for (const text of ['1,5', '1,000', '1.0', '1 000', '12.']) {
+      mockField.onChangeText?.(text);
+    }
+  });
+  expect(change).not.toHaveBeenCalled();
+  act(() => mockField.onChangeText?.('15'));
+  act(() => mockField.onChangeText?.(''));
+  expect(change.mock.calls).toEqual([['15'], ['']]);
+});
+
+it('rejects raw separators before external keypad dispatch and expires edits on a unit switch', () => {
+  const input = jest.fn();
+  const { result } = renderHook(() => useAmountEditor('12'));
+  const field = (keyboardType: 'number-pad' | 'decimal-pad') => (
+    <AutoSizeInput
+      value="12"
+      editable={false}
+      editor={result.current}
+      keyboardType={keyboardType}
+      onExternalInput={input}
+    />
+  );
+  const view = render(field('decimal-pad'));
+  const previous = mockField.onKeypadInput;
+  view.rerender(field('number-pad'));
+  act(() => {
+    previous?.('1,5', true);
+    mockField.onKeypadSelection?.('12', 0, 1);
+    for (const text of ['1,5', '1.0', '1,000', ',', '.'])
+      mockField.onKeypadInput?.(text, true);
+    mockField.onKeypadInput?.('.', false);
+  });
+  expect(input).not.toHaveBeenCalled();
+  act(() => {
+    mockField.onKeypadInput?.('15', true);
+    mockField.onKeypadInput?.('', false);
+  });
+  expect(input.mock.calls).toEqual([
+    [{ type: 'paste', text: '15' }],
+    [{ type: 'key', key: 'backspace' }],
+  ]);
+  view.rerender(field('decimal-pad'));
+  act(() => mockField.onKeypadInput?.('1.5', true));
+  expect(input).toHaveBeenLastCalledWith({ type: 'paste', text: '1.5' });
+});

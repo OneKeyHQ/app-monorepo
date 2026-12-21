@@ -3,6 +3,7 @@ import { useCallback, useLayoutEffect, useRef } from 'react';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 
 import {
+  acceptsAmountText,
   editAmount,
   formatAmountInput,
   getAppDecimalSeparator,
@@ -107,6 +108,7 @@ export function useWebAmountEditing({
   maxDecimals,
   trimExcessZeros,
   commitIdenticalPaste,
+  keyboardType,
   onChangeText,
 }: Pick<
   IAutoSizeFieldProps,
@@ -115,6 +117,7 @@ export function useWebAmountEditing({
   | 'maxDecimals'
   | 'trimExcessZeros'
   | 'commitIdenticalPaste'
+  | 'keyboardType'
   | 'onChangeText'
 >) {
   const container = useRef<HTMLDivElement>(null);
@@ -124,7 +127,7 @@ export function useWebAmountEditing({
   const locale = appLocale.intl.locale;
   useLayoutEffect(() => {
     edits.current = { past: [], future: [] };
-  }, [locale]);
+  }, [locale, keyboardType]);
 
   const submit = useCallback(
     (step: IStep) => {
@@ -260,9 +263,16 @@ export function useWebAmountEditing({
         if (before.start !== before.end) select(input, after);
       } else if (submit({ before, after })) history.managed = true;
     };
+    const rejectInvalidText = (event: Event, text: string) => {
+      if (acceptsAmountText(text, keyboardType)) return false;
+      event.preventDefault();
+      history.browser = undefined;
+      return true;
+    };
     const paste = (event: ClipboardEvent) => {
       if (!event.cancelable || !event.clipboardData) return;
       const text = event.clipboardData.getData('text/plain');
+      if (rejectInvalidText(event, text)) return;
       const before = snapshot(input);
       history.browser = { before };
       edit(
@@ -329,6 +339,12 @@ export function useWebAmountEditing({
         return;
       }
       const { inputType } = event;
+      if (
+        inputType === 'insertText' &&
+        event.data &&
+        rejectInvalidText(event, event.data)
+      )
+        return;
       if (inputType === 'historyUndo' || inputType === 'historyRedo') {
         restore(event, inputType === 'historyRedo');
         return;

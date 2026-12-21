@@ -1,6 +1,15 @@
 # Localized amount editing
 
-## Why the locale determines the number
+## Whole quantities
+
+With `keyboardType="number-pad"`, only ASCII digits can be entered or pasted.
+Check the original text before removing grouping marks. Otherwise an English
+`1,5` or a German `1.5` could silently become `15`. Paste `1000` without
+grouping. Deletion is allowed. This applies to ERC-1155 quantities and
+Lightning SATS. Setting decimal precision to zero alone cannot catch a
+separator that was already removed.
+
+## Why the locale determines the number for decimal fields
 
 OneKey follows the separator behavior observed in Hyperliquid's
 [BTC spot](https://app.hyperliquid.xyz/trade/BTC/USDC) and

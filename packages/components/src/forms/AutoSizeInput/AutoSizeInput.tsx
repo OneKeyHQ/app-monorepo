@@ -220,6 +220,7 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeFieldProps>(
       maxDecimals,
       trimExcessZeros,
       commitIdenticalPaste,
+      keyboardType,
       onChangeText,
     });
 

@@ -152,6 +152,7 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeFieldProps>(
     // Ordinary fields keep the system keyboard and controlled text protocol.
     const keypad = useAutoSizeKeypad({
       value,
+      keyboardType,
       editor,
       // External keypads own their lock (editable=false hides the system keyboard).
       enabled: Boolean(onExternalInput || editable),

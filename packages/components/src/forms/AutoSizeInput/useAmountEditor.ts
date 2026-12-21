@@ -39,12 +39,13 @@ type IEditState = {
 export function useAmountEditSession(
   enabled: boolean,
   scope: string | (() => void) | undefined,
+  keyboardType?: string,
 ) {
   // Never replay an edit captured under a different separator convention.
   const locale = appLocale.intl.locale;
   const session = useMemo(
-    () => ({ enabled, scope, locale }),
-    [enabled, scope, locale],
+    () => ({ enabled, scope, locale, keyboardType }),
+    [enabled, scope, locale, keyboardType],
   );
   const active = useRef<typeof session | null>(null);
   useLayoutEffect(() => {

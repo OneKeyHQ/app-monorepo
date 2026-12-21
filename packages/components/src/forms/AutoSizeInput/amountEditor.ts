@@ -176,6 +176,13 @@ export function parseKeypadAmount(text: string): string | undefined {
   return /^\d*(?:\.\d*)?$/.test(normalized) ? normalized : undefined;
 }
 
+// A number pad is for whole quantities. Check the original input before
+// locale parsing can turn an invalid quantity such as "1,5" into "15".
+// Empty text is a deletion. Decimal fields retain their locale rules.
+export function acceptsAmountText(text: string, keyboardType?: string) {
+  return keyboardType !== 'number-pad' || !/\D/.test(text);
+}
+
 export function isAmountDecimalKey(text: string) {
   return text === getAppDecimalSeparator();
 }
