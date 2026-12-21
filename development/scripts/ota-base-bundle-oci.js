@@ -515,6 +515,8 @@ function pushBaseManifest({
   project = '',
   packageSha256 = '',
   channel = '',
+  hermesBytecodeVersion = null,
+  hermesReleaseVersion = '',
   checkConflict = false,
   registry = OCI_REGISTRY,
   repository = OCI_REPOSITORY,
@@ -597,6 +599,16 @@ function pushBaseManifest({
     );
   }
   const trimmedChannel = channel ? String(channel).trim() : '';
+  const validHermesBytecodeVersion =
+    hermesBytecodeVersion !== null &&
+    hermesBytecodeVersion !== undefined &&
+    Number.isSafeInteger(Number(hermesBytecodeVersion)) &&
+    Number(hermesBytecodeVersion) > 0
+      ? Number(hermesBytecodeVersion)
+      : null;
+  const trimmedHermesReleaseVersion = hermesReleaseVersion
+    ? String(hermesReleaseVersion).trim()
+    : '';
 
   const baseRelease = {
     schemaVersion: 1,
@@ -613,6 +625,12 @@ function pushBaseManifest({
     ...(trimmedProject ? { project: trimmedProject } : {}),
     ...(trimmedPackageSha256 ? { packageSha256: trimmedPackageSha256 } : {}),
     ...(trimmedChannel ? { channel: trimmedChannel } : {}),
+    ...(validHermesBytecodeVersion !== null
+      ? { hermesBytecodeVersion: validHermesBytecodeVersion }
+      : {}),
+    ...(trimmedHermesReleaseVersion
+      ? { hermesReleaseVersion: trimmedHermesReleaseVersion }
+      : {}),
   };
 
   if (checkConflict) {

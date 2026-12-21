@@ -23,6 +23,7 @@ const {
   isIncrementalSupported,
   pushBaseManifest,
 } = require('./ota-base-bundle-oci');
+const { readHbcHeader } = require('./ota-hermes-optimize');
 
 function loadDefaultTrustedEasProjectIdentifiers() {
   try {
@@ -717,6 +718,21 @@ function archiveMobileBase({
         }
       }
     }
+    let hermesBytecodeVersion = null;
+    for (const candidateRel of [
+      'common.bundle',
+      'main.jsbundle.hbc',
+      'background.bundle',
+    ]) {
+      const candidatePath = path.join(bundleStageDir, candidateRel);
+      if (fs.existsSync(candidatePath) && fs.statSync(candidatePath).isFile()) {
+        const header = readHbcHeader(candidatePath);
+        if (header) {
+          hermesBytecodeVersion = header.bytecodeVersion;
+          break;
+        }
+      }
+    }
     return finalizeArchive({
       metadata,
       bundleStageDir,
@@ -733,6 +749,7 @@ function archiveMobileBase({
       profile: verified.profile,
       project: verified.project,
       packageSha256,
+      ...(hermesBytecodeVersion !== null ? { hermesBytecodeVersion } : {}),
     });
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

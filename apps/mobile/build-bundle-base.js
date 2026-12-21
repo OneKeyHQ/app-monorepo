@@ -1,5 +1,5 @@
 /* eslint-disable onekey/no-raw-error */
-/* cspell:ignore debugid postbuild */
+/* cspell:ignore debugid postbuild pngs */
 require('../../development/env');
 
 const { execFileSync, execSync, spawn, spawnSync } = require('child_process');
@@ -8,6 +8,15 @@ const path = require('path');
 
 const { stableStringify } = require('fast-safe-stringify');
 const fs = require('fs-extra');
+
+const {
+  optimizeAndroidDrawablePngs,
+} = require('../../development/scripts/ota-android-png-optimize');
+const {
+  compileHbcWithOptionalBaseOptimizationAsync,
+  compileHbcWithOptionalBaseOptimizationSync,
+  loadVerifiedHermesBaseContext,
+} = require('../../development/scripts/ota-hermes-optimize');
 
 const {
   SEGMENTS_INPUT_DIR,
@@ -687,6 +696,7 @@ const buildBackgroundBundle = async ({
   platform,
   buildOutputAssetPath,
   assetsOutputPath,
+  hermesBaseContext,
 }) => {
   const backgroundBundleJsPath = buildOutputAssetPath('background.bundle.js');
   const backgroundBundleHbcPath = buildOutputAssetPath('background.bundle.hbc');
@@ -708,18 +718,16 @@ const buildBackgroundBundle = async ({
   log(`build ${platform} background bundle done`);
 
   log(`build ${platform} background bundle compress to hbc`);
-  execFileSync(
-    HERMES_COMMAND,
-    [
-      '-O',
-      '-emit-binary',
-      '-output-source-map',
-      `-out=${backgroundBundleHbcPath}`,
-      backgroundBundleJsPath,
-    ],
-    { stdio: 'inherit' },
+  const bgCompile = compileHbcWithOptionalBaseOptimizationSync({
+    hermescPath: HERMES_COMMAND,
+    inputPath: backgroundBundleJsPath,
+    outPath: backgroundBundleHbcPath,
+    logicalKey: 'background.bundle',
+    baseContext: hermesBaseContext,
+  });
+  log(
+    `build ${platform} background bundle compress to hbc done (mode=${bgCompile.mode})`,
   );
-  log(`build ${platform} background bundle compress to hbc done`);
 
   composeSourceMaps({
     packagerMapPath: backgroundBundlePackagerMapPath,
@@ -810,6 +818,7 @@ const buildSegments = async ({
   buildOutputAssetPath,
   inputDir,
   outputSubdir,
+  hermesBaseContext,
 }) => {
   const segmentsInputDir = inputDir || SEGMENTS_INPUT_DIR;
   if (!fs.existsSync(segmentsInputDir)) {
@@ -825,7 +834,8 @@ const buildSegments = async ({
     return;
   }
 
-  const segmentsOutputDir = buildOutputAssetPath(outputSubdir || 'segments');
+  const resolvedOutputSubdir = outputSubdir || 'segments';
+  const segmentsOutputDir = buildOutputAssetPath(resolvedOutputSubdir);
   if (!fs.existsSync(segmentsOutputDir)) {
     fs.mkdirSync(segmentsOutputDir, { recursive: true });
   }
@@ -863,9 +873,12 @@ const buildSegments = async ({
       // Compile to HBC via spawn so concurrent segment compiles actually run
       // in parallel. execSync here would block the event loop and serialize
       // all segments regardless of the CONCURRENCY setting.
-      await runHermescAsync({
-        outPath: segHbcPath,
+      await compileHbcWithOptionalBaseOptimizationAsync({
+        hermescPath: HERMES_COMMAND,
         inputPath: segJsPath,
+        outPath: segHbcPath,
+        logicalKey: `${resolvedOutputSubdir}/${baseName}.seg.hbc`,
+        baseContext: hermesBaseContext,
       });
     }
 
@@ -1086,6 +1099,11 @@ module.exports = {
   runWithConcurrency,
   buildSegments,
   runUnionBuild,
+  // OTA optimization helpers
+  loadVerifiedHermesBaseContext,
+  compileHbcWithOptionalBaseOptimizationSync,
+  compileHbcWithOptionalBaseOptimizationAsync,
+  optimizeAndroidDrawablePngs,
   // entry helpers
   buildWebEmbed,
   // segment paths re-exports for callers that need them without re-requiring
