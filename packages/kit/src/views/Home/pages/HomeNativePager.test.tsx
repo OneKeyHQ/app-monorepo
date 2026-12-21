@@ -774,6 +774,9 @@ describe('HomePageView complete header authority', () => {
   let accountId = 'test-account';
   let validationRequired = false;
   let softwareAccountDisabled = false;
+  let activeAccountReady = true;
+  let runtimeProfileKind: 'normal' | 'travel-mode' = 'normal';
+  let lastPageBootRecoveryVisible: boolean | undefined;
   let refreshModule: typeof import('../components/PullToRefresh');
 
   beforeAll(() => {
@@ -782,6 +785,11 @@ describe('HomePageView complete header authority', () => {
     jest.isolateModules(() => {
       jest.doMock('react', () => React);
       jest.doMock('react/jsx-runtime', () => jsxRuntime);
+      const { useIOSBootRecoveryMainUIVisibility } = jest.requireActual<
+        typeof import('@onekeyhq/shared/src/modules/BootRecovery/iosBootRecoveryVisibilityContext')
+      >(
+        '@onekeyhq/shared/src/modules/BootRecovery/iosBootRecoveryVisibilityContext',
+      );
       const generic = new Proxy(
         {},
         { get: (_target, key) => host(String(key)) },
@@ -811,12 +819,19 @@ describe('HomePageView complete header authority', () => {
           fs: (value: number) => value,
           s: (value: number) => value,
           useSafeAreaInsets: () => ({ top: 24, left: 0, right: 0, bottom: 0 }),
-          Page: Object.assign(host('Page'), {
-            Body: host('Page.Body'),
-            Container: (
-              props: React.ComponentProps<typeof PageContentContainer>,
-            ) => React.createElement(PageContentContainer, props),
-          }),
+          Page: Object.assign(
+            ({ children, ...props }: { children?: React.ReactNode }) => {
+              lastPageBootRecoveryVisible =
+                useIOSBootRecoveryMainUIVisibility();
+              return React.createElement('Page', props, children);
+            },
+            {
+              Body: host('Page.Body'),
+              Container: (
+                props: React.ComponentProps<typeof PageContentContainer>,
+              ) => React.createElement(PageContentContainer, props),
+            },
+          ),
           Keyboard: { AwareScrollView: awareScrollView },
           Icon: Object.assign(host('Icon'), { prefetch: noop }),
           useScrollContentTabBarOffset: () => 48,
@@ -896,7 +911,9 @@ describe('HomePageView complete header authority', () => {
         },
         '@onekeyhq/shared/src/travelMode': {
           travelModeManager: {
-            getRuntimeEnvironmentSync: () => ({ profile: { kind: 'normal' } }),
+            getRuntimeEnvironmentSync: () => ({
+              profile: { kind: runtimeProfileKind },
+            }),
           },
         },
         '@onekeyhq/shared/src/utils/accountUtils': {
@@ -923,7 +940,7 @@ describe('HomePageView complete header authority', () => {
         '../../../states/jotai/contexts/accountSelector': {
           useActiveAccount: () => ({
             activeAccount: {
-              ready: true,
+              ready: activeAccountReady,
               wallet: {
                 id: walletType,
                 type: walletType,
@@ -1124,6 +1141,9 @@ describe('HomePageView complete header authority', () => {
     accountId = 'test-account';
     validationRequired = false;
     softwareAccountDisabled = false;
+    activeAccountReady = true;
+    runtimeProfileKind = 'normal';
+    lastPageBootRecoveryVisible = undefined;
     measurements.length = 0;
     fixedMeasurements.length = 0;
     onFullLayout = undefined;
@@ -1996,6 +2016,22 @@ describe('HomePageView complete header authority', () => {
     measureFull(Number.NaN);
     measureFull(-1);
     expect(mockNativeEvents.headerHeight).toBe(280);
+  });
+
+  it('suppresses iOS boot-recovery visibility only for header-only pre-ready home renders', () => {
+    activeAccountReady = false;
+    runtimeProfileKind = 'normal';
+    const screen = renderParent();
+    expect(lastPageBootRecoveryVisible).toBe(false);
+
+    runtimeProfileKind = 'travel-mode';
+    rerenderParent(screen);
+    expect(lastPageBootRecoveryVisible).toBe(true);
+
+    runtimeProfileKind = 'normal';
+    activeAccountReady = true;
+    rerenderParent(screen);
+    expect(lastPageBootRecoveryVisible).toBe(true);
   });
 });
 

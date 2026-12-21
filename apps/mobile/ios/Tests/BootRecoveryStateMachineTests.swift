@@ -9,7 +9,9 @@ import Foundation
 
 private final class InMemoryPersistence: BootRecoveryPersistence {
   var record: BootRecoveryRecord?
+  var recordLoadResultOverride: BootRecoveryLoadResult<BootRecoveryRecord>?
   var harnessProvenance: BootRecoveryHarnessProvenanceRecord?
+  var provenanceLoadResultOverride: BootRecoveryLoadResult<BootRecoveryHarnessProvenanceRecord>?
   var legacyFailCount: Int = 0
   var legacyAppVersion: String = ""
   var recoveryAction: String?
@@ -26,6 +28,17 @@ private final class InMemoryPersistence: BootRecoveryPersistence {
     return record
   }
 
+  func loadRecordResult() -> BootRecoveryLoadResult<BootRecoveryRecord> {
+    if let override = recordLoadResultOverride {
+      loadCount += 1
+      return override
+    }
+    if let rec = loadRecord() {
+      return .found(rec)
+    }
+    return .missing
+  }
+
   func saveRecord(_ record: BootRecoveryRecord) -> Bool {
     saveCount += 1
     operationLog.append("saveRecord:\(record.phase.rawValue):\(record.lastOutcome.rawValue)")
@@ -36,6 +49,16 @@ private final class InMemoryPersistence: BootRecoveryPersistence {
 
   func loadHarnessProvenance() -> BootRecoveryHarnessProvenanceRecord? {
     harnessProvenance
+  }
+
+  func loadHarnessProvenanceResult() -> BootRecoveryLoadResult<BootRecoveryHarnessProvenanceRecord> {
+    if let override = provenanceLoadResultOverride {
+      return override
+    }
+    if let prov = loadHarnessProvenance() {
+      return .found(prov)
+    }
+    return .missing
   }
 
   @discardableResult
@@ -231,6 +254,8 @@ struct BootRecoveryStateMachineTests {
     testPendingHealthyProofResignBackgroundReactivateAndNoProofControls()
     testPendingHealthyProofInvalidationEdgesFreshHangBudgetAndControls()
     testPlannedRestartDeferredUntilActualHostReplacementAndResponsiveVsHungFailures()
+    try testProtectedDataAvailabilityAndUnreadableLedgerHandling()
+    testReentryRecoveryGraceResetsOnInactiveInterruptionAndEnforcesContinuousActiveBound()
     print("BootRecoveryStateMachineTests: ALL \(checks) checks passed")
   }
 
@@ -4237,7 +4262,7 @@ struct BootRecoveryStateMachineTests {
       expect(sm.currentRecord.phase == .foregroundHang, "reentry-wedge: still foregroundHang during grace")
       expect(sm.currentRecord.confirmedFailureCount == 2, "reentry-wedge: count unchanged (no double count)")
 
-      // Pause on resignActive should pause the grace timer, not expire prematurely.
+      // Inactive interruption resets grace elapsed and stability; inactive time does not count.
       clock.advance(4.0)
       _ = sm.evaluateTimers()
       expect(sm.currentRecord.phase == .foregroundHang, "reentry-wedge: still in grace at 4s")
@@ -4246,16 +4271,16 @@ struct BootRecoveryStateMachineTests {
       expect(sm.evaluateTimers() == .idle, "reentry-wedge: inactive returns idle")
       _ = sm.onForegroundActive(hasValidLayoutSurface: true)
 
-      // Advance 2.5s more active (total 6.5s < 7.0s grace) -> still pending.
-      clock.advance(2.5)
+      // Advance 6.5s in the restarted continuous active interval (< 7.0s grace) -> still pending.
+      clock.advance(6.5)
       if case .pending = sm.evaluateTimers() {
         // expected
       } else {
-        expect(false, "reentry-wedge: should still be pending at 6.5s active grace")
+        expect(false, "reentry-wedge: should still be pending at 6.5s continuous active grace")
       }
       expect(sm.currentRecord.phase == .foregroundHang, "reentry-wedge: still foregroundHang at 6.5s")
 
-      // Advance past 7.0s total active grace without ACK -> transitions to recoveryShown!
+      // Advance past 7.0s continuous active grace without ACK -> transitions to recoveryShown!
       clock.advance(0.6)
       let expiredEval = sm.evaluateTimers()
       expect(
@@ -5346,6 +5371,367 @@ struct BootRecoveryStateMachineTests {
       expect(sm.backgroundCoreReady, "attributed-mode: attributed ui reload retains BG readiness")
       sm.onHostStarted(identity: builtinId)
       expect(sm.runtimeGeneration == 3 && sm.backgroundRuntimeGeneration == 2, "attributed-mode: no double bump on ui reload")
+    }
+  }
+
+  private static func testProtectedDataAvailabilityAndUnreadableLedgerHandling() throws {
+    let fm = FileManager.default
+
+    // 1. AtomicFileStore distinguishes .missing, .corrupt, and .unavailable (permission denied).
+    do {
+      let tempRoot = fm.temporaryDirectory.appendingPathComponent(
+        "boot-recovery-protected-data-\(UUID().uuidString)",
+        isDirectory: true
+      )
+      try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+      defer { try? fm.removeItem(at: tempRoot) }
+
+      let primaryURL = tempRoot.appendingPathComponent("primary/state-v2.json")
+      let fallbackURL = tempRoot.appendingPathComponent("fallback/state-v2.json")
+      let store = BootRecoveryAtomicFileStore(fileURL: primaryURL, fallbackFileURL: fallbackURL)
+
+      expect(store.loadRecordResult() == .missing, "atomic-load: missing when no files exist")
+
+      // Write corrupt primary JSON -> .corrupt
+      try fm.createDirectory(at: primaryURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try Data("not-valid-json".utf8).write(to: primaryURL)
+      expect(store.loadRecordResult() == .corrupt, "atomic-load: corrupt when primary has invalid JSON")
+
+      // Save valid record, then make primary unreadable (chmod 0o000) -> .unavailable(fallbackReadable: valid)
+      let savedRecord = BootRecoveryRecord(
+        recordRevision: 3,
+        launchToken: "prev-valid",
+        nativeAppVersion: builtinId.nativeAppVersion,
+        nativeBuildNumber: builtinId.nativeBuildNumber,
+        bundleIdentity: builtinId.bundleIdentity,
+        phase: .foregroundBooting,
+        confirmedFailureCount: 1,
+        attemptSettled: false,
+        forcedRecovery: false,
+        lastOutcome: .none,
+        lastUpdatedAtEpochMs: 1_766_300_000_000
+      )
+      expect(store.saveRecord(savedRecord), "atomic-load: save valid record succeeds")
+      try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: primaryURL.path)
+      defer { try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: primaryURL.path) }
+
+      if geteuid() != 0 {
+        let partialUnavailable = store.loadRecordResult()
+        expect(
+          partialUnavailable == .unavailable(fallbackReadable: savedRecord),
+          "atomic-load: unreadable primary returns .unavailable with readable fallback"
+        )
+
+        try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: fallbackURL.path)
+        defer { try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fallbackURL.path) }
+        let bothUnavailable = store.loadRecordResult()
+        expect(
+          bothUnavailable == .unavailable(fallbackReadable: nil),
+          "atomic-load: unreadable primary and fallback returns .unavailable(nil)"
+        )
+      }
+    }
+
+    // 2. Post-first-unlock locked wake: device locked (isProtectedDataAvailable == false)
+    //    but ledger is readable -> does NOT defer and settles normally.
+    do {
+      let store = InMemoryPersistence()
+      store.record = BootRecoveryRecord(
+        recordRevision: 2,
+        launchToken: "prev-locked-ok",
+        nativeAppVersion: builtinId.nativeAppVersion,
+        nativeBuildNumber: builtinId.nativeBuildNumber,
+        bundleIdentity: builtinId.bundleIdentity,
+        phase: .backgroundReady,
+        confirmedFailureCount: 1,
+        attemptSettled: true,
+        forcedRecovery: false,
+        lastOutcome: .none,
+        lastUpdatedAtEpochMs: 1_766_300_000_000
+      )
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      expect(
+        !sm.shouldDeferLaunchForProtectedData(isProtectedDataAvailable: false),
+        "locked-readable: preflight does not defer when ledger is readable"
+      )
+      let launch = sm.onProcessLaunch(
+        identity: builtinId,
+        crashEvidence: .noNativeCrash,
+        isHarnessMode: false,
+        isProtectedDataAvailable: false
+      )
+      expect(!launch.deferredForProtectedData, "locked-readable: launch proceeds without deferring")
+      expect(launch.record.confirmedFailureCount == 1, "locked-readable: preserves count=1")
+      expect(launch.record.phase == .initializing, "locked-readable: enters initializing")
+    }
+
+    // 3. Pre-first-unlock protected-data defer + retry preserves pending Quick Fix (userAutoRepair)
+    //    and failure count, and guards early callbacks while deferred.
+    do {
+      let store = InMemoryPersistence()
+      let pendingQuickFixRecord = BootRecoveryRecord(
+        recordRevision: 5,
+        launchToken: "prev-quickfix",
+        nativeAppVersion: builtinId.nativeAppVersion,
+        nativeBuildNumber: builtinId.nativeBuildNumber,
+        bundleIdentity: builtinId.bundleIdentity,
+        phase: .recoveryShown,
+        confirmedFailureCount: 1,
+        attemptSettled: true,
+        forcedRecovery: false,
+        lastOutcome: .userAutoRepair,
+        lastUpdatedAtEpochMs: 1_766_300_000_000
+      )
+      store.record = pendingQuickFixRecord
+      store.recordLoadResultOverride = .unavailable(fallbackReadable: nil)
+      let ota = MockOtaAdapter()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, ota: ota, clock: clock)
+
+      expect(
+        sm.shouldDeferLaunchForProtectedData(isProtectedDataAvailable: false),
+        "protected-defer: preflight defers when locked and ledger unavailable"
+      )
+      let deferredLaunch = sm.onProcessLaunch(
+        identity: builtinId,
+        crashEvidence: .noNativeCrash,
+        isHarnessMode: false,
+        isProtectedDataAvailable: false
+      )
+      expect(deferredLaunch.deferredForProtectedData, "protected-defer: launch returns deferredForProtectedData=true")
+      expect(!deferredLaunch.shouldLatchRecoveryGate, "protected-defer: does not latch recovery while deferred")
+      expect(store.saveCount == 0, "protected-defer: never overwrites ledger while deferred")
+      expect(ota.deferredCleanupCalls == 0, "protected-defer: does not run Quick Fix cleanup while deferred")
+
+      // Early callbacks while deferred are guarded and do not write.
+      sm.onHostStarted()
+      _ = sm.onForegroundIntent()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      sm.onBackgroundRuntimeReady(source: "main_storage_bootstrap")
+      sm.onDidEnterBackground()
+      expect(store.saveCount == 0, "protected-defer: guarded callbacks never write ledger")
+
+      // Device unlocks: ledger becomes readable and launch retries.
+      store.recordLoadResultOverride = nil
+      expect(
+        !sm.shouldDeferLaunchForProtectedData(isProtectedDataAvailable: true),
+        "protected-retry: preflight no longer defers once unlocked"
+      )
+      let resumedLaunch = sm.onProcessLaunch(
+        identity: builtinId,
+        crashEvidence: .noNativeCrash,
+        isHarnessMode: false,
+        isProtectedDataAvailable: true
+      )
+      expect(!resumedLaunch.deferredForProtectedData, "protected-retry: launch completes after unlock")
+      expect(ota.deferredCleanupCalls == 1, "protected-retry: runs pending Quick Fix OTA cleanup")
+      expect(resumedLaunch.record.confirmedFailureCount == 1, "protected-retry: preserves failure count=1")
+      expect(store.saveCount == 1, "protected-retry: persists settled launch record")
+    }
+
+    // 4. Inaccessible file while already unlocked: does NOT defer, does NOT overwrite ledger.
+    do {
+      let store = InMemoryPersistence()
+      store.recordLoadResultOverride = .unavailable(fallbackReadable: nil)
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+
+      expect(
+        !sm.shouldDeferLaunchForProtectedData(isProtectedDataAvailable: true),
+        "unlocked-unreadable: preflight never defers when device is already unlocked"
+      )
+      let launch = sm.onProcessLaunch(
+        identity: builtinId,
+        crashEvidence: .noNativeCrash,
+        isHarnessMode: false,
+        isProtectedDataAvailable: true
+      )
+      expect(!launch.deferredForProtectedData, "unlocked-unreadable: does not defer")
+      expect(!launch.shouldLatchRecoveryGate, "unlocked-unreadable: does not latch recovery")
+      expect(store.saveCount == 0, "unlocked-unreadable: does not overwrite ledger on launch")
+
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      sm.onDidEnterBackground()
+      expect(store.saveCount == 0, "unlocked-unreadable: suppresses subsequent ledger writes")
+    }
+  }
+
+  // 51. Reentry recovery grace across inactive interruption (e.g. Control Center / Face ID):
+  //     - Old token revoked on inactive and fresh token registered on reactivation gets a full
+  //       7s continuous active grace to complete a fresh 5s stability challenge + ACK.
+  //     - Uninterrupted hung process still expires at 7.0s without double count.
+  //     - Repeated OS interruptions cannot mark healthy, and a continuous active interval
+  //       triggers native recovery at 7.0s without double count.
+  //     - Actual Home/background still consumes the single reentry grace, and process death
+  //       still latches recovery at threshold.
+  private static func testReentryRecoveryGraceResetsOnInactiveInterruptionAndEnforcesContinuousActiveBound() {
+    func setupSettledHangAtThreshold(
+      launchTag: String,
+      sourceToken: String = "BasicPage#reentry-old"
+    ) -> (InMemoryPersistence, FakeClock, BootRecoveryStateMachine, Int) {
+      let store = InMemoryPersistence()
+      store.record = BootRecoveryRecord(
+        launchToken: "prev-\(launchTag)",
+        nativeAppVersion: builtinId.nativeAppVersion,
+        nativeBuildNumber: builtinId.nativeBuildNumber,
+        bundleIdentity: builtinId.bundleIdentity,
+        phase: .foregroundHang,
+        confirmedFailureCount: 1,
+        attemptSettled: true,
+        forcedRecovery: false,
+        lastOutcome: .settledForegroundHang,
+        lastUpdatedAtEpochMs: 1000
+      )
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      let gen = sm.runtimeGeneration
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: sourceToken
+        ),
+        "reentry-reset-\(launchTag): initial token accepted"
+      )
+      clock.advance(25.0)
+      let hangEval = sm.evaluateTimers()
+      expect(
+        hangEval == .foregroundHangDetected(confirmedFailureCount: 2),
+        "reentry-reset-\(launchTag): settles foregroundHang at count=2"
+      )
+      sm.onDidEnterBackground()
+      return (store, clock, sm, gen)
+    }
+
+    // A. Old token revoked on inactive + fresh token on reactivation -> fresh 5s challenge + ACK heals within 7s.
+    do {
+      let (_, clock, sm, gen) = setupSettledHangAtThreshold(launchTag: "revoke-and-reissue")
+      let reentry = sm.onForegroundActive(hasValidLayoutSurface: true)
+      expect(reentry == .proceedNormal, "reentry-reset-A: reentry arms bounded grace")
+
+      clock.advance(4.0)
+      _ = sm.evaluateTimers()
+      expect(sm.currentRecord.phase == .foregroundHang, "reentry-reset-A: still in grace at 4.0s")
+
+      // Actual inactive interruption: shared JS hook revokes old token on inactive AppState.
+      sm.onWillResignActive()
+      sm.onMainUIReadyRevoked(generation: gen, sourceToken: "BasicPage#reentry-old")
+      clock.advance(20.0)
+      expect(sm.evaluateTimers() == .idle, "reentry-reset-A: no time charged while inactive")
+      expect(sm.currentRecord.phase == .foregroundHang, "reentry-reset-A: not healthy and not recovery while inactive")
+
+      // Reactivate: same already-armed grace restarts from 0s.
+      let reactivate = sm.onForegroundActive(hasValidLayoutSurface: true)
+      expect(reactivate == .proceedNormal, "reentry-reset-A: reactivation continues same armed grace")
+
+      // JS mounts fresh token 0.5s after reactivation.
+      clock.advance(0.5)
+      _ = sm.evaluateTimers()
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#reentry-fresh"
+        ),
+        "reentry-reset-A: fresh token accepted after reactivation"
+      )
+
+      // 4.9s after fresh token (5.4s active): stability not yet reached.
+      clock.advance(4.9)
+      _ = sm.evaluateTimers()
+      expect(sm.pendingStabilityChallenge == nil, "reentry-reset-A: no challenge before 5.0s continuous stability")
+      expect(sm.currentRecord.phase == .foregroundHang, "reentry-reset-A: still foregroundHang before 5.0s")
+
+      // 5.0s after fresh token (5.5s active, within 7.0s grace): fresh challenge issued.
+      clock.advance(0.1)
+      _ = sm.evaluateTimers()
+      guard let challenge = sm.pendingStabilityChallenge else {
+        expect(false, "reentry-reset-A: fresh stability challenge should be issued at 5.0s")
+        return
+      }
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: gen,
+          sourceToken: "BasicPage#reentry-fresh",
+          challenge: challenge.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "reentry-reset-A: fresh challenge ACK accepted"
+      )
+      expect(sm.currentRecord.phase == .healthy, "reentry-reset-A: heals on fresh ACK")
+      expect(sm.currentRecord.confirmedFailureCount == 0, "reentry-reset-A: failure count cleared on healthy")
+    }
+
+    // B. Hung control: uninterrupted hung process still expires at 7.0s without double count.
+    do {
+      let (_, clock, sm, _) = setupSettledHangAtThreshold(launchTag: "hung-control")
+      expect(sm.onForegroundActive(hasValidLayoutSurface: true) == .proceedNormal, "reentry-reset-B: grace armed")
+      clock.advance(6.9)
+      if case .pending = sm.evaluateTimers() {
+        // expected
+      } else {
+        expect(false, "reentry-reset-B: should remain pending at 6.9s")
+      }
+      clock.advance(0.1)
+      let expired = sm.evaluateTimers()
+      expect(
+        expired == .showRecovery(reason: "foreground_hang_reentry_grace_expired"),
+        "reentry-reset-B: uninterrupted hung process expires at 7.0s"
+      )
+      expect(sm.currentRecord.phase == .recoveryShown, "reentry-reset-B: transitions to recoveryShown")
+      expect(sm.currentRecord.confirmedFailureCount == 2, "reentry-reset-B: no double count")
+    }
+
+    // C. Repeated OS interruptions cannot mark healthy; continuous active interval triggers native recovery.
+    do {
+      let (_, clock, sm, _) = setupSettledHangAtThreshold(launchTag: "repeated-interruptions")
+      expect(sm.onForegroundActive(hasValidLayoutSurface: true) == .proceedNormal, "reentry-reset-C: grace armed")
+      for cycle in 1...3 {
+        clock.advance(4.0)
+        _ = sm.evaluateTimers()
+        expect(sm.currentRecord.phase == .foregroundHang, "reentry-reset-C: cycle \(cycle) cannot mark healthy")
+        sm.onWillResignActive()
+        clock.advance(5.0)
+        expect(sm.evaluateTimers() == .idle, "reentry-reset-C: cycle \(cycle) inactive is idle")
+        expect(sm.onForegroundActive(hasValidLayoutSurface: true) == .proceedNormal, "reentry-reset-C: cycle \(cycle) resumes grace")
+      }
+      clock.advance(6.9)
+      if case .pending = sm.evaluateTimers() {
+        // expected
+      } else {
+        expect(false, "reentry-reset-C: should still be pending at 6.9s continuous active")
+      }
+      clock.advance(0.1)
+      let expired = sm.evaluateTimers()
+      expect(
+        expired == .showRecovery(reason: "foreground_hang_reentry_grace_expired"),
+        "reentry-reset-C: continuous active interval triggers native recovery at 7.0s"
+      )
+      expect(sm.currentRecord.confirmedFailureCount == 2, "reentry-reset-C: no double count")
+    }
+
+    // D. User returning from process death still hits threshold immediately.
+    do {
+      let (store, clock, _, _) = setupSettledHangAtThreshold(launchTag: "process-death")
+      let nextProcess = makeMachine(persistence: store, clock: clock)
+      let launch = nextProcess.onProcessLaunch(
+        identity: builtinId,
+        crashEvidence: .noNativeCrash,
+        isHarnessMode: false
+      )
+      expect(launch.shouldLatchRecoveryGate, "reentry-reset-D: process death latches recovery gate at threshold")
+      let res = nextProcess.onForegroundActive(hasValidLayoutSurface: true)
+      expect(res == .showRecovery(reason: "threshold_reached"), "reentry-reset-D: foreground shows threshold recovery")
+      expect(nextProcess.currentRecord.confirmedFailureCount == 2, "reentry-reset-D: count preserved")
     }
   }
 }

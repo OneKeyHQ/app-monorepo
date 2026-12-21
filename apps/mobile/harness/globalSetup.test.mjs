@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
 import test from 'node:test';
 
 import {
@@ -168,4 +169,96 @@ test('selectTargetIOSSimulator rejects ambiguous duplicate booted targets', () =
   const result = selectTargetIOSSimulator(duplicateBooted, {});
   assert.equal(result.device, null);
   assert.equal(result.reason, 'ambiguous_runner_target');
+});
+
+test('rn-harness.config.mjs defaultRunner consumes resolveTargetPlatform with CLI precedence and env fallback', async () => {
+  const stubModules = new Map([
+    [
+      '@react-native-harness/platform-android',
+      'export const androidEmulator = (avd, opts) => ({ avd, opts }); export const androidPlatform = (cfg) => cfg;',
+    ],
+    [
+      '@react-native-harness/platform-apple',
+      'export const appleSimulator = (device, version) => ({ device, version }); export const applePlatform = (cfg) => cfg;',
+    ],
+  ]);
+
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (stubModules.has(specifier)) {
+        return {
+          shortCircuit: true,
+          url: `harness-stub:${specifier}`,
+        };
+      }
+      return nextResolve(specifier, context);
+    },
+    load(url, context, nextLoad) {
+      if (url.startsWith('harness-stub:')) {
+        const specifier = url.slice('harness-stub:'.length);
+        return {
+          format: 'module',
+          shortCircuit: true,
+          source: stubModules.get(specifier),
+        };
+      }
+      return nextLoad(url, context);
+    },
+  });
+
+  const originalPlatform = process.env.HARNESS_PLATFORM;
+  const originalArgv = process.argv;
+  const configUrl = new URL('../rn-harness.config.mjs', import.meta.url);
+
+  const loadConfig = async (caseName, envPlatform, argv) => {
+    if (envPlatform === undefined) {
+      delete process.env.HARNESS_PLATFORM;
+    } else {
+      process.env.HARNESS_PLATFORM = envPlatform;
+    }
+    process.argv = argv;
+    const mod = await import(`${configUrl.href}?case=${caseName}`);
+    return mod.default;
+  };
+
+  try {
+    const defaultCfg = await loadConfig('default', undefined, ['node', 'jest']);
+    assert.equal(defaultCfg.defaultRunner, DEFAULT_HARNESS_RUNNER);
+
+    const envAndroidCfg = await loadConfig('env-android', 'android', [
+      'node',
+      'jest',
+    ]);
+    assert.equal(envAndroidCfg.defaultRunner, 'android');
+
+    const cliOverEnvAndroidCfg = await loadConfig(
+      'cli-over-env-android',
+      'ios',
+      ['node', 'jest', '--harnessRunner', 'android'],
+    );
+    assert.equal(cliOverEnvAndroidCfg.defaultRunner, 'android');
+
+    const cliEqOverEnvIosCfg = await loadConfig(
+      'cli-eq-over-env-ios',
+      'android',
+      ['node', 'jest', '--harnessRunner=ios'],
+    );
+    assert.equal(cliEqOverEnvIosCfg.defaultRunner, 'ios');
+
+    const afterSeparatorCfg = await loadConfig('after-separator', 'android', [
+      'node',
+      'jest',
+      '--',
+      '--harnessRunner=ios',
+    ]);
+    assert.equal(afterSeparatorCfg.defaultRunner, 'android');
+  } finally {
+    hooks.deregister();
+    if (originalPlatform === undefined) {
+      delete process.env.HARNESS_PLATFORM;
+    } else {
+      process.env.HARNESS_PLATFORM = originalPlatform;
+    }
+    process.argv = originalArgv;
+  }
 });

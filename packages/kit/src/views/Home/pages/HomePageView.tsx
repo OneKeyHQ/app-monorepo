@@ -52,6 +52,7 @@ import {
   EPerpPageEnterSource,
   setPerpPageEnterSource,
 } from '@onekeyhq/shared/src/logger/scopes/perp/perpPageSource';
+import { IOSBootRecoveryMainUIVisibilityProvider } from '@onekeyhq/shared/src/modules/BootRecovery/iosBootRecoveryVisibilityContext';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import { EShortcutEvents } from '@onekeyhq/shared/src/shortcuts/shortcuts.enum';
@@ -2060,14 +2061,25 @@ function BaseHomePageView({
       <HomeTradeColumnDockedContext.Provider value={showTradeColumn}>
         <HomeStickyHeaderContext.Provider value={stickyHeaderCtx}>
           <HistoryFilterProvider sceneName={sceneName}>
-            <Page fullPage testID={HomeTestIDs.page}>
-              {homePage}
-            </Page>
+            <IOSBootRecoveryMainUIVisibilityProvider
+              visible={ready || isTravelModeRuntime}
+            >
+              <Page fullPage testID={HomeTestIDs.page}>
+                {homePage}
+              </Page>
+            </IOSBootRecoveryMainUIVisibilityProvider>
           </HistoryFilterProvider>
         </HomeStickyHeaderContext.Provider>
       </HomeTradeColumnDockedContext.Provider>
     );
-  }, [homePage, stickyHeaderCtx, showTradeColumn, sceneName]);
+  }, [
+    homePage,
+    stickyHeaderCtx,
+    showTradeColumn,
+    sceneName,
+    ready,
+    isTravelModeRuntime,
+  ]);
 }
 
 // The layout decision and the rendered header read the same token-list context.

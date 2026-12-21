@@ -365,15 +365,18 @@ struct BootRecoveryLaunchResult: Equatable, Sendable {
   let record: BootRecoveryRecord
   let shouldLatchRecoveryGate: Bool
   let rolledBackOtaBundleVersion: String?
+  let deferredForProtectedData: Bool
 
   init(
     record: BootRecoveryRecord,
     shouldLatchRecoveryGate: Bool,
-    rolledBackOtaBundleVersion: String? = nil
+    rolledBackOtaBundleVersion: String? = nil,
+    deferredForProtectedData: Bool = false
   ) {
     self.record = record
     self.shouldLatchRecoveryGate = shouldLatchRecoveryGate
     self.rolledBackOtaBundleVersion = rolledBackOtaBundleVersion
+    self.deferredForProtectedData = deferredForProtectedData
   }
 }
 
@@ -397,11 +400,27 @@ struct BootRecoveryStabilityChallenge: Equatable, Sendable {
   let challenge: String
 }
 
+enum BootRecoveryLoadResult<Record: Equatable & Sendable>: Equatable, Sendable {
+  case found(Record)
+  case missing
+  case corrupt
+  case unavailable(fallbackReadable: Record?)
+
+  var isUnavailable: Bool {
+    if case .unavailable = self {
+      return true
+    }
+    return false
+  }
+}
+
 protocol BootRecoveryPersistence: AnyObject {
   func loadRecord() -> BootRecoveryRecord?
+  func loadRecordResult() -> BootRecoveryLoadResult<BootRecoveryRecord>
   @discardableResult
   func saveRecord(_ record: BootRecoveryRecord) -> Bool
   func loadHarnessProvenance() -> BootRecoveryHarnessProvenanceRecord?
+  func loadHarnessProvenanceResult() -> BootRecoveryLoadResult<BootRecoveryHarnessProvenanceRecord>
   @discardableResult
   func saveHarnessProvenance(_ record: BootRecoveryHarnessProvenanceRecord) -> Bool
   func clearHarnessProvenance()
@@ -415,7 +434,19 @@ protocol BootRecoveryPersistence: AnyObject {
 }
 
 extension BootRecoveryPersistence {
+  func loadRecordResult() -> BootRecoveryLoadResult<BootRecoveryRecord> {
+    if let record = loadRecord() {
+      return .found(record)
+    }
+    return .missing
+  }
   func loadHarnessProvenance() -> BootRecoveryHarnessProvenanceRecord? { nil }
+  func loadHarnessProvenanceResult() -> BootRecoveryLoadResult<BootRecoveryHarnessProvenanceRecord> {
+    if let record = loadHarnessProvenance() {
+      return .found(record)
+    }
+    return .missing
+  }
   @discardableResult
   func saveHarnessProvenance(_ record: BootRecoveryHarnessProvenanceRecord) -> Bool { false }
   func clearHarnessProvenance() {}
@@ -497,15 +528,110 @@ final class BootRecoveryAtomicFileStore: BootRecoveryPersistence {
       .appendingPathComponent(BootRecoveryKeys.stateFileName, isDirectory: false)
   }
 
-  private func readAtomicRecord(from url: URL) -> BootRecoveryRecord? {
-    guard
-      let data = try? Data(contentsOf: url),
-      let decoded = try? decoder.decode(BootRecoveryRecord.self, from: data),
-      decoded.schemaVersion == BootRecoveryRecord.currentSchemaVersion
-    else {
-      return nil
+  private enum SingleFileReadResult<Record: Equatable & Sendable> {
+    case found(Record)
+    case missing
+    case corrupt
+    case unavailable
+  }
+
+  private static func isMissingFileError(_ error: Error) -> Bool {
+    var current: NSError? = error as NSError
+    var depth = 0
+    while let err = current, depth < 4 {
+      if err.domain == NSCocoaErrorDomain && err.code == NSFileReadNoSuchFileError {
+        return true
+      }
+      if err.domain == NSPOSIXErrorDomain && (err.code == Int(ENOENT) || err.code == Int(ENOTDIR)) {
+        return true
+      }
+      current = err.userInfo[NSUnderlyingErrorKey] as? NSError
+      depth += 1
     }
-    return decoded
+    return false
+  }
+
+  private static func isProtectedOrPermissionError(_ error: Error) -> Bool {
+    var current: NSError? = error as NSError
+    var depth = 0
+    while let err = current, depth < 4 {
+      if err.domain == NSCocoaErrorDomain && err.code == NSFileReadNoPermissionError {
+        return true
+      }
+      if err.domain == NSPOSIXErrorDomain && (err.code == Int(EPERM) || err.code == Int(EACCES)) {
+        return true
+      }
+      current = err.userInfo[NSUnderlyingErrorKey] as? NSError
+      depth += 1
+    }
+    return false
+  }
+
+  private func readSingleFile<Record: Decodable & Equatable & Sendable>(
+    _ type: Record.Type,
+    from url: URL,
+    logTag: String,
+    isValid: (Record) -> Bool
+  ) -> SingleFileReadResult<Record> {
+    do {
+      let data = try Data(contentsOf: url)
+      guard let decoded = try? decoder.decode(type, from: data), isValid(decoded) else {
+        return .corrupt
+      }
+      return .found(decoded)
+    } catch {
+      if Self.isMissingFileError(error) {
+        return .missing
+      }
+      if !Self.isProtectedOrPermissionError(error) {
+        let nsError = error as NSError
+        log(
+          "\(logTag): file=\(url.lastPathComponent) domain=\(nsError.domain) code=\(nsError.code)"
+        )
+      }
+      return .unavailable
+    }
+  }
+
+  private func loadDualFileResult<Record: Decodable & Equatable & Sendable>(
+    _ type: Record.Type,
+    primaryURL: URL,
+    fallbackURL: URL,
+    logTag: String,
+    isValid: (Record) -> Bool,
+    preferFallback: (_ primary: Record, _ fallback: Record) -> Bool
+  ) -> BootRecoveryLoadResult<Record> {
+    let primary = readSingleFile(type, from: primaryURL, logTag: logTag, isValid: isValid)
+    let fallback = readSingleFile(type, from: fallbackURL, logTag: logTag, isValid: isValid)
+
+    let bestReadable: Record?
+    switch (primary, fallback) {
+    case (.found(let p), .found(let f)):
+      bestReadable = preferFallback(p, f) ? f : p
+    case (.found(let p), _):
+      bestReadable = p
+    case (_, .found(let f)):
+      bestReadable = f
+    default:
+      bestReadable = nil
+    }
+
+    if case .unavailable = primary {
+      return .unavailable(fallbackReadable: bestReadable)
+    }
+    if case .unavailable = fallback {
+      return .unavailable(fallbackReadable: bestReadable)
+    }
+    if let bestReadable {
+      return .found(bestReadable)
+    }
+    if case .corrupt = primary {
+      return .corrupt
+    }
+    if case .corrupt = fallback {
+      return .corrupt
+    }
+    return .missing
   }
 
   private func writeAtomicRecord(
@@ -576,26 +702,27 @@ final class BootRecoveryAtomicFileStore: BootRecoveryPersistence {
     }
   }
 
-  func loadRecord() -> BootRecoveryRecord? {
-    let primary = readAtomicRecord(from: fileURL)
-    let fallback = readAtomicRecord(from: fallbackFileURL)
+  func loadRecordResult() -> BootRecoveryLoadResult<BootRecoveryRecord> {
+    loadDualFileResult(
+      BootRecoveryRecord.self,
+      primaryURL: fileURL,
+      fallbackURL: fallbackFileURL,
+      logTag: "atomic_store_read_error",
+      isValid: { $0.schemaVersion == BootRecoveryRecord.currentSchemaVersion },
+      preferFallback: { p, f in
+        if f.recordRevision != p.recordRevision {
+          return f.recordRevision > p.recordRevision
+        }
+        return f.lastUpdatedAtEpochMs > p.lastUpdatedAtEpochMs
+      }
+    )
+  }
 
-    switch (primary, fallback) {
-    case (nil, nil):
-      return nil
-    case (let p?, nil):
-      return p
-    case (nil, let f?):
-      return f
-    case (let p?, let f?):
-      if f.recordRevision != p.recordRevision {
-        return f.recordRevision > p.recordRevision ? f : p
-      }
-      if f.lastUpdatedAtEpochMs != p.lastUpdatedAtEpochMs {
-        return f.lastUpdatedAtEpochMs > p.lastUpdatedAtEpochMs ? f : p
-      }
-      return p
+  func loadRecord() -> BootRecoveryRecord? {
+    if case .found(let record) = loadRecordResult() {
+      return record
     }
+    return nil
   }
 
   @discardableResult
@@ -612,38 +739,30 @@ final class BootRecoveryAtomicFileStore: BootRecoveryPersistence {
     return primaryPersisted || fallbackPersisted
   }
 
-  private func readHarnessProvenance(from url: URL) -> BootRecoveryHarnessProvenanceRecord? {
-    guard
-      let data = try? Data(contentsOf: url),
-      let decoded = try? decoder.decode(BootRecoveryHarnessProvenanceRecord.self, from: data),
-      decoded.schemaVersion == BootRecoveryHarnessProvenanceRecord.currentSchemaVersion,
-      !decoded.productionLaunchToken.isEmpty
-    else {
-      return nil
-    }
-    return decoded
+  func loadHarnessProvenanceResult() -> BootRecoveryLoadResult<BootRecoveryHarnessProvenanceRecord> {
+    loadDualFileResult(
+      BootRecoveryHarnessProvenanceRecord.self,
+      primaryURL: harnessProvenanceFileURL,
+      fallbackURL: harnessProvenanceFallbackFileURL,
+      logTag: "atomic_store_provenance_read_error",
+      isValid: {
+        $0.schemaVersion == BootRecoveryHarnessProvenanceRecord.currentSchemaVersion &&
+        !$0.productionLaunchToken.isEmpty
+      },
+      preferFallback: { p, f in
+        if p.productionLaunchToken == f.productionLaunchToken, p.isFinalized != f.isFinalized {
+          return f.isFinalized
+        }
+        return f.updatedAtEpochMs > p.updatedAtEpochMs
+      }
+    )
   }
 
   func loadHarnessProvenance() -> BootRecoveryHarnessProvenanceRecord? {
-    let primary = readHarnessProvenance(from: harnessProvenanceFileURL)
-    let fallback = readHarnessProvenance(from: harnessProvenanceFallbackFileURL)
-
-    switch (primary, fallback) {
-    case (nil, nil):
-      return nil
-    case (let p?, nil):
-      return p
-    case (nil, let f?):
-      return f
-    case (let p?, let f?):
-      if p.productionLaunchToken == f.productionLaunchToken, p.isFinalized != f.isFinalized {
-        return f.isFinalized ? f : p
-      }
-      if f.updatedAtEpochMs != p.updatedAtEpochMs {
-        return f.updatedAtEpochMs > p.updatedAtEpochMs ? f : p
-      }
-      return p
+    if case .found(let record) = loadHarnessProvenanceResult() {
+      return record
     }
+    return nil
   }
 
   @discardableResult
@@ -752,6 +871,8 @@ final class BootRecoveryStateMachine {
   private(set) var currentRecord: BootRecoveryRecord
   private(set) var currentIdentity: BootRecoveryIdentity
   private(set) var isHarnessMode: Bool = false
+  private(set) var isDeferredForProtectedData: Bool = false
+  private var suppressLedgerWritesForUnreadableLaunch: Bool = false
   private(set) var recoveryGateLatched: Bool = false
   private(set) var recoveryGateResolved: Bool = false
   private(set) var recoveryCompletedAwaitingRestart: Bool = false
@@ -792,7 +913,6 @@ final class BootRecoveryStateMachine {
   private var reentryRecoveryGraceArmed: Bool = false
   private var reentryRecoveryGraceConsumed: Bool = false
   private var reentryRecoveryGraceStartMonotonic: TimeInterval? = nil
-  private var reentryRecoveryGraceAccumulatedSeconds: TimeInterval = 0
   private var forcedRecoveryRequestedInCurrentProcess: Bool = false
   private var hasPreparedHarnessMarkerInCurrentProcess: Bool = false
   private var harnessProvenanceOwnedByCurrentProcess: Bool = false
@@ -851,10 +971,10 @@ final class BootRecoveryStateMachine {
     harnessProvenanceOwnedByCurrentProcess = false
     harnessProvenanceTokenForCurrentProcess = nil
 
-    guard let previous = persistence.loadRecord(), !previous.launchToken.isEmpty else {
+    guard case .found(let previous) = persistence.loadRecordResult(), !previous.launchToken.isEmpty else {
       return
     }
-    if let existing = persistence.loadHarnessProvenance(),
+    if case .found(let existing) = persistence.loadHarnessProvenanceResult(),
        existing.productionLaunchToken == previous.launchToken {
       log(
         "harness_provenance: early_marker preserved token_match=true evidence=\(existing.capturedCrashEvidence.rawValue) finalized=\(existing.isFinalized)"
@@ -874,10 +994,33 @@ final class BootRecoveryStateMachine {
     }
   }
 
+  /// Read-only preflight check used before `didFinishLaunching` side effects.
+  /// Returns `true` only when protected data is currently unavailable AND an actual read
+  /// of the boot-recovery ledger or harness-provenance sidecar fails as inaccessible.
+  /// After first unlock (even while the device is locked), Class C files remain readable
+  /// so this returns `false` and normal headless wakes proceed immediately. When the device
+  /// is already unlocked (`isProtectedDataAvailable == true`), this also returns `false` so
+  /// a real filesystem permission error never defers launch indefinitely.
+  func shouldDeferLaunchForProtectedData(isProtectedDataAvailable: Bool) -> Bool {
+    guard !isProtectedDataAvailable else {
+      return false
+    }
+    if persistence.loadRecordResult().isUnavailable {
+      return true
+    }
+    if persistence.loadHarnessProvenanceResult().isUnavailable {
+      return true
+    }
+    return false
+  }
+
   /// Called once per process launch inside `didFinishLaunching`, after native crash SDK init
   /// and before creating the React Native host.
   ///
   /// - In harness mode: completely bypasses and never writes to the production ledger.
+  /// - When protected data is unavailable and an actual ledger read fails as inaccessible:
+  ///   defers settlement and host creation (`deferredForProtectedData == true`) without
+  ///   overwriting the ledger or bypassing pending Quick Fix.
   /// - When confirmed failures reach threshold on an active OTA (and not forced recovery):
   ///   eagerly rolls back OTA BEFORE RN host creation so Expo launch order, cold links,
   ///   and built-in silent-push wakes remain intact.
@@ -888,12 +1031,14 @@ final class BootRecoveryStateMachine {
   func onProcessLaunch(
     identity: BootRecoveryIdentity,
     crashEvidence: PreviousCrashEvidence,
-    isHarnessMode: Bool
+    isHarnessMode: Bool,
+    isProtectedDataAvailable: Bool = true
   ) -> BootRecoveryLaunchResult {
     onProcessLaunch(
       resolveIdentity: { identity },
       crashEvidence: crashEvidence,
-      isHarnessMode: isHarnessMode
+      isHarnessMode: isHarnessMode,
+      isProtectedDataAvailable: isProtectedDataAvailable
     )
   }
 
@@ -901,9 +1046,12 @@ final class BootRecoveryStateMachine {
   func onProcessLaunch(
     resolveIdentity: () -> BootRecoveryIdentity,
     crashEvidence: PreviousCrashEvidence,
-    isHarnessMode: Bool
+    isHarnessMode: Bool,
+    isProtectedDataAvailable: Bool = true
   ) -> BootRecoveryLaunchResult {
     self.isHarnessMode = isHarnessMode
+    self.isDeferredForProtectedData = false
+    self.suppressLedgerWritesForUnreadableLaunch = false
     self.recoveryCompletedAwaitingRestart = false
     self.hostStarted = false
     self.runtimeGeneration = 1
@@ -977,15 +1125,82 @@ final class BootRecoveryStateMachine {
     harnessProvenanceTokenForCurrentProcess = nil
 
     // Load the backup-excluded native ledger ONCE after harness bypass.
-    // Authorize deferred Quick Fix (`auto_repair`) OTA cleanup strictly from the durable
-    // native ledger's `lastOutcome` (.userAutoRepair or .autoRepairOtaCleanupFailed), NOT
-    // from UserDefaults `onekey_recovery_action`:
-    //   - Still runs even if a live BG runtime already consumed the UserDefaults action.
-    //   - Never triggered by a prefs-only iOS backup restore (ledger is backup-excluded).
-    //   - Runs only once even when Travel Mode defers BG consumption of UserDefaults,
-    //     because normal settlement below advances `lastOutcome` away from `.userAutoRepair`.
-    let previous = persistence.loadRecord()
-    let harnessProvenance = persistence.loadHarnessProvenance()
+    // Distinguish inaccessible (pre-first-unlock / permission-denied) reads from genuinely
+    // absent or corrupt files so a protected-data read never overwrites the existing ledger
+    // or bypasses pending Quick Fix (`auto_repair`).
+    let recordLoad = persistence.loadRecordResult()
+    let provenanceLoad = persistence.loadHarnessProvenanceResult()
+
+    if !isProtectedDataAvailable && (recordLoad.isUnavailable || provenanceLoad.isUnavailable) {
+      isDeferredForProtectedData = true
+      recoveryGateLatched = false
+      recoveryGateResolved = false
+      log(
+        "launch deferred: protected_data_unavailable record_unavailable=\(recordLoad.isUnavailable) provenance_unavailable=\(provenanceLoad.isUnavailable)"
+      )
+      return BootRecoveryLaunchResult(
+        record: currentRecord,
+        shouldLatchRecoveryGate: false,
+        rolledBackOtaBundleVersion: nil,
+        deferredForProtectedData: true
+      )
+    }
+
+    let previous: BootRecoveryRecord?
+    switch recordLoad {
+    case .found(let rec):
+      previous = rec
+    case .missing, .corrupt:
+      previous = nil
+    case .unavailable(let fallbackReadable):
+      if let fallbackReadable {
+        previous = fallbackReadable
+        log("launch read_warning: one_ledger_copy_unavailable_using_readable_fallback")
+      } else {
+        // Device is already unlocked (`isProtectedDataAvailable == true`), so waiting for an
+        // unlock notification would stall forever. Preserve the existing unreadable ledger on
+        // disk (never overwrite it with a fresh count=0 record) and allow launch to proceed.
+        suppressLedgerWritesForUnreadableLaunch = true
+        let identity = resolveIdentity()
+        self.currentIdentity = identity
+        recoveryGateLatched = false
+        recoveryGateResolved = true
+        currentRecord = BootRecoveryRecord(
+          schemaVersion: BootRecoveryRecord.currentSchemaVersion,
+          recordRevision: 0,
+          launchToken: launchToken,
+          nativeAppVersion: identity.nativeAppVersion,
+          nativeBuildNumber: identity.nativeBuildNumber,
+          bundleIdentity: identity.bundleIdentity,
+          phase: .initializing,
+          confirmedFailureCount: 0,
+          attemptSettled: false,
+          forcedRecovery: false,
+          lastOutcome: .none,
+          lastUpdatedAtEpochMs: nowMs
+        )
+        log("launch read_error: ledger_unavailable_while_unlocked preserving_existing_ledger")
+        return BootRecoveryLaunchResult(
+          record: currentRecord,
+          shouldLatchRecoveryGate: false,
+          rolledBackOtaBundleVersion: nil,
+          deferredForProtectedData: false
+        )
+      }
+    }
+
+    let harnessProvenance: BootRecoveryHarnessProvenanceRecord?
+    switch provenanceLoad {
+    case .found(let prov):
+      harnessProvenance = prov
+    case .missing, .corrupt:
+      harnessProvenance = nil
+    case .unavailable(let fallbackReadable):
+      harnessProvenance = fallbackReadable
+      log(
+        "launch read_warning: harness_provenance_unavailable_while_unlocked fallback_present=\(fallbackReadable != nil)"
+      )
+    }
     let effectiveCrashEvidence: PreviousCrashEvidence
     if let previous,
        !previous.launchToken.isEmpty,
@@ -1396,6 +1611,7 @@ final class BootRecoveryStateMachine {
   ) {
     guard
       !isHarnessMode,
+      !isDeferredForProtectedData,
       !recoveryGateLatched,
       !recoveryCompletedAwaitingRestart,
       currentRecord.phase != .recoveryShown
@@ -1440,6 +1656,7 @@ final class BootRecoveryStateMachine {
   func onHostStarted(identity: BootRecoveryIdentity? = nil) {
     guard
       !isHarnessMode,
+      !isDeferredForProtectedData,
       !recoveryGateLatched,
       !recoveryCompletedAwaitingRestart,
       currentRecord.phase != .recoveryShown
@@ -1623,7 +1840,7 @@ final class BootRecoveryStateMachine {
   /// from `sceneDidBecomeActive`.
   @discardableResult
   func onForegroundIntent() -> BootRecoveryForegroundResolution {
-    if isHarnessMode {
+    if isHarnessMode || isDeferredForProtectedData {
       return .proceedNormal
     }
 
@@ -1663,7 +1880,6 @@ final class BootRecoveryStateMachine {
         reentryRecoveryGraceArmed = true
         reentryRecoveryGraceConsumed = true
         reentryRecoveryGraceStartMonotonic = nil
-        reentryRecoveryGraceAccumulatedSeconds = 0
         log(
           "foreground_intent: foregroundHang returned at threshold with ready UI -> armed single bounded recovery grace count=\(currentRecord.confirmedFailureCount)"
         )
@@ -1701,6 +1917,9 @@ final class BootRecoveryStateMachine {
   /// resumes monotonic active hang accounting, and starts the stability window if UI is ready.
   @discardableResult
   func onForegroundActive(hasValidLayoutSurface: Bool) -> BootRecoveryForegroundResolution {
+    if isDeferredForProtectedData {
+      return .proceedNormal
+    }
     let resolution = onForegroundIntent()
     if case .showRecovery = resolution {
       return resolution
@@ -1728,6 +1947,9 @@ final class BootRecoveryStateMachine {
   /// Called on `sceneWillResignActive`. Pauses monotonic hang timing and resets the
   /// stability window without creating a new attempt or marking `.interrupted`.
   func onWillResignActive() {
+    guard !isDeferredForProtectedData else {
+      return
+    }
     let now = monotonicNow()
     if isPendingVerifiedHealthyProofCurrent() {
       // UI was already verified healthy and was only retrying a failed ledger write.
@@ -1740,11 +1962,6 @@ final class BootRecoveryStateMachine {
               let activeStart = activeSegmentStartMonotonic {
       accumulatedActiveHangSeconds += max(0, now - activeStart)
     }
-    if isForegroundActive,
-       reentryRecoveryGraceArmed,
-       let graceStart = reentryRecoveryGraceStartMonotonic {
-      reentryRecoveryGraceAccumulatedSeconds += max(0, now - graceStart)
-    }
     activeSegmentStartMonotonic = nil
     reentryRecoveryGraceStartMonotonic = nil
     isForegroundActive = false
@@ -1756,11 +1973,13 @@ final class BootRecoveryStateMachine {
   ///   (preserving prior failure count without incrementing or clearing).
   /// - If `foregroundHang`, preserves the recorded hang failure!
   func onDidEnterBackground() {
+    guard !isDeferredForProtectedData else {
+      return
+    }
     let hadCurrentHealthyProof = isPendingVerifiedHealthyProofCurrent()
     onWillResignActive()
     reentryRecoveryGraceArmed = false
     reentryRecoveryGraceStartMonotonic = nil
-    reentryRecoveryGraceAccumulatedSeconds = 0
 
     guard !isHarnessMode, !recoveryCompletedAwaitingRestart else {
       return
@@ -2076,6 +2295,7 @@ final class BootRecoveryStateMachine {
   ) -> Bool {
     guard
       !isHarnessMode,
+      !isDeferredForProtectedData,
       !recoveryGateLatched,
       !recoveryCompletedAwaitingRestart,
       currentRecord.phase != .recoveryShown
@@ -2138,7 +2358,7 @@ final class BootRecoveryStateMachine {
   /// Evaluates stability and hang timers using monotonic active foreground time.
   @discardableResult
   func evaluateTimers() -> BootRecoveryTimerEvaluation {
-    guard !isHarnessMode, !recoveryCompletedAwaitingRestart, isForegroundActive else {
+    guard !isHarnessMode, !isDeferredForProtectedData, !recoveryCompletedAwaitingRestart, isForegroundActive else {
       return .idle
     }
 
@@ -2288,6 +2508,7 @@ final class BootRecoveryStateMachine {
   ) -> Int {
     guard
       !isHarnessMode,
+      !isDeferredForProtectedData,
       !recoveryGateLatched,
       !recoveryCompletedAwaitingRestart,
       currentRecord.phase != .recoveryShown
@@ -2308,6 +2529,7 @@ final class BootRecoveryStateMachine {
   func onRequestForcedRecovery(source: String) {
     guard
       !isHarnessMode,
+      !isDeferredForProtectedData,
       !recoveryGateLatched,
       !recoveryCompletedAwaitingRestart,
       currentRecord.phase != .recoveryShown
@@ -2439,7 +2661,6 @@ final class BootRecoveryStateMachine {
     reentryRecoveryGraceArmed = false
     reentryRecoveryGraceConsumed = false
     reentryRecoveryGraceStartMonotonic = nil
-    reentryRecoveryGraceAccumulatedSeconds = 0
   }
 
   private func reentryRecoveryGraceDurationSeconds() -> TimeInterval {
@@ -2447,8 +2668,7 @@ final class BootRecoveryStateMachine {
   }
 
   private func currentReentryRecoveryGraceElapsedSeconds(now: TimeInterval) -> TimeInterval {
-    let activeDelta = reentryRecoveryGraceStartMonotonic.map { max(0, now - $0) } ?? 0
-    return reentryRecoveryGraceAccumulatedSeconds + activeDelta
+    reentryRecoveryGraceStartMonotonic.map { max(0, now - $0) } ?? 0
   }
 
   private func transitionToRecoveryShown(reason: String) {
@@ -2631,6 +2851,9 @@ final class BootRecoveryStateMachine {
 
   @discardableResult
   private func persistCurrentRecord(mirrorValue: Int) -> Bool {
+    guard !isDeferredForProtectedData, !suppressLedgerWritesForUnreadableLaunch else {
+      return false
+    }
     var candidate = currentRecord
     candidate.recordRevision =
       candidate.recordRevision < Int64.max ? candidate.recordRevision + 1 : Int64.max

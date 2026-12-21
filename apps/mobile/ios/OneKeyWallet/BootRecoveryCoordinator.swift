@@ -278,8 +278,26 @@ final class BootRecoveryCoordinator {
     }
   }
 
+  /// Read-only preflight check for `didFinishLaunching`.
+  /// Returns `true` only when NOT in harness mode, protected data is currently unavailable,
+  /// AND an actual read of the boot-recovery ledger or harness provenance fails as inaccessible.
+  func shouldDeferLaunchForProtectedData(isProtectedDataAvailable: Bool) -> Bool {
+    guard !isProtectedDataAvailable else {
+      return false
+    }
+    guard !UserDefaults.standard.bool(forKey: BootRecoveryKeys.harnessMode) else {
+      return false
+    }
+    return syncOnQueue {
+      stateMachine.shouldDeferLaunchForProtectedData(isProtectedDataAvailable: false)
+    }
+  }
+
   @discardableResult
-  func handleProcessLaunch(sentryStarted: Bool) -> BootRecoveryLaunchResult {
+  func handleProcessLaunch(
+    sentryStarted: Bool,
+    isProtectedDataAvailable: Bool = true
+  ) -> BootRecoveryLaunchResult {
     let crashEvidence: PreviousCrashEvidence
     if sentryStarted {
       switch OneKeySentryLastRunCrashState() {
@@ -299,12 +317,15 @@ final class BootRecoveryCoordinator {
       let launchResult = stateMachine.onProcessLaunch(
         resolveIdentity: { Self.currentIdentity() },
         crashEvidence: crashEvidence,
-        isHarnessMode: isHarnessMode
+        isHarnessMode: isHarnessMode,
+        isProtectedDataAvailable: isProtectedDataAvailable
       )
-      hasLaunched = true
-      if !isHarnessMode {
-        installLegacyDefaultsObserverLocked()
-        installReloadObserverLocked()
+      if !launchResult.deferredForProtectedData {
+        hasLaunched = true
+        if !isHarnessMode {
+          installLegacyDefaultsObserverLocked()
+          installReloadObserverLocked()
+        }
       }
       return launchResult
     }
@@ -313,7 +334,9 @@ final class BootRecoveryCoordinator {
     if BootRecoveryDebugHarness.isBackgroundOnlyLaunch {
       BootRecoveryBridge.logInfo("[DebugHarness] background-only launch active (UI scene suppressed)")
     }
-    if BootRecoveryDebugHarness.shouldCrashEarly && !result.shouldLatchRecoveryGate {
+    if BootRecoveryDebugHarness.shouldCrashEarly &&
+       !result.shouldLatchRecoveryGate &&
+       !result.deferredForProtectedData {
       BootRecoveryBridge.logInfo("[DebugHarness] triggering early native abort() during initializing")
       abort()
     }

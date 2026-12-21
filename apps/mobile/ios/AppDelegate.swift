@@ -226,6 +226,12 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
   var reactNativeFactory: RCTReactNativeFactory?
   private(set) var launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   private(set) var needsRecoveryWindow = false
+  private(set) var isLaunchDeferredForProtectedData = false
+  private var hasCompletedDidFinishLaunching = false
+  private var isResumingDeferredLaunch = false
+  private var hasInitializedEarlyProcessDependencies = false
+  private var sentryStarted = false
+  private var protectedDataObserver: NSObjectProtocol?
 
   private func initializeFirstLaunch() {
     let fileManager = FileManager.default
@@ -281,28 +287,105 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
     self.launchOptions = launchOptions
-    // Must run before MMKV.initialize and boot-recovery UserDefaults writes.
-    initializeFirstLaunch()
-    if UserDefaults.standard.bool(forKey: BootRecoveryKeys.harnessMode) {
-      BootRecoveryCoordinator.shared.prepareHarnessLaunchProvenanceIfNeeded()
+    if shouldDeferLaunchForProtectedData(application: application) {
+      deferLaunchUntilProtectedDataAvailable(application: application)
+      return true
+    }
+    return completeDidFinishLaunching(application, launchOptions: launchOptions)
+  }
+
+  private func shouldDeferLaunchForProtectedData(application: UIApplication) -> Bool {
+    BootRecoveryCoordinator.shared.shouldDeferLaunchForProtectedData(
+      isProtectedDataAvailable: application.isProtectedDataAvailable
+    )
+  }
+
+  private func deferLaunchUntilProtectedDataAvailable(application: UIApplication) {
+    guard !hasCompletedDidFinishLaunching else {
+      return
+    }
+    isLaunchDeferredForProtectedData = true
+    if protectedDataObserver == nil {
+      protectedDataObserver = NotificationCenter.default.addObserver(
+        forName: UIApplication.protectedDataDidBecomeAvailableNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] _ in
+        self?.resumeDeferredLaunchIfNeeded()
+      }
+    }
+    // Close any race if the device unlocked between preflight and observer registration.
+    if application.isProtectedDataAvailable {
+      resumeDeferredLaunchIfNeeded()
+    }
+  }
+
+  func resumeDeferredLaunchIfNeeded() {
+    guard
+      isLaunchDeferredForProtectedData,
+      !hasCompletedDidFinishLaunching,
+      !isResumingDeferredLaunch
+    else {
+      return
+    }
+    let application = UIApplication.shared
+    if shouldDeferLaunchForProtectedData(application: application) {
+      return
+    }
+    isResumingDeferredLaunch = true
+    defer { isResumingDeferredLaunch = false }
+    if let observer = protectedDataObserver {
+      NotificationCenter.default.removeObserver(observer)
+      protectedDataObserver = nil
+    }
+    isLaunchDeferredForProtectedData = false
+    _ = completeDidFinishLaunching(application, launchOptions: launchOptions)
+    guard hasCompletedDidFinishLaunching, !isLaunchDeferredForProtectedData else {
+      return
+    }
+    for scene in application.connectedScenes {
+      guard
+        let windowScene = scene as? UIWindowScene,
+        let sceneDelegate = windowScene.delegate as? SceneDelegate
+      else {
+        continue
+      }
+      sceneDelegate.resumeDeferredSceneConnectionIfNeeded(windowScene: windowScene)
+    }
+  }
+
+  private func completeDidFinishLaunching(
+    _ application: UIApplication,
+    launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+  ) -> Bool {
+    guard !hasCompletedDidFinishLaunching else {
+      return true
     }
     let didFinishLaunchingStartAt = CFAbsoluteTimeGetCurrent()
-    let sentryStarted = initializeNativeSentry()
-    NitroModuleBridge.logInfo(
-      "StartupTiming",
-      "ios.app.did_finish_launching.start: +\(String(format: "%.0f", (didFinishLaunchingStartAt - AppDelegate.appLaunchCFTime) * 1000))ms from launch"
-    )
+    if !hasInitializedEarlyProcessDependencies {
+      hasInitializedEarlyProcessDependencies = true
+      // Must run before MMKV.initialize and boot-recovery UserDefaults writes.
+      initializeFirstLaunch()
+      if UserDefaults.standard.bool(forKey: BootRecoveryKeys.harnessMode) {
+        BootRecoveryCoordinator.shared.prepareHarnessLaunchProvenanceIfNeeded()
+      }
+      sentryStarted = initializeNativeSentry()
+      NitroModuleBridge.logInfo(
+        "StartupTiming",
+        "ios.app.did_finish_launching.start: +\(String(format: "%.0f", (didFinishLaunchingStartAt - AppDelegate.appLaunchCFTime) * 1000))ms from launch"
+      )
 
-    // Disable persistent URL cache so auth/keyless responses (access_token,
-    // refresh_token, backendShare, pinHash, etc.) are never written to
-    // Library/Caches/<bundle>/Cache.db. Keeping a small memory cache for
-    // in-session reuse is UX-neutral. Must run before any URLSession.shared
-    // request (incl. recovery-mode path below). See SlowMist audit iOS-9.1.
-    URLCache.shared.removeAllCachedResponses()
-    URLCache.shared = URLCache(memoryCapacity: 4 * 1024 * 1024, diskCapacity: 0, diskPath: nil)
+      // Disable persistent URL cache so auth/keyless responses (access_token,
+      // refresh_token, backendShare, pinHash, etc.) are never written to
+      // Library/Caches/<bundle>/Cache.db. Keeping a small memory cache for
+      // in-session reuse is UX-neutral. Must run before any URLSession.shared
+      // request (incl. recovery-mode path below). See SlowMist audit iOS-9.1.
+      URLCache.shared.removeAllCachedResponses()
+      URLCache.shared = URLCache(memoryCapacity: 4 * 1024 * 1024, diskCapacity: 0, diskPath: nil)
 
-    // The Objective-C MMKV wrapper has initialization separate from the JS factory.
-    MMKV.initialize(rootDir: nil)
+      // The Objective-C MMKV wrapper has initialization separate from the JS factory.
+      MMKV.initialize(rootDir: nil)
+    }
 
     // === Recovery Check ===
     // Single native coordinator settles the previous launch phase using Sentry crash
@@ -313,8 +396,14 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
     // Note: native crashes prior to this marker (dyld, initializeFirstLaunch, Sentry
     // startup, URLCache, or MMKV.initialize) remain outside the earliest tracking boundary.
     let launchResult = BootRecoveryCoordinator.shared.handleProcessLaunch(
-      sentryStarted: sentryStarted
+      sentryStarted: sentryStarted,
+      isProtectedDataAvailable: application.isProtectedDataAvailable
     )
+    if launchResult.deferredForProtectedData {
+      deferLaunchUntilProtectedDataAvailable(application: application)
+      return true
+    }
+    hasCompletedDidFinishLaunching = true
     if launchResult.shouldLatchRecoveryGate {
       needsRecoveryWindow = true
       return true
@@ -389,6 +478,9 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
   // SceneDelegate.sceneDidEnterBackground (ExpoAppSceneDelegate forwards that
   // event here as well, so avoiding a second coordinator call prevents duplicates).
   override func applicationDidEnterBackground(_ application: UIApplication) {
+    guard !isLaunchDeferredForProtectedData else {
+      return
+    }
     super.applicationDidEnterBackground(application)
     MarketWidgetQuoteReloader.shared.flushForBackground()
   }
@@ -410,6 +502,10 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
     handleEventsForBackgroundURLSession identifier: String,
     completionHandler: @escaping () -> Void
   ) {
+    guard !isLaunchDeferredForProtectedData else {
+      completionHandler()
+      return
+    }
     NitroModuleBridge.logInfo("RangeDownloader", "handleEventsForBackgroundURLSession: \(identifier)")
     NotificationCenter.default.post(
       name: Notification.Name("RangeDownloaderBackgroundEvents"),
@@ -424,6 +520,10 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
     open url: URL,
     options: [UIApplication.OpenURLOptionsKey: Any] = [:]
   ) -> Bool {
+    resumeDeferredLaunchIfNeeded()
+    guard !isLaunchDeferredForProtectedData else {
+      return false
+    }
     return super.application(app, open: url, options: options) || RCTLinkingManager.application(app, open: url, options: options)
   }
 
@@ -433,12 +533,19 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
     continue userActivity: NSUserActivity,
     restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void
   ) -> Bool {
+    resumeDeferredLaunchIfNeeded()
+    guard !isLaunchDeferredForProtectedData else {
+      return false
+    }
     let result = RCTLinkingManager.application(application, continue: userActivity, restorationHandler: restorationHandler)
     return super.application(application, continue: userActivity, restorationHandler: restorationHandler) || result
   }
 
   // Register APNS & Upload DeviceToken
   override func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+    guard !isLaunchDeferredForProtectedData else {
+      return
+    }
     if OneKeyIsTravelModeMaskingData() {
       application.unregisterForRemoteNotifications()
       return
@@ -458,6 +565,10 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
 
   // Explicitly define remote notification delegates to ensure compatibility with some third-party libraries
   override func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable : Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+    guard !isLaunchDeferredForProtectedData else {
+      completionHandler(.noData)
+      return
+    }
     if OneKeyIsTravelModeMaskingData() {
       completionHandler(.noData)
       return
@@ -474,6 +585,7 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
 
 class SceneDelegate: ExpoAppSceneDelegate {
   private var isShowingRecovery = false
+  private var pendingConnectionOptions: UIScene.ConnectionOptions?
 
   override func scene(
     _ scene: UIScene,
@@ -495,11 +607,89 @@ class SceneDelegate: ExpoAppSceneDelegate {
 
     // Reset per-connection state so scene reconnects always attach UI to the new window.
     isShowingRecovery = false
+    pendingConnectionOptions = nil
+
+    if appDelegate.isLaunchDeferredForProtectedData, UIApplication.shared.isProtectedDataAvailable {
+      appDelegate.resumeDeferredLaunchIfNeeded()
+    }
 
     let window = UIWindow(windowScene: windowScene)
     self.window = window
     appDelegate.window = window
 
+    if appDelegate.isLaunchDeferredForProtectedData {
+      let placeholder = UIViewController()
+      placeholder.view.backgroundColor = UIColor(red: 0x0F/255.0, green: 0x0F/255.0, blue: 0x0F/255.0, alpha: 1.0)
+      window.rootViewController = placeholder
+      pendingConnectionOptions = connectionOptions
+      return
+    }
+
+    completeSceneConnection(
+      windowScene: windowScene,
+      window: window,
+      appDelegate: appDelegate,
+      connectionOptions: connectionOptions
+    )
+  }
+
+  func resumeDeferredSceneConnectionIfNeeded(windowScene: UIWindowScene) {
+    guard
+      let connectionOptions = pendingConnectionOptions,
+      let appDelegate = UIApplication.shared.delegate as? AppDelegate,
+      !appDelegate.isLaunchDeferredForProtectedData
+    else {
+      return
+    }
+    pendingConnectionOptions = nil
+
+    let window = self.window ?? UIWindow(windowScene: windowScene)
+    self.window = window
+    appDelegate.window = window
+
+    completeSceneConnection(
+      windowScene: windowScene,
+      window: window,
+      appDelegate: appDelegate,
+      connectionOptions: connectionOptions
+    )
+
+    // Resume foreground lifecycle based on the scene's current real activation state
+    // so we never replay foreground transitions if the scene is now background/unattached.
+    switch windowScene.activationState {
+    case .foregroundInactive:
+      let resolution = BootRecoveryCoordinator.shared.handleForegroundIntent()
+      if case .showRecovery = resolution {
+        presentRecoveryIfNeeded()
+        return
+      }
+      super.sceneWillEnterForeground(windowScene)
+    case .foregroundActive:
+      let intentResolution = BootRecoveryCoordinator.shared.handleForegroundIntent()
+      if case .showRecovery = intentResolution {
+        presentRecoveryIfNeeded()
+        return
+      }
+      super.sceneWillEnterForeground(windowScene)
+      let activeResolution = BootRecoveryCoordinator.shared.handleForegroundActive(window: self.window)
+      if case .showRecovery = activeResolution {
+        presentRecoveryIfNeeded()
+        return
+      }
+      super.sceneDidBecomeActive(windowScene)
+    case .background, .unattached:
+      break
+    @unknown default:
+      break
+    }
+  }
+
+  private func completeSceneConnection(
+    windowScene: UIWindowScene,
+    window: UIWindow,
+    appDelegate: AppDelegate,
+    connectionOptions: UIScene.ConnectionOptions
+  ) {
     if appDelegate.needsRecoveryWindow || BootRecoveryCoordinator.shared.shouldHoldRecoveryWindow {
       // Hold a neutral dark placeholder until real foreground intent presents RecoveryVC,
       // ensuring background scene connections never display or activate recovery UI
@@ -613,6 +803,13 @@ class SceneDelegate: ExpoAppSceneDelegate {
       return
     }
 #endif
+    if let appDelegate = UIApplication.shared.delegate as? AppDelegate,
+       appDelegate.isLaunchDeferredForProtectedData {
+      if UIApplication.shared.isProtectedDataAvailable {
+        appDelegate.resumeDeferredLaunchIfNeeded()
+      }
+      return
+    }
     // Record foreground intent BEFORE forwarding to Expo subscribers so a synchronous
     // crash in any foreground subscriber is already tracked as a foreground boot attempt.
     let resolution = BootRecoveryCoordinator.shared.handleForegroundIntent()
@@ -629,6 +826,13 @@ class SceneDelegate: ExpoAppSceneDelegate {
       return
     }
 #endif
+    if let appDelegate = UIApplication.shared.delegate as? AppDelegate,
+       appDelegate.isLaunchDeferredForProtectedData {
+      if UIApplication.shared.isProtectedDataAvailable {
+        appDelegate.resumeDeferredLaunchIfNeeded()
+      }
+      return
+    }
     let resolution = BootRecoveryCoordinator.shared.handleForegroundActive(window: self.window)
     if case .showRecovery = resolution {
       presentRecoveryIfNeeded()
@@ -643,6 +847,10 @@ class SceneDelegate: ExpoAppSceneDelegate {
       return
     }
 #endif
+    if let appDelegate = UIApplication.shared.delegate as? AppDelegate,
+       appDelegate.isLaunchDeferredForProtectedData {
+      return
+    }
     super.sceneWillResignActive(scene)
     BootRecoveryCoordinator.shared.handleWillResignActive()
   }
@@ -653,11 +861,16 @@ class SceneDelegate: ExpoAppSceneDelegate {
       return
     }
 #endif
+    if let appDelegate = UIApplication.shared.delegate as? AppDelegate,
+       appDelegate.isLaunchDeferredForProtectedData {
+      return
+    }
     super.sceneDidEnterBackground(scene)
     BootRecoveryCoordinator.shared.handleDidEnterBackground()
   }
 
   override func sceneDidDisconnect(_ scene: UIScene) {
+    pendingConnectionOptions = nil
     super.sceneDidDisconnect(scene)
     isShowingRecovery = false
   }
