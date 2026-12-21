@@ -910,6 +910,19 @@ describe('the in-app keypad', () => {
       </div>,
     );
 
+  it('uses the form default while token precision is unresolved', () => {
+    Object.assign(platformEnv, NATIVE);
+    const { decimals } = mockState;
+    try {
+      Object.assign(mockState, { decimals: undefined });
+      renderModalFooter();
+      renderZone();
+      expect(mockKeypadProps?.maxDecimals).toBe(6);
+    } finally {
+      mockState.decimals = decimals;
+    }
+  });
+
   it('types the amount on the keypad in the modal footer on native', () => {
     Object.assign(platformEnv, NATIVE);
     mockState.amountValue = '';

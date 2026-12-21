@@ -62,6 +62,7 @@ import { usePerpLatestTrade } from '../../hooks/usePerpLatestTrade';
 import { usePerpMarketForeground } from '../../hooks/usePerpMarketForeground';
 import { useShowPortfolio } from '../../hooks/useShowPortfolio';
 import { useSpotMetaMaps } from '../../hooks/useSpotMetaMaps';
+import { getFundingRateTextColor } from '../../utils/styleUtils';
 import { PerpTokenSelector } from '../TokenSelector/PerpTokenSelector';
 import { FavoriteButton } from '../TokenSelector/PerpTokenSelectorRow';
 
@@ -768,6 +769,7 @@ const TickerBarFundingRateView = memo(
     isLoading: boolean;
   }) => {
     const intl = useIntl();
+    const fundingColor = getFundingRateTextColor(fundingRate);
     const { showPortfolio: showFundingAnalysis } = useShowPortfolio({
       initialChartType: 'funding',
     });
@@ -800,7 +802,7 @@ const TickerBarFundingRateView = memo(
                   <XStack alignItems="baseline" gap="$2">
                     <DashText
                       {...TICKER_BAR_STAT_VALUE_TEXT_PROPS}
-                      color={fundingRate >= 0 ? '$green11' : '$red11'}
+                      color={fundingColor}
                       dashThickness={0.5}
                       dashSpacing={0}
                       cursor="help"
@@ -843,10 +845,7 @@ const TickerBarFundingRateView = memo(
                               ({countdown})
                             </SizableText>
                           </XStack>
-                          <SizableText
-                            size="$bodySm"
-                            color={fundingRate >= 0 ? '$green11' : '$red11'}
-                          >
+                          <SizableText size="$bodySm" color={fundingColor}>
                             {hourlyFundingRate}%
                           </SizableText>
                         </XStack>
@@ -859,10 +858,7 @@ const TickerBarFundingRateView = memo(
                               id: ETranslations.earn_daily,
                             })}
                           </SizableText>
-                          <SizableText
-                            size="$bodySm"
-                            color={fundingRate >= 0 ? '$green11' : '$red11'}
-                          >
+                          <SizableText size="$bodySm" color={fundingColor}>
                             {dailyFundingRate}%
                           </SizableText>
                         </XStack>
@@ -875,10 +871,7 @@ const TickerBarFundingRateView = memo(
                               id: ETranslations.earn_weekly,
                             })}
                           </SizableText>
-                          <SizableText
-                            size="$bodySm"
-                            color={fundingRate >= 0 ? '$green11' : '$red11'}
-                          >
+                          <SizableText size="$bodySm" color={fundingColor}>
                             {weeklyFundingRate}%
                           </SizableText>
                         </XStack>
@@ -891,10 +884,7 @@ const TickerBarFundingRateView = memo(
                               id: ETranslations.earn_monthly,
                             })}
                           </SizableText>
-                          <SizableText
-                            size="$bodySm"
-                            color={fundingRate >= 0 ? '$green11' : '$red11'}
-                          >
+                          <SizableText size="$bodySm" color={fundingColor}>
                             {monthlyFundingRate}%
                           </SizableText>
                         </XStack>
@@ -907,10 +897,7 @@ const TickerBarFundingRateView = memo(
                               id: ETranslations.earn_annually,
                             })}
                           </SizableText>
-                          <SizableText
-                            size="$bodySm"
-                            color={fundingRate >= 0 ? '$green11' : '$red11'}
-                          >
+                          <SizableText size="$bodySm" color={fundingColor}>
                             {annualizedFundingRate}%
                           </SizableText>
                         </XStack>

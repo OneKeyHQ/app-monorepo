@@ -4,6 +4,7 @@ import type { FocusEvent, ReactNode } from 'react';
 
 import { act, fireEvent, render } from '@testing-library/react';
 
+import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { StakingAmountInput } from './StakingAmountInput';
@@ -27,7 +28,9 @@ let mockOnSelectionChange: IMockSelectionChange | undefined;
 
 function MockAmountInput({
   inputProps,
+  keypad,
 }: {
+  keypad?: { onFocus?: () => void; onBlur?: () => void };
   inputProps: {
     onFocus?: () => void;
     onBlur?: (event: FocusEvent<HTMLInputElement>) => void;
@@ -38,8 +41,8 @@ function MockAmountInput({
   return (
     <input
       data-testid="amount-input"
-      onFocus={inputProps.onFocus}
-      onBlur={inputProps.onBlur}
+      onFocus={keypad?.onFocus ?? inputProps.onFocus}
+      onBlur={keypad?.onBlur ?? inputProps.onBlur}
     />
   );
 }
@@ -142,6 +145,36 @@ describe('StakingAmountInput on the in-app keypad', () => {
       mockOnSelectionChange?.({ nativeEvent: { selection: { start, end } } }),
     );
   }
+
+  it('lets the native field own window refocus and forwards explicit blur to the form', () => {
+    const focus = jest.fn();
+    const blur = jest.fn();
+    function NativeForm() {
+      const editor = useAmountEditor('1.0');
+      return (
+        <StakingAmountInput
+          title="Amount"
+          value="1.0"
+          inAppKeypad
+          keypad={{ editor, maxDecimals: 2 }}
+          onKeypadFocusChange={focus}
+          onBlur={blur}
+          onSelectPercentageStage={jest.fn()}
+        />
+      );
+    }
+    const view = render(<NativeForm />);
+    const field = view.getByTestId('amount-input');
+    fireEvent.focus(field);
+    expect(focus).toHaveBeenLastCalledWith(true);
+    expect(mockAppStateHandlers.get('blur')?.size ?? 0).toBe(0);
+    act(() => emitAppState('blur'));
+    act(() => emitAppState('focus'));
+    expect(blur).not.toHaveBeenCalled();
+    fireEvent.blur(field);
+    expect(focus).toHaveBeenLastCalledWith(false);
+    expect(blur).toHaveBeenCalledTimes(1);
+  });
 
   // The keypad types at the end of the amount: a selection the field showed
   // would be ignored (12 selected, then 3, gave 123)
