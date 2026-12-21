@@ -1405,6 +1405,15 @@ function calculateProfitLoss(params: IProfitLossParams): string {
     : `${currency}${formattedAmount}`;
 }
 
+export function getPerpPriceChangePercent(
+  change: BigNumber,
+  previousPrice: BigNumber,
+): number {
+  return previousPrice.isZero()
+    ? 0
+    : change.dividedBy(previousPrice).multipliedBy(100).toNumber();
+}
+
 function formatAssetCtx(
   assetCtx: IWsActiveAssetCtx['ctx'] | null,
 ): IPerpsFormattedAssetCtx {
@@ -1428,9 +1437,10 @@ function formatAssetCtx(
   const change24hBN = markPriceBN.minus(prevDayPriceBN);
 
   const change24h = change24hBN.toFixed(priceDecimals);
-  const change24hPercent = prevDayPriceBN.isZero()
-    ? 0
-    : change24hBN.dividedBy(prevDayPriceBN).multipliedBy(100).toNumber();
+  const change24hPercent = getPerpPriceChangePercent(
+    change24hBN,
+    prevDayPriceBN,
+  );
 
   ctx.change24h = change24h;
   ctx.change24hPercent = change24hPercent;
@@ -1490,7 +1500,7 @@ interface ITradingSizeParams extends ITradingSizeContext {
 
 type ISpotBalanceValueItem = {
   coin: string;
-  token: number;
+  token?: number;
   total: string;
   entryNtl?: string;
 };
@@ -1530,42 +1540,60 @@ function calculateHyperliquidSpotHoldingPnl({
   return totalBN.multipliedBy(priceUsdBN).minus(entryNtlBN).toFixed();
 }
 
-function calculateSpotBalancesTotalUsd({
-  balances,
-  getMarkPrice,
-}: {
+type ISpotValuationParams = {
   balances: ISpotBalanceValueItem[];
   getMarkPrice: (coin: string) => string | undefined;
-}): {
-  totalUsd: string;
-  missingPriceCoins: string[];
-} {
+  fallbackOutcomes?: ReadonlySet<number>;
+};
+
+function sumMarkedBalances(
+  balances: ISpotBalanceValueItem[],
+  getPrice: ISpotValuationParams['getMarkPrice'],
+) {
   let totalUsd = new BigNumber(0);
   const missingPriceCoins: string[] = [];
-
-  for (const balance of balances) {
-    const amount = new BigNumber(balance.total);
-    if (!amount.isFinite() || amount.lte(0)) {
-      // skip invalid / empty balances
-    } else if (
-      balance.token === 0 ||
-      isHyperliquidSpotStableCoin(balance.coin)
-    ) {
-      totalUsd = totalUsd.plus(amount);
+  balances.forEach(({ coin, total }) => {
+    const amount = new BigNumber(total);
+    if (!amount.isFinite() || amount.isZero()) return;
+    const mark = new BigNumber(getPrice(coin) ?? NaN);
+    if (mark.isFinite() && mark.gte(0)) {
+      totalUsd = totalUsd.plus(amount.times(mark));
     } else {
-      const markPrice = getMarkPrice(balance.coin);
-      const markPriceBN = new BigNumber(markPrice ?? 0);
-      if (markPriceBN.isFinite() && markPriceBN.gt(0)) {
-        totalUsd = totalUsd.plus(amount.multipliedBy(markPriceBN));
-      } else {
-        missingPriceCoins.push(balance.coin);
-      }
+      missingPriceCoins.push(coin);
     }
-  }
+  });
+  return { totalUsd: totalUsd.toFixed(), missingPriceCoins };
+}
 
+function calculateOutcomeBalancesTotalUsd({
+  balances,
+  getMarkPrice,
+  fallbackOutcomes,
+}: ISpotValuationParams) {
+  return sumMarkedBalances(
+    balances.filter(({ coin }) => coin.startsWith('+')),
+    (coin) => {
+      const side = coin.slice(1);
+      return fallbackOutcomes?.has(Math.floor(Number(side) / 10))
+        ? '0'
+        : getMarkPrice(`#${side}`);
+    },
+  );
+}
+
+function calculateSpotBalancesTotalUsd(params: ISpotValuationParams) {
+  const spot = sumMarkedBalances(
+    params.balances.filter(({ coin }) => !coin.startsWith('+')),
+    (coin) => (coin === 'USDC' ? '1' : params.getMarkPrice(coin)),
+  );
+  const outcomes = calculateOutcomeBalancesTotalUsd(params);
   return {
-    totalUsd: totalUsd.toFixed(),
-    missingPriceCoins,
+    totalUsd: new BigNumber(spot.totalUsd).plus(outcomes.totalUsd).toFixed(),
+    spotTokenTotalUsd: spot.totalUsd,
+    missingPriceCoins: [
+      ...spot.missingPriceCoins,
+      ...outcomes.missingPriceCoins,
+    ],
   };
 }
 
@@ -2490,6 +2518,7 @@ export {
   compareSpotMarketCapValues,
   isHyperliquidSpotStableCoin,
   calculateHyperliquidSpotHoldingPnl,
+  calculateOutcomeBalancesTotalUsd,
   calculateSpotBalancesTotalUsd,
   getValidSpotPriceDecimals,
   formatSpotPriceToValid,
@@ -2562,6 +2591,7 @@ export default {
   compareSpotMarketCapValues,
   isHyperliquidSpotStableCoin,
   calculateHyperliquidSpotHoldingPnl,
+  calculateOutcomeBalancesTotalUsd,
   calculateSpotBalancesTotalUsd,
   formatSpotAssetCtx,
   formatSpotPriceEntry,

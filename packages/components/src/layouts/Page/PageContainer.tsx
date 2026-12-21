@@ -5,6 +5,7 @@ import { ScrollView } from '../ScrollView';
 import { BasicPage } from './BasicPage';
 import { PageContext } from './PageContext';
 import { BasicPageFooter } from './PageFooter';
+import { PageOverlayOwner } from './PageOverlayOwner';
 
 import type { IPageProps } from './type';
 
@@ -19,18 +20,20 @@ export function PageContainer({
 
   return useMemo(
     () => (
-      <BasicPage
-        fullPage={fullPage}
-        testID={testID}
-        backgroundColor={backgroundColor}
-      >
-        {scrollEnabled ? (
-          <ScrollView {...scrollProps}>{children}</ScrollView>
-        ) : (
-          children
-        )}
-        <BasicPageFooter directProps={directFooter} />
-      </BasicPage>
+      <PageOverlayOwner>
+        <BasicPage
+          fullPage={fullPage}
+          testID={testID}
+          backgroundColor={backgroundColor}
+        >
+          {scrollEnabled ? (
+            <ScrollView {...scrollProps}>{children}</ScrollView>
+          ) : (
+            children
+          )}
+          <BasicPageFooter directProps={directFooter} />
+        </BasicPage>
+      </PageOverlayOwner>
     ),
     [
       fullPage,

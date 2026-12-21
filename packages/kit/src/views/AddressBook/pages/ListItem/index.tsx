@@ -18,7 +18,9 @@ import { AddressBookTestIDs } from '../../testIDs';
 function ListPage() {
   const intl = useIntl();
   const isEnableTransferAllowList = useIsEnableTransferAllowList();
-  const { isLoading, result } = useAddressBookItems();
+  const { isLoading, result } = useAddressBookItems({
+    includeRetiredNetworks: true,
+  });
   const { icon, iconColor } = useMemo(() => {
     if (isEnableTransferAllowList) {
       return {

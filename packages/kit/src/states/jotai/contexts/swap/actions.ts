@@ -4,6 +4,7 @@ import BigNumber from 'bignumber.js';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { ESwapDirection } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/useTradeType';
+import { getTokenIdentityKey } from '@onekeyhq/kit/src/views/Swap/hooks/swapStockChannelUtils';
 import { buildSwapTokenFetchParams } from '@onekeyhq/kit/src/views/Swap/hooks/swapTokenFetchParamsUtils';
 import type { useSwapAddressInfo } from '@onekeyhq/kit/src/views/Swap/hooks/useSwapAccount';
 import { getSwapAccountNetworkWarningAccountId } from '@onekeyhq/kit/src/views/Swap/hooks/useSwapAccount.utils';
@@ -24,12 +25,14 @@ import {
   buildSwapBalanceAccountIdentity,
   buildSwapBalanceOwner,
   isSameSwapBalanceOwner,
+  stripSwapTokenAccountFields,
 } from '@onekeyhq/kit/src/views/Swap/utils/swapBalanceOwnerUtils';
 import { getSwapTokenBalanceContractAddress } from '@onekeyhq/kit/src/views/Swap/utils/swapBalanceUtils';
 import {
   buildSwapDefaultSelectedTokensForNetwork,
   resolveSwapTokenNetworkLogoURI,
 } from '@onekeyhq/kit/src/views/Swap/utils/swapColdStartTokenCacheUtils';
+import { getSwapMissingAddressSides } from '@onekeyhq/kit/src/views/Swap/utils/swapCreateAddressActionUtils';
 import { buildSwapNetworkReadyKey } from '@onekeyhq/kit/src/views/Swap/utils/swapNetworkCacheUtils';
 import {
   isCurrentSwapAccountNetworkUnsupportedAlert,
@@ -69,6 +72,7 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type { IEventSourceMessageEvent } from '@onekeyhq/shared/src/eventSource';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { memoFn } from '@onekeyhq/shared/src/utils/cacheUtils';
@@ -78,7 +82,14 @@ import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import { equalsIgnoreCase } from '@onekeyhq/shared/src/utils/stringUtils';
 import { buildSwapSelectedTokensColdStartAccountKey } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
 import { getSwapDefaultCounterpartToken } from '@onekeyhq/shared/src/utils/swapEntryUtils';
-import { getVisibleSwapTabSwitchType } from '@onekeyhq/shared/src/utils/swapTypeUtils';
+import {
+  canNetworkEnterSwap,
+  canSelectTwapNetwork,
+  getVisibleSwapTabSwitchType,
+  isSwapProModeActive,
+  isSwapTwapSupportedNetwork,
+} from '@onekeyhq/shared/src/utils/swapTypeUtils';
+import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import {
   buildSwapAllNetworkTokenListCacheKey,
@@ -226,6 +237,7 @@ import {
   buildSwapQuoteProviderKey,
   getSwapQuoteEventProgressTotalCount,
   getSwapQuoteProgressState,
+  hasRequiredXmrQuoteAddresses,
   hasSwapCurrentEventProvider,
   hasSwapZeroProviderQuoteEvent,
   isSameSwapQuoteAmountValue,
@@ -247,7 +259,8 @@ function getSwapProMarketTokenAtoms(direction: ESwapDirection) {
 type IIndependentSwapInputAmountType =
   | ESwapTabSwitchType.SWAP
   | ESwapTabSwitchType.STOCK
-  | ESwapTabSwitchType.LIMIT;
+  | ESwapTabSwitchType.LIMIT
+  | ESwapTabSwitchType.TWAP;
 
 const EMPTY_SWAP_TOKEN_KEYS = new Set<string>();
 
@@ -257,11 +270,12 @@ function isIndependentSwapInputAmountType(
   return (
     type === ESwapTabSwitchType.SWAP ||
     type === ESwapTabSwitchType.STOCK ||
-    type === ESwapTabSwitchType.LIMIT
+    type === ESwapTabSwitchType.LIMIT ||
+    type === ESwapTabSwitchType.TWAP
   );
 }
 
-function buildSwapInputAmountDraft({
+export function buildSwapInputAmountDraft({
   fromTokenAmount,
   toTokenAmount,
   fromToken,
@@ -292,6 +306,15 @@ function buildSwapInputAmountDraft({
   return undefined;
 }
 
+// Keep live details for an unchanged side. A saved pair owns the selection,
+// but its account balances may predate a trade in another tab.
+function restoreSwapToken(saved?: ISwapToken, current?: ISwapToken) {
+  if (!saved) return undefined;
+  return current && getTokenIdentityKey(current) === getTokenIdentityKey(saved)
+    ? current
+    : stripSwapTokenAccountFields(saved);
+}
+
 function isSameOptionalSwapToken({
   token1,
   token2,
@@ -308,7 +331,7 @@ function isSameOptionalSwapToken({
   );
 }
 
-function isSwapInputAmountDraftForTokenPair({
+export function isSwapInputAmountDraftForTokenPair({
   draft,
   fromToken,
   toToken,
@@ -443,6 +466,11 @@ function isQuoteEventProtocolForCurrentSwapType({
       return (
         protocol === ESwapTabSwitchType.LIMIT ||
         protocol === EProtocolOfExchange.LIMIT
+      );
+    case ESwapTabSwitchType.TWAP:
+      return (
+        protocol === ESwapTabSwitchType.TWAP ||
+        protocol === EProtocolOfExchange.TWAP
       );
     case ESwapTabSwitchType.PRIVATE_SEND:
       return (
@@ -1146,7 +1174,8 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
   }) => {
     if (
       token.networkId !== toToken?.networkId &&
-      swapTypeSwitchValue === ESwapTabSwitchType.LIMIT
+      (swapTypeSwitchValue === ESwapTabSwitchType.LIMIT ||
+        swapTypeSwitchValue === ESwapTabSwitchType.TWAP)
     ) {
       const defaultTokenSet = swapDefaultSetTokens[token.networkId];
       if (defaultTokenSet?.limitToToken && defaultTokenSet?.limitFromToken) {
@@ -1216,11 +1245,17 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       skipCleanManualSelectQuoteProviders?: boolean,
       skipCheckEqualToken?: boolean,
     ) => {
+      const swapTypeSwitchValue = get(swapTypeSwitchAtom());
+      if (
+        swapTypeSwitchValue === ESwapTabSwitchType.TWAP &&
+        !canSelectTwapNetwork(get(swapNetworks()), token.networkId)
+      ) {
+        return;
+      }
       this.advanceSwapTabPrefillEditRevision.call(set);
       // Any token pick ends a "Recent trades" attribution; selectRecentTokenPair
       // records a new one after its own picks.
       this.endRecentTokenPairAttribution.call(set);
-      const swapTypeSwitchValue = get(swapTypeSwitchAtom());
       if (isSwapOrBridgeQuoteType(swapTypeSwitchValue)) {
         set(swapProUserSelectedTokenAtom(), undefined);
       }
@@ -1844,7 +1879,11 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
           const priceBN = new BigNumber(price ?? '');
           const hasValidPrice = price && priceBN.isFinite() && priceBN.gt(0);
           const balanceMultiplier =
-            tokenRebaseUtils.pickBalanceMultiplier(detail);
+            direction === ESwapDirectionType.TO &&
+            token.isNative &&
+            isXmrSwapNetwork(event.tokenPairs.fromToken.networkId)
+              ? undefined
+              : tokenRebaseUtils.pickBalanceMultiplier(detail);
           const selectedToken = get(selectedTokenAtom);
           if (
             (!hasValidPrice && balanceMultiplier === undefined) ||
@@ -1889,6 +1928,17 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
     },
   );
 
+  // Before the first provider response the list may still contain the
+  // previous request's quotes. A failed refresh cannot confirm any of them.
+  private clearUnconfirmedQuotes = contextAtomMethod((get, set) => {
+    if (
+      !get(swapQuoteCurrentEventProviderKeysAtom()).length &&
+      get(swapQuoteListAtom()).length
+    ) {
+      set(swapQuoteListAtom(), []);
+    }
+  });
+
   quoteEventHandler = contextAtomMethod(
     (get, set, event: ISwapQuoteEventPayload) => {
       const quoteActionLock = get(swapQuoteActionLockAtom());
@@ -1914,6 +1964,13 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         })
       ) {
         return;
+      }
+      if (
+        event.type === 'error' ||
+        event.type === 'close' ||
+        event.type === 'done'
+      ) {
+        this.clearUnconfirmedQuotes.call(set);
       }
       switch (event.type) {
         case 'open': {
@@ -2427,17 +2484,9 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         return;
       }
       const handleQuoteRequestFailure = () => {
-        if (!isActiveQuoteRequest()) {
-          return;
+        if (isActiveQuoteRequest()) {
+          this.requireManualQuoteRefresh.call(set, quoteRequestId);
         }
-        this.closeQuoteEvent(quoteRequestId);
-        set(swapQuoteEventCompletedAtom(), true);
-        set(swapQuoteFetchingAtom(), false);
-        set(swapShouldRefreshQuoteAtom(), true);
-        set(swapQuoteActionLockAtom(), (value) => ({
-          ...value,
-          actionLock: false,
-        }));
       };
       try {
         await backgroundApiProxy.serviceSwap.closeApproving();
@@ -2491,26 +2540,64 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
               }
             : {}),
         });
+        // The background call resolves after the transport is registered.
+        // Give it the full stream timeout independently of setup latency.
+        if (isActiveQuoteRequest() && !get(swapQuoteEventCompletedAtom())) {
+          set(swapQuoteActionLockAtom(), (lock) => ({
+            ...lock,
+            streamStartedAt: Date.now(),
+          }));
+        }
       } catch {
         handleQuoteRequestFailure();
       }
     },
   );
 
-  requireManualQuoteRefresh = contextAtomMethod((get, set) => {
-    this.cleanQuoteInterval.call(set);
-    const quoteRequestId = get(swapQuoteActionLockAtom()).quoteRequestId;
-    this.closeQuoteEvent(quoteRequestId);
-    set(swapQuoteEventCompletedAtom(), true);
-    set(swapQuoteFetchingAtom(), false);
-    set(swapShouldRefreshQuoteAtom(), true);
-    set(swapQuoteActionLockAtom(), (value) => ({
-      ...value,
-      actionLock: false,
-    }));
-  });
+  requireManualQuoteRefresh = contextAtomMethod(
+    (
+      get,
+      set,
+      expectedQuoteRequestId?: string,
+      timeout?: { elapsedMs: number; streamStartedAt?: number },
+    ) => {
+      const { quoteRequestId, actionLock, streamStartedAt } = get(
+        swapQuoteActionLockAtom(),
+      );
+      if (expectedQuoteRequestId !== undefined) {
+        if (
+          !actionLock ||
+          expectedQuoteRequestId !== quoteRequestId ||
+          (timeout && timeout.streamStartedAt !== streamStartedAt) ||
+          get(swapQuoteEventCompletedAtom())
+        ) {
+          return;
+        }
+        this.clearUnconfirmedQuotes.call(set);
+      }
+      this.cleanQuoteInterval.call(set);
+      this.closeQuoteEvent(quoteRequestId);
+      set(swapQuoteEventCompletedAtom(), true);
+      set(swapQuoteFetchingAtom(), false);
+      set(swapShouldRefreshQuoteAtom(), true);
+      set(swapQuoteActionLockAtom(), (value) => ({
+        ...value,
+        actionLock: false,
+      }));
+      if (expectedQuoteRequestId !== undefined && timeout) {
+        defaultLogger.swap.swapQuote.swapQuoteTimeout({
+          elapsedMs: timeout.elapsedMs,
+          preparing: streamStartedAt === undefined,
+          receivedCount: get(swapQuoteCurrentEventReceivedCountAtom()),
+          totalReceived:
+            get(swapQuoteEventTotalCountAtom()).totalQuoteCountReceived ===
+            true,
+        });
+      }
+    },
+  );
 
-  resetQuoteAction = contextAtomMethod(async (get, set) => {
+  resetQuoteAction = contextAtomMethod(async (get, set, invalidate = false) => {
     const fromToken = get(swapSelectFromTokenAtom());
     const toToken = get(swapSelectToTokenAtom());
     const fromTokenAmount = get(swapFromTokenAmountAtom());
@@ -2529,8 +2616,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
     set(swapManualSelectQuoteProvidersAtom(), undefined);
     set(rateDifferenceAtom(), undefined);
     const invalidateProRequest =
-      platformEnv.isNative &&
-      swapTypeSwitch === ESwapTabSwitchType.LIMIT &&
+      isSwapProModeActive(swapTypeSwitch, platformEnv.isNative) &&
       get(swapProTradeTypeAtom()) === ESwapProTradeType.MARKET;
     set(swapQuoteActionLockAtom(), (v) => ({
       ...v,
@@ -2538,7 +2624,9 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       manualRefresh: false,
       hasMultiplierMismatch: false,
       multiplierMismatch: undefined,
-      ...(invalidateProRequest ? { quoteRequestId: undefined } : {}),
+      ...(invalidateProRequest || invalidate
+        ? { quoteRequestId: undefined }
+        : {}),
     }));
     if (swapTypeSwitch === ESwapTabSwitchType.STOCK) {
       const currentAlerts = get(swapAlertsAtom());
@@ -2560,6 +2648,11 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
     } else if (!toTokenAmount.value && toTokenAmount.isInput) {
       set(swapFromTokenAmountAtom(), { value: '', isInput: false });
     }
+  });
+
+  invalidateSourceAccountQuote = contextAtomMethod((_get, set) => {
+    this.cleanQuoteInterval.call(set);
+    return this.resetQuoteAction.call(set, true);
   });
 
   resumeQuoteAction = contextAtomMethod(
@@ -2586,17 +2679,19 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
     ) => {
       const request = get(swapQuoteActionLockAtom());
       const selectedType = get(swapTypeSwitchAtom());
+      if (selectedType === ESwapTabSwitchType.TWAP) {
+        return;
+      }
       const proTradeType = get(swapProTradeTypeAtom());
       const isNativeProMarket =
-        platformEnv.isNative &&
-        selectedType === ESwapTabSwitchType.LIMIT &&
+        isSwapProModeActive(selectedType, platformEnv.isNative) &&
         proTradeType === ESwapProTradeType.MARKET;
       const type = isNativeProMarket ? ESwapTabSwitchType.SWAP : selectedType;
       let fromToken = get(swapSelectFromTokenAtom());
       let toToken = get(swapSelectToTokenAtom());
       if (
         isNativeProMarket ||
-        (type === ESwapTabSwitchType.LIMIT &&
+        (isSwapProModeActive(type, platformEnv.isNative) &&
           proTradeType === ESwapProTradeType.LIMIT)
       ) {
         const isBuy = get(swapProDirectionAtom()) === ESwapDirection.BUY;
@@ -2789,11 +2884,14 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         : get(swapToTokenAmountAtom());
       const swapProTradeType = get(swapProTradeTypeAtom());
       const swapProDirection = get(swapProDirectionAtom());
+      if (swapTabSwitchType === ESwapTabSwitchType.TWAP) {
+        // The TWAP tab owns its own `/swap/v1/quote` lifecycle.
+        return;
+      }
       if (
         !quoteOverride &&
-        swapTabSwitchType === ESwapTabSwitchType.LIMIT &&
-        swapProTradeType === ESwapProTradeType.MARKET &&
-        platformEnv.isNative
+        isSwapProModeActive(swapTabSwitchType, platformEnv.isNative) &&
+        swapProTradeType === ESwapProTradeType.MARKET
       ) {
         // The native Pro Market panel owns its quote lifecycle.
         return;
@@ -2801,7 +2899,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       if (
         !quoteOverride &&
         swapProTradeType === ESwapProTradeType.LIMIT &&
-        swapTabSwitchType === ESwapTabSwitchType.LIMIT
+        isSwapProModeActive(swapTabSwitchType, platformEnv.isNative)
       ) {
         if (swapProDirection === ESwapDirection.BUY) {
           fromToken = get(swapProUseSelectBuyTokenAtom());
@@ -2843,12 +2941,23 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
           (quoteKind === ESwapQuoteKind.BUY &&
             !Number.isNaN(toTokenAmountNumber) &&
             toTokenAmountNumber > 0));
+      const hasXmrQuoteAddresses = hasRequiredXmrQuoteAddresses({
+        swapType: swapTabSwitchType,
+        fromNetworkId: fromToken?.networkId,
+        toNetworkId: toToken?.networkId,
+        fromAccountId: accountId,
+        fromAddress: address,
+        toAddress: receivingAddress,
+      });
 
       if (
         isSwapOrBridgeQuoteType(swapTabSwitchType) &&
         quoteOverride?.source !== ESwapQuoteSource.MARKET
       ) {
-        if (get(swapSelectedTokenMultiplierStatusAtom()) !== 'ready') {
+        if (
+          hasXmrQuoteAddresses &&
+          get(swapSelectedTokenMultiplierStatusAtom()) !== 'ready'
+        ) {
           // A timer for the previous quote cannot replace a newer input or
           // an explicit Refresh tap while Wallet is verifying the pair.
           if (!isAutomaticRefresh || !get(swapDeferredQuoteAtom())) {
@@ -2904,7 +3013,12 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       set(swapBuildTxFetchingAtom(), false);
       set(swapShouldRefreshQuoteAtom(), false);
 
-      if (!hasValidQuoteInput || !fromToken || !toToken) {
+      if (
+        !hasValidQuoteInput ||
+        !fromToken ||
+        !toToken ||
+        !hasXmrQuoteAddresses
+      ) {
         void this.resetQuoteAction.call(set);
         return;
       }
@@ -3029,6 +3143,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         address,
         receivingAddress,
         quoteRequestId,
+        streamStartedAt: undefined,
         manualRefresh: quoteOverride?.manualRefresh ?? false,
         hasMultiplierMismatch: false,
         multiplierMismatch: undefined,
@@ -3178,8 +3293,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
           toToken: get(toAtom),
         });
       const isProMarket = () =>
-        platformEnv.isNative &&
-        get(swapTypeSwitchAtom()) === ESwapTabSwitchType.LIMIT &&
+        isSwapProModeActive(get(swapTypeSwitchAtom()), platformEnv.isNative) &&
         get(swapProTradeTypeAtom()) === ESwapProTradeType.MARKET;
       if (
         !isProMarket() ||
@@ -3206,6 +3320,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       set(swapQuoteActionLockAtom(), {
         ...requestToRetry,
         quoteRequestId: preparationId,
+        streamStartedAt: undefined,
         actionLock: true,
         manualRefresh: true,
       });
@@ -3469,6 +3584,8 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
     }
   };
 
+  // Marker only, no notice copy: the action button reads it and offers to
+  // create the address itself (getSwapCreateAddressAction, OK-69130).
   checkAddressNeedCreate = (
     swapSupportAllNetworks: ISwapNetwork[],
     token: ISwapToken,
@@ -3493,29 +3610,14 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         ? [networkId, deriveType, walletId, indexedAccountId].join('-')
         : Math.random().toString();
     return {
-      icon: 'WalletCryptoOutline',
-      // eslint-disable-next-line onekey/no-app-locale-main-thread
-      title: appLocale.intl.formatMessage(
-        {
-          id: ETranslations.swap_page_no_address,
-        },
-        { network: netInfo?.name ?? '' },
-      ),
-      // eslint-disable-next-line onekey/no-app-locale-main-thread
-      message: appLocale.intl.formatMessage({
-        id: ETranslations.swap_page_create_to_enable_network,
-      }),
       alertLevel: ESwapAlertLevel.INFO,
       action: {
         actionType: ESwapAlertActionType.CREATE_ADDRESS,
-        // eslint-disable-next-line onekey/no-app-locale-main-thread
-        actionLabel: appLocale.intl.formatMessage({
-          id: ETranslations.global_create,
-        }),
         directionType,
         actionData: {
           num: 0,
           key,
+          networkName: netInfo?.name,
           account,
         } as ISwapAlertActionData,
       },
@@ -3922,20 +4024,13 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         }
       }
       // check from address
-      if (
-        fromToken &&
-        swapFromAddressInfo.isAddressInfoReady &&
-        !swapFromAddressInfo.address &&
-        (accountUtils.isHdWallet({
-          walletId: swapFromAddressInfo.accountInfo?.wallet?.id,
-        }) ||
-          accountUtils.isHwWallet({
-            walletId: swapFromAddressInfo.accountInfo?.wallet?.id,
-          }) ||
-          accountUtils.isQrWallet({
-            walletId: swapFromAddressInfo.accountInfo?.wallet?.id,
-          }))
-      ) {
+      const missingAddressSides = getSwapMissingAddressSides({
+        fromToken,
+        toToken,
+        from: swapFromAddressInfo,
+        to: swapToAddressInfo,
+      });
+      if (fromToken && missingAddressSides.from) {
         const alertAction: ISwapAlertState = this.checkAddressNeedCreate(
           swapSupportAllNetworks,
           fromToken,
@@ -3945,29 +4040,14 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         alertsRes = [...alertsRes, alertAction];
       }
       // check to address
-      if (
-        toToken &&
-        swapToAddressInfo.isAddressInfoReady &&
-        !swapToAddressInfo.address &&
-        (accountUtils.isHdWallet({
-          walletId: swapToAddressInfo.accountInfo?.wallet?.id,
-        }) ||
-          accountUtils.isHwWallet({
-            walletId: swapToAddressInfo.accountInfo?.wallet?.id,
-          }) ||
-          accountUtils.isQrWallet({
-            walletId: swapToAddressInfo.accountInfo?.wallet?.id,
-          }))
-      ) {
-        if (!(fromToken && fromToken.networkId === toToken.networkId)) {
-          const alertAction = this.checkAddressNeedCreate(
-            swapSupportAllNetworks,
-            toToken,
-            swapToAddressInfo,
-            ESwapDirectionType.TO,
-          );
-          alertsRes = [...alertsRes, alertAction];
-        }
+      if (toToken && missingAddressSides.to) {
+        const alertAction = this.checkAddressNeedCreate(
+          swapSupportAllNetworks,
+          toToken,
+          swapToAddressInfo,
+          ESwapDirectionType.TO,
+        );
+        alertsRes = [...alertsRes, alertAction];
       }
 
       const limitPriceUseRate = get(swapLimitPriceUseRateAtom());
@@ -4093,7 +4173,6 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
             alertsRes = [
               ...alertsRes,
               {
-                icon: 'HandCoinsOutline',
                 // eslint-disable-next-line onekey/no-app-locale-main-thread
                 title: appLocale.intl.formatMessage(
                   {
@@ -4182,7 +4261,6 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         alertsRes = [
           ...alertsRes,
           {
-            icon: 'ErrorSolid',
             // eslint-disable-next-line onekey/no-app-locale-main-thread
             title: appLocale.intl.formatMessage(
               {
@@ -4223,7 +4301,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
     const swapType = get(swapTypeSwitchAtom());
     if (
       swapType === ESwapTabSwitchType.STOCK ||
-      (platformEnv.isNative && swapType === ESwapTabSwitchType.LIMIT)
+      isSwapProModeActive(swapType, platformEnv.isNative)
     ) {
       return;
     }
@@ -4244,14 +4322,16 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       const currentSwapType = get(swapTypeSwitchAtom());
       if (
         currentSwapType === ESwapTabSwitchType.STOCK ||
-        (platformEnv.isNative && currentSwapType === ESwapTabSwitchType.LIMIT)
+        isSwapProModeActive(currentSwapType, platformEnv.isNative)
       ) {
         return;
       }
-      const token =
+      const selectedTokenAtom =
         type === ESwapDirectionType.FROM
-          ? get(swapSelectFromTokenAtom())
-          : get(swapSelectToTokenAtom());
+          ? swapSelectFromTokenAtom()
+          : swapSelectToTokenAtom();
+      const token = get(selectedTokenAtom);
+      const isXmr = isXmrSwapNetwork(token?.networkId);
       const needsMultiplier = Boolean(
         token &&
         currentSwapType !== ESwapTabSwitchType.PRIVATE_SEND &&
@@ -4370,6 +4450,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         (token && (needsMultiplier || verifyingMultiplier || !token.price))
       ) {
         if (
+          !isXmr &&
           token.accountAddress === accountAddress &&
           accountNetworkId === token.networkId &&
           token.balanceParsed &&
@@ -4421,6 +4502,9 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
               await backgroundApiProxy.serviceSwap.fetchSwapTokenDetails({
                 networkId: token.networkId,
                 accountAddress,
+                ...(isXmr || isXmrSwapNetwork(accountNetworkId)
+                  ? { accountNetworkId }
+                  : {}),
                 accountId,
                 contractAddress,
                 direction: type,
@@ -4446,11 +4530,18 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
                 )
               : detailInfo?.[0];
             if (detail) {
-              const balanceParsedBN = new BigNumber(detail.balanceParsed ?? 0);
-              balanceDisplay = balanceParsedBN.isNaN()
-                ? '0.0'
-                : balanceParsedBN.toFixed();
-              hasAuthoritativeBalance = detail.balanceParsed !== undefined;
+              const balanceParsedBN = new BigNumber(
+                detail.balanceParsed ?? (isXmr ? '' : 0),
+              );
+              hasAuthoritativeBalance =
+                detail.balanceParsed !== undefined &&
+                (!isXmr ||
+                  (balanceParsedBN.isFinite() && balanceParsedBN.gte(0)));
+              if (!isXmr || hasAuthoritativeBalance) {
+                balanceDisplay = balanceParsedBN.isNaN()
+                  ? '0.0'
+                  : balanceParsedBN.toFixed();
+              }
               const condition: {
                 price?: string;
                 fiatValue?: string;
@@ -4485,7 +4576,12 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
                 condition.balanceParsed = detail.balanceParsed;
               }
               const balanceMultiplier =
-                tokenRebaseUtils.pickBalanceMultiplier(detail);
+                type === ESwapDirectionType.TO &&
+                token.isNative &&
+                isSwapOrBridgeQuoteType(currentSwapType) &&
+                isXmrSwapNetwork(get(swapSelectFromTokenAtom())?.networkId)
+                  ? undefined
+                  : tokenRebaseUtils.pickBalanceMultiplier(detail);
               multiplierVerified = balanceMultiplier !== undefined;
               if (
                 balanceMultiplier !== undefined &&
@@ -4538,7 +4634,9 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
                       return {
                         ...pre,
                         ...condition,
-                        accountAddress,
+                        accountAddress: isXmr
+                          ? detail.accountAddress
+                          : accountAddress,
                       };
                     }
                   });
@@ -4548,7 +4646,9 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
                       return {
                         ...pre,
                         ...condition,
-                        accountAddress,
+                        accountAddress: isXmr
+                          ? detail.accountAddress
+                          : accountAddress,
                       };
                     }
                   });
@@ -4558,7 +4658,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
           } catch (e: any) {
             // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             if (e?.cause !== ESwapFetchCancelCause.SWAP_TOKENS_CANCEL) {
-              balanceDisplay = '0.0';
+              balanceDisplay = isXmr ? undefined : '0.0';
               balanceFetchFailed = true;
             }
           } finally {
@@ -4575,6 +4675,22 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         }
       }
       if (isCurrentRequest()) {
+        if (
+          isXmr &&
+          !hasAuthoritativeBalance &&
+          token?.balanceParsed !== undefined
+        ) {
+          set(selectedTokenAtom, (previous) =>
+            previous
+              ? {
+                  ...previous,
+                  accountAddress: undefined,
+                  balanceParsed: undefined,
+                  fiatValue: undefined,
+                }
+              : previous,
+          );
+        }
         // A failed refresh (or a response without an authoritative balance) for
         // the token + account the stored figure already belongs to must not
         // replace a verified balance with the '0.0' fallback: that would drop
@@ -4584,6 +4700,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         // its verdict; the refresh control stays available for another attempt.
         const storedBalanceMeta = get(swapSelectedTokenBalanceMetaAtom())[type];
         const keepsPreviousVerifiedBalance =
+          !isXmr &&
           isSameSwapBalanceOwner(
             storedBalanceMeta,
             buildSwapBalanceOwner({
@@ -4718,6 +4835,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         lpToken,
         currency,
         throwOnError: true,
+        ...(options?.background ? { isTokenListPrefetch: true } : {}),
         ...(isStockProtocol(protocol)
           ? { limit: swapStockTokenListMaxCount }
           : {}),
@@ -4756,6 +4874,14 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         currency,
         protocol: swapTypeSwitchValue,
       });
+      // Only the last few lists are saved for the next launch, so the one in
+      // use goes last, even when it needs no reload.
+      cacheStore.set(swapAllNetworkTokenListMapAtom(), (value) => {
+        const { [tokenListCacheKey]: inUse, ...others } = value;
+        return inUse && Object.keys(value).at(-1) !== tokenListCacheKey
+          ? { ...others, [tokenListCacheKey]: inUse }
+          : value;
+      });
       const buildRequestContext = () => {
         const swapSupportNetworks = get(swapNetworks());
         let currentTypeSupportNetworks = swapSupportNetworks.filter(
@@ -4766,6 +4892,10 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
           swapTypeSwitchValue === ESwapTabSwitchType.BRIDGE
         ) {
           currentTypeSupportNetworks = swapSupportNetworks;
+        } else if (swapTypeSwitchValue === ESwapTabSwitchType.TWAP) {
+          currentTypeSupportNetworks = swapSupportNetworks.filter((item) =>
+            isSwapTwapSupportedNetwork(item),
+          );
         } else if (swapTypeSwitchValue === ESwapTabSwitchType.STOCK) {
           currentTypeSupportNetworks = swapSupportNetworks.filter(
             (item) => item.supportStock,
@@ -5360,9 +5490,8 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       const stableTokenKeys = options?.stableTokenKeys ?? EMPTY_SWAP_TOKEN_KEYS;
       const swapProUserSelectedToken = get(swapProUserSelectedTokenAtom());
       const swapProTargetToken =
-        platformEnv.isNative &&
         options?.carryTargetToken &&
-        oldType === ESwapTabSwitchType.LIMIT &&
+        isSwapProModeActive(oldType, platformEnv.isNative) &&
         normalizedType === ESwapTabSwitchType.SWAP &&
         equalTokenNoCaseSensitive({
           token1: swapProUserSelectedToken,
@@ -5403,10 +5532,10 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       // the shared draft map without copying the Limit owner's state into it.
       const shouldSaveInputAmountDraft =
         shouldHandleInputAmountDraft &&
-        (!platformEnv.isNative || oldVisibleType !== ESwapTabSwitchType.LIMIT);
+        !isSwapProModeActive(oldVisibleType, platformEnv.isNative);
       const shouldRestoreInputAmountDraft =
         shouldHandleInputAmountDraft &&
-        (!platformEnv.isNative || normalizedType !== ESwapTabSwitchType.LIMIT);
+        !isSwapProModeActive(normalizedType, platformEnv.isNative);
       let targetInputAmountDraft: ISwapInputAmountDraft | undefined;
       if (shouldSaveInputAmountDraft || shouldRestoreInputAmountDraft) {
         const inputAmountDrafts = get(swapInputAmountDraftsAtom());
@@ -5465,9 +5594,41 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       if (isCrossingStockBoundary) {
         set(swapStockSelectedFromTokenBalanceAtom(), '');
       }
+      // Stock has its own pair. Only the selections on the non-Stock side
+      // can identify balances that arrived before their account metadata.
+      const previousFromKey =
+        oldType === ESwapTabSwitchType.STOCK
+          ? undefined
+          : getTokenIdentityKey(currentFromToken);
+      const previousToKey =
+        oldType === ESwapTabSwitchType.STOCK
+          ? undefined
+          : getTokenIdentityKey(currentToToken);
+      if (
+        isCrossingStockBoundary &&
+        normalizedType === ESwapTabSwitchType.STOCK
+      ) {
+        const meta = get(swapSelectedTokenBalanceMetaAtom());
+        const from =
+          !meta.from.tokenKey &&
+          previousFromKey &&
+          get(swapSelectedFromTokenBalanceAtom())
+            ? { tokenKey: previousFromKey, unverified: true }
+            : meta.from;
+        const to =
+          !meta.to.tokenKey &&
+          previousToKey &&
+          get(swapSelectedToTokenBalanceAtom())
+            ? { tokenKey: previousToKey, unverified: true }
+            : meta.to;
+        if (from !== meta.from || to !== meta.to) {
+          set(swapSelectedTokenBalanceMetaAtom(), { from, to });
+        }
+      }
       if (
         oldType === ESwapTabSwitchType.STOCK &&
-        normalizedType === ESwapTabSwitchType.LIMIT
+        (normalizedType === ESwapTabSwitchType.LIMIT ||
+          normalizedType === ESwapTabSwitchType.TWAP)
       ) {
         set(swapSelectedFromTokenBalanceAtom(), '');
         set(swapSelectedTokenBalanceMetaAtom(), (previous) => ({
@@ -5475,10 +5636,13 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
           from: EMPTY_SWAP_SELECTED_TOKEN_BALANCE_META,
         }));
       }
+      // Only the market tab owns this pair. Limit and TWAP may replace a
+      // native token with its wrapped equivalent or force a single network.
       if (
-        oldType !== ESwapTabSwitchType.STOCK &&
-        oldType !== ESwapTabSwitchType.LIMIT &&
-        normalizedType === ESwapTabSwitchType.STOCK
+        oldVisibleType === ESwapTabSwitchType.SWAP &&
+        (normalizedType === ESwapTabSwitchType.STOCK ||
+          normalizedType === ESwapTabSwitchType.LIMIT ||
+          normalizedType === ESwapTabSwitchType.TWAP)
       ) {
         set(
           swapLastNonLimitSelectedTokensAtom(),
@@ -5510,10 +5674,14 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
             if (normalizedType === ESwapTabSwitchType.LIMIT) {
               return net.supportLimit;
             }
-            return net.supportSingleSwap || net.supportCrossChainSwap;
+            if (normalizedType === ESwapTabSwitchType.TWAP) {
+              return isSwapTwapSupportedNetwork(net);
+            }
+            return canNetworkEnterSwap(net);
           });
         const shouldRestoreLastNonLimitSelectedTokens =
           normalizedType !== ESwapTabSwitchType.LIMIT &&
+          normalizedType !== ESwapTabSwitchType.TWAP &&
           lastNonLimitSelectedTokens &&
           (!lastNonLimitSelectedTokens.sourceSwapType ||
             lastNonLimitSelectedTokens.sourceSwapType === normalizedType) &&
@@ -5522,8 +5690,10 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
           supportsToken(lastNonLimitSelectedTokens.fromToken) &&
           supportsToken(lastNonLimitSelectedTokens.toToken);
         if (shouldRestoreLastNonLimitSelectedTokens) {
-          currentFromToken = lastNonLimitSelectedTokens.fromToken;
-          currentToToken = lastNonLimitSelectedTokens.toToken;
+          currentFromToken = restoreSwapToken(
+            lastNonLimitSelectedTokens.fromToken,
+          );
+          currentToToken = restoreSwapToken(lastNonLimitSelectedTokens.toToken);
         } else if (
           normalizedType === ESwapTabSwitchType.SWAP &&
           options?.initializeSwapDefaultsFromHome
@@ -5534,11 +5704,16 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
           currentToToken = undefined;
         } else {
           const defaultNetworkId =
-            normalizedType === ESwapTabSwitchType.LIMIT
+            normalizedType === ESwapTabSwitchType.LIMIT ||
+            normalizedType === ESwapTabSwitchType.TWAP
               ? getLimitDefaultNetworkId({
                   allowStaticFallback: true,
                   preferredNetworkId: swapAccountNetworkId,
-                  swapSupportNetworks: get(swapNetworks()),
+                  swapSupportNetworks: get(swapNetworks()).filter((net) =>
+                    normalizedType === ESwapTabSwitchType.TWAP
+                      ? isSwapTwapSupportedNetwork(net)
+                      : net.supportLimit,
+                  ),
                 })
               : (swapAccountNetworkId ??
                 currentFromToken?.networkId ??
@@ -5559,23 +5734,10 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         set(swapInitialSelectedTokensSyncedAtom(), false);
       }
       if (
-        !isSwitchingFromStockToNonStock &&
-        oldType !== ESwapTabSwitchType.LIMIT &&
-        normalizedType === ESwapTabSwitchType.LIMIT &&
-        (currentFromToken || currentToToken)
-      ) {
-        set(swapLastNonLimitSelectedTokensAtom(), {
-          sourceSwapType: oldVisibleType,
-          fromToken: currentFromToken,
-          toToken: currentToToken,
-        });
-      }
-      if (
-        platformEnv.isNative &&
         options?.carryTargetToken &&
         options.tokenCarryUtils &&
         isSwapOrBridgeQuoteType(oldType) &&
-        normalizedType === ESwapTabSwitchType.LIMIT
+        isSwapProModeActive(normalizedType, platformEnv.isNative)
       ) {
         const carryToken = options.tokenCarryUtils.resolveSwapToProCarryToken({
           fromToken: currentFromToken,
@@ -5598,9 +5760,8 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         }
       }
       if (
-        platformEnv.isNative &&
-        (oldType === ESwapTabSwitchType.LIMIT ||
-          type === ESwapTabSwitchType.LIMIT)
+        isSwapProModeActive(oldType, platformEnv.isNative) ||
+        isSwapProModeActive(type, platformEnv.isNative)
       ) {
         set(swapFromTokenAmountAtom(), { value: '', isInput: false });
         set(swapToTokenAmountAtom(), { value: '', isInput: false });
@@ -5612,6 +5773,48 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       set(swapQuoteEventCompletedAtom(), false);
       set(swapQuoteEventTotalCountAtom(), { count: 0 });
       set(swapTypeSwitchAtom(), normalizedType);
+      if (isSwapProModeActive(normalizedType, platformEnv.isNative)) {
+        return get(swapSelectFromTokenAtom());
+      }
+      const finishTokenSwitch = () => {
+        carrySwapProTargetToSwap();
+        const fromToken = get(swapSelectFromTokenAtom());
+        const toToken = get(swapSelectToTokenAtom());
+        // Max and percentage shortcuts can run before the debounced balance
+        // refresh. Stock keeps the market balances while showing its own pair.
+        if (normalizedType !== ESwapTabSwitchType.STOCK) {
+          const meta = get(swapSelectedTokenBalanceMetaAtom());
+          const fromChanged =
+            (meta.from.tokenKey ?? previousFromKey) !==
+            getTokenIdentityKey(fromToken);
+          const toChanged =
+            (meta.to.tokenKey ?? previousToKey) !==
+            getTokenIdentityKey(toToken);
+          if (fromChanged) set(swapSelectedFromTokenBalanceAtom(), '');
+          if (toChanged) set(swapSelectedToTokenBalanceAtom(), '');
+          if (fromChanged || toChanged) {
+            // A fast round trip can reselect the old token before the next
+            // debounced load. Retire only replaced sides so an unchanged
+            // token's pending refresh still takes priority over its cache.
+            set(swapSelectTokenDetailRequestIdAtom(), ({ from, to }) => ({
+              from: fromChanged ? from + 1 : from,
+              to: toChanged ? to + 1 : to,
+            }));
+            set(swapSelectTokenDetailFetchingAtom(), ({ from, to }) => ({
+              from: !fromChanged && from,
+              to: !toChanged && to,
+            }));
+            set(swapSelectedTokenBalanceMetaAtom(), {
+              from: fromChanged
+                ? EMPTY_SWAP_SELECTED_TOKEN_BALANCE_META
+                : meta.from,
+              to: toChanged ? EMPTY_SWAP_SELECTED_TOKEN_BALANCE_META : meta.to,
+            });
+          }
+        }
+        restoreTargetInputAmountDraft();
+        return fromToken;
+      };
       if (
         isSwitchingFromStockToNonStock &&
         normalizedType === ESwapTabSwitchType.SWAP &&
@@ -5620,15 +5823,12 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         !currentToToken
       ) {
         this.cleanManualSelectQuoteProviders.call(set);
-        restoreTargetInputAmountDraft();
-        return;
-      }
-      if (platformEnv.isNative && normalizedType === ESwapTabSwitchType.LIMIT) {
-        return get(swapSelectFromTokenAtom());
+        return finishTokenSwitch();
       }
       if (
-        oldType === ESwapTabSwitchType.LIMIT &&
-        normalizedType !== ESwapTabSwitchType.LIMIT
+        (oldType === ESwapTabSwitchType.LIMIT ||
+          oldType === ESwapTabSwitchType.TWAP) &&
+        normalizedType === ESwapTabSwitchType.SWAP
       ) {
         const lastNonLimitSelectedTokens = get(
           swapLastNonLimitSelectedTokensAtom(),
@@ -5658,17 +5858,27 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
           isToTokenSupported
         ) {
           this.cleanManualSelectQuoteProviders.call(set);
-          set(swapSelectFromTokenAtom(), lastNonLimitSelectedTokens.fromToken);
-          set(swapSelectToTokenAtom(), lastNonLimitSelectedTokens.toToken);
+          set(
+            swapSelectFromTokenAtom(),
+            restoreSwapToken(
+              lastNonLimitSelectedTokens.fromToken,
+              currentFromToken,
+            ),
+          );
+          set(
+            swapSelectToTokenAtom(),
+            restoreSwapToken(
+              lastNonLimitSelectedTokens.toToken,
+              currentToToken,
+            ),
+          );
           const sortNetworkId =
             lastNonLimitSelectedTokens.fromToken?.networkId ??
             lastNonLimitSelectedTokens.toToken?.networkId;
           if (sortNetworkId) {
             void this.syncNetworksSort.call(set, sortNetworkId);
           }
-          carrySwapProTargetToSwap();
-          restoreTargetInputAmountDraft();
-          return get(swapSelectFromTokenAtom());
+          return finishTokenSwitch();
         }
       }
       const fromTokenAmount = get(swapFromTokenAmountAtom());
@@ -5698,7 +5908,8 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
             })),
         );
       const defaultNetworkId =
-        normalizedType === ESwapTabSwitchType.LIMIT
+        normalizedType === ESwapTabSwitchType.LIMIT ||
+        normalizedType === ESwapTabSwitchType.TWAP
           ? getLimitDefaultNetworkId({
               preferredNetworkId: swapAccountNetworkId,
               swapSupportNetworks,
@@ -5751,7 +5962,10 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
               void this.syncNetworksSort.call(set, needChangeToToken.networkId);
             }
           }
-        } else if (normalizedType === ESwapTabSwitchType.LIMIT) {
+        } else if (
+          normalizedType === ESwapTabSwitchType.LIMIT ||
+          normalizedType === ESwapTabSwitchType.TWAP
+        ) {
           if (
             !fromToken &&
             fromNetworkDefault?.limitFromToken &&
@@ -5780,40 +5994,41 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
               );
             }
           }
-          // limit only support single network
+          // limit and twap only support single network
           if (toToken?.networkId !== fromToken?.networkId) {
-            if (fromNetworkDefault?.limitToToken) {
+            const pairDefault =
+              swapDefaultSetTokens[
+                fromToken?.networkId ?? defaultNetworkId ?? ''
+              ] ?? fromNetworkDefault;
+            if (pairDefault?.limitToToken) {
               if (
                 !fromToken ||
                 !equalsIgnoreCase(
                   fromToken?.contractAddress,
-                  fromNetworkDefault?.limitToToken?.contractAddress,
+                  pairDefault?.limitToToken?.contractAddress,
                 )
               ) {
-                set(swapSelectToTokenAtom(), fromNetworkDefault?.limitToToken);
-                toToken = fromNetworkDefault.limitToToken;
-                if (fromNetworkDefault?.limitToToken?.networkId) {
+                set(swapSelectToTokenAtom(), pairDefault?.limitToToken);
+                toToken = pairDefault.limitToToken;
+                if (pairDefault?.limitToToken?.networkId) {
                   void this.syncNetworksSort.call(
                     set,
-                    fromNetworkDefault?.limitToToken?.networkId,
+                    pairDefault?.limitToToken?.networkId,
                   );
                 }
               } else if (
                 fromToken &&
                 !equalsIgnoreCase(
                   fromToken?.contractAddress,
-                  fromNetworkDefault?.limitFromToken?.contractAddress,
+                  pairDefault?.limitFromToken?.contractAddress,
                 )
               ) {
-                set(
-                  swapSelectToTokenAtom(),
-                  fromNetworkDefault?.limitFromToken,
-                );
-                toToken = fromNetworkDefault.limitFromToken;
-                if (fromNetworkDefault?.limitFromToken?.networkId) {
+                set(swapSelectToTokenAtom(), pairDefault?.limitFromToken);
+                toToken = pairDefault.limitFromToken;
+                if (pairDefault?.limitFromToken?.networkId) {
                   void this.syncNetworksSort.call(
                     set,
-                    fromNetworkDefault?.limitFromToken?.networkId,
+                    pairDefault?.limitFromToken?.networkId,
                   );
                 }
               }
@@ -5823,8 +6038,11 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
           }
           const fromLimitTokenDefault = fromNetworkDefault?.limitFromToken;
           if (
+            (normalizedType === ESwapTabSwitchType.LIMIT ||
+              normalizedType === ESwapTabSwitchType.TWAP) &&
             fromToken &&
             fromToken.isNative &&
+            fromLimitTokenDefault &&
             !equalTokenNoCaseSensitive({
               token1: toToken,
               token2: fromLimitTokenDefault,
@@ -5835,9 +6053,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
           }
         }
       }
-      carrySwapProTargetToSwap();
-      restoreTargetInputAmountDraft();
-      return get(swapSelectFromTokenAtom());
+      return finishTokenSwitch();
     },
   );
 
@@ -6009,6 +6225,12 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
 
 const createActions = memoFn(() => new ContentJotaiActionsSwap());
 
+export const getInvalidateSwapSourceAccountQuoteAtom = () =>
+  createActions().invalidateSourceAccountQuote.atom();
+
+export const getSwapTypeSwitchActionAtom = () =>
+  createActions().swapTypeSwitchAction.atom();
+
 // Read at log time instead of subscribing, so a "Recent trades" tap does not
 // re-render the hosts of useSwapBuildTx.
 export const useSwapRecentTokenPairAttribution = () => {
@@ -6022,6 +6244,9 @@ export const useSwapRecentTokenPairAttribution = () => {
     clearRecentTokenPairSelection,
   });
 };
+
+export const useInvalidateSwapSourceAccountQuote = () =>
+  createActions().invalidateSourceAccountQuote.use();
 
 export const useSwapActions = () => {
   const actions = createActions();

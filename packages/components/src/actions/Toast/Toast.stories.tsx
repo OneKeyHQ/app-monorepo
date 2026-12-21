@@ -129,52 +129,6 @@ export const LoadingResult: Story = {
   ),
 };
 
-function PromiseTrigger({ shouldFail }: { shouldFail: boolean }) {
-  const handlePress = useCallback(() => {
-    void Toast.promise(
-      () =>
-        new Promise<string>((resolve, reject) => {
-          setTimeout(() => {
-            if (shouldFail) {
-              reject(new Error('Insufficient gas'));
-            } else {
-              resolve('Confirmed in block #21,492,108');
-            }
-          }, 1200);
-        }),
-      {
-        loading: {
-          title: 'Signing transaction',
-          message: 'Confirm on your OneKey device',
-        },
-        success: (summary) => ({
-          title: 'Transaction confirmed',
-          message: summary,
-        }),
-        error: (err) => ({
-          title: 'Transaction failed',
-          message: err instanceof Error ? err.message : 'Unknown error',
-        }),
-      },
-    ).catch(() => undefined);
-  }, [shouldFail]);
-
-  return (
-    <Button onPress={handlePress}>
-      {shouldFail ? 'Promise (error)' : 'Promise (success)'}
-    </Button>
-  );
-}
-
-export const PromiseFlow: Story = {
-  render: () => (
-    <XStack gap="$3" flexWrap="wrap">
-      <PromiseTrigger shouldFail={false} />
-      <PromiseTrigger shouldFail />
-    </XStack>
-  ),
-};
-
 export const Notification: Story = {
   render: (args) => <NotificationTrigger {...args} />,
   args: {

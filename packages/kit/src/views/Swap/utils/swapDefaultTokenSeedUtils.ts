@@ -15,9 +15,11 @@ import {
   getSwapDefaultTokenConfigNetworkId,
   isSelectedAccountOwnerMatched,
   isSelectedAccountOwnerMatchedIgnoringDeriveType,
+  isSwapAutomaticDefaultFromAnotherNetwork,
   isSwapColdStartAllNetworkContextNetworkId,
   isSwapSelectedTokensColdStartContextMatched,
   isSwapSelectedTokensColdStartContextMatchedWithSelectedAccount,
+  isSwapSelectedTokensColdStartOwnedByAnotherAccount,
   isSwapSelectedTokensColdStartOwnerMatchedWithSelectedAccountIgnoringDeriveType,
   shouldResetSelectedTokensForAllNetworkHome,
   shouldSyncSwapAutomaticDefaultNetwork,
@@ -151,6 +153,7 @@ export function getSwapBackendDefaultTokensForSeed({
     !equalTokenNoCaseSensitive({ token1: seed.toToken, token2: toToken }) ||
     !getSwapNetworkDefaultTokenPair(
       swapNetworks.find((network) => network.networkId === configNetworkId),
+      swapNetworks,
     )
   ) {
     return undefined;
@@ -225,6 +228,21 @@ export function shouldClearSwapSelectedTokensBeforeHomeAccountSync({
     )
   ) {
     return false;
+  }
+
+  // Another Home account keeps the pair the user is trading; only an automatic
+  // default follows it to another network.
+  if (
+    isSwapSelectedTokensColdStartOwnedByAnotherAccount({
+      cachedContext,
+      selectedAccount: homeSelectedAccount,
+    })
+  ) {
+    return isSwapAutomaticDefaultFromAnotherNetwork({
+      cachedContext,
+      selectedAccount: homeSelectedAccount,
+      swapType,
+    });
   }
 
   if (

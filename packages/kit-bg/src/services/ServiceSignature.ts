@@ -26,6 +26,107 @@ import { ELocalDBStoreNames } from '../dbs/local/localDBStoreNames';
 
 import ServiceBase from './ServiceBase';
 
+type ISignatureStore =
+  | ELocalDBStoreNames.SignedMessage
+  | ELocalDBStoreNames.SignedTransaction
+  | ELocalDBStoreNames.ConnectedSite;
+
+// One active search per history tab in the background runtime. Keep only
+// ordered IDs, never the messages, transaction JSON or enriched records.
+async function findSignatureIds(
+  name: ISignatureStore,
+  networkId?: string,
+  address?: string,
+) {
+  const { records } = await localDb.getAllRecords({ name });
+  const ids = records
+    .filter((item) => {
+      if ('networkIds' in item) {
+        return (
+          (!networkId || item.networkIds.includes(networkId)) &&
+          (!address ||
+            item.addresses.some((value) =>
+              value.toLowerCase().includes(address),
+            ))
+        );
+      }
+      return (
+        (!networkId || item.networkId === networkId) &&
+        (!address || item.address.toLowerCase().includes(address))
+      );
+    })
+    .toSorted((a, b) => b.createdAt - a.createdAt)
+    .map((item) => item.id);
+  return { ids, count: records.length };
+}
+const signatureIndexes = new Map<
+  ISignatureStore,
+  {
+    networkId?: string;
+    address?: string;
+    lookup: ReturnType<typeof findSignatureIds>;
+  }
+>();
+
+async function getSignaturePage<T extends ISignatureStore>(
+  name: T,
+  params: ISignatureItemQueryParams = {},
+) {
+  const { limit, offset = 0 } = params;
+  const networkId =
+    params.networkId !== getNetworkIdsMap().onekeyall
+      ? params.networkId
+      : undefined;
+  const address = params.address?.toLowerCase();
+  if (!networkId && !address) {
+    return (await localDb.getAllRecords({ name, limit, offset })).records;
+  }
+
+  let index = signatureIndexes.get(name);
+  if (
+    index &&
+    offset > 0 &&
+    index.networkId === networkId &&
+    index.address === address
+  ) {
+    // Count also covers writes made outside this service.
+    const { count } = await localDb.getRecordsCount({ name });
+    if (
+      count !== (await index.lookup).count ||
+      signatureIndexes.get(name) !== index
+    )
+      index = undefined;
+  } else {
+    index = undefined;
+  }
+  if (!index) {
+    const lookup = findSignatureIds(name, networkId, address);
+    index = { networkId, address, lookup };
+    signatureIndexes.set(name, index);
+    void lookup.catch(() => {
+      if (signatureIndexes.get(name)?.lookup === lookup)
+        signatureIndexes.delete(name);
+    });
+  }
+  const { ids } = await index.lookup;
+  const { afterId } = params;
+  let start = offset;
+  if (afterId !== undefined && ids[offset - 1] !== afterId) {
+    const anchor = ids.indexOf(afterId);
+    // A clear removed the anchor. Never append an unrelated new history.
+    if (anchor < 0) return [];
+    start = anchor + 1;
+  }
+  const page = ids.slice(
+    start,
+    limit === undefined ? undefined : start + limit,
+  );
+  if (!page.length) return [];
+  // Both Realm and IndexedDB return records in requested ID order.
+  const { records } = await localDb.getRecordsByIds({ name, ids: page });
+  return records.filter((item) => item !== null && item !== undefined);
+}
+
 @backgroundClass()
 class ServiceSignature extends ServiceBase {
   private debouncedAddConnectedSite:
@@ -47,6 +148,8 @@ class ServiceSignature extends ServiceBase {
         error: errMsg,
       });
       console.error(errMsg);
+    } finally {
+      signatureIndexes.delete(ELocalDBStoreNames.SignedMessage);
     }
   }
 
@@ -54,15 +157,10 @@ class ServiceSignature extends ServiceBase {
   public async getSignedMessages(
     params?: ISignatureItemQueryParams,
   ): Promise<ISignedMessage[]> {
-    const { networkId: _networkId, address, limit, offset } = params ?? {};
-    const networkId =
-      _networkId !== getNetworkIdsMap().onekeyall ? _networkId : undefined;
-    const isSearch = Boolean(networkId || address);
-    const limitOffset = isSearch ? undefined : { limit, offset };
-    const { records } = await localDb.getAllRecords({
-      name: ELocalDBStoreNames.SignedMessage,
-      ...limitOffset,
-    });
+    const records = await getSignaturePage(
+      ELocalDBStoreNames.SignedMessage,
+      params,
+    );
     const promises = records.map(async (item) => {
       const network = await this.backgroundApi.serviceNetwork.getNetwork({
         networkId: item.networkId,
@@ -72,22 +170,7 @@ class ServiceSignature extends ServiceBase {
         network,
       };
     });
-    let items = await Promise.all(promises);
-    if (isSearch) {
-      items = items
-        .filter((item) => {
-          let match = true;
-          if (networkId) {
-            match = item.networkId === networkId;
-          }
-          if (match && address) {
-            match = item.address.toLowerCase().includes(address.toLowerCase());
-          }
-          return match;
-        })
-        .toSorted((a, b) => b.createdAt - a.createdAt);
-    }
-    return items;
+    return Promise.all(promises);
   }
 
   @backgroundMethod()
@@ -101,6 +184,8 @@ class ServiceSignature extends ServiceBase {
         error: errMsg,
       });
       console.error(errMsg);
+    } finally {
+      signatureIndexes.delete(ELocalDBStoreNames.SignedTransaction);
     }
   }
 
@@ -108,15 +193,10 @@ class ServiceSignature extends ServiceBase {
   public async getSignedTransactions(
     params?: ISignatureItemQueryParams,
   ): Promise<ISignedTransaction[]> {
-    const { networkId: _networkId, address, limit, offset } = params ?? {};
-    const networkId =
-      _networkId !== getNetworkIdsMap().onekeyall ? _networkId : undefined;
-    const isSearch = Boolean(networkId || address);
-    const limitOffset = isSearch ? undefined : { limit, offset };
-    const { records } = await localDb.getAllRecords({
-      name: ELocalDBStoreNames.SignedTransaction,
-      ...limitOffset,
-    });
+    const records = await getSignaturePage(
+      ELocalDBStoreNames.SignedTransaction,
+      params,
+    );
     const promises = records.map(async (item) => {
       const { dataStringify, ...rest } = item;
       const data = JSON.parse(dataStringify) as ISignedTransaction['data'];
@@ -134,22 +214,7 @@ class ServiceSignature extends ServiceBase {
         vaultSettings,
       };
     });
-    let items = await Promise.all(promises);
-    if (isSearch) {
-      items = items
-        .filter((item) => {
-          let match = true;
-          if (networkId) {
-            match = item.networkId === networkId;
-          }
-          if (address && match) {
-            match = item.address.toLowerCase().includes(address.toLowerCase());
-          }
-          return match;
-        })
-        .toSorted((a, b) => b.createdAt - a.createdAt);
-    }
-    return items;
+    return Promise.all(promises);
   }
 
   @backgroundMethod()
@@ -187,6 +252,8 @@ class ServiceSignature extends ServiceBase {
         error: errMsg,
       });
       console.error(errMsg);
+    } finally {
+      signatureIndexes.delete(ELocalDBStoreNames.ConnectedSite);
     }
   }
 
@@ -222,15 +289,10 @@ class ServiceSignature extends ServiceBase {
   public async getConnectedSites(
     params?: ISignatureItemQueryParams,
   ): Promise<IConnectedSite[]> {
-    const { networkId: _networkId, address, limit, offset } = params ?? {};
-    const networkId =
-      _networkId !== getNetworkIdsMap().onekeyall ? _networkId : undefined;
-    const isSearch = Boolean(networkId || address);
-    const limitOffset = isSearch ? undefined : { limit, offset };
-    const { records } = await localDb.getAllRecords({
-      name: ELocalDBStoreNames.ConnectedSite,
-      ...limitOffset,
-    });
+    const records = await getSignaturePage(
+      ELocalDBStoreNames.ConnectedSite,
+      params,
+    );
     const data = records.map(async (item) => {
       const { url, networkIds } = item;
       const logo =
@@ -244,29 +306,7 @@ class ServiceSignature extends ServiceBase {
       );
       return { ...item, logo, networks } as IConnectedSite;
     });
-    const items = await Promise.all(data);
-    if (isSearch) {
-      return items
-        .filter((item) => {
-          let match = true;
-          if (networkId) {
-            match = item.networkIds.includes(networkId);
-          }
-          if (match && address) {
-            if (item.addresses.length) {
-              const allAddresses = item.addresses.map((o) => o.toLowerCase());
-              match = allAddresses.some((o) =>
-                o.includes(address.toLowerCase()),
-              );
-            } else {
-              match = false;
-            }
-          }
-          return match;
-        })
-        .toSorted((a, b) => b.createdAt - a.createdAt);
-    }
-    return items;
+    return Promise.all(data);
   }
 
   private async addSignedTransactionFromSend(
@@ -331,6 +371,23 @@ class ServiceSignature extends ServiceBase {
           label: stakingInfo.label,
           send: stakingInfo.send,
           receive: stakingInfo.receive,
+        },
+      });
+      return;
+    }
+    const hasPrivateMetadata = Boolean(
+      (signedTx.encodedTx as { privacy?: unknown } | undefined)?.privacy ||
+      (decodedTx.extraInfo as { privacy?: unknown } | undefined)?.privacy,
+    );
+    if (hasPrivateMetadata) {
+      // Do not archive clear token, amount, or recipient for private transactions.
+      await this.addSignedTransaction({
+        networkId,
+        address,
+        title,
+        hash: signedTx.txid,
+        data: {
+          type: ETransactionType.CONTRACT_INTERACTION,
         },
       });
       return;
@@ -461,9 +518,13 @@ class ServiceSignature extends ServiceBase {
 
   @backgroundMethod()
   async deleteAllSignatureRecords() {
-    await localDb.removeAllSignedTransaction();
-    await localDb.removeAllSignedMessage();
-    await localDb.removeAllConnectedSite();
+    try {
+      await localDb.removeAllSignedTransaction();
+      await localDb.removeAllSignedMessage();
+      await localDb.removeAllConnectedSite();
+    } finally {
+      signatureIndexes.clear();
+    }
   }
 }
 

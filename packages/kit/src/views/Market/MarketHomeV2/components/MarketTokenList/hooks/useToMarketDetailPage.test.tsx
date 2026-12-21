@@ -5,7 +5,6 @@ import { Toast, rootNavigationRef } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { preloadMarketDetailV2Page } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPagePreload';
 import { finishMarketDetailTabBarTransition } from '@onekeyhq/kit/src/views/Market/utils/marketDetailNavigation';
-import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
@@ -26,7 +25,6 @@ const mockPrepareStockTokenDetail = jest.fn();
 const mockPrepareTokenDetailPreview = jest.fn();
 const mockGetCurrentRoute = jest.fn<{ name: string; key: string }, []>();
 let mockCurrentRouteName = 'MarketDetailV2';
-let mockSplitViewType = 'UNKNOWN';
 let mockTravelMode = false;
 
 jest.mock('@onekeyhq/shared/src/travelMode', () => ({
@@ -70,6 +68,7 @@ jest.mock('@onekeyhq/shared/src/logger/scopes/dex', () => ({
   EEnterWay: {
     ExtensionPopup: 'ExtensionPopup',
     ExtensionSidePanel: 'ExtensionSidePanel',
+    MarketList: 'MarketList',
     Search: 'Search',
   },
 }));
@@ -93,10 +92,8 @@ jest.mock(
 );
 
 jest.mock('@onekeyhq/components', () => ({
+  getIsInPageTwoColumn: () => false,
   Toast: { error: jest.fn() },
-  ESplitViewType: {
-    UNKNOWN: 'UNKNOWN',
-  },
   s: (value: number) => value,
   rootNavigationRef: {
     current: {
@@ -109,7 +106,6 @@ jest.mock('@onekeyhq/components', () => ({
     },
   },
   useMedia: jest.fn(() => ({ gtLg: false })),
-  useSplitViewType: jest.fn(() => mockSplitViewType),
 }));
 
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
@@ -118,7 +114,6 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
     push: mockNavigationPush,
     replace: mockNavigationReplace,
     setParams: mockNavigationSetParams,
-    switchTab: jest.fn(),
   })),
 }));
 
@@ -141,12 +136,6 @@ jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
   },
 }));
 
-jest.mock('@onekeyhq/shared/src/eventBus/appEventBusNames', () => ({
-  EAppEventBusNames: {
-    CleanTokenDetailInTabletDetailView: 'CleanTokenDetailInTabletDetailView',
-  },
-}));
-
 jest.mock('@onekeyhq/shared/src/utils/networkUtils', () => ({
   __esModule: true,
   default: {
@@ -164,7 +153,12 @@ describe('useToDetailPage', () => {
     jest
       .spyOn(backgroundApiProxy.serviceMarket, 'fetchMarketAssetDetail')
       .mockReset();
-    Object.assign(platformEnv, { isNative: false, isDesktop: false });
+    Object.assign(platformEnv, {
+      isNative: false,
+      isNativeIOS: false,
+      isNativeAndroid: false,
+      isDesktop: false,
+    });
     jest.useFakeTimers();
     mockCurrentRouteName = 'MarketDetailV2';
     mockGetRootState.mockReturnValue(undefined);
@@ -172,7 +166,6 @@ describe('useToDetailPage', () => {
       name: mockCurrentRouteName,
       key: 'market-detail',
     });
-    mockSplitViewType = 'UNKNOWN';
     mockTravelMode = false;
     (
       platformEnv as typeof platformEnv & {
@@ -543,6 +536,37 @@ describe('useToDetailPage', () => {
     },
   );
 
+  it.each(['iOS', 'Android'])(
+    'opens a list token on %s while the detail preload is pending',
+    async (platform) => {
+      Object.assign(platformEnv, {
+        isExtensionUiPopup: false,
+        isNative: true,
+        isNativeIOS: platform === 'iOS',
+        isNativeAndroid: platform === 'Android',
+      });
+      const preload = deferred<void>();
+      jest.mocked(preloadMarketDetailV2Page).mockReturnValue(preload.promise);
+      const { result } = renderHook(() =>
+        useToDetailPage({ from: EEnterWay.MarketList }),
+      );
+      const navigation = result.current(tokenItem);
+      try {
+        expect(mockNavigationPush).toHaveBeenCalledWith(
+          'MarketDetailV2',
+          expect.objectContaining({
+            tokenAddress: tokenItem.tokenAddress,
+            from: EEnterWay.MarketList,
+          }),
+        );
+      } finally {
+        jest.mocked(preloadMarketDetailV2Page).mockResolvedValue(undefined);
+        preload.resolve();
+        await navigation;
+      }
+    },
+  );
+
   it('ignores superseded native preload completion', async () => {
     Object.assign(platformEnv, { isExtensionUiPopup: false, isNative: true });
     const { result } = renderHook(() => useToDetailPage());
@@ -852,6 +876,56 @@ describe('useToDetailPage', () => {
     );
   });
 
+  it('keeps a given stock preview symbol on the stock route', async () => {
+    const mockedPlatformEnv = platformEnv as typeof platformEnv & {
+      isExtensionUiPopup: boolean;
+    };
+    mockedPlatformEnv.isExtensionUiPopup = false;
+    const { result } = renderHook(() => useToDetailPage());
+
+    await act(async () => {
+      await result.current({
+        tokenAddress: '',
+        networkId: 'evm--1',
+        symbol: 'AAPL',
+        stockId: 'AAPL.US',
+        stockPreviewSymbol: 'AAPL',
+      });
+    });
+
+    expect(mockNavigationPush).toHaveBeenCalledWith('MarketStockDetail', {
+      stockId: 'AAPL.US',
+      tokenAddress: '',
+      network: 'eth',
+      isNative: undefined,
+      from: undefined,
+      stockPreviewSymbol: 'AAPL',
+    });
+    mockedPlatformEnv.isExtensionUiPopup = true;
+  });
+
+  it('forwards a given stock preview symbol through the extension handoff', async () => {
+    const { result } = renderHook(() => useToDetailPage());
+
+    await act(async () => {
+      await result.current({
+        tokenAddress: '',
+        networkId: 'evm--1',
+        symbol: 'AAPL',
+        stockId: 'AAPL.US',
+        stockPreviewSymbol: 'AAPL',
+      });
+    });
+
+    expect(openExtensionMarketStockDetailMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        stockId: 'AAPL.US',
+        stockPreviewSymbol: 'AAPL',
+        from: EEnterWay.ExtensionPopup,
+      }),
+    );
+  });
+
   it('navigates items whose stock id is only nested on stock', async () => {
     const mockedPlatformEnv = platformEnv as typeof platformEnv & {
       isExtensionUiPopup: boolean;
@@ -1025,14 +1099,12 @@ describe('useToDetailPage', () => {
     expect(mockNavigationReplace).not.toHaveBeenCalled();
   });
 
-  it('keeps the current split-view detail route before replacing it', async () => {
+  it('replaces a native token detail', async () => {
     const mockedPlatformEnv = platformEnv as typeof platformEnv & {
       isExtensionUiPopup: boolean;
     };
     mockedPlatformEnv.isExtensionUiPopup = false;
     mockCurrentRouteName = 'MarketNativeDetail';
-    mockSplitViewType = 'SUB';
-    const appEventBusEmitSpy = jest.spyOn(appEventBus, 'emit');
     const { result } = renderHook(() =>
       useToDetailPage({
         marketTokenCategory: 'top_coins',
@@ -1049,7 +1121,6 @@ describe('useToDetailPage', () => {
       });
     });
 
-    expect(appEventBusEmitSpy).not.toHaveBeenCalled();
     expect(mockNavigationReplace).toHaveBeenCalledWith('MarketDetailV2', {
       tokenAddress: '',
       network: 'eth',

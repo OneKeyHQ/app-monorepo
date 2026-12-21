@@ -19,6 +19,7 @@ const mockRegisterReceiver = jest.fn<
     (
       event: { importedSharedTexture: ITexture },
       sessionId: string,
+      revision?: number,
     ) => Promise<void>,
   ]
 >();
@@ -33,8 +34,6 @@ jest.mock('electron', () => ({
 }));
 
 test('freezing keeps the current pixels and releases incoming shared textures without opening their frames', async () => {
-  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
-  const isMainFrame = Object.getOwnPropertyDescriptor(process, 'isMainFrame');
   const drawImage = jest.fn();
   const canvas = document.createElement('canvas');
   const sessionId = 'preview-session';
@@ -49,33 +48,54 @@ test('freezing keeps the current pixels and releases incoming shared textures wi
   canvas.id = desktopQrPreviewPrefix + sessionId;
   Object.defineProperty(canvas, 'getContext', { value: () => ({ drawImage }) });
   document.body.append(canvas);
-  Object.defineProperty(process, 'platform', { ...platform, value: 'darwin' });
-  Object.defineProperty(process, 'isMainFrame', {
-    configurable: true,
-    value: true,
-  });
 
   try {
-    const bridge = createNativeQrScannerBridge()!;
+    const bridge = createNativeQrScannerBridge({
+      platform: 'darwin',
+      isMainFrame: true,
+    })!;
     await bridge.start(sessionId);
     const receive = mockRegisterReceiver.mock.lastCall![0];
-    await receive(texture, sessionId);
-    bridge.setPreviewFrozen?.(sessionId, true);
-    await receive(texture, sessionId);
+    await receive(texture, sessionId, 0);
+    expect(bridge.hasFreshPreview?.(sessionId, 0)).toBe(true);
+    bridge.setPreviewFrozen?.(sessionId, true, 1);
+    await receive(texture, sessionId, 1);
     expect(drawImage).toHaveBeenCalledTimes(1);
     expect(getVideoFrame).toHaveBeenCalledTimes(1);
     expect(close).toHaveBeenCalledTimes(1);
     expect(release).toHaveBeenCalledTimes(2);
 
-    bridge.setPreviewFrozen?.(sessionId, false);
-    await receive(texture, sessionId);
+    bridge.setPreviewFrozen?.(sessionId, false, 2);
+    expect(bridge.hasFreshPreview?.(sessionId, 2)).toBe(false);
+    await receive(texture, sessionId, 0);
+    expect(getVideoFrame).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledTimes(3);
+    expect(bridge.hasFreshPreview?.(sessionId, 2)).toBe(false);
+
+    await receive(texture, sessionId, 2);
     expect(drawImage).toHaveBeenCalledTimes(2);
     expect(close).toHaveBeenCalledTimes(2);
-    expect(release).toHaveBeenCalledTimes(3);
+    expect(release).toHaveBeenCalledTimes(4);
+    expect(bridge.hasFreshPreview?.(sessionId, 2)).toBe(true);
   } finally {
     canvas.remove();
-    Object.defineProperty(process, 'platform', platform);
-    if (isMainFrame) Object.defineProperty(process, 'isMainFrame', isMainFrame);
-    else Reflect.deleteProperty(process, 'isMainFrame');
   }
+});
+
+test('gates QR bridge creation strictly on IPC-provided platform and main-frame inputs without reading globals', () => {
+  expect(
+    createNativeQrScannerBridge({ platform: 'darwin', isMainFrame: true }),
+  ).toBeDefined();
+  expect(
+    createNativeQrScannerBridge({ platform: 'win32', isMainFrame: true }),
+  ).toBeDefined();
+  expect(
+    createNativeQrScannerBridge({ platform: 'darwin', isMainFrame: false }),
+  ).toBeUndefined();
+  expect(
+    createNativeQrScannerBridge({ platform: 'linux', isMainFrame: true }),
+  ).toBeUndefined();
+  expect(
+    createNativeQrScannerBridge({ platform: undefined, isMainFrame: true }),
+  ).toBeUndefined();
 });

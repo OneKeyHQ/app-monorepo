@@ -1,11 +1,16 @@
 import { Semaphore, withTimeout } from 'async-mutex';
 
 import { sha512ProSync } from '@onekeyhq/core/src/secret/hash';
-import type { EPrimeCloudSyncDataType } from '@onekeyhq/shared/src/consts/primeConsts';
-import { PRIME_CLOUD_SYNC_CREATE_GENESIS_TIME } from '@onekeyhq/shared/src/consts/primeConsts';
+import {
+  EPrimeCloudSyncDataType,
+  PRIME_CLOUD_SYNC_CREATE_GENESIS_TIME,
+} from '@onekeyhq/shared/src/consts/primeConsts';
+import { IncorrectMasterPassword } from '@onekeyhq/shared/src/errors';
 import errorUtils from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import cloudSyncUtils from '@onekeyhq/shared/src/utils/cloudSyncUtils';
-import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import timerUtils, {
+  resolveBeforeTimeout,
+} from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IKeylessCloudSyncCredential } from '@onekeyhq/shared/types/keylessCloudSync';
 import type {
   ICloudSyncCredential,
@@ -33,6 +38,8 @@ import cloudSyncItemBuilder from '../cloudSyncItemBuilder';
 import type { IBackgroundApi } from '../../../apis/IBackgroundApi';
 import type { SemaphoreInterface } from 'async-mutex';
 
+const SCENE_SOURCE_READ_TIMEOUT_MS = 5000;
+
 const mutexMap: Partial<Record<EPrimeCloudSyncDataType, SemaphoreInterface>> =
   {};
 
@@ -49,6 +56,28 @@ export type IWalletNameDeferredObserver = ((
   item: IDBCloudSyncItem,
   reason?: 'canonical-read' | 'canonical-write',
 ) => void) & { observeCanonicalWrite?: true };
+
+function matchesCloudSyncSceneSource(
+  record: {
+    data?: string | null;
+    dataTime?: number | null;
+    dataType: string;
+    isDeleted: boolean;
+    pwdHash: string;
+    rawData?: string | null;
+  },
+  source: IDBCloudSyncItem,
+) {
+  return (
+    (record.data ?? undefined) === (source.data ?? undefined) &&
+    (record.dataTime ?? undefined) === (source.dataTime ?? undefined) &&
+    record.dataType === source.dataType &&
+    record.isDeleted === source.isDeleted &&
+    record.pwdHash === source.pwdHash &&
+    (!!source.data ||
+      (record.rawData ?? undefined) === (source.rawData ?? undefined))
+  );
+}
 
 export abstract class CloudSyncFlowManagerBase<
   T extends EPrimeCloudSyncDataType,
@@ -73,18 +102,18 @@ export abstract class CloudSyncFlowManagerBase<
   abstract buildSyncPayload({
     target,
     callerName,
+    isDeleted,
   }: {
     target: ICloudSyncTargetMap[T];
     callerName?: string;
+    isDeleted?: boolean;
   }): Promise<ICloudSyncPayloadMap[T]>;
 
   abstract syncToSceneEachItem(params: {
     isCurrent?: () => boolean;
+    localOnly?: boolean;
+    syncCredential?: ICloudSyncCredential;
     onWalletNameHistoryDeferred?: IWalletNameDeferredObserver;
-    previousAppliedWalletSource?: {
-      item: IDBCloudSyncItem;
-      credential: ICloudSyncCredential;
-    };
     item: IDBCloudSyncItem;
     target: ICloudSyncTargetMap[T]; // local db target
     payload: ICloudSyncPayloadMap[T]; // decrypted cloud sync payload
@@ -92,11 +121,9 @@ export abstract class CloudSyncFlowManagerBase<
 
   async syncToSceneEachItemByMutex(params: {
     isCurrent?: () => boolean;
+    localOnly?: boolean;
+    syncCredential?: ICloudSyncCredential;
     onWalletNameHistoryDeferred?: IWalletNameDeferredObserver;
-    previousAppliedWalletSource?: {
-      item: IDBCloudSyncItem;
-      credential: ICloudSyncCredential;
-    };
     item: IDBCloudSyncItem;
     target: ICloudSyncTargetMap[T]; // local db target
     payload: ICloudSyncPayloadMap[T]; // decrypted cloud sync payload
@@ -104,8 +131,129 @@ export abstract class CloudSyncFlowManagerBase<
     const mutex = getMutexByDataType(params.item.dataType);
     return mutex.runExclusive(async () => {
       if (params.isCurrent && !params.isCurrent()) return false;
+      const localDb = this.backgroundApi?.localDb;
+      if (localDb && 'getSyncItemSafe' in localDb) {
+        const readResult = await resolveBeforeTimeout(
+          localDb
+            .getSyncItemSafe({
+              id: params.item.id,
+            })
+            .then((stored) => ({ stored })),
+          SCENE_SOURCE_READ_TIMEOUT_MS,
+        );
+        if (!readResult) {
+          if (
+            params.item.dataType === EPrimeCloudSyncDataType.Wallet &&
+            params.item.serverUploaded &&
+            !params.item.localSceneUpdated &&
+            !!params.item.pwdHash &&
+            !!params.item.data &&
+            !params.item.isDeleted &&
+            !params.item.pendingPublicAccountDeletionAt &&
+            (!params.isCurrent || params.isCurrent())
+          ) {
+            params.onWalletNameHistoryDeferred?.(params.item, 'canonical-read');
+          }
+          return false;
+        }
+        if (
+          !readResult.stored ||
+          !matchesCloudSyncSceneSource(readResult.stored, params.item)
+        ) {
+          return false;
+        }
+        if (params.isCurrent && !params.isCurrent()) return false;
+      }
       return this.syncToSceneEachItem(params);
     });
+  }
+
+  private inFlightSanitizedRewrites = new Set<string>();
+
+  protected scheduleSanitizedRewrite({
+    target,
+    sourceItem,
+    localOnly,
+    syncCredential: expectedCredential,
+    isCurrent,
+  }: {
+    target: ICloudSyncTargetMap[T];
+    sourceItem: IDBCloudSyncItem;
+    localOnly?: boolean;
+    syncCredential?: ICloudSyncCredential;
+    isCurrent?: () => boolean;
+  }) {
+    if (
+      localOnly ||
+      sourceItem.isDeleted ||
+      !sourceItem.serverUploaded ||
+      !sourceItem.pwdHash
+    ) {
+      return;
+    }
+    if (isCurrent && !isCurrent()) return;
+    if (this.inFlightSanitizedRewrites.has(sourceItem.id)) return;
+    const service = this.backgroundApi?.servicePrimeCloudSync;
+    const localDb = this.backgroundApi?.localDb;
+    if (!service || !localDb) return;
+    this.inFlightSanitizedRewrites.add(sourceItem.id);
+    void (async () => {
+      try {
+        if (isCurrent && !isCurrent()) return;
+        const activeCredential = await this.getSyncCredential();
+        const credential = expectedCredential ?? activeCredential;
+        if (!credential || !activeCredential) return;
+        const activePwdHash = cloudSyncItemBuilder.getPwdHash(activeCredential);
+        const expectedPwdHash = cloudSyncItemBuilder.getPwdHash(credential);
+        if (
+          !activePwdHash ||
+          activePwdHash !== sourceItem.pwdHash ||
+          expectedPwdHash !== sourceItem.pwdHash
+        ) {
+          return;
+        }
+        if ('getSyncItemSafe' in localDb) {
+          const stored = await localDb.getSyncItemSafe({ id: sourceItem.id });
+          if (
+            !stored ||
+            !stored.serverUploaded ||
+            !matchesCloudSyncSceneSource(stored, sourceItem)
+          ) {
+            return;
+          }
+        }
+        if (isCurrent && !isCurrent()) return;
+        const cleanedItem = await this.buildSyncItem({
+          target,
+          dataTime: undefined,
+          existingDataTime: sourceItem.dataTime,
+          syncCredential: credential,
+          isDeleted: false,
+        });
+        if (!cleanedItem?.data || cleanedItem.pwdHash !== sourceItem.pwdHash) {
+          return;
+        }
+        if (isCurrent && !isCurrent()) return;
+        if ('getSyncItemSafe' in localDb) {
+          const latest = await localDb.getSyncItemSafe({ id: sourceItem.id });
+          if (
+            !latest ||
+            !latest.serverUploaded ||
+            !matchesCloudSyncSceneSource(latest, sourceItem)
+          ) {
+            return;
+          }
+        }
+        await localDb.addAndUpdateSyncItems({
+          items: [cleanedItem],
+          skipUploadToServer: false,
+        });
+      } catch (error) {
+        errorUtils.autoPrintErrorIgnore(error);
+      } finally {
+        this.inFlightSanitizedRewrites.delete(sourceItem.id);
+      }
+    })();
   }
 
   abstract getDBRecordBySyncPayload(params: {
@@ -142,9 +290,11 @@ export abstract class CloudSyncFlowManagerBase<
   async buildSyncKeyAndPayload({
     target,
     callerName,
+    isDeleted,
   }: {
     target: ICloudSyncTargetMap[T];
     callerName?: string;
+    isDeleted?: boolean;
   }): Promise<ICloudSyncKeyInfoMap[T]> {
     let rawKey = await this.buildSyncRawKey({ target });
     rawKey = `${this.dataType} >> ${rawKey}`;
@@ -152,6 +302,7 @@ export abstract class CloudSyncFlowManagerBase<
     const payload = await this.buildSyncPayload({
       target,
       callerName,
+      isDeleted,
     });
 
     const result: ICloudSyncKeyInfoWallet = {
@@ -264,6 +415,7 @@ export abstract class CloudSyncFlowManagerBase<
         await this.buildSyncKeyAndPayload({
           target,
           callerName: 'buildSyncItem',
+          isDeleted,
         });
       const finalDataTime =
         preserveUndefinedDataTime && dataTime === undefined
@@ -289,6 +441,10 @@ export abstract class CloudSyncFlowManagerBase<
       item.localSceneUpdated = true;
       item.serverUploaded = false;
       item.isDeleted = !!isDeleted;
+      // Avoid retaining plaintext payload caches on already-encrypted tombstones.
+      if (item.isDeleted && item.data) {
+        item.rawData = '';
+      }
       return item;
     } catch (error) {
       console.error('buildSyncItem error', error);
@@ -719,20 +875,65 @@ export abstract class CloudSyncFlowManagerBase<
     return txResult;
   }
 
+  protected async readItemForScene({
+    item,
+    syncCredential,
+    isCurrent,
+    localOnly,
+  }: {
+    item: IDBCloudSyncItem;
+    syncCredential: ICloudSyncCredential | undefined;
+    isCurrent?: () => boolean;
+    localOnly?: boolean;
+  }) {
+    // Decryption fills the item's plaintext fields in memory.
+    const source = { ...item };
+    try {
+      const decrypted = await cloudSyncItemBuilder.decryptSyncItem({
+        item,
+        syncCredential,
+      });
+      return { source, decrypted };
+    } catch (error) {
+      if (
+        !(error instanceof IncorrectMasterPassword) ||
+        localOnly ||
+        !syncCredential ||
+        syncCredential.keylessCredential?.source?.type !== 'hardware' ||
+        isCurrent?.() === false
+      )
+        throw error;
+      const replacement =
+        await this.backgroundApi.servicePrimeCloudSync.repairUnreadableHardwareSyncItem(
+          {
+            item: source,
+            syncCredential,
+            isCurrent,
+          },
+        );
+      if (!replacement || isCurrent?.() === false) throw error;
+      const decrypted = await cloudSyncItemBuilder.decryptSyncItem({
+        item: { ...replacement },
+        syncCredential,
+      });
+      return { source: replacement, decrypted };
+    }
+  }
+
   async syncToScene({
     syncCredential,
     items,
     forceSync,
     isCurrent,
+    localOnly,
     onWalletNameHistoryDeferred,
-    walletAvatarPredecessors,
   }: {
     syncCredential: ICloudSyncCredential | undefined;
     items: IDBCloudSyncItem[];
     forceSync?: boolean;
     isCurrent?: () => boolean;
+    localOnly?: boolean;
     onWalletNameHistoryDeferred?: IWalletNameDeferredObserver;
-    walletAvatarPredecessors?: ReadonlyMap<string, IDBCloudSyncItem>;
   }) {
     if (!items.length) {
       return;
@@ -740,7 +941,46 @@ export abstract class CloudSyncFlowManagerBase<
     // if (!syncCredential) {
     //   return;
     // }
-    for (const item of items) {
+    const pendingAcknowledgments = new Map<
+      string,
+      {
+        source: IDBCloudSyncItem;
+        pwdHash: string;
+        nextRawData: string | undefined;
+        rawKey: string;
+      }
+    >();
+    const flushPendingAcknowledgments = async () => {
+      if (!pendingAcknowledgments.size) return;
+      const batch = new Map(pendingAcknowledgments);
+      pendingAcknowledgments.clear();
+      const ids = Array.from(batch.keys());
+      await this.backgroundApi.localDb.updateSyncItem({
+        ids,
+        isCurrent,
+        updater: (record) => {
+          const ack = batch.get(record.id);
+          if (
+            !ack ||
+            (isCurrent && !isCurrent()) ||
+            !matchesCloudSyncSceneSource(record, ack.source)
+          ) {
+            return record;
+          }
+          record.localSceneUpdated = true;
+          record.pwdHash = ack.pwdHash;
+          record.rawData = ack.nextRawData;
+          record.rawKey = record.rawKey || ack.rawKey;
+          return record;
+        },
+      });
+    };
+    const ACK_BATCH_SIZE = 50;
+    const YIELD_SLICE_ITEMS = 20;
+    const YIELD_BUDGET_MS = 8;
+    let sliceStartedAt = Date.now();
+    for (let index = 0; index < items.length; index += 1) {
+      const item = items[index];
       if (isCurrent && !isCurrent()) return;
       try {
         let shouldSync =
@@ -753,17 +993,17 @@ export abstract class CloudSyncFlowManagerBase<
           shouldSync = true;
         }
         if (item.dataType === this.dataType && shouldSync) {
-          // Decryption mutates item, so retain the original source version.
-          const source = { ...item };
+          const { source, decrypted: decryptedItem } =
+            await this.readItemForScene({
+              item,
+              syncCredential,
+              isCurrent,
+              localOnly,
+            });
           // Retain the stored acknowledgment fields.
-          const { localSceneUpdated, pwdHash, rawData, rawKey } = item;
+          const { localSceneUpdated, pwdHash, rawData, rawKey } = source;
           // A caller may already have decrypted fields that are not yet stored.
-          const wasAlreadyDecrypted = !!item.rawDataJson;
-          // TODO performance issue of decrypting in the loop
-          const decryptedItem = await cloudSyncItemBuilder.decryptSyncItem({
-            item,
-            syncCredential,
-          });
+          const wasAlreadyDecrypted = !!source.rawDataJson;
           if (isCurrent && !isCurrent()) return;
           if (
             decryptedItem.dbItem &&
@@ -775,16 +1015,6 @@ export abstract class CloudSyncFlowManagerBase<
                 payload: payload as any,
               });
               if (isCurrent && !isCurrent()) return;
-              // if (!target) {
-              //   const dbRecord = await this.getDBRecordBySyncPayload({
-              //     payload: payload as any,
-              //   });
-              //   if (dbRecord) {
-              //     target = await this.buildSyncTargetByDBQuery({
-              //       dbRecord,
-              //     });
-              //   }
-              // }
               // Mirror the isSupportSync gate used on the upload side.
               if (target && (await this.isSupportSync(target))) {
                 const keyInfo = await this.buildSyncKeyAndPayload({
@@ -793,59 +1023,38 @@ export abstract class CloudSyncFlowManagerBase<
                 });
                 if (isCurrent && !isCurrent()) return;
                 // recheck the key
-                // TODO server data may be incorrect, how to remove it from server?
                 if (keyInfo.key === item.id) {
-                  const prior = walletAvatarPredecessors?.get(source.id);
-                  // TODO batch update
                   const isSuccess = await this.syncToSceneEachItemByMutex({
                     item: source,
                     isCurrent,
+                    localOnly,
+                    syncCredential,
                     onWalletNameHistoryDeferred,
-                    ...(prior && syncCredential
-                      ? {
-                          previousAppliedWalletSource: {
-                            item: prior,
-                            credential: syncCredential,
-                          },
-                        }
-                      : {}),
                     target,
                     payload: payload as any,
                   });
                   if (isCurrent && !isCurrent()) return;
+                  const nextRawData =
+                    source.isDeleted && source.data
+                      ? ''
+                      : decryptedItem.dbItem.rawData;
                   if (
                     isSuccess &&
                     (wasAlreadyDecrypted ||
                       localSceneUpdated !== true ||
                       pwdHash !== decryptedItem.dbItem.pwdHash ||
-                      rawData !== decryptedItem.dbItem.rawData ||
+                      rawData !== nextRawData ||
                       rawKey !== (rawKey || decryptedItem.dbItem.rawKey))
                   ) {
-                    await this.backgroundApi.localDb.updateSyncItem({
-                      ids: [item.id],
-                      isCurrent,
-                      updater: (record) => {
-                        // A newer download/local edit can arrive while the scene
-                        // update awaits. Never acknowledge or replace its cache.
-                        if (
-                          (isCurrent && !isCurrent()) ||
-                          record.data !== source.data ||
-                          record.dataTime !== source.dataTime ||
-                          record.dataType !== source.dataType ||
-                          record.isDeleted !== source.isDeleted ||
-                          record.pwdHash !== source.pwdHash ||
-                          (!source.data && record.rawData !== source.rawData)
-                        ) {
-                          return record;
-                        }
-                        record.localSceneUpdated = true;
-                        record.pwdHash = decryptedItem.dbItem.pwdHash;
-                        record.rawData = decryptedItem.dbItem.rawData;
-                        record.rawKey =
-                          record.rawKey || decryptedItem.dbItem.rawKey;
-                        return record;
-                      },
+                    pendingAcknowledgments.set(item.id, {
+                      source,
+                      pwdHash: decryptedItem.dbItem.pwdHash,
+                      nextRawData,
+                      rawKey: decryptedItem.dbItem.rawKey,
                     });
+                    if (pendingAcknowledgments.size >= ACK_BATCH_SIZE) {
+                      await flushPendingAcknowledgments();
+                    }
                   }
                 }
               }
@@ -855,7 +1064,18 @@ export abstract class CloudSyncFlowManagerBase<
       } catch (error) {
         console.error('syncToScene error', error);
       }
+      if (
+        items.length > YIELD_SLICE_ITEMS &&
+        index + 1 < items.length &&
+        ((index + 1) % YIELD_SLICE_ITEMS === 0 ||
+          Date.now() - sliceStartedAt >= YIELD_BUDGET_MS)
+      ) {
+        await timerUtils.wait(0);
+        sliceStartedAt = Date.now();
+      }
     }
+    if (isCurrent && !isCurrent()) return;
+    await flushPendingAcknowledgments();
   }
 
   async buildInitSyncDBItems({
@@ -869,7 +1089,8 @@ export abstract class CloudSyncFlowManagerBase<
     allDevices?: IDBDevice[];
     initDataTime: number | undefined;
     syncCredential: ICloudSyncCredential;
-    requiredSyncItems?: ReadonlyMap<string, string>;
+    // An undefined raw key still requires an exact match on the hashed ID.
+    requiredSyncItems?: ReadonlyMap<string, string | undefined>;
   }) {
     return this._buildInitSyncDBItems({
       dbRecords,
@@ -891,7 +1112,7 @@ export abstract class CloudSyncFlowManagerBase<
     allDevices?: IDBDevice[];
     initDataTime: number | undefined;
     syncCredential: ICloudSyncCredential | undefined;
-    requiredSyncItems?: ReadonlyMap<string, string>;
+    requiredSyncItems?: ReadonlyMap<string, string | undefined>;
   }) {
     const results: IDBCloudSyncItem[] = [];
     for (let offset = 0; offset < dbRecords.length; offset += 50) {
@@ -907,17 +1128,21 @@ export abstract class CloudSyncFlowManagerBase<
             // dbRecord is not supported sync
             return null;
           }
-          if (
-            requiredSyncItems &&
-            requiredSyncItems.get(keyInfo.key) !== keyInfo.rawKey
-          ) {
-            return null;
+          if (requiredSyncItems) {
+            const rawKey = requiredSyncItems.get(keyInfo.key);
+            if (
+              !requiredSyncItems.has(keyInfo.key) ||
+              (rawKey !== undefined && rawKey !== keyInfo.rawKey)
+            ) {
+              return null;
+            }
           }
           const existingSyncItem =
             await this.backgroundApi.localDb.getSyncItemSafe({
               id: keyInfo?.key,
             });
           if (
+            !requiredSyncItems &&
             existingSyncItem &&
             syncCredential &&
             cloudSyncItemBuilder.getPwdHash(syncCredential) &&

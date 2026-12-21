@@ -1,6 +1,6 @@
 {
-  "version": "44.0.2-alpha.2",
-  "sourceCommit": "3a0d39a462cfc312a1d8f89568c20dcdfcb06722",
+  "version": "44.0.2",
+  "sourceCommit": "747b79d319659702be35fb3fc51351b1159d1b63",
   "sourceRef": "refs/heads/main",
-  "inventorySha256": "8f27291fe579328f868965c2b14bfa544880c47ca19df9f12f3d88408a8b3612"
+  "inventorySha256": "8e763da95df714aac5a4b35e10554c452a41d43e954df52ea62c8809b89b955e"
 }

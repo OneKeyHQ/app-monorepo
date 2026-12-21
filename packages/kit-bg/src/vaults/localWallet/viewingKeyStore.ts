@@ -1,7 +1,9 @@
+import { getPbkdf2KdfParamsForNonDbTx } from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { localWalletText } from './messages';
+import { buildPrivacyChainStorageKey } from './privacyChainStorageKey';
 import { getViewingKeyFingerprint } from './viewingKeyFingerprint';
 import {
   PRIVACY_CHAIN_VIEWING_KEY_MISMATCH,
@@ -12,18 +14,6 @@ import type { IBackgroundApi } from '../../apis/IBackgroundApi';
 import type { IPrivacyChainKeyRecord } from '../../dbs/simple/entity/SimpleDbEntityPrivacyChainKeys';
 
 const PRIVACY_VIEWING_KEY_DATA_TYPE = 'privacy_viewing_key';
-
-// Inlined instead of importing from SimpleDbEntityPrivacyChainKeys so the
-// SimpleDb entity implementation stays lazy in the mobile background bundle.
-function buildPrivacyChainStorageKey({
-  accountId,
-  scope,
-}: {
-  accountId: string;
-  scope?: string;
-}): string {
-  return scope ? `${accountId}::${scope}` : accountId;
-}
 
 function buildEncryptionAad({
   storageKey,
@@ -185,6 +175,7 @@ export async function saveEncryptedLocalWalletViewingKey({
     dataEncoding: 'utf8',
     aad: buildEncryptionAad({ storageKey, networkId, vkFp }),
     dataType: PRIVACY_VIEWING_KEY_DATA_TYPE,
+    ...getPbkdf2KdfParamsForNonDbTx(),
   });
   await backgroundApi.simpleDb.privacyChainKeys.saveKey({
     accountId,
@@ -237,6 +228,7 @@ export async function getDecryptedLocalWalletViewingKey({
       vkFp: record.vkFp,
     }),
     dataType: PRIVACY_VIEWING_KEY_DATA_TYPE,
+    ...getPbkdf2KdfParamsForNonDbTx(),
   });
   return { value: plaintext, vkFp: record.vkFp };
 }
@@ -275,6 +267,7 @@ export async function reEncryptLocalWalletViewingKeys({
       vkFp: parsed.vkFp,
     });
     try {
+      const kdfParams = getPbkdf2KdfParamsForNonDbTx();
       // eslint-disable-next-line no-await-in-loop
       const plaintext = await decryptStringAsync({
         password: oldPassword,
@@ -282,6 +275,7 @@ export async function reEncryptLocalWalletViewingKeys({
         resultEncoding: 'utf8',
         aad,
         dataType: PRIVACY_VIEWING_KEY_DATA_TYPE,
+        ...kdfParams,
       });
       // eslint-disable-next-line no-await-in-loop
       const reEncrypted = await encryptStringAsync({
@@ -290,6 +284,7 @@ export async function reEncryptLocalWalletViewingKeys({
         dataEncoding: 'utf8',
         aad,
         dataType: PRIVACY_VIEWING_KEY_DATA_TYPE,
+        ...kdfParams,
       });
       nextUpdates.push([
         storageKey,

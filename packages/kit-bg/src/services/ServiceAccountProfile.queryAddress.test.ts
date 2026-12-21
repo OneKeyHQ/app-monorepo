@@ -63,6 +63,10 @@ jest.mock('@onekeyhq/shared/src/utils/networkUtils', () => ({
     isEvmNetwork: ({ networkId }: { networkId: string }) =>
       networkId.startsWith('evm--'),
     isBTCNetwork: () => false,
+    isLightningNetworkByNetworkId: (networkId: string) =>
+      networkId === 'lightning--0',
+    isAnyLightningNetworkByNetworkId: (networkId: string) =>
+      networkId === 'lightning--0' || networkId === 'lightningspark--0',
   },
 }));
 
@@ -220,6 +224,24 @@ const baseArgs = {
   enableAddressInteractionStatus: true,
   enableAddressContract: true,
 };
+
+it.each(['satoshi@example.com', 'lightning:lnurlp://example.com/pay'])(
+  'rejects %s before address validation and badge requests',
+  async (address) => {
+    const { service, backgroundApi, clientGet } = makeService();
+    await expect(
+      service.queryAddress({
+        ...baseArgs,
+        networkId: 'lightning--0',
+        address,
+      }),
+    ).resolves.toEqual({ input: address, validStatus: 'invalid' });
+    expect(
+      backgroundApi.serviceValidator.validateAddress,
+    ).not.toHaveBeenCalled();
+    expect(clientGet).not.toHaveBeenCalled();
+  },
+);
 
 describe('ServiceAccountProfile.queryAddress request overlap', () => {
   it('starts combined validation while local normalization is still pending', async () => {

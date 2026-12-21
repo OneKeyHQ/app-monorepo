@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return */
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 
 import { getPathFromState as getPathFromStateDefault } from '@react-navigation/core';
 import { createURL } from 'expo-linking';
@@ -16,11 +16,17 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { debugLandingLog } from '@onekeyhq/shared/src/performance/init';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
+  EModalStakingRoutes,
   ERootRoutes,
   ETabMarketRoutes,
   ETabRoutes,
   ETabSwapRoutes,
 } from '@onekeyhq/shared/src/routes';
+import {
+  getExpandTabHashPath,
+  isExpandTabTradingPath,
+} from '@onekeyhq/shared/src/utils/extensionExpandTabLookup';
+import { getEarnExpandTabRequest } from '@onekeyhq/shared/src/utils/extensionExpandTabTargets';
 import { getExtensionIndexHtml } from '@onekeyhq/shared/src/utils/extUtils';
 import { marketTokenPreviewRouteConfig } from '@onekeyhq/shared/src/utils/marketTokenPreviewRoute';
 import type { IScreenPathConfig } from '@onekeyhq/shared/src/utils/routeUtils';
@@ -29,9 +35,17 @@ import { buildAllowList } from '@onekeyhq/shared/src/utils/routeUtils';
 import { usePerpTabConfig } from '../../hooks/usePerpTabConfig';
 import { rootRouter, useRootRouter } from '../router';
 
+import {
+  getColdStartOnboardingInitialState,
+  isColdStartOnboardingRoute,
+  useColdStart,
+} from './coldStartOnboardingState';
 import { registerDeepLinking } from './deeplink';
+import { earnManagePositionRouteConfig } from './earnManagePositionRoute';
 import { getStateFromPath } from './getStateFromPath';
 import { captureAndReportLoggerUtmParamsFromUrl } from './loggerUtmParams';
+import { getUrlAccountHistoryBackRouteKey } from './urlAccountHistory';
+import { useExtensionTradingHashNavigation } from './useExtensionTradingHashNavigation';
 import {
   clearWebRouteNotFoundState,
   getWebDappAllowListRule,
@@ -65,6 +79,9 @@ const resolveScreens = (routes: IScreenRouterConfig[]) =>
             ETabMarketRoutes.MarketNativeDetail,
           ].some((name) => name === route.name)
             ? marketTokenPreviewRouteConfig
+            : undefined),
+          ...(route.name === EModalStakingRoutes.ManagePosition
+            ? earnManagePositionRouteConfig
             : undefined),
           ...(route.name === ETabSwapRoutes.TabSwap
             ? {
@@ -168,13 +185,19 @@ const onGetStateFromPath = (path: string, options?: any) => {
   return result;
 };
 
-const useBuildLinking = (): LinkingOptions<any> => {
+const useBuildLinking = () => {
+  const initialExpandTabHashSyncComplete = useRef(false);
   const routes = useRootRouter();
   const { perpDisabled, perpTabShowWeb } = usePerpTabConfig();
-  return useMemo(() => {
+  const linking = useMemo<
+    LinkingOptions<Record<string, object | undefined>>
+  >(() => {
     const screenHierarchyConfig = resolveScreens(routes);
     if (!screenHierarchyConfig) {
-      return { prefixes: [routerPrefix] };
+      return {
+        prefixes: [routerPrefix],
+        enabled: platformEnv.isExtensionUiExpandTab ? false : undefined,
+      };
     }
     const allowList = buildAllowList(
       screenHierarchyConfig || {},
@@ -190,10 +213,27 @@ const useBuildLinking = (): LinkingOptions<any> => {
       prefixes: [],
 
       getStateFromPath: onGetStateFromPath,
+      getHistoryBackRouteKey: platformEnv.isExtensionUiExpandTab
+        ? getUrlAccountHistoryBackRouteKey
+        : undefined,
       /**
        * Only change url at whitelist routes, or return home page
        */
       getPathFromState(state, options) {
+        if (
+          platformEnv.isExtensionUiExpandTab &&
+          !initialExpandTabHashSyncComplete.current
+        ) {
+          const { hash } = globalThis.location;
+          if (
+            isExpandTabTradingPath(getExpandTabHashPath(hash)) ||
+            getEarnExpandTabRequest(hash.slice(1))
+          ) {
+            // Linking can sync the initial navigation state before onReady.
+            // Keep a newer handoff hash available for the startup check.
+            return `${extHtmlFileUrl}${hash}`;
+          }
+        }
         // OAuth popup callback (web): while the popup sits on
         // OAUTH_CALLBACK_WEB_PATH with a `?code=` query, never let any
         // navigation-state change (e.g. an auto-opened modal) rewrite the
@@ -293,6 +333,12 @@ const useBuildLinking = (): LinkingOptions<any> => {
       },
     };
   }, [perpDisabled, perpTabShowWeb, routes]);
+
+  const onReady = useExtensionTradingHashNavigation(
+    linking.config,
+    initialExpandTabHashSyncComplete,
+  );
+  return { linking, onReady };
 };
 
 const TAB_TITLE_TRANSLATION_MAP: Record<ETabRoutes, ETranslations | null> = {
@@ -311,9 +357,10 @@ const TAB_TITLE_TRANSLATION_MAP: Record<ETabRoutes, ETranslations | null> = {
   [ETabRoutes.SubPage]: null,
 };
 
-export const useRouterConfig = () => {
+export const useRouterConfig = (seedColdStartOnboarding = false) => {
   const routerRef = useRouterEventsRef();
-  const linking = useBuildLinking();
+  const dispatchColdStart = useColdStart()?.dispatch;
+  const { linking, onReady } = useBuildLinking();
   const intl = useIntl();
 
   return useMemo(() => {
@@ -322,6 +369,7 @@ export const useRouterConfig = () => {
     return {
       routerConfig: rootRouter,
       containerProps: {
+        onReady: platformEnv.isExtensionUiExpandTab ? onReady : undefined,
         documentTitle: {
           // The document title is the browser tab label on web only. On
           // desktop it becomes the native window title and on the extension
@@ -359,6 +407,16 @@ export const useRouterConfig = () => {
           },
         },
         onStateChange: (state) => {
+          if (
+            seedColdStartOnboarding &&
+            state &&
+            !isColdStartOnboardingRoute(state.routes[state.index])
+          ) {
+            dispatchColdStart?.({
+              type: 'interrupted',
+              entry: 'launch-intent',
+            });
+          }
           if (process.env.NODE_ENV !== 'production') {
             const mainRoute = state?.routes?.[state?.index ?? 0];
             const tabState = mainRoute?.state;
@@ -400,7 +458,17 @@ export const useRouterConfig = () => {
           routerRef.current.forEach((cb) => cb?.(state));
         },
         linking,
+        initialState: seedColdStartOnboarding
+          ? getColdStartOnboardingInitialState()
+          : undefined,
       } as INavigationContainerProps,
     };
-  }, [linking, routerRef, intl]);
+  }, [
+    linking,
+    onReady,
+    routerRef,
+    intl,
+    seedColdStartOnboarding,
+    dispatchColdStart,
+  ]);
 };

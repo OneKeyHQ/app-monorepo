@@ -4,11 +4,68 @@ import { useIntl } from 'react-intl';
 
 import { Icon, SizableText, XStack, YStack } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
+import { useEarnPhonePhase } from '@onekeyhq/kit/src/views/Earn/earnPhoneRollout';
+import { isEarnDesktopDesignPlatform } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 
 import { buildCategoryRowActivationProps } from './categoryRowActivation';
 import { type IEModeRow, buildEModeSelectDescription } from './emodeUtils';
+
+/**
+ * Whether "Needs action" stands beside a category's subtitle in the caution
+ * color (D480, D481): the desktop design's way, and the phone design's once
+ * its sheets ship (P280, P281). The old phone flow writes it into the
+ * subtitle text instead
+ */
+export function useShowsEModeCautionBeside(): boolean {
+  const isSheetsPhaseOn = useEarnPhonePhase('sheets');
+  return isEarnDesktopDesignPlatform() || isSheetsPhaseOn;
+}
+
+export function EModeSubtitleLine({
+  text,
+  needsAction,
+  showsCautionBeside,
+  hideEmptyText = false,
+}: {
+  text: string;
+  needsAction: boolean;
+  showsCautionBeside: boolean;
+  hideEmptyText?: boolean;
+}) {
+  const intl = useIntl();
+  return showsCautionBeside ? (
+    <XStack ai="center" gap="$2">
+      {text || !hideEmptyText ? (
+        <SizableText
+          size="$bodySm"
+          color="$textSubdued"
+          numberOfLines={1}
+          flexShrink={1}
+        >
+          {text}
+        </SizableText>
+      ) : null}
+      {needsAction ? (
+        <SizableText
+          size="$bodySm"
+          color="$textCaution"
+          numberOfLines={1}
+          flexShrink={1}
+        >
+          {intl.formatMessage({
+            id: ETranslations.defi_emode_need_action,
+          })}
+        </SizableText>
+      ) : null}
+    </XStack>
+  ) : (
+    <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
+      {text}
+    </SizableText>
+  );
+}
 
 export function EModeCategorySelect({
   rows,
@@ -39,6 +96,7 @@ export function EModeCategorySelect({
   const intl = useIntl();
   const navigation = useAppNavigation();
   const selectedRow = rows.find((row) => row.eModeId === value);
+  const showsCautionBeside = useShowsEModeCautionBeside();
   const selectedDescription = useMemo(() => {
     if (!selectedRow) {
       return '';
@@ -53,8 +111,9 @@ export function EModeCategorySelect({
       needsActionText: intl.formatMessage({
         id: ETranslations.defi_emode_need_action,
       }),
+      includeNeedsAction: !showsCautionBeside,
     });
-  }, [currentEModeId, intl, selectedRow]);
+  }, [currentEModeId, intl, showsCautionBeside, selectedRow]);
 
   // Push within the existing modal so returning preserves the switch page.
   const openCategoryPicker = useCallback(() => {
@@ -91,9 +150,16 @@ export function EModeCategorySelect({
         <SizableText size="$bodyLgMedium" numberOfLines={1}>
           {selectedRow?.displayLabel}
         </SizableText>
-        <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
-          {selectedDescription}
-        </SizableText>
+        <EModeSubtitleLine
+          text={selectedDescription}
+          showsCautionBeside={showsCautionBeside}
+          needsAction={Boolean(
+            selectedRow &&
+            selectedRow.eModeId !== currentEModeId &&
+            !selectedRow.isOff &&
+            selectedRow.canSwitch === false,
+          )}
+        />
       </YStack>
       <Icon
         flexShrink={0}

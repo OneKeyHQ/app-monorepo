@@ -1,7 +1,16 @@
 import {
+  DOTTED_AREA_PATTERN_RADIUS,
+  DOTTED_AREA_PATTERN_SPACING,
+  complementAreaFillXSpans,
+  getDottedAreaPatternOpacity,
+  isXInAreaFillSpans,
+  resolveAreaFillXSpans,
+} from '../utils/areaFillRanges';
+import {
   formatChartTickMarkInTimeZone,
   formatChartTickMarkWithoutUnit,
 } from '../utils/chartOptions';
+import { PULSE_CROSSHAIR_GAP_RADIUS } from '../utils/constants';
 import {
   formatChartPrice,
   formatChartPriceFullTicks,
@@ -40,6 +49,10 @@ export type INativeChartScene = {
     color: string;
   })[];
   axisWidth: number;
+  // Set with `secondaryLineBlankSlots` when the time scale runs on past the
+  // last priced point (a window still filling in): the x a finger over the
+  // blank slots is held to.
+  pricedEndX?: number;
   secondarySegments: IPoint[][];
   lastPoint?: IPoint;
   fontSize: number;
@@ -304,6 +317,13 @@ function buildSeriesGeometry(
     time: Number(point.time),
     price: point.value,
   }));
+  const lastPriced = hoverPoints[hoverPoints.length - 1];
+  const pricedEndX =
+    config.secondaryLineBlankSlots &&
+    lastPriced &&
+    timeline[timeline.length - 1] > lastPriced.time
+      ? lastPriced.x
+      : undefined;
   return {
     firstX,
     lastX,
@@ -312,6 +332,7 @@ function buildSeriesGeometry(
     xAtIndex,
     hoverPoints,
     points,
+    pricedEndX,
   };
 }
 
@@ -439,28 +460,70 @@ function drawSeriesFill(context: IChartDrawingContext) {
   ];
   if (config.seriesType === 'dotted-area') {
     commands.push({ kind: 'clipPolygon', points: polygon });
-    style(
-      'pattern',
-      config.patternColor ?? config.theme.lineColor,
-      undefined,
-      undefined,
-      0.28,
-    );
+    const patternColor = config.patternColor ?? config.theme.lineColor;
     const top = Math.max(0, Math.min(...points.map((p) => p.y)));
-    for (
-      let x = Math.floor(points[0].x / 10) * 10 + 5;
-      x <= lastX + 10;
-      x += 10
-    ) {
-      for (let y = Math.floor(top / 10) * 10 + 5; y <= plotHeight + 10; y += 10)
-        commands.push({
-          kind: 'circle',
-          paint: 'line',
-          customPaintId: 'pattern',
-          cx: x,
-          cy: y,
-          radius: 0.9,
+    const dotSpacing = DOTTED_AREA_PATTERN_SPACING;
+    const gradientSpans = resolveAreaFillXSpans(
+      points,
+      config.gradientAreaRanges,
+    );
+    if (config.gradientAreaRanges) {
+      const fillSpans = (spans: [number, number][], topColor: string) => {
+        spans.forEach(([start, end]) => {
+          commands.push({
+            kind: 'linearGradientRect',
+            rect: {
+              x: start,
+              y: top,
+              width: end - start,
+              height: plotHeight - top,
+            },
+            colors: [topColor, config.theme.bottomColor],
+          });
         });
+      };
+      fillSpans(gradientSpans, config.theme.topColor);
+      fillSpans(
+        complementAreaFillXSpans(gradientSpans, points[0].x, lastX),
+        config.dottedAreaGradientTopColor ?? config.theme.bottomColor,
+      );
+    }
+    // Dots fade from the top of the area down: one paint per row, registered
+    // once and shared by every column.
+    const rows: { y: number; paintId: string }[] = [];
+    for (
+      let y = Math.floor(top / dotSpacing) * dotSpacing + dotSpacing / 2;
+      y <= plotHeight + dotSpacing;
+      y += dotSpacing
+    ) {
+      const paintId = `pattern-${Math.round(y)}`;
+      style(
+        paintId,
+        patternColor,
+        undefined,
+        undefined,
+        getDottedAreaPatternOpacity(y, top, plotHeight),
+      );
+      rows.push({ y, paintId });
+    }
+    for (
+      let x =
+        Math.floor(points[0].x / dotSpacing) * dotSpacing + dotSpacing / 2;
+      x <= lastX + dotSpacing;
+      x += dotSpacing
+    ) {
+      if (!isXInAreaFillSpans(x, gradientSpans)) {
+        rows.forEach(({ y, paintId }) => {
+          commands.push({
+            kind: 'circle',
+            paint: 'line',
+            customPaintId: paintId,
+            cx: x,
+            cy: y,
+            radius: DOTTED_AREA_PATTERN_RADIUS,
+          });
+        });
+      }
     }
     commands.push({ kind: 'restore' });
   } else if (config.seriesType !== 'histogram') {
@@ -921,8 +984,25 @@ function drawPriceAxis(
 function buildTimeLabels(context: IChartDrawingContext) {
   const {
     config,
-    layout: { points },
+    layout: { points: seriesPoints, secondary, indexByTime, xAtIndex },
   } = context;
+  // With `secondaryLineBlankSlots`, the overlay carries times the series has
+  // no value for yet (a window that is still filling in). They are on the
+  // time scale, so they are labelled like any other slot. Other overlays'
+  // gaps are not time slots of their own and stay unlabelled.
+  const seriesTimes = new Set(seriesPoints.map((point) => point.time));
+  const blankSlots = (config.secondaryLineBlankSlots ? secondary : []).flatMap(
+    (point) => {
+      const time = Number(point.time);
+      const index = indexByTime.get(time);
+      return 'value' in point || seriesTimes.has(time) || index === undefined
+        ? []
+        : [{ time, x: xAtIndex(index), isBlankSlot: true }];
+    },
+  );
+  const points = blankSlots.length
+    ? [...seriesPoints, ...blankSlots].toSorted((a, b) => a.time - b.time)
+    : seriesPoints;
   // Resolve the default once, only when labels actually use the timezone.
   const timeScaleConfig =
     config.timeZone !== undefined || config.useTimeScaleTickMarkWithoutUnit
@@ -943,10 +1023,17 @@ function buildTimeLabels(context: IChartDrawingContext) {
       type = 1;
     else if (!previous || day !== timeLabel(previous.time, 2, timeScaleConfig))
       type = 2;
+    // Blank slots have no trade to mark, so the ones on the hour, then the
+    // half hour, are labelled ahead of the rest and the axis reads as a clock.
+    let clockMarkBonus = 0;
+    if ('isBlankSlot' in point && type === 3) {
+      if (point.time % 3600 === 0) clockMarkBonus = 0.5;
+      else if (point.time % 1800 === 0) clockMarkBonus = 0.25;
+    }
     return {
       ...point,
       text: timeLabel(point.time, type, timeScaleConfig),
-      priority: 4 - type,
+      priority: 4 - type + clockMarkBonus,
     };
   });
   return candidates;
@@ -1014,13 +1101,22 @@ export function buildNativeChartScene({
   const layout = buildChartLayout(config, width, height, measureText);
   const painter = createScenePainter();
   painter.style('axis', config.theme.textSubduedColor);
-  const { plot, points, hoverPoints, axisWidth, fontSize, axisOnLeft } = layout;
+  const {
+    plot,
+    points,
+    hoverPoints,
+    axisWidth,
+    fontSize,
+    axisOnLeft,
+    pricedEndX,
+  } = layout;
   const scene: INativeChartScene = {
     commands: painter.commands,
     customPaintStyles: painter.customPaintStyles,
     plot,
     points,
     hoverPoints,
+    pricedEndX,
     axisWidth,
     fontSize,
     axisOnLeft,
@@ -1040,6 +1136,18 @@ export function buildNativeChartScene({
   scene.showCrosshairPrice =
     !config.hideCrosshairPriceLabel && !!config.showPriceScale;
   return scene;
+}
+
+// Declared before the worklets that call it: the Reanimated plugin turns each
+// worklet into a value that captures its closure where it is defined, so a
+// helper declared later is undefined on the UI thread.
+// Blank time slots past the last point (a window still filling in) carry no
+// price. A finger over them reads the last point, so the guide stays on it
+// rather than following the finger into time that has not happened yet. Charts
+// without such slots keep the finger's x.
+function clampToPricedEnd(scene: INativeChartScene, x: number) {
+  'worklet';
+  return scene.pricedEndX === undefined ? x : Math.min(x, scene.pricedEndX);
 }
 
 export function getNativeChartHover(
@@ -1071,7 +1179,7 @@ export function getNativeChartHover(
     time: point.time,
     price: point.price,
     secondaryPrice: point.secondaryPrice,
-    x: x - scene.plot.x,
+    x: clampToPricedEnd(scene, x) - scene.plot.x,
     y,
   };
 }
@@ -1120,7 +1228,7 @@ function drawCrosshairPlot(
 ) {
   'worklet';
   commands.push({ kind: 'clip', rect: scene.plot });
-  commands.push({
+  const crosshairLine: INativeChartScene['commands'][number] = {
     kind: 'line',
     paint: 'crosshairLine',
     customPaintId: 'crosshair',
@@ -1128,7 +1236,35 @@ function drawCrosshairPlot(
     x2: crosshairX,
     y1: 0,
     y2: scene.plot.height,
-  });
+  };
+  if (
+    hideHoverDot &&
+    Math.abs(crosshairX - point.x) < PULSE_CROSSHAIR_GAP_RADIUS
+  ) {
+    const top = Math.max(
+      0,
+      Math.min(scene.plot.height, point.y - PULSE_CROSSHAIR_GAP_RADIUS),
+    );
+    const bottom = Math.max(
+      0,
+      Math.min(scene.plot.height, point.y + PULSE_CROSSHAIR_GAP_RADIUS),
+    );
+    // Clip only the crosshair, retaining the dash phase and the underlying chart.
+    for (const [y, height] of [
+      [0, top],
+      [bottom, scene.plot.height - bottom],
+    ]) {
+      if (height > 0) {
+        commands.push(
+          { kind: 'clip', rect: { ...scene.plot, y, height } },
+          crosshairLine,
+          { kind: 'restore' },
+        );
+      }
+    }
+  } else {
+    commands.push(crosshairLine);
+  }
   if (scrub) {
     // Stock charts keep the dimmed full line and cut only the solid overlay.
     for (const segment of scene.secondarySegments) {
@@ -1195,6 +1331,56 @@ function drawCrosshairPrice(
   }
 }
 
+// The scrub card: its usual width, the gap to its text and to the plot edges.
+const SCRUB_TOOLTIP_WIDTH = 120;
+const SCRUB_TOOLTIP_PADDING = 8;
+const SCRUB_TOOLTIP_INSET = 8;
+const SCRUB_TOOLTIP_ELLIPSIS = '…';
+
+/**
+ * Measures each session row in the tooltip's font so the card can widen for
+ * a long translation (some locales spell "Trading halt" in 25+ letters). A row
+ * wider than the widest card the plot allows is cut to end in an ellipsis.
+ * Runs on the JS thread; the worklet only reads the result.
+ */
+export function fitNativeScrubSessionLabels(
+  scrub: ILightweightChartConfig['nativeScrubOptions'],
+  measure: (text: string) => number,
+  plotWidth: number,
+): ILightweightChartConfig['nativeScrubOptions'] {
+  if (!scrub) return scrub;
+  const maxTextWidth =
+    plotWidth - 2 * SCRUB_TOOLTIP_INSET - 2 * SCRUB_TOOLTIP_PADDING;
+  const fitted = new Map<string, { text: string; width: number }>();
+  const fit = (session: string) => {
+    const cached = fitted.get(session);
+    if (cached) return cached;
+    let text = session;
+    let width = measure(text);
+    if (width > maxTextWidth) {
+      const characters = Array.from(session);
+      do {
+        characters.pop();
+        text = `${characters.join('').trimEnd()}${SCRUB_TOOLTIP_ELLIPSIS}`;
+        width = measure(text);
+      } while (characters.length > 0 && width > maxTextWidth);
+    }
+    const result = { text, width };
+    fitted.set(session, result);
+    return result;
+  };
+  return {
+    ...scrub,
+    labels: Object.fromEntries(
+      Object.entries(scrub.labels).map(([time, label]) => {
+        if (!label.session) return [time, label];
+        const { text, width } = fit(label.session);
+        return [time, { ...label, session: text, sessionWidth: width }];
+      }),
+    ),
+  };
+}
+
 function drawScrubTooltip(
   scene: INativeChartScene,
   point: IHoverPoint,
@@ -1206,10 +1392,19 @@ function drawScrubTooltip(
   'worklet';
   const { commands, customPaintStyles } = overlay;
   const label = scrub?.labels[point.time];
-  if (scrub && label) {
-    const width = 120;
+  if (scrub && scrub.showTooltip !== false && label) {
+    // Wider for a long session row, never wider than the plot allows.
+    const width = Math.min(
+      Math.max(
+        SCRUB_TOOLTIP_WIDTH,
+        (label.sessionWidth ?? 0) + 2 * SCRUB_TOOLTIP_PADDING,
+      ),
+      Math.max(SCRUB_TOOLTIP_WIDTH, scene.plot.width - 2 * SCRUB_TOOLTIP_INSET),
+    );
+    const sessionRowHeight = label.session ? 16 : 0;
     let height = 30;
     if (label.price !== undefined) height = scrub.largePrice ? 52 : 48;
+    height += sessionRowHeight;
     const left = Math.max(
       8,
       Math.min(
@@ -1217,7 +1412,9 @@ function drawScrubTooltip(
         x < (scene.plot.x + scene.plot.width) / 2 ? x + 10 : x - width - 10,
       ),
     );
-    const top = Math.max(8, y - 56);
+    // Above the touch point, by the card's own height (taller with a
+    // session row), so it stays clear of the finger and the time axis.
+    const top = Math.max(8, y - height - 4);
     customPaintStyles.tooltip = { color: scrub.backgroundColor, opacity: 1 };
     customPaintStyles.tooltipBorder = {
       color: scrub.borderColor,
@@ -1226,6 +1423,10 @@ function drawScrubTooltip(
       strokeWidth: 1,
     };
     customPaintStyles.tooltipTime = { color: scrub.timeColor, opacity: 1 };
+    customPaintStyles.tooltipSession = {
+      color: label.sessionColor ?? scrub.timeColor,
+      opacity: 1,
+    };
     customPaintStyles.tooltipPrice = { color: scrub.textColor, opacity: 1 };
     commands.push({
       kind: 'roundRect',
@@ -1256,6 +1457,16 @@ function drawScrubTooltip(
       x: left + 8,
       y: top + 19,
     });
+    if (label.session)
+      commands.push({
+        kind: 'text',
+        paint: 'axisText',
+        customPaintId: 'tooltipSession',
+        font: 'tradingLineLabel',
+        text: label.session,
+        x: left + 8,
+        y: top + 19 + sessionRowHeight,
+      });
     if (label.price !== undefined)
       commands.push({
         kind: 'text',
@@ -1285,15 +1496,16 @@ export function buildNativeChartCrosshair(
     customPaintStyles: buildCrosshairStyles(scene, point, scrub),
   };
   if (!point) return overlay;
+  const guideX = clampToPricedEnd(scene, x);
   drawCrosshairPlot(
     scene,
     point,
     overlay.commands,
-    scrub ? x : point.x,
+    scrub ? guideX : point.x,
     scrub,
     hideHoverDot,
   );
   drawCrosshairPrice(scene, point, overlay.commands);
-  drawScrubTooltip(scene, point, x, y, overlay, scrub);
+  drawScrubTooltip(scene, point, guideX, y, overlay, scrub);
   return overlay;
 }

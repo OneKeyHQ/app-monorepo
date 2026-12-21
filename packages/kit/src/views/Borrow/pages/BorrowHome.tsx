@@ -15,6 +15,7 @@ import { TabBar } from '@onekeyhq/components/src/composite/TabBar';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 import { EBorrowProviderEnum } from '@onekeyhq/shared/types/staking';
 import type { IBorrowToken } from '@onekeyhq/shared/types/staking';
@@ -51,7 +52,7 @@ import {
 import { BorrowMobileEmptyState } from '../components/BorrowMobileEmptyState';
 import { BorrowMobilePositions } from '../components/BorrowMobilePositions';
 import { BorrowMobileSummary } from '../components/BorrowMobileSummary';
-import { filterUnsupportedAaveNativeReserveAssets } from '../components/borrowRepayPosition.utils';
+import { filterUnsupportedAaveNativeReserveAssets } from '../components/borrowNativeReserve.utils';
 import { Overview } from '../components/Overview';
 import { SuppliedCard } from '../components/SuppliedCard';
 import { SupplyCard } from '../components/SupplyCard';
@@ -83,6 +84,8 @@ const SECTION_TAB_BAR_CONTAINER_STYLE = {
 type IBorrowHomeProps = {
   header?: React.ReactNode;
   isActive?: boolean;
+  /** buildBorrowMarketKey of the market to open */
+  preferredMarketKey?: string;
   pendingTxs?: IStakePendingTx[];
   onRegisterBorrowRefresh?: (handler: (() => Promise<void>) | null) => void;
   onBorrowNetworksChange?: (networkIds: string[]) => void;
@@ -505,6 +508,7 @@ const BorrowHomeContent = memo(
       if (gtMd && !isMidWidth) {
         return (
           <XStack
+            collapsable={platformEnv.isNativeAndroid ? false : undefined}
             gap="$5"
             ai="flex-start"
             pointerEvents={isMarketInteractionBlocked ? 'none' : 'auto'}
@@ -535,6 +539,7 @@ const BorrowHomeContent = memo(
         return (
           <YStack flex={1} gap="$5">
             <YStack
+              collapsable={platformEnv.isNativeAndroid ? false : undefined}
               flex={1}
               pointerEvents={isMarketInteractionBlocked ? 'none' : 'auto'}
             >
@@ -569,6 +574,7 @@ const BorrowHomeContent = memo(
 
       return (
         <YStack
+          collapsable={platformEnv.isNativeAndroid ? false : undefined}
           flex={1}
           gap="$5"
           pointerEvents={isMarketInteractionBlocked ? 'none' : 'auto'}
@@ -619,6 +625,7 @@ const BorrowHomeContent = memo(
             />
             {hasAlerts ? (
               <YStack
+                collapsable={platformEnv.isNativeAndroid ? false : undefined}
                 {...(gtMd ? { my: '$7' } : { mt: '$2', mb: '$7' })}
                 gap="$3"
                 pointerEvents={isMarketInteractionBlocked ? 'none' : 'auto'}
@@ -667,9 +674,10 @@ const BorrowHomeCmp = memo(
     onRegisterBorrowRefresh,
     onBorrowNetworksChange,
     onBorrowHistoryActionChange,
+    preferredMarketKey,
   }: IBorrowHomeProps) => {
     return (
-      <BorrowProvider>
+      <BorrowProvider preferredMarketKey={preferredMarketKey}>
         <BorrowPendingBridge
           pendingTxs={pendingTxs}
           onRegisterBorrowRefresh={onRegisterBorrowRefresh}

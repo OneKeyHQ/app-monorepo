@@ -16,6 +16,7 @@ import type { IScrollViewRef } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { EEnterMethod } from '@onekeyhq/shared/src/logger/scopes/discovery/scenes/dapp';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   EDiscoveryModalRoutes,
@@ -31,6 +32,7 @@ import {
   useSearchPopoverShortcutsFeatureFlag,
   useSearchPopoverUIFeatureFlag,
 } from '../../../hooks/useSearchPopoverFeatureFlag';
+import { useWebSiteHandler } from '../../../hooks/useWebSiteHandler';
 import { useActiveTabId, useWebTabs } from '../../../hooks/useWebTabs';
 import { DiscoveryTestIDs } from '../../../testIDs';
 
@@ -53,6 +55,7 @@ export function SearchInput({ tabId }: { tabId?: string }) {
     undefined,
   );
   const navigation = useAppNavigation();
+  const handleWebSite = useWebSiteHandler();
   const isRouteFocused = useRouteIsFocused();
   const { activeTabId } = useActiveTabId();
   const { tabs } = useWebTabs();
@@ -108,6 +111,22 @@ export function SearchInput({ tabId }: { tabId?: string }) {
         setIsPopoverOpen(false);
 
         // clear search value when create new tab
+        setSearchValue('');
+      } else if (isPopoverOpen && searchValue) {
+        // Nothing is listed: the web search row is withheld for a wallet
+        // credential, or still is while new text is checked, and nothing
+        // else matches. Enter submits the text with the same check and
+        // clears the field, as on any Enter.
+        handleWebSite({
+          webSite: {
+            url: searchValue,
+            title: searchValue,
+            logo: undefined,
+            sortIndex: undefined,
+          },
+          enterMethod: EEnterMethod.search,
+        });
+        setIsPopoverOpen(false);
         setSearchValue('');
       }
     },
@@ -190,6 +209,7 @@ export function SearchInput({ tabId }: { tabId?: string }) {
           {searchPopoverUIFeatureFlag ? (
             <Input
               ref={inputRef}
+              userSelect={platformEnv.isNative ? undefined : 'none'}
               containerProps={{
                 flex: 1,
                 borderWidth: 0,
@@ -220,7 +240,11 @@ export function SearchInput({ tabId }: { tabId?: string }) {
             />
           ) : (
             <Stack py="$3" flex={1}>
-              <SizableText size="$bodyLg" color="$textPlaceholder">
+              <SizableText
+                size="$bodyLg"
+                color="$textPlaceholder"
+                userSelect={platformEnv.isNative ? undefined : 'none'}
+              >
                 {intl.formatMessage({
                   id: ETranslations.browser_search_dapp_or_enter_url,
                 })}

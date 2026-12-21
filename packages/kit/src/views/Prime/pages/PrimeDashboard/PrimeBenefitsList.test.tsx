@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react';
 
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { IntlProvider, createIntl } from 'react-intl';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -15,7 +15,12 @@ import { EPrimeFeatures } from '@onekeyhq/shared/src/routes/prime';
 
 import { getPrimeFeatureIntro } from '../PrimeFeatures/primeFeatureIntroUtils';
 
-import { PrimeBenefitsItem } from './PrimeBenefitsList';
+import { PrimeBenefitsItem, PrimeBenefitsList } from './PrimeBenefitsList';
+
+const mockShowIntercom = jest.fn<void, []>();
+const mockPush = jest.fn();
+const mockEntryClick = jest.fn<void, [unknown]>();
+let mockAuth = { isPrimeActive: true, isPrimeSubscriptionActive: true };
 
 jest.mock('@onekeyhq/components', () => {
   const React = jest.requireActual('react') as typeof import('react');
@@ -36,8 +41,8 @@ jest.mock('@onekeyhq/kit/src/components/ListItem', () => {
   const React = jest.requireActual('react') as typeof import('react');
   return {
     ListItem: Object.assign(
-      ({ children }: { children?: ReactNode }) =>
-        React.createElement('div', undefined, children),
+      ({ children, onPress }: { children?: ReactNode; onPress?: () => void }) =>
+        React.createElement('button', { onClick: onPress }, children),
       {
         Text: ({
           primary,
@@ -51,14 +56,23 @@ jest.mock('@onekeyhq/kit/src/components/ListItem', () => {
   };
 });
 jest.mock('@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth', () => ({
-  useOneKeyAuth: () => ({ isPrimeActive: true }),
+  useOneKeyAuth: () => mockAuth,
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
-  default: jest.fn(),
+  default: () => ({ push: mockPush }),
 }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
-  defaultLogger: {},
+  defaultLogger: {
+    prime: {
+      subscription: {
+        primeEntryClick: (params: unknown) => mockEntryClick(params),
+      },
+    },
+  },
+}));
+jest.mock('../../../Intercom/client', () => ({
+  showIntercom: () => mockShowIntercom(),
 }));
 jest.mock('../PrimeFeatures/PrimeFeatureIntroContent', () => ({
   showPrimeFeatureIntroDialog: jest.fn(),
@@ -122,5 +136,45 @@ describe('PrimeBenefitsItem shared by dashboard and gift benefits', () => {
       </IntlProvider>,
     );
     expect(screen.queryByText('App only')).toBeNull();
+  });
+});
+
+describe('Priority support in the Prime benefits list', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  async function pressPrioritySupport() {
+    const messages = await loadLocaleMessages('en');
+    render(
+      <IntlProvider locale="en" messages={messages}>
+        <PrimeBenefitsList selectedSubscriptionPeriod="P1Y" />
+      </IntlProvider>,
+    );
+    fireEvent.click(screen.getByText('Priority support'));
+  }
+
+  it('opens support directly for Prime members', async () => {
+    mockAuth = { isPrimeActive: true, isPrimeSubscriptionActive: true };
+    await pressPrioritySupport();
+    expect(mockShowIntercom).toHaveBeenCalledTimes(1);
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(mockEntryClick).toHaveBeenCalledWith({
+      featureName: EPrimeFeatures.PrioritySupport,
+      entryPoint: 'primePage',
+      isPrimeActive: true,
+    });
+  });
+
+  it('keeps the introduction for non-members', async () => {
+    mockAuth = { isPrimeActive: false, isPrimeSubscriptionActive: false };
+    await pressPrioritySupport();
+    expect(mockShowIntercom).not.toHaveBeenCalled();
+    expect(mockPush).toHaveBeenCalledWith(
+      'PrimeFeatures',
+      expect.objectContaining({
+        selectedFeature: EPrimeFeatures.PrioritySupport,
+      }),
+    );
   });
 });

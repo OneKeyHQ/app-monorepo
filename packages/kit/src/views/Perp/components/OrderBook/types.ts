@@ -35,6 +35,7 @@ export interface IAggregatedBookResult {
   asks: IFormattedOBLevel[];
   maxBidSize: string;
   maxAskSize: string;
+  bookPrices?: ReadonlySet<string>;
 }
 
 export type ITick<T> = [coord: number, value: T];

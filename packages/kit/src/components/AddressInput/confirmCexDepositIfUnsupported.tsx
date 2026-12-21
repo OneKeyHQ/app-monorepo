@@ -268,7 +268,7 @@ export async function confirmCexDepositIfUnsupported({
   if (hasAcknowledgedWarning) {
     return { canProceed: true, hasAcknowledgedWarning: true };
   }
-  if (isNFT || networkUtils.isLightningNetworkByNetworkId(networkId)) {
+  if (isNFT || networkUtils.isAnyLightningNetworkByNetworkId(networkId)) {
     return { canProceed: true, hasAcknowledgedWarning: false };
   }
   if (!isCexDepositExplicitlyDisabled(cexSupportedInfo?.depositEnable)) {

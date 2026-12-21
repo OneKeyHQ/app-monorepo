@@ -1,3 +1,4 @@
+import type { IOverlayWidthClass } from '@onekeyhq/components/src/hooks/useOverlayWidthClass';
 import type { IMarketStockInfo } from '@onekeyhq/shared/types/marketV2';
 import {
   ESwapDirectionType,
@@ -5,6 +6,9 @@ import {
   type ISwapNetwork,
   type ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
+
+import { compareNetworkName } from '../../components/SwapTokenSelectorDesktop/SwapTokenSelectorDesktop.utils';
+import { isSwapNetworkCacheReadyForBasicList } from '../../utils/swapNetworkCacheUtils';
 
 export const TOKENIZED_STOCK_SOURCE_NAME_PATTERN = /\s*\(Ondo Tokenized\)\s*$/i;
 
@@ -175,6 +179,7 @@ export function buildSwapTokenSelectorDisableNetworks({
   if (swapTypeSwitch !== ESwapTabSwitchType.SWAP) {
     if (
       (swapTypeSwitch === ESwapTabSwitchType.LIMIT ||
+        swapTypeSwitch === ESwapTabSwitchType.TWAP ||
         swapTypeSwitch === ESwapTabSwitchType.STOCK) &&
       type === ESwapDirectionType.TO &&
       fromToken?.networkId
@@ -245,6 +250,89 @@ export function buildSwapTokenSelectorNetworkView({
       (network) => network.networkId !== sameChainNetwork.networkId,
     ),
   };
+}
+
+// Networks for the mobile "more networks" page: the selectable ones in A-Z
+// order (the page lists them in letter sections), plus the same-chain network
+// even when it is disabled so its badge row stays visible.
+export function buildSwapTokenSelectorMoreNetworkIds({
+  networks,
+  sameChainNetwork,
+  disableNetworks,
+}: {
+  networks: ISwapNetwork[];
+  sameChainNetwork?: ISwapNetwork;
+  disableNetworks: string[];
+}) {
+  return [...(sameChainNetwork ? [sameChainNetwork] : []), ...networks]
+    .filter(
+      (network) =>
+        !network.isAllNetworks &&
+        (network.networkId === sameChainNetwork?.networkId ||
+          !disableNetworks.includes(network.networkId)),
+    )
+    .toSorted(compareNetworkName)
+    .map((network) => network.networkId);
+}
+
+// Whether the networks stand in a column beside the tokens. Desktop, web and
+// the extension go by their window, a tablet by the sheet the selector opens in
+// and, until that reports its width, by its window. Phones and the stock
+// selector keep a single column.
+export function shouldShowSwapTokenSelectorNetworkColumn({
+  supportsDesktopSelector,
+  gtMd,
+  isTablet,
+  isSwapStockSelectTarget,
+  sheetWidthClass,
+  windowWidthClass,
+}: {
+  supportsDesktopSelector: boolean;
+  gtMd: boolean;
+  isTablet: boolean;
+  isSwapStockSelectTarget: boolean;
+  sheetWidthClass?: IOverlayWidthClass;
+  windowWidthClass: IOverlayWidthClass;
+}) {
+  if (isSwapStockSelectTarget) return false;
+  if (supportsDesktopSelector) return gtMd;
+  return isTablet && (sheetWidthClass ?? windowWidthClass) !== 'compact';
+}
+
+// Whether it is known which networks a favorite can be chosen on. Networks
+// cached before TWAP existed do not say whether they support it.
+export function isSwapFavoriteNetworksReady({
+  networks,
+  swapTypeSwitch,
+}: {
+  networks: ISwapNetwork[];
+  swapTypeSwitch: ESwapTabSwitchType;
+}) {
+  return (
+    isSwapNetworkCacheReadyForBasicList(networks) &&
+    (swapTypeSwitch !== ESwapTabSwitchType.TWAP ||
+      networks.some((network) => typeof network.supportTwap === 'boolean'))
+  );
+}
+
+// Whether the all-network holdings can be summed per network: the last launch's
+// until a load finishes in this one, but never a first load's partial progress.
+export function isSwapSelectorAssetSnapshotReady({
+  hasTokens,
+  status,
+  identityVersion,
+}: {
+  hasTokens: boolean;
+  status?: { dataReady?: boolean; identityVersion: number };
+  identityVersion: number;
+}) {
+  return (
+    hasTokens &&
+    status?.dataReady !== false &&
+    (status
+      ? status.identityVersion === identityVersion
+      : identityVersion === 0)
+  );
 }
 
 // A pasted address searches every network; keep the selected network's

@@ -19,8 +19,8 @@ export const useBackHandler = (
     const resetEscapePair = () => {
       skipEscapeKeyUp = false;
     };
-    const observeKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+    const observeKeyDown = (event: Event) => {
+      if (!(event instanceof KeyboardEvent) || event.key !== 'Escape') return;
       // Observe before the SDK's document listener dismisses or blocks the entry.
       skipEscapeKeyUp =
         skipEscapeKeyUp ||
@@ -36,15 +36,44 @@ export const useBackHandler = (
       if (!isKeyDown && overlayStore.resolveBack().kind !== 'pass') return;
       callbackRef.current?.();
     };
+    const addCaptureKeyDownListener = () => {
+      try {
+        // The preload resize wrapper drops listener options on window.
+        EventTarget.prototype.addEventListener.call(
+          globalThis,
+          'keydown',
+          observeKeyDown,
+          true,
+        );
+      } catch {
+        // Inside a LavaMoat compartment, globalThis is not a native EventTarget;
+        // fall back to the compartment endowment wrapper which unwraps receiver.
+        globalThis.addEventListener('keydown', observeKeyDown, true);
+      }
+    };
+    const removeCaptureKeyDownListener = () => {
+      try {
+        EventTarget.prototype.removeEventListener.call(
+          globalThis,
+          'keydown',
+          observeKeyDown,
+          true,
+        );
+      } catch {
+        globalThis.removeEventListener('keydown', observeKeyDown, true);
+      }
+    };
     if (!isKeyDown) {
-      globalThis.addEventListener('keydown', observeKeyDown, true);
+      addCaptureKeyDownListener();
       globalThis.addEventListener('blur', resetEscapePair);
     }
     globalThis.addEventListener(isKeyDown ? 'keydown' : 'keyup', handleKey);
     return () => {
       resetEscapePair();
-      globalThis.removeEventListener('keydown', observeKeyDown, true);
-      globalThis.removeEventListener('blur', resetEscapePair);
+      if (!isKeyDown) {
+        removeCaptureKeyDownListener();
+        globalThis.removeEventListener('blur', resetEscapePair);
+      }
       globalThis.removeEventListener(
         isKeyDown ? 'keydown' : 'keyup',
         handleKey,

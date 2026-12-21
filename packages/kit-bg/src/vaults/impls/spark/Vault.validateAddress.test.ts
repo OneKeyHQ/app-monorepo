@@ -29,14 +29,21 @@ describe('Spark Vault.validateAddress', () => {
     expect(decode).toHaveBeenCalledWith(INVOICE);
   });
 
-  it('validates a lightning address from a lightning: URI', async () => {
+  it.each([
+    ['a lightning address', 'lightning:alice@example.com'],
+    ['a bare lightning address', 'alice@example.com'],
+    [
+      'an LNURL',
+      'lnurl1dp68gurn8ghj7um9wfmxjcm99e3k7mf0v9cxj0m385ekvcenxc6r2c35xvukxefcv5mkvv34x5ekzd3ev56nyd3hxqurzepexejxxepnxscrvwfnv9nxzcn9xq6xyefhvgcxxcmyxymnserxfq5fns',
+    ],
+  ])('rejects %s without calling the server', async (_label, input) => {
     const decode = jest.fn();
     await expect(
-      vaultDecodingWith(decode).validateAddress('lightning:alice@example.com'),
+      vaultDecodingWith(decode).validateAddress(input),
     ).resolves.toEqual({
-      isValid: true,
-      normalizedAddress: 'alice@example.com',
-      displayAddress: 'alice@example.com',
+      isValid: false,
+      normalizedAddress: '',
+      displayAddress: '',
     });
     expect(decode).not.toHaveBeenCalled();
   });

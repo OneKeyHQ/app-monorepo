@@ -742,31 +742,6 @@ const ace: IServerNetwork = {
   'defaultEnabled': true,
   'backendIndex': false,
 };
-const cyeth: IServerNetwork = {
-  'impl': 'evm',
-  'chainId': '7560',
-  'id': 'evm--7560',
-  'name': 'Cyber',
-  'symbol': 'ETH',
-  'code': 'cyeth',
-  'shortcode': 'cyeth',
-  'shortname': 'cyeth',
-  'decimals': 18,
-  'feeMeta': {
-    'decimals': 9,
-    'symbol': 'Gwei',
-  },
-  'status': ENetworkStatus.LISTED,
-  'isTestnet': false,
-  'extensions': {
-    'position': 9999,
-    'isTokenSupported': true,
-    'isNFTEnabled': false,
-  },
-  'logoURI': 'https://uni.onekey-asset.com/static/chain/cyeth.png',
-  'defaultEnabled': true,
-  'backendIndex': false,
-};
 const cronos: IServerNetwork = {
   'impl': 'evm',
   'chainId': '25',
@@ -1566,8 +1541,8 @@ const juno: IServerNetwork = {
     'decimals': 6,
     'symbol': 'JUNO',
   },
-  'defaultEnabled': true,
-  'status': ENetworkStatus.LISTED,
+  'defaultEnabled': false,
+  'status': ENetworkStatus.TRASH,
 };
 
 const secret: IServerNetwork = {
@@ -1667,7 +1642,7 @@ const noble: IServerNetwork = {
     'symbol': 'UUSDC',
   },
   'defaultEnabled': false,
-  'status': ENetworkStatus.LISTED,
+  'status': ENetworkStatus.TRASH,
 };
 
 const lightning: IServerNetwork = {
@@ -1868,6 +1843,7 @@ const sol: IServerNetwork = {
   'id': 'sol--101',
   'impl': 'sol',
   'isTestnet': false,
+  'backendIndex': true,
   'logoURI': 'https://uni.onekey-asset.com/static/chain/sol.png',
   'name': 'Solana',
   'shortcode': 'sol',
@@ -1901,7 +1877,7 @@ const astar: IServerNetwork = {
   'status': ENetworkStatus.LISTED,
 };
 
-const manta: IServerNetwork = {
+const mantaAtlantic: IServerNetwork = {
   'chainId': 'manta',
   'code': 'manta',
   'decimals': 18,
@@ -1917,8 +1893,8 @@ const manta: IServerNetwork = {
     'decimals': 18,
     'symbol': 'MANTA',
   },
-  'defaultEnabled': true,
-  'status': ENetworkStatus.LISTED,
+  'defaultEnabled': false,
+  'status': ENetworkStatus.TRASH,
 };
 
 const hydradx: IServerNetwork = {
@@ -1997,8 +1973,8 @@ const bifrost: IServerNetwork = {
     'decimals': 12,
     'symbol': 'BNC',
   },
-  'defaultEnabled': true,
-  'status': ENetworkStatus.LISTED,
+  'defaultEnabled': false,
+  'status': ENetworkStatus.TRASH,
 };
 
 const bifrostDot: IServerNetwork = {
@@ -2100,8 +2076,8 @@ const dnx: IServerNetwork = {
     'decimals': 9,
     'symbol': 'DNX',
   },
-  'defaultEnabled': true,
-  'status': ENetworkStatus.LISTED,
+  'defaultEnabled': false,
+  'status': ENetworkStatus.TRASH,
 };
 
 const sui: IServerNetwork = {
@@ -2385,6 +2361,23 @@ const chainsOnlyEnabledInDev = [
 // The Web app (not web-embed) does not support the client-scanned privacy chains.
 const chainsUnsupportedOnWeb = new Set([zec, xmr]);
 
+// Delisted presets. They are no longer offered, but existing accounts and
+// address book entries on them still resolve through getRetiredPresetNetwork.
+const retiredPresetNetworks = new Map<string, IServerNetwork>(
+  [mantaAtlantic, juno, noble, bifrost, dnx].map((network) => [
+    network.id,
+    network,
+  ]),
+);
+
+export function getRetiredPresetNetwork(networkId: string | undefined) {
+  return networkId ? retiredPresetNetworks.get(networkId) : undefined;
+}
+
+export function getRetiredPresetNetworks(): IServerNetwork[] {
+  return Array.from(retiredPresetNetworks.values());
+}
+
 export const presetNetworksMap = {
   xmr,
   // btc & btc fork
@@ -2424,7 +2417,6 @@ export const presetNetworksMap = {
   sepolia,
   etc,
   ace,
-  cyeth,
   cronos,
   cfxespace,
   boba,
@@ -2442,19 +2434,15 @@ export const presetNetworksMap = {
   // cosmos
   celestia,
   secret,
-  juno,
   fetchai,
   cronosPosChain,
   akash,
   osmosis,
   cosmoshub,
-  noble,
 
   // polkadot
   astar,
-  manta,
   hydradx,
-  bifrost,
   bifrostDot,
   assethubPolkadot,
   assethubKusama,
@@ -2471,7 +2459,6 @@ export const presetNetworksMap = {
   sol,
   nexa,
   kaspa,
-  dnx,
   fil,
   algo,
   sui,
@@ -2590,7 +2577,6 @@ export const getPresetNetworks = memoFn((): IServerNetwork[] => {
     sepolia,
     etc,
     ace,
-    cyeth,
     cronos,
     cfxespace,
     boba,
@@ -2612,7 +2598,6 @@ export const getPresetNetworks = memoFn((): IServerNetwork[] => {
     // cosmos
     celestia,
     secret,
-    juno,
     fetchai,
     cronosPosChain,
     akash,
@@ -2620,13 +2605,10 @@ export const getPresetNetworks = memoFn((): IServerNetwork[] => {
     cosmoshub,
     bbn,
     bbnTestnet,
-    noble,
 
     // polkadot
     astar,
-    manta,
     hydradx,
-    bifrost,
     bifrostDot,
     assethubPolkadot,
     assethubKusama,
@@ -2644,7 +2626,6 @@ export const getPresetNetworks = memoFn((): IServerNetwork[] => {
     sol,
     nexa,
     kaspa,
-    dnx,
     xmr,
     fil,
     algo,

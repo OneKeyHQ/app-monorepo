@@ -4,6 +4,8 @@ import type { ReactNode } from 'react';
 
 import { act, fireEvent, render } from '@testing-library/react';
 
+import { PerpTabInFrontContext } from '../PerpTabLayout/perpTabLayoutState';
+
 import {
   PerpMobileChartPanel,
   PerpMobileTopChartPanel,
@@ -21,10 +23,6 @@ let mockActiveCoin = 'BTC';
 let mockChartPriceDecimalPlaces: number | undefined = 1;
 const mockDeferredTasks: Array<() => void> = [];
 
-jest.mock('react-native', () => ({
-  useWindowDimensions: () => mockWindowDimensions,
-}));
-
 jest.mock('@onekeyhq/kit/src/utils/deferHeavyWork', () => ({
   deferHeavyWorkUntilUIIdle: () =>
     new Promise<void>((resolve) => {
@@ -40,6 +38,7 @@ jest.mock('react-intl', () => ({
 }));
 
 jest.mock('@onekeyhq/components', () => ({
+  useTabSceneWindow: () => mockWindowDimensions,
   LottieView: () => null,
   Stack: ({
     children,
@@ -180,6 +179,7 @@ jest.mock('../hooks/usePerpsNativeChartMetadata', () => ({
 
 jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => ({
   TradingViewNative: ({
+    active = true,
     nativeChartDisplayMode,
     onNativeChartClose,
     priceDecimalPlaces,
@@ -187,6 +187,7 @@ jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => ({
     showNativeChartCloseControl,
     source,
   }: {
+    active?: boolean;
     nativeChartDisplayMode?: string;
     onNativeChartClose?: () => void;
     priceDecimalPlaces?: number;
@@ -199,6 +200,7 @@ jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => ({
     return (
       <div>
         <span
+          data-active={String(active)}
           data-coin={source.coin}
           data-display-mode={nativeChartDisplayMode}
           data-environment={source.environment}
@@ -333,6 +335,20 @@ describe('PerpMobileChartPanel', () => {
     expect(mockTradingViewSources.at(-1)).toBe(
       mockTradingViewSources[mountedSources - 1],
     );
+  });
+
+  it('stops live prices behind another tab', () => {
+    const panel = (isInFront: boolean) => (
+      <PerpTabInFrontContext.Provider value={isInFront}>
+        <PerpMobileChartPanel />
+      </PerpTabInFrontContext.Provider>
+    );
+    const { getByTestId, getByText, rerender } = render(panel(true));
+    fireEvent.click(getByTestId('perp-mobile-chart-toggle'));
+    const chart = getByText('Native chart');
+    expect(chart.getAttribute('data-active')).toBe('true');
+    rerender(panel(false));
+    expect(chart.getAttribute('data-active')).toBe('false');
   });
 
   it('drops the hidden chart when the coin changes while collapsed', () => {

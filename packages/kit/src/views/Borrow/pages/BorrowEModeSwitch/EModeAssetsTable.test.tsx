@@ -11,7 +11,7 @@ jest.mock('@onekeyhq/components', () => {
     jest.requireActual<typeof import('react-native')>('react-native');
 
   return {
-    Alert: View,
+    Notice: View,
     // Rendered as Text so the dashed capability headers keep contributing their
     // label to the serialized output the assertions read.
     DashText: Text,

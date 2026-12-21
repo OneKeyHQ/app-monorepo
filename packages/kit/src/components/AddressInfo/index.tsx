@@ -22,6 +22,8 @@ type IProps = {
   allowClickAccountNameSwitch?: boolean;
   withWrapper?: boolean;
   addressMap?: Record<string, IAddressInfo>;
+  // Lines the names up as the value above them does, on each line when they take several (OK-69830).
+  align?: 'flex-start' | 'flex-end';
 };
 
 type ISwitchHomeAccountButtonProps = {
@@ -141,6 +143,16 @@ function SwitchHomeAccountContainer(props: ISwitchHomeAccountButtonProps) {
   );
 }
 
+// A long account or contact name ends in an ellipsis inside its badge rather than running past the row (OK-69408): the
+// badge already stops at the row's width, but its text didn't shrink with it.
+function NameBadgeText({ children }: { children: string }) {
+  return (
+    <Badge.Text flexShrink={1} userSelect="none">
+      {children}
+    </Badge.Text>
+  );
+}
+
 function AddressInfo(props: IProps) {
   const {
     accountId,
@@ -149,6 +161,7 @@ function AddressInfo(props: IProps) {
     allowClickAccountNameSwitch,
     withWrapper = true,
     addressMap,
+    align,
   } = props;
   const addressQueryResult = usePromiseResult(async () => {
     const result = await backgroundApiProxy.serviceAccountProfile.queryAddress({
@@ -182,18 +195,20 @@ function AddressInfo(props: IProps) {
 
     const badge = (
       <Badge badgeType="success" badgeSize="sm">
-        {addressQueryResult.walletAccountName}
+        <NameBadgeText>{addressQueryResult.walletAccountName}</NameBadgeText>
       </Badge>
     );
 
     if (allowClickAccountNameSwitch) {
       return (
-        <SwitchHomeAccountContainer
-          walletAccountName={addressQueryResult.walletAccountName}
-          accountId={addressQueryResult?.walletAccountId}
-        >
-          {badge}
-        </SwitchHomeAccountContainer>
+        <Stack maxWidth="100%">
+          <SwitchHomeAccountContainer
+            walletAccountName={addressQueryResult.walletAccountName}
+            accountId={addressQueryResult?.walletAccountId}
+          >
+            {badge}
+          </SwitchHomeAccountContainer>
+        </Stack>
       );
     }
 
@@ -204,7 +219,7 @@ function AddressInfo(props: IProps) {
     if (!addressQueryResult?.addressBookName) return null;
     return (
       <Badge badgeType="success" badgeSize="sm">
-        {addressQueryResult.addressBookName}
+        <NameBadgeText>{addressQueryResult.addressBookName}</NameBadgeText>
       </Badge>
     );
   };
@@ -229,7 +244,13 @@ function AddressInfo(props: IProps) {
   );
 
   return withWrapper ? (
-    <XStack gap="$2" flex={1} flexWrap="wrap">
+    // Capped at the row's width, so a badge's long name can end in an ellipsis instead of running past the row.
+    <XStack
+      gap="$2"
+      flexWrap="wrap"
+      maxWidth="100%"
+      {...(align ? { justifyContent: align } : { flex: 1 })}
+    >
       {content}
     </XStack>
   ) : (

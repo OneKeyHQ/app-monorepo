@@ -137,6 +137,26 @@ describe('TokenDetailHeaderLeft share button layout', () => {
     expect(view.queryAllByTestId('market-url-icon-btn')).toHaveLength(1);
   });
 
+  test.each([false, true])(
+    'hides the native preview address with desktop redesign=%s',
+    (desktopRedesign) => {
+      const marker = '0x0000000000000000000000000000000000000000';
+      const view = render(
+        <TokenDetailHeaderLeft
+          tokenDetail={{ ...tokenDetail, symbol: 'ETH', address: marker }}
+          networkId="evm--1"
+          isNative
+          desktopRedesign={desktopRedesign}
+        />,
+      );
+
+      expect(view.queryByText('0x1234...5678')).toBeNull();
+      expect(view.getByTestId('favorite').getAttribute('data-address')).toBe(
+        marker,
+      );
+    },
+  );
+
   test('keeps the inline share button in the legacy desktop layout', () => {
     const view = render(
       <TokenDetailHeaderLeft tokenDetail={tokenDetail} networkId="evm--1" />,

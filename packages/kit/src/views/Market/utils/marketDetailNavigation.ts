@@ -5,7 +5,7 @@ import {
 } from '@react-navigation/native';
 import { isEqual, omit } from 'lodash';
 
-import { rootNavigationRef } from '@onekeyhq/components';
+import { getIsInPageTwoColumn, rootNavigationRef } from '@onekeyhq/components';
 import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
@@ -24,6 +24,13 @@ import {
   requestHideTabBar,
 } from '@onekeyhq/shared/src/tabBar/hideTabBarRequests';
 
+import {
+  MARKET_DETAIL_V2_ROUTE_NAMES,
+  MARKET_TWO_COLUMN_OPTIONS,
+  highlightRowOfDetail,
+  isMarketDetailBesideList,
+} from '../MarketTabLayout/marketTabLayoutState';
+
 import type {
   NavigatorScreenParams,
   ParamListBase,
@@ -31,7 +38,7 @@ import type {
 } from '@react-navigation/native';
 
 // The request only bridges the gap between dispatching the navigation and
-// MarketDetailV2 claiming ownership in its focus effect, which is a couple of
+// the detail route claiming ownership in its focus effect, which is a couple of
 // frames. This hides the app wide tab bar, so the ceiling stays tight: a
 // navigation that never reaches a detail screen must not sit on it.
 const MARKET_DETAIL_TRANSITION_HIDE_TIMEOUT_MS = 1500;
@@ -100,7 +107,11 @@ export function prepareMarketDetailTabBarTransition() {
   // hide has to land in the same commit as the navigation. iOS sizes scenes
   // from the container bounds regardless of tab bar visibility and has not
   // been measured for this, so it keeps releasing the tab bar on focus.
-  if (!platformEnv.isNativeAndroid) {
+  // Beside the list the tab bar stays, or goes with the page of that list.
+  if (
+    !platformEnv.isNativeAndroid ||
+    getIsInPageTwoColumn(MARKET_TWO_COLUMN_OPTIONS)
+  ) {
     return;
   }
 
@@ -135,13 +146,6 @@ const REPLACEABLE_MARKET_DETAIL_ROUTE_NAMES = new Set<string>([
   ETabMarketRoutes.MarketNativeDetail,
 ]);
 
-// These tab routes share the same MarketDetailV2 screen component.
-const MARKET_DETAIL_V2_ROUTE_NAMES = new Set<string>([
-  ETabMarketRoutes.MarketDetailV2,
-  ETabMarketRoutes.MarketStockDetail,
-  ETabMarketRoutes.MarketNativeDetail,
-]);
-
 const MARKET_HOST_ROUTE_NAMES = new Set<string>([
   ...REPLACEABLE_MARKET_DETAIL_ROUTE_NAMES,
   ETabMarketRoutes.MarketBannerDetail,
@@ -156,6 +160,7 @@ const DETAIL_ROUTE_PARAM_KEYS = [
   'pendingMarketAsset',
   'marketVariantId',
   'marketTokenCategory',
+  'marketWidgetToken',
   'skipMarketDataFetch',
   'legacyTokenPreview',
   'marketTokenPreviewId',
@@ -199,7 +204,7 @@ export type IMarketDetailBackAction =
   // Market tab to its list, then return to Swap. Deeper stacks just pop and
   // the detail page's beforeRemove listener does the switch.
   | { type: 'resetAndSwitchSwap' }
-  | { type: 'reset'; name: string; params?: Record<string, unknown> };
+  | { type: 'reset' };
 
 type INavigationLike = {
   dispatch: (action: object) => void;
@@ -253,16 +258,6 @@ export function canReuseMarketDetailRoute(
         (currentName === ETabMarketRoutes.MarketStockDetail &&
           nextName === ETabMarketRoutes.MarketDetailV2)))
   );
-}
-
-export function getMarketListRootName() {
-  return ETabMarketRoutes.TabMarket;
-}
-
-export function getNativeMarketListResetParams():
-  | Record<string, unknown>
-  | undefined {
-  return undefined;
 }
 
 export function buildReplacedMarketDetailParams(
@@ -325,8 +320,7 @@ function getMarketTabStackScore(stack: INavigationStateNode) {
   if (routes.some((route) => isReplaceableMarketDetailRouteName(route.name))) {
     return 3;
   }
-  const listRootName = getMarketListRootName();
-  if (routes.some((route) => route.name === listRootName)) {
+  if (routes.some((route) => route.name === ETabMarketRoutes.TabMarket)) {
     return 2;
   }
   return 1;
@@ -389,6 +383,8 @@ function findTabStackOwner(
   return undefined;
 }
 
+// Leaves the market for a trade. Coming back to it shows the list again, so a
+// detail that covers the list is closed on the way. One beside the list stays.
 export function dismissDiscoveryMarketDetailForTrade(
   expectedRouteKey?: string,
   targetTab?: ETabRoutes,
@@ -415,6 +411,10 @@ export function dismissDiscoveryMarketDetailForTrade(
   ) {
     return 'ready';
   }
+  const isBesideList = isMarketDetailBesideList(
+    routes.slice(0, index + 1).map(({ name }) => name ?? ''),
+  );
+  if (isBesideList) return 'ready';
   let listIndex = index - 1;
   while (
     listIndex >= 0 &&
@@ -566,7 +566,7 @@ type IResetRoute = {
 
 function toResetRoute(route: INavigationRouteNode): IResetRoute {
   return {
-    name: route.name ?? getMarketListRootName(),
+    name: route.name ?? ETabMarketRoutes.TabMarket,
     ...(route.key ? { key: route.key } : {}),
     ...(route.params ? { params: route.params } : {}),
   };
@@ -583,7 +583,7 @@ function getPreservedHostRoutes(stack: INavigationStateNode): IResetRoute[] {
   if (preserved.length) {
     return preserved;
   }
-  return [toResetRoute({ name: getMarketListRootName() })];
+  return [toResetRoute({ name: ETabMarketRoutes.TabMarket })];
 }
 
 function canUpdateCurrentDetailInPlace(
@@ -662,6 +662,7 @@ export function openOrReplaceMarketDetailRoute({
     return false;
   }
 
+  highlightRowOfDetail(params);
   const nextParams = buildReplacedMarketDetailParams(params);
   const current = stack.routes[stack.index ?? stack.routes.length - 1];
   if (canUpdateCurrentDetailInPlace(stack, routeName) && current?.key) {
@@ -708,6 +709,7 @@ export function replaceFocusedMarketDetailRoute({
     });
     return true;
   }
+  highlightRowOfDetail(params);
   if (canReuseMarketDetailRoute(current?.name, routeName)) {
     navigation.dispatch({
       ...CommonActions.setParams(nextParams),
@@ -722,15 +724,6 @@ export function replaceFocusedMarketDetailRoute({
   return true;
 }
 
-function buildNativeListResetAction(): IMarketDetailBackAction {
-  const params = getNativeMarketListResetParams();
-  return {
-    type: 'reset',
-    name: ETabMarketRoutes.TabMarket,
-    ...(params ? { params } : {}),
-  };
-}
-
 function resolveEntryBackAction({
   isNative,
   from,
@@ -742,7 +735,7 @@ function resolveEntryBackAction({
 }): IMarketDetailBackAction | undefined {
   if (isNative && from === EEnterWay.Search) {
     if (!routes?.length || routes.length <= 1) {
-      return buildNativeListResetAction();
+      return { type: 'reset' };
     }
     return { type: 'popAndSwitchMarket' };
   }
@@ -760,11 +753,6 @@ function resolveEntryBackAction({
 }
 
 /**
- * Runs once after the next paint, so a tab switch commits before the Market
- * stack changes underneath it. Frames pause in a hidden window, so a short
- * timeout makes sure the step still happens.
- */
-/**
  * Whether a params change only consumed the one-shot `initialSection` request.
  * That is not a new entry: entry analytics and the Swap trip carry on.
  */
@@ -778,13 +766,16 @@ export function isInitialSectionConsumed(previous: unknown, next: unknown) {
   );
 }
 
-// The pending asset whose lookup just rewrote the route, so analytics can
-// tell that rewrite from a new selection that also clears the pending asset.
-let resolvedPendingMarketAsset: unknown;
+// Pending assets whose lookup just rewrote their route, so analytics can tell
+// that rewrite from a new selection that also clears the pending asset. Keyed
+// by the pending asset object, so retained detail screens never share a slot.
+const resolvedPendingMarketAssets = new WeakSet<object>();
 
 /** Called by the pending-asset lookup right before it rewrites the route. */
 export function markPendingMarketAssetResolved(pendingMarketAsset: unknown) {
-  resolvedPendingMarketAsset = pendingMarketAsset;
+  if (pendingMarketAsset && typeof pendingMarketAsset === 'object') {
+    resolvedPendingMarketAssets.add(pendingMarketAsset);
+  }
 }
 
 /**
@@ -799,12 +790,51 @@ export function isPendingMarketAssetResolved(previous: unknown, next: unknown) {
   const cur = next as IEntryParams;
   const isLookupUpdate = Boolean(
     prev?.pendingMarketAsset &&
-    prev.pendingMarketAsset === resolvedPendingMarketAsset &&
+    typeof prev.pendingMarketAsset === 'object' &&
+    resolvedPendingMarketAssets.has(prev.pendingMarketAsset) &&
     !cur?.pendingMarketAsset &&
     prev.from === cur?.from &&
     prev.entryCategory === cur?.entryCategory,
   );
-  if (isLookupUpdate) resolvedPendingMarketAsset = undefined;
+  if (isLookupUpdate) {
+    resolvedPendingMarketAssets.delete(prev?.pendingMarketAsset as object);
+  }
+  return isLookupUpdate;
+}
+
+// Route params whose Swap token lookup just rewrote them. `swapTokenSymbol` is
+// a string, so the params object it was read from is the per-route key.
+const resolvedSwapTokenLookups = new WeakSet<object>();
+
+/** Called by the Swap token lookup right before it rewrites the route. */
+export function markSwapTokenLookupResolved(routeParams: unknown) {
+  if (routeParams && typeof routeParams === 'object') {
+    resolvedSwapTokenLookups.add(routeParams);
+  }
+}
+
+/**
+ * Whether a params change is the Swap token lookup of the same entry filling
+ * in the asset and clearing `swapTokenSymbol`, which is not a new entry.
+ */
+export function isSwapTokenLookupResolved(previous: unknown, next: unknown) {
+  type IEntryParams =
+    | { swapTokenSymbol?: unknown; from?: unknown; entryCategory?: unknown }
+    | undefined;
+  const prev = previous as IEntryParams;
+  const cur = next as IEntryParams;
+  const isLookupUpdate = Boolean(
+    prev &&
+    typeof prev === 'object' &&
+    resolvedSwapTokenLookups.has(prev) &&
+    prev.swapTokenSymbol !== undefined &&
+    cur?.swapTokenSymbol === undefined &&
+    prev.from === cur?.from &&
+    prev.entryCategory === cur?.entryCategory,
+  );
+  if (isLookupUpdate) {
+    resolvedSwapTokenLookups.delete(prev as object);
+  }
   return isLookupUpdate;
 }
 
@@ -822,6 +852,11 @@ export function isSwapStockTripEnded(routeKey: string) {
   return endedSwapStockTripRouteKeys.has(routeKey);
 }
 
+/**
+ * Runs once after the next paint, so a tab switch commits before the Market
+ * stack changes underneath it. Frames pause in a hidden window, so a short
+ * timeout makes sure the step still happens.
+ */
 export function runAfterNextFrame(callback: () => void) {
   let done = false;
   const run = () => {
@@ -834,32 +869,23 @@ export function runAfterNextFrame(callback: () => void) {
 }
 
 export function resolveMarketDetailBackAction({
-  isTabletDetailView,
   isNative,
   from,
   routes,
   index,
 }: {
-  isTabletDetailView: boolean;
   isNative: boolean;
   from?: EEnterWay;
   routes?: Array<{ name?: string }>;
   index?: number;
 }): IMarketDetailBackAction {
-  if (isTabletDetailView) {
-    return { type: 'pop' };
-  }
-
   const fromAction = resolveEntryBackAction({ isNative, from, routes });
   if (fromAction) {
     return fromAction;
   }
 
-  const listRootName = ETabMarketRoutes.TabMarket;
   if (!routes?.length || routes.length <= 1) {
-    return isNative
-      ? buildNativeListResetAction()
-      : { type: 'reset', name: listRootName };
+    return { type: 'reset' };
   }
 
   const currentIndex = index ?? routes.length - 1;

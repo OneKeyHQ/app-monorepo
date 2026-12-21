@@ -18,6 +18,8 @@ export interface IPopoverProps {
   showHeader?: boolean;
   /** Narrow web windows use a sheet by default; native always uses a sheet. */
   usingSheet?: boolean;
+  /** Web only. Overrides the responsive presentation. */
+  webPresentation?: 'anchored' | 'sheet';
   renderTrigger: ReactNode;
   renderContent:
     | ReactElement
@@ -47,6 +49,8 @@ export interface IPopoverProps {
     trapFocus?: boolean;
   };
   sheetProps?: ISheetOptions;
+  /** Web percent sheet only. Measured body height before the header and bottom inset. */
+  sheetContentHeight?: number;
   /** Disable when sheet content owns its bounded scrolling region. */
   sheetContentScrollable?: boolean;
   /**

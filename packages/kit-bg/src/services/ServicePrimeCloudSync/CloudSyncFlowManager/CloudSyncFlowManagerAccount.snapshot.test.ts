@@ -9,22 +9,34 @@ import type {
   ICloudSyncTargetAccount,
 } from '@onekeyhq/shared/types/prime/primeCloudSyncTypes';
 
+import { ELocalDBStoreNames } from '../../../dbs/local/localDBStoreNames';
 import cloudSyncItemBuilder from '../cloudSyncItemBuilder';
 import { withPublicAccountCreationContext } from '../publicAccountCreationContext';
 import {
   getPublicAccountSnapshotId,
+  normalizePublicAccountSnapshot,
   publicAccountSnapshotToAccount,
 } from '../publicAccountSnapshot';
+import { publicAccountAllChainFixtures } from '../publicAccountSnapshot.allChains.test-utils';
 import {
   PUBLIC_ACCOUNT_TEST_XFP,
   publicAccountTestSnapshot,
 } from '../publicAccountSnapshot.test-utils';
 import { importPublicAccountSnapshots } from '../publicAccountSnapshotImport';
+import {
+  buildWalletAccountsV4AccountKeyFromAccount,
+  buildWalletAccountsV4Record,
+  getWalletAccountsV4KeyInfoForWallet,
+  isWalletAccountsV4Tombstone,
+  parseWalletAccountsV4Record,
+  snapshotToWalletAccountsV4Entry,
+} from '../walletAccountsV4';
 
 import { CloudSyncFlowManagerAccount } from './CloudSyncFlowManagerAccount';
 
 import type { IBackgroundApi } from '../../../apis/IBackgroundApi';
 import type {
+  IDBAccount,
   IDBCloudSyncItem,
   IDBSetAccountNameParams,
   IDBWallet,
@@ -97,6 +109,19 @@ function harness() {
       getWalletSafe,
       getDeviceSafe,
       getAllWallets: jest.fn(async () => ({ wallets: [wallet] })),
+      getAllIndexedAccounts: jest.fn(async () => ({
+        indexedAccounts: [0, 1].map((index) => ({
+          id: publicAccountSnapshotToAccount(
+            publicAccountTestSnapshot(index),
+            wallet.id,
+          ).indexedAccountId,
+        })),
+      })),
+      getRecordsByIds: jest.fn(
+        async ({ ids }: { ids: string[]; name: ELocalDBStoreNames }) => ({
+          records: ids.map((id): { id: string } | undefined => ({ id })),
+        }),
+      ),
       getSyncItemSafe: jest.fn(async ({ id }: { id: string }) => pool.get(id)),
       getAccountSafe: jest.fn(async () => undefined),
       updateSyncItem,
@@ -197,6 +222,7 @@ describe('public account snapshot Cloud scene integration', () => {
         added: action === 'delete' ? 0 : snapshots.length,
         deleted: action === 'delete' ? snapshots.length : 0,
         skippedSnapshotIds: [],
+        updated: 0,
         indexedAccountsChanged: false,
         issuesBySnapshotId: {},
         unchanged: 0,
@@ -304,6 +330,7 @@ describe('public account snapshot Cloud scene integration', () => {
     jest.mocked(importPublicAccountSnapshots).mockResolvedValueOnce({
       appliedSnapshotIds: [matchingId],
       skippedSnapshotIds: [missingId],
+      updated: 0,
       indexedAccountsChanged: false,
       added: 1,
       deleted: 0,
@@ -354,6 +381,7 @@ describe('public account snapshot Cloud scene integration', () => {
     jest.mocked(importPublicAccountSnapshots).mockResolvedValueOnce({
       appliedSnapshotIds: [],
       skippedSnapshotIds: [id],
+      updated: 0,
       indexedAccountsChanged: false,
       added: 0,
       deleted: 0,
@@ -385,6 +413,7 @@ describe('public account snapshot Cloud scene integration', () => {
         getPublicAccountSnapshotId(publicAccountTestSnapshot()),
       ],
       skippedSnapshotIds: [],
+      updated: 0,
       indexedAccountsChanged: true,
       added: 0,
       deleted: 0,
@@ -502,6 +531,7 @@ describe('public account snapshot Cloud scene integration', () => {
     jest.mocked(importPublicAccountSnapshots).mockResolvedValueOnce({
       appliedSnapshotIds: [],
       skippedSnapshotIds: [],
+      updated: 0,
       indexedAccountsChanged: false,
       added: 0,
       deleted: 0,
@@ -531,9 +561,24 @@ describe('public account snapshot Cloud scene integration', () => {
       const h = harness();
       const snapshot = publicAccountTestSnapshot();
       const account = publicAccountSnapshotToAccount(snapshot, h.wallet.id);
-      const downloaded = await encryptedItem(h.manager);
+      const { accountKey, entry } = snapshotToWalletAccountsV4Entry(
+        snapshot,
+        1_750_000_000_000,
+      );
+      const { keyInfo, rawDataJson } = buildWalletAccountsV4Record({
+        v: 4,
+        w: snapshot.wallet,
+        a: { [accountKey]: entry },
+      });
       const correctedNow = 1_750_000_000_000;
-      downloaded.dataTime = correctedNow + 1000;
+      const downloaded =
+        await cloudSyncItemBuilder.buildSyncItemFromRawDataJson({
+          key: keyInfo.key,
+          rawDataJson,
+          syncCredential: credential,
+          dataTime: correctedNow + 1000,
+        });
+      downloaded.rawData = '';
       h.pool.set(downloaded.id, downloaded);
       // A fresh process has no last-issued timestamp for this downloaded row.
       h.bg.servicePrimeCloudSync.getCloudSyncDataTime.mockImplementation(
@@ -556,10 +601,17 @@ describe('public account snapshot Cloud scene integration', () => {
         }),
       );
       expect(updated).toMatchObject({
-        isDeleted,
-        dataTime: downloaded.dataTime + 1,
+        id: keyInfo.key,
+        isDeleted: false,
+        dataTime: (downloaded.dataTime ?? 0) + 1,
         serverUploaded: false,
       });
+      const decrypted = await cloudSyncItemBuilder.decryptSyncItem({
+        item: { ...updated! },
+        syncCredential: credential,
+      });
+      const { bundle } = parseWalletAccountsV4Record(decrypted.rawDataJson);
+      expect(isWalletAccountsV4Tombstone(bundle.a[accountKey])).toBe(isDeleted);
     },
   );
 
@@ -610,6 +662,15 @@ describe('public account snapshot Cloud scene integration', () => {
       });
     });
     expect(h.pool.get(tombstone.id)?.isDeleted).toBe(true);
+    const v4KeyInfo = getWalletAccountsV4KeyInfoForWallet(h.wallet);
+    if (v4KeyInfo) {
+      h.pool.set(v4KeyInfo.key, {
+        ...tombstone,
+        id: v4KeyInfo.key,
+        rawKey: v4KeyInfo.rawKey,
+        isDeleted: false,
+      });
+    }
     await expect(
       h.manager.buildInitSyncDBItems({
         dbRecords: [account],
@@ -624,51 +685,232 @@ describe('public account snapshot Cloud scene integration', () => {
     ).resolves.toEqual([]);
   });
 
-  test('explicit re-add rejects an unknown tombstone, a changed identity or a timestamp that does not advance', async () => {
+  test.each(['missing', 'mismatch', 'decrypt-failed'] as const)(
+    'explicit re-add records local creation when its credential is %s',
+    async (scenario) => {
+      const h = harness();
+      const snapshot = publicAccountTestSnapshot();
+      const record = await encryptedItem(h.manager, snapshot);
+      record.isDeleted = true;
+      if (scenario === 'mismatch') record.pwdHash = 'foreign-cloud-fixture';
+      if (scenario === 'decrypt-failed') record.data = 'invalid-ciphertext';
+      h.pool.set(record.id, record);
+      const saved = { ...record };
+      const creationTime = 1_750_000_000_100;
+      h.bg.servicePrimeCloudSync.getCloudSyncDataTime.mockResolvedValue(
+        creationTime,
+      );
+      const account = publicAccountSnapshotToAccount(snapshot, h.wallet.id);
+      const onDeferred = jest.fn();
+      await withPublicAccountCreationContext(async (creationContext) => {
+        await expect(
+          h.manager.buildSyncItemForExplicitAccountCreation({
+            target: {
+              targetId: account.id,
+              dataType: EPrimeCloudSyncDataType.Account,
+              account,
+            },
+            syncCredential: scenario === 'missing' ? undefined : credential,
+            creationContext,
+            onDeferred,
+          }),
+        ).resolves.toMatchObject({
+          item: {
+            id: record.id,
+            dataTime: creationTime,
+            isDeleted: false,
+            pwdHash: '',
+            data: undefined,
+            serverUploaded: false,
+            localSceneUpdated: true,
+          },
+        });
+      });
+      expect(onDeferred).not.toHaveBeenCalled();
+      expect(h.pool.get(record.id)).toEqual(saved);
+    },
+  );
+
+  test('explicit re-add defers when a pending removal belongs to a different Cloud key', async () => {
     const h = harness();
     const snapshot = publicAccountTestSnapshot();
+    const record = await encryptedItem(h.manager, snapshot);
+    record.pwdHash = 'foreign-cloud-fixture';
+    record.pendingPublicAccountDeletionAt = 1_750_000_000_050;
+    h.pool.set(record.id, record);
+    const saved = { ...record };
+    const requestedAt = 1_750_000_000_100;
+    h.bg.servicePrimeCloudSync.getCloudSyncDataTime.mockResolvedValue(
+      requestedAt,
+    );
     const account = publicAccountSnapshotToAccount(snapshot, h.wallet.id);
-    const target: ICloudSyncTargetAccount = {
-      targetId: account.id,
-      dataType: EPrimeCloudSyncDataType.Account,
-      account,
-    };
-    const future = await encryptedItem(h.manager, { ...snapshot, version: 2 });
-    future.isDeleted = true;
-    h.pool.set(future.id, future);
+    const onDeferred = jest.fn();
     await withPublicAccountCreationContext(async (creationContext) => {
       await expect(
         h.manager.buildSyncItemForExplicitAccountCreation({
-          target,
-          syncCredential: credential,
-          creationContext,
-        }),
-      ).rejects.toThrow('compatible App version');
-      const known = await encryptedItem(h.manager, snapshot);
-      known.isDeleted = true;
-      h.pool.set(known.id, known);
-      await expect(
-        h.manager.buildSyncItemForExplicitAccountCreation({
           target: {
-            ...target,
-            account: {
-              ...account,
-              address: '0x2222222222222222222222222222222222222222',
-            },
+            targetId: account.id,
+            dataType: EPrimeCloudSyncDataType.Account,
+            account,
           },
           syncCredential: credential,
           creationContext,
+          requestedAt,
+          onDeferred,
         }),
-      ).rejects.toThrow('different public data');
-      await expect(
+      ).resolves.toBeUndefined();
+    });
+    expect(onDeferred).toHaveBeenCalledWith(record.id);
+    expect(h.pool.get(record.id)).toEqual(saved);
+  });
+
+  test.each([true, false])(
+    'explicit re-add rebuilds an unsupported snapshot only when newer: %s',
+    async (isNewer) => {
+      const h = harness();
+      const snapshot = publicAccountTestSnapshot();
+      const account = {
+        ...publicAccountSnapshotToAccount(snapshot, h.wallet.id),
+        name: 'Fresh local name',
+      };
+      const old = await encryptedItem(h.manager, { ...snapshot, version: 3 });
+      old.isDeleted = true;
+      h.pool.set(old.id, old);
+      const requestedAt = (old.dataTime ?? 0) + (isNewer ? 100 : 0);
+      h.bg.servicePrimeCloudSync.getCloudSyncDataTime.mockResolvedValue(
+        requestedAt,
+      );
+      const onDeferred = jest.fn();
+      const result = await withPublicAccountCreationContext((creationContext) =>
         h.manager.buildSyncItemForExplicitAccountCreation({
-          target,
+          target: {
+            targetId: account.id,
+            dataType: EPrimeCloudSyncDataType.Account,
+            account,
+          },
           syncCredential: credential,
           creationContext,
+          requestedAt,
+          onDeferred,
         }),
-      ).rejects.toThrow('newer Cloud timestamp');
-    });
+      );
+      if (isNewer) {
+        expect(result?.item).toMatchObject({
+          id: old.id,
+          dataTime: requestedAt,
+          isDeleted: false,
+        });
+        expect(result?.item.rawData).toContain(account.name);
+        expect(result?.item.data).toBeFalsy();
+        expect(onDeferred).not.toHaveBeenCalled();
+      } else {
+        expect(result).toBeUndefined();
+        expect(onDeferred).toHaveBeenCalledWith(old.id);
+      }
+      expect(h.pool.get(old.id)).toBe(old);
+    },
+  );
+
+  test('explicit re-add keeps a same-ID deletion with a conflicting public identity', async () => {
+    const h = harness();
+    const snapshot = publicAccountTestSnapshot();
+    const account = publicAccountSnapshotToAccount(snapshot, h.wallet.id);
+    const old = await encryptedItem(h.manager, snapshot);
+    old.isDeleted = true;
+    h.pool.set(old.id, old);
+    const requestedAt = (old.dataTime ?? 0) + 100;
+    h.bg.servicePrimeCloudSync.getCloudSyncDataTime.mockResolvedValue(
+      requestedAt,
+    );
+    const onDeferred = jest.fn();
+    const result = await withPublicAccountCreationContext((creationContext) =>
+      h.manager.buildSyncItemForExplicitAccountCreation({
+        target: {
+          targetId: account.id,
+          dataType: EPrimeCloudSyncDataType.Account,
+          account: {
+            ...account,
+            address: '0x2222222222222222222222222222222222222222',
+          },
+        },
+        syncCredential: credential,
+        creationContext,
+        requestedAt,
+        onDeferred,
+      }),
+    );
+    expect(result).toBeUndefined();
+    expect(onDeferred).toHaveBeenCalledWith(old.id);
+    expect(h.pool.get(old.id)).toBe(old);
   });
+
+  test.each([
+    { kind: 'uploaded-tombstone', changed: false },
+    { kind: 'uploaded-tombstone', changed: true },
+    { kind: 'local-tombstone', changed: false },
+    { kind: 'local-tombstone', changed: true },
+    { kind: 'pending-deletion', changed: false },
+    { kind: 'pending-deletion', changed: true },
+  ] as const)(
+    'only advances an explicit re-add past its initial $kind version (changed: $changed)',
+    async ({ kind, changed }) => {
+      const h = harness();
+      const snapshot = publicAccountTestSnapshot();
+      const observed = await encryptedItem(h.manager, snapshot);
+      const requestedAt = 1_750_000_000_000;
+      if (kind === 'pending-deletion') {
+        observed.isDeleted = false;
+        observed.dataTime = requestedAt - 10;
+        observed.pendingPublicAccountDeletionAt = requestedAt + 5;
+      } else {
+        observed.isDeleted = true;
+        observed.serverUploaded = kind === 'uploaded-tombstone';
+      }
+      const expectedFloor = Math.max(
+        observed.dataTime ?? 0,
+        observed.pendingPublicAccountDeletionAt ?? 0,
+      );
+      h.pool.set(
+        observed.id,
+        changed
+          ? {
+              ...observed,
+              ...(kind === 'pending-deletion'
+                ? { pendingPublicAccountDeletionAt: expectedFloor + 1 }
+                : { dataTime: expectedFloor + 1 }),
+            }
+          : { ...observed },
+      );
+      h.bg.servicePrimeCloudSync.getCloudSyncDataTime.mockResolvedValue(
+        requestedAt,
+      );
+      const account = publicAccountSnapshotToAccount(snapshot, h.wallet.id);
+      const restored = await withPublicAccountCreationContext(
+        (creationContext) =>
+          h.manager.buildSyncItemForExplicitAccountCreation({
+            target: {
+              targetId: account.id,
+              dataType: EPrimeCloudSyncDataType.Account,
+              account,
+            },
+            syncCredential: credential,
+            creationContext,
+            requestedAt,
+            observedVersions: new Map([[observed.id, observed]]),
+          }),
+      );
+      if (changed) {
+        expect(restored).toBeUndefined();
+      } else {
+        expect(restored?.item).toMatchObject({
+          dataTime: expectedFloor + 1,
+          isDeleted: false,
+        });
+        expect(restored?.item.pendingPublicAccountDeletionAt).toBeUndefined();
+        expect(restored?.item.data).toBeTruthy();
+      }
+    },
+  );
 
   test('explicit re-add recovers the legacy indexed display name when the account tombstone retained a default name', async () => {
     const h = harness();
@@ -775,19 +1017,80 @@ describe('public account snapshot Cloud scene integration', () => {
     ]);
     recovered.forEach((item) => h.pool.set(item.id, item));
     await expect(h.manager.buildInitSyncDBItems(params)).resolves.toEqual([]);
-    expect(getDataTime).toHaveBeenCalledTimes(1);
   });
+
+  test.each([undefined, PRIME_CLOUD_SYNC_CREATE_GENESIS_TIME])(
+    'initialization skips a legacy deleted account before cleanup (time: %s)',
+    async (initDataTime) => {
+      const h = harness();
+      const lookupIndexedAccountsById = initDataTime !== undefined;
+      const [second, deleted, tenth] = [1, 4, 9].map((index) =>
+        publicAccountSnapshotToAccount(
+          publicAccountTestSnapshot(index),
+          h.wallet.id,
+        ),
+      );
+      h.bg.localDb.getAllIndexedAccounts.mockResolvedValue({
+        indexedAccounts: [second, tenth].map(({ indexedAccountId }) => ({
+          id: indexedAccountId,
+        })),
+      });
+
+      h.bg.localDb.getRecordsByIds.mockResolvedValue({
+        records: [
+          { id: second.indexedAccountId ?? '' },
+          undefined,
+          { id: tenth.indexedAccountId ?? '' },
+        ],
+      });
+      const items = await h.manager.buildInitSyncDBItems({
+        dbRecords: [second, deleted, tenth, deleted],
+        initDataTime,
+        syncCredential: credential,
+        lookupIndexedAccountsById,
+      });
+
+      const v4KeyInfo = getWalletAccountsV4KeyInfoForWallet(h.wallet);
+      expect(items.map(({ id }) => id)).toEqual([v4KeyInfo?.key]);
+      const decrypted = await cloudSyncItemBuilder.decryptSyncItem({
+        item: { ...items[0] },
+        syncCredential: credential,
+      });
+      const { bundle } = parseWalletAccountsV4Record(decrypted.rawDataJson);
+      expect(Object.keys(bundle.a).toSorted()).toEqual(
+        [
+          buildWalletAccountsV4AccountKeyFromAccount(second)!,
+          buildWalletAccountsV4AccountKeyFromAccount(tenth)!,
+        ].toSorted(),
+      );
+      if (lookupIndexedAccountsById) {
+        expect(h.bg.localDb.getRecordsByIds).toHaveBeenCalledTimes(1);
+        expect(h.bg.localDb.getRecordsByIds).toHaveBeenCalledWith({
+          name: ELocalDBStoreNames.IndexedAccount,
+          ids: [
+            second.indexedAccountId,
+            deleted.indexedAccountId,
+            tenth.indexedAccountId,
+          ],
+        });
+      } else {
+        expect(h.bg.localDb.getRecordsByIds).not.toHaveBeenCalled();
+      }
+    },
+  );
 
   test('stops the recovery scan on cancellation before processing the next account', async () => {
     const h = harness();
     let current = true;
-    const original = h.manager.isSupportSync.bind(h.manager);
-    const support = jest
-      .spyOn(h.manager, 'isSupportSync')
-      .mockImplementationOnce(async (target) => {
-        const supported = await original(target);
+    const original = h.manager.buildWalletAccountsV4SyncItemForWallet.bind(
+      h.manager,
+    );
+    const buildV4 = jest
+      .spyOn(h.manager, 'buildWalletAccountsV4SyncItemForWallet')
+      .mockImplementationOnce(async (params) => {
+        const built = await original(params);
         current = false;
-        return supported;
+        return built;
       });
     const accounts = [0, 1].map((index) =>
       publicAccountSnapshotToAccount(
@@ -804,7 +1107,7 @@ describe('public account snapshot Cloud scene integration', () => {
         isCurrent: () => current,
       }),
     ).resolves.toEqual([]);
-    expect(support).toHaveBeenCalledTimes(1);
+    expect(buildV4).toHaveBeenCalledTimes(1);
   });
 
   test('the shared initializer bounds 1000 lookups and does not re-encrypt unchanged Keyless rows', async () => {
@@ -850,39 +1153,22 @@ describe('public account snapshot Cloud scene integration', () => {
     expect(encrypt).not.toHaveBeenCalled();
   });
 
-  test('a tombstone is sticky and unknown future Cloud records cannot be replaced', async () => {
+  test('a tombstone is sticky inside wallet-accounts-v4 and never overwrites unrelated legacy pool rows', async () => {
     const h = harness();
     const snapshot = publicAccountTestSnapshot();
     const account = publicAccountSnapshotToAccount(snapshot, h.wallet.id);
-    const item = await encryptedItem(h.manager);
-    h.pool.set(item.id, { ...item, isDeleted: true });
-    await expect(
-      h.manager.buildSyncItemByDBQuery({
-        dbRecord: account,
-        isDeleted: false,
-        dataTime: undefined,
-        syncCredential: credential,
-      }),
-    ).resolves.toBeUndefined();
     const future = await encryptedItem(h.manager, { ...snapshot, version: 2 });
-    h.pool.set(item.id, future);
-    await expect(
-      h.manager.buildSyncItemByDBQuery({
-        dbRecord: account,
-        isDeleted: false,
-        dataTime: undefined,
-        syncCredential: credential,
-      }),
-    ).resolves.toBeUndefined();
-    await expect(
-      h.manager.buildSyncItemByDBQuery({
-        dbRecord: account,
-        isDeleted: true,
-        dataTime: undefined,
-        syncCredential: credential,
-      }),
-    ).resolves.toBeUndefined();
-    expect(h.pool.get(item.id)?.data).toBe(future.data);
+    h.pool.set(future.id, future);
+    const deletedV4 = await h.manager.buildSyncItemByDBQuery({
+      dbRecord: account,
+      isDeleted: true,
+      dataTime: undefined,
+      syncCredential: credential,
+    });
+    expect(deletedV4).toBeDefined();
+    expect(deletedV4?.id).not.toBe(future.id);
+    expect(deletedV4?.isDeleted).toBe(false);
+    expect(h.pool.get(future.id)?.data).toBe(future.data);
   });
 
   test.each([
@@ -956,5 +1242,224 @@ describe('public account snapshot Cloud scene integration', () => {
         expect.any(Function),
       );
     }
+  });
+
+  test.each(['lightning', 'tlightning'] as const)(
+    'skips %s accounts in isSupportSync and silently acknowledges legacy remote snapshots in syncToScene',
+    async (impl) => {
+      const h = harness();
+      const fixture = (await publicAccountAllChainFixtures()).find(
+        (entry) => entry.impl === impl,
+      );
+      if (!fixture) throw new OneKeyLocalError(`Missing ${impl} fixture`);
+      const account: IDBAccount = {
+        ...fixture.account,
+        id: fixture.account.id.replace(/^hw-[^-]+/, h.wallet.id),
+        indexedAccountId: `${h.wallet.id}--0`,
+      };
+      expect(
+        await h.manager.isSupportSync({
+          targetId: account.id,
+          dataType: EPrimeCloudSyncDataType.Account,
+          account,
+          wallet: h.wallet,
+        }),
+      ).toBe(false);
+
+      const legacySnapshot = normalizePublicAccountSnapshot({
+        schema: 'onekey-public-account',
+        version: 2,
+        capabilities: ['account-copy-v2'],
+        wallet: {
+          kind: 'hardware',
+          xfp: PUBLIC_ACCOUNT_TEST_XFP,
+          hidden: false,
+        },
+        account: {
+          impl: fixture.account.impl,
+          type: fixture.account.type,
+          networkId: fixture.networkId,
+          coinType: fixture.account.coinType,
+          path: fixture.account.path,
+          pathIndex: fixture.account.pathIndex,
+          template: fixture.account.template,
+          name: fixture.account.name,
+          address: fixture.account.address,
+          pub: fixture.account.pub || '',
+          relPath: fixture.account.relPath,
+          addresses:
+            'addresses' in fixture.account
+              ? fixture.account.addresses
+              : undefined,
+          networks: fixture.account.networks,
+          createAtNetwork: fixture.account.createAtNetwork,
+        },
+      });
+      const item = await encryptedItem(
+        h.manager,
+        legacySnapshot,
+        getPublicAccountSnapshotId(legacySnapshot),
+      );
+      item.localSceneUpdated = false;
+      h.pool.set(item.id, { ...item });
+
+      await h.manager.syncToScene({
+        syncCredential: credential,
+        items: [item],
+      });
+
+      expect(importPublicAccountSnapshots).not.toHaveBeenCalled();
+      expect(h.pool.get(item.id)?.localSceneUpdated).toBe(true);
+      expect(h.pool.get(item.id)?.data).toBe(item.data);
+      expect(
+        h.bg.servicePrimeCloudSync.publishPublicAccountSnapshotStatus,
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          counts: expect.objectContaining({
+            needsUpdate: 0,
+            rejected: 0,
+            pending: 0,
+            added: 0,
+            deleted: 0,
+          }),
+          updates: [{ id: item.id, issue: undefined }],
+        }),
+      );
+    },
+  );
+
+  test('allows per-entry deletion after unrelated wallet updates and blocks historical overwrite/revival', async () => {
+    const h = harness();
+    const baseTime = 1_750_000_010_000;
+    h.bg.servicePrimeCloudSync.getCloudSyncDataTime.mockImplementation(
+      async (params) => {
+        if (
+          params?.allowHistoricalTime &&
+          typeof params.explicitHistoricalTime === 'number'
+        ) {
+          return params.explicitHistoricalTime;
+        }
+        return Math.max(baseTime, (params?.existingDataTime ?? 0) + 1);
+      },
+    );
+    const accountA = publicAccountSnapshotToAccount(
+      publicAccountTestSnapshot(),
+      h.wallet.id,
+    );
+    const accountB: IDBAccount = {
+      ...accountA,
+      id: `${h.wallet.id}--m/44'/60'/0'/0/1`,
+      path: "m/44'/60'/0'/0/1",
+      pathIndex: 1,
+      indexedAccountId: `${h.wallet.id}--1`,
+      address: '0x2222222222222222222222222222222222222222',
+      name: 'Account #2',
+    };
+    const itemA = await h.manager.buildSyncItem({
+      target: {
+        targetId: accountA.id,
+        dataType: EPrimeCloudSyncDataType.Account,
+        account: accountA,
+        wallet: h.wallet,
+      },
+      syncCredential: credential,
+      dataTime: baseTime - 5000,
+      allowHistoricalTime: true,
+    });
+    expect(itemA).toBeDefined();
+    if (!itemA) return;
+    h.pool.set(itemA.id, itemA);
+
+    // Account B advances the wallet bundle timestamp past baseTime.
+    const itemB = await h.manager.buildSyncItem({
+      target: {
+        targetId: accountB.id,
+        dataType: EPrimeCloudSyncDataType.Account,
+        account: accountB,
+        wallet: h.wallet,
+      },
+      syncCredential: credential,
+      dataTime: baseTime,
+    });
+    expect(itemB).toBeDefined();
+    if (!itemB) return;
+    h.pool.set(itemB.id, itemB);
+
+    // Deleting account A with an action time (baseTime - 2000) newer than A
+    // (baseTime - 5000) but older than B (baseTime) must still write A's
+    // tombstone and advance outer time.
+    const deletedA = await h.manager.buildSyncItem({
+      target: {
+        targetId: accountA.id,
+        dataType: EPrimeCloudSyncDataType.Account,
+        account: accountA,
+        wallet: h.wallet,
+      },
+      isDeleted: true,
+      allowHistoricalTime: true,
+      dataTime: baseTime - 2000,
+      syncCredential: credential,
+    });
+    expect(deletedA).toBeDefined();
+    if (!deletedA) return;
+    expect(deletedA.dataTime).toBeGreaterThan(itemB.dataTime ?? 0);
+    h.pool.set(deletedA.id, deletedA);
+
+    // Historical write older than A's tombstone must NOT revive it.
+    const staleRevival = await h.manager.buildSyncItem({
+      target: {
+        targetId: accountA.id,
+        dataType: EPrimeCloudSyncDataType.Account,
+        account: accountA,
+        wallet: h.wallet,
+      },
+      isDeleted: false,
+      allowHistoricalTime: true,
+      dataTime: baseTime - 4000,
+      syncCredential: credential,
+    });
+    expect(staleRevival).toBeUndefined();
+
+    // Custom indexed account name must NOT be overwritten by a historical default name.
+    const renamedIa =
+      await h.manager.buildWalletAccountsV4ItemForIndexedAccountMutation({
+        indexedAccount: {
+          id: `${h.wallet.id}--0`,
+          walletId: h.wallet.id,
+          index: 0,
+          name: 'Treasury',
+        },
+        wallet: h.wallet,
+        isDeleted: false,
+        syncCredential: credential,
+        dataTime: baseTime + 1000,
+      });
+    expect(renamedIa).toBeDefined();
+    if (!renamedIa) return;
+    h.pool.set(renamedIa.id, renamedIa);
+
+    const historicalDefaultIa =
+      await h.manager.buildWalletAccountsV4ItemForIndexedAccountMutation({
+        indexedAccount: {
+          id: `${h.wallet.id}--0`,
+          walletId: h.wallet.id,
+          index: 0,
+          name: 'Account #1',
+        },
+        wallet: h.wallet,
+        isDeleted: false,
+        syncCredential: credential,
+        dataTime: baseTime - 3000,
+        allowHistoricalTime: true,
+      });
+    expect(historicalDefaultIa).toBeUndefined();
+
+    const decrypted = await cloudSyncItemBuilder.decryptSyncItem({
+      item: renamedIa,
+      syncCredential: credential,
+    });
+    const { bundle } = parseWalletAccountsV4Record(decrypted.rawDataJson);
+    const ia0 = bundle.ia?.['0'];
+    expect(ia0 && !('d' in ia0) ? ia0.n : undefined).toBe('Treasury');
   });
 });

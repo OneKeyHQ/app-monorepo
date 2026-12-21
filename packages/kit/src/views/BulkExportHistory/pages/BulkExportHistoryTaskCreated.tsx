@@ -5,8 +5,8 @@ import { noop } from 'lodash';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   LottieView,
+  Notice,
   Page,
   SizableText,
   Stack,
@@ -22,6 +22,9 @@ import {
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EModalBulkExportHistoryRoutes } from '@onekeyhq/shared/src/routes/bulkExportHistory';
 
+// Export-ready pushes belong to the Service updates switch.
+const EXPORT_NOTIFICATION_CATEGORY = 'serviceNotificationEnabled';
+
 function BulkExportHistoryTaskCreated() {
   const intl = useIntl();
   const navigation = useAppNavigation();
@@ -36,7 +39,9 @@ function BulkExportHistoryTaskCreated() {
       async () => {
         noop(isFocused);
         try {
-          return await isNotificationFullyEnabled();
+          return await isNotificationFullyEnabled({
+            category: EXPORT_NOTIFICATION_CATEGORY,
+          });
         } catch {
           // Best-effort: hide the reminder when the state can't be resolved.
           return true;
@@ -48,7 +53,10 @@ function BulkExportHistoryTaskCreated() {
 
   const handleEnableNotificationsPress = useCallback(() => {
     void (async () => {
-      await enableNotificationsBestEffort({ navigation });
+      await enableNotificationsBestEffort({
+        navigation,
+        category: EXPORT_NOTIFICATION_CATEGORY,
+      });
       await recheckNotificationState();
     })();
   }, [navigation, recheckNotificationState]);
@@ -107,7 +115,7 @@ function BulkExportHistoryTaskCreated() {
         </YStack>
         {isNotificationReady ? null : (
           <Stack px="$5" pt="$5">
-            <Alert
+            <Notice
               type="info"
               icon="BellOutline"
               title={intl.formatMessage({

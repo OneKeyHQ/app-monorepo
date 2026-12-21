@@ -7,6 +7,8 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalSwapRoutes } from '@onekeyhq/shared/src/routes/swap';
+import { swapProFeatureConfig } from '@onekeyhq/shared/src/utils/swapTypeUtils';
+import { swapQuoteEventTimeout } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import {
   EProtocolOfExchange,
   ESwapApproveTransactionStatus,
@@ -15,6 +17,7 @@ import {
   ESwapTabSwitchType,
 } from '@onekeyhq/shared/types/swap/types';
 import type {
+  IFetchQuoteResult,
   ISwapApproveTransaction,
   ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
@@ -24,6 +27,11 @@ import {
   useSwapActions,
   useSwapManualSelectQuoteProvidersAtom,
 } from '../../../states/jotai/contexts/swap';
+import {
+  type ISwapQuoteSelectionIntent,
+  getSwapQuoteInputScope,
+  hasSwapQuoteAllowanceMismatch,
+} from '../../../states/jotai/contexts/swap/quoteProgress';
 
 import { useSwapQuote } from './useSwapQuote';
 
@@ -101,7 +109,7 @@ jest.mock('./useSwapAccount', () => ({
   useSwapAddressInfo: () =>
     (
       globalThis as unknown as {
-        __swapQuoteAddressInfo: { address?: string; networkId?: string };
+        __swapQuoteAddressInfo: ISwapQuoteAddressInfoFixture;
       }
     ).__swapQuoteAddressInfo,
 }));
@@ -119,7 +127,13 @@ jest.mock('../../../states/jotai/contexts/swap', () => {
   const setter = jest.fn();
   const setProviderIntent = jest.fn();
   const fetchingSetter = jest.fn();
+  const quoteListSetter = jest.fn();
+  const totalCountSetter = jest.fn();
+  const completedSetter = jest.fn();
+  const providerKeysSetter = jest.fn();
+  const receivedCountSetter = jest.fn();
   const amounts = globalThis as typeof globalThis & IQuoteAmountFixture;
+  const quoteStateFixture = globalThis as unknown as IQuoteStateFixture;
   const setFromAmount = (update: IQuoteAmountUpdate) => {
     amounts.__swapQuoteFromAmount =
       typeof update === 'function'
@@ -135,12 +149,43 @@ jest.mock('../../../states/jotai/contexts/swap', () => {
   (
     globalThis as unknown as {
       __swapQuoteFetchingSetter: typeof fetchingSetter;
+      __swapQuoteListSetter: typeof quoteListSetter;
+      __swapQuoteTotalCountSetter: typeof totalCountSetter;
+      __swapQuoteCompletedSetter: typeof completedSetter;
+      __swapQuoteProviderKeysSetter: typeof providerKeysSetter;
+      __swapQuoteReceivedCountSetter: typeof receivedCountSetter;
     }
   ).__swapQuoteFetchingSetter = fetchingSetter;
+  (
+    globalThis as unknown as {
+      __swapQuoteListSetter: typeof quoteListSetter;
+    }
+  ).__swapQuoteListSetter = quoteListSetter;
+  (
+    globalThis as unknown as {
+      __swapQuoteTotalCountSetter: typeof totalCountSetter;
+    }
+  ).__swapQuoteTotalCountSetter = totalCountSetter;
+  (
+    globalThis as unknown as {
+      __swapQuoteCompletedSetter: typeof completedSetter;
+    }
+  ).__swapQuoteCompletedSetter = completedSetter;
+  (
+    globalThis as unknown as {
+      __swapQuoteProviderKeysSetter: typeof providerKeysSetter;
+    }
+  ).__swapQuoteProviderKeysSetter = providerKeysSetter;
+  (
+    globalThis as unknown as {
+      __swapQuoteReceivedCountSetter: typeof receivedCountSetter;
+    }
+  ).__swapQuoteReceivedCountSetter = receivedCountSetter;
   const actions = {
     current: {
       quoteAction: jest.fn(),
       resumeQuoteAction: jest.fn(),
+      requireManualQuoteRefresh: jest.fn(),
       replayDeferredQuote: jest.fn(),
       cleanQuoteInterval: jest.fn(),
       quoteEventHandler: jest.fn(),
@@ -157,8 +202,12 @@ jest.mock('../../../states/jotai/contexts/swap', () => {
   ).__swapQuoteLifecycleActions = actions;
   return {
     useSwapActions: () => actions,
+    useSwapRecipientAddressSetting: () => [false, setter],
     useSwapLimitPriceUseRateAtom: () => [{}],
-    useSwapQuoteActionLockAtom: () => [{ quoteRequestId: 'quote-1' }, setter],
+    useSwapQuoteActionLockAtom: () => [
+      quoteStateFixture.__swapQuoteActionLock ?? { quoteRequestId: 'quote-1' },
+      setter,
+    ],
     useSwapTypeSwitchAtom: () => [
       (globalThis as unknown as { __swapQuoteType?: string }).__swapQuoteType ??
         'swap',
@@ -194,10 +243,72 @@ jest.mock('../../../states/jotai/contexts/swap', () => {
       setFromAmount,
     ],
     useSwapToTokenAmountAtom: () => [amounts.__swapQuoteToAmount, setToAmount],
-    useSwapQuoteListAtom: () => [[], setter],
-    useSwapManualSelectQuoteProvidersAtom: () => [undefined, setProviderIntent],
-    useSwapQuoteEventTotalCountAtom: () => [{ count: 0 }, setter],
-    useSwapQuoteFetchingAtom: () => [false, fetchingSetter],
+    useSwapQuoteListAtom: () => [
+      quoteStateFixture.__swapQuoteList ?? [],
+      quoteListSetter,
+    ],
+    useSwapQuoteCurrentSelectAtom: () => {
+      const { selectSwapCurrentEventQuotes, selectSwapCurrentQuote } =
+        jest.requireActual<
+          typeof import('../../../states/jotai/contexts/swap/quoteProgress')
+        >('../../../states/jotai/contexts/swap/quoteProgress');
+      const { sortSwapQuotes } = jest.requireActual<
+        typeof import('@onekeyhq/shared/src/utils/swapQuoteSortUtils')
+      >('@onekeyhq/shared/src/utils/swapQuoteSortUtils');
+      const { ESwapProviderSort } = jest.requireActual<
+        typeof import('@onekeyhq/shared/types/swap/SwapProvider.constants')
+      >('@onekeyhq/shared/types/swap/SwapProvider.constants');
+      const quotes = quoteStateFixture.__swapQuoteList ?? [];
+      const quoteEventTotalCount = quoteStateFixture.__swapQuoteTotalCount ?? {
+        count: 0,
+      };
+      const currentEventProviderKeys =
+        quoteStateFixture.__swapQuoteProviderKeys ?? [];
+      const quoteActionLock = quoteStateFixture.__swapQuoteActionLock ?? {};
+      const currentEventList = selectSwapCurrentEventQuotes({
+        quotes,
+        quoteEventTotalCount,
+        currentEventProviderKeys,
+      });
+      const recommendedSortedList = sortSwapQuotes(currentEventList, {
+        sort: ESwapProviderSort.RECOMMENDED,
+        fromTokenAmount:
+          (quoteActionLock.rawFromTokenAmount as string | undefined) ??
+          (quoteActionLock.fromTokenAmount as string | undefined) ??
+          amounts.__swapQuoteFromAmount?.value,
+      });
+      return [
+        selectSwapCurrentQuote({
+          currentEventSortedQuotes: recommendedSortedList,
+          selectionIntent: quoteStateFixture.__swapQuoteIntent,
+          quoteEventTotalCount,
+          currentEventProviderKeys,
+          quoteEventCompleted:
+            quoteStateFixture.__swapQuoteEventCompleted ?? false,
+        }),
+      ];
+    },
+    useSwapManualSelectQuoteProvidersAtom: () => [
+      quoteStateFixture.__swapQuoteIntent,
+      setProviderIntent,
+    ],
+    useSwapQuoteCurrentEventProviderKeysAtom: () => [
+      quoteStateFixture.__swapQuoteProviderKeys ?? [],
+      providerKeysSetter,
+    ],
+    useSwapQuoteCurrentEventReceivedCountAtom: () => [0, receivedCountSetter],
+    useSwapQuoteEventCompletedAtom: () => [
+      quoteStateFixture.__swapQuoteEventCompleted ?? false,
+      completedSetter,
+    ],
+    useSwapQuoteEventTotalCountAtom: () => [
+      quoteStateFixture.__swapQuoteTotalCount ?? { count: 0 },
+      totalCountSetter,
+    ],
+    useSwapQuoteFetchingAtom: () => [
+      quoteStateFixture.__swapQuoteFetching ?? false,
+      fetchingSetter,
+    ],
     useSwapShouldRefreshQuoteAtom: () => [false],
   };
 });
@@ -218,7 +329,21 @@ type IQuoteAmountFixture = {
   __swapQuoteFromAmount: IQuoteAmount;
   __swapQuoteToAmount: IQuoteAmount;
 };
+type IQuoteStateFixture = {
+  __swapQuoteActionLock?: Record<string, unknown>;
+  __swapQuoteList?: IFetchQuoteResult[];
+  __swapQuoteProviderKeys?: string[];
+  __swapQuoteIntent?: ISwapQuoteSelectionIntent;
+  __swapQuoteEventCompleted?: boolean;
+  __swapQuoteTotalCount?: {
+    count: number;
+    eventId?: string;
+    totalQuoteCountReceived?: boolean;
+  };
+  __swapQuoteFetching?: boolean;
+};
 const amountFixture = globalThis as typeof globalThis & IQuoteAmountFixture;
+const quoteFixture = globalThis as typeof globalThis & IQuoteStateFixture;
 const typeFixture = globalThis as typeof globalThis & {
   __swapQuoteType?: string;
 };
@@ -227,9 +352,15 @@ const tokenFixture = globalThis as unknown as {
   __swapQuoteToToken?: ISwapToken;
   __swapQuoteMultiplierStatus?: 'checking' | 'ready';
 };
-const addressInfo: { address?: string; networkId?: string } = ((
+type ISwapQuoteAddressInfoFixture = {
+  address?: string;
+  networkId?: string;
+  accountInfo?: { account?: { id: string } };
+  isImportedSourceAccountUnresolved?: boolean;
+};
+const addressInfo: ISwapQuoteAddressInfoFixture = ((
   globalThis as unknown as {
-    __swapQuoteAddressInfo: { address?: string; networkId?: string };
+    __swapQuoteAddressInfo: ISwapQuoteAddressInfoFixture;
   }
 ).__swapQuoteAddressInfo = {});
 const getTabFocusCallback = () =>
@@ -291,7 +422,12 @@ describe.each([false, true])(
       jest.clearAllMocks();
       jest.mocked(useDebounce).mockImplementation((value) => value);
       Object.assign(platformEnv, { isNative });
-      Object.assign(addressInfo, { address: undefined, networkId: undefined });
+      Object.assign(addressInfo, {
+        address: undefined,
+        networkId: undefined,
+        accountInfo: undefined,
+        isImportedSourceAccountUnresolved: undefined,
+      });
       focusMock.mockReturnValue(true);
       lockFixture.__swapQuoteLocked = false;
       amountFixture.__swapQuoteFromAmount = { value: '', isInput: true };
@@ -299,6 +435,13 @@ describe.each([false, true])(
       tokenFixture.__swapQuoteFromToken = undefined;
       tokenFixture.__swapQuoteToToken = undefined;
       tokenFixture.__swapQuoteMultiplierStatus = 'ready';
+      quoteFixture.__swapQuoteActionLock = undefined;
+      quoteFixture.__swapQuoteList = undefined;
+      quoteFixture.__swapQuoteProviderKeys = undefined;
+      quoteFixture.__swapQuoteIntent = undefined;
+      quoteFixture.__swapQuoteEventCompleted = undefined;
+      quoteFixture.__swapQuoteTotalCount = undefined;
+      quoteFixture.__swapQuoteFetching = undefined;
       (globalThis as unknown as { __swapQuoteType?: string }).__swapQuoteType =
         'swap';
       (
@@ -603,6 +746,38 @@ describe.each([false, true])(
       );
     }
 
+    it('waits for the imported BTC source before the first quote request', () => {
+      tokenFixture.__swapQuoteFromToken = {
+        networkId: 'btc--0',
+        contractAddress: '',
+        symbol: 'BTC',
+        decimals: 8,
+        isNative: true,
+      };
+      tokenFixture.__swapQuoteToToken = approvedTrade.toToken;
+      amountFixture.__swapQuoteFromAmount = { value: '0.01', isInput: true };
+      addressInfo.isImportedSourceAccountUnresolved = true;
+      const { result, rerender } = renderHook(() => {
+        useSwapQuote();
+        return useSwapActions().current;
+      });
+      const requestQuote = jest.mocked(result.current.quoteAction);
+      expect(requestQuote).not.toHaveBeenCalled();
+
+      Object.assign(addressInfo, {
+        address: 'funded-address',
+        networkId: 'btc--0',
+        accountInfo: { account: { id: 'funded-account' } },
+        isImportedSourceAccountUnresolved: false,
+      });
+      rerender(undefined);
+
+      expect(requestQuote.mock.calls[0]?.slice(1, 3)).toEqual([
+        'funded-address',
+        'funded-account',
+      ]);
+    });
+
     it('does not request a new quote when only multiplier verification finishes', () => {
       const networkId = 'sol--101';
       Object.assign(addressInfo, { address: 'account-address', networkId });
@@ -719,7 +894,7 @@ describe.each([false, true])(
       (globalThis as unknown as { __swapQuoteType?: string }).__swapQuoteType =
         'stock';
       const { rerender, unmount } = renderHook(() =>
-        useSwapQuote({ isMarketEmbeddedSwap: true }),
+        useSwapQuote({ isEmbeddedSwap: true }),
       );
       const fetchingSetter = (
         globalThis as unknown as { __swapQuoteFetchingSetter: jest.Mock }
@@ -824,31 +999,37 @@ describe.each([false, true])(
 
     it('resumes native Pro market input even when generic Swap amounts are empty', () => {
       if (!isNative) return;
-      (globalThis as unknown as { __swapQuoteType?: string }).__swapQuoteType =
-        'limit';
-      (
-        globalThis as unknown as { __swapQuoteProTradeType?: string }
-      ).__swapQuoteProTradeType = 'market';
-      (
-        globalThis as unknown as { __swapQuoteProAmount?: string }
-      ).__swapQuoteProAmount = '1';
-      const { result, rerender, unmount } = renderHook(() => {
-        useSwapQuote();
-        return useSwapActions().current;
-      });
-      act(() => getTabFocusCallback()(true, false));
-      jest.mocked(result.current.resumeQuoteAction).mockClear();
-      lockFixture.__swapQuoteLocked = true;
-      rerender(undefined);
-      lockFixture.__swapQuoteLocked = false;
-      rerender(undefined);
-      expect(result.current.resumeQuoteAction).toHaveBeenCalledTimes(1);
-      unmount();
+      swapProFeatureConfig.enabled = true;
+      try {
+        (
+          globalThis as unknown as { __swapQuoteType?: string }
+        ).__swapQuoteType = 'limit';
+        (
+          globalThis as unknown as { __swapQuoteProTradeType?: string }
+        ).__swapQuoteProTradeType = 'market';
+        (
+          globalThis as unknown as { __swapQuoteProAmount?: string }
+        ).__swapQuoteProAmount = '1';
+        const { result, rerender, unmount } = renderHook(() => {
+          useSwapQuote();
+          return useSwapActions().current;
+        });
+        act(() => getTabFocusCallback()(true, false));
+        jest.mocked(result.current.resumeQuoteAction).mockClear();
+        lockFixture.__swapQuoteLocked = true;
+        rerender(undefined);
+        lockFixture.__swapQuoteLocked = false;
+        rerender(undefined);
+        expect(result.current.resumeQuoteAction).toHaveBeenCalledTimes(1);
+        unmount();
+      } finally {
+        swapProFeatureConfig.enabled = false;
+      }
     });
 
     it('removes listeners when a focused route is unmounted without a blur', () => {
       const { result, unmount } = renderHook(() => {
-        useSwapQuote({ isMarketEmbeddedSwap: true });
+        useSwapQuote({ isEmbeddedSwap: true });
         return useSwapActions().current.quoteEventHandler;
       });
       const quoteEventHandler = result.current;
@@ -875,7 +1056,7 @@ describe.each([false, true])(
         params: { storeName: 'swap' },
       });
       const { unmount } = renderHook(() =>
-        useSwapQuote({ isMarketEmbeddedSwap: true }),
+        useSwapQuote({ isEmbeddedSwap: true }),
       );
 
       expect(eventBus.listenerCount(EAppEventBusNames.SwapQuoteEvent)).toBe(2);
@@ -889,7 +1070,7 @@ describe.each([false, true])(
 
     it('keeps receiving quotes while the provider picker blurs the swap route', () => {
       const { result, rerender } = renderHook(() => {
-        useSwapQuote({ isMarketEmbeddedSwap: true });
+        useSwapQuote({ isEmbeddedSwap: true });
         return useSwapActions().current.quoteEventHandler;
       });
       routeMock.mockReturnValue({
@@ -915,7 +1096,7 @@ describe.each([false, true])(
       }
 
       const { result, rerender } = renderHook(() => {
-        useSwapQuote({ isMarketEmbeddedSwap: true });
+        useSwapQuote({ isEmbeddedSwap: true });
         return useSwapActions().current.quoteEventHandler;
       });
       focusMock.mockReturnValue(false);
@@ -949,7 +1130,7 @@ describe.each([false, true])(
       }
 
       const { unmount, rerender } = renderHook(() =>
-        useSwapQuote({ isMarketEmbeddedSwap: true }),
+        useSwapQuote({ isEmbeddedSwap: true }),
       );
       focusMock.mockReturnValue(false);
       rerender(undefined);
@@ -967,7 +1148,7 @@ describe.each([false, true])(
 
     it('drives tab visibility through the real focus listener', () => {
       const { unmount } = renderHook(() =>
-        useSwapQuote({ isMarketEmbeddedSwap: false }),
+        useSwapQuote({ isEmbeddedSwap: false }),
       );
       act(() => getTabFocusCallback()(true, false));
       expect(eventBus.listenerCount(EAppEventBusNames.SwapQuoteEvent)).toBe(2);
@@ -990,7 +1171,7 @@ describe.each([false, true])(
       }
 
       const { unmount } = renderHook(() =>
-        useSwapQuote({ isMarketEmbeddedSwap: false }),
+        useSwapQuote({ isEmbeddedSwap: false }),
       );
       act(() => getTabFocusCallback()(true, false));
       act(() => getTabFocusCallback()(false, true));
@@ -1015,7 +1196,7 @@ describe.each([false, true])(
 
       addressInfo.address = '0x1';
       const { rerender, unmount } = renderHook(() =>
-        useSwapQuote({ isMarketEmbeddedSwap: true }),
+        useSwapQuote({ isEmbeddedSwap: true }),
       );
       expect(eventBus.listenerCount(EAppEventBusNames.SwapQuoteEvent)).toBe(2);
 
@@ -1031,7 +1212,7 @@ describe.each([false, true])(
 
     it('keeps tab quotes alive for the provider picker and cancels stale hides', () => {
       const { unmount } = renderHook(() =>
-        useSwapQuote({ isMarketEmbeddedSwap: false }),
+        useSwapQuote({ isEmbeddedSwap: false }),
       );
       act(() => getTabFocusCallback()(true, false));
       routeMock.mockReturnValue({
@@ -1054,6 +1235,581 @@ describe.each([false, true])(
       act(() => getTabFocusCallback()(true, false));
       act(() => jest.runAllTimers());
       expect(eventBus.listenerCount(EAppEventBusNames.SwapQuoteEvent)).toBe(2);
+      unmount();
+    });
+
+    it.each<{
+      name: string;
+      type:
+        | ESwapTabSwitchType.LIMIT
+        | ESwapTabSwitchType.STOCK
+        | ESwapTabSwitchType.SWAP;
+      input: string;
+      staleAllowance?: boolean;
+      staleMultiplier?: boolean;
+      settle: boolean;
+    }>([
+      {
+        name: 'LIMIT BUY',
+        type: ESwapTabSwitchType.LIMIT,
+        input: '1',
+        settle: true,
+      },
+      {
+        name: 'LIMIT BUY with a different raw amount',
+        type: ESwapTabSwitchType.LIMIT,
+        input: '1.00',
+        settle: false,
+      },
+      {
+        name: 'STOCK numeric match',
+        type: ESwapTabSwitchType.STOCK,
+        input: '1.00',
+        settle: true,
+      },
+      {
+        name: 'STOCK stale allowance',
+        type: ESwapTabSwitchType.STOCK,
+        input: '1.00',
+        staleAllowance: true,
+        settle: false,
+      },
+      {
+        name: 'SELL stale request precision',
+        type: ESwapTabSwitchType.SWAP,
+        input: '1.00',
+        settle: false,
+      },
+      {
+        name: 'SELL outdated output multiplier',
+        type: ESwapTabSwitchType.SWAP,
+        input: '1',
+        staleMultiplier: true,
+        settle: false,
+      },
+    ])(
+      'checks $name against current form amounts on blur',
+      ({ input, type, staleAllowance, staleMultiplier, settle }) => {
+        const limit = type === ESwapTabSwitchType.LIMIT;
+        const fromToken = {
+          ...approvedTrade.fromToken,
+          balanceMultiplier: limit ? '2' : undefined,
+        };
+        const toToken = approvedTrade.toToken;
+        const kind = limit ? ESwapQuoteKind.BUY : ESwapQuoteKind.SELL;
+        const protocol = {
+          [ESwapTabSwitchType.LIMIT]: EProtocolOfExchange.LIMIT,
+          [ESwapTabSwitchType.STOCK]: EProtocolOfExchange.STOCK,
+          [ESwapTabSwitchType.SWAP]: EProtocolOfExchange.SWAP,
+        }[type];
+        const fromAmount = limit ? '2' : input;
+        const toAmount = limit ? input : '2';
+        const quote: IFetchQuoteResult = {
+          kind,
+          protocol,
+          eventId: 'current',
+          info: { provider: 'dex', providerName: 'DEX' },
+          fromTokenInfo: fromToken,
+          toTokenInfo: staleMultiplier
+            ? { ...toToken, balanceMultiplier: '2' }
+            : toToken,
+          fromAmount: '1',
+          toAmount: limit ? '1' : '2',
+          allowanceResult: staleAllowance
+            ? { amount: '1', allowanceTarget: 'spender' }
+            : undefined,
+        };
+        // An outdated allowance can still be displayed, but it cannot settle.
+        const scope = getSwapQuoteInputScope({
+          fromToken,
+          toToken,
+          fromAmount,
+          toAmount,
+          swapType: type,
+        });
+        expect(scope.matches(quote)).toBe(settle || Boolean(staleAllowance));
+        expect(hasSwapQuoteAllowanceMismatch(quote, scope.rawFromAmount)).toBe(
+          Boolean(staleAllowance),
+        );
+        typeFixture.__swapQuoteType = type;
+        tokenFixture.__swapQuoteFromToken = fromToken;
+        tokenFixture.__swapQuoteToToken = toToken;
+        amountFixture.__swapQuoteFromAmount = {
+          value: fromAmount,
+          isInput: !limit,
+        };
+        amountFixture.__swapQuoteToAmount = { value: toAmount, isInput: limit };
+        quoteFixture.__swapQuoteActionLock = {
+          quoteRequestId: 'pending',
+          fromToken,
+          toToken,
+          type,
+          kind,
+          fromTokenAmount: limit ? '2' : '1',
+          toTokenAmount: toAmount,
+          rawFromTokenAmount: '1',
+          rawToTokenAmount: quote.toAmount,
+        };
+        quoteFixture.__swapQuoteList = [quote];
+        quoteFixture.__swapQuoteTotalCount = { count: 3, eventId: 'current' };
+        quoteFixture.__swapQuoteProviderKeys = ['dex-DEX'];
+        quoteFixture.__swapQuoteFetching = true;
+        const { rerender, unmount } = renderHook(() =>
+          useSwapQuote({ isEmbeddedSwap: true }),
+        );
+        const {
+          __swapQuoteCompletedSetter: completed,
+          __swapQuoteListSetter: list,
+        } = globalThis as typeof globalThis & {
+          __swapQuoteCompletedSetter: jest.Mock;
+          __swapQuoteListSetter: jest.Mock;
+        };
+        completed.mockClear();
+        list.mockClear();
+        routeMock.mockReturnValue({
+          key: 'swap-modal',
+          name: EModalSwapRoutes.SwapMainLand,
+        });
+        focusMock.mockReturnValue(false);
+        rerender(undefined);
+        act(() => jest.runAllTimers());
+        if (settle) {
+          expect(completed).toHaveBeenCalledWith(true);
+          expect(list).not.toHaveBeenCalledWith([]);
+        } else {
+          expect(completed).not.toHaveBeenCalledWith(true);
+          expect(list).toHaveBeenCalledWith([]);
+        }
+        unmount();
+      },
+    );
+
+    it('settles an actionable partial quote stream on focus loss without wiping quotes (OK-68861)', () => {
+      const fromToken: ISwapToken = {
+        networkId: 'evm--56',
+        contractAddress: '',
+        symbol: 'BNB',
+        decimals: 18,
+        isNative: true,
+      };
+      const toToken: ISwapToken = {
+        networkId: 'evm--56',
+        contractAddress: '0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d',
+        symbol: 'USDC',
+        decimals: 18,
+      };
+      const partialQuote = {
+        quoteId: 'quote-fast-1',
+        eventId: 'evt-1',
+        protocol: EProtocolOfExchange.SWAP,
+        kind: ESwapQuoteKind.SELL,
+        fromTokenInfo: fromToken,
+        toTokenInfo: toToken,
+        fromAmount: '0.05',
+        toAmount: '22.25',
+        instantRate: '445',
+        info: {
+          provider: 'okx',
+          providerName: 'OKX',
+        },
+      } satisfies IFetchQuoteResult;
+
+      Object.assign(addressInfo, {
+        address: '0xbsc-user',
+        networkId: 'evm--56',
+        accountInfo: { account: { id: 'hd-1--0--56' } },
+      });
+      tokenFixture.__swapQuoteFromToken = fromToken;
+      tokenFixture.__swapQuoteToToken = toToken;
+      amountFixture.__swapQuoteFromAmount = { value: '0.05', isInput: true };
+      amountFixture.__swapQuoteToAmount = { value: '22.25', isInput: false };
+      quoteFixture.__swapQuoteActionLock = {
+        quoteRequestId: 'quote-req-1',
+        actionLock: true,
+        type: ESwapTabSwitchType.SWAP,
+        kind: ESwapQuoteKind.SELL,
+        accountId: 'hd-1--0--56',
+        address: '0xbsc-user',
+        receivingAddress: '0xbsc-user',
+        fromToken,
+        toToken,
+        fromTokenAmount: '0.05',
+        toTokenAmount: '22.25',
+        rawFromTokenAmount: '0.05',
+        rawToTokenAmount: '22.25',
+      };
+      quoteFixture.__swapQuoteList = [partialQuote];
+      quoteFixture.__swapQuoteProviderKeys = ['okx-OKX'];
+      quoteFixture.__swapQuoteTotalCount = {
+        eventId: 'evt-1',
+        count: 9,
+        totalQuoteCountReceived: true,
+      };
+      quoteFixture.__swapQuoteEventCompleted = false;
+      quoteFixture.__swapQuoteFetching = false;
+
+      const quoteListSetter = (
+        globalThis as unknown as { __swapQuoteListSetter: jest.Mock }
+      ).__swapQuoteListSetter;
+      const totalCountSetter = (
+        globalThis as unknown as { __swapQuoteTotalCountSetter: jest.Mock }
+      ).__swapQuoteTotalCountSetter;
+      const completedSetter = (
+        globalThis as unknown as { __swapQuoteCompletedSetter: jest.Mock }
+      ).__swapQuoteCompletedSetter;
+
+      const { result, rerender, unmount } = renderHook(() => {
+        useSwapQuote({ isEmbeddedSwap: true });
+        return useSwapActions().current;
+      });
+
+      quoteListSetter.mockClear();
+      totalCountSetter.mockClear();
+      completedSetter.mockClear();
+      jest.mocked(result.current.closeQuoteEvent).mockClear();
+      jest.mocked(result.current.quoteAction).mockClear();
+
+      routeMock.mockReturnValue({
+        key: 'swap-modal',
+        name: EModalSwapRoutes.SwapMainLand,
+      });
+      focusMock.mockReturnValue(false);
+      rerender(undefined);
+      act(() => jest.advanceTimersByTime(300));
+
+      expect(result.current.closeQuoteEvent).toHaveBeenCalledWith(
+        'quote-req-1',
+      );
+      expect(completedSetter).toHaveBeenCalledWith(true);
+      expect(quoteListSetter).not.toHaveBeenCalledWith([]);
+      expect(totalCountSetter).not.toHaveBeenCalledWith({ count: 0 });
+
+      routeMock.mockReturnValue({ key: 'home', name: 'Home' });
+      focusMock.mockReturnValue(true);
+      rerender(undefined);
+
+      expect(result.current.quoteAction).toHaveBeenCalledTimes(1);
+
+      // The resumed transport never publishes a provider or terminal event.
+      // Drive the lock as quoteAction does and expire only its current request.
+      quoteFixture.__swapQuoteActionLock = {
+        ...quoteFixture.__swapQuoteActionLock,
+        quoteRequestId: 'resumed',
+        actionLock: true,
+      };
+      quoteFixture.__swapQuoteFetching = true;
+      quoteFixture.__swapQuoteTotalCount = { count: 0 };
+      quoteFixture.__swapQuoteProviderKeys = [];
+      rerender(undefined);
+      // Preparation (closeApproving and the background call) must not use up
+      // the timeout of the newly registered quote stream.
+      act(() => jest.advanceTimersByTime(30_000));
+      const streamStartedAt = Date.now();
+      quoteFixture.__swapQuoteActionLock = {
+        ...quoteFixture.__swapQuoteActionLock,
+        streamStartedAt,
+      };
+      rerender(undefined);
+      act(() => jest.advanceTimersByTime(swapQuoteEventTimeout - 1));
+      expect(result.current.requireManualQuoteRefresh).not.toHaveBeenCalled();
+      act(() => jest.advanceTimersByTime(1));
+      expect(result.current.requireManualQuoteRefresh).toHaveBeenCalledTimes(1);
+      expect(result.current.requireManualQuoteRefresh).toHaveBeenCalledWith(
+        'resumed',
+        { elapsedMs: swapQuoteEventTimeout, streamStartedAt },
+      );
+      expect(result.current.quoteAction).toHaveBeenCalledTimes(1);
+      unmount();
+    });
+
+    it('retains the previous actionable quote when an in-flight auto-refresh is paused on focus loss (OK-68861)', () => {
+      const fromToken: ISwapToken = {
+        networkId: 'evm--56',
+        contractAddress: '',
+        symbol: 'BNB',
+        decimals: 18,
+        isNative: true,
+      };
+      const toToken: ISwapToken = {
+        networkId: 'evm--56',
+        contractAddress: '0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d',
+        symbol: 'USDC',
+        decimals: 18,
+      };
+      const retainedQuote = {
+        quoteId: 'quote-prev-1',
+        eventId: 'evt-1',
+        protocol: EProtocolOfExchange.SWAP,
+        kind: ESwapQuoteKind.SELL,
+        fromTokenInfo: fromToken,
+        toTokenInfo: toToken,
+        fromAmount: '0.05',
+        toAmount: '22.25',
+        instantRate: '445',
+        info: {
+          provider: 'okx',
+          providerName: 'OKX',
+        },
+      } satisfies IFetchQuoteResult;
+
+      Object.assign(addressInfo, {
+        address: '0xbsc-user',
+        networkId: 'evm--56',
+        accountInfo: { account: { id: 'hd-1--0--56' } },
+      });
+      tokenFixture.__swapQuoteFromToken = fromToken;
+      tokenFixture.__swapQuoteToToken = toToken;
+      amountFixture.__swapQuoteFromAmount = { value: '0.05', isInput: true };
+      amountFixture.__swapQuoteToAmount = { value: '22.25', isInput: false };
+      quoteFixture.__swapQuoteActionLock = {
+        quoteRequestId: 'quote-req-2',
+        type: ESwapTabSwitchType.SWAP,
+        kind: ESwapQuoteKind.SELL,
+        accountId: 'hd-1--0--56',
+        address: '0xbsc-user',
+        receivingAddress: '0xbsc-user',
+        fromToken,
+        toToken,
+        fromTokenAmount: '0.05',
+        toTokenAmount: '22.25',
+        rawFromTokenAmount: '0.05',
+        rawToTokenAmount: '22.25',
+      };
+      quoteFixture.__swapQuoteList = [retainedQuote];
+      quoteFixture.__swapQuoteProviderKeys = [];
+      quoteFixture.__swapQuoteTotalCount = {
+        eventId: 'evt-2',
+        count: 9,
+        totalQuoteCountReceived: true,
+      };
+      quoteFixture.__swapQuoteEventCompleted = false;
+      quoteFixture.__swapQuoteFetching = true;
+
+      const quoteListSetter = (
+        globalThis as unknown as { __swapQuoteListSetter: jest.Mock }
+      ).__swapQuoteListSetter;
+      const totalCountSetter = (
+        globalThis as unknown as { __swapQuoteTotalCountSetter: jest.Mock }
+      ).__swapQuoteTotalCountSetter;
+      const completedSetter = (
+        globalThis as unknown as { __swapQuoteCompletedSetter: jest.Mock }
+      ).__swapQuoteCompletedSetter;
+      const providerKeysSetter = (
+        globalThis as unknown as { __swapQuoteProviderKeysSetter: jest.Mock }
+      ).__swapQuoteProviderKeysSetter;
+      const receivedCountSetter = (
+        globalThis as unknown as { __swapQuoteReceivedCountSetter: jest.Mock }
+      ).__swapQuoteReceivedCountSetter;
+
+      const { rerender, unmount } = renderHook(() =>
+        useSwapQuote({ isEmbeddedSwap: true }),
+      );
+
+      quoteListSetter.mockClear();
+      totalCountSetter.mockClear();
+      completedSetter.mockClear();
+      providerKeysSetter.mockClear();
+      receivedCountSetter.mockClear();
+
+      routeMock.mockReturnValue({
+        key: 'swap-modal',
+        name: EModalSwapRoutes.SwapMainLand,
+      });
+      focusMock.mockReturnValue(false);
+      rerender(undefined);
+      act(() => jest.runAllTimers());
+
+      expect(providerKeysSetter).toHaveBeenCalledWith([]);
+      expect(receivedCountSetter).toHaveBeenCalledWith(0);
+      expect(totalCountSetter).toHaveBeenCalledWith({ count: 0 });
+      expect(quoteListSetter).toHaveBeenCalledWith([retainedQuote]);
+      expect(completedSetter).toHaveBeenCalledWith(true);
+      unmount();
+    });
+
+    it('preserves responders when manual provider A is pending and only B refreshed on blur', () => {
+      const { fromToken, toToken } = approvedTrade;
+      const retained: IFetchQuoteResult = {
+        protocol: EProtocolOfExchange.SWAP,
+        kind: ESwapQuoteKind.SELL,
+        eventId: 'refresh',
+        fromTokenInfo: fromToken,
+        toTokenInfo: toToken,
+        fromAmount: '1',
+        toAmount: '3',
+        info: { provider: 'A', providerName: 'A' },
+      };
+      const returned = {
+        ...retained,
+        info: { provider: 'B', providerName: 'B' },
+        toAmount: '2',
+      };
+      tokenFixture.__swapQuoteFromToken = fromToken;
+      tokenFixture.__swapQuoteToToken = toToken;
+      amountFixture.__swapQuoteFromAmount = { value: '1', isInput: true };
+      amountFixture.__swapQuoteToAmount = { value: '3', isInput: false };
+      quoteFixture.__swapQuoteActionLock = {
+        quoteRequestId: 'refresh',
+        type: ESwapTabSwitchType.SWAP,
+        fromToken,
+        toToken,
+        fromTokenAmount: '1',
+      };
+      quoteFixture.__swapQuoteList = [retained, returned];
+      quoteFixture.__swapQuoteIntent = {
+        type: 'manual-provider',
+        info: retained.info,
+      };
+      quoteFixture.__swapQuoteProviderKeys = ['B-B'];
+      quoteFixture.__swapQuoteTotalCount = { eventId: 'refresh', count: 2 };
+      const { rerender, unmount } = renderHook(() =>
+        useSwapQuote({ isEmbeddedSwap: true }),
+      );
+      const setters = globalThis as typeof globalThis & {
+        __swapQuoteProviderKeysSetter: jest.Mock;
+        __swapQuoteReceivedCountSetter: jest.Mock;
+        __swapQuoteTotalCountSetter: jest.Mock;
+        __swapQuoteCompletedSetter: jest.Mock;
+      };
+      jest.clearAllMocks();
+      routeMock.mockReturnValue({
+        key: 'swap-modal',
+        name: EModalSwapRoutes.SwapMainLand,
+      });
+      focusMock.mockReturnValue(false);
+      rerender(undefined);
+      act(() => jest.runAllTimers());
+      expect(setters.__swapQuoteProviderKeysSetter).not.toHaveBeenCalled();
+      expect(setters.__swapQuoteReceivedCountSetter).not.toHaveBeenCalled();
+      expect(setters.__swapQuoteTotalCountSetter).toHaveBeenCalledWith({
+        eventId: 'refresh',
+        count: 2,
+        paused: true,
+      });
+      expect(setters.__swapQuoteCompletedSetter).toHaveBeenCalledWith(true);
+      unmount();
+    });
+
+    it('keeps the store-selected live quote when a zero-output limit response precedes it in list order (OK-68861)', () => {
+      const fromToken: ISwapToken = {
+        networkId: 'evm--56',
+        contractAddress: '',
+        symbol: 'BNB',
+        decimals: 18,
+        isNative: true,
+      };
+      const toToken: ISwapToken = {
+        networkId: 'evm--56',
+        contractAddress: '0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d',
+        symbol: 'USDC',
+        decimals: 18,
+      };
+      const limitZeroQuote = {
+        quoteId: 'limit-zero-evt2',
+        eventId: 'evt-2',
+        protocol: EProtocolOfExchange.SWAP,
+        kind: ESwapQuoteKind.SELL,
+        fromTokenInfo: fromToken,
+        toTokenInfo: toToken,
+        fromAmount: '0.05',
+        toAmount: '0',
+        limit: { min: '0.1' },
+        info: { provider: 'limitDex', providerName: 'LimitDex' },
+      } satisfies IFetchQuoteResult;
+      const staleHigherUnrefreshedQuote = {
+        quoteId: 'stale-high-evt1',
+        eventId: 'evt-2',
+        protocol: EProtocolOfExchange.SWAP,
+        kind: ESwapQuoteKind.SELL,
+        fromTokenInfo: fromToken,
+        toTokenInfo: toToken,
+        fromAmount: '0.05',
+        toAmount: '25',
+        info: { provider: 'slowDex', providerName: 'SlowDex' },
+      } satisfies IFetchQuoteResult;
+      const liveUsableQuote = {
+        quoteId: 'live-usable-evt2',
+        eventId: 'evt-2',
+        protocol: EProtocolOfExchange.SWAP,
+        kind: ESwapQuoteKind.SELL,
+        fromTokenInfo: fromToken,
+        toTokenInfo: toToken,
+        fromAmount: '0.05',
+        toAmount: '22',
+        info: { provider: 'okx', providerName: 'OKX' },
+      } satisfies IFetchQuoteResult;
+
+      Object.assign(addressInfo, {
+        address: '0xbsc-user',
+        networkId: 'evm--56',
+        accountInfo: { account: { id: 'hd-1--0--56' } },
+      });
+      tokenFixture.__swapQuoteFromToken = fromToken;
+      tokenFixture.__swapQuoteToToken = toToken;
+      amountFixture.__swapQuoteFromAmount = { value: '0.05', isInput: true };
+      amountFixture.__swapQuoteToAmount = { value: '22', isInput: false };
+      quoteFixture.__swapQuoteActionLock = {
+        quoteRequestId: 'quote-req-refresh',
+        type: ESwapTabSwitchType.SWAP,
+        kind: ESwapQuoteKind.SELL,
+        accountId: 'hd-1--0--56',
+        address: '0xbsc-user',
+        receivingAddress: '0xbsc-user',
+        fromToken,
+        toToken,
+        fromTokenAmount: '0.05',
+        toTokenAmount: '22',
+        rawFromTokenAmount: '0.05',
+        rawToTokenAmount: '22',
+      };
+      quoteFixture.__swapQuoteList = [
+        limitZeroQuote,
+        staleHigherUnrefreshedQuote,
+        liveUsableQuote,
+      ];
+      quoteFixture.__swapQuoteProviderKeys = ['limitDex-LimitDex', 'okx-OKX'];
+      quoteFixture.__swapQuoteTotalCount = {
+        eventId: 'evt-2',
+        count: 5,
+        totalQuoteCountReceived: true,
+      };
+      quoteFixture.__swapQuoteEventCompleted = false;
+      quoteFixture.__swapQuoteFetching = false;
+
+      const quoteListSetter = (
+        globalThis as unknown as { __swapQuoteListSetter: jest.Mock }
+      ).__swapQuoteListSetter;
+      const totalCountSetter = (
+        globalThis as unknown as { __swapQuoteTotalCountSetter: jest.Mock }
+      ).__swapQuoteTotalCountSetter;
+      const completedSetter = (
+        globalThis as unknown as { __swapQuoteCompletedSetter: jest.Mock }
+      ).__swapQuoteCompletedSetter;
+      const providerKeysSetter = (
+        globalThis as unknown as { __swapQuoteProviderKeysSetter: jest.Mock }
+      ).__swapQuoteProviderKeysSetter;
+
+      const { rerender, unmount } = renderHook(() =>
+        useSwapQuote({ isEmbeddedSwap: true }),
+      );
+
+      quoteListSetter.mockClear();
+      totalCountSetter.mockClear();
+      completedSetter.mockClear();
+      providerKeysSetter.mockClear();
+
+      routeMock.mockReturnValue({
+        key: 'swap-modal',
+        name: EModalSwapRoutes.SwapMainLand,
+      });
+      focusMock.mockReturnValue(false);
+      rerender(undefined);
+      act(() => jest.runAllTimers());
+
+      expect(completedSetter).toHaveBeenCalledWith(true);
+      expect(providerKeysSetter).not.toHaveBeenCalledWith([]);
+      expect(totalCountSetter).not.toHaveBeenCalledWith({ count: 0 });
+      expect(quoteListSetter).not.toHaveBeenCalled();
       unmount();
     });
   },

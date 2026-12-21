@@ -481,9 +481,16 @@ export class JotaiStorageNativeMMKV implements AsyncStorage<any> {
     const write = async () => {
       this.assertMigrated();
       if (newValue === undefined || newValue === null) {
+        if (this.mmkv.getString(key) === undefined) {
+          return;
+        }
         void this.store.delete(key);
       } else {
-        void this.store.set(key, JSON.stringify(newValue));
+        const serialized = JSON.stringify(newValue);
+        if (this.mmkv.getString(key) === serialized) {
+          return;
+        }
+        void this.store.set(key, serialized);
       }
       await syncNativeStorageMMKV('onekey-jotai-states');
     };
@@ -497,6 +504,9 @@ export class JotaiStorageNativeMMKV implements AsyncStorage<any> {
     const environment = await travelModeManager.getRuntimeEnvironment();
     const remove = async () => {
       this.assertMigrated();
+      if (this.mmkv.getString(key) === undefined) {
+        return;
+      }
       void this.store.delete(key);
       await syncNativeStorageMMKV('onekey-jotai-states');
     };

@@ -19,11 +19,7 @@ import { EReasonForNeedPassword } from '@onekeyhq/shared/types/setting';
 
 import { vaultFactory } from '../vaults/factory';
 import ClientLightning from '../vaults/impls/lightning/sdkLightning/ClientLightning';
-import {
-  findLnurl,
-  isLightningAddress,
-  verifyInvoice,
-} from '../vaults/impls/lightning/sdkLightning/lnurl';
+import { verifyInvoice } from '../vaults/impls/lightning/sdkLightning/lnurl';
 
 import ServiceBase from './ServiceBase';
 
@@ -242,36 +238,6 @@ class ServiceLightning extends ServiceBase {
       accountId,
     })) as LightningVault;
     return vault._isZeroAmountInvoice(invoice);
-  }
-
-  @backgroundMethod()
-  async findAndValidateLnurl({
-    toVal,
-    networkId,
-  }: {
-    toVal: string;
-    networkId: string;
-  }) {
-    let lnurl = findLnurl(toVal);
-    if (!lnurl && isLightningAddress(toVal)) {
-      lnurl = toVal;
-    }
-
-    if (!lnurl) {
-      return null;
-    }
-
-    const { data } =
-      await this.backgroundApi.serviceValidator.serverValidateAddress({
-        networkId,
-        address: toVal,
-      });
-
-    if (!data.data.lnurlDetails) {
-      throw new OneKeyLocalError('Invalid lnurl');
-    }
-
-    return data.data.lnurlDetails;
   }
 
   @backgroundMethod()

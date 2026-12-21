@@ -83,6 +83,29 @@ describe('Web TradingViewNativePriceScaleControls', () => {
     );
   });
 
+  it('centers the controls on the labels when the axis holds a rail too', () => {
+    render(
+      <TradingViewNativePriceScaleControls
+        backgroundColor="#ffffff"
+        isAutoScale
+        isLogScaleAvailable
+        isVisible
+        mainChartBottomInset={80}
+        onAutoScalePress={jest.fn()}
+        onLogScalePress={jest.fn()}
+        priceAxisWidth={144}
+        priceScaleMode="linear"
+        rightInset={64}
+        testID="market-detail-chart"
+      />,
+    );
+
+    // As on an 80px axis, then past the 64px rail.
+    expect(mockXStack.mock.lastCall?.[0]).toEqual(
+      expect.objectContaining({ right: 18.5 + 64, width: 43 }),
+    );
+  });
+
   it('exposes active states and callbacks', () => {
     const handleAutoScalePress = jest.fn();
     const handleLogScalePress = jest.fn();

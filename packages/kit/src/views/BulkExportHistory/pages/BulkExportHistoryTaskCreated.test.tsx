@@ -52,7 +52,7 @@ jest.mock('@onekeyhq/components', () => {
   });
 
   return {
-    Alert: Container,
+    Notice: Container,
     LottieView: Container,
     Page,
     SizableText: Container,

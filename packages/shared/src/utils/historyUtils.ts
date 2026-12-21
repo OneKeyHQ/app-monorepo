@@ -14,6 +14,7 @@ import { ETranslations } from '../locale';
 import { TX_RISKY_LEVEL_SPAM } from '../walletConnect/constant';
 
 import { formatDate } from './dateUtils';
+import networkUtils from './networkUtils';
 
 import type { ICurrencyItem } from '../../types/currency';
 import type {
@@ -24,6 +25,7 @@ import type {
   IOnChainHistoryTxToken,
   IOnChainHistoryTxTransfer,
 } from '../../types/history';
+import type { IDecodedTx, IDecodedTxTransferInfo } from '../../types/tx';
 
 // usd
 const LOW_VALUE_RECEIVE_TX_THRESHOLD = 0.01;
@@ -56,6 +58,26 @@ export function getOnChainHistoryTxStatus(
   return EDecodedTxStatus.Pending;
 }
 
+// Indexer-decoded transfers carry the multiplier used for their displayed amount.
+export function hasIndexedTokenTransfers(
+  tx?: IAccountHistoryTx,
+  legacyOnly = false,
+) {
+  const transfer = tx?.decodedTx.actions?.[0]?.assetTransfer;
+  return (
+    tx?.isLocalCreated === false &&
+    tx.decodedTx.isFinal &&
+    !!transfer &&
+    [...transfer.sends, ...transfer.receives].some(
+      (asset) =>
+        asset.tokenIdOnNetwork &&
+        !asset.isNative &&
+        !asset.isNFT &&
+        (!legacyOnly || asset.balanceMultiplier === undefined),
+    )
+  );
+}
+
 export function getOnChainHistoryTxAssetInfo({
   key,
   tokenAddress,
@@ -77,6 +99,7 @@ export function getOnChainHistoryTxAssetInfo({
   let isNative = false;
   let price = '0';
   let decimals = 0;
+  let balanceMultiplier: string | undefined;
   nft = nfts[key] ?? nfts[tokenAddress];
   if (tokenAddress === '') {
     token = tokens[key] ?? tokens[tokenAddress] ?? tokens.native;
@@ -101,6 +124,7 @@ export function getOnChainHistoryTxAssetInfo({
     isNative = !!info.isNative;
     price = token.price ?? '0';
     decimals = info.decimals;
+    balanceMultiplier = info.balanceMultiplier;
   }
   return {
     name,
@@ -111,6 +135,7 @@ export function getOnChainHistoryTxAssetInfo({
     isNative,
     price,
     decimals,
+    balanceMultiplier,
   };
 }
 
@@ -158,6 +183,21 @@ export function getFilteredHistoryBySearchKey({
   );
 
   return filteredHistory;
+}
+
+// Native asset symbols the history list has already read, by network, so a detail opened from it can write its fee
+// with a unit on the first frame instead of waiting on the same lookup again (OK-69449).
+const historyNativeSymbolCache = new Map<string, string>();
+
+export function setHistoryNativeSymbol(
+  networkId: string,
+  symbol: string | undefined,
+) {
+  if (networkId && symbol) historyNativeSymbolCache.set(networkId, symbol);
+}
+
+export function getHistoryNativeSymbol(networkId: string) {
+  return historyNativeSymbolCache.get(networkId);
 }
 
 export function getHistoryTxDetailInfo({
@@ -388,16 +428,15 @@ export function checkIsLowValueReceiveTx({
   let totalFiatValue = new BigNumber(0);
   let hasNonZeroPrice = false;
 
-  filteredReceives.forEach((receive) => {
-    const { amount, price } = receive;
-
-    if (new BigNumber(price ?? 0).gt(0)) {
+  for (const receive of filteredReceives) {
+    const price = new BigNumber(receive.price ?? NaN);
+    if (price.isFinite() && price.gt(0)) {
       hasNonZeroPrice = true;
-      totalFiatValue = totalFiatValue.plus(
-        new BigNumber(amount ?? 0).multipliedBy(price ?? 0),
-      );
+      totalFiatValue = totalFiatValue.plus(price.times(receive.amount));
+    } else if (!receive.isNFT) {
+      return false;
     }
-  });
+  }
 
   if (!hasNonZeroPrice) {
     return false;
@@ -423,7 +462,50 @@ export function checkIsLowValueReceiveTx({
   return totalFiatValue.lt(LOW_VALUE_RECEIVE_TX_THRESHOLD);
 }
 
-function convertHistoryTxFiatCurrency({
+// Apply a display transform without mutating the cached history row.
+export function mapHistoryTransfers(
+  tx: IAccountHistoryTx,
+  update: (
+    asset: IDecodedTxTransferInfo,
+    side: 'sends' | 'receives',
+    index: number,
+  ) => IDecodedTxTransferInfo,
+) {
+  const mapActions = (actions: IAccountHistoryTx['decodedTx']['actions']) =>
+    actions.map((action) => {
+      const group = action.assetTransfer;
+      if (!group) return action;
+      const sends = group.sends.map((asset, i) => update(asset, 'sends', i));
+      const receives = group.receives.map((asset, i) =>
+        update(asset, 'receives', i),
+      );
+      if (
+        sends.every((a, i) => a === group.sends[i]) &&
+        receives.every((a, i) => a === group.receives[i])
+      )
+        return action;
+      return { ...action, assetTransfer: { ...group, sends, receives } };
+    });
+  const { decodedTx } = tx;
+  const actions = mapActions(decodedTx.actions);
+  const outputActions =
+    decodedTx.outputActions && mapActions(decodedTx.outputActions);
+  if (
+    actions.every((a, i) => a === decodedTx.actions[i]) &&
+    !outputActions?.some((a, i) => a !== decodedTx.outputActions?.[i])
+  )
+    return tx;
+  return {
+    ...tx,
+    decodedTx: {
+      ...decodedTx,
+      actions,
+      ...(outputActions && { outputActions }),
+    },
+  };
+}
+
+export function convertHistoryTxFiatCurrency({
   tx,
   targetCurrency,
   currencyMap,
@@ -435,10 +517,12 @@ function convertHistoryTxFiatCurrency({
   hideUnconvertible?: boolean;
 }): IAccountHistoryTx {
   const sourceCurrency = tx.fiatCurrency;
-  if (!sourceCurrency || sourceCurrency === targetCurrency) {
+  if (sourceCurrency === targetCurrency) {
     return tx;
   }
-  const sourceRate = new BigNumber(currencyMap?.[sourceCurrency]?.value ?? NaN);
+  const sourceRate = new BigNumber(
+    (sourceCurrency && currencyMap?.[sourceCurrency]?.value) || NaN,
+  );
   const targetRate = new BigNumber(currencyMap?.[targetCurrency]?.value ?? NaN);
   const rate =
     sourceRate.gt(0) && targetRate.gt(0)
@@ -458,38 +542,16 @@ function convertHistoryTxFiatCurrency({
     const converted = new BigNumber(value).times(rate);
     return converted.isNaN() ? undefined : converted.toFixed();
   };
-  const convertActions = (actions: IAccountHistoryTx['decodedTx']['actions']) =>
-    actions.map((action) => {
-      const { assetTransfer } = action;
-      if (!assetTransfer) {
-        return action;
-      }
-      return {
-        ...action,
-        assetTransfer: {
-          ...assetTransfer,
-          sends: assetTransfer.sends.map((transfer) => ({
-            ...transfer,
-            price: convert(transfer.price),
-          })),
-          receives: assetTransfer.receives.map((transfer) => ({
-            ...transfer,
-            price: convert(transfer.price),
-          })),
-        },
-      };
-    });
-  const { decodedTx } = tx;
+  const converted = mapHistoryTransfers(tx, (asset) => ({
+    ...asset,
+    price: convert(asset.price),
+  }));
   return {
-    ...tx,
+    ...converted,
     fiatCurrency: rate ? targetCurrency : undefined,
     decodedTx: {
-      ...decodedTx,
-      totalFeeFiatValue: convert(decodedTx.totalFeeFiatValue),
-      actions: convertActions(decodedTx.actions),
-      ...(decodedTx.outputActions
-        ? { outputActions: convertActions(decodedTx.outputActions) }
-        : {}),
+      ...converted.decodedTx,
+      totalFeeFiatValue: convert(tx.decodedTx.totalFeeFiatValue),
     },
   };
 }
@@ -518,12 +580,14 @@ export function convertHistoryTxsFiatCurrency({
     return txs;
   }
   return txs.map((tx) =>
-    convertHistoryTxFiatCurrency({
-      tx,
-      targetCurrency,
-      currencyMap,
-      hideUnconvertible,
-    }),
+    tx.fiatCurrency
+      ? convertHistoryTxFiatCurrency({
+          tx,
+          targetCurrency,
+          currencyMap,
+          hideUnconvertible,
+        })
+      : tx,
   );
 }
 
@@ -634,4 +698,108 @@ export function getUtxoHistoryDisplayValue({
     return value;
   }
   return moved.toFixed();
+}
+
+/**
+ * The address on the account's side of a UTXO history transaction: the owned
+ * inputs of a send, the owned outputs of a receipt. A UTXO account holds many
+ * addresses (fresh receive ones, change), so its current address is often not
+ * the one a transaction used (OK-69498). `null` when it used several, and
+ * `undefined` when none is known, for the caller to name the account alone or
+ * fall back to its address.
+ */
+export function getUtxoHistoryOwnAddress({
+  decodedTx,
+  isReceived,
+}: {
+  decodedTx: IDecodedTx;
+  isReceived: boolean;
+}): string | null | undefined {
+  const transfer = decodedTx.actions[0]?.assetTransfer;
+  let addresses = isReceived
+    ? (transfer?.receives ?? [])
+        .filter((receive) => receive.isOwn === true)
+        .map((receive) => receive.to)
+    : (transfer?.sends ?? [])
+        .filter((send) => send.isOwn === true)
+        .map((send) => send.from);
+  // Built here and not yet marked by the server: every input it spends is the
+  // account's.
+  if (!isReceived && !addresses.length) {
+    addresses = (transfer?.utxoFrom ?? []).map((input) => input.address);
+  }
+  const unique = [...new Set(addresses.filter(Boolean))];
+  return unique.length > 1 ? null : unique[0];
+}
+
+function sumBtcHistoryTransfers(transfers: IDecodedTxTransferInfo[]) {
+  return transfers.reduce(
+    (total, transfer) => total.plus(transfer.rawAmount ?? transfer.amount),
+    new BigNumber(0),
+  );
+}
+
+function getLegacyIndexedBtcNetDebit(
+  decodedTx: IDecodedTx,
+  sends: IDecodedTxTransferInfo[],
+) {
+  const amount = decodedTx.nativeAmount;
+  if (!amount) return undefined;
+
+  const receives = decodedTx.actions.flatMap(
+    (action) => action.assetTransfer?.receives ?? [],
+  );
+  if (!receives.length || receives.some((receive) => receive.isOwn !== true)) {
+    return amount;
+  }
+
+  // Legacy UTXO history could project a self-transfer into a positive amount.
+  // When only owned outputs are recorded, independently check input minus change.
+  const debit = new BigNumber(amount);
+  if (debit.isNegative()) return amount;
+  const ownedNet = sumBtcHistoryTransfers(sends).minus(
+    sumBtcHistoryTransfers(receives),
+  );
+  return ownedNet.eq(debit) ? amount : undefined;
+}
+
+export function getPrivateSendHistoryDisplaySends({
+  decodedTx,
+  sends,
+  isIndexedHistory,
+}: {
+  decodedTx: IDecodedTx;
+  sends: IDecodedTxTransferInfo[];
+  isIndexedHistory?: boolean;
+}): IDecodedTxTransferInfo[] {
+  const [firstSend] = sends;
+  if (
+    !firstSend ||
+    !networkUtils.isBTCNetwork(decodedTx.networkId) ||
+    !decodedTx.isFinal ||
+    decodedTx.status !== EDecodedTxStatus.Confirmed ||
+    !sends.every((send) => send.isNative && send.isOwn)
+  ) {
+    return sends;
+  }
+
+  // Indexed BTC sends are per-address debits. The account net debit already
+  // excludes change and includes the network fee, which is shown separately.
+  const indexedAmount =
+    decodedTx.utxoNetAmount === undefined && isIndexedHistory
+      ? getLegacyIndexedBtcNetDebit(decodedTx, sends)
+      : decodedTx.utxoNetAmount;
+  const netDebit = new BigNumber(indexedAmount ?? '').abs();
+  const fee = new BigNumber(decodedTx.totalFeeInNative ?? '');
+  const payment = netDebit.minus(fee);
+  if (
+    !fee.isFinite() ||
+    fee.isNegative() ||
+    !payment.isFinite() ||
+    !payment.gt(0)
+  ) {
+    return sends;
+  }
+
+  return [{ ...firstSend, amount: payment.toFixed(), rawAmount: undefined }];
 }

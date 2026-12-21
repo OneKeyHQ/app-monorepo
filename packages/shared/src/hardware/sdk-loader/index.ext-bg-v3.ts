@@ -30,6 +30,7 @@ export const importHardwareSDKLowLevel = async (
   hardwareTransportType?: EHardwareTransportType,
 ): Promise<LowLevelCoreApi> => {
   const { default: offscreenApiProxy } =
+    // oxlint-disable-next-line no-restricted-imports -- MV3 service worker delegates low-level SDK calls to offscreen proxy.
     await import('@onekeyhq/kit-bg/src/offscreens/instance/offscreenApiProxy');
   const isDirectTransport =
     hardwareTransportType === EHardwareTransportType.WEBUSB ||

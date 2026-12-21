@@ -28,11 +28,12 @@ import {
   PRIVACY_POLICY_URL,
   TERMS_OF_SERVICE_URL,
 } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
+import type { IPerpsTradeAnalyticsContext } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { usePerpsLogo } from '../hooks/usePerpsLogo';
 
-import { PERP_DIALOG_BUTTON_SIZE } from './PerpDialogLayout';
+import { usePerpDialogButtonSize } from './PerpDialogLayout';
 
 function CustomCheckbox({
   value,
@@ -92,6 +93,7 @@ export function HyperliquidTermsContent({
   renderDelay?: number;
 }) {
   const intl = useIntl();
+  const dialogButtonSize = usePerpDialogButtonSize();
   const [isAccountActivatedChecked, setIsAccountActivatedChecked] =
     useState(true);
   const [isNotResponsibleChecked, setIsNotResponsibleChecked] = useState(true);
@@ -119,8 +121,9 @@ export function HyperliquidTermsContent({
         <DelayedRender delay={renderDelay}>
           <Stack
             w="100%"
-            px={isCompact ? '$2' : '$2'}
-            py="$4"
+            px="$2"
+            pt="$4"
+            pb={isCompact ? '$0' : '$4'}
             position="relative"
           >
             <YStack w="100%" {...confirmationSlideStyle}>
@@ -186,16 +189,16 @@ export function HyperliquidTermsContent({
               </Stack>
               <YStack
                 w="100%"
-                py="$8"
+                pt="$8"
                 px={gtMd ? '$4' : '$1'}
                 justifyContent="center"
-                pb={gtMd ? '$3' : '$1'}
+                pb={isCompact ? '$0' : '$3'}
                 gap="$1"
               >
                 <Button
                   testID="perp-btn"
                   variant="primary"
-                  size={PERP_DIALOG_BUTTON_SIZE}
+                  size={dialogButtonSize}
                   w="100%"
                   onPress={onConfirm}
                   disabled={
@@ -278,10 +281,12 @@ export function HyperliquidTermsContent({
   );
 }
 
-export async function showHyperliquidTermsDialog(): Promise<boolean> {
+export async function showHyperliquidTermsDialog({
+  tradingUiMode = 'pro',
+}: IPerpsTradeAnalyticsContext = {}): Promise<boolean> {
   const activePerpsAccount = await perpsActiveAccountAtom.get();
   const isTermsAccepted =
-    await backgroundApiProxy.simpleDb.perp.getHyperliquidTermsAccepted();
+    await backgroundApiProxy.serviceHyperliquid.getHyperliquidTermsAccepted();
   if (isTermsAccepted) {
     return true;
   }
@@ -296,6 +301,7 @@ export async function showHyperliquidTermsDialog(): Promise<boolean> {
       if (!didTrackAgree) {
         didTrackAgree = true;
         defaultLogger.perp.hyperliquid.perpTermsAgree({
+          tradingUiMode,
           walletType: activePerpsAccount.walletType ?? 'unknown',
         });
       }
@@ -309,6 +315,7 @@ export async function showHyperliquidTermsDialog(): Promise<boolean> {
       ) {
         didTrackReject = true;
         defaultLogger.perp.hyperliquid.perpTermsReject({
+          tradingUiMode,
           walletType: activePerpsAccount.walletType ?? 'unknown',
         });
       }
@@ -327,7 +334,7 @@ export async function showHyperliquidTermsDialog(): Promise<boolean> {
           onConfirm={async () => {
             trackTermsAgree();
             try {
-              await backgroundApiProxy.simpleDb.perp.setHyperliquidTermsAccepted(
+              await backgroundApiProxy.serviceHyperliquid.setHyperliquidTermsAccepted(
                 true,
               );
               didConfirm = true;
@@ -353,7 +360,7 @@ export async function showHyperliquidTermsDialog(): Promise<boolean> {
             px: '$3',
             pb: '$3',
           }
-        : undefined,
+        : { $md: { pb: '$3' } },
       showCancelButton: false,
       showConfirmButton: false,
       onClose: () => {

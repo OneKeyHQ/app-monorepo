@@ -120,7 +120,7 @@ export function matchesFundingIntent({
 }
 
 /** Stable per-tx key, so the consumer can act on each top-up exactly once. */
-function getFundingTxKey(history: ISwapTxHistory): string {
+export function getFundingTxKey(history: ISwapTxHistory): string {
   return (
     history.txInfo?.txId ||
     history.txInfo?.orderId ||
@@ -256,6 +256,12 @@ export function useEModeFundingTx({
      * state holds while the refreshed balance decides what to show next.
      */
     fundingResolved: fundingState === 'resolved',
+    /**
+     * The armed top-up's row in Swap's pending list, or null. Its status may
+     * already be terminal; a consumer reads the order here instead of
+     * matching the list again.
+     */
+    fundingHistory: match,
     armFunding,
     markFundingBroadcasted,
     disarmFunding,

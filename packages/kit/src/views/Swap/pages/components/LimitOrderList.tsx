@@ -1,11 +1,10 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
   Dialog,
-  Empty,
   SectionList,
   SizableText,
   Skeleton,
@@ -13,21 +12,22 @@ import {
   useMedia,
 } from '@onekeyhq/components';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
+import { useSwapLimitOrdersCancelingAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import {
   useInAppNotificationAtom,
   useSwapLimitOrdersLoadingAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
-import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type {
   ESwapLimitOrderStatus,
   IFetchLimitOrderRes,
-  ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 import { ESwapCancelLimitOrderSource } from '@onekeyhq/shared/types/swap/types';
 
 import LimitOrderListItem from '../../components/LimitOrderListItem';
+import { SwapOrdersEmpty } from '../../components/SwapOrdersEmpty';
 import { useSwapBuildTx } from '../../hooks/useSwapBuiltTx';
 import { useSwapLimitOrdersLocalDataVisibility } from '../../hooks/useSwapLocalDataVisibility';
 import { SwapTestIDs } from '../../testIDs';
@@ -38,7 +38,6 @@ import LimitOrderCancelDialog from './LimitOrderCancelDialog';
 interface ILimitOrderListProps {
   onClickCell: (item: IFetchLimitOrderRes) => void;
   isLoading?: boolean;
-  filterToken?: ISwapToken[];
   type: 'open' | 'history';
 }
 
@@ -51,14 +50,11 @@ interface ISectionData {
 const LimitOrderList = ({
   isLoading,
   type,
-  filterToken,
   onClickCell,
 }: ILimitOrderListProps) => {
   const { gtMd } = useMedia();
   const intl = useIntl();
-  const [cancelLoading, setCancelLoading] = useState<Record<string, boolean>>(
-    {},
-  );
+  const [cancelLoading, setCancelLoading] = useSwapLimitOrdersCancelingAtom();
   const { cancelLimitOrder } = useSwapBuildTx();
   const [{ swapLimitOrders, swapLimitOrdersAccountIdKey }] =
     useInAppNotificationAtom();
@@ -83,7 +79,7 @@ const LimitOrderList = ({
         }));
       }
     },
-    [cancelLimitOrder],
+    [cancelLimitOrder, setCancelLoading],
   );
   const onCancel = useCallback(
     async (item: IFetchLimitOrderRes) => {
@@ -135,23 +131,6 @@ const LimitOrderList = ({
         (order) => !isSwapLimitOpenOrder(order),
       );
     }
-    if (filterToken) {
-      filteredData = filteredData.filter(
-        (order) =>
-          filterToken.some((t) =>
-            equalTokenNoCaseSensitive({
-              token1: t,
-              token2: order.fromTokenInfo,
-            }),
-          ) ||
-          filterToken.some((t) =>
-            equalTokenNoCaseSensitive({
-              token1: t,
-              token2: order.toTokenInfo,
-            }),
-          ),
-      );
-    }
     return (
       filteredData?.toSorted((a, b) => {
         const aDate = new BigNumber(a.createdAt).toNumber();
@@ -159,7 +138,7 @@ const LimitOrderList = ({
         return bDate - aDate;
       }) ?? []
     );
-  }, [filterToken, shouldShowSwapLimitOrders, swapLimitOrders, type]);
+  }, [shouldShowSwapLimitOrders, swapLimitOrders, type]);
 
   const sectionData = useMemo(() => {
     const groupByDay = orderData.reduce<Record<string, IFetchLimitOrderRes[]>>(
@@ -200,13 +179,20 @@ const LimitOrderList = ({
     [gtMd],
   );
 
-  return shouldShowSwapLocalData &&
+  if (
+    shouldShowSwapLocalData &&
     !shouldShowSwapLimitOrders &&
-    (isLoading || swapLimitOrdersLoading) ? (
-    loadingSkeleton
-  ) : (
+    (isLoading || swapLimitOrdersLoading)
+  ) {
+    return loadingSkeleton;
+  }
+  if (!gtMd && !sectionData.length) {
+    return <SwapOrdersEmpty />;
+  }
+  return (
     <SectionList
       flex={1}
+      nestedScrollEnabled={platformEnv.isNativeAndroid}
       borderRadius="$3"
       estimatedItemSize="$20"
       sections={sectionData}
@@ -218,17 +204,7 @@ const LimitOrderList = ({
           </SizableText>
         </XStack>
       )}
-      ListEmptyComponent={
-        <Empty
-          illustration="Orders"
-          title={intl.formatMessage({
-            id: ETranslations.Limit_order_history_empty,
-          })}
-          description={intl.formatMessage({
-            id: ETranslations.Limit_order_history_empty_content,
-          })}
-        />
-      }
+      ListEmptyComponent={<SwapOrdersEmpty />}
     />
   );
 };

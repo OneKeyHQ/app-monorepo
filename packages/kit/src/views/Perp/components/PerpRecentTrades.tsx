@@ -5,7 +5,6 @@ import { useIntl } from 'react-intl';
 
 import {
   Anchor,
-  Button,
   type IXStackProps,
   Icon,
   Popover,
@@ -37,6 +36,10 @@ import {
   ORDER_BOOK_HORIZONTAL_ROW_HEIGHT,
   ORDER_BOOK_VERTICAL_ROW_MARGIN_TOP,
 } from './OrderBook/AnimatedDepthBlock.shared';
+import {
+  RECENT_TRADES_NATIVE_ROWS_SUPPORTED,
+  RecentTradesNativeRows,
+} from './RecentTrades/RecentTradesNativeRows';
 
 function NativeSizeHeaderTrigger({
   onPress,
@@ -304,6 +307,8 @@ function RecentTradesList({
   coin,
   szDecimals,
   inline,
+  pagerPage,
+  scrollEnabled,
   active,
   visible,
   loadingMinHeight,
@@ -311,13 +316,17 @@ function RecentTradesList({
   coin: string;
   szDecimals?: number;
   inline: boolean;
+  pagerPage: boolean;
+  scrollEnabled: boolean;
   active: boolean;
   visible: boolean;
   loadingMinHeight?: number;
 }) {
   const intl = useIntl();
-  const { trades, isLoading, isError, isDisconnected, retry } =
-    usePerpPublicTrades(coin, active);
+  const { trades, isLoading, isError, isDisconnected } = usePerpPublicTrades(
+    coin,
+    active,
+  );
   const priceDecimals = useMemo(() => {
     if (!visible) return 0;
     return trades.reduce((decimals, trade) => {
@@ -332,113 +341,102 @@ function RecentTradesList({
       );
     }, 0);
   }, [trades, szDecimals, visible]);
-  if (!visible) return null;
+  const useNativePagerList = pagerPage && RECENT_TRADES_NATIVE_ROWS_SUPPORTED;
+  if (!visible && !useNativePagerList) return null;
   const hasStatus = isError || isDisconnected;
-  const showInitialLoading =
-    active && isLoading && trades.length === 0 && !hasStatus;
+  const showInitialLoading = trades.length === 0 && (isLoading || hasStatus);
+  const headerLine = (
+    <TradeLine
+      inline={inline || useNativePagerList}
+      price={intl.formatMessage({ id: ETranslations.perp_orderbook_price })}
+      size={intl.formatMessage({ id: ETranslations.perp_orderbook_size })}
+      sizeSymbol={parseDexCoin(coin).displayName}
+      time={intl.formatMessage({ id: ETranslations.global_time })}
+    />
+  );
+  if (useNativePagerList) {
+    const showPreviewOrLoading = !visible || showInitialLoading;
+    const emptyView = (
+      <YStack
+        minHeight={loadingMinHeight || 160}
+        px="$4"
+        py="$10"
+        gap="$2"
+        alignItems="center"
+        justifyContent="center"
+      >
+        {showPreviewOrLoading ? (
+          <Spinner />
+        ) : (
+          <SizableText size="$bodySm" color="$textSubdued">
+            {intl.formatMessage({ id: ETranslations.global_no_data })}
+          </SizableText>
+        )}
+      </YStack>
+    );
+    return (
+      <RecentTradesNativeRows
+        trades={visible ? trades : []}
+        priceDecimals={visible ? priceDecimals : 0}
+        szDecimals={szDecimals}
+        scrollEnabled={scrollEnabled}
+        listHeader={headerLine}
+        listEmpty={emptyView}
+        testID="perp-recent-trades"
+      />
+    );
+  }
   const inlineMinHeight =
     showInitialLoading && loadingMinHeight ? loadingMinHeight : '$20';
-  const rows = trades.map((trade) => (
-    <TradeRow
-      key={`${trade.time}:${trade.tid}`}
-      trade={trade}
-      priceDecimals={priceDecimals}
-      inline={inline}
-      szDecimals={szDecimals}
-    />
-  ));
+  const renderReactRows = () =>
+    trades.map((trade) => (
+      <TradeRow
+        key={`${trade.time}:${trade.tid}`}
+        trade={trade}
+        priceDecimals={priceDecimals}
+        inline={inline}
+        szDecimals={szDecimals}
+      />
+    ));
   const listContent = inline ? (
-    rows
+    renderReactRows()
   ) : (
     <ScrollView
       testID="perp-recent-trades-scroll"
       flex={1}
       showsVerticalScrollIndicator={false}
     >
-      {rows}
+      {renderReactRows()}
     </ScrollView>
   );
-  const statusMessage = intl.formatMessage({
-    id: isDisconnected
-      ? ETranslations.perp_offline
-      : ETranslations.global_network_error,
-  });
-  const retryButton = (
-    <Button
-      testID="perp-recent-trades-retry"
-      size="small"
-      variant="secondary"
-      flexShrink={0}
-      loading={isLoading}
-      disabled={isLoading}
-      onPress={retry}
-    >
-      {intl.formatMessage({ id: ETranslations.global_retry })}
-    </Button>
-  );
-
   return (
     <YStack
       flex={inline ? undefined : 1}
       minHeight={inline ? inlineMinHeight : 0}
       padding={inline ? 0 : 1}
       testID="perp-recent-trades"
-      aria-busy={active && isLoading}
+      aria-busy={active && showInitialLoading}
     >
-      <TradeLine
-        inline={inline}
-        price={intl.formatMessage({ id: ETranslations.perp_orderbook_price })}
-        size={intl.formatMessage({ id: ETranslations.perp_orderbook_size })}
-        sizeSymbol={parseDexCoin(coin).displayName}
-        time={intl.formatMessage({ id: ETranslations.global_time })}
-      />
+      {headerLine}
 
-      {trades.length > 0 && !isError ? (
-        <>
-          {isDisconnected ? (
-            <XStack
-              alignItems="center"
-              justifyContent="center"
-              gap="$2"
-              py="$2"
-            >
-              <SizableText size="$bodySm" color="$textSubdued">
-                {statusMessage}
-              </SizableText>
-              {retryButton}
-            </XStack>
-          ) : null}
-          {listContent}
-        </>
+      {trades.length > 0 ? (
+        listContent
       ) : (
         <YStack
           flex={1}
-          minHeight={inline && hasStatus ? '$40' : undefined}
           px="$4"
           py="$4"
           gap="$2"
           alignItems="center"
           justifyContent="center"
         >
-          {hasStatus ? (
-            <>
-              <Icon name="InfoCircleOutline" size="$6" color="$iconSubdued" />
-              <SizableText
-                size="$bodySm"
-                color="$textSubdued"
-                textAlign="center"
-              >
-                {statusMessage}
-              </SizableText>
-              {retryButton}
-            </>
-          ) : null}
-          {isLoading && !hasStatus ? <Spinner /> : null}
-          {!isLoading && !hasStatus ? (
+          {showInitialLoading ? (
+            <Spinner />
+          ) : (
             <SizableText size="$bodySm" color="$textSubdued">
               {intl.formatMessage({ id: ETranslations.global_no_data })}
             </SizableText>
-          ) : null}
+          )}
         </YStack>
       )}
     </YStack>
@@ -449,11 +447,15 @@ export const useRecentTradesForeground = usePerpMarketForeground;
 
 export function PerpRecentTrades({
   inline = false,
+  pagerPage = false,
+  scrollEnabled = true,
   active = true,
   visible = true,
   loadingMinHeight,
 }: {
   inline?: boolean;
+  pagerPage?: boolean;
+  scrollEnabled?: boolean;
   active?: boolean;
   visible?: boolean;
   loadingMinHeight?: number;
@@ -466,6 +468,8 @@ export function PerpRecentTrades({
       coin={instrument.coin}
       szDecimals={instrument.universe?.szDecimals}
       inline={inline}
+      pagerPage={pagerPage}
+      scrollEnabled={scrollEnabled}
       active={active && foreground}
       visible={visible}
       loadingMinHeight={loadingMinHeight}

@@ -1,7 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useRoute } from '@react-navigation/core';
-import * as ExpoDevice from 'expo-device';
 import { Freeze } from 'react-freeze';
 import { BackHandler, StyleSheet, View } from 'react-native';
 import Animated, { useSharedValue } from 'react-native-reanimated';
@@ -12,17 +11,13 @@ import {
   YStack,
   isLiquidGlassAvailable,
   rootNavigationRef,
-  useIsSplitView,
   useSafeAreaInsets,
-  useSplitMainView,
-  useSplitSubView,
 } from '@onekeyhq/components';
 import type { ITabContainerRef } from '@onekeyhq/components';
 import type { IPageNavigationProp } from '@onekeyhq/components/src/layouts/Navigation';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { LazyPageContainer } from '@onekeyhq/kit/src/components/LazyPageContainer';
-import { TabletHomeContainer } from '@onekeyhq/kit/src/components/TabletHomeContainer';
 import { TabPageHeader } from '@onekeyhq/kit/src/components/TabPageHeader';
 import {
   HEADER_SEARCH_BAR_HEIGHT,
@@ -44,7 +39,6 @@ import {
   EMarketHomeEntrySource,
   markMarketHomeEntry,
 } from '@onekeyhq/shared/src/logger/scopes/market/marketHomeEntry';
-import { isDualScreenDevice } from '@onekeyhq/shared/src/modules/DualScreenInfo';
 import { useWindowControlsLeadingOffset } from '@onekeyhq/shared/src/modules/WindowControlsInsets';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
@@ -92,7 +86,6 @@ import {
 import MobileBrowserContent from './MobileBrowserContent';
 import { withBrowserProvider } from './WithBrowserProvider';
 
-import type { IEarnBorrowPagerViewRef } from '../../../Earn/components/EarnBorrowPagerView';
 import type { RouteProp } from '@react-navigation/core';
 import type { WebView } from 'react-native-webview';
 
@@ -102,14 +95,6 @@ const styles = StyleSheet.create({
   // iOS WKWebViews must stay in the native layout tree. In nested layouts,
   // display:none can reload the page even though React keeps it mounted.
   webPageLayer: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    zIndex: 3,
-  },
-  webPageRootLayer: {
     position: 'absolute',
     top: 0,
     right: 0,
@@ -230,14 +215,10 @@ const popToDiscoveryHomePage = (depth = 0) => {
 };
 
 function MobileBrowser() {
-  const isTabletMainView = useSplitMainView();
-  const isTabletDetailView = useSplitSubView();
-  const isDualScreen = isDualScreenDevice();
   const route =
     useRoute<
       RouteProp<ITabDiscoveryParamList, ETabDiscoveryRoutes.TabDiscovery>
     >();
-  const isLandscape = useIsSplitView();
   const { defaultTab, earnTab } = route?.params || {};
   const [settings] = useSettingsPersistAtom();
   const rawSelectedHeaderTab =
@@ -297,7 +278,6 @@ function MobileBrowser() {
     expandBrowserChrome,
     chromeProgress,
     layoutExpanded,
-    toolbarAnimatedStyle,
     toolbarOverlayStyle,
     webPageBottomStyle,
     webPageShiftStyle,
@@ -309,19 +289,10 @@ function MobileBrowser() {
   });
 
   const { displayHomePage } = useDisplayHomePageFlag();
-  const showDiscoveryPage = useMemo(() => {
-    if (isTabletMainView) {
-      return true;
-    }
-    if (isTabletDetailView) {
-      return isLandscape ? false : displayHomePage;
-    }
-    return displayHomePage;
-  }, [isTabletMainView, isTabletDetailView, displayHomePage, isLandscape]);
   const isBrowserHeaderTabSelected =
     selectedHeaderTab === ETranslations.global_browser;
   const isBrowserWebPageVisible =
-    isBrowserHeaderTabSelected && !showDiscoveryPage && !displayHomePage;
+    isBrowserHeaderTabSelected && !displayHomePage;
   // The dashboard scroll shares the chrome animation, so make sure the web page
   // always opens (or switches tab, or navigates) with its header and bottom
   // bar expanded: a short page has no scroll to bring a collapsed bar back.
@@ -338,12 +309,8 @@ function MobileBrowser() {
     expandBrowserChrome,
   ]);
   const isBrowserDashboardActive =
-    showDiscoveryPage &&
+    displayHomePage &&
     (isBrowserHeaderTabSelected || visibleOuterPages.includes(1));
-  const shouldKeepBrowserTabLayerAttached =
-    platformEnv.isNativeIOSPad && isTabletDetailView;
-  const shouldDismissKeyboardOnTabSwitch =
-    platformEnv.isNativeIOSPad && !isTabletMainView;
 
   useEffect(() => {
     if (!tabs?.length) {
@@ -379,7 +346,7 @@ function MobileBrowser() {
   }, [defaultTab, navigation]);
 
   useEffect(() => {
-    if (!showDiscoveryPage) {
+    if (!displayHomePage) {
       return;
     }
 
@@ -393,7 +360,7 @@ function MobileBrowser() {
       switchType,
     });
     exploreTabSwitchTypeRef.current = 'default';
-  }, [selectedHeaderTab, showDiscoveryPage]);
+  }, [selectedHeaderTab, displayHomePage]);
 
   const { setDisplayHomePage } = useBrowserTabActions().current;
   const firstRender = useRef(true);
@@ -423,7 +390,6 @@ function MobileBrowser() {
     const listener = async (event: {
       tab: ETranslations;
       openUrl?: boolean;
-      showWebPage?: boolean;
       switchType?: IExploreTabSwitchType;
     }) => {
       defaultLogger.market.navigation.discoveryTabSwitchReceived({
@@ -431,7 +397,6 @@ function MobileBrowser() {
         switchType: event.switchType,
         displayHomePage,
         openUrl: event.openUrl,
-        showWebPage: event.showWebPage,
       });
       if (event.tab === ETranslations.global_market) {
         markMarketHomeEntry(EMarketHomeEntrySource.Discovery);
@@ -445,13 +410,10 @@ function MobileBrowser() {
       // Dashboard before switching the main tab.
       // If the target is Browser itself, do NOT collapse the WebView.
       if (!displayHomePage && event.tab !== ETranslations.global_browser) {
-        if (shouldDismissKeyboardOnTabSwitch) {
+        if (platformEnv.isNativeIOSPad) {
           dismissWebviewKeyboard(activeTabId ?? undefined);
         }
         setDisplayHomePage(true);
-      }
-      if (event.tab === ETranslations.global_browser && event.showWebPage) {
-        setDisplayHomePage(false);
       }
 
       await backgroundApiProxy.serviceSetting.setSelectedBrowserTab(event.tab);
@@ -468,13 +430,7 @@ function MobileBrowser() {
     return () => {
       appEventBus.off(EAppEventBusNames.SwitchDiscoveryTabInNative, listener);
     };
-  }, [
-    activeTabId,
-    displayHomePage,
-    navigation,
-    setDisplayHomePage,
-    shouldDismissKeyboardOnTabSwitch,
-  ]);
+  }, [activeTabId, displayHomePage, navigation, setDisplayHomePage]);
 
   // For risk detection
   useEffect(() => {
@@ -487,13 +443,6 @@ function MobileBrowser() {
     };
   }, [closeCurrentWebTab]);
 
-  // Keep each Android foldable pane's pager mounted across posture changes.
-  const useFoldablePager =
-    platformEnv.isNativeAndroid &&
-    isDualScreen &&
-    (isTabletMainView || isTabletDetailView);
-  const useOuterPager =
-    useFoldablePager || (!isTabletMainView && !isTabletDetailView);
   const content = useMemo(
     () =>
       tabs.map((t) => (
@@ -507,12 +456,7 @@ function MobileBrowser() {
     [tabs, handleScroll, isBrowserWebPageVisible],
   );
 
-  useNotifyTabBarDisplay(
-    !!activeTabId &&
-      !displayHomePage &&
-      !isTabletMainView &&
-      selectedHeaderTab === ETranslations.global_browser,
-  );
+  useNotifyTabBarDisplay(!!activeTabId && isBrowserWebPageVisible);
 
   // Read through refs so the chrome callbacks (and the memoized header/bar)
   // stay stable while tabs update.
@@ -589,59 +533,22 @@ function MobileBrowser() {
 
   // Refs for inner tab containers (Earn) to sync after freeze/unfreeze
   const earnTabsRef = useRef<ITabContainerRef>(null);
-  const earnBorrowPagerRef = useRef<IEarnBorrowPagerViewRef>(null);
 
   const handleExploreTabSwipe = useCallback(() => {
     exploreTabSwitchTypeRef.current = 'swipe';
-    if (
-      useFoldablePager &&
-      isTabletMainView &&
-      !displayHomePage &&
-      selectedHeaderTab === ETranslations.global_browser
-    ) {
-      setDisplayHomePage(true);
-    }
-  }, [
-    useFoldablePager,
-    isTabletMainView,
-    displayHomePage,
-    selectedHeaderTab,
-    setDisplayHomePage,
-  ]);
+  }, []);
 
-  const isShowContent = useMemo(() => {
-    if (
-      ExpoDevice.deviceType !== ExpoDevice.DeviceType.TABLET &&
-      !isDualScreen
-    ) {
-      return true;
-    }
-    if (isTabletMainView && isLandscape) {
-      return true;
-    }
-    return isTabletDetailView && !isLandscape;
-  }, [isDualScreen, isTabletMainView, isLandscape, isTabletDetailView]);
-  const shouldShowTabletHomeContainer =
-    isTabletDetailView && isLandscape && displayHomePage;
-  // Android can keep the early return. On iPad, render the placeholder as an
-  // overlay so the active WKWebView remains attached underneath it.
-  if (shouldShowTabletHomeContainer && !shouldKeepBrowserTabLayerAttached) {
-    return <TabletHomeContainer />;
-  }
-
-  const displayBottomBar = isBrowserWebPageVisible;
-  const shouldShowRootWebPageLayer = useOuterPager && isBrowserWebPageVisible;
   const browserDashboardContent = (
     <View
       collapsable={false}
-      pointerEvents={showDiscoveryPage ? 'auto' : 'none'}
-      accessibilityElementsHidden={!showDiscoveryPage}
+      pointerEvents={displayHomePage ? 'auto' : 'none'}
+      accessibilityElementsHidden={!displayHomePage}
       importantForAccessibility={
-        showDiscoveryPage ? 'auto' : 'no-hide-descendants'
+        displayHomePage ? 'auto' : 'no-hide-descendants'
       }
       style={{
         flex: 1,
-        opacity: showDiscoveryPage ? 1 : 0,
+        opacity: displayHomePage ? 1 : 0,
       }}
     >
       <DashboardContent
@@ -655,7 +562,7 @@ function MobileBrowser() {
     <Page fullPage>
       {/* custom header */}
 
-      {showDiscoveryPage ? (
+      {displayHomePage ? (
         <YStack
           bg="$bgApp"
           // Keep the visible header and the space above the pager in the same
@@ -683,9 +590,7 @@ function MobileBrowser() {
             sceneName={EAccountSelectorSceneName.home}
             tabRoute={ETabRoutes.Discovery}
             selectedHeaderTab={selectedHeaderTab}
-            pageScrollPosition={
-              useOuterPager ? outerPageScrollPosition : undefined
-            }
+            pageScrollPosition={outerPageScrollPosition}
           />
         </YStack>
       ) : (
@@ -697,174 +602,34 @@ function MobileBrowser() {
       <Page.Body>
         {/* HandleRebuildBrowserData must mount early regardless of active tab */}
         <HandleRebuildBrowserData />
-        {useOuterPager ? (
-          <>
-            <OuterTabPagerView
-              selectedHeaderTab={selectedHeaderTab}
-              showDiscoveryPage={showDiscoveryPage}
-              onPageSelectedBySwipe={handleExploreTabSwipe}
-              pageScrollPosition={outerPageScrollPosition}
-              earnTabsRef={earnTabsRef}
-              earnBorrowPagerRef={earnBorrowPagerRef}
-              onVisiblePagesChange={handleVisiblePagesChange}
-              onTransitioningChange={setIsOuterPageTransitioning}
-              earnContent={
-                !useFoldablePager || isShowContent ? (
-                  <EarnHomeWithProvider
-                    showHeader={false}
-                    showContent={
-                      selectedHeaderTab === ETranslations.global_earn
-                    }
-                    isVisible={isEarnPageVisible}
-                    bannerAutoPlayEnabled={
-                      showDiscoveryPage &&
-                      !isOuterPageTransitioning &&
-                      visibleOuterPages.length === 1 &&
-                      visibleOuterPages[0] === 0
-                    }
-                    defaultTab={earnTab}
-                    tabsRef={earnTabsRef}
-                    useSwipePager={useOuterPager}
-                    earnBorrowPagerRef={earnBorrowPagerRef}
-                  />
-                ) : null
+        <OuterTabPagerView
+          selectedHeaderTab={selectedHeaderTab}
+          showDiscoveryPage={displayHomePage}
+          onPageSelectedBySwipe={handleExploreTabSwipe}
+          pageScrollPosition={outerPageScrollPosition}
+          earnTabsRef={earnTabsRef}
+          onVisiblePagesChange={handleVisiblePagesChange}
+          onTransitioningChange={setIsOuterPageTransitioning}
+          earnContent={
+            <EarnHomeWithProvider
+              showHeader={false}
+              showContent={selectedHeaderTab === ETranslations.global_earn}
+              isVisible={isEarnPageVisible}
+              bannerAutoPlayEnabled={
+                displayHomePage &&
+                !isOuterPageTransitioning &&
+                visibleOuterPages.length === 1 &&
+                visibleOuterPages[0] === 0
               }
-              browserContent={
-                <Stack flex={1} zIndex={3}>
-                  <Stack flex={1}>
-                    {browserDashboardContent}
-                    {platformEnv.isNativeAndroid && !useFoldablePager ? (
-                      <Animated.View
-                        collapsable={false}
-                        pointerEvents={
-                          shouldShowRootWebPageLayer ? 'auto' : 'none'
-                        }
-                        accessibilityElementsHidden={
-                          !shouldShowRootWebPageLayer
-                        }
-                        importantForAccessibility={
-                          shouldShowRootWebPageLayer
-                            ? 'auto'
-                            : 'no-hide-descendants'
-                        }
-                        style={[
-                          styles.webPageLayer,
-                          webPageBottomStyle,
-                          webPageShiftStyle,
-                        ]}
-                      >
-                        <Freeze freeze={showDiscoveryPage}>{content}</Freeze>
-                      </Animated.View>
-                    ) : null}
-                  </Stack>
-                </Stack>
-              }
+              defaultTab={earnTab}
+              tabsRef={earnTabsRef}
             />
-            {/* Split-view web pages belong to the detail pane and stay outside
-                its pager so folding cannot move or recreate the WebView. */}
-            {platformEnv.isNativeIOS ||
-            (useFoldablePager && !isTabletMainView) ? (
-              <Animated.View
-                collapsable={false}
-                pointerEvents={shouldShowRootWebPageLayer ? 'auto' : 'none'}
-                accessibilityElementsHidden={!shouldShowRootWebPageLayer}
-                importantForAccessibility={
-                  shouldShowRootWebPageLayer ? 'auto' : 'no-hide-descendants'
-                }
-                style={[
-                  styles.webPageRootLayer,
-                  webPageShiftStyle,
-                  shouldShowRootWebPageLayer
-                    ? styles.iosWebPageRootLayerVisible
-                    : styles.iosWebPageRootLayerHidden,
-                ]}
-              >
-                {PAGE_DRAWS_UNDER_BROWSER_BAR ? (
-                  <PageBottomColorFill
-                    tabId={activeTabId}
-                    style={[
-                      styles.iosPageBackdrop,
-                      { height: getBarReservedHeight(bottomInset) },
-                    ]}
-                  />
-                ) : null}
-                {/* The WebView's own box: ends above the bar
-                    (webPageBottomStyle) while this layer reaches the screen
-                    bottom. */}
-                <Animated.View
-                  style={[StyleSheet.absoluteFill, webPageBottomStyle]}
-                >
-                  {content}
-                </Animated.View>
-              </Animated.View>
-            ) : null}
-            <Freeze freeze={!displayBottomBar}>
-              <Animated.View
-                pointerEvents={shouldShowRootWebPageLayer ? 'box-none' : 'none'}
-                style={[
-                  styles.webPageRootToolbar,
-                  toolbarOverlayStyle,
-                  {
-                    display: shouldShowRootWebPageLayer ? 'flex' : 'none',
-                  },
-                ]}
-              >
-                <MobileBrowserBottomBar
-                  id={activeTabId ?? ''}
-                  chrome={browserChrome}
-                  onMinimize={handleGoBackHome}
-                />
-              </Animated.View>
-            </Freeze>
-          </>
-        ) : (
-          <>
-            {/* Keep iPad browser layers attached; Android retains legacy display switching. */}
-            <Stack
-              flex={1}
-              zIndex={shouldKeepBrowserTabLayerAttached ? undefined : 3}
-              collapsable={false}
-              pointerEvents={
-                shouldKeepBrowserTabLayerAttached && !isBrowserHeaderTabSelected
-                  ? 'none'
-                  : 'auto'
-              }
-              accessibilityElementsHidden={
-                shouldKeepBrowserTabLayerAttached
-                  ? !isBrowserHeaderTabSelected
-                  : undefined
-              }
-              importantForAccessibility={
-                shouldKeepBrowserTabLayerAttached && !isBrowserHeaderTabSelected
-                  ? 'no-hide-descendants'
-                  : 'auto'
-              }
-              display={
-                shouldKeepBrowserTabLayerAttached || isBrowserHeaderTabSelected
-                  ? undefined
-                  : 'none'
-              }
-              style={[
-                shouldKeepBrowserTabLayerAttached && styles.webPageRootLayer,
-                shouldKeepBrowserTabLayerAttached &&
-                  (isBrowserHeaderTabSelected
-                    ? styles.iosWebPageRootLayerVisible
-                    : styles.iosWebPageRootLayerHidden),
-              ]}
-            >
+          }
+          browserContent={
+            <Stack flex={1} zIndex={3}>
               <Stack flex={1}>
-                <View
-                  style={{
-                    display: showDiscoveryPage ? 'flex' : 'none',
-                    flex: showDiscoveryPage ? 1 : undefined,
-                  }}
-                >
-                  <DashboardContent
-                    isActive={isBrowserDashboardActive}
-                    onScroll={handleScroll}
-                  />
-                </View>
-                {!isTabletMainView ? (
+                {browserDashboardContent}
+                {platformEnv.isNativeAndroid ? (
                   <Animated.View
                     collapsable={false}
                     pointerEvents={isBrowserWebPageVisible ? 'auto' : 'none'}
@@ -874,73 +639,71 @@ function MobileBrowser() {
                     }
                     style={[
                       styles.webPageLayer,
-                      platformEnv.isNativeIOSPad &&
-                        (isBrowserWebPageVisible
-                          ? styles.iosWebPageRootLayerVisible
-                          : styles.iosWebPageRootLayerHidden),
-                      !platformEnv.isNativeIOSPad && {
-                        display: showDiscoveryPage ? 'none' : 'flex',
-                      },
-                      // Follows the header overlay (see
-                      // useMobileBrowserChromeAnimation).
+                      webPageBottomStyle,
                       webPageShiftStyle,
                     ]}
                   >
-                    {content}
+                    <Freeze freeze={displayHomePage}>{content}</Freeze>
                   </Animated.View>
                 ) : null}
               </Stack>
-              <Freeze freeze={!displayBottomBar}>
-                <Animated.View
-                  style={[
-                    toolbarAnimatedStyle,
-                    {
-                      bottom: 0,
-                      left: 0,
-                      right: 0,
-                    },
-                  ]}
-                >
-                  <MobileBrowserBottomBar
-                    id={activeTabId ?? ''}
-                    chrome={browserChrome}
-                    onMinimize={handleGoBackHome}
-                  />
-                </Animated.View>
-              </Freeze>
             </Stack>
-            {isShowContent ? (
-              <View
-                style={{
-                  flex: 1,
-                  display:
-                    selectedHeaderTab === ETranslations.global_earn
-                      ? 'flex'
-                      : 'none',
-                }}
-              >
-                <EarnHomeWithProvider
-                  showHeader={false}
-                  showContent={selectedHeaderTab === ETranslations.global_earn}
-                  defaultTab={earnTab}
-                />
-              </View>
+          }
+        />
+        {platformEnv.isNativeIOS ? (
+          <Animated.View
+            collapsable={false}
+            pointerEvents={isBrowserWebPageVisible ? 'auto' : 'none'}
+            accessibilityElementsHidden={!isBrowserWebPageVisible}
+            importantForAccessibility={
+              isBrowserWebPageVisible ? 'auto' : 'no-hide-descendants'
+            }
+            style={[
+              styles.webPageLayer,
+              webPageShiftStyle,
+              isBrowserWebPageVisible
+                ? styles.iosWebPageRootLayerVisible
+                : styles.iosWebPageRootLayerHidden,
+            ]}
+          >
+            {PAGE_DRAWS_UNDER_BROWSER_BAR ? (
+              <PageBottomColorFill
+                tabId={activeTabId}
+                style={[
+                  styles.iosPageBackdrop,
+                  { height: getBarReservedHeight(bottomInset) },
+                ]}
+              />
             ) : null}
-          </>
-        )}
+            {/* The WebView's own box: ends above the bar (webPageBottomStyle)
+                while this layer reaches the screen bottom. */}
+            <Animated.View
+              style={[StyleSheet.absoluteFill, webPageBottomStyle]}
+            >
+              {content}
+            </Animated.View>
+          </Animated.View>
+        ) : null}
+        <Freeze freeze={!isBrowserWebPageVisible}>
+          <Animated.View
+            // oxlint-disable-next-line onekey/no-unsafe-android-fabric-flattening -- webPageRootToolbar has a permanent zIndex and absolute positioning.
+            pointerEvents={isBrowserWebPageVisible ? 'box-none' : 'none'}
+            style={[
+              styles.webPageRootToolbar,
+              toolbarOverlayStyle,
+              {
+                display: isBrowserWebPageVisible ? 'flex' : 'none',
+              },
+            ]}
+          >
+            <MobileBrowserBottomBar
+              id={activeTabId ?? ''}
+              chrome={browserChrome}
+              onMinimize={handleGoBackHome}
+            />
+          </Animated.View>
+        </Freeze>
       </Page.Body>
-      {shouldShowTabletHomeContainer ? (
-        <Stack
-          position="absolute"
-          top={0}
-          right={0}
-          bottom={0}
-          left={0}
-          zIndex={5}
-        >
-          <TabletHomeContainer />
-        </Stack>
-      ) : null}
     </Page>
   );
 }

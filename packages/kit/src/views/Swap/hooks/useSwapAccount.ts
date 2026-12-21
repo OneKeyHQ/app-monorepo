@@ -1,29 +1,46 @@
 import {
   createContext,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 
 import { useRouteIsFocused as useIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
-import {
-  EJotaiContextStoreNames,
-  useSettingsAtom,
-} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { IAccountDeriveTypes } from '@onekeyhq/kit-bg/src/vaults/types';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  EAppEventBusNames,
+  type IAppEventBusPayload,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import { parseNetworkId } from '@onekeyhq/shared/src/utils/networkIdUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
-import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
-import type { INetworkAccount } from '@onekeyhq/shared/types/account';
-import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
+import { isSwapProModeActive } from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import {
-  ESwapDirectionType,
+  hasXmrMainnetPrimaryAddressShape,
+  isXmrSwapNetwork,
+} from '@onekeyhq/shared/src/utils/swapXmrUtils';
+import {
+  checkWrappedTokenPair,
+  equalTokenNoCaseSensitive,
+} from '@onekeyhq/shared/src/utils/tokenUtils';
+import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
+import type { INetworkAccount } from '@onekeyhq/shared/types/account';
+import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
+import type {
   ESwapTabSwitchType,
+  ISwapInitParams,
+  ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
+import { ESwapDirectionType } from '@onekeyhq/shared/types/swap/types';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { useDebouncedCallback } from '../../../hooks/useDebounce';
@@ -43,10 +60,13 @@ import {
   useSwapSelectToTokenAtom,
   useSwapSelectTokenNetworkAtom,
   useSwapSelectedTokensColdStartContextAtom,
+  useSwapStockFromAccountRefreshAtom,
   useSwapToAnotherAccountAddressAtom,
+  useSwapToAnotherAccountSwitch,
   useSwapToTokenAmountAtom,
   useSwapTypeSwitchAtom,
 } from '../../../states/jotai/contexts/swap';
+import { isSwapOrBridgeQuoteType } from '../../../states/jotai/contexts/swap/quoteProgress';
 import { ESwapDirection } from '../../Market/MarketDetailV2/components/SwapPanel/hooks/useTradeType';
 import {
   isSwapColdStartAllNetworkContextNetworkId,
@@ -57,6 +77,8 @@ import {
 import {
   buildSwapAddressAccountInfo,
   getSwapAddressAccountSelectorNum,
+  isSwapTargetNetworkAccountAdded,
+  matchesTwapFundingAccount,
   resolveSwapTargetNetworkAccount,
   resolveSwapTargetNetworkAccountOnce,
   shouldResetSwapRecipientOnAccountNetworkSync,
@@ -80,6 +102,99 @@ function isSameSwapRecipientAddress({
 }
 
 export const SwapTabPrefillPendingContext = createContext(false);
+export const SwapTwapFundingContext = createContext<
+  ISwapInitParams | undefined
+>(undefined);
+
+type ISwapFormSourceAccount = NonNullable<ISwapInitParams['importFromAccount']>;
+
+type ISwapFormAddressType = {
+  account: INetworkAccount | undefined;
+  deriveType: IAccountDeriveTypes;
+};
+
+export const SwapFormSourceAccountContext = createContext<
+  | {
+      account: ISwapFormSourceAccount;
+      selectAddressType: (selection: ISwapFormAddressType) => boolean;
+    }
+  | undefined
+>(undefined);
+
+export function useSwapFormSourceAccountState(
+  initialAccount?: ISwapFormSourceAccount,
+) {
+  const [selection, setSelection] = useState({
+    initialAccount,
+    account: initialAccount,
+  });
+  const account =
+    selection.initialAccount === initialAccount
+      ? selection.account
+      : initialAccount;
+  if (selection.initialAccount !== initialAccount) {
+    setSelection({ initialAccount, account: initialAccount });
+  }
+
+  const selectAddressType = useCallback(
+    ({ account: selectedAccount, deriveType }: ISwapFormAddressType) => {
+      if (
+        !initialAccount ||
+        !selectedAccount?.id ||
+        selectedAccount.indexedAccountId !== initialAccount.indexedAccountId ||
+        selectedAccount.addressDetail.networkId !== initialAccount.networkId ||
+        (selectedAccount.id === account?.accountId &&
+          deriveType === account?.deriveType)
+      ) {
+        return false;
+      }
+
+      setSelection((previous) =>
+        previous.initialAccount === initialAccount
+          ? {
+              initialAccount,
+              account: {
+                ...initialAccount,
+                accountId: selectedAccount.id,
+                deriveType,
+              },
+            }
+          : previous,
+      );
+      return true;
+    },
+    [account?.accountId, account?.deriveType, initialAccount],
+  );
+  return useMemo(
+    () => (account ? { account, selectAddressType } : undefined),
+    [account, selectAddressType],
+  );
+}
+
+export function getSwapFormSourceAccount({
+  account,
+  activeAccount,
+  swapType,
+  token,
+  type,
+}: {
+  account?: ISwapFormSourceAccount;
+  activeAccount: IAccountSelectorActiveAccountInfo;
+  swapType: ESwapTabSwitchType;
+  token?: ISwapToken;
+  type: ESwapDirectionType;
+}) {
+  return account &&
+    type === ESwapDirectionType.FROM &&
+    isSwapOrBridgeQuoteType(swapType) &&
+    token?.isNative &&
+    networkUtils.isBTCMainnet(token.networkId) &&
+    account.networkId === token.networkId &&
+    account.walletId === activeAccount.wallet?.id &&
+    account.indexedAccountId === activeAccount.indexedAccount?.id
+    ? account
+    : undefined;
+}
 
 /**
  * Synchronizes the selected swap account networks with the currently selected swap tokens and manages the "swap to another account" state.
@@ -125,7 +240,7 @@ export function useSwapFromAccountNetworkSync(prefillPending = false) {
     useSwapToAnotherAccountAddressAtom();
   const [swapProviderSupportReceiveAddress] =
     useSwapProviderSupportReceiveAddressAtom();
-  const [, setSettings] = useSettingsAtom();
+  const [, setRecipientEnabled] = useSwapToAnotherAccountSwitch();
   const [toToken] = useSwapSelectToTokenAtom();
   const [selectedTokensColdStartContext] =
     useSwapSelectedTokensColdStartContextAtom();
@@ -259,10 +374,7 @@ export function useSwapFromAccountNetworkSync(prefillPending = false) {
             swapProviderSupportReceiveAddressRef.current,
         })
       ) {
-        setSettings((v) => ({
-          ...v,
-          swapToAnotherAccountSwitchOn: false,
-        }));
+        setRecipientEnabled(false);
         setSwapToAnotherAccount((v) => ({ ...v, address: undefined }));
         // should wait account async finish
         clearTimeout(recipientRetryRef.current);
@@ -339,6 +451,32 @@ export function useSwapFromAccountNetworkSync(prefillPending = false) {
   useEffect(() => cancelNetworkSync, [cancelNetworkSync]);
 }
 
+// The in-flight lookup is shared by all Swap surfaces. A surface that mounts
+// after a derive change must see the same revision as existing consumers.
+const deriveRevisions = new Map<string, number>();
+const deriveListeners = new Set<() => void>();
+
+// An in-flight lookup can outlive the last mounted Swap surface.
+appEventBus.on(EAppEventBusNames.GlobalDeriveTypeUpdate, ({ networkImpl }) => {
+  deriveRevisions.set(networkImpl, (deriveRevisions.get(networkImpl) ?? 0) + 1);
+  deriveListeners.forEach((notify) => notify());
+});
+
+function subscribeDeriveType(listener: () => void) {
+  deriveListeners.add(listener);
+  return () => {
+    deriveListeners.delete(listener);
+  };
+}
+
+export function useSwapNetworkDeriveTypeRevision(networkId: string) {
+  const impl = networkId ? parseNetworkId({ networkId }).impl : '';
+  return useSyncExternalStore(
+    subscribeDeriveType,
+    () => deriveRevisions.get(impl) ?? 0,
+  );
+}
+
 // The active account's counterpart on `networkId`: same wallet and indexed
 // account, the network's global derive type. useSwapAddressInfo runs this for
 // a cross-network token; press handlers call it directly when they need that
@@ -370,48 +508,102 @@ export function resolveSwapNetworkAccount({
   });
 }
 
+type IResolvedSwapNetworkAccount = Awaited<
+  ReturnType<typeof resolveSwapNetworkAccount>
+> & { importedAccountInfo?: IAccountSelectorActiveAccountInfo };
+
+async function resolveImportedSwapSourceAccount({
+  walletId,
+  indexedAccountId,
+  networkId,
+  deriveType,
+  accountId,
+}: NonNullable<
+  ISwapInitParams['importFromAccount']
+>): Promise<IResolvedSwapNetworkAccount> {
+  const { activeAccount } =
+    await backgroundApiProxy.serviceAccountSelector.buildActiveAccountInfoFromSelectedAccount(
+      {
+        selectedAccount: {
+          walletId,
+          indexedAccountId,
+          networkId,
+          deriveType,
+          othersWalletAccountId: undefined,
+          focusedWallet: walletId,
+        },
+        sceneName: EAccountSelectorSceneName.swap,
+      },
+    );
+  if (
+    activeAccount.wallet?.id !== walletId ||
+    activeAccount.indexedAccount?.id !== indexedAccountId ||
+    activeAccount.network?.id !== networkId ||
+    activeAccount.deriveType !== deriveType ||
+    activeAccount.account?.id !== accountId ||
+    activeAccount.dbAccount?.id !== accountId ||
+    !activeAccount.account.addressDetail?.address ||
+    !activeAccount.deriveInfo?.addressEncoding
+  ) {
+    throw new OneKeyLocalError('Swap source account could not be resolved');
+  }
+  return {
+    account: activeAccount.account,
+    deriveType,
+    importedAccountInfo: activeAccount,
+  };
+}
+
 export function useSwapAddressInfo(
   type: ESwapDirectionType,
   {
     useCustomRecipientAddress = true,
     networkScope = 'trade',
+    twapOrder,
   }: {
+    twapOrder?: Pick<
+      ISwapTwapLocalOrder,
+      'networkId' | 'accountId' | 'userAddress'
+    >;
     useCustomRecipientAddress?: boolean;
     networkScope?: 'trade' | 'selector';
   } = {},
 ) {
-  const [{ swapToAnotherAccountSwitchOn }] = useSettingsAtom();
+  const [swapToAnotherAccountSwitchOn] = useSwapToAnotherAccountSwitch();
+  const [fromToken] = useSwapSelectFromTokenAtom();
+  const [toToken] = useSwapSelectToTokenAtom();
+  const [currentSelectNetwork] = useSwapSelectTokenNetworkAtom();
+  const selectorNetworkId =
+    networkScope === 'selector' ? currentSelectNetwork?.networkId : undefined;
+  const useTradeRecipientAddress =
+    useCustomRecipientAddress &&
+    !(
+      type === ESwapDirectionType.TO &&
+      isXmrSwapNetwork(selectorNetworkId ?? toToken?.networkId)
+    );
   const useRecipientAccount =
-    useCustomRecipientAddress && swapToAnotherAccountSwitchOn;
+    useTradeRecipientAddress && swapToAnotherAccountSwitchOn;
   const { activeAccount } = useActiveAccount({
     num: getSwapAddressAccountSelectorNum({
       type,
       swapToAnotherAccountSwitchOn: useRecipientAccount,
     }),
   });
-  const [fromToken] = useSwapSelectFromTokenAtom();
-  const [toToken] = useSwapSelectToTokenAtom();
-  const [currentSelectNetwork] = useSwapSelectTokenNetworkAtom();
   const [swapTabSwitchType] = useSwapTypeSwitchAtom();
   const [swapProDirection] = useSwapProDirectionAtom();
   const [swapProSelectToken] = useSwapProSelectTokenAtom();
   const [swapProUseSelectBuyToken] = useSwapProUseSelectBuyTokenAtom();
   const [swapProSellToToken] = useSwapProSellToTokenAtom();
-  const [accountForTargetNetwork, setAccountForTargetNetwork] = useState<
-    INetworkAccount | undefined
-  >(undefined);
-  const [deriveTypeForTargetNetwork, setDeriveTypeForTargetNetwork] = useState<
-    IAccountDeriveTypes | undefined
-  >(undefined);
+  const formSourceAccount = useContext(SwapFormSourceAccountContext)?.account;
   const [targetNetworkAccountResolution, setTargetNetworkAccountResolution] =
-    useState<{ key: string; status: 'resolved' | 'failed' } | undefined>(
-      undefined,
-    );
+    useState<{
+      key: string;
+      status: 'resolved' | 'failed';
+      result?: IResolvedSwapNetworkAccount;
+    }>();
 
   const focusSwapPro = useMemo(() => {
-    return (
-      platformEnv.isNative && swapTabSwitchType === ESwapTabSwitchType.LIMIT
-    );
+    return isSwapProModeActive(swapTabSwitchType, platformEnv.isNative);
   }, [swapTabSwitchType]);
 
   const isAllNetwork = useMemo(() => {
@@ -420,7 +612,13 @@ export function useSwapAddressInfo(
     });
   }, [activeAccount.network?.id]);
 
+  const {
+    networkId: twapOrderNetworkId,
+    accountId: orderAccountId,
+    userAddress: orderAddress,
+  } = twapOrder ?? {};
   const tokenNetworkId = useMemo(() => {
+    if (twapOrderNetworkId) return twapOrderNetworkId;
     if (focusSwapPro) {
       return type === ESwapDirectionType.FROM
         ? ((swapProDirection === ESwapDirection.BUY
@@ -432,8 +630,6 @@ export function useSwapAddressInfo(
             : swapProSellToToken
           )?.networkId ?? '');
     }
-    const selectorNetworkId =
-      networkScope === 'selector' ? currentSelectNetwork?.networkId : undefined;
     return type === ESwapDirectionType.FROM
       ? (selectorNetworkId ?? fromToken?.networkId ?? '')
       : (selectorNetworkId ?? toToken?.networkId ?? '');
@@ -442,58 +638,246 @@ export function useSwapAddressInfo(
     type,
     fromToken?.networkId,
     toToken?.networkId,
-    currentSelectNetwork?.networkId,
-    networkScope,
+    selectorNetworkId,
+    twapOrderNetworkId,
     swapProDirection,
     swapProSelectToken,
     swapProUseSelectBuyToken,
     swapProSellToToken,
   ]);
 
+  const sourceAccountOverride =
+    networkScope === 'trade' && !twapOrderNetworkId
+      ? getSwapFormSourceAccount({
+          account: formSourceAccount,
+          activeAccount,
+          swapType: swapTabSwitchType,
+          token: fromToken,
+          type,
+        })
+      : undefined;
+  const fundingParams = useContext(SwapTwapFundingContext);
+  const funding = fundingParams?.stockFunding;
+  const isTwapFundingToToken =
+    networkScope === 'trade' &&
+    !useRecipientAccount &&
+    funding?.twapTarget?.networkId === tokenNetworkId &&
+    equalTokenNoCaseSensitive({
+      token1: toToken,
+      token2: fundingParams?.importToToken,
+    });
+  const fundingTarget =
+    isTwapFundingToToken &&
+    (type === ESwapDirectionType.TO ||
+      (type === ESwapDirectionType.FROM &&
+        checkWrappedTokenPair({ fromToken, toToken })))
+      ? funding.twapTarget
+      : undefined;
+  const twapTarget = useMemo(
+    () =>
+      orderAccountId && twapOrderNetworkId && orderAddress
+        ? {
+            accountId: orderAccountId,
+            networkId: twapOrderNetworkId,
+            address: orderAddress,
+          }
+        : fundingTarget,
+    [fundingTarget, orderAccountId, orderAddress, twapOrderNetworkId],
+  );
+  const walletId = activeAccount.wallet?.id;
+  const indexedAccountId = activeAccount.indexedAccount?.id;
+  // Cross-network HD/HW lookups resolve by (walletId, indexedAccountId,
+  // tokenNetworkId) and the target network's own global deriveType, so another
+  // Swap surface changing activeAccount's network must not invalidate this key.
+  const usesIndexedAccountLookup =
+    !sourceAccountOverride && !twapTarget && Boolean(indexedAccountId);
+  const preferredAccountId =
+    sourceAccountOverride || usesIndexedAccountLookup
+      ? undefined
+      : (twapTarget?.accountId ?? activeAccount.account?.id);
+  const preferredDbAccount =
+    sourceAccountOverride || twapTarget ? undefined : activeAccount.dbAccount;
+  const lookupDbAccount = usesIndexedAccountLookup
+    ? undefined
+    : preferredDbAccount;
+  const preferredDbAccountRef = useRef(preferredDbAccount);
+  preferredDbAccountRef.current = preferredDbAccount;
+  const accountIdForScope = usesIndexedAccountLookup
+    ? undefined
+    : (sourceAccountOverride?.accountId ?? activeAccount.account?.id);
+  const deriveTypeForScope = usesIndexedAccountLookup
+    ? undefined
+    : (sourceAccountOverride?.deriveType ?? activeAccount.deriveType);
+
   const shouldResolveTargetNetworkAccount = useMemo(() => {
     if (!tokenNetworkId || !activeAccount.ready) {
       return false;
     }
 
-    if (!activeAccount.indexedAccount?.id && !activeAccount.account?.id) {
+    if (!indexedAccountId && !activeAccount.account?.id) {
       return false;
     }
 
-    if (isAllNetwork) {
+    if (isAllNetwork || sourceAccountOverride || twapTarget) {
       return true;
     }
 
     return activeAccount.network?.id !== tokenNetworkId;
   }, [
     activeAccount.account?.id,
-    activeAccount.indexedAccount?.id,
     activeAccount.network?.id,
     activeAccount.ready,
+    indexedAccountId,
     isAllNetwork,
+    sourceAccountOverride,
     tokenNetworkId,
+    twapTarget,
   ]);
 
-  const validationScopeKey = useMemo(
+  const deriveRevision = useSwapNetworkDeriveTypeRevision(
+    usesIndexedAccountLookup ? tokenNetworkId : '',
+  );
+  const accountScopeKey = useMemo(
     () =>
       [
         tokenNetworkId,
-        activeAccount.wallet?.id ?? '',
-        activeAccount.indexedAccount?.id ?? '',
-        activeAccount.account?.id ?? '',
-        activeAccount.deriveType ?? '',
+        walletId ?? '',
+        indexedAccountId ?? '',
+        accountIdForScope ?? '',
+        deriveTypeForScope ?? '',
+        ...(sourceAccountOverride ? ['imported'] : []),
+        ...(twapTarget
+          ? ['twap', twapTarget.accountId, twapTarget.address]
+          : []),
       ].join('|'),
     [
-      activeAccount.account?.id,
-      activeAccount.deriveType,
-      activeAccount.indexedAccount?.id,
-      activeAccount.wallet?.id,
+      accountIdForScope,
+      deriveTypeForScope,
+      indexedAccountId,
+      sourceAccountOverride,
       tokenNetworkId,
+      twapTarget,
+      walletId,
     ],
   );
+  const lastDirectTargetAccountRef = useRef<{
+    key: string;
+    revision: number;
+    result: Omit<IResolvedSwapNetworkAccount, 'deriveType'> & {
+      deriveType?: IAccountDeriveTypes;
+    };
+  }>(undefined);
+  const previousDirect = lastDirectTargetAccountRef.current;
+  if (
+    !sourceAccountOverride &&
+    !twapTarget &&
+    !isAllNetwork &&
+    tokenNetworkId &&
+    activeAccount.network?.id === tokenNetworkId
+  ) {
+    const { account, deriveType } = activeAccount;
+    if (!activeAccount.ready || !account) {
+      lastDirectTargetAccountRef.current = undefined;
+    } else {
+      // A derive event can arrive before the selector has switched accounts.
+      // Do not stamp the previous address with the new revision.
+      const sameAddress =
+        previousDirect?.key === accountScopeKey &&
+        previousDirect.result.account?.id === account.id &&
+        previousDirect.result.deriveType === deriveType;
+      lastDirectTargetAccountRef.current = {
+        key: accountScopeKey,
+        revision: sameAddress ? previousDirect.revision : deriveRevision,
+        result: { account, deriveType },
+      };
+    }
+  } else if (previousDirect?.key !== accountScopeKey) {
+    lastDirectTargetAccountRef.current = undefined;
+  }
+  const direct = lastDirectTargetAccountRef.current;
+  const retainedTarget =
+    direct?.revision === deriveRevision ? direct.result : undefined;
+  // Keep a same-chain derivation change distinct even before the global
+  // notification arrives. An unrelated selector network never enters this key.
+  const lookupScopeKey = usesIndexedAccountLookup
+    ? `${accountScopeKey}|${deriveRevision}`
+    : accountScopeKey;
+  const validationScopeKey =
+    usesIndexedAccountLookup && retainedTarget
+      ? [
+          lookupScopeKey,
+          retainedTarget.account?.id,
+          retainedTarget.deriveType,
+        ].join('|')
+      : lookupScopeKey;
   const targetNetworkAccountResolveKey =
     shouldResolveTargetNetworkAccount && tokenNetworkId
-      ? validationScopeKey
+      ? lookupScopeKey
       : undefined;
+  const [stockFromAccountRefresh] = useSwapStockFromAccountRefreshAtom();
+  const retryRevision =
+    (type === ESwapDirectionType.FROM || !useRecipientAccount) &&
+    networkScope === 'trade' &&
+    targetNetworkAccountResolveKey &&
+    stockFromAccountRefresh?.scopeKey === targetNetworkAccountResolveKey
+      ? stockFromAccountRefresh.revision
+      : undefined;
+  // Creating an address on the target network leaves the selected source
+  // account, and so every input of the lookup below, unchanged: the lookup
+  // has to be told to run again.
+  const [accountsAddedRefresh, setAccountsAddedRefresh] = useState<{
+    key: string;
+    revision: number;
+  }>();
+  const accountsAddedRevision =
+    accountsAddedRefresh?.key === targetNetworkAccountResolveKey
+      ? accountsAddedRefresh?.revision
+      : undefined;
+  useEffect(() => {
+    if (!targetNetworkAccountResolveKey) return;
+    const onAccountsAdded = (
+      event: IAppEventBusPayload[EAppEventBusNames.AddDBAccountsToWallet],
+    ) => {
+      if (
+        isSwapTargetNetworkAccountAdded({
+          event,
+          walletId,
+          indexedAccountId,
+          networkId: tokenNetworkId,
+        })
+      ) {
+        setAccountsAddedRefresh((previous) => ({
+          key: targetNetworkAccountResolveKey,
+          revision: (previous?.revision ?? 0) + 1,
+        }));
+      }
+    };
+    appEventBus.on(EAppEventBusNames.AddDBAccountsToWallet, onAccountsAdded);
+    return () => {
+      appEventBus.off(EAppEventBusNames.AddDBAccountsToWallet, onAccountsAdded);
+    };
+  }, [
+    indexedAccountId,
+    targetNetworkAccountResolveKey,
+    tokenNetworkId,
+    walletId,
+  ]);
+
+  const directTargetAccountFallback =
+    targetNetworkAccountResolveKey &&
+    retryRevision === undefined &&
+    accountsAddedRevision === undefined &&
+    retainedTarget
+      ? {
+          key: targetNetworkAccountResolveKey,
+          status: 'resolved' as const,
+          result: retainedTarget,
+        }
+      : undefined;
+  const effectiveTargetNetworkAccountResolution =
+    targetNetworkAccountResolution?.key === targetNetworkAccountResolveKey
+      ? targetNetworkAccountResolution
+      : directTargetAccountFallback;
 
   const isAddressInfoReady = useMemo(() => {
     if (!activeAccount.ready) {
@@ -503,12 +887,13 @@ export function useSwapAddressInfo(
       return true;
     }
     return (
-      targetNetworkAccountResolution?.key === targetNetworkAccountResolveKey &&
-      targetNetworkAccountResolution.status === 'resolved'
+      effectiveTargetNetworkAccountResolution?.key ===
+        targetNetworkAccountResolveKey &&
+      effectiveTargetNetworkAccountResolution.status === 'resolved'
     );
   }, [
     activeAccount.ready,
-    targetNetworkAccountResolution,
+    effectiveTargetNetworkAccountResolution,
     targetNetworkAccountResolveKey,
   ]);
   // Address-only validation can continue after a terminal account lookup failure.
@@ -516,7 +901,15 @@ export function useSwapAddressInfo(
   const isRecipientValidationReady =
     activeAccount.ready &&
     (!targetNetworkAccountResolveKey ||
-      targetNetworkAccountResolution?.key === targetNetworkAccountResolveKey);
+      effectiveTargetNetworkAccountResolution?.key ===
+        targetNetworkAccountResolveKey);
+  const resolvedTargetAccount =
+    targetNetworkAccountResolveKey && isAddressInfoReady
+      ? effectiveTargetNetworkAccountResolution?.result
+      : undefined;
+  const accountForTargetNetwork = resolvedTargetAccount?.account;
+  const deriveTypeForTargetNetwork = resolvedTargetAccount?.deriveType;
+  const importedAccountInfo = resolvedTargetAccount?.importedAccountInfo;
 
   useEffect(() => {
     let cancelled = false;
@@ -527,39 +920,41 @@ export function useSwapAddressInfo(
       !tokenNetworkId ||
       !targetNetworkAccountResolveKey
     ) {
-      setAccountForTargetNetwork(undefined);
-      setDeriveTypeForTargetNetwork(undefined);
       setTargetNetworkAccountResolution(undefined);
       return;
     }
-    setDeriveTypeForTargetNetwork(undefined);
     setTargetNetworkAccountResolution(undefined);
 
     void (async () => {
       try {
-        const { account: targetAccount, deriveType: targetDeriveType } =
-          await resolveSwapTargetNetworkAccountOnce({
-            key: targetNetworkAccountResolveKey,
-            resolve: () =>
-              resolveSwapNetworkAccount({
-                accountId: activeAccount.account?.id,
-                indexedAccountId: activeAccount.indexedAccount?.id,
-                dbAccount: activeAccount.dbAccount,
-                networkId: tokenNetworkId,
-              }),
-          });
+        const result =
+          await resolveSwapTargetNetworkAccountOnce<IResolvedSwapNetworkAccount>(
+            {
+              // Join matching trade consumers even if the original lookup is still pending.
+              key: `${validationScopeKey}|${retryRevision ?? 0}|${accountsAddedRevision ?? 0}`,
+              resolve: () =>
+                sourceAccountOverride
+                  ? resolveImportedSwapSourceAccount(sourceAccountOverride)
+                  : resolveSwapNetworkAccount({
+                      accountId: preferredAccountId,
+                      indexedAccountId: twapTarget
+                        ? undefined
+                        : indexedAccountId,
+                      dbAccount:
+                        lookupDbAccount ?? preferredDbAccountRef.current,
+                      networkId: tokenNetworkId,
+                    }),
+            },
+          );
         if (!cancelled) {
-          setAccountForTargetNetwork(targetAccount);
-          setDeriveTypeForTargetNetwork(targetDeriveType);
           setTargetNetworkAccountResolution({
             key: targetNetworkAccountResolveKey,
             status: 'resolved',
+            result,
           });
         }
       } catch (_e) {
         if (!cancelled) {
-          setAccountForTargetNetwork(undefined);
-          setDeriveTypeForTargetNetwork(undefined);
           setTargetNetworkAccountResolution({
             key: targetNetworkAccountResolveKey,
             status: 'failed',
@@ -572,12 +967,17 @@ export function useSwapAddressInfo(
       cancelled = true;
     };
   }, [
-    activeAccount.account?.id,
-    activeAccount.dbAccount,
-    activeAccount.indexedAccount?.id,
+    indexedAccountId,
+    lookupDbAccount,
+    preferredAccountId,
+    retryRevision,
     shouldResolveTargetNetworkAccount,
+    sourceAccountOverride,
     targetNetworkAccountResolveKey,
     tokenNetworkId,
+    validationScopeKey,
+    twapTarget,
+    accountsAddedRevision,
   ]);
 
   const [swapToAnotherAccountAddressAtom] =
@@ -590,8 +990,12 @@ export function useSwapAddressInfo(
       accountInfo: IAccountSelectorActiveAccountInfo | undefined;
       activeAccount: IAccountSelectorActiveAccountInfo | undefined;
       isAddressInfoReady: boolean;
+      isImportedSourceAccountUnresolved?: boolean;
       isRecipientValidationReady: boolean;
+      // The receive address is one the user enters, not one of this wallet's.
+      usesCustomRecipient: boolean;
       validationScopeKey: string;
+      targetNetworkAccountResolveKey?: string;
     } = {
       networkId: undefined,
       deriveType: shouldResolveTargetNetworkAccount
@@ -602,14 +1006,57 @@ export function useSwapAddressInfo(
       activeAccount: undefined,
       isAddressInfoReady,
       isRecipientValidationReady,
+      usesCustomRecipient:
+        type === ESwapDirectionType.TO && useRecipientAccount,
+      targetNetworkAccountResolveKey,
       validationScopeKey,
     };
+    // Never substitute the wallet's preferred derivation for the order owner.
+    if (twapTarget) {
+      const ownerIndex = orderAccountId
+        ? accountForTargetNetwork?.indexedAccountId
+        : funding?.indexedAccountId;
+      const sameWallet = ownerIndex
+        ? indexedAccountId === ownerIndex
+        : !indexedAccountId &&
+          (activeAccount.dbAccount?.id ?? activeAccount.account?.id) ===
+            (orderAccountId ?? funding?.otherWalletTypeAccountId);
+      if (
+        !sameWallet ||
+        !matchesTwapFundingAccount(accountForTargetNetwork, twapTarget)
+      ) {
+        return {
+          ...res,
+          isAddressInfoReady: false,
+          isRecipientValidationReady: false,
+        };
+      }
+    }
+    if (sourceAccountOverride) {
+      // The selected spend address is scoped to this form. Keep the preferred
+      // address out of balance, quote, and build inputs while resolving it.
+      const source = importedAccountInfo ?? {
+        ...activeAccount,
+        account: undefined,
+        dbAccount: undefined,
+        deriveInfo: undefined,
+        deriveType: sourceAccountOverride.deriveType,
+      };
+      return {
+        ...res,
+        networkId: importedAccountInfo?.network?.id,
+        address: importedAccountInfo?.account?.addressDetail?.address,
+        accountInfo: source,
+        activeAccount: source,
+        isImportedSourceAccountUnresolved: !isAddressInfoReady,
+      };
+    }
     // Keep the confirmed custom recipient even when cross-chain TO account
     // resolution has not materialized a network account yet.
     // Native LIMIT has a separate Pro account path; preserve its existing
     // recipient selection until quote and build share the same account source.
     const shouldUseCustomRecipient =
-      useCustomRecipientAddress &&
+      useTradeRecipientAddress &&
       (focusSwapPro ||
         networkScope === 'selector' ||
         Boolean(tokenNetworkId)) &&
@@ -693,7 +1140,7 @@ export function useSwapAddressInfo(
     }
 
     if (
-      useCustomRecipientAddress &&
+      useTradeRecipientAddress &&
       !focusSwapPro &&
       networkScope === 'trade' &&
       type === ESwapDirectionType.TO &&
@@ -737,7 +1184,13 @@ export function useSwapAddressInfo(
       });
       return {
         ...res,
-        address: resolvedAccount?.addressDetail?.address,
+        address:
+          isXmrSwapNetwork(tokenNetworkId) &&
+          !hasXmrMainnetPrimaryAddressShape(
+            resolvedAccount?.addressDetail?.address,
+          )
+            ? undefined
+            : resolvedAccount?.addressDetail?.address,
         // Keep the token network and the resolved account aligned so the
         // inline recipient badge matches the modal parser result.
         networkId: tokenNetworkId || activeAccount.network?.id,
@@ -769,7 +1222,7 @@ export function useSwapAddressInfo(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     type,
-    useCustomRecipientAddress,
+    useTradeRecipientAddress,
     focusSwapPro,
     networkScope,
     swapToAnotherAccountSwitchOn,
@@ -780,8 +1233,15 @@ export function useSwapAddressInfo(
     isAllNetwork,
     accountForTargetNetwork,
     deriveTypeForTargetNetwork,
+    importedAccountInfo,
+    sourceAccountOverride,
+    twapTarget,
+    orderAccountId,
+    funding,
+    indexedAccountId,
     isAddressInfoReady,
     isRecipientValidationReady,
+    targetNetworkAccountResolveKey,
     validationScopeKey,
     tokenNetworkId,
     currentSelectNetwork?.networkId,
@@ -793,67 +1253,61 @@ export function useSwapAddressInfo(
 export function useSwapRecipientAddressInfo(enable: boolean) {
   const swapToAddressInfo = useSwapAddressInfo(ESwapDirectionType.TO);
   const [toToken] = useSwapSelectToTokenAtom();
-  const [{ swapToAnotherAccountSwitchOn }] = useSettingsAtom();
+  const [swapToAnotherAccountSwitchOn] = useSwapToAnotherAccountSwitch();
   const [swapToAnotherAddressInfo] = useSwapToAnotherAccountAddressAtom();
 
-  const getToAddressAccountInfos = usePromiseResult(
+  const { address, networkId } = swapToAnotherAddressInfo;
+  const { result: lookup } = usePromiseResult(
     async () => {
-      if (!enable) {
+      if (!enable || !networkId || !address) {
         return undefined;
       }
-
-      if (
-        swapToAnotherAddressInfo.networkId &&
-        swapToAnotherAddressInfo.address
-      ) {
-        const res =
-          await backgroundApiProxy.serviceAccount.getAccountNameFromAddress({
-            networkId: swapToAnotherAddressInfo.networkId,
-            address: swapToAnotherAddressInfo.address,
-          });
-        if (res.length > 0) {
-          return res[0];
-        }
-      }
+      const names =
+        await backgroundApiProxy.serviceAccount.getAccountNameFromAddress({
+          networkId,
+          address,
+        });
+      return { networkId, address, account: names[0] };
     },
-    [
-      enable,
-      swapToAnotherAddressInfo.address,
-      swapToAnotherAddressInfo.networkId,
-    ],
-    {},
+    [enable, address, networkId],
+    { undefinedResultIfError: true },
   );
+  // The last answer stays until the next one arrives, so it may still be about
+  // the previous recipient.
+  const currentLookup =
+    lookup?.address === address && lookup?.networkId === networkId
+      ? lookup
+      : undefined;
 
   if (
     enable &&
     shouldShowSwapRecipientAddressInfo({
       swapToAnotherAccountSwitchOn,
-      selectedRecipientAddress: swapToAnotherAddressInfo.address,
-      selectedRecipientNetworkId: swapToAnotherAddressInfo.networkId,
+      selectedRecipientAddress: address,
+      selectedRecipientNetworkId: networkId,
       toTokenNetworkId: toToken?.networkId,
       toAddressNetworkId: swapToAddressInfo.networkId,
     })
   ) {
-    const isRecipientExternalAccount =
-      swapToAnotherAddressInfo.accountInfo?.account?.address !==
-        swapToAnotherAddressInfo.address && !getToAddressAccountInfos.result;
+    const { accountInfo } = swapToAnotherAddressInfo;
+    const isSelectedAccount = accountInfo?.account?.address === address;
 
     return {
-      accountInfo:
-        swapToAnotherAddressInfo.accountInfo?.account?.address ===
-        swapToAnotherAddressInfo.address
-          ? {
-              walletName: swapToAnotherAddressInfo.accountInfo?.wallet?.name,
-              accountName: swapToAnotherAddressInfo.accountInfo?.accountName,
-              accountId: swapToAnotherAddressInfo.accountInfo?.account?.id,
-            }
-          : getToAddressAccountInfos.result,
+      accountInfo: isSelectedAccount
+        ? {
+            walletName: accountInfo?.wallet?.name,
+            accountName: accountInfo?.accountName,
+            accountId: accountInfo?.account?.id,
+          }
+        : currentLookup?.account,
       showAddress: accountUtils.shortenAddress({
-        address: swapToAnotherAddressInfo.address,
+        address,
         leadingLength: 6,
         trailingLength: 6,
       }),
-      isExtAccount: isRecipientExternalAccount,
+      // Unknown until the lookup of this address has answered.
+      isExtAccount:
+        !isSelectedAccount && !!currentLookup && !currentLookup.account,
     };
   }
 }

@@ -170,6 +170,8 @@ export type IDecodedTx = {
 
   tokenIdOnNetwork?: string; // indicates this tx belongs to which token
   nativeAmount?: string;
+  /** Account net amount reported by indexed UTXO history before display projection. */
+  utxoNetAmount?: string;
   nativeAmountValue?: string;
   riskyLevel?: number;
   /** Setup with no principal movement; the vault ignores native amount updates for it. */
@@ -182,6 +184,7 @@ export type IDecodedTx = {
   originalTxId?: string; // for ton
 
   // for signature confirm page display
+  showRawTxOnConfirm?: boolean;
   txDisplay?: ISignatureConfirmDisplay;
   txParseType?: EParseTxType;
   txABI?: ITransactionData;
@@ -194,6 +197,9 @@ export type IDecodedTx = {
 
   isPsbt?: boolean;
   isCustomHexData?: boolean;
+  // It gives another address control of the account or of one of its token accounts (Tron's permission update,
+  // Solana's assign or token-account owner change). The server reads neither.
+  handsOverAccount?: boolean;
 };
 
 export type IDecodedTxActionBase = {
@@ -220,9 +226,16 @@ export type IDecodedTxShieldedEndpoint = {
 export type IDecodedTxTransferInfo = {
   from: string;
   to: string;
+  // UTXO: asm of the output script when it has no address form (pay-to-pubkey,
+  // bare multisig, non-standard). `to` is empty for such an output.
+  toScript?: string;
   shieldedFrom?: IDecodedTxShieldedEndpoint;
   shieldedTo?: IDecodedTxShieldedEndpoint;
   amount: string;
+  // Gross amount of a verified self-transfer, used only on the confirmation screen.
+  selfTransferDisplayAmount?: string;
+  // Original indexer quantity, before applying a display multiplier.
+  rawAmount?: string;
   icon: string;
   name: string;
   symbol: string;

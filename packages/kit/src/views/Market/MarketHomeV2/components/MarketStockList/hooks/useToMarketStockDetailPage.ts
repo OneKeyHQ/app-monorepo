@@ -4,17 +4,16 @@ import { type RouteProp, useRoute } from '@react-navigation/native';
 
 import type { IPageNavigationProp } from '@onekeyhq/components';
 import {
-  ESplitViewType,
   rootNavigationRef,
   switchTabAsync,
   useIsModalPage,
   useMedia,
-  useSplitViewType,
 } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useTokenDetailActions } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
 import { preloadMarketDetailV2Page } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPagePreload';
 import { buildMarketStockDetailPreview } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPreview';
+import { useMarketSideListOptions } from '@onekeyhq/kit/src/views/Market/MarketTabLayout/MarketTwoColumnContext';
 import {
   buildReplacedMarketDetailParams,
   getCurrentMarketStockDetailRoute,
@@ -22,10 +21,6 @@ import {
   prepareMarketDetailTabBarTransition,
   replaceFocusedMarketDetailRoute,
 } from '@onekeyhq/kit/src/views/Market/utils/marketDetailNavigation';
-import {
-  EAppEventBusNames,
-  appEventBus,
-} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -121,8 +116,10 @@ export function shouldRetainCurrentStockTokenDetail({
 }
 
 export function useToMarketStockDetailPage(
-  options?: IUseToMarketStockDetailPageOptions,
+  hookOptions?: IUseToMarketStockDetailPageOptions,
 ) {
+  const options: IUseToMarketStockDetailPageOptions | undefined =
+    useMarketSideListOptions(hookOptions);
   const navigation =
     useAppNavigation<IPageNavigationProp<ITabMarketParamList>>();
   const currentRoute = useRoute<RouteProp<ITabMarketParamList>>();
@@ -132,7 +129,6 @@ export function useToMarketStockDetailPage(
       ? currentRoute.params.stockId
       : undefined;
   const tokenDetailActions = useTokenDetailActions();
-  const splitViewType = useSplitViewType();
   const isModalPage = useIsModalPage();
   const media = useMedia();
   const preloadLayout =
@@ -188,14 +184,22 @@ export function useToMarketStockDetailPage(
           nextStockId: stockId,
           replaceCurrentDetail: options?.replaceCurrentDetail,
         });
-      const preloadPromise = preloadMarketDetailV2Page({
-        includeBodyModules: true,
-        includeHeavyModules: true,
-        isStockRoute: true,
-        layout: preloadLayout,
-      });
-      if (platformEnv.isNative) {
-        await preloadPromise;
+      const entryFrom = stockPreview?.from ?? options?.from;
+      const shouldSkipListDetailPreload =
+        platformEnv.isNative &&
+        !platformEnv.isNativeIOSPad &&
+        entryFrom === EEnterWay.MarketList &&
+        !options?.replaceCurrentDetail;
+      if (!shouldSkipListDetailPreload) {
+        const preloadPromise = preloadMarketDetailV2Page({
+          includeBodyModules: true,
+          includeHeavyModules: true,
+          isStockRoute: true,
+          layout: preloadLayout,
+        });
+        if (platformEnv.isNative) {
+          await preloadPromise;
+        }
       }
 
       if (!isCurrentRequest()) return false;
@@ -218,16 +222,6 @@ export function useToMarketStockDetailPage(
           networkId: stockPreview?.networkId ?? '',
           isNative: stockTokenParams?.isNative,
         });
-      }
-
-      if (
-        splitViewType !== ESplitViewType.UNKNOWN &&
-        !options?.replaceCurrentDetail
-      ) {
-        appEventBus.emit(
-          EAppEventBusNames.CleanTokenDetailInTabletDetailView,
-          undefined,
-        );
       }
 
       if (
@@ -257,7 +251,6 @@ export function useToMarketStockDetailPage(
         return true;
       }
 
-      const entryFrom = stockPreview?.from ?? options?.from;
       const entryCategoryParams = options?.entryCategory
         ? { entryCategory: options.entryCategory }
         : undefined;
@@ -375,7 +368,6 @@ export function useToMarketStockDetailPage(
       options?.from,
       options?.entryCategory,
       preloadLayout,
-      splitViewType,
       tokenDetailActions,
     ],
   );

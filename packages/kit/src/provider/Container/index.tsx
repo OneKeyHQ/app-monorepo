@@ -1,15 +1,13 @@
-import { Suspense, lazy, useEffect } from 'react';
+import { Suspense, lazy } from 'react';
 
 import { RootSiblingParent } from 'react-native-root-siblings';
 
-import { ESplitViewType, SplitViewContext } from '@onekeyhq/components';
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
-import { setSplitViewLayoutDisabled } from '@onekeyhq/shared/src/modules/DualScreenInfo';
 import { debugLandingLog } from '@onekeyhq/shared/src/performance/init';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import useAppNavigation from '../../hooks/useAppNavigation';
-import { useShouldUseSplitView } from '../../hooks/useShouldUseSplitView';
+import { useColdStart } from '../../routes/config/coldStartOnboardingState';
 import { JotaiContextRootProvidersAutoMount } from '../../states/jotai/utils/JotaiContextStoreMirrorTracker';
 import { Bootstrap } from '../Bootstrap';
 
@@ -36,13 +34,12 @@ import { LocalSecretEnvelopeErrorDialogContainer } from './LocalSecretEnvelopeEr
 import { MarketWidgetSync } from './MarketWidgetSync';
 import { NavigationContainer } from './NavigationContainer';
 import PageTrackerContainer from './PageTrackerContainer';
+import { PerpsFloatingChartContainer } from './PerpsFloatingChartContainer';
 import { PerpsUnifoldDepositTerminalDeliveryContainer } from './PerpsUnifoldDepositTerminalDeliveryContainer';
 import { PrevCheckBeforeSendingContainer } from './PrevCheckBeforeSendingContainer';
 import { PrimeGlobalEffectLazy } from './PrimeGlobalEffectLazy';
 import { PrimeLoginContainerLazy } from './PrimeLoginContainer';
 import { RookieShareContainerLazy } from './RookieShareContainer/Lazy';
-import { SplitViewPerpTabSync } from './SplitViewPerpTabSync';
-import { TableSplitViewContainer } from './TableSplitViewContainer';
 import { ThirdPartyHardwareUiStateContainerLazy } from './ThirdPartyHardwareUiStateContainer/Lazy';
 import { VerifyTxContainer } from './VerifyTxContainer';
 import { WalletBackupPreCheckContainerLazy } from './WalletBackupPreCheckContainerLazy';
@@ -73,8 +70,13 @@ function GlobalRootAppNavigationUpdate() {
 }
 
 function DetailRouter() {
+  const coldStart = useColdStart();
   return (
-    <NavigationContainer>
+    <NavigationContainer
+      seedColdStartOnboarding={
+        coldStart?.state.phase === 'waiting-for-onboarding'
+      }
+    >
       <InAppNotification />
       <GlobalRootAppNavigationUpdate />
       <JotaiContextRootProvidersAutoMount />
@@ -108,6 +110,7 @@ function DetailRouter() {
       <PageTrackerContainer />
       <ErrorToastContainer />
       <PerpsUnifoldDepositTerminalDeliveryContainer />
+      <PerpsFloatingChartContainer />
       <GlobalErrorHandlerContainer />
       <ForceFirmwareUpdateContainer />
       <ColdStartByNotification />
@@ -121,48 +124,9 @@ function DetailRouter() {
   );
 }
 
-function MainRouter() {
-  return <NavigationContainer />;
-}
-
-const splitMainViewContext = { viewType: ESplitViewType.MAIN };
-const splitSubViewContext = { viewType: ESplitViewType.SUB };
-
 export function Container() {
   if (process.env.NODE_ENV !== 'production') {
     debugLandingLog('Container render');
-  }
-  const shouldUseSplitView = useShouldUseSplitView();
-
-  // Tell the dual-screen width helper whether the app is rendering as a single
-  // logical pane. Without this, a foldable Android in spanning mode would
-  // always halve the tab-container width even after the user disabled the
-  // split-view setting — leaving Wallet/Home content stuck on the left half.
-  useEffect(() => {
-    setSplitViewLayoutDisabled(!shouldUseSplitView);
-  }, [shouldUseSplitView]);
-
-  if (shouldUseSplitView) {
-    return (
-      <RootSiblingParent>
-        <AppLockBoundary>
-          <GlobalWalletConnectModalContainer />
-          <TableSplitViewContainer
-            mainRouter={
-              <SplitViewContext.Provider value={splitMainViewContext}>
-                <MainRouter />
-              </SplitViewContext.Provider>
-            }
-            detailRouter={
-              <SplitViewContext.Provider value={splitSubViewContext}>
-                <DetailRouter />
-              </SplitViewContext.Provider>
-            }
-          />
-          <SplitViewPerpTabSync />
-        </AppLockBoundary>
-      </RootSiblingParent>
-    );
   }
   return (
     <RootSiblingParent>

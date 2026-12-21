@@ -15,6 +15,7 @@ import type { ListItem } from '../ListItem';
 
 type IProps = {
   decodedTx: IDecodedTx;
+  isIndexedHistory?: boolean;
   componentType?: ETxActionComponentType;
   nativeTokenTransferAmountToUpdate?: string;
   showIcon?: boolean;
@@ -31,6 +32,7 @@ type IProps = {
 function TxActionsListView(props: IProps) {
   const {
     decodedTx,
+    isIndexedHistory,
     componentType = ETxActionComponentType.ListView,
     componentProps,
     nativeTokenTransferAmountToUpdate,
@@ -59,6 +61,7 @@ function TxActionsListView(props: IProps) {
       key={decodedTx.txid}
       action={action}
       decodedTx={decodedTx}
+      isIndexedHistory={isIndexedHistory}
       tableLayout={tableLayout}
       componentProps={componentProps}
       showIcon={showIcon}

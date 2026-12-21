@@ -1,5 +1,6 @@
 import { HardwareErrorCode } from '@onekeyfe/hd-shared';
 
+import { appLocale } from '../../locale/appLocale';
 import platformEnv from '../../platformEnv';
 import {
   BleDeviceBondedCanceled,
@@ -51,6 +52,28 @@ describe('isOneKeyHardwareError', () => {
       });
     },
   );
+
+  it('populates localized message for WebUSB access error when locale messages are loaded', () => {
+    const originalIsJest = platformEnv.isJest;
+    const formatMessageSpy = jest
+      .spyOn(appLocale.intl, 'formatMessage')
+      .mockReturnValue('Please reconnect the USB and try again');
+
+    try {
+      (platformEnv as { isJest: boolean }).isJest = false;
+      const error = convertDeviceError({
+        code: ONEKEY_WEBUSB_DEVICE_ACCESS_ERROR_CODE,
+        error: 'Native WebUSB transferOut failed',
+      });
+      expect(error.key).toBe('global.connection_failed_usb_help_text');
+      expect(error.message).toBe('Please reconnect the USB and try again');
+      expect(error.message).not.toContain('Unknown Onekey Internal Error');
+      expect(error.message).not.toContain('Native WebUSB transferOut failed');
+    } finally {
+      (platformEnv as { isJest: boolean }).isJest = originalIsJest;
+      formatMessageSpy.mockRestore();
+    }
+  });
 
   it.each([
     HardwareErrorCode.TransportProtocolProbeFailed,

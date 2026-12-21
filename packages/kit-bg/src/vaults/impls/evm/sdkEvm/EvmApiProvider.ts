@@ -597,6 +597,12 @@ class EvmApiProvider extends BaseApiProvider {
     params: IServerGasLimitParams,
   ): Promise<IServerGasLimitResponse> {
     const encodedTx = params.encodedTx as IEncodedTxEvm;
+    if (encodedTx?.txType === 4) {
+      // An unsigned authorization cannot be simulated by eth_estimateGas.
+      throw new OneKeyLocalError(
+        'Custom RPC cannot estimate unsigned EIP-7702 authorizations',
+      );
+    }
     const accessList = getEvmAccessListForChain({
       accessList: encodedTx?.accessList,
       chainId: networkUtils.getNetworkChainId({ networkId: params.networkId }),

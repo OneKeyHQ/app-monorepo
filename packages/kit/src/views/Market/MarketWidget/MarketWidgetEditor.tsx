@@ -2,12 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useNavigationState, usePreventRemove } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
-import { FlatList } from 'react-native';
+import { SectionList } from 'react-native';
 
 import {
-  Alert,
   Empty,
   HeaderIconButton,
+  Notice,
   Page,
   ScrollView,
   SearchBar,
@@ -31,11 +31,13 @@ import type {
   IMarketWidgetSource,
 } from '@onekeyhq/shared/src/modules/MarketWidget/types';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { shouldShowMarketWidgetBindingHint } from '@onekeyhq/shared/src/utils/marketWidgetUtils';
 
 import {
   getMarketWidgetAddressCollisions,
   getMarketWidgetAssetKey,
-  getMarketWidgetAssetSearchText,
+  getMarketWidgetAssetLogoUrls,
+  getMarketWidgetAssetSections,
   getMarketWidgetAssetSubtitle,
   getMarketWidgetAssetTitle,
   getMarketWidgetDisplayAsset,
@@ -188,34 +190,24 @@ const MarketWidgetEditorForm = ({
           kind,
         }),
     );
-  const visibleAssets = useMemo(() => {
-    const normalized = query.trim();
-    const search = normalized.toLowerCase();
-    const remote =
-      search && normalized === editor.searchQuery
-        ? editor.state?.searchResults
-        : undefined;
-    const candidates = [
-      ...(editor.state?.[source] ?? []),
-      ...(search && source === 'hot' && !remote
-        ? (editor.state?.searchAssets ?? [])
-        : []),
-    ].filter(
-      (item) =>
-        !search || getMarketWidgetAssetSearchText(item).includes(search),
-    );
-    const seen = new Set<string>();
-    return [...candidates, ...(remote ?? [])].filter((item) => {
-      const key = getMarketWidgetAssetKey(item);
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-  }, [editor.state, editor.searchQuery, query, source]);
+  const assetSections = useMemo(
+    () =>
+      getMarketWidgetAssetSections({
+        state: editor.state,
+        source,
+        query,
+        searchQuery: editor.searchQuery,
+      }),
+    [editor.state, editor.searchQuery, query, source],
+  );
 
   const addressCollisions = useMemo(
-    () => getMarketWidgetAddressCollisions([...visibleAssets, ...displaySlots]),
-    [visibleAssets, displaySlots],
+    () =>
+      getMarketWidgetAddressCollisions([
+        ...assetSections.flatMap((section) => section.data),
+        ...displaySlots,
+      ]),
+    [assetSections, displaySlots],
   );
   const closePicker = useCallback(() => {
     cancelDraft();
@@ -306,8 +298,18 @@ const MarketWidgetEditorForm = ({
 
   const isReady = !!editor.state && !editor.privacyMasked;
   const showFooter = isReady && !isPickingAsset;
+  const showBindingHint = shouldShowMarketWidgetBindingHint({
+    isNativeIOS: Boolean(platformEnv.isNativeIOS),
+    kind,
+    routeProfileId,
+    editorSession,
+    instanceNumber: settings?.instanceNumber,
+    unboundCounts: editor.state?.unboundCounts,
+  });
   let title = kind === 'single' ? copy.singleCoin : copy.marketList;
   if (isPickingAsset) title = copy.coin;
+  else if (settings?.instanceNumber)
+    title = `${title} #${settings.instanceNumber}`;
   return (
     <Page scrollEnabled={false}>
       <Page.Header
@@ -338,8 +340,26 @@ const MarketWidgetEditorForm = ({
                 onChangeText={setQuery}
               />
             </YStack>
-            <FlatList
-              data={visibleAssets}
+            <SectionList
+              sections={assetSections}
+              stickySectionHeadersEnabled={false}
+              renderSectionHeader={({ section }) =>
+                section.key === 'all' ? null : (
+                  <SizableText
+                    px="$5"
+                    py="$2"
+                    size="$headingSm"
+                    color="$textSubdued"
+                  >
+                    {intl.formatMessage({
+                      id:
+                        section.key === 'stocks'
+                          ? ETranslations.perps_token_selector_stocks
+                          : ETranslations.global_universal_search_tabs_tokens,
+                    })}
+                  </SizableText>
+                )
+              }
               keyExtractor={getMarketWidgetAssetKey}
               keyboardShouldPersistTaps="handled"
               renderItem={({ item }) => (
@@ -348,7 +368,12 @@ const MarketWidgetEditorForm = ({
                   renderAvatar={
                     <Token
                       size="lg"
-                      tokenImageUri={item.logoURL}
+                      tokenImageUris={getMarketWidgetAssetLogoUrls({
+                        asset: item,
+                        state: editor.state,
+                        source,
+                        kind,
+                      })}
                       networkId={
                         item.kind === 'token' ? item.chainId : undefined
                       }
@@ -400,7 +425,7 @@ const MarketWidgetEditorForm = ({
               ListFooterComponent={
                 query &&
                 canSearchRemotely &&
-                visibleAssets.length > 0 &&
+                assetSections.length > 0 &&
                 editor.searchError ? (
                   <MarketWidgetStateView
                     privacyMasked={editor.privacyMasked}
@@ -419,6 +444,13 @@ const MarketWidgetEditorForm = ({
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={{ px: '$5', gap: '$5', pb: '$5' }}
           >
+            {showBindingHint ? (
+              <Notice
+                testID="market-widget-binding-hint"
+                type="info"
+                title={copy.bindingHint}
+              />
+            ) : null}
             {displaySlots.map((asset, index) => (
               <YStack key={index} gap="$2">
                 <SizableText size="$bodyMdMedium">
@@ -466,7 +498,7 @@ const MarketWidgetEditorForm = ({
               </YStack>
             ))}
             {saveError ? (
-              <Alert type="critical" description={saveError} />
+              <Notice type="critical" announce title={saveError} />
             ) : null}
           </ScrollView>
         ) : null}

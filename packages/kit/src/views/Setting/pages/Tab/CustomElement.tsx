@@ -52,6 +52,10 @@ import PasswordUpdateContainer from '@onekeyhq/kit/src/components/Password/conta
 import { SupportUnreadDot } from '@onekeyhq/kit/src/components/SupportUnreadDot';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useIntercomUnreadCount } from '@onekeyhq/kit/src/hooks/useIntercomUnreadCount';
+import {
+  setSidebarShowLabels,
+  useSidebarShowLabels,
+} from '@onekeyhq/kit/src/hooks/useSidebarShowLabels';
 import { TabFreezeOnBlurContext } from '@onekeyhq/kit/src/provider/Container/TabFreezeOnBlurContainer';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { openTravelModeSettingsWithAdmission } from '@onekeyhq/kit/src/utils/onboardingEntryGate';
@@ -212,6 +216,7 @@ export function LanguageListItem({
       onOpenChange={handleOpenChange}
       placement="bottom-end"
       searchable
+      fitSearchableSheet={platformEnv.isExtensionUiSidePanel}
       floatingPanelProps={{ maxHeight: SELECT_SEARCHABLE_PANEL_HEIGHT }}
       sheetProps={{
         snapPoints: [80],
@@ -1125,6 +1130,34 @@ export function HapticFeedbackListItem({
   );
 }
 
+export function SidebarLabelsListItem({
+  logItemClick,
+  analyticsSource,
+  ...props
+}: ICustomElementProps) {
+  const showLabels = useSidebarShowLabels();
+  const toggleSidebarLabels = useCallback(
+    (value: boolean) => {
+      maybeLogSettingsSearchResultClick({
+        source: analyticsSource,
+        logItemClick,
+      });
+      void setSidebarShowLabels(value, 'settingsPage');
+    },
+    [analyticsSource, logItemClick],
+  );
+  return (
+    <TabSettingsListItem {...props} userSelect="none">
+      <Switch
+        testID={SettingTestIDs.tabSidebarLabelsSwitch}
+        size={ESwitchSize.small}
+        value={showLabels}
+        onChange={toggleSidebarLabels}
+      />
+    </TabSettingsListItem>
+  );
+}
+
 export function BTCFreshAddressListItem({
   logItemClick,
   analyticsSource,
@@ -1191,48 +1224,6 @@ export function UseGasAccountByDefaultListItem({
           size={ESwitchSize.small}
           value={useGasAccountByDefault ?? true}
           onChange={toggleUseGasAccountByDefault}
-        />
-      </YStack>
-    </TabSettingsListItem>
-  );
-}
-
-export function SplitViewListItem({
-  logItemClick,
-  analyticsSource,
-  ...props
-}: ICustomElementProps) {
-  const [{ enableSplitView }] = useSettingsPersistAtom();
-  const checked = enableSplitView !== false;
-  const toggleSplitView = useCallback(
-    async (value: boolean) => {
-      if (value === checked) return;
-      maybeLogSettingsSearchResultClick({
-        source: analyticsSource,
-        logItemClick,
-      });
-      logSettingValueChanged({
-        itemId: 'split-view',
-        from: String(checked),
-        to: String(value),
-      });
-      await backgroundApiProxy.serviceSetting.setEnableSplitView(value);
-      // Layout swap requires a fresh app boot; small delay lets the Switch
-      // animate before the native restart kicks in.
-      setTimeout(() => {
-        void backgroundApiProxy.serviceApp.restartApp();
-      }, 200);
-    },
-    [analyticsSource, checked, logItemClick],
-  );
-  return (
-    <TabSettingsListItem {...props} userSelect="none">
-      <YStack alignSelf="stretch" justifyContent="center">
-        <Switch
-          testID={SettingTestIDs.tabSplitViewSwitch}
-          size={ESwitchSize.small}
-          value={checked}
-          onChange={toggleSplitView}
         />
       </YStack>
     </TabSettingsListItem>

@@ -1,9 +1,8 @@
 import {
   type ComponentProps,
-  type KeyboardEvent,
+  type ReactNode,
   useCallback,
   useEffect,
-  useId,
   useMemo,
   useState,
 } from 'react';
@@ -11,6 +10,7 @@ import {
 import { useIntl } from 'react-intl';
 
 import { SizableText, XStack, YStack, useMedia } from '@onekeyhq/components';
+import { TradingViewDesktopHeaderActionsContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopHeaderActionsContext';
 import { usePerpsLayoutStateAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
@@ -19,6 +19,8 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { PERP_LAYOUT_CONFIG } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 
 import { useActiveTradeDisplay } from '../../hooks/useActiveTradeDisplay';
+import { usePerpMarketTabList } from '../../hooks/usePerpMarketTabList';
+import { PerpTestIDs } from '../../testIDs';
 import { PerpCandles } from '../PerpCandles';
 import { PerpOrderBook } from '../PerpOrderBook';
 import {
@@ -31,6 +33,7 @@ import {
   PERP_MARKET_INFO_TAB_KEYS,
   PerpMarketDetailContent,
 } from './PerpMarketDetailContent';
+import { usePerpWorkspaceHeaderActions } from './usePerpWorkspaceHeaderActions';
 
 type IPerpMarketWorkspaceView =
   | 'chart'
@@ -41,78 +44,15 @@ type IPerpMarketWorkspaceView =
 
 const MARKET_BOOK_TABS = [
   { key: 'orderBook', translationId: ETranslations.perps_order_book },
-  { key: 'trades', translationId: ETranslations.swap_page_recent_trade },
+  { key: 'trades', translationId: ETranslations.perps_trades__title },
 ] as const;
 
-const WORKSPACE_VIEW_ITEMS: Array<{
-  key: IPerpMarketWorkspaceView;
-  translationId: ETranslations;
-}> = [
+const WORKSPACE_VIEW_ITEMS = [
   { key: 'chart', translationId: ETranslations.market_chart },
   ...MARKET_BOOK_TABS,
   { key: 'info', translationId: ETranslations.global_info },
   { key: 'funding', translationId: ETranslations.settings_data },
-];
-
-function useWorkspaceTabList(
-  selected: IPerpMarketWorkspaceView,
-  items: readonly { key: IPerpMarketWorkspaceView }[],
-) {
-  const id = useId();
-  const panelId = (key: IPerpMarketWorkspaceView) => `${id}-${key}-panel`;
-  const [focused, setFocused] = useState<IPerpMarketWorkspaceView>();
-  const hasFocusedTab = items.some((item) => item.key === focused);
-  useEffect(() => {
-    if (focused && !hasFocusedTab) setFocused(undefined);
-  }, [focused, hasFocusedTab]);
-
-  const getButtonProps = (key: IPerpMarketWorkspaceView) => ({
-    id: `${id}-${key}`,
-    'aria-controls': panelId(key),
-    tabIndex: (hasFocusedTab ? focused : selected) === key ? 0 : -1,
-    onFocus: () => setFocused(key),
-    onBlur: () => setFocused(undefined),
-    onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => {
-      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
-        return;
-      const index = items.findIndex((item) => item.key === key);
-      let nextIndex: number;
-      switch (event.key) {
-        case 'ArrowLeft':
-          nextIndex = (index + items.length - 1) % items.length;
-          break;
-        case 'ArrowRight':
-          nextIndex = (index + 1) % items.length;
-          break;
-        case 'Home':
-          nextIndex = 0;
-          break;
-        case 'End':
-          nextIndex = items.length - 1;
-          break;
-        default:
-          return;
-      }
-      event.preventDefault();
-      event.stopPropagation();
-      event.currentTarget.ownerDocument
-        .getElementById(`${id}-${items[nextIndex].key}`)
-        ?.focus();
-    },
-  });
-
-  return {
-    getButtonProps,
-    getPanelProps: (key: IPerpMarketWorkspaceView) =>
-      platformEnv.isNative
-        ? {}
-        : {
-            id: panelId(key),
-            role: 'tabpanel' as const,
-            'aria-labelledby': `${id}-${key}`,
-          },
-  };
-}
+] as const;
 
 function WorkspaceTabButton({
   active,
@@ -134,7 +74,12 @@ function WorkspaceTabButton({
       testID={testID}
       render={
         platformEnv.isNative ? undefined : (
-          <button type="button" aria-label={label} {...buttonProps} />
+          <button
+            type="button"
+            aria-label={label}
+            title={fullWidth ? label : undefined}
+            {...buttonProps}
+          />
         )
       }
       role="tab"
@@ -145,7 +90,7 @@ function WorkspaceTabButton({
       flexShrink={fullWidth ? 1 : 0}
       h="100%"
       p="$0"
-      px={fullWidth ? '$2' : '$0'}
+      px={fullWidth ? '$1' : '$0'}
       bg="transparent"
       alignItems="center"
       justifyContent="center"
@@ -179,7 +124,7 @@ function WorkspaceTabButton({
 
 const TRADES_TAB_GRACE_MS = 30_000;
 
-function supportsDesktopRecentTrades(mode: 'perp' | 'spot') {
+function supportsDesktopMarketBookTabs(mode: 'perp' | 'spot') {
   return mode === 'perp' && !!(platformEnv.isWeb || platformEnv.isDesktop);
 }
 
@@ -219,10 +164,10 @@ export function PerpDesktopOrderBookPanel({
   const { mode, coin } = useActiveTradeDisplay();
   const [activeTab, setActiveTab] =
     useState<(typeof MARKET_BOOK_TABS)[number]['key']>('orderBook');
-  const showTabs = supportsDesktopRecentTrades(mode);
-  const showTrades = showTabs && activeTab === 'trades';
-  const tabList = useWorkspaceTabList(
-    activeTab,
+  const showTabs = supportsDesktopMarketBookTabs(mode);
+  const selectedTab = showTabs ? activeTab : 'orderBook';
+  const tabList = usePerpMarketTabList(
+    selectedTab,
     showTabs ? MARKET_BOOK_TABS : [],
   );
   return (
@@ -236,14 +181,15 @@ export function PerpDesktopOrderBookPanel({
         px={showTabs ? '$0' : '$2'}
       >
         {showTabs ? (
-          MARKET_BOOK_TABS.map(({ key, translationId }) => (
+          MARKET_BOOK_TABS.map((item) => (
             <WorkspaceTabButton
-              key={key}
+              key={item.key}
               fullWidth
-              active={activeTab === key}
-              buttonProps={tabList.getButtonProps(key)}
-              label={intl.formatMessage({ id: translationId })}
-              onPress={() => setActiveTab(key)}
+              testID={`perp-desktop-book-tab-${item.key}`}
+              active={selectedTab === item.key}
+              buttonProps={tabList.getButtonProps(item.key)}
+              label={intl.formatMessage({ id: item.translationId })}
+              onPress={() => setActiveTab(item.key)}
             />
           ))
         ) : (
@@ -256,10 +202,10 @@ export function PerpDesktopOrderBookPanel({
         flex={1}
         minHeight={0}
         overflow="hidden"
-        display={showTrades ? 'none' : 'flex'}
+        display={selectedTab === 'orderBook' ? 'flex' : 'none'}
         {...(showTabs && tabList.getPanelProps('orderBook'))}
       >
-        {!showTrades ? (
+        {selectedTab === 'orderBook' ? (
           <PerpOrderBook initialOrderBookHeight={initialOrderBookHeight} />
         ) : null}
       </YStack>
@@ -268,10 +214,10 @@ export function PerpDesktopOrderBookPanel({
           flex={1}
           minHeight={0}
           overflow="hidden"
-          display={showTrades ? 'flex' : 'none'}
+          display={selectedTab === 'trades' ? 'flex' : 'none'}
           {...tabList.getPanelProps('trades')}
         >
-          <DesktopRecentTrades key={coin} selected={showTrades} />
+          <DesktopRecentTrades key={coin} selected={selectedTab === 'trades'} />
         </YStack>
       ) : null}
     </>
@@ -279,8 +225,10 @@ export function PerpDesktopOrderBookPanel({
 }
 
 export function PerpMarketWorkspacePanel({
+  headerLeading,
   onTouchScroll,
 }: {
+  headerLeading?: ReactNode;
   onTouchScroll?: (deltaY: number) => void;
 }) {
   const intl = useIntl();
@@ -290,10 +238,11 @@ export function PerpMarketWorkspacePanel({
     useState<IPerpMarketWorkspaceView>('chart');
   const [, setLayoutState] = usePerpsLayoutStateAtom();
   const { baseName, coin, displayName, mode } = useActiveTradeDisplay();
-  const showTradesTab = showOrderBookTab && supportsDesktopRecentTrades(mode);
+  const showPerpsBookTabs =
+    showOrderBookTab && supportsDesktopMarketBookTabs(mode);
   const visibleActiveView =
     (mode !== 'perp' && activeView === 'funding') ||
-    (!showTradesTab && activeView === 'trades') ||
+    (!showPerpsBookTabs && activeView === 'trades') ||
     (!showOrderBookTab && activeView === 'orderBook')
       ? 'chart'
       : activeView;
@@ -302,12 +251,18 @@ export function PerpMarketWorkspacePanel({
       WORKSPACE_VIEW_ITEMS.filter(
         (item) =>
           (item.key !== 'funding' || mode === 'perp') &&
-          (item.key !== 'trades' || showTradesTab) &&
+          (item.key !== 'trades' || showPerpsBookTabs) &&
           (item.key !== 'orderBook' || showOrderBookTab),
       ),
-    [mode, showOrderBookTab, showTradesTab],
+    [mode, showOrderBookTab, showPerpsBookTabs],
   );
-  const tabList = useWorkspaceTabList(visibleActiveView, workspaceViewItems);
+  const tabList = usePerpMarketTabList(visibleActiveView, workspaceViewItems);
+  // The chart's expand, floating window and split layout buttons sit at the
+  // end of the tabs, only while the chart is the view.
+  const chartActions = usePerpWorkspaceHeaderActions({
+    isShown: visibleActiveView === 'chart',
+    testID: PerpTestIDs.WorkspaceChartActions,
+  });
   const marketKey = useMemo(
     () => coin || displayName || baseName || 'unknown',
     [baseName, coin, displayName],
@@ -384,25 +339,30 @@ export function PerpMarketWorkspacePanel({
   return (
     <YStack flex={1} minHeight={0}>
       <XStack
-        role="tablist"
         h={PERP_LAYOUT_CONFIG.desktop.panelHeaderHeight}
         $platform-web={{ overflowX: 'auto', overflowY: 'hidden' }}
-        px="$5"
+        pl="$4"
+        // The icon button adds about 6px between its glyph and the right edge.
+        pr={visibleActiveView === 'chart' && chartActions.slot ? '$2.5' : '$4'}
         gap="$6"
         alignItems="stretch"
         borderBottomWidth="$px"
         borderBottomColor="$borderSubdued"
       >
-        {workspaceViewItems.map((item) => (
-          <WorkspaceTabButton
-            key={item.key}
-            testID={`perp-workspace-tab-${item.key}`}
-            active={visibleActiveView === item.key}
-            buttonProps={tabList.getButtonProps(item.key)}
-            label={intl.formatMessage({ id: item.translationId })}
-            onPress={() => handleChangeActiveView(item.key)}
-          />
-        ))}
+        {headerLeading}
+        <XStack role="tablist" gap="$6">
+          {workspaceViewItems.map((item) => (
+            <WorkspaceTabButton
+              key={item.key}
+              testID={`perp-workspace-tab-${item.key}`}
+              active={visibleActiveView === item.key}
+              buttonProps={tabList.getButtonProps(item.key)}
+              label={intl.formatMessage({ id: item.translationId })}
+              onPress={() => handleChangeActiveView(item.key)}
+            />
+          ))}
+        </XStack>
+        {chartActions.slot}
       </XStack>
 
       <YStack flex={1} minHeight={0} position="relative">
@@ -412,11 +372,15 @@ export function PerpMarketWorkspacePanel({
           display={visibleActiveView === 'chart' ? 'flex' : 'none'}
           {...tabList.getPanelProps('chart')}
         >
-          <PerpCandles
-            collapseChartExpandSignal={collapseChartExpandSignal}
-            isVisible={visibleActiveView === 'chart'}
-            onTouchScroll={onTouchScroll}
-          />
+          <TradingViewDesktopHeaderActionsContext.Provider
+            value={chartActions.renderActions}
+          >
+            <PerpCandles
+              collapseChartExpandSignal={collapseChartExpandSignal}
+              isVisible={visibleActiveView === 'chart'}
+              onTouchScroll={onTouchScroll}
+            />
+          </TradingViewDesktopHeaderActionsContext.Provider>
         </YStack>
 
         {showOrderBookTab ? (
@@ -431,7 +395,7 @@ export function PerpMarketWorkspacePanel({
           </YStack>
         ) : null}
 
-        {showTradesTab ? (
+        {showPerpsBookTabs ? (
           <YStack
             flex={1}
             minHeight={0}
@@ -444,7 +408,6 @@ export function PerpMarketWorkspacePanel({
             />
           </YStack>
         ) : null}
-
         {mode === 'perp' && (!platformEnv.isNative || shouldRenderFunding) ? (
           <YStack
             {...tabList.getPanelProps('funding')}
@@ -454,6 +417,7 @@ export function PerpMarketWorkspacePanel({
             inset={0}
             minHeight={0}
             opacity={isFundingActive ? 1 : 0}
+            collapsable={platformEnv.isNativeAndroid ? false : undefined}
             pointerEvents={isFundingActive ? 'auto' : 'none'}
             aria-hidden={!isFundingActive}
             accessibilityElementsHidden={!isFundingActive}

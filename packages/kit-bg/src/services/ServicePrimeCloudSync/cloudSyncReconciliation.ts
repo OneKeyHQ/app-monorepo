@@ -24,13 +24,24 @@ import type {
   ICloudSyncServerItem,
 } from '@onekeyhq/shared/types/prime/primeCloudSyncTypes';
 
-import { canArchiveForeignAccountCopy } from './cloudSyncCheckUtils';
+import {
+  canArchiveForeignAccountCopy,
+  isCloudSyncDeletionNewer,
+  isComparableCloudSyncDataTime,
+  isForeignCloudSyncDeletion,
+} from './cloudSyncCheckUtils';
 import cloudSyncItemBuilder from './cloudSyncItemBuilder';
 import {
+  PUBLIC_ACCOUNT_SNAPSHOT_PREFIX,
   getLocalPublicAccountWalletMatchKey,
   getPublicAccountWalletMatchKey,
   normalizePublicAccountSnapshotRecord,
 } from './publicAccountSnapshot';
+import {
+  WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX,
+  isWalletAccountsV4Payload,
+  parseWalletAccountsV4Record,
+} from './walletAccountsV4';
 
 import type { IWalletTieState } from './publicAccountSnapshotWriteGuard';
 import type ServicePrimeCloudSync from './ServicePrimeCloudSync';
@@ -175,6 +186,7 @@ export function classifyManualReconciliationTransport(
   const failure = error as {
     code?: string;
     className?: string;
+    message?: string;
     httpStatusCode?: number;
     response?: { status?: number };
   };
@@ -183,7 +195,9 @@ export function classifyManualReconciliationTransport(
   if (
     failure?.className === EOneKeyErrorClassNames.AxiosNetworkError ||
     failure?.code === 'ERR_NETWORK' ||
-    failure?.code === 'ETIMEDOUT'
+    failure?.code === 'ETIMEDOUT' ||
+    failure?.code === 'ECONNABORTED' ||
+    failure?.message === 'Cloud reconciliation request timed out'
   )
     return 'network-unavailable';
   if (status === 401) return 'session-unavailable';
@@ -267,6 +281,7 @@ export function summarizeReconciliationRound({
   onlyWalletVerificationDeferred,
   unknownTie,
   reportOriginalPartial,
+  hasUnresolvedCrossSpaceConflict,
   forceSceneReplay,
   networkRequests,
 }: {
@@ -276,6 +291,7 @@ export function summarizeReconciliationRound({
   onlyWalletVerificationDeferred: boolean;
   unknownTie: boolean;
   reportOriginalPartial: boolean;
+  hasUnresolvedCrossSpaceConflict?: boolean;
   forceSceneReplay: true | undefined;
   networkRequests: number;
 }) {
@@ -300,7 +316,10 @@ export function summarizeReconciliationRound({
   let status: ICloudSyncReconciliationPersistState['status'] = 'blocked';
   if (result.status === 'complete')
     status =
-      hasPendingAccountWork || unknownTie || reportOriginalPartial
+      hasPendingAccountWork ||
+      unknownTie ||
+      reportOriginalPartial ||
+      hasUnresolvedCrossSpaceConflict
         ? 'partial'
         : 'complete';
   else if (result.status === 'waiting' || result.status === 'cancelled')
@@ -500,10 +519,15 @@ async function findOpaqueAccountsWithoutLocalWallet({
               },
               syncCredential,
             });
-            const { rawKey, snapshot } =
-              normalizePublicAccountSnapshotRecord(rawDataJson);
-            if (sha512ProSync({ data: rawKey }) === wire.key)
-              walletKey = getPublicAccountWalletMatchKey(snapshot.wallet);
+            if (isWalletAccountsV4Payload(rawDataJson?.payload)) {
+              const { keyInfo } = parseWalletAccountsV4Record(rawDataJson);
+              if (keyInfo.key === wire.key) walletKey = keyInfo.walletMatchKey;
+            } else {
+              const { rawKey, snapshot } =
+                normalizePublicAccountSnapshotRecord(rawDataJson);
+              if (sha512ProSync({ data: rawKey }) === wire.key)
+                walletKey = getPublicAccountWalletMatchKey(snapshot.wallet);
+            }
           } catch {
             // Only verified records can clear previously recorded issues.
           }
@@ -531,8 +555,8 @@ async function findOpaqueAccountsWithoutLocalWallet({
 export const CLOUD_SYNC_RECONCILIATION_DEFAULT_LIMITS: ICloudSyncReconciliationLimits =
   {
     maxRequests: 8,
-    maxDurationMs: 20_000,
-    requestTimeoutMs: 10_000,
+    maxDurationMs: 60_000,
+    requestTimeoutMs: 30_000,
     maxItems: 500,
     maxResponseBytes: 1024 * 1024,
     maxSummaryBytes: 8 * 1024 * 1024,
@@ -886,16 +910,20 @@ export async function runCloudSyncReconciliation({
             'repeated-response',
             limits.blockedRetryDelayMs,
           );
+        const uploadKeys = [
+          ...response.obsoleted,
+          ...(adapter.getAdditionalUploadKeys?.(response) ?? []),
+        ];
         let uploaded = 0;
         let skipped = 0;
         let verificationDeferred = 0;
         let applied = 0;
         let skippedDownloads = 0;
         let hasApplyReceipt = false;
-        if (response.obsoleted.length) {
+        if (uploadKeys.length) {
           const receipt = await controlled(() =>
             adapter.uploadObsoleted({
-              keys: response.obsoleted,
+              keys: uploadKeys,
               response,
               signal: controller.signal,
             }),
@@ -911,8 +939,7 @@ export async function runCloudSyncReconciliation({
             !Number.isSafeInteger(verificationDeferred) ||
             verificationDeferred < 0 ||
             (!legacyResponseSeen && verificationDeferred > 0) ||
-            uploaded + skipped + verificationDeferred >
-              response.obsoleted.length
+            uploaded + skipped + verificationDeferred > uploadKeys.length
           )
             throw new ReconciliationStop('invalid-response');
           state.uploaded += uploaded;
@@ -976,11 +1003,10 @@ export async function runCloudSyncReconciliation({
         if (!verified || !contract || !contract.hasMore) {
           // A final check can still be followed by an incomplete upload. Verify
           // the remaining keys with a fresh check after the retry delay.
-          if (uploaded + skipped < response.obsoleted.length) {
+          if (uploaded + skipped < uploadKeys.length) {
             const onlyVerificationDeferred =
               verificationDeferred > 0 &&
-              uploaded + skipped + verificationDeferred ===
-                response.obsoleted.length;
+              uploaded + skipped + verificationDeferred === uploadKeys.length;
             return finish(
               progress || onlyVerificationDeferred ? 'waiting' : 'blocked',
               'upload-incomplete',
@@ -1115,6 +1141,7 @@ export async function runReconciliationApply({
   read,
   readWallets,
   onReceipt,
+  onTiming,
 }: {
   response: ICloudSyncCheckServerStatusResult;
   signal: AbortSignal;
@@ -1135,7 +1162,8 @@ export async function runReconciliationApply({
     | 'saveServerSyncItemsToLocal'
     | 'saveServerDeletedItemsToLocal'
     | 'getSyncManager'
-  >;
+  > &
+    Partial<Pick<ServicePrimeCloudSync, 'replayReconciledItemsToScene'>>;
   walletCheckOrigin: () => string | undefined;
   readIssues: () => Promise<
     | { spaceId: string; issues: Readonly<Record<string, string>> }
@@ -1147,6 +1175,10 @@ export async function runReconciliationApply({
   onReceipt: (
     receipt: Awaited<ReturnType<typeof readReconciliationApplyProgress>>,
   ) => void | Promise<void>;
+  onTiming?: (timing: {
+    dbWriteDurationMs?: number;
+    sceneSyncDurationMs?: number;
+  }) => void;
 }) {
   const operationIsCurrent = () => isCurrent() && !signal.aborted;
   if (!isCurrent() || signal.aborted)
@@ -1170,19 +1202,37 @@ export async function runReconciliationApply({
     checkRequestItems,
     () => !endpointChanged() && operationIsCurrent(),
   );
+  const useTwoStagePipeline = Boolean(service.replayReconciledItemsToScene);
+  const stageForeignAccountsByWireId = new Map<string, IDBCloudSyncItem>();
+  const stageCollisionCandidates: IDBCloudSyncItem[] = [];
   for (const serverItems of [diff, updated]) {
     if (!isCurrent() || signal.aborted)
       throw new OneKeyLocalError('Cloud sync was cancelled');
     if (serverItems.length)
       await service.saveServerSyncItemsToLocal({
         serverItems,
-        shouldSyncToScene: true,
+        // Stage 1: persist all ciphertexts to local sync store before scene replay.
+        shouldSyncToScene: !useTwoStagePipeline,
         syncCredential: credential,
         serverPwdHash: response.pwdHash,
         isCurrent: operationIsCurrent,
         onWalletNameHistoryDeferred,
         tieState,
         tieOrigin: walletCheckOrigin(),
+        onTiming,
+        ...(useTwoStagePipeline
+          ? {
+              onHandoffDetected: ({
+                foreignAccountsByWireId,
+                collisionCandidates,
+              }) => {
+                for (const [key, value] of foreignAccountsByWireId) {
+                  stageForeignAccountsByWireId.set(key, value);
+                }
+                stageCollisionCandidates.push(...collisionCandidates);
+              },
+            }
+          : {}),
       });
   }
   if (!isCurrent() || signal.aborted)
@@ -1198,12 +1248,35 @@ export async function runReconciliationApply({
     await service.saveServerDeletedItemsToLocal({
       deletedItemIds: bareDeletes,
       requestItems: checkRequestItems,
-      shouldSyncToScene: true,
+      shouldSyncToScene: !useTwoStagePipeline,
       syncCredential: credential,
       serverPwdHash: response.pwdHash,
       isCurrent: operationIsCurrent,
       tieState,
+      onTiming,
     });
+  // Stage 2: slice-yield async scene materialization after ciphertexts are durable.
+  if (
+    useTwoStagePipeline &&
+    (ids.length || stageCollisionCandidates.length) &&
+    isCurrent() &&
+    !signal.aborted
+  ) {
+    await service.replayReconciledItemsToScene?.({
+      ids,
+      syncCredential: credential,
+      isCurrent: operationIsCurrent,
+      onWalletNameHistoryDeferred,
+      tieState,
+      ...(stageForeignAccountsByWireId.size
+        ? { foreignAccountsByWireId: stageForeignAccountsByWireId }
+        : {}),
+      ...(stageCollisionCandidates.length
+        ? { collisionCandidates: stageCollisionCandidates }
+        : {}),
+      onTiming,
+    });
+  }
   const accountIssues = await readIssues();
   const issues =
     accountIssues?.spaceId === spaceId ? accountIssues.issues : undefined;
@@ -1238,31 +1311,211 @@ export async function readReconciliationFullSummary({
   spaceId,
   read,
   onItems,
+  knownAccountSyncKeys,
+  getKnownAccountSyncKeys,
 }: {
   signal: AbortSignal;
   isCurrent: () => boolean;
   spaceId: string;
   read: () => Promise<{ items: IDBCloudSyncItem[] }>;
   onItems: (items: IDBCloudSyncItem[]) => void;
+  knownAccountSyncKeys?: ReadonlySet<string>;
+  getKnownAccountSyncKeys?: () => ReadonlySet<string> | undefined;
 }) {
   if (!isCurrent() || signal.aborted)
     throw new OneKeyLocalError('Cloud sync was cancelled');
   const all = await read();
-  // An Account without ciphertext cannot satisfy a matching Cloud version.
-  const items = all.items.filter(
-    (item) =>
-      item.pwdHash === spaceId &&
-      !item.pendingPublicAccountDeletionAt &&
-      (item.dataType !== EPrimeCloudSyncDataType.Account ||
-        item.isDeleted ||
-        !!item.data),
-  );
+  const resolvedKnownKeys = getKnownAccountSyncKeys?.() ?? knownAccountSyncKeys;
+  // Exclude retired QrWallet records and legacy scattered v1/v2/v3 public
+  // account snapshots (including unowned rows downloaded with empty rawKey)
+  // from full check summaries; only wallet-accounts-v4 and watching/imported
+  // Account items participate.
+  const legacyScatteredPrefix = `${EPrimeCloudSyncDataType.Account} >> ${PUBLIC_ACCOUNT_SNAPSHOT_PREFIX}`;
+  const items = all.items.filter((item) => {
+    if (
+      item.pwdHash !== spaceId ||
+      item.pendingPublicAccountDeletionAt ||
+      item.dataType === EPrimeCloudSyncDataType.QrWallet ||
+      item.dataType === EPrimeCloudSyncDataType.IndexedAccount
+    ) {
+      return false;
+    }
+    if (item.dataType === EPrimeCloudSyncDataType.Account) {
+      if (!item.isDeleted && !item.data) return false;
+      if (
+        item.rawKey?.startsWith(legacyScatteredPrefix) &&
+        !item.rawKey.startsWith(WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX)
+      ) {
+        return false;
+      }
+      if (
+        !item.rawKey &&
+        item.serverUploaded &&
+        !item.localSceneUpdated &&
+        resolvedKnownKeys &&
+        !resolvedKnownKeys.has(item.id)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  });
   onItems(items);
   return items.map((item) => ({
     key: item.id,
     dataTimestamp: item.dataTime,
     dataType: item.dataType,
   }));
+}
+
+export function planCrossSpaceDeletionUploads({
+  response,
+  spaceId,
+  sources,
+}: {
+  response: ICloudSyncCheckServerStatusResult;
+  spaceId: string;
+  sources: ReadonlyMap<string, IDBCloudSyncItem>;
+}) {
+  const uploads = new Map<
+    string,
+    { source: IDBCloudSyncItem; outgoing: IDBCloudSyncItem }
+  >();
+  const blockedDownloads = new Set<string>();
+  if (!sources.size || response.pwdHash !== spaceId) {
+    return { uploads, blockedDownloads };
+  }
+
+  const wireItems = [...response.diff, ...response.updated];
+  const reported = new Set([...response.deleted, ...response.obsoleted]);
+  const duplicates = new Set<string>();
+  for (const item of wireItems) {
+    if (reported.has(item.key)) duplicates.add(item.key);
+    reported.add(item.key);
+  }
+  for (const wire of wireItems) {
+    const source = sources.get(wire.key);
+    if (
+      source &&
+      isForeignCloudSyncDeletion(source, spaceId) &&
+      !duplicates.has(wire.key) &&
+      wire.dataType === source.dataType &&
+      (wire.pwdHash || response.pwdHash) === spaceId &&
+      (wire.isDeleted === true || (wire.isDeleted === false && !!wire.data)) &&
+      isCloudSyncDeletionNewer(
+        source.dataTime,
+        cloudSyncUtils.normalizeDataTime(wire.dataTimestamp),
+      )
+    ) {
+      if (!source.localSceneUpdated) {
+        blockedDownloads.add(source.id);
+      } else {
+        uploads.set(source.id, {
+          source,
+          outgoing: {
+            ...source,
+            // Reuse the destination ciphertext for this record ID and type.
+            // The deletion flag and version are wire fields.
+            data: wire.data,
+            rawData: '',
+            dataTime: source.dataTime,
+            pwdHash: spaceId,
+            serverUploaded: false,
+          },
+        });
+      }
+    }
+  }
+  return { uploads, blockedDownloads };
+}
+
+export function planCrossSpaceLiveUploads({
+  response,
+  spaceId,
+  sources,
+}: {
+  response: ICloudSyncCheckServerStatusResult;
+  spaceId: string;
+  sources: ReadonlyMap<string, IDBCloudSyncItem>;
+}) {
+  const uploads = new Map<
+    string,
+    {
+      source: IDBCloudSyncItem;
+      checkedDeletion?: ICloudSyncServerItem;
+      dataTime?: number;
+    }
+  >();
+  const withheldDownloads = new Set<string>();
+  if (!sources.size || response.pwdHash !== spaceId) {
+    return { uploads, withheldDownloads };
+  }
+  const records = new Map<string, ICloudSyncServerItem | null>();
+  for (const item of [...response.diff, ...response.updated]) {
+    records.set(item.key, records.has(item.key) ? null : item);
+  }
+  const deleted = new Set(response.deleted);
+  const obsoleted = new Set(response.obsoleted);
+  for (const [id, source] of sources) {
+    const wire = records.get(id);
+    if (deleted.has(id)) {
+      // The probe omitted its timestamp. An ID-only reply cannot prove that
+      // the server's delete is newer or authorize a restoration.
+      withheldDownloads.add(id);
+    } else if (obsoleted.has(id) && !records.has(id)) {
+      uploads.set(id, { source });
+    } else if (
+      wire &&
+      !obsoleted.has(id) &&
+      wire.dataType === source.dataType &&
+      (wire.pwdHash || response.pwdHash) === spaceId
+    ) {
+      const cloudTime = cloudSyncUtils.normalizeDataTime(wire.dataTimestamp);
+      if (wire.isDeleted === true) {
+        const localTime = source.dataTime;
+        const deletionTime = wire.dataTimestamp;
+        const hasLocalTime = isComparableCloudSyncDataTime(localTime);
+        const hasDeletionTime = isComparableCloudSyncDataTime(deletionTime);
+        if (!hasLocalTime || !hasDeletionTime) {
+          withheldDownloads.add(id);
+          if (
+            hasLocalTime &&
+            (deletionTime === undefined ||
+              deletionTime === null ||
+              deletionTime === 0) &&
+            typeof wire.data === 'string'
+          ) {
+            uploads.set(id, {
+              source,
+              checkedDeletion: wire,
+              dataTime: localTime,
+            });
+          }
+        } else if (localTime >= deletionTime) {
+          withheldDownloads.add(id);
+          // Derive the retry value from the original live version, which
+          // remains in its source space until a cloud version is received.
+          const dataTime =
+            localTime === deletionTime ? localTime + 1 : localTime;
+          if (
+            isComparableCloudSyncDataTime(dataTime) &&
+            typeof wire.data === 'string'
+          ) {
+            uploads.set(id, { source, checkedDeletion: wire, dataTime });
+          }
+        }
+      } else if (
+        wire.isDeleted === false &&
+        isComparableCloudSyncDataTime(source.dataTime) &&
+        (!isComparableCloudSyncDataTime(cloudTime) ||
+          source.dataTime > cloudTime)
+      ) {
+        withheldDownloads.add(id);
+        uploads.set(id, { source });
+      }
+    }
+  }
+  return { uploads, withheldDownloads };
 }
 
 export async function runReconciliationObsoletedUpload({
@@ -1273,9 +1526,11 @@ export async function runReconciliationObsoletedUpload({
   credential,
   spaceId,
   getLatestItems,
+  readCheckedUploads,
   assertCredential,
   mutex,
   filter,
+  mergeV4BeforeUpload,
   upload,
   onWithheld,
   onFailure,
@@ -1285,6 +1540,7 @@ export async function runReconciliationObsoletedUpload({
   credential: ICloudSyncCredential;
   spaceId: string;
   getLatestItems: () => IDBCloudSyncItem[];
+  readCheckedUploads: () => Promise<IDBCloudSyncItem[]>;
   assertCredential: () => Promise<void>;
   mutex: Pick<import('async-mutex').Semaphore, 'runExclusive'>;
   filter: (input: {
@@ -1295,6 +1551,12 @@ export async function runReconciliationObsoletedUpload({
     onTimeout: (items: IDBCloudSyncItem[]) => void;
     onReadFailure: (item: IDBCloudSyncItem) => void;
   }) => Promise<IDBCloudSyncItem[]>;
+  mergeV4BeforeUpload?: (input: {
+    items: IDBCloudSyncItem[];
+    syncCredential: ICloudSyncCredential;
+    signal: AbortSignal;
+    isCurrent: () => boolean;
+  }) => Promise<IDBCloudSyncItem[]>;
   upload: ServicePrimeCloudSync['_callApiUploadItems'];
   onWithheld: () => void;
   onFailure: (result: IManualCloudSyncResult | undefined) => void;
@@ -1304,10 +1566,15 @@ export async function runReconciliationObsoletedUpload({
     throw new OneKeyLocalError('Cloud sync was cancelled');
   await assertCredential();
   const keySet = new Set(keys);
-  const localItems = getLatestItems().filter((item) => keySet.has(item.id));
   let skipped = 0;
   const deferredVerification = new Set<IDBCloudSyncItem>();
   const uploaded = await mutex.runExclusive(async () => {
+    const crossSpace = await readCheckedUploads();
+    if (!isCurrent() || signal.aborted)
+      throw new OneKeyLocalError('Cloud sync was cancelled');
+    const localItems = [...getLatestItems(), ...crossSpace].filter((item) =>
+      keySet.has(item.id),
+    );
     // Only the deployed legacy full compare has a one-pass completion
     // receipt. A bounded server needs its own pagination protocol for holds.
     const outgoing = response.reconciliation
@@ -1328,15 +1595,30 @@ export async function runReconciliationObsoletedUpload({
     skipped = withheld - deferredVerification.size;
     if (withheld > 0) onWithheld();
     if (withheld > 0 && !outgoing.length) return undefined;
+    const finalOutgoing =
+      outgoing.length && mergeV4BeforeUpload
+        ? await mergeV4BeforeUpload({
+            items: outgoing,
+            syncCredential: credential,
+            signal,
+            isCurrent,
+          })
+        : outgoing;
+    const mergeWithheld = outgoing.length - finalOutgoing.length;
+    if (mergeWithheld > 0) {
+      skipped += mergeWithheld;
+      onWithheld();
+      if (!finalOutgoing.length) return undefined;
+    }
     try {
       return await upload({
-        localItems: outgoing,
+        localItems: finalOutgoing,
         isFlush: false,
         lockItem: undefined,
         pwdHash: spaceId,
         setUndefinedTimeToNow: true,
         skipLastSyncTime: true,
-        requestOptions: { signal, timeout: 10_000 },
+        requestOptions: { signal, timeout: 30_000 },
       });
     } catch (error) {
       onFailure(classifyManualReconciliationTransport(error));

@@ -9,11 +9,12 @@ jest.mock('@onekeyhq/components', () => ({
   },
 }));
 
+const mockCheckStatus = jest.fn<Promise<void>, [unknown]>();
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceHyperliquid: {
-      checkPerpsAccountStatus: jest.fn(),
+      checkPerpsAccountStatus: (params: unknown) => mockCheckStatus(params),
     },
   },
 }));
@@ -30,7 +31,9 @@ jest.mock('@onekeyhq/shared/src/locale/appLocale', () => ({
 import { waitFor } from '@testing-library/react-native';
 
 import { Toast } from '@onekeyhq/components';
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { OneKeyLocalError, UserCancel } from '@onekeyhq/shared/src/errors';
+import { ThirdPartyUserRejected } from '@onekeyhq/shared/src/errors/errors/thirdPartyHardwareErrors';
+import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { hyperLiquidErrorResolver } from '@onekeyhq/shared/src/utils/hyperLiquidErrorResolver';
 
@@ -47,8 +50,96 @@ describe('withToast', () => {
     jest.clearAllTimers();
   });
 
+  it.each([
+    [UserCancel, false],
+    [UserCancel, true],
+    [ThirdPartyUserRejected, false],
+    [ThirdPartyUserRejected, true],
+  ] as const)(
+    'closes TP/SL loading without another toast on %p (RPC=%s)',
+    async (Cancellation, rpc) => {
+      jest.useFakeTimers();
+      try {
+        const close = jest.fn();
+        const settle = jest.fn();
+        jest.mocked(Toast.loading).mockReturnValueOnce({ close, settle });
+        const operation = Promise.withResolvers<void>();
+        const cancel = new Cancellation();
+        const error = rpc ? toPlainErrorObject(cancel) : cancel;
+        const result = withToast({
+          actionType: EActionType.SET_POSITION_TPSL,
+          asyncFn: () => operation.promise,
+        });
+        await jest.advanceTimersByTimeAsync(350);
+        operation.reject(error);
+        await expect(result).rejects.toBe(error);
+        await jest.advanceTimersByTimeAsync(350);
+        expect(close).toHaveBeenCalledTimes(1);
+        expect(settle).not.toHaveBeenCalled();
+        expect(toastErrorSpy).not.toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
+
+  it('still shows an unrelated failure with the same numeric code', async () => {
+    const error = Object.assign(new Error('Request failed'), { code: 803 });
+    await expect(
+      withToast({
+        actionType: EActionType.SET_POSITION_TPSL,
+        asyncFn: async () => {
+          throw error;
+        },
+      }),
+    ).rejects.toBe(error);
+    await waitFor(() =>
+      expect(toastErrorSpy).toHaveBeenCalledWith({ title: error.message }),
+    );
+  });
+
   it('localizes the trading-not-enabled guard message', () => {
     expect(getPerpsTradingNotEnabledMessage()).toBe('perp.error_enable');
+  });
+
+  it('requests a read-only refresh without retrying a rejected order', async () => {
+    mockCheckStatus.mockResolvedValueOnce(undefined);
+    const error = new Error('User or API Wallet does not exist');
+    const submit = jest.fn().mockRejectedValue(error);
+    await expect(
+      withToast({ actionType: EActionType.PLACE_ORDER, asyncFn: submit }),
+    ).rejects.toBe(error);
+    expect(mockCheckStatus).toHaveBeenCalledWith({ refreshAgentOnly: true });
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('logs only reason codes when an invalid agent and its refresh both fail', async () => {
+    const diagnostic = jest
+      .spyOn(defaultLogger.perp.agentLifeCycle, 'trackReason')
+      .mockImplementation((params) => params);
+    try {
+      const error = new Error(
+        'User or API Wallet fixture_address does not exist',
+      );
+      mockCheckStatus.mockRejectedValueOnce(
+        new Error('fixture_body fixture_signature'),
+      );
+      await expect(
+        withToast({
+          actionType: EActionType.PLACE_ORDER,
+          asyncFn: async () => {
+            throw error;
+          },
+        }),
+      ).rejects.toBe(error);
+      await waitFor(() => expect(diagnostic).toHaveBeenCalledTimes(2));
+      expect(diagnostic.mock.calls).toEqual([
+        [{ reason: 'runtime_invalid_agent_error' }],
+        [{ reason: 'runtime_invalid_agent_recovery_failed' }],
+      ]);
+    } finally {
+      diagnostic.mockRestore();
+    }
   });
 
   it.each([true, false])(
@@ -82,7 +173,7 @@ describe('withToast', () => {
         expect(settle).toHaveBeenCalledWith(
           'success',
           expect.objectContaining({ title: expect.any(String) }),
-          { showAtFrontOnWeb: true },
+          { showAtFront: true },
         );
         success.mockRestore();
       } finally {
@@ -119,7 +210,7 @@ describe('withToast', () => {
       expect(settle).toHaveBeenCalledWith(
         'error',
         { title: error.message },
-        { showAtFrontOnWeb: true },
+        { showAtFront: true },
       );
 
       locale.resolve({
@@ -167,11 +258,6 @@ describe('withToast', () => {
         expect(settle).not.toHaveBeenCalled();
         expect(diagnostic).toHaveBeenCalledWith({
           reason: 'runtime_handle_error_failed',
-          statusDetails: {
-            errorMessage: getterThrows
-              ? 'Unable to format error'
-              : expect.any(String),
-          },
         });
       } finally {
         diagnostic.mockRestore();

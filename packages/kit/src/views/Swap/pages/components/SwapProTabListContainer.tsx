@@ -1,17 +1,28 @@
+import type { ReactNode } from 'react';
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
+import { useIntl } from 'react-intl';
+
 import { Skeleton, XStack, YStack } from '@onekeyhq/components';
+import { useMobileTradingTabs } from '@onekeyhq/kit/src/components/MobileTradingTabBar';
 import {
-  useSwapProEnableCurrentSymbolAtom,
-  useSwapProSelectTokenAtom,
-  useSwapSelectFromTokenAtom,
-  useSwapSelectToTokenAtom,
+  ETabName,
+  tabNameToTranslationKey,
+} from '@onekeyhq/kit/src/components/tradingTabNames';
+import { TradingTabs } from '@onekeyhq/kit/src/components/TradingTabs';
+import {
+  useSwapNetworksAtom,
   useSwapTypeSwitchAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import {
+  hasTwapNetworkFlags,
+  isSwapProModeActive,
+  isSwapTwapSupportedNetwork,
+} from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import type { IMarketBasicConfigNetwork } from '@onekeyhq/shared/types/marketV2';
 import {
   ESwapProAnalyticsTab,
@@ -23,23 +34,23 @@ import type {
   ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 
-import { ETabName, TabBarItem } from '../../../Perp/layouts/PerpMobileLayout';
 import { useSwapProSupportNetworksTokenList } from '../../hooks/useSwapPro';
 
 import LimitOrderList from './LimitOrderList';
-import SwapHistoryClearButton from './SwapHistoryClearButton';
 import SwapMarketHistoryList from './SwapMarketHistoryList';
-import SwapProCurrentSymbolEnable from './SwapProCurrentSymbolEnable';
 import SwapProPositionsList from './SwapProPositionsList';
-
-import type { LayoutChangeEvent } from 'react-native';
 
 interface ISwapProTabListContainerProps {
   onTokenPress: (token: ISwapToken) => void;
-  onOpenOrdersClick: (item: IFetchLimitOrderRes) => void;
+  onOpenOrdersClick?: (item: IFetchLimitOrderRes) => void;
   onSearchClick?: () => void;
   supportNetworksList: (IMarketBasicConfigNetwork | ISwapNetwork)[];
   supportNetworksReady: boolean;
+  customOpenOrdersContent?: ReactNode;
+  customOrderHistoryContent?: ReactNode;
+  // Lists limit orders whatever the order type: the open ones in their own
+  // tab, the finished ones among the trades.
+  showLimitOrders?: boolean;
 }
 
 function SwapProTabListSkeleton() {
@@ -80,26 +91,13 @@ const SwapProTabListContainer = memo(
     onSearchClick,
     supportNetworksList,
     supportNetworksReady,
+    customOpenOrdersContent,
+    customOrderHistoryContent,
+    showLimitOrders,
   }: ISwapProTabListContainerProps) => {
-    const [activeTab, setActiveTab] = useState<ETabName | string>(
-      ETabName.Positions,
-    );
-    const [swapProTokenSelect] = useSwapProSelectTokenAtom();
-    const [swapFromToken] = useSwapSelectFromTokenAtom();
-    const [swapCurrentSymbolEnable] = useSwapProEnableCurrentSymbolAtom();
     const [swapTypeSwitch] = useSwapTypeSwitchAtom();
-    const [swapToToken] = useSwapSelectToTokenAtom();
+    const [swapNetworks] = useSwapNetworksAtom();
     const [shouldRenderLists, setShouldRenderLists] = useState(false);
-    const [currentSymbolRowHeight, setCurrentSymbolRowHeight] = useState(0);
-
-    const handleCurrentSymbolRowLayout = useCallback(
-      (event: LayoutChangeEvent) => {
-        const { height } = event.nativeEvent.layout;
-        setCurrentSymbolRowHeight((prev) => (prev === height ? prev : height));
-      },
-      [],
-    );
-
     const {
       positionLoadError,
       positionLoading,
@@ -109,26 +107,47 @@ const SwapProTabListContainer = memo(
       supportNetworksList,
       supportNetworksReady,
     );
-    const focusSwapPro = useMemo(() => {
-      return (
-        platformEnv.isNative && swapTypeSwitch === ESwapTabSwitchType.LIMIT
+    // TWAP shares the Swap positions and lists only those it can sell.
+    const listedPositionTokens = useMemo(() => {
+      if (
+        swapTypeSwitch !== ESwapTabSwitchType.TWAP ||
+        !hasTwapNetworkFlags(swapNetworks)
+      ) {
+        return positionTokenList;
+      }
+      const twapNetworkIds = new Set(
+        swapNetworks
+          .filter(isSwapTwapSupportedNetwork)
+          .map((net) => net.networkId),
       );
-    }, [swapTypeSwitch]);
-    const filterToken = useMemo(() => {
-      if (!swapCurrentSymbolEnable) {
-        return undefined;
-      }
-      if (focusSwapPro) {
-        return swapProTokenSelect ? [swapProTokenSelect] : [];
-      }
-      return [swapFromToken, swapToToken].filter((t) => t !== undefined);
-    }, [
-      swapCurrentSymbolEnable,
-      focusSwapPro,
-      swapFromToken,
-      swapToToken,
-      swapProTokenSelect,
-    ]);
+      return positionTokenList.filter((token) =>
+        twapNetworkIds.has(token.networkId),
+      );
+    }, [positionTokenList, swapNetworks, swapTypeSwitch]);
+    const focusSwapPro = useMemo(
+      () => isSwapProModeActive(swapTypeSwitch, platformEnv.isNative),
+      [swapTypeSwitch],
+    );
+    const showOpenOrdersTab =
+      showLimitOrders ||
+      Boolean(customOpenOrdersContent) ||
+      (platformEnv.isNative &&
+        (swapTypeSwitch === ESwapTabSwitchType.LIMIT ||
+          swapTypeSwitch === ESwapTabSwitchType.TWAP));
+    const tabs = useMemo(
+      () =>
+        showOpenOrdersTab
+          ? [
+              ETabName.Positions,
+              ETabName.SwapProOpenOrders,
+              ETabName.SwapOrderHistory,
+            ]
+          : [ETabName.Positions, ETabName.SwapOrderHistory],
+      [showOpenOrdersTab],
+    );
+    const intl = useIntl();
+    const { activeTab, setActiveTab, pagerProps } =
+      useMobileTradingTabs<ETabName>(ETabName.Positions);
     const shouldRenderListContent = shouldRenderLists;
     const shouldRenderPositionsContent =
       shouldRenderListContent || positionTokenList.length > 0;
@@ -156,20 +175,21 @@ const SwapProTabListContainer = memo(
           });
         }
       },
-      [activeTab, focusSwapPro],
+      [activeTab, focusSwapPro, setActiveTab],
     );
 
     const changeTabToLimitOrderList = useCallback(() => {
       setActiveTab(ETabName.SwapProOpenOrders);
     }, [setActiveTab]);
 
-    // The Open orders tab only exists in limit (Pro) mode; if the mode switches
-    // away while it is active, fall back to Positions so a valid tab stays shown.
+    // Where the Open orders tab only exists in Limit or TWAP mode, switching the
+    // mode away while it is active falls back to Positions, so a valid tab stays
+    // shown.
     useEffect(() => {
-      if (!focusSwapPro && activeTab === ETabName.SwapProOpenOrders) {
+      if (!showOpenOrdersTab && activeTab === ETabName.SwapProOpenOrders) {
         setActiveTab(ETabName.Positions);
       }
-    }, [focusSwapPro, activeTab, setActiveTab]);
+    }, [showOpenOrdersTab, activeTab, setActiveTab]);
 
     useEffect(() => {
       appEventBus.off(
@@ -198,114 +218,64 @@ const SwapProTabListContainer = memo(
       };
     }, []);
 
-    return (
-      <YStack>
-        <XStack
-          bg="$bgApp"
-          borderBottomWidth="$0.5"
-          borderBottomColor="$borderSubdued"
-          justifyContent="space-between"
-          alignItems="center"
-        >
-          <XStack gap="$5" bg="$bgApp">
-            <TabBarItem
-              name={ETabName.Positions}
-              isFocused={activeTab === ETabName.Positions}
-              onPress={handleTabPress}
-            />
-            {focusSwapPro ? (
-              <TabBarItem
-                name={ETabName.SwapProOpenOrders}
-                isFocused={activeTab === ETabName.SwapProOpenOrders}
-                onPress={handleTabPress}
-              />
-            ) : null}
-            <TabBarItem
-              name={ETabName.SwapOrderHistory}
-              isFocused={activeTab === ETabName.SwapOrderHistory}
-              onPress={handleTabPress}
+    const renderOrderHistoryContent = () => {
+      if (customOrderHistoryContent) {
+        return customOrderHistoryContent;
+      }
+      if (shouldRenderListContent) {
+        return (
+          <XStack flexGrow={1} mx="$-6">
+            <SwapMarketHistoryList
+              isEmbeddedTab
+              onLimitOrderPress={
+                showLimitOrders ? onOpenOrdersClick : undefined
+              }
+              clearScope="swap"
             />
           </XStack>
-        </XStack>
-        <YStack flex={1}>
-          <YStack
-            display={activeTab === ETabName.Positions ? 'flex' : 'none'}
-            flex={1}
-          >
-            {/* Measured so the Order history empty state can line up with the
-                lists that have this row above them; the row is not rendered
-                there, and no other list offset changes. */}
-            <YStack onLayout={handleCurrentSymbolRowLayout}>
-              <SwapProCurrentSymbolEnable
-                analyticsTab={
-                  focusSwapPro ? ESwapProAnalyticsTab.POSITIONS : undefined
-                }
-              />
-            </YStack>
-            {shouldRenderPositionsContent ? (
+        );
+      }
+      return <SwapProTabListSkeleton />;
+    };
+
+    return (
+      <YStack>
+        <TradingTabs
+          tabs={tabs}
+          autoHeight={{ ...pagerProps, pageInset: '$5' }}
+          getLabel={(tab) =>
+            intl.formatMessage({ id: tabNameToTranslationKey[tab] })
+          }
+          activeTab={activeTab}
+          onTabChange={handleTabPress}
+        >
+          {(tab) => {
+            if (tab === ETabName.SwapOrderHistory)
+              return renderOrderHistoryContent();
+            if (tab === ETabName.SwapProOpenOrders) {
+              return (
+                customOpenOrdersContent ||
+                (shouldRenderListContent && onOpenOrdersClick ? (
+                  <LimitOrderList onClickCell={onOpenOrdersClick} type="open" />
+                ) : (
+                  <SwapProTabListSkeleton />
+                ))
+              );
+            }
+            return shouldRenderPositionsContent ? (
               <SwapProPositionsList
                 onTokenPress={onTokenPress}
                 onSearchClick={onSearchClick}
-                filterToken={filterToken}
-                positionTokenList={positionTokenList}
+                positionTokenList={listedPositionTokens}
                 positionLoadError={positionLoadError}
                 positionLoading={positionLoading}
                 onRetry={retryPositions}
               />
             ) : (
               <SwapProTabListSkeleton />
-            )}
-          </YStack>
-          {focusSwapPro ? (
-            <YStack
-              display={
-                activeTab === ETabName.SwapProOpenOrders ? 'flex' : 'none'
-              }
-              flex={1}
-            >
-              <SwapProCurrentSymbolEnable
-                analyticsTab={ESwapProAnalyticsTab.OPEN_ORDERS}
-              />
-              {shouldRenderListContent ? (
-                <LimitOrderList
-                  onClickCell={onOpenOrdersClick}
-                  type="open"
-                  filterToken={filterToken}
-                />
-              ) : (
-                <SwapProTabListSkeleton />
-              )}
-            </YStack>
-          ) : null}
-          <YStack
-            display={activeTab === ETabName.SwapOrderHistory ? 'flex' : 'none'}
-            flex={1}
-          >
-            {/* Order history is not scoped to the current token: no
-                "Current tokens" toggle here, and the list shows every order
-                regardless of the shared current-symbol filter. Swap & Bridge
-                and Pro share this surface, so they clear the same (non-stock)
-                dataset. Only the empty state is offset downwards, by the row
-                measured above, so the placeholder matches the sibling tabs
-                while real rows keep their position. */}
-            {shouldRenderListContent ? (
-              <XStack mx="$-6">
-                <SwapMarketHistoryList
-                  isPushModal
-                  siblingRowHeight={currentSymbolRowHeight}
-                  firstSectionRightAction={
-                    <SwapHistoryClearButton
-                      scope="swap"
-                      triggerVariant="icon"
-                    />
-                  }
-                />
-              </XStack>
-            ) : (
-              <SwapProTabListSkeleton />
-            )}
-          </YStack>
-        </YStack>
+            );
+          }}
+        </TradingTabs>
       </YStack>
     );
   },

@@ -1,12 +1,14 @@
 import { cloneDeep } from 'lodash';
 
-import type { IAddressItem } from '@onekeyhq/kit/src/views/AddressBook/type';
 import { EPrimeCloudSyncDataType } from '@onekeyhq/shared/src/consts/primeConsts';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import type { IAddressItem } from '@onekeyhq/shared/types/addressBook';
 import type {
   ICloudSyncPayloadAddressBook,
   ICloudSyncTargetAddressBook,
 } from '@onekeyhq/shared/types/prime/primeCloudSyncTypes';
+
+import { buildMinimalAddressBookTombstone } from '../cloudSyncPayloadSanitizer';
 
 import { CloudSyncFlowManagerBase } from './CloudSyncFlowManagerBase';
 
@@ -18,7 +20,7 @@ export class CloudSyncFlowManagerAddressBook extends CloudSyncFlowManagerBase<
 > {
   override dataType = EPrimeCloudSyncDataType.AddressBook as any;
 
-  override removeSyncItemIfServerDeleted = true;
+  override removeSyncItemIfServerDeleted = false;
 
   override async buildSyncRawKey(params: {
     target: ICloudSyncTargetAddressBook;
@@ -39,14 +41,21 @@ export class CloudSyncFlowManagerAddressBook extends CloudSyncFlowManagerBase<
   override async buildSyncPayload({
     target,
     _callerName,
+    isDeleted,
   }: {
     target: ICloudSyncTargetAddressBook;
     _callerName?: string;
+    isDeleted?: boolean;
   }): Promise<ICloudSyncPayloadAddressBook> {
     const { addressBookItem } = target;
     const networkImpl: string = networkUtils.getNetworkImpl({
       networkId: addressBookItem.networkId,
     });
+    if (isDeleted) {
+      return Promise.resolve(
+        buildMinimalAddressBookTombstone(networkImpl, addressBookItem),
+      );
+    }
     return Promise.resolve({
       networkImpl,
       addressBookItem: {

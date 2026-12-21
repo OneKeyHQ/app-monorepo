@@ -4,7 +4,13 @@ import type { ReactNode } from 'react';
 
 import { fireEvent, render, screen, within } from '@testing-library/react';
 
-import { createTradingViewNativeIndicatorSettingsValue } from './indicatorSettingsAdapter';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { createTradingViewNativeIndicatorSettings } from '@onekeyhq/shared/types/tradingViewNative';
+
+import {
+  createTradingViewNativeIndicatorSettingsValue,
+  getTradingViewNativeIndicatorSettingsValue,
+} from './indicatorSettingsAdapter';
 import { localizeTradingViewNativeIndicatorSettingsValue } from './indicatorSettingsLocalization';
 import { TradingViewMobileIndicatorList } from './TradingViewMobileIndicatorList';
 
@@ -63,6 +69,21 @@ describe('TradingViewMobileIndicatorList', () => {
     expect(within(row).queryByText(rsi?.description ?? '')).toBeNull();
   });
 
+  it('names the main-chart indicators too', () => {
+    render(
+      <TradingViewMobileIndicatorList
+        indicators={getIndicators()}
+        onSelect={jest.fn()}
+      />,
+    );
+
+    const row = screen.getByTestId('trading-view-mobile-indicator-settings-MA');
+    expect(within(row).getByText('MA')).toBeTruthy();
+    expect(
+      within(row).getByText(ETranslations.market_chart_indicator_ma__title),
+    ).toBeTruthy();
+  });
+
   it('selects the pressed indicator', () => {
     const onSelect = jest.fn();
     render(
@@ -77,5 +98,39 @@ describe('TradingViewMobileIndicatorList', () => {
     );
 
     expect(onSelect).toHaveBeenCalledWith('MACD');
+  });
+
+  it('lists an indicator once however many instances it has', () => {
+    const { indicators } = localizeTradingViewNativeIndicatorSettingsValue(
+      getTradingViewNativeIndicatorSettingsValue({
+        ...createTradingViewNativeIndicatorSettings(),
+        subIndicators: [
+          {
+            active: true,
+            id: 'MACD',
+            instanceId: 'MACD#2',
+            lines: {},
+            parameters: {},
+            transparency: 0,
+          },
+        ],
+      }),
+      { formatMessage: ({ id }) => id },
+    );
+    expect(indicators.some(({ id }) => id === 'MACD#2')).toBe(true);
+
+    render(
+      <TradingViewMobileIndicatorList
+        indicators={indicators}
+        onSelect={jest.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByTestId('trading-view-mobile-indicator-settings-MACD'),
+    ).toBeTruthy();
+    expect(
+      screen.queryByTestId('trading-view-mobile-indicator-settings-MACD#2'),
+    ).toBeNull();
   });
 });

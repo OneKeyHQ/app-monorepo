@@ -94,6 +94,8 @@ interface IBasicDialogProps {
   overlayLevel?: IOverlayLevel;
   /** Centers and bounds native dialogs on phone screens. */
   nativeCentered?: boolean;
+  /** On iOS, pin a non-draggable global sheet with its own keypad to the window. */
+  iosSheetWithInlineKeyboard?: boolean;
   onOpen?: () => void;
   /** Runs once per opening after presentation completes on a visible owning page. */
   onVisible?: () => void;
@@ -150,10 +152,10 @@ interface IBasicDialogProps {
   boundedSheetLayout?: boolean;
   /**
    * Native bounded-layout opt-in: keep the header and footer outside the
-   * scrolling body. The preferred total height is capped to the usable
-   * viewport, so content changes do not resize the surrounding sheet.
+   * scrolling body. A number keeps the frame at its preferred height, while
+   * 'auto' fits short content. Both are capped to the available viewport.
    */
-  fixedHeaderFooterHeight?: number;
+  fixedHeaderFooterHeight?: number | 'auto';
   /**
    * Binds the dialog to the page it was opened from: it renders in that
    * page's root-route overlay host and hides while the page is covered.
@@ -184,6 +186,11 @@ export interface IDialogShowProps extends Omit<
   'name' | 'onClose'
 > {
   portalContainer?: EPortalContainerConstantName;
+  /**
+   * Another document the dialog is opened from, e.g. a floating window of the
+   * page (see `useHostDocument`), where it then shows. Web only.
+   */
+  hostDocument?: Document;
   /** Runs synchronously when closing starts, before the exit animation. */
   onCloseStart?: () => void;
   /* Run it after dialog is closed */

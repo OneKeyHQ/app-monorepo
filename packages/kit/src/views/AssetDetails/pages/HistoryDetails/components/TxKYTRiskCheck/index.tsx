@@ -1,6 +1,5 @@
 import { useCallback, useMemo } from 'react';
 
-import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
@@ -16,6 +15,10 @@ import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { getKytBadgeColorOverride } from '@onekeyhq/kit/src/utils/kytRiskLevelColorUtils';
+import {
+  getKytTransferAmount,
+  getKytTransferSender,
+} from '@onekeyhq/kit/src/views/AssetDetails/pages/KytRiskDetail/kytRiskDetailUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EModalAssetDetailRoutes } from '@onekeyhq/shared/src/routes/assetDetails';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
@@ -85,7 +88,7 @@ const RISK_LEVEL_CONFIG: Record<
 };
 
 // Map the server KYT block into the per-asset detail view models the UI renders.
-// Token name/logo/amount are resolved from the decoded receives (matched by
+// Token name/logo/amount/sender are resolved from the decoded receives (matched by
 // token address), which are available from the list before the detail request.
 function buildRiskDetails({
   kyt,
@@ -97,13 +100,14 @@ function buildRiskDetails({
   networkName?: string;
 }): IKytRiskDetail[] {
   return kyt.list.map((item) => {
-    const transfer = transfers?.find(
-      (t) => t.tokenIdOnNetwork === item.tokenAddress,
-    );
+    // UTXO receives also list outputs to other addresses (isOwn false).
+    const matchingTransfers =
+      transfers?.filter(
+        (t) => t.tokenIdOnNetwork === item.tokenAddress && t.isOwn !== false,
+      ) ?? [];
+    const transfer = matchingTransfers[0];
     const symbol = item.asset.tokenSymbol || transfer?.symbol || '';
-    const amount = transfer?.amount
-      ? new BigNumber(transfer.amount).toFixed()
-      : undefined;
+    const amount = getKytTransferAmount(matchingTransfers.map((t) => t.amount));
     return {
       level: resolveKytItemLevel(item.status, item.level),
       checkedAt: item.checkedAt
@@ -117,7 +121,9 @@ function buildRiskDetails({
         networkName: networkName ?? '',
       },
       transferAmount: amount ? `+${amount} ${symbol}` : '',
+      sender: getKytTransferSender(matchingTransfers.map((t) => t.from)),
       factors: item.reasons ?? [],
+      score: item.score,
       reportUrl: item.reportUrl,
     };
   });
@@ -173,7 +179,11 @@ function KytAssetSelectionDialogContent({
           drillIn
           onPress={() => onSelectAsset(detail)}
           renderAvatar={
-            <Token size="lg" tokenImageUri={detail.asset.tokenImageUri} />
+            <Token
+              size="lg"
+              tokenImageUri={detail.asset.tokenImageUri}
+              symbol={detail.asset.symbol}
+            />
           }
         />
       ))}

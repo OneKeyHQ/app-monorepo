@@ -7,7 +7,7 @@ import {
 } from '@onekeyhq/shared/src/errors';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import {
-  isReusableLightningRecipient,
+  getLightningInvoiceNetwork,
   normalizeLightningInput,
 } from '@onekeyhq/shared/src/utils/lnUrlUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
@@ -291,12 +291,10 @@ export default class Vault extends VaultBase {
       normalizedAddress: address,
       displayAddress: address,
     };
-    // LNURL and Lightning addresses are recognized by format only: the send
-    // flow does not pay them yet and never hands them to the Breez SDK.
-    if (isReusableLightningRecipient(address)) {
-      return valid;
-    }
-    if (isSparkPayableInvoice(address)) {
+    if (
+      isSparkPayableInvoice(address) &&
+      getLightningInvoiceNetwork(address) === 'mainnet'
+    ) {
       try {
         await this.backgroundApi.serviceLightning.decodeInvoiceByServer(
           address,

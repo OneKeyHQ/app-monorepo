@@ -15,6 +15,7 @@ import { createLazyServiceProxy } from './lazyServiceProxy';
 
 import type { IBackgroundApi } from './IBackgroundApi';
 import type { ILazyServiceProxy } from './lazyServiceProxy';
+import type ServiceBinanceDeposit from '../services/ServiceBinanceDeposit';
 import type ServiceCloudBackup from '../services/ServiceCloudBackup';
 import type ServiceDemo from '../services/ServiceDemo';
 import type ServiceHyperliquidCache from '../services/ServiceHyperLiquid/ServiceHyperliquidCache';
@@ -25,9 +26,11 @@ import type ServiceHyperliquidWallet from '../services/ServiceHyperLiquid/Servic
 import type ServiceIdentityExit from '../services/ServiceIdentityExit/ServiceIdentityExit';
 import type ServiceLightningSpark from '../services/ServiceLightningSpark/ServiceLightningSpark';
 import type ServiceLiveActivity from '../services/ServiceLiveActivity';
+import type ServiceStaking from '../services/ServiceStaking';
 import type ServiceStarknetPrivacy from '../services/ServiceStarknetPrivacy';
 import type ServiceSwap from '../services/ServiceSwap';
 import type ServiceThirdPartyHardware from '../services/ServiceThirdPartyHardware';
+import type ServiceTradingViewNativeLayouts from '../services/ServiceTradingViewNativeLayouts';
 import type ServiceUnifoldDeposit from '../services/ServiceUnifoldDeposit';
 
 type ILazyServiceModule<T extends object> = {
@@ -241,6 +244,13 @@ class BackgroundApi extends BackgroundApiBase implements IBackgroundApi {
     return this.buildLazyService(
       'serviceUnifoldDeposit',
       () => import('../services/ServiceUnifoldDeposit'),
+    );
+  }
+
+  get serviceBinanceDeposit(): ILazyServiceProxy<ServiceBinanceDeposit> {
+    return this.buildLazyService(
+      'serviceBinanceDeposit',
+      () => import('../services/ServiceBinanceDeposit'),
     );
   }
 
@@ -713,10 +723,62 @@ class BackgroundApi extends BackgroundApiBase implements IBackgroundApi {
   }
 
   get serviceStarknetPrivacy(): ILazyServiceProxy<ServiceStarknetPrivacy> {
-    return this.buildLazyService(
-      'serviceStarknetPrivacy',
-      () => import('../services/ServiceStarknetPrivacy'),
-    );
+    let loadedService: ServiceStarknetPrivacy | undefined;
+    let loadingPromise: Promise<ServiceStarknetPrivacy> | undefined;
+    const value = createLazyServiceProxy<
+      ServiceStarknetPrivacy,
+      Pick<
+        ServiceStarknetPrivacy,
+        'clearViewingKeyCache' | 'invalidatePendingAuthorizations'
+      >
+    >({
+      serviceName: 'serviceStarknetPrivacy',
+      loader: () => {
+        loadingPromise = import('../services/ServiceStarknetPrivacy')
+          .then(({ default: Service }) => {
+            const instance = new Service({
+              backgroundApi: this,
+            });
+            loadedService = instance;
+            return instance;
+          })
+          .catch((error: unknown) => {
+            loadingPromise = undefined;
+            throw error;
+          });
+        return loadingPromise;
+      },
+      createImmediateMembers: () => ({
+        // Skip loading the lazy privacy chunk on lock/timeout when the service
+        // was never loaded, while still clearing synchronously once loaded.
+        invalidatePendingAuthorizations: () => {
+          if (loadedService) {
+            loadedService.invalidatePendingAuthorizations();
+            return;
+          }
+          if (loadingPromise) {
+            void loadingPromise.then(
+              (service) => service.invalidatePendingAuthorizations(),
+              () => undefined,
+            );
+          }
+        },
+        clearViewingKeyCache: () => {
+          if (loadedService) {
+            return loadedService.clearViewingKeyCache();
+          }
+          if (loadingPromise) {
+            return loadingPromise.then(
+              (service) => service.clearViewingKeyCache(),
+              () => undefined,
+            );
+          }
+          return Promise.resolve();
+        },
+      }),
+    });
+    Object.defineProperty(this, 'serviceStarknetPrivacy', { value });
+    return value;
   }
 
   get serviceLogger() {
@@ -789,14 +851,11 @@ class BackgroundApi extends BackgroundApiBase implements IBackgroundApi {
     return value;
   }
 
-  get serviceStaking() {
-    const ServiceStaking =
-      require('../services/ServiceStaking') as typeof import('../services/ServiceStaking');
-    const value = new ServiceStaking.default({
-      backgroundApi: this,
-    });
-    Object.defineProperty(this, 'serviceStaking', { value });
-    return value;
+  get serviceStaking(): ILazyServiceProxy<ServiceStaking> {
+    return this.buildLazyService(
+      'serviceStaking',
+      () => import('../services/ServiceStaking'),
+    );
   }
 
   get serviceExplorer() {
@@ -887,6 +946,14 @@ class BackgroundApi extends BackgroundApiBase implements IBackgroundApi {
     });
     Object.defineProperty(this, 'servicePrimeTransfer', { value });
     return value;
+  }
+
+  // Only pages with chart layouts use it; it loads with them, not at startup.
+  get serviceTradingViewNativeLayouts(): ILazyServiceProxy<ServiceTradingViewNativeLayouts> {
+    return this.buildLazyService(
+      'serviceTradingViewNativeLayouts',
+      () => import('../services/ServiceTradingViewNativeLayouts'),
+    );
   }
 
   get serviceWalletBanner() {

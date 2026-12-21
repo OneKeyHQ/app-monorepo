@@ -3,8 +3,12 @@ import BigNumber from 'bignumber.js';
 import { toAmount } from '@onekeyhq/kit/src/views/ReferFriends/utils/amountUtils';
 import type { IRewardToken } from '@onekeyhq/shared/src/referralCode/type';
 
-// Reward totals arrive in USD (rewards are paid in USDC); <Currency> converts
-// them to the wallet currency like the level thresholds. Spread onto it.
+// For amounts that are real USD: per-product `usdValue`, level `threshold`,
+// stablecoin quantities. <Currency> converts them to the wallet currency.
+// Not for `cumulativeRewards` (invite summary, hardware cumulative rewards):
+// the server already converts those to the request currency
+// (`X-Onekey-Request-Currency`) and rounds them to cents, so they are shown
+// as is.
 export const REFERRAL_USD_SOURCE_PROPS = {
   sourceCurrency: 'usd',
 } as const;

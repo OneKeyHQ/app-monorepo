@@ -134,7 +134,7 @@ const mockTabsLogic = {
   isTabSelectionInFlight: () => mockSelectionInFlight,
 };
 const mockTheme = Object.fromEntries(
-  ['bgApp', 'bgActive', 'text', 'textSubdued'].map((key) => [
+  ['bgApp', 'bgActive', 'text', 'textSubdued', 'borderActive'].map((key) => [
     key,
     { val: '#000000' },
   ]),
@@ -154,7 +154,7 @@ jest.mock('react-native-pager-view', () => {
         }));
         return (
           <div>
-            {props.header}
+            <div data-testid="pager-header">{props.header}</div>
             {props.stickyHeader}
             {props.children}
           </div>
@@ -182,21 +182,28 @@ jest.mock('@onekeyhq/components', () => ({
     bold: 'Inter-Bold',
   },
   IconButton: () => null,
-  Tabs: { TabBar: () => null },
+  getFontSize: (size: string) => (size === '$headingSm' ? 14 : 16),
+  getTokenValue: (token: string) => Number(token.slice(1)) * 4,
   XStack: ({ children }: PropsWithChildren) => <div>{children}</div>,
   YStack: ({
     children,
     pt,
     bg,
+    borderBottomWidth,
     onLayout,
   }: PropsWithChildren<{
     pt?: number;
     bg?: string;
+    borderBottomWidth?: string;
     onLayout?: (event: IMockLayoutEvent) => void;
   }>) => {
     if (onLayout) mockStickyHeaderLayout = onLayout;
     return (
-      <div data-padding-top={pt} data-background={bg}>
+      <div
+        data-padding-top={pt}
+        data-background={bg}
+        data-divider={borderBottomWidth}
+      >
         {children}
       </div>
     );
@@ -286,9 +293,6 @@ jest.mock('../components/MarketBanner/MarketBannerList', () => ({
 }));
 jest.mock('../components/MarketFilterBarSmall', () => ({
   MarketFilterBarSmall: () => null,
-}));
-jest.mock('../components/MarketListColumnHeader', () => ({
-  MarketListColumnHeader: () => null,
 }));
 jest.mock('../components/MarketNativeList/MobileMarketNativeLists', () => ({
   MobileMarketNativePerpsList: () => null,
@@ -499,7 +503,7 @@ describe('native market home tab presses', () => {
 
   it('provides the destination height while the source header is still visible', () => {
     renderLayout();
-    expect(mockPagerProps?.stickyHeaderHeights?.slice(0, 2)).toEqual([44, 132]);
+    expect(mockPagerProps?.stickyHeaderHeights?.slice(0, 2)).toEqual([44, 100]);
     expect(mockPagerProps?.stickyHeaderHeight).toBe(44);
 
     pressNativeTab('Trending');
@@ -507,7 +511,7 @@ describe('native market home tab presses', () => {
     act(() =>
       mockPagerProps?.onPageSelected?.({ nativeEvent: { position: 1 } }),
     );
-    expect(mockPagerProps?.stickyHeaderHeight).toBe(132);
+    expect(mockPagerProps?.stickyHeaderHeight).toBe(100);
   });
 
   it('keeps the local command during an in-flight stale atom sync', () => {
@@ -680,9 +684,19 @@ it('keeps Market tabs opaque when native scroll edge support is available', () =
   );
   expect(mockPagerProps?.topScrollEdgeEffect).toBeUndefined();
   expect(mockPagerProps?.externalTopOverlayTag).toBeUndefined();
-  expect(mockPagerProps?.nativeTabBar?.style?.backgroundColor).toBe(
-    mockTheme.bgApp.val,
-  );
+  expect(mockPagerProps?.nativeTabBar?.style).toMatchObject({
+    backgroundColor: 'transparent',
+    contentPaddingHorizontal: 12,
+    itemPaddingHorizontal: 8,
+    itemSpacing: 0,
+    fontSize: 14,
+    fontFamily: 'Inter-SemiBold',
+    indicatorHeight: 1.5,
+    indicatorBottom: 1,
+  });
+  expect(
+    container.querySelector('[data-background="$bgApp"][data-divider="$px"]'),
+  ).not.toBeNull();
   const backgrounds = Array.from(
     container.querySelectorAll('[data-background]'),
     (node) => node.getAttribute('data-background'),
@@ -741,6 +755,21 @@ it('keeps the header height stable while the first hotspot loads', () => {
   expect(queryByText(title)).toBeNull();
   expect(queryByText('Loading market hotspot')).toBeNull();
   expect(mockPagerProps?.headerHeight).toBe(1);
+});
+
+it('scrolls the search row away with the collapsible header', () => {
+  const { getByTestId } = render(
+    <MobileLayout
+      filterBarProps={filterBarProps}
+      selectedNetworkId="evm--1"
+      onTabChange={jest.fn()}
+      searchHeader={<div data-testid="search-header" />}
+    />,
+  );
+  expect(
+    getByTestId('pager-header').contains(getByTestId('search-header')),
+  ).toBe(true);
+  expect(mockPagerProps?.headerHeight).toBe(48);
 });
 
 const mockPresentation: IMarketNativeListPresentation = {
@@ -814,22 +843,22 @@ describe.each([false, true])(
       pressNativeTab('Trending');
       expect(mockPagerProps?.stickyHeaderHeight).toBe(44);
       expect(row()).toMatchObject({
-        height: 568,
+        height: 600,
         variant: failed ? 'retry' : 'noMatch',
       });
 
       act(() =>
         mockPagerProps?.onPageSelected?.({ nativeEvent: { position: 1 } }),
       );
-      expect(mockPagerProps?.stickyHeaderHeight).toBe(132);
-      expect(row()?.height).toBe(568);
+      expect(mockPagerProps?.stickyHeaderHeight).toBe(100);
+      expect(row()?.height).toBe(600);
     });
 
     it('updates empty/retry rows when the viewport changes without an overlay inset', () => {
       renderLayout();
       measureMarketViewport(700);
       expect(row()).toMatchObject({
-        height: 568,
+        height: 600,
         variant: failed ? 'retry' : 'noMatch',
       });
       if (failed)
@@ -840,7 +869,7 @@ describe.each([false, true])(
       const previousProps = mockTrendingListContainerProps;
       measureMarketViewport(600);
       expect(mockTrendingListContainerProps).not.toBe(previousProps);
-      expect(row()?.height).toBe(468);
+      expect(row()?.height).toBe(500);
       measureMarketViewport(80);
       expect(mockTrendingListContainerProps?.emptyContentHeight).toBe(0);
       expect(row()?.height).toBe(failed ? 120 : 88);
@@ -928,7 +957,7 @@ it('keeps native Market controller inputs stable on unrelated renders', () => {
   expect(mockSetPageWithoutAnimation).toHaveBeenCalledTimes(commands);
 });
 
-it('leaves Android header avoidance to the pager while keeping empty Favorites scrollable', () => {
+it('keeps Android empty Favorites scrollable without a header-sized blank area', () => {
   jest.replaceProperty(platformEnv, 'isNativeIOS', false);
   jest.replaceProperty(platformEnv, 'isNativeAndroid', true);
   render(
@@ -940,12 +969,11 @@ it('leaves Android header avoidance to the pager while keeping empty Favorites s
   );
   measureMarketViewport(700);
   expect(mockWatchlistContainerProps?.emptyContentPaddingTop).toBe(16);
-  expect(
-    mockWatchlistContainerProps?.emptyScrollContentMinHeight,
-  ).toBeGreaterThan(700);
+  expect(mockWatchlistContainerProps?.emptyScrollContentMinHeight).toBe(657);
 
   act(() => {
     mockStickyHeaderLayout?.({ nativeEvent: { layout: { height: 132 } } });
   });
   expect(mockWatchlistContainerProps?.emptyContentPaddingTop).toBe(16);
+  expect(mockWatchlistContainerProps?.emptyScrollContentMinHeight).toBe(569);
 });

@@ -16,6 +16,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { EmptySearch } from '@onekeyhq/kit/src/components/Empty';
 import { EmptyHistory } from '@onekeyhq/kit/src/components/Empty/EmptyHistory';
 import { HistoryLoadingView } from '@onekeyhq/kit/src/components/Loading';
+import { TOKEN_ROW_TEXT_INSET } from '@onekeyhq/kit/src/components/TokenListView/tokenListRowLayoutShared';
 import { ListFooterComponent } from '@onekeyhq/kit/src/components/TxHistoryListView';
 import TxHistoryAddressInfo from '@onekeyhq/kit/src/components/TxHistoryListView/TxHistoryAddressInfo';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -43,6 +44,7 @@ import {
   convertToSectionGroups,
   getFilteredHistoryBySearchKey,
   getHistoryTxDisplayStatus,
+  setHistoryNativeSymbol,
 } from '@onekeyhq/shared/src/utils/historyUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { promiseAllSettledEnhanced } from '@onekeyhq/shared/src/utils/promiseUtils';
@@ -82,6 +84,36 @@ import type { LayoutChangeEvent, ViewInstance } from 'react-native';
 // NativeList applies this inset to the rows and to its header and empty slots.
 // Web activity rows carry the same 8px as their own margin instead.
 const getHistoryListContentInset = () => (platformEnv.isNative ? 8 : 0);
+
+type IHistoryNetworkData = {
+  vault: Awaited<
+    ReturnType<typeof backgroundApiProxy.serviceNetwork.getVaultSettings>
+  >;
+  token: Awaited<
+    ReturnType<typeof backgroundApiProxy.serviceToken.getNativeToken>
+  >;
+};
+// A network's vault settings and native asset don't change with the rows shown. The list remounts whenever the
+// history filter changes (its key is the filter identity), so a per-mount cache made every row's fee disappear and
+// come back after each filter change (OK-69450). Keep what was read for the life of the app, for the first frame of
+// the next mount; each mount still reads it again.
+const historyNetworkDataCache = new Map<string, IHistoryNetworkData>();
+// When each kept entry's read started: reads of one network can land out of order (a pull to refresh while a
+// mount's read is still out), and one that started earlier never replaces one that started later.
+const historyNetworkDataReadStarts = new Map<string, number>();
+let historyNetworkDataReadCount = 0;
+
+function readCachedHistoryNetworkData(networkRequestIdentity: string) {
+  const { targets } = JSON.parse(networkRequestIdentity) as {
+    targets: [string, unknown][];
+  };
+  return Object.fromEntries(
+    targets.flatMap(([key]) => {
+      const value = historyNetworkDataCache.get(key);
+      return value ? [[key, value] as const] : [];
+    }),
+  );
+}
 
 type IPendingActions = {
   actions: FooterAction[];
@@ -301,52 +333,71 @@ export function NativeHistoryList(
     targets: networkTargets.toSorted(([a], [b]) => a.localeCompare(b)),
     retry: networkMetadataRetry,
   });
-  const networkCacheRef = useRef(
-    new Map<
-      string,
-      {
-        vault: Awaited<
-          ReturnType<typeof backgroundApiProxy.serviceNetwork.getVaultSettings>
-        >;
-        token: Awaited<
-          ReturnType<typeof backgroundApiProxy.serviceToken.getNativeToken>
-        >;
-      }
-    >(),
-  );
-  const { result: networkData } = usePromiseResult(
+  // Each mount and each pull to refresh still reads every network once, so an
+  // edited network's symbol or a lookup that came back without one comes right.
+  const revalidatedRef = useRef({
+    retry: networkMetadataRetry,
+    keys: new Set<string>(),
+  });
+  const { result: readNetworkData } = usePromiseResult(
     async () => {
       // This JSON is produced locally above; derive requests from its identity so
       // value-only row updates never restart metadata queries.
-      const { targets } = JSON.parse(networkRequestIdentity) as {
+      const { targets, retry } = JSON.parse(networkRequestIdentity) as {
         targets: [string, { networkId: string; accountId: string }][];
+        retry: number;
       };
-      const cache = networkCacheRef.current;
+      if (revalidatedRef.current.retry !== retry) {
+        revalidatedRef.current = { retry, keys: new Set() };
+      }
+      const revalidated = revalidatedRef.current.keys;
+      const cache = historyNetworkDataCache;
+      // Reads without a native symbol serve this render only and are tried again
+      const incomplete = new Map<string, IHistoryNetworkData>();
       await promiseAllSettledEnhanced(
         targets
-          .filter(([key]) => !cache.has(key))
+          .filter(([key]) => !revalidated.has(key))
           .map(([key, target]) => async () => {
+            historyNetworkDataReadCount += 1;
+            const readStart = historyNetworkDataReadCount;
             const [vault, token] = await Promise.all([
               backgroundApiProxy.serviceNetwork.getVaultSettings({
                 networkId: target.networkId,
               }),
               backgroundApiProxy.serviceToken.getNativeToken(target),
             ]);
+            if (!token?.symbol) {
+              incomplete.set(key, { vault, token });
+              return;
+            }
+            revalidated.add(key);
+            if ((historyNetworkDataReadStarts.get(key) ?? 0) > readStart)
+              return;
+            historyNetworkDataReadStarts.set(key, readStart);
             cache.set(key, { vault, token });
+            setHistoryNativeSymbol(target.networkId, token.symbol);
           }),
         { concurrency: 4, continueOnError: true },
       );
       return Object.fromEntries(
         targets.flatMap(([key]) => {
-          const value = cache.get(key);
+          const value = cache.get(key) ?? incomplete.get(key);
           return value ? [[key, value] as const] : [];
         }),
       );
     },
     [networkRequestIdentity],
-    {
-      revalidateOnReconnect: true,
-    },
+    { revalidateOnReconnect: true },
+  );
+  // What any mount has read draws at once, also for rows that arrive after the
+  // first frame (a filtered list often mounts empty); a read without a native
+  // symbol only fills what nothing has read yet.
+  const networkData = useMemo(
+    () => ({
+      ...readNetworkData,
+      ...readCachedHistoryNetworkData(networkRequestIdentity),
+    }),
+    [networkRequestIdentity, readNetworkData],
   );
   const localNetworkLogos = useMemo(
     () =>
@@ -456,6 +507,10 @@ export function NativeHistoryList(
               textColor: theme.primaryText,
               backgroundColor: theme.rowBackground,
             },
+            tokenFallbackTheme: {
+              inverseBackground: theme.inverseBackground,
+              inverseText: theme.inverseText,
+            },
           }),
         ]),
       ),
@@ -471,6 +526,8 @@ export function NativeHistoryList(
       isAllNetworks,
       theme.primaryText,
       theme.rowBackground,
+      theme.inverseBackground,
+      theme.inverseText,
     ],
   );
   const addressTargets = useMemo(
@@ -601,7 +658,7 @@ export function NativeHistoryList(
         }
         return [
           ...headers,
-          ...section.data.map((history): ActivityRow => {
+          ...section.data.map((history, index): ActivityRow => {
             const model = models.get(history.id);
             if (!model)
               throw new OneKeyLocalError('Missing native history row model');
@@ -741,6 +798,13 @@ export function NativeHistoryList(
             }
             return {
               ...model.row,
+              // Web tables draw a line between the rows of a day, as the
+              // Spot token rows do; none under its last row, where a date
+              // header or the end of the list follows.
+              separator:
+                !platformEnv.isNative &&
+                tableLayout &&
+                index < section.data.length - 1,
               hideLeading: showIcon ? undefined : true,
               height,
               style: showIcon
@@ -853,6 +917,11 @@ export function NativeHistoryList(
       },
       rows,
       theme,
+      // History rows share the token rows' geometry, so their lines start at
+      // the same text edge (and end at the content edge, web index.css).
+      ...(!platformEnv.isNative && tableLayout
+        ? { listStyle: { separator: { inset: TOKEN_ROW_TEXT_INSET } } }
+        : undefined),
       capabilities: {
         pullToRefresh: refreshEnabled,
         refreshing: refreshEnabled && refreshing,
@@ -869,6 +938,7 @@ export function NativeHistoryList(
       rows,
       generation,
       theme,
+      tableLayout,
       bottom,
       webContentPadding,
       refreshing,

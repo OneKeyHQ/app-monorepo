@@ -26,8 +26,10 @@ import {
   Stack,
   Toast,
   XStack,
+  runAfterActionListClose,
   useClipboard,
   useMedia,
+  usePopoverContext,
 } from '@onekeyhq/components';
 import { HeaderIconButton } from '@onekeyhq/components/src/layouts/Navigation/Header';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -97,6 +99,7 @@ import TokenDetailsOverview from './TokenDetailsOverview';
 import { TokenDetailsPager } from './TokenDetailsPager';
 import TokenDetailsTabToolbar from './TokenDetailsTabToolbar';
 import TokenDetailsViews from './TokenDetailsView';
+import { useAggregateTokenDetails } from './useAggregateTokenDetails';
 import { preloadLocalWalletPool } from './useLocalWalletPool';
 
 import type { ITokenDetailsContextValue } from './TokenDetailsContext';
@@ -135,6 +138,43 @@ export type IProps = {
 
 // How long a privacy chain's page holds its spinner for whether privacy is on.
 const PRIVACY_CHAIN_LAYOUT_WAIT_MS = 300;
+
+function AggregateTokenExplorerButton({
+  networkId,
+  tokenAddress,
+  iconSize,
+  title,
+}: {
+  networkId?: string;
+  tokenAddress: string;
+  iconSize: '$4' | '$5';
+  title: string;
+}) {
+  const { closePopover } = usePopoverContext();
+  const handlePress = useCallback(async () => {
+    // On iOS the popover is a native sheet and the explorer opens in
+    // SFSafariViewController, presented on the topmost view controller. If it
+    // is presented while the sheet is still dismissing, UIKit drops the
+    // presentation and the tap does nothing, so wait for the sheet to close.
+    await closePopover?.();
+    await openTokenDetailsUrl({
+      networkId: networkId ?? '',
+      tokenAddress,
+    });
+  }, [closePopover, networkId, tokenAddress]);
+  return (
+    <IconButton
+      testID={AssetDetailsTestIDs.openExplorerBtn}
+      title={title}
+      iconSize={iconSize}
+      variant="tertiary"
+      icon="OpenOutline"
+      iconColor="$iconSubdued"
+      size="small"
+      onPress={handlePress}
+    />
+  );
+}
 
 function TokenDetailsView() {
   const intl = useIntl();
@@ -369,120 +409,108 @@ function TokenDetailsView() {
       },
     );
 
-  const renderAggregateTokens = useCallback(
-    ({ closePopover }: { closePopover: () => void }) => {
-      return (
-        <ScrollView
-          contentContainerStyle={{
-            gap: '$5',
-            px: '$5',
-            pt: '$2',
-            pb: '$5',
-            $gtMd: {
-              px: '$3',
-              py: '$2.5',
-              gap: '$3',
-            },
+  const renderAggregateTokens = useCallback(() => {
+    const explorerTitle = intl.formatMessage({
+      id: ETranslations.global_view_in_blockchain_explorer,
+    });
+    return (
+      <ScrollView
+        contentContainerStyle={{
+          gap: '$5',
+          px: '$5',
+          pt: '$2',
+          pb: '$5',
+          $gtMd: {
+            px: '$3',
+            py: '$2.5',
+            gap: '$3',
+          },
+        }}
+      >
+        <SizableText
+          $md={{
+            display: 'none',
           }}
+          size="$headingSm"
         >
-          <SizableText
-            $md={{
-              display: 'none',
+          {intl.formatMessage({
+            id: ETranslations.global_contract_address,
+          })}
+        </SizableText>
+        {tokens.map((token) => (
+          <XStack
+            key={token.$key}
+            alignItems="center"
+            gap="$3"
+            $gtMd={{
+              gap: '$2',
             }}
-            size="$headingSm"
           >
-            {intl.formatMessage({
-              id: ETranslations.global_contract_address,
-            })}
-          </SizableText>
-          {tokens.map((token) => (
-            <XStack
-              key={token.$key}
-              alignItems="center"
-              gap="$3"
+            <NetworkAvatar
+              networkId={token.networkId}
+              size={gtMd ? '$4' : '$6'}
+            />
+            <SizableText
+              size="$bodyLg"
+              flex={1}
+              numberOfLines={1}
               $gtMd={{
-                gap: '$2',
+                size: '$bodyMd',
               }}
             >
-              <NetworkAvatar
-                networkId={token.networkId}
-                size={gtMd ? '$4' : '$6'}
-              />
-              <SizableText
-                size="$bodyLg"
-                flex={1}
-                numberOfLines={1}
-                $gtMd={{
-                  size: '$bodyMd',
-                }}
-              >
-                {token.networkName}
-              </SizableText>
-              {!token.address ? null : (
-                <XStack gap="$3" alignItems="center">
-                  <Button
-                    testID="asset-details-btn"
-                    size="small"
-                    variant="tertiary"
-                    // The children are a row, not a label. Wrapped in the
-                    // button's text they become an inline view that iOS
-                    // places on the text baseline, 3pt above the centre the
-                    // open-explorer button sits on (OK-67063).
-                    childrenAsText={false}
-                    onPress={() => copyText(token.address)}
-                  >
-                    <XStack alignItems="center" gap="$2">
-                      <SizableText
-                        fontFamily="$monoRegular"
-                        size="$bodyLg"
-                        $gtMd={{
-                          size: '$bodyMd',
-                        }}
-                        color="$textSubdued"
-                      >
-                        {accountUtils.shortenAddress({
-                          address: token.address,
-                          leadingLength: gtMd ? 6 : 4,
-                          trailingLength: 4,
-                        })}
-                      </SizableText>
-                      <Icon
-                        name="Copy3Outline"
-                        size="$5"
-                        color="$iconSubdued"
-                        $gtMd={{
-                          size: '$4',
-                        }}
-                      />
-                    </XStack>
-                  </Button>
-                  <IconButton
-                    testID={AssetDetailsTestIDs.openExplorerBtn}
-                    title={intl.formatMessage({
-                      id: ETranslations.global_view_in_blockchain_explorer,
-                    })}
-                    iconSize={gtMd ? '$4' : '$5'}
-                    variant="tertiary"
-                    icon="OpenOutline"
-                    iconColor="$iconSubdued"
-                    size="small"
-                    onPress={() => {
-                      closePopover();
-                      void openTokenDetailsUrl({
-                        networkId: token.networkId ?? '',
-                        tokenAddress: token.address,
-                      });
-                    }}
-                  />
-                </XStack>
-              )}
-            </XStack>
-          ))}
-        </ScrollView>
-      );
-    },
-    [intl, tokens, gtMd, copyText],
-  );
+              {token.networkName}
+            </SizableText>
+            {!token.address ? null : (
+              <XStack gap="$3" alignItems="center">
+                <Button
+                  testID="asset-details-btn"
+                  size="small"
+                  variant="tertiary"
+                  // The children are a row, not a label. Wrapped in the
+                  // button's text they become an inline view that iOS
+                  // places on the text baseline, 3pt above the centre the
+                  // open-explorer button sits on (OK-67063).
+                  childrenAsText={false}
+                  onPress={() => copyText(token.address)}
+                >
+                  <XStack alignItems="center" gap="$2">
+                    <SizableText
+                      fontFamily="$monoRegular"
+                      size="$bodyLg"
+                      $gtMd={{
+                        size: '$bodyMd',
+                      }}
+                      color="$textSubdued"
+                    >
+                      {accountUtils.shortenAddress({
+                        address: token.address,
+                        leadingLength: gtMd ? 6 : 4,
+                        trailingLength: 4,
+                      })}
+                    </SizableText>
+                    <Icon
+                      name="Copy3Outline"
+                      size="$5"
+                      color="$iconSubdued"
+                      $gtMd={{
+                        size: '$4',
+                      }}
+                    />
+                  </XStack>
+                </Button>
+                <AggregateTokenExplorerButton
+                  networkId={token.networkId}
+                  tokenAddress={token.address}
+                  iconSize={gtMd ? '$4' : '$5'}
+                  title={explorerTitle}
+                />
+              </XStack>
+            )}
+          </XStack>
+        ))}
+      </ScrollView>
+    );
+  }, [intl, tokens, gtMd, copyText]);
 
   const headerRight = useCallback(() => {
     const sections: IActionListSection[] = [];
@@ -540,11 +568,16 @@ function TokenDetailsView() {
             id: ETranslations.global_view_in_blockchain_explorer,
           }),
           icon: 'OpenOutline',
-          onPress: () =>
-            openTokenDetailsUrl({
-              networkId: effectiveTokenInfo.networkId ?? '',
-              tokenAddress: effectiveTokenInfo?.address,
-            }),
+          onPress: (close) =>
+            runAfterActionListClose(
+              close,
+              () =>
+                openTokenDetailsUrl({
+                  networkId: effectiveTokenInfo.networkId ?? '',
+                  tokenAddress: effectiveTokenInfo?.address,
+                }),
+              { waitForAnimation: false },
+            ),
         });
       }
     }
@@ -690,22 +723,24 @@ function TokenDetailsView() {
     return nameMap;
   }, [tokens, overviewTabName]);
 
-  // One descriptor per rendered tab in the aggregate view: slot 0 is the
-  // Overview (no token), member tabs follow in `tokens` order. Every
-  // tab-index ↔ member mapping derives from this array instead of offset
-  // arithmetic.
+  // Overview can backfill missing balances after the route snapshot is taken.
+  // Follow its live fiat order without changing the tokens used to seed details.
+  const { rows: aggregateRows } = useAggregateTokenDetails({
+    tokens,
+    tokenMap,
+  });
   const aggregateTabs = useMemo(() => {
-    if (tokens.length <= 1) {
+    if (aggregateRows.length <= 1) {
       return undefined;
     }
     return [
       { name: overviewTabName, token: undefined as IAccountToken | undefined },
-      ...tokens.map((token) => ({
+      ...aggregateRows.map(({ token }) => ({
         name: uniqueTabNames.get(token.$key) ?? token.$key,
         token,
       })),
     ];
-  }, [tokens, overviewTabName, uniqueTabNames]);
+  }, [aggregateRows, overviewTabName, uniqueTabNames]);
 
   useEffect(() => {
     if (
@@ -723,15 +758,12 @@ function TokenDetailsView() {
     [uniqueTabNames],
   );
 
-  // The Overview descriptor has no token; fall back to the largest member
-  // for its market data (tokens are fiat-sorted, tokens[0] is the largest
-  // holding).
+  // Overview uses the largest holding for its market data.
   const activeFooterToken = useMemo(
     () =>
-      (aggregateTabs
-        ? aggregateTabs.find((tab) => tab.token?.$key === activeTabKey)?.token
-        : undefined) ?? tokens[0],
-    [activeTabKey, aggregateTabs, tokens],
+      aggregateRows.find(({ token }) => token.$key === activeTabKey)?.token ??
+      aggregateRows[0]?.token,
+    [activeTabKey, aggregateRows],
   );
   const activeFooterNetworkId = activeFooterToken?.networkId ?? networkId;
 
@@ -1085,6 +1117,7 @@ function TokenDetailsView() {
         <Token
           size="sm"
           tokenImageUri={tokenInfo.logoURI}
+          symbol={tokenInfo.symbol}
           networkImageUri={
             tokens.length <= 1 && !gtMd ? network?.logoURI : undefined
           }
@@ -1106,6 +1139,7 @@ function TokenDetailsView() {
     );
   }, [
     tokenInfo.logoURI,
+    tokenInfo.symbol,
     tokenSymbol,
     tokenInfo.isAggregateToken,
     effectiveTokenInfo.networkName,

@@ -15,7 +15,11 @@ import {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
-import { usePerpsComputedAccountValueAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { usePerpsPositionSessionGuard } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
+import {
+  usePerpsActiveAccountAtom,
+  usePerpsComputedAccountValueAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
@@ -24,22 +28,25 @@ import {
   parseDexCoin,
   validateSizeInput,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
+import type { IPerpsTradeAnalyticsContext } from '@onekeyhq/shared/types/hyperliquid/types';
 
-import { usePerpsAccountScopedActivePositions } from '../../hooks/usePerpsAccountScopedActivePositions';
+import { usePerpsAccountScopedPositionsState } from '../../hooks/usePerpsAccountScopedActivePositions';
 import { PerpsAccountSelectorProviderMirror } from '../../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../../PerpsProviderMirror';
 import {
-  PERP_DIALOG_BUTTON_SIZE,
   PERP_KEYBOARD_AWARE_DIALOG_CONTENT_CONTAINER_PROPS,
+  usePerpDialogButtonSize,
 } from '../PerpDialogLayout';
 import { PerpKeyboardAwareDialogContent } from '../PerpKeyboardAwareDialogContent';
 import { TradingGuardWrapper } from '../TradingGuardWrapper';
+import { getSizeKeypadShortcuts } from '../TradingPanel/inputs/sizeKeypadShortcuts';
 import { TradingFormInput } from '../TradingPanel/inputs/TradingFormInput';
 
 import type { IntlShape } from 'react-intl';
 
-export interface IAdjustPositionMarginParams {
+export interface IAdjustPositionMarginParams extends IPerpsTradeAnalyticsContext {
   coin: string;
+  expectedAccountAddress: string;
 }
 
 interface IAdjustPositionMarginFormProps extends IAdjustPositionMarginParams {
@@ -49,15 +56,39 @@ interface IAdjustPositionMarginFormProps extends IAdjustPositionMarginParams {
 type IMarginAction = 'add' | 'remove';
 
 const AdjustPositionMarginForm = memo(
-  ({ coin, onClose = () => {} }: IAdjustPositionMarginFormProps) => {
+  ({
+    coin,
+    expectedAccountAddress,
+    tradingUiMode,
+    onClose = () => {},
+  }: IAdjustPositionMarginFormProps) => {
     const intl = useIntl();
+    const isPositionSessionCurrent = usePerpsPositionSessionGuard();
+    const dialogButtonSize = usePerpDialogButtonSize();
     const hyperliquidActions = useHyperliquidActions();
-    const activePositions = usePerpsAccountScopedActivePositions();
+    const { activePositions, accountAddress: positionsOwner } =
+      usePerpsAccountScopedPositionsState();
+    const [activeAccount] = usePerpsActiveAccountAtom();
     const [computedValue] = usePerpsComputedAccountValueAtom();
 
     const currentPosition = useMemo(() => {
+      if (
+        !isPositionSessionCurrent() ||
+        activeAccount?.accountAddress?.toLowerCase() !==
+          expectedAccountAddress.toLowerCase() ||
+        positionsOwner?.toLowerCase() !== expectedAccountAddress.toLowerCase()
+      ) {
+        return undefined;
+      }
       return activePositions.find((p) => p.position.coin === coin)?.position;
-    }, [activePositions, coin]);
+    }, [
+      isPositionSessionCurrent,
+      activeAccount?.accountAddress,
+      activePositions,
+      positionsOwner,
+      coin,
+      expectedAccountAddress,
+    ]);
 
     const [assetId, setAssetId] = useState<number | null>(null);
 
@@ -161,28 +192,30 @@ const AdjustPositionMarginForm = memo(
     }, []);
 
     const handleAmountChange = useCallback((value: string) => {
-      if (value === '' || validateSizeInput(value, 2)) {
-        setAmount(value);
-      }
+      if (!validateSizeInput(value, 2)) return false;
+      setAmount(value);
     }, []);
 
+    const maxAmount = action === 'add' ? maxAdd : maxRemove;
     const handleMaxPress = useCallback(() => {
-      const maxValue = action === 'add' ? maxAdd : maxRemove;
-      setAmount(maxValue.decimalPlaces(2, BigNumber.ROUND_DOWN).toFixed(2));
-    }, [action, maxAdd, maxRemove]);
+      handleAmountChange(maxAmount.toFixed(2, BigNumber.ROUND_DOWN));
+    }, [handleAmountChange, maxAmount]);
 
     const isValidAmount = useMemo(() => {
       const amountBN = new BigNumber(amount || '0');
       if (amountBN.isNaN() || amountBN.lte(0)) return false;
 
-      if (action === 'add') {
-        return amountBN.lte(maxAdd);
-      }
-      return amountBN.lte(maxRemove);
-    }, [amount, action, maxAdd, maxRemove]);
+      return amountBN.lte(maxAmount);
+    }, [amount, maxAmount]);
 
     const handleSubmit = useCallback(async () => {
-      if (!isValidAmount || assetId === null || !currentPosition) return;
+      if (
+        !isPositionSessionCurrent() ||
+        !isValidAmount ||
+        assetId === null ||
+        !currentPosition
+      )
+        return;
 
       setIsSubmitting(true);
       try {
@@ -191,6 +224,8 @@ const AdjustPositionMarginForm = memo(
         const ntli = action === 'add' ? amountNumber : amountNumber.negated();
 
         await hyperliquidActions.current.updateIsolatedMargin({
+          tradingUiMode,
+          expectedAccountAddress,
           asset: assetId,
           isBuy,
           ntli: ntli.toNumber(),
@@ -204,6 +239,9 @@ const AdjustPositionMarginForm = memo(
         setIsSubmitting(false);
       }
     }, [
+      isPositionSessionCurrent,
+      tradingUiMode,
+      expectedAccountAddress,
       isValidAmount,
       assetId,
       amount,
@@ -294,6 +332,12 @@ const AdjustPositionMarginForm = memo(
               })}
               value={amount}
               onChange={handleAmountChange}
+              keypadShortcuts={getSizeKeypadShortcuts({
+                intl,
+                maxAmount,
+                decimals: 2,
+                onAmountChange: handleAmountChange,
+              })}
               customSuffix={customSuffix}
               placeholder="0.00"
               keyboardType="decimal-pad"
@@ -312,15 +356,10 @@ const AdjustPositionMarginForm = memo(
               </SizableText>
               <XStack gap="$1" alignItems="center">
                 <SizableText size="$bodyMdMedium">
-                  {numberFormat(
-                    (action === 'add' ? maxAdd : maxRemove)
-                      .decimalPlaces(2, BigNumber.ROUND_DOWN)
-                      .toFixed(2),
-                    {
-                      formatter: 'value',
-                      formatterOptions: { currency: '$' },
-                    },
-                  )}
+                  {numberFormat(maxAmount.toFixed(2, BigNumber.ROUND_DOWN), {
+                    formatter: 'value',
+                    formatterOptions: { currency: '$' },
+                  })}
                 </SizableText>
                 <SizableText
                   size="$bodyMd"
@@ -336,10 +375,10 @@ const AdjustPositionMarginForm = memo(
           </YStack>
         </YStack>
 
-        <TradingGuardWrapper buttonSize={PERP_DIALOG_BUTTON_SIZE}>
+        <TradingGuardWrapper buttonSize={dialogButtonSize}>
           <Button
             testID="perp-btn"
-            size={PERP_DIALOG_BUTTON_SIZE}
+            size={dialogButtonSize}
             variant="primary"
             onPress={handleSubmit}
             disabled={!isValidAmount || isSubmitting}
@@ -358,16 +397,18 @@ const AdjustPositionMarginForm = memo(
 AdjustPositionMarginForm.displayName = 'AdjustPositionMarginForm';
 
 export function showAdjustPositionMarginDialog({
+  tradingUiMode,
   coin,
+  expectedAccountAddress,
   dialog,
   intl,
 }: IAdjustPositionMarginParams & {
-  dialog?: ReturnType<typeof useInPageDialog>;
+  dialog: ReturnType<typeof useInPageDialog>;
   intl: IntlShape;
 }) {
   // Keep desktop, web, and Android globally scoped; only iOS needs page-sheet
   // presentation to match other Perps sheets and avoid UIKit .pageSheet gaps.
-  const DialogInstance = platformEnv.isNativeIOS && dialog ? dialog : Dialog;
+  const DialogInstance = platformEnv.isNativeIOS ? dialog : Dialog;
 
   const dialogInstance = DialogInstance.show({
     title: intl.formatMessage({
@@ -380,7 +421,9 @@ export function showAdjustPositionMarginDialog({
         <PerpsProviderMirror>
           <PerpKeyboardAwareDialogContent>
             <AdjustPositionMarginForm
+              tradingUiMode={tradingUiMode}
               coin={coin}
+              expectedAccountAddress={expectedAccountAddress}
               onClose={() => {
                 void dialogInstance.close();
               }}

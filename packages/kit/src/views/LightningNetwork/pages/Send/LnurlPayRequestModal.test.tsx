@@ -2,57 +2,67 @@
 import type { ReactNode } from 'react';
 
 import { act, cleanup, render } from '@testing-library/react';
+import { IntlProvider } from 'react-intl';
 
-import type { ILNURLPayServiceResponse } from '@onekeyhq/shared/types/lightning';
+import enCatalog from '@onekeyhq/shared/src/locale/json/en_US.json';
 
 import LnurlPayRequestModal from './LnurlPayRequestModal';
 
-type IOnConfirm = (
-  close?: (extra?: { flag?: string }) => void,
-) => Promise<void>;
+type IConfirm = (close?: (extra?: { flag?: string }) => void) => Promise<void>;
+type INormalizeParams = {
+  transfersInfo: { to?: string; lnurlPaymentInfo?: { pr: string } }[];
+};
+
+const messages: Record<string, string> = enCatalog;
+const invalidInvoiceMessage =
+  messages['dapp_connect.msg_invalid_lightning_payment_request'];
+
+const mockRouteParams: { current: Record<string, unknown> } = { current: {} };
+const mockFooter: { onConfirm?: IConfirm } = {};
+const mockFetchLnurlPayRequestResult = jest.fn<
+  Promise<{ pr: string }>,
+  [unknown]
+>();
+const mockVerifyInvoice = jest.fn<Promise<boolean>, [unknown]>();
+const mockNormalizeTxConfirm = jest.fn<Promise<void>, [INormalizeParams]>();
+// Mirrors the hook outside the extension's standalone window: rejecting closes the page only when handed a close.
+const mockDappReject = jest.fn<void, [{ close?: () => void }?]>();
+const mockClose = jest.fn();
+const mockDappResolve = jest.fn();
 
 const lnurlDetails = {
-  tag: 'payRequest',
-  callback: 'https://service.example/pay/callback',
+  callback: 'https://pay.example/callback',
   minSendable: 1000,
-  maxSendable: 1_000_000,
+  maxSendable: 100_000_000,
+  domain: 'pay.example',
   metadata: '[["text/plain","coffee"]]',
-  domain: 'service.example',
-  url: 'https://service.example/pay',
-} as unknown as ILNURLPayServiceResponse;
-
-const mockFetchPayResult = jest.fn<Promise<{ pr: string }>, [unknown]>();
-const mockVerifyInvoice = jest.fn<Promise<boolean>, [unknown]>();
-const mockNormalizeTxConfirm = jest.fn<Promise<void>, [unknown]>();
-const mockToastError = jest.fn<void, [unknown]>();
-const mockFormBounds: Array<[number?, number?]> = [];
-const mockState: {
-  routeParams: Record<string, unknown>;
-  onConfirm?: IOnConfirm;
-} = { routeParams: {} };
+  tag: 'payRequest',
+  url: 'https://pay.example/lnurl',
+};
+const requestParams = {
+  accountId: "hd-1--m/44'/81297820149147'/0'",
+  networkId: 'lightning--0',
+  lnurlDetails,
+  transfersInfo: [{ to: 'satoshi@pay.example', amount: '0' }],
+};
+const callbackResponse = { pr: 'lnbc-invoice-from-callback' };
 
 jest.mock('@react-navigation/core', () => ({
-  useRoute: () => ({ params: mockState.routeParams }),
+  useRoute: () => ({ params: mockRouteParams.current }),
 }));
-jest.mock('react-intl', () => ({
-  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
-}));
-// One factory serves both the bare package import and the
-// '@onekeyhq/components/src/hooks/useForm' subpath import.
+// The components mapper sends the deep useForm import to this same mock.
 jest.mock('@onekeyhq/components', () => {
+  const { createElement, Fragment } =
+    jest.requireActual<typeof import('react')>('react');
   const passThrough = ({ children }: { children?: ReactNode }) =>
-    children ?? null;
+    createElement(Fragment, {}, children);
   return {
-    Page: Object.assign(passThrough, {
-      Header: () => null,
-      Body: passThrough,
-      Footer: passThrough,
-    }),
-    Toast: { error: (params: unknown) => mockToastError(params) },
+    Page: { Header: () => null, Body: passThrough, Footer: passThrough },
+    Toast: { error: jest.fn() },
     useForm: () => ({
       trigger: async () => true,
-      getValues: () => ({ amount: '100' }),
-      watch: () => '100',
+      getValues: () => ({ amount: '10', comment: '' }),
+      watch: () => '10',
     }),
   };
 });
@@ -61,23 +71,24 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   default: {
     serviceLightning: {
       fetchLnurlPayRequestResult: (params: unknown) =>
-        mockFetchPayResult(params),
+        mockFetchLnurlPayRequestResult(params),
       verifyInvoice: (params: unknown) => mockVerifyInvoice(params),
     },
   },
 }));
-jest.mock('@onekeyhq/kit/src/hooks/useSignatureConfirm', () => ({
-  useSignatureConfirm: () => ({
-    normalizeTxConfirm: (params: unknown) => mockNormalizeTxConfirm(params),
-  }),
-}));
 jest.mock('@onekeyhq/kit/src/hooks/useDappApproveAction', () => ({
   __esModule: true,
-  default: () => ({ resolve: jest.fn(), reject: jest.fn() }),
+  default: () => ({ reject: mockDappReject, resolve: mockDappResolve }),
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useDappQuery', () => ({
   __esModule: true,
-  default: () => ({}),
+  default: () => ({ $sourceInfo: { id: 'request-1' }, ...requestParams }),
+}));
+jest.mock('@onekeyhq/kit/src/hooks/useSignatureConfirm', () => ({
+  useSignatureConfirm: () => ({
+    normalizeTxConfirm: (params: INormalizeParams) =>
+      mockNormalizeTxConfirm(params),
+  }),
 }));
 jest.mock(
   '@onekeyhq/kit/src/views/DAppConnection/pages/DappOpenModalPage',
@@ -92,8 +103,8 @@ jest.mock('../../../DAppConnection/components/DAppAccountList', () => ({
 }));
 jest.mock('../../../DAppConnection/components/DAppRequestLayout', () => ({
   DAppRequestLayout: ({ children }: { children?: ReactNode }) => children,
-  DAppRequestFooter: ({ onConfirm }: { onConfirm: IOnConfirm }) => {
-    mockState.onConfirm = onConfirm;
+  DAppRequestFooter: ({ onConfirm }: { onConfirm: IConfirm }) => {
+    mockFooter.onConfirm = onConfirm;
     return null;
   },
 }));
@@ -102,103 +113,134 @@ jest.mock('../../../DAppConnection/hooks/useRiskDetection', () => ({
     showContinueOperate: false,
     continueOperate: true,
     setContinueOperate: () => undefined,
-    riskLevel: 'safe',
+    riskLevel: 'security',
     urlSecurityInfo: undefined,
   }),
 }));
 jest.mock('../../components/LNSendPaymentForm', () => ({
   __esModule: true,
-  default: (props: { minimumAmount?: number; maximumAmount?: number }) => {
-    mockFormBounds.push([props.minimumAmount, props.maximumAmount]);
-    return null;
-  },
+  default: () => null,
 }));
 
-async function confirmPay(networkId: string) {
-  mockState.routeParams = {
-    isSendFlow: true,
-    accountId: 'account-1',
-    networkId,
-    lnurlDetails,
-    transfersInfo: [{ from: 'from', to: 'alice@service.example', amount: '0' }],
-  };
-  render(<LnurlPayRequestModal />);
-  await act(async () => {
-    await mockState.onConfirm?.();
-  });
+function renderModal(routeParams: Record<string, unknown> = {}) {
+  mockRouteParams.current = routeParams;
+  render(
+    <IntlProvider locale="en-US" messages={messages}>
+      <LnurlPayRequestModal />
+    </IntlProvider>,
+  );
 }
 
-describe('LnurlPayRequestModal invoice verification', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-    mockState.onConfirm = undefined;
-    mockFetchPayResult.mockResolvedValue({ pr: 'lnbc1invoice' });
-    mockNormalizeTxConfirm.mockResolvedValue(undefined);
+async function confirm() {
+  let error: unknown;
+  await act(async () => {
+    try {
+      await mockFooter.onConfirm?.(mockClose);
+    } catch (e) {
+      error = e;
+    }
   });
-  afterEach(cleanup);
+  return error as Error | undefined;
+}
 
-  it('stops a self-custody payment when the invoice does not match the request', async () => {
-    mockVerifyInvoice.mockResolvedValue(false);
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockFooter.onConfirm = undefined;
+  jest.spyOn(console, 'log').mockImplementation(() => undefined);
+  mockFetchLnurlPayRequestResult.mockResolvedValue(callbackResponse);
+  mockVerifyInvoice.mockResolvedValue(true);
+  mockNormalizeTxConfirm.mockResolvedValue(undefined);
+  mockDappReject.mockImplementation((options) => options?.close?.());
+});
+afterEach(() => {
+  cleanup();
+  jest.restoreAllMocks();
+});
 
-    await confirmPay('lightningspark--0');
+test('a callback invoice that passes verification opens the confirmation with that invoice', async () => {
+  renderModal();
+  const error = await confirm();
 
-    expect(mockToastError).toHaveBeenCalledTimes(1);
-    expect(mockNormalizeTxConfirm).not.toHaveBeenCalled();
+  expect(error).toBeUndefined();
+  expect(mockVerifyInvoice).toHaveBeenCalledWith({
+    paymentInfo: callbackResponse,
+    metadata: lnurlDetails.metadata,
+    // 10 sats entered by the user, verified in millisatoshis.
+    amount: 10_000,
+    networkId: requestParams.networkId,
+    accountId: requestParams.accountId,
   });
+  expect(mockNormalizeTxConfirm).toHaveBeenCalledTimes(1);
+  const [{ transfersInfo }] = mockNormalizeTxConfirm.mock.calls[0];
+  expect(transfersInfo[0].to).toBe(callbackResponse.pr);
+  expect(transfersInfo[0].lnurlPaymentInfo).toEqual(callbackResponse);
+  expect(mockDappReject).not.toHaveBeenCalled();
+  expect(mockClose).not.toHaveBeenCalled();
+});
 
-  it('confirms a self-custody payment whose invoice matches the request', async () => {
-    mockVerifyInvoice.mockResolvedValue(true);
+test('a site pay request whose callback invoice fails verification is rejected before confirmation', async () => {
+  mockVerifyInvoice.mockResolvedValue(false);
+  renderModal();
+  const error = await confirm();
 
-    await confirmPay('lightningspark--0');
+  expect(mockNormalizeTxConfirm).not.toHaveBeenCalled();
+  expect(mockDappReject).toHaveBeenCalledTimes(1);
+  expect(mockDappResolve).not.toHaveBeenCalled();
+  expect(error?.message).toBe(invalidInvoiceMessage);
+});
 
-    expect(mockToastError).not.toHaveBeenCalled();
-    expect(mockNormalizeTxConfirm).toHaveBeenCalledWith(
-      expect.objectContaining({
-        transfersInfo: [
-          expect.objectContaining({
-            to: 'lnbc1invoice',
-            lightningAddress: 'alice@service.example',
-          }),
-        ],
-      }),
-    );
-  });
+test('a site pay request rejected for a failed verification closes its form, since the site can no longer be answered', async () => {
+  mockVerifyInvoice.mockResolvedValue(false);
+  renderModal();
+  await confirm();
 
-  it('leaves custodial Lightning as it was: it warns and still confirms', async () => {
-    mockVerifyInvoice.mockResolvedValue(false);
+  expect(mockDappReject).toHaveBeenCalledTimes(1);
+  expect(mockClose).toHaveBeenCalledTimes(1);
+});
 
-    await confirmPay('lightning--0');
+test('a site pay request rejected for a failed callback closes its form before any verification', async () => {
+  mockFetchLnurlPayRequestResult.mockRejectedValue(
+    new Error('Synthetic callback failure'),
+  );
+  renderModal();
+  const error = await confirm();
 
-    expect(mockToastError).toHaveBeenCalledTimes(1);
-    expect(mockNormalizeTxConfirm).toHaveBeenCalledTimes(1);
-  });
+  expect(mockVerifyInvoice).not.toHaveBeenCalled();
+  expect(mockNormalizeTxConfirm).not.toHaveBeenCalled();
+  expect(mockDappReject).toHaveBeenCalledTimes(1);
+  expect(mockClose).toHaveBeenCalledTimes(1);
+  expect(error?.message).toBe('Synthetic callback failure');
+});
 
-  it('bounds the amount by the whole sats inside the range of the request', () => {
-    mockState.routeParams = {
-      isSendFlow: true,
-      accountId: 'account-1',
-      networkId: 'lightningspark--0',
-      lnurlDetails: { ...lnurlDetails, minSendable: 1501, maxSendable: 9000 },
-      transfersInfo: [{ from: 'from', to: 'a@service.example', amount: '0' }],
-    };
+test('a wallet send whose callback invoice fails verification never reaches confirmation', async () => {
+  mockVerifyInvoice.mockResolvedValue(false);
+  renderModal({ ...requestParams, isSendFlow: true });
+  const error = await confirm();
 
-    render(<LnurlPayRequestModal />);
+  expect(mockNormalizeTxConfirm).not.toHaveBeenCalled();
+  expect(error?.message).toBe(invalidInvoiceMessage);
+  // The wallet's own form stays open so the user can retry.
+  expect(mockClose).not.toHaveBeenCalled();
+});
 
-    // 1 sat is 1000 thousandths, below the minimum of 1501.
-    expect(mockFormBounds.at(-1)).toEqual([2, 9]);
-  });
+test('a wallet send whose callback fails keeps its form open for a retry', async () => {
+  mockFetchLnurlPayRequestResult.mockRejectedValue(
+    new Error('Synthetic callback failure'),
+  );
+  renderModal({ ...requestParams, isSendFlow: true });
+  const error = await confirm();
 
-  it('leaves the custodial bounds as they were', () => {
-    mockState.routeParams = {
-      isSendFlow: true,
-      accountId: 'account-1',
-      networkId: 'lightning--0',
-      lnurlDetails: { ...lnurlDetails, minSendable: 1501, maxSendable: 9000 },
-      transfersInfo: [{ from: 'from', to: 'a@service.example', amount: '0' }],
-    };
+  expect(mockNormalizeTxConfirm).not.toHaveBeenCalled();
+  expect(mockClose).not.toHaveBeenCalled();
+  expect(error?.message).toBe('Synthetic callback failure');
+});
 
-    render(<LnurlPayRequestModal />);
+test('a verification that throws is rejected before confirmation', async () => {
+  mockVerifyInvoice.mockRejectedValue(new Error('Synthetic decode failure'));
+  renderModal();
+  const error = await confirm();
 
-    expect(mockFormBounds.at(-1)).toEqual([1, 9]);
-  });
+  expect(mockNormalizeTxConfirm).not.toHaveBeenCalled();
+  expect(mockDappReject).toHaveBeenCalledTimes(1);
+  expect(error?.message).toBe('Synthetic decode failure');
 });

@@ -60,6 +60,14 @@ export interface ILightweightChartTheme {
   bottomColor: string;
 }
 
+// A stretch of the chart's own time scale, from one point's time to another's.
+// Used by the dotted-area series to fill that stretch with a gradient instead
+// of the dot pattern.
+export interface ILightweightChartAreaRange {
+  from: number;
+  to: number;
+}
+
 export type ILightweightChartData = SingleValueData & { color?: string };
 // A point without a value is a gap in the overlay line; see
 // buildSecondaryLineSeries for how the line is kept from bridging it.
@@ -69,12 +77,26 @@ export type ILightweightChartTime = UTCTimestamp;
 export type ILightweightSecondaryLineChart = [number, number | null][];
 
 export interface ILightweightChartNativeScrubOptions {
-  labels: Record<string, { time: string; price?: string }>;
+  // `session` is an optional row between the time and the price, drawn in
+  // `sessionColor` (the time color when omitted). `sessionWidth` is its
+  // measured width, filled in by the native chart so the card can widen.
+  labels: Record<
+    string,
+    {
+      time: string;
+      session?: string;
+      sessionColor?: string;
+      sessionWidth?: number;
+      price?: string;
+    }
+  >;
   backgroundColor: string;
   borderColor: string;
   textColor: string;
   timeColor: string;
   largePrice: boolean;
+  showTooltip?: boolean;
+  exitOnTouchEnd?: boolean;
 }
 
 export interface ILightweightChartConfig {
@@ -86,6 +108,7 @@ export interface ILightweightChartConfig {
   secondaryPointData?: LineData[];
   secondaryLineColor?: string;
   secondaryLineWidth?: number;
+  secondaryLineBlankSlots?: boolean;
   lineWidth: number;
   showPriceScale?: boolean;
   showHorzGridLines?: boolean;
@@ -97,6 +120,9 @@ export interface ILightweightChartConfig {
   crosshairVertLineColor?: string;
   crosshairVertLineStyle?: number;
   patternColor?: string;
+  // `dotted-area` series only; see ILightweightChartProps.gradientAreaRanges.
+  gradientAreaRanges?: ILightweightChartAreaRange[];
+  dottedAreaGradientTopColor?: string;
   pulseLastPointColor?: string;
   priceFormatter?: (price: number) => string;
   priceTickFormatter?: (prices: number[]) => string[];
@@ -145,6 +171,14 @@ export interface ILightweightChartProps {
   // this time. Unlike passing a shorter series, the curve keeps the shape it
   // has over the full series.
   secondaryLineEndTime?: number;
+  // The overlay's value-less points past the last price are time slots still
+  // to come (a session filling in). They are labelled on the time axis and
+  // the crosshair stays off them: web hides the guide there, native holds it
+  // at the last price. Charts that leave it unset treat those points as plain
+  // gaps, as before.
+  secondaryLineBlankSlots?: boolean;
+  // Web/Desktop: clear the hover when only another series has a value.
+  clearHoverWhenPrimaryMissing?: boolean;
   lineWidth?: number;
   showPriceScale?: boolean;
   showHorzGridLines?: boolean;
@@ -168,6 +202,14 @@ export interface ILightweightChartProps {
   // line itself is tinted differently (e.g. a dimmed tail). Defaults to
   // `lineColor`.
   patternColor?: string;
+  // `dotted-area` series only. Given (even empty), the area gets a vertical
+  // gradient: these stretches of the chart's time scale go from `topColor` to
+  // `bottomColor` with no dots, and the rest go from
+  // `dottedAreaGradientTopColor` to `bottomColor` under the dots. Omitted, the
+  // area is the dot pattern alone.
+  gradientAreaRanges?: ILightweightChartAreaRange[];
+  // Top of the gradient under the dots; defaults to `bottomColor` (none).
+  dottedAreaGradientTopColor?: string;
   // Color of the `pulseLastPoint` overlay. Defaults to `lineColor`; set it when
   // the line is dimmed but the live marker should stay at full strength.
   pulseLastPointColor?: string;
@@ -216,8 +258,10 @@ export interface ILightweightChartProps {
   // Web/desktop only. Keep the chart instance alive when only data changes,
   // then update series data in place to avoid axis/marker flicker.
   preserveChartInstanceOnDataChange?: boolean;
+  clearHoverOnTouchEnd?: boolean;
   // Native only: keep the solid line and tooltip in the chart's touch runtime.
   nativeScrubOptions?: ILightweightChartNativeScrubOptions;
+  onScrubChange?: (active: boolean) => void;
   onHover?: (data: {
     time?: number;
     price?: number;

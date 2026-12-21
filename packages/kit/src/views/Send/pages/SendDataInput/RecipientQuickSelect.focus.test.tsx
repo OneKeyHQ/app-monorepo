@@ -291,13 +291,20 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/utils/accountUtils', () => ({
   __esModule: true,
-  default: { shortenAddress: () => '' },
+  default: {
+    shortenAddress: () => '',
+    getAddressPrefix: () => '',
+    getComparableAddress: (address: string) => address,
+    findSimilarAddresses: () => new Set<string>(),
+    isInSimilarAddresses: () => false,
+  },
 }));
 jest.mock('@onekeyhq/shared/src/utils/networkUtils', () => ({
   __esModule: true,
   default: {
-    isLightningNetworkByNetworkId: () => false,
-    isAnyLightningNetworkByNetworkId: () => false,
+    isLightningNetworkByNetworkId: (id: string) => id === 'lightning--0',
+    isAnyLightningNetworkByNetworkId: (id: string) =>
+      id === 'lightning--0' || id === 'lightningspark--0',
     isBTCNetwork: () => false,
   },
 }));
@@ -315,6 +322,7 @@ jest.mock('./RecentRecipients', () => ({
 jest.mock('./QuickSelectListShared', () => ({
   QuickSelectListItemFrame: () => null,
   QuickSelectListSkeleton: () => null,
+  RecipientDetailLine: () => null,
 }));
 jest.mock('./recipientNativeList', () => ({
   recipientIdentityRow: jest.fn((row: unknown) => row),
@@ -486,6 +494,19 @@ describe('RecipientQuickSelect keyboard focus visibility', () => {
       expect(ActionList.show).toHaveBeenCalledTimes(1);
     },
   );
+
+  it('keeps the invoice form without showing reusable recipients on Lightning', () => {
+    render(
+      <RecipientQuickSelect
+        networkId="lightning--0"
+        pagerHeader={<div data-testid="invoice" />}
+      />,
+    );
+    expect(screen.getByTestId('invoice')).toBeTruthy();
+    expect(mockNativeTabBar).toBeUndefined();
+    expect(mockRecentMatchStatus).toBeUndefined();
+    expect(screen.queryByTestId('react-segments')).toBeNull();
+  });
 
   it('uses the native segmented bar with the visible tab keys', () => {
     renderPager(['addressBook']);

@@ -4,6 +4,7 @@ import { HARDWARE_CLOUD_SYNC_DEK_PWDHASH_PREFIX } from '@onekeyhq/shared/src/con
 import { EPrimeCloudSyncDataType } from '@onekeyhq/shared/src/consts/primeConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import errorUtils from '@onekeyhq/shared/src/errors/utils/errorUtils';
+import { isSameServiceBaseURL } from '@onekeyhq/shared/src/request/helpers/serviceRequestUrl';
 import { resolveBeforeTimeout } from '@onekeyhq/shared/src/utils/timerUtils';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import {
@@ -20,17 +21,22 @@ import type {
 import { ELocalDBStoreNames } from '../../dbs/local/localDBStoreNames';
 import { EIndexedDBBucketNames } from '../../dbs/local/types';
 import { devSettingsPersistAtom } from '../../states/jotai/atoms';
+import { canUseHardwareCloudSyncSessionAt } from '../ServiceKeylessCloudSync/hardwareCloudSyncSession';
 
 import {
   canReplaceSettledPublicAccountCache,
   isRetainedHardwareCloudCopy,
 } from './cloudSyncCheckUtils';
 import cloudSyncItemBuilder from './cloudSyncItemBuilder';
-import { normalizePublicAccountSnapshotRecord } from './publicAccountSnapshot';
+import { PUBLIC_ACCOUNT_SNAPSHOT_PREFIX } from './publicAccountSnapshot';
 import {
   type IWalletTieState,
   recordWalletTieProof,
 } from './publicAccountSnapshotWriteGuard';
+import {
+  WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX,
+  parseAccountSnapshotOrV4Record,
+} from './walletAccountsV4';
 
 import type { IWalletNameDeferredObserver } from './CloudSyncFlowManager/CloudSyncFlowManagerBase';
 import type { CloudSyncFlowManagerWallet } from './CloudSyncFlowManager/CloudSyncFlowManagerWallet';
@@ -70,9 +76,11 @@ export async function runIncrementalCloudSync({
     ServicePrimeCloudSync,
     | 'getActiveSyncMode'
     | 'checkServerStatusWithRequestOptions'
+    | 'queueCloudTieReplay'
     | 'saveServerSyncItemsToLocal'
     | 'saveServerDeletedItemsToLocal'
-  >;
+  > &
+    Partial<Pick<ServicePrimeCloudSync, 'mergeWalletAccountsV4BeforeUpload'>>;
   params: Parameters<ServicePrimeCloudSync['startServerSyncFlowForItems']>[0];
   expectedCredential: ICloudSyncCredential | undefined;
   signal: AbortSignal;
@@ -109,7 +117,7 @@ export async function runIncrementalCloudSync({
     isCurrent: () => boolean;
   }) => Promise<void>;
 }) {
-  const requestOptions = { signal, timeout: 10_000 };
+  const requestOptions = { signal, timeout: 30_000 };
   let stopStampScopeObservation: (() => void) | undefined;
   let stampScopeChanged = false;
   const stampIsCurrent = () => !stampScopeChanged && isCurrent();
@@ -174,16 +182,44 @@ export async function runIncrementalCloudSync({
       const itemsToUpload = localItems.filter((item) =>
         serverStatus.obsoleted.includes(item.id),
       );
+      const legacyScatteredAccountPrefix = `${EPrimeCloudSyncDataType.Account} >> ${PUBLIC_ACCOUNT_SNAPSHOT_PREFIX}`;
+      const eligibleItemsToUpload = itemsToUpload.filter((item) => {
+        // Prevent double-writing retired QrWallet, scattered IndexedAccount,
+        // or scattered v1/v2/v3 public account records.
+        if (
+          item.dataType === EPrimeCloudSyncDataType.QrWallet ||
+          item.dataType === EPrimeCloudSyncDataType.IndexedAccount
+        ) {
+          return false;
+        }
+        if (
+          item.dataType === EPrimeCloudSyncDataType.Account &&
+          item.rawKey?.startsWith(legacyScatteredAccountPrefix) &&
+          !item.rawKey.startsWith(WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX)
+        ) {
+          return false;
+        }
+        return true;
+      });
       await assertSelectedKey();
-      const outgoing = isFlush
-        ? itemsToUpload
+      const filteredOutgoing = isFlush
+        ? eligibleItemsToUpload
         : await filterDivergentPendingWalletNames({
-            items: itemsToUpload,
+            items: eligibleItemsToUpload,
             credential: syncCredential,
             signal,
             isCurrent,
           });
-      heldOutgoing = outgoing.length < itemsToUpload.length;
+      const outgoing =
+        filteredOutgoing.length && service.mergeWalletAccountsV4BeforeUpload
+          ? await service.mergeWalletAccountsV4BeforeUpload({
+              items: filteredOutgoing,
+              syncCredential,
+              signal,
+              isCurrent,
+            })
+          : filteredOutgoing;
+      heldOutgoing = outgoing.length < eligibleItemsToUpload.length;
       const upload =
         outgoing.length || outgoing.length === itemsToUpload.length
           ? await uploadItemsWithRequestOptions(
@@ -253,6 +289,23 @@ export async function runIncrementalCloudSync({
       throw new OneKeyLocalError({
         message: 'Cloud sync upload was only partially acknowledged',
         autoToast: false,
+      });
+    }
+    if (
+      !isFlush &&
+      syncCredential &&
+      serverStatus.pwdHash === spaceId &&
+      stampIsCurrent()
+    ) {
+      const returned = new Set([
+        ...serverStatus.diff.map((item) => item.key),
+        ...serverStatus.updated.map((item) => item.key),
+        ...serverStatus.deleted,
+        ...serverStatus.obsoleted,
+      ]);
+      service.queueCloudTieReplay({
+        localItems: checkRequestItems.filter((item) => !returned.has(item.id)),
+        syncCredential,
       });
     }
     if (
@@ -365,7 +418,7 @@ export function mergeWalletUploadRetryCandidates({
   if (!eligible.length) return;
   const canCoalesce =
     pending?.pwdHash === pwdHash &&
-    pending.origin === origin &&
+    isSameServiceBaseURL(pending.origin, origin) &&
     pending.isCurrent();
   const retry = canCoalesce
     ? pending
@@ -670,8 +723,10 @@ export async function replaceSettledWalletCacheAfterEdit(
           selected?.source?.type !== 'hardware' ||
           selected.pwdHash !== candidate.pwdHash ||
           !session?.boundBaseURL ||
-          session.boundBaseURL !==
-            (await keyless.getHardwareWalletRetryOrigin()) ||
+          !canUseHardwareCloudSyncSessionAt(
+            session,
+            await keyless.getHardwareWalletRetryOrigin(),
+          ) ||
           !isCurrent()
         )
           return undefined;
@@ -1016,7 +1071,7 @@ export async function probeAccountHandoffs(
           item: { ...item, rawData: '', rawDataJson: undefined },
           syncCredential,
         });
-        const { rawKey } = normalizePublicAccountSnapshotRecord(rawDataJson);
+        const { rawKey } = parseAccountSnapshotOrV4Record(rawDataJson);
         if (canContinue() && rawKey === previous.rawKey) {
           foreignAccountsByWireId.set(previous.id, { ...previous });
           collisionCandidates.push({ ...item, rawKey });

@@ -20,16 +20,24 @@ export async function migrateRecords<T extends { id: string }>({
   records,
   tx,
   name,
+  strict = false,
 }: {
   records: T[];
   tx: IDBPTransaction<IIndexedDBSchemaMap, ELocalDBStoreNames[], 'readwrite'>;
   name: ELocalDBStoreNames;
+  strict?: boolean;
 }): Promise<IMigrateRecordsResult> {
   const store = tx.objectStore(name);
   const dbName = (tx as unknown as IndexedDBTransactionPromised)?.nativeTx?.db
     ?.name;
   await Promise.all(
     records.map(async (record) => {
+      if (strict) {
+        if (store && store.put) {
+          await store.put(record as unknown as any);
+        }
+        return null;
+      }
       const addRecord = async () => {
         try {
           if (store && store.add) {
@@ -70,6 +78,7 @@ export async function migrateRecords<T extends { id: string }>({
 export async function migrateAccountBucketRecords({
   tx,
   records,
+  strict = false,
 }: {
   tx: IDBPTransaction<IIndexedDBSchemaMap, ELocalDBStoreNames[], 'readwrite'>;
   records: {
@@ -81,6 +90,7 @@ export async function migrateAccountBucketRecords({
     indexedAccount: IDBIndexedAccount[];
     account: IDBAccount[];
   };
+  strict?: boolean;
 }) {
   const {
     cloudSyncItem,
@@ -98,6 +108,7 @@ export async function migrateAccountBucketRecords({
       tx,
       name: ELocalDBStoreNames.CloudSyncItem,
       records: cloudSyncItem,
+      strict,
     }),
   );
 
@@ -106,6 +117,7 @@ export async function migrateAccountBucketRecords({
       tx,
       name: ELocalDBStoreNames.Context,
       records: context,
+      strict,
     }),
   );
   migrateResults.push(
@@ -113,6 +125,7 @@ export async function migrateAccountBucketRecords({
       tx,
       name: ELocalDBStoreNames.Credential,
       records: credential,
+      strict,
     }),
   );
 
@@ -121,6 +134,7 @@ export async function migrateAccountBucketRecords({
       tx,
       name: ELocalDBStoreNames.Device,
       records: device,
+      strict,
     }),
   );
   migrateResults.push(
@@ -128,6 +142,7 @@ export async function migrateAccountBucketRecords({
       tx,
       name: ELocalDBStoreNames.Wallet,
       records: wallet,
+      strict,
     }),
   );
   migrateResults.push(
@@ -135,6 +150,7 @@ export async function migrateAccountBucketRecords({
       tx,
       name: ELocalDBStoreNames.IndexedAccount,
       records: indexedAccount,
+      strict,
     }),
   );
 
@@ -143,6 +159,7 @@ export async function migrateAccountBucketRecords({
       tx,
       name: ELocalDBStoreNames.Account,
       records: account,
+      strict,
     }),
   );
 

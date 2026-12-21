@@ -54,6 +54,7 @@ describe('Privacy password verification on request', () => {
       localWalletDoPasswordWork,
       promptPasswordVerifyByAccount,
     } = createService(true);
+    const emit = jest.spyOn(appEventBus, 'emit');
 
     await service.verifyLocalWalletWithPassword(params);
 
@@ -61,6 +62,14 @@ describe('Privacy password verification on request', () => {
     expect(localWalletDoPasswordWork).toHaveBeenCalledWith({
       password: 'synthetic-test-password',
     });
+    expect(emit).toHaveBeenCalledWith(
+      EAppEventBusNames.LocalWalletBalanceLanded,
+      params,
+    );
+    expect(emit).toHaveBeenCalledWith(
+      EAppEventBusNames.RefreshTokenList,
+      undefined,
+    );
   });
 
   it('does not ask when nothing needs the password', async () => {
@@ -133,6 +142,8 @@ describe('Privacy device verification on request', () => {
       withHardwareProcessing,
     } = createService(deviceParams);
 
+    const emit = jest.spyOn(appEventBus, 'emit');
+
     await service.verifyLocalWalletWithPassword(params);
 
     expect(getWalletDeviceParams).toHaveBeenCalledWith(
@@ -141,6 +152,14 @@ describe('Privacy device verification on request', () => {
     expect(withHardwareProcessing).toHaveBeenCalledTimes(1);
     expect(localWalletDoDeviceWork).toHaveBeenCalledWith({ deviceParams });
     expect(promptPasswordVerifyByAccount).not.toHaveBeenCalled();
+    expect(emit).toHaveBeenCalledWith(
+      EAppEventBusNames.LocalWalletBalanceLanded,
+      params,
+    );
+    expect(emit).toHaveBeenCalledWith(
+      EAppEventBusNames.RefreshTokenList,
+      undefined,
+    );
   });
 
   it('does nothing without a device for the wallet', async () => {
@@ -286,6 +305,10 @@ describe('Privacy password verification on entering a send', () => {
     expect(localWalletDoPasswordWork).toHaveBeenCalledWith({
       password: cached,
     });
+    expect(emit).toHaveBeenCalledWith(
+      EAppEventBusNames.LocalWalletBalanceLanded,
+      params,
+    );
     expect(emit).toHaveBeenCalledWith(
       EAppEventBusNames.RefreshTokenList,
       undefined,

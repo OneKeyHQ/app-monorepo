@@ -1,4 +1,8 @@
 import {
+  EXT_JOTAI_RUNTIME_PORT_PREFIX,
+  removeJotaiContextStoreRuntimeRegistrations,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms/jotaiContextStoreMap';
+import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
@@ -38,6 +42,22 @@ export const setupExtUIEvent = () => {
     const pageId = port.name.slice(EXT_SPARK_SESSION_PORT_NAME_PREFIX.length);
     port.onDisconnect.addListener(() => {
       appEventBus.emit(EAppEventBusNames.ExtensionUiPageClosed, { pageId });
+    });
+  });
+
+  // Immediately evict Jotai context store registrations when an extension UI
+  // surface (popup, side panel, expand tab) closes instead of waiting for the
+  // 150s registration lease to expire.
+  chrome.runtime.onConnect.addListener((port) => {
+    if (!port.name.startsWith(EXT_JOTAI_RUNTIME_PORT_PREFIX)) {
+      return;
+    }
+    const runtimeId = port.name.slice(EXT_JOTAI_RUNTIME_PORT_PREFIX.length);
+    if (!runtimeId) {
+      return;
+    }
+    port.onDisconnect.addListener(() => {
+      void removeJotaiContextStoreRuntimeRegistrations(runtimeId);
     });
   });
 };

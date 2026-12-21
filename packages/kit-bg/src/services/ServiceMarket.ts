@@ -7,16 +7,22 @@ import {
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
+import {
+  type ISharedAsyncRead,
+  memoizee,
+  shareAsyncRead,
+} from '@onekeyhq/shared/src/utils/cacheUtils';
 import { resolveMarketAssetVariant } from '@onekeyhq/shared/src/utils/marketAssetVariant';
 import { normalizeMarketApiKLineInterval } from '@onekeyhq/shared/src/utils/marketKLineUtils';
 import { generateLocalIndexedIdFunc } from '@onekeyhq/shared/src/utils/miscUtils';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import {
   PROMISE_CONCURRENCY_LIMIT,
   createTimeoutPromise,
   promiseAllSettledEnhanced,
 } from '@onekeyhq/shared/src/utils/promiseUtils';
 import sortUtils from '@onekeyhq/shared/src/utils/sortUtils';
+import { isMarketXmrUnavailableOnWeb } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import type {
@@ -34,6 +40,7 @@ import type {
 } from '@onekeyhq/shared/types/market';
 
 import { type IDBCloudSyncItem } from '../dbs/local/types';
+import { isWalletSecretSearchInput } from '../utils/walletSecretSearchUtils';
 
 import ServiceBase from './ServiceBase';
 
@@ -42,6 +49,27 @@ import type { AxiosRequestConfig } from 'axios';
 const ONEKEY_SEARCH_TRANDING = 'onekey-search-trending';
 const SEARCH_ASSET_RESOLUTION_TIMEOUT_MS = 2000;
 const WATCHLIST_QUOTE_RETRY_TIMEOUT_MS = 3000;
+// A Top Coins entry resolves the asset once, then the detail page asks for the
+// same asset again right away. Reuse that answer briefly instead of paying a
+// second round trip. Detail polling (6s) stays fresh.
+const MARKET_ASSET_DETAIL_REUSE_MS = 3000;
+
+type IMarketAssetDetailCacheEntry = {
+  expiresAt: number;
+  data: IMarketAssetDetailData;
+};
+
+function buildMarketAssetDetailCacheKey({
+  assetId,
+  variantId,
+  currency,
+}: {
+  assetId: string;
+  variantId?: string;
+  currency: string;
+}) {
+  return [assetId, variantId ?? '', currency].join('|');
+}
 
 type IMarketAssetDetailParams = {
   assetId: string;
@@ -70,11 +98,30 @@ async function withSearchAssetTimeout<T>(
   }
 }
 
+function filterMarketSearchTokens(tokens: IMarketSearchV2Token[]) {
+  return platformEnv.isWeb
+    ? tokens.filter(
+        ({ network, assetId }) =>
+          !isMarketXmrUnavailableOnWeb({ networkId: network, assetId }),
+      )
+    : tokens;
+}
+
 @backgroundClass()
 class ServiceMarket extends ServiceBase {
   constructor({ backgroundApi }: { backgroundApi: any }) {
     super({ backgroundApi });
   }
+
+  private marketAssetDetailCache = new Map<
+    string,
+    IMarketAssetDetailCacheEntry
+  >();
+
+  private marketAssetDetailInFlight = new Map<
+    string,
+    ISharedAsyncRead<IMarketAssetDetailData>
+  >();
 
   _fetchCategories = memoizee(
     async () => {
@@ -118,7 +165,9 @@ class ServiceMarket extends ServiceBase {
 
   @backgroundMethod()
   async fetchTrendingV2(): Promise<IMarketSearchV2Token[]> {
-    return this.resolveSearchTokenAssets(await this._fetchTrendingV2());
+    return this.resolveSearchTokenAssets(
+      filterMarketSearchTokens(await this._fetchTrendingV2()),
+    );
   }
 
   _fetchMarketAssetIdentityList = memoizee(
@@ -145,10 +194,16 @@ class ServiceMarket extends ServiceBase {
         }),
         SEARCH_ASSET_RESOLUTION_TIMEOUT_MS,
       );
+      const fallbackVariantCount = detail.selectedVariant ? 1 : 0;
+      const totalVariantCount =
+        detail.variants.length > 0
+          ? detail.variants.length
+          : fallbackVariantCount;
       return {
         assetId: detail.asset.assetId,
         selectedVariant: detail.selectedVariant,
         variants: detail.variants.filter((variant) => variant.isNative),
+        totalVariantCount,
       };
     },
     {
@@ -204,6 +259,48 @@ class ServiceMarket extends ServiceBase {
       max: 100,
     },
   );
+
+  @backgroundMethod()
+  async resolveNativeMarketAssetId({
+    networkId,
+    symbol,
+  }: {
+    networkId: string;
+    symbol?: string;
+  }): Promise<string | undefined> {
+    const network = networkUtils.getLocalNetworkInfo(networkId);
+    if (network?.isTestnet) return undefined;
+    const normalizedSymbol = (symbol ?? network?.symbol ?? '')
+      .trim()
+      .toUpperCase();
+    if (!networkId || !normalizedSymbol) return undefined;
+    return this._resolveNativeMarketAssetId(networkId, normalizedSymbol);
+  }
+
+  @backgroundMethod()
+  async getCanonicalNativeWatchlistNetworkId({
+    assetId,
+  }: {
+    assetId: string;
+  }): Promise<string | undefined> {
+    const normalizedAssetId = assetId.trim();
+    if (!normalizedAssetId) return undefined;
+    const detail =
+      await this._fetchMarketAssetNativeVariants(normalizedAssetId);
+    if (
+      detail.selectedVariant?.isNative &&
+      detail.selectedVariant.networkId.trim()
+    ) {
+      return detail.selectedVariant.networkId;
+    }
+    if (
+      detail.totalVariantCount === 1 &&
+      detail.variants[0]?.networkId.trim()
+    ) {
+      return detail.variants[0].networkId;
+    }
+    return undefined;
+  }
 
   async resolveSearchTokenAssets(tokens: IMarketSearchV2Token[]) {
     return Promise.all(
@@ -269,7 +366,45 @@ class ServiceMarket extends ServiceBase {
 
   @backgroundMethod()
   async fetchMarketAssetDetail(params: IMarketAssetDetailParams) {
-    return this.requestMarketAssetDetail(params);
+    const currency = params.currency ?? 'usd';
+    const cacheKey = buildMarketAssetDetailCacheKey({ ...params, currency });
+    const cached = this.marketAssetDetailCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
+    }
+    const inFlightKey = `${cacheKey}|${
+      params.autoHandleError === false ? 'silent' : 'default'
+    }`;
+    return shareAsyncRead(this.marketAssetDetailInFlight, inFlightKey, () =>
+      this.requestMarketAssetDetail(params),
+    );
+  }
+
+  private rememberMarketAssetDetail(
+    params: { assetId: string; variantId?: string; currency: string },
+    data: IMarketAssetDetailData,
+  ) {
+    const now = Date.now();
+    for (const [key, entry] of this.marketAssetDetailCache) {
+      if (entry.expiresAt <= now) this.marketAssetDetailCache.delete(key);
+    }
+    const entry = { expiresAt: now + MARKET_ASSET_DETAIL_REUSE_MS, data };
+    this.marketAssetDetailCache.set(
+      buildMarketAssetDetailCacheKey(params),
+      entry,
+    );
+    // A default lookup also answers the follow-up request that pins the
+    // variant the server selected.
+    const selectedVariantId = data?.selectedVariant?.variantId;
+    if (!params.variantId && selectedVariantId) {
+      this.marketAssetDetailCache.set(
+        buildMarketAssetDetailCacheKey({
+          ...params,
+          variantId: selectedVariantId,
+        }),
+        entry,
+      );
+    }
   }
 
   async fetchMarketAssetDetailForWatchlistQuote(assetId: string) {
@@ -332,12 +467,17 @@ class ServiceMarket extends ServiceBase {
         },
         ...(autoHandleError === false ? { autoHandleError: false } : {}),
       });
-      if (
-        autoHandleError === false &&
-        ((response.data.code !== undefined && response.data.code !== 0) ||
-          !response.data.data)
-      ) {
+      const isValidResponse =
+        (response.data.code === undefined || response.data.code === 0) &&
+        Boolean(response.data.data);
+      if (autoHandleError === false && !isValidResponse) {
         throw new OneKeyLocalError('Market asset detail request failed');
+      }
+      if (isValidResponse) {
+        this.rememberMarketAssetDetail(
+          { assetId, variantId, currency },
+          response.data.data,
+        );
       }
       return response.data.data;
     } catch (error) {
@@ -488,36 +628,50 @@ class ServiceMarket extends ServiceBase {
     coingeckoId: string | undefined,
     days: string,
     options?: {
+      autoHandleError?: boolean;
       networkId?: string;
       requestCurrency?: string;
       tokenAddress?: string;
     },
   ) {
-    const client = await this.getClient(EServiceEndpointEnum.Utility);
-    const response = await client.get<{
-      data: IMarketTokenChart;
-    }>('/utility/v1/market/token/chart', {
-      params: {
-        coingeckoId,
-        days,
-        networkId: options?.networkId,
-        points: !platformEnv.isNative || platformEnv.isNativeIOSPad ? 500 : 200,
-        tokenAddress: options?.tokenAddress,
-      },
-      ...(options?.requestCurrency
-        ? {
-            headers: {
-              'x-onekey-request-currency': options.requestCurrency,
-            },
-          }
-        : {}),
-    });
-    const { data } = response.data;
-    return data;
+    try {
+      const client = await this.getClient(EServiceEndpointEnum.Utility);
+      const response = await client.get<{
+        data: IMarketTokenChart;
+      }>('/utility/v1/market/token/chart', {
+        params: {
+          coingeckoId,
+          days,
+          networkId: options?.networkId,
+          points:
+            !platformEnv.isNative || platformEnv.isNativeIOSPad ? 500 : 200,
+          tokenAddress: options?.tokenAddress,
+        },
+        ...(options?.autoHandleError === false
+          ? { autoHandleError: false }
+          : {}),
+        ...(options?.requestCurrency
+          ? {
+              headers: {
+                'x-onekey-request-currency': options.requestCurrency,
+              },
+            }
+          : {}),
+      });
+      const { data } = response.data;
+      return data;
+    } catch (error) {
+      if (options?.autoHandleError === false)
+        errorToastUtils.toastIfErrorDisable(error);
+      throw error;
+    }
   }
 
   @backgroundMethod()
   async searchToken(query: string) {
+    if (isWalletSecretSearchInput(query)) {
+      return [];
+    }
     const client = await this.getClient(EServiceEndpointEnum.Utility);
     const response = await client.get<{
       data: string[];
@@ -536,8 +690,21 @@ class ServiceMarket extends ServiceBase {
   @backgroundMethod()
   async searchV2Token(
     query: string,
-    options?: { autoHandleError?: boolean; resolveNativeAssetId?: boolean },
+    options?: {
+      autoHandleError?: boolean;
+      resolveNativeAssetId?: boolean;
+      // For a token's own contract address that code supplies, never for
+      // typed text.
+      allowHex64Query?: boolean;
+    },
   ) {
+    if (
+      isWalletSecretSearchInput(query, {
+        allowHex64: options?.allowHex64Query,
+      })
+    ) {
+      return [];
+    }
     try {
       const client = await this.getClient(EServiceEndpointEnum.Utility);
       const response = await client.get<{
@@ -550,11 +717,11 @@ class ServiceMarket extends ServiceBase {
           : {}),
       });
       const { data } = response.data;
-      if (Array.isArray(data) && data.length)
-        return options?.resolveNativeAssetId === false
-          ? data
-          : await this.resolveSearchTokenAssets(data);
-      return [];
+      if (!Array.isArray(data) || !data.length) return [];
+      const tokens = filterMarketSearchTokens(data);
+      return options?.resolveNativeAssetId === false
+        ? tokens
+        : await this.resolveSearchTokenAssets(tokens);
     } catch (error) {
       if (options?.autoHandleError === false)
         errorToastUtils.toastIfErrorDisable(error);

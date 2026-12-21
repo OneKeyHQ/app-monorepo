@@ -14,6 +14,7 @@ import {
   Picture,
   Skia,
 } from '@shopify/react-native-skia';
+import { StyleSheet } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import {
   cancelAnimation,
@@ -25,7 +26,7 @@ import {
   withTiming,
 } from 'react-native-reanimated';
 
-import { Stack } from '@onekeyhq/components';
+import { Haptics, Stack } from '@onekeyhq/components';
 import { HeaderScrollGestureContext } from '@onekeyhq/components/src/composite/HeaderScrollGestureContext';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -45,6 +46,7 @@ import { useChartConfig } from './hooks/useChartConfig';
 import {
   buildNativeChartCrosshair,
   buildNativeChartScene,
+  fitNativeScrubSessionLabels,
   getNativeChartHover,
 } from './native/chartScene';
 import { useChartTypeface } from './native/useChartTypeface';
@@ -58,14 +60,17 @@ export function LightweightChart(
 ) {
   const { height, onHover, onSkiaError, nativeScrubOptions, pulseLastPoint } =
     props;
+  const { onScrubChange } = props;
+  useEffect(() => () => onScrubChange?.(false), [onScrubChange]);
   const [width, setWidth] = useState(0);
   const chartConfig = useChartConfig(props);
   const config = useMemo(
     () => ({
       ...chartConfig,
       hideCrosshairPriceLabel: props.hideCrosshairPriceLabel,
+      secondaryLineBlankSlots: props.secondaryLineBlankSlots,
     }),
-    [chartConfig, props.hideCrosshairPriceLabel],
+    [chartConfig, props.hideCrosshairPriceLabel, props.secondaryLineBlankSlots],
   );
   const fontSize = config.fontSize ?? 12;
   const typeface = useChartTypeface();
@@ -90,7 +95,7 @@ export function LightweightChart(
     const text = [
       config.referenceLine?.title ?? '',
       ...Object.values(nativeScrubOptions?.labels ?? {}).map(
-        (label) => `${label.time}${label.price ?? ''}`,
+        (label) => `${label.time}${label.session ?? ''}${label.price ?? ''}`,
       ),
     ].join('');
     return Array.from(new Set(text.replaceAll(/\s/g, '')))
@@ -107,15 +112,30 @@ export function LightweightChart(
       }),
     [config.locale, labelFontSize, labelCharacters],
   );
+  // The tooltip's session row shares this font, so its words pick the font too.
+  const sessionCharacters = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          Object.values(nativeScrubOptions?.labels ?? {})
+            .map((label) => label.session ?? '')
+            .join(''),
+        ),
+      )
+        .toSorted()
+        .join(''),
+    [nativeScrubOptions?.labels],
+  );
   const timeFont = useMemo(
     () =>
       createTradingViewNativeSkiaFontForText({
         fontFamily: FONT_FAMILY,
         fontSize: 12,
         locale: config.locale ?? 'en',
-        requiredText: config.referenceLine?.title ?? '',
+        // The ellipsis ends a session row too long for the card.
+        requiredText: `${config.referenceLine?.title ?? ''}${sessionCharacters}…`,
       }),
-    [config.locale, config.referenceLine?.title],
+    [config.locale, config.referenceLine?.title, sessionCharacters],
   );
   const timeAxisFont = useMemo(() => {
     const locale =
@@ -160,6 +180,15 @@ export function LightweightChart(
         },
       }),
     [config, width, height, axisFont, digitWidth, referenceFont, timeAxisFont],
+  );
+  const scrubOptions = useMemo(
+    () =>
+      fitNativeScrubSessionLabels(
+        nativeScrubOptions,
+        (text) => timeFont.measureText(text).width,
+        scene.plot.width,
+      ),
+    [nativeScrubOptions, timeFont, scene.plot.width],
   );
   const { textSubduedColor, lineColor } = config.theme;
   const gridColor = config.horzLineColor ?? '#E5E5EA';
@@ -239,7 +268,7 @@ export function LightweightChart(
             scene,
             touch.value.x,
             touch.value.y,
-            nativeScrubOptions,
+            scrubOptions,
             pulseLastPoint,
           )
         : { commands: [], customPaintStyles: scene.customPaintStyles };
@@ -251,11 +280,22 @@ export function LightweightChart(
       });
     },
     [active, touch, resources],
-    [scene, width, height, nativeScrubOptions, pulseLastPoint],
+    [scene, width, height, scrubOptions, pulseLastPoint],
     onSkiaError,
   );
   const onHoverRef = useRef(onHover);
   onHoverRef.current = onHover;
+  const lastHapticTime = useRef<number | undefined>(undefined);
+  const triggerSelectionHaptic = useCallback(() => {
+    const now = Date.now();
+    if (
+      lastHapticTime.current === undefined ||
+      now - lastHapticTime.current >= 50
+    ) {
+      Haptics.selection();
+      lastHapticTime.current = now;
+    }
+  }, []);
   const reportHover = useCallback(
     (hover: Parameters<NonNullable<ILightweightChartProps['onHover']>>[0]) =>
       onHoverRef.current?.(hover),
@@ -272,6 +312,15 @@ export function LightweightChart(
         return;
       }
       if (
+        isScrubEnabled &&
+        hover.time !== undefined &&
+        hover.time !== previous?.time &&
+        // A quote refresh can change the selected point without a finger move.
+        (!previous || hover.x !== previous.x || hover.y !== previous.y)
+      ) {
+        runOnJS(triggerSelectionHaptic)();
+      }
+      if (
         !previous ||
         hover.time !== previous.time ||
         hover.price !== previous.price ||
@@ -281,7 +330,7 @@ export function LightweightChart(
       )
         runOnJS(reportHover)(hover);
     },
-    [scene, reportHover],
+    [scene, reportHover, isScrubEnabled, triggerSelectionHaptic],
   );
   useEffect(() => () => onHoverRef.current?.({}), []);
   const { excludeStartEdgeWidth } = useContext(HeaderScrollGestureContext);
@@ -309,6 +358,7 @@ export function LightweightChart(
         .onStart((event) => {
           'worklet';
           active.value = true;
+          if (onScrubChange) runOnJS(onScrubChange)(true);
           touch.value = { x: event.x, y: event.y };
         })
         .onUpdate((event) => {
@@ -317,10 +367,12 @@ export function LightweightChart(
         })
         .onFinalize(() => {
           'worklet';
+          if (active.value && onScrubChange) runOnJS(onScrubChange)(false);
           active.value = false;
         }),
     [
       isGestureEnabled,
+      onScrubChange,
       plotX,
       plotWidth,
       plotHeight,
@@ -365,26 +417,33 @@ export function LightweightChart(
       <GestureDetector gesture={gesture}>
         <Canvas testID="lightweight-chart-skia" style={{ flex: 1 }}>
           <Picture picture={picture} />
-          {pulseLastPoint && scene.lastPoint ? (
-            <Group clip={scene.plot}>
-              <Circle
-                cx={pulseX}
-                cy={pulseY}
-                r={ringRadius}
-                opacity={ringOpacity}
-                color={props.pulseLastPointColor ?? config.theme.lineColor}
-              />
-              <Circle
-                cx={pulseX}
-                cy={pulseY}
-                r={dotRadius}
-                color={props.pulseLastPointColor ?? config.theme.lineColor}
-              />
-            </Group>
-          ) : null}
           <Picture picture={crosshair} />
         </Canvas>
       </GestureDetector>
+      {/* Isolate the pulse so each animation frame does not replay the chart picture. */}
+      {pulseLastPoint && scene.lastPoint ? (
+        <Canvas
+          testID="lightweight-chart-pulse"
+          pointerEvents="none"
+          style={StyleSheet.absoluteFill}
+        >
+          <Group clip={scene.plot}>
+            <Circle
+              cx={pulseX}
+              cy={pulseY}
+              r={ringRadius}
+              opacity={ringOpacity}
+              color={props.pulseLastPointColor ?? config.theme.lineColor}
+            />
+            <Circle
+              cx={pulseX}
+              cy={pulseY}
+              r={dotRadius}
+              color={props.pulseLastPointColor ?? config.theme.lineColor}
+            />
+          </Group>
+        </Canvas>
+      ) : null}
     </Stack>
   );
 }

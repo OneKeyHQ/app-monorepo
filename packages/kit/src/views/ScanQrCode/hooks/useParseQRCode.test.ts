@@ -2,7 +2,7 @@
 
 import { renderHook } from '@testing-library/react';
 
-import { Dialog, resetAboveMainRoute } from '@onekeyhq/components';
+import { Dialog, Toast, resetAboveMainRoute } from '@onekeyhq/components';
 import {
   OneKeyErrorScanQrCodeCancel,
   OneKeyLocalError,
@@ -13,6 +13,7 @@ import {
   EScanQrCodeModalPages,
   type IScanQrCodeModalParamList,
 } from '@onekeyhq/shared/src/routes';
+import { LNURL } from '@onekeyhq/shared/src/utils/lnUrlUtils.testFixtures';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import { EQRCodeHandlerType } from '@onekeyhq/shared/types/qrCode';
@@ -124,6 +125,26 @@ beforeEach(() => {
   mockGetRootState.mockReset();
   mockPushUrlAccountPage.mockReset();
 });
+
+it.each([
+  LNURL,
+  'lightning:alice@example.com',
+  'lnurlw://example.com/withdraw',
+])(
+  'shows invoice guidance for an unsupported payment code %s',
+  async (value) => {
+    mockParse.mockResolvedValueOnce({
+      type: EQRCodeHandlerType.UNKNOWN,
+      raw: value,
+    });
+    await parseQRCodeWithDeps(value, { autoExecuteParsedAction: true }, deps);
+    expect(Toast.error).toHaveBeenCalledWith({
+      title: ETranslations.send_invalid_lightning_payment_request,
+    });
+    expect(Dialog.confirm).not.toHaveBeenCalled();
+    expect(mockPushModal).not.toHaveBeenCalled();
+  },
+);
 
 it.each([
   [false, EQRCodeHandlerType.LIGHTNING_NETWORK],
@@ -408,6 +429,37 @@ it.each(['before parsing', 'during parsing'])(
     expect(frame.onResultDismiss).toHaveBeenCalledTimes(1);
   },
 );
+
+it('an abandoned camera cannot dismiss the scanner or deliver a completed UR', async () => {
+  const scan = { key: 'scan', name: EScanQrCodeModalPages.ScanQrCodeStack };
+  mockGetCurrentRoute.mockReturnValue(scan);
+  const { result: hook } = renderHook(() => useScanQrCodeLazy());
+  const result = hook.current.start({});
+  const settled = jest.fn();
+  void result.then(settled);
+  const { callback } = mockPushScanModal.mock.calls[0][1].params;
+  const isCaptureCurrent = jest.fn(() => true);
+  const onResultDismiss = jest.fn(() => true);
+  mockParse.mockImplementationOnce(async () => {
+    isCaptureCurrent.mockReturnValue(false);
+    return {
+      type: EQRCodeHandlerType.ANIMATION_CODE,
+      data: { fullData: 'UR:BYTES/RETIRED' },
+    };
+  });
+  const frame = { routeKey: scan.key, popNavigation: true, onResultDismiss };
+  await expect(
+    callback({ ...frame, value: 'UR:BYTES/LAST-PART', isCaptureCurrent }),
+  ).resolves.toEqual({ retry: true });
+  expect(onResultDismiss).not.toHaveBeenCalled();
+  expect(mockResetScanModalRoute).not.toHaveBeenCalled();
+  expect(settled).not.toHaveBeenCalled();
+
+  const parsed = { type: EQRCodeHandlerType.BITCOIN, data: { address: 'new' } };
+  mockParse.mockResolvedValueOnce(parsed);
+  await callback({ ...frame, value: 'new' });
+  await expect(result).resolves.toEqual(parsed);
+});
 
 it.each([true, false])(
   'settles a URL-account scan after navigation accepts dismissal: %s',

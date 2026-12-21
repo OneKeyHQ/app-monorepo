@@ -33,7 +33,12 @@ export type IToastActionVariant =
 /** One button of a toast's action row: a small `Button`, as data. */
 export interface IToastAction {
   label: string;
-  /** Defaults to `secondary`, as `Button` does. */
+  /**
+   * Every action draws as the same grey pill. A toast has at most two
+   * actions; with two, mark exactly one `primary` (development builds warn
+   * otherwise): it goes on the right and the other drops its fill. Other
+   * variants are accepted for compatibility and draw like `secondary`.
+   */
   variant?: IToastActionVariant;
   /** Drawn before the label. */
   icon?: IKeyOfIcons;
@@ -41,6 +46,8 @@ export interface IToastAction {
   color?: IToastColorKey;
   disabled?: boolean;
   testID?: string;
+  /** Pressing an action closes the toast unless it sets `keepOpen`. */
+  keepOpen?: boolean;
   onPress?: () => void | Promise<void>;
 }
 
@@ -61,7 +68,6 @@ export interface IToastMessageSpecInput {
   duration: number;
   position?: IOverlayToastPosition;
   actions: IToastAction[];
-  actionsAlign: 'left' | 'right';
 }
 
 export interface IToastNotificationSpecInput {
@@ -74,121 +80,67 @@ export interface IToastNotificationSpecInput {
   duration: number;
   position?: IOverlayToastPosition;
   actions: IToastAction[];
-  actionsAlign: 'left' | 'right';
   pressable: boolean;
 }
 
-// The small `Button`: its colors by variant and its frame metrics.
-const ACTION_VARIANTS: Record<
-  IToastActionVariant,
+// One grey pill for every action, in the colors of the secondary `Button`.
+// In a pair the left action drops its fill and steps back to subdued text.
+const ACTION_COLORS: Record<
+  'pill' | 'plain',
   {
     color: IToastColorKey;
     iconColor: IToastColorKey;
     bg: IToastColorKey;
     hoverBg: IToastColorKey;
     activeBg: IToastColorKey;
-    focusRing: IToastColorKey;
   }
 > = {
-  primary: {
-    color: 'textInverse',
-    iconColor: 'iconInverse',
-    bg: 'bgPrimary',
-    hoverBg: 'bgPrimaryHover',
-    activeBg: 'bgPrimaryActive',
-    focusRing: 'focusRing',
-  },
-  tertiary: {
-    color: 'textSubdued',
-    iconColor: 'iconSubdued',
-    bg: 'transparent',
-    hoverBg: 'bgHover',
-    activeBg: 'bgActive',
-    focusRing: 'focusRing',
-  },
-  destructive: {
-    color: 'textOnColor',
-    iconColor: 'iconOnColor',
-    bg: 'bgCriticalStrong',
-    hoverBg: 'bgCriticalStrongHover',
-    activeBg: 'bgCriticalStrongActive',
-    focusRing: 'focusRingCritical',
-  },
-  secondary: {
+  pill: {
     color: 'text',
     iconColor: 'icon',
     bg: 'bgStrong',
     hoverBg: 'bgStrongHover',
     activeBg: 'bgStrongActive',
-    focusRing: 'focusRing',
   },
-  accent: {
-    color: 'textInverse',
-    iconColor: 'iconInverse',
-    bg: 'bgAccent',
-    hoverBg: 'bgAccentHover',
-    activeBg: 'bgAccentActive',
-    focusRing: 'focusRing',
-  },
-  link: {
-    color: 'textInfo',
-    iconColor: 'iconInfo',
+  plain: {
+    color: 'textSubdued',
+    iconColor: 'iconSubdued',
     bg: 'transparent',
-    hoverBg: 'transparent',
-    activeBg: 'transparent',
-    focusRing: 'focusRing',
+    hoverBg: 'bgHover',
+    activeBg: 'bgActive',
   },
 };
-const ACTION_PADDING_VERTICAL = 7;
-const ACTION_PADDING_HORIZONTAL = 14;
-const ACTION_TERTIARY_PADDING_HORIZONTAL = 8;
-const ACTION_TERTIARY_MARGIN_VERTICAL = -5;
-const ACTION_TERTIARY_MARGIN_HORIZONTAL = -9;
+// 28 tall: a 20 line, 3 padding and a 1 border on each side.
+const ACTION_PADDING_VERTICAL = 3;
+const ACTION_PADDING_HORIZONTAL = 10;
 const ACTION_BORDER_WIDTH = 1;
-const ACTION_RADIUS = 11;
+// Renderers clamp the radius to half the height: a pill.
+const ACTION_RADIUS = 9999;
 const ACTION_DISABLED_OPACITY = 0.4;
-const ACTION_ICON_SIZE = 18;
-const ACTION_ICON_GAP = 8;
+const ACTION_ICON_SIZE = 16;
+const ACTION_ICON_GAP = 6;
 
 const STATUS_ICON_SIZE = 20;
-const STATUS_TILE_SIZE = 36;
-type IToastStatus = Exclude<IToastHaptic, 'none'>;
-type IToastStatusIcon = {
-  kind: 'status';
-  status: IToastStatus;
-  color: string;
-  backgroundColor: string;
-  size: number;
-};
-
-const STATUS_TILE_COLORS: Record<
-  IToastStatus,
-  { background: IToastColorKey; glyph: IToastColorKey }
-> = {
-  success: { background: 'bgSuccessStrong', glyph: 'iconOnColor' },
-  error: { background: 'bgCriticalStrong', glyph: 'iconOnColor' },
-  warning: { background: 'bgCautionStrong', glyph: 'iconOnBrightColor' },
-  info: { background: 'bgInfoStrong', glyph: 'iconOnColor' },
-  loading: { background: 'bgStrong', glyph: 'iconSubdued' },
-};
 
 const STATUS_ICONS: Record<
   'success' | 'error' | 'info' | 'warning',
   { name: IKeyOfIcons; color: IToastColorKey }
 > = {
   success: { name: 'CheckRadioSolid', color: 'iconSuccess' },
-  error: { name: 'ErrorSolid', color: 'iconCritical' },
+  // A round cross, so an error no longer shares the warning's shape.
+  error: { name: 'XCircleSolid', color: 'iconCritical' },
   info: { name: 'InfoCircleSolid', color: 'iconInfo' },
   warning: { name: 'ErrorSolid', color: 'iconCaution' },
 };
 
 const NOTIFICATION_BADGE_SIZE = 28;
-const NOTIFICATION_ICON_IMAGE_SIZE = 18;
-// The badge icon asked for 18pt with a number, which is not a size token, so
-// it has always drawn at the icon's 24pt default on every platform.
-const NOTIFICATION_ICON_SIZE = 24;
-const NOTIFICATION_IMAGE_SIZE = 48;
-const NOTIFICATION_IMAGE_RADIUS = 4;
+// 18 in the 28 badge, as the old toast asked for. It passed 18 as a number,
+// which is not a size token, so it drew at the icon's 24 default and nearly
+// filled the badge.
+const NOTIFICATION_ICON_SIZE = 18;
+// Trailing thumbnail: no taller than two text lines, rounded to sit with the card.
+const NOTIFICATION_IMAGE_SIZE = 40;
+const NOTIFICATION_IMAGE_RADIUS = 8;
 const NOTIFICATION_DEFAULT_ICON: IKeyOfIcons = 'SpeakerPromoteOutline';
 
 // The native icon registry takes the compact `rgba(r,g,b,a)` form the
@@ -277,15 +229,39 @@ export function toastActionId(index: number) {
   return String(index);
 }
 
+/**
+ * The action row, primary on the right. Ids keep the caller's order, so
+ * `onAction` still finds the action that was pressed.
+ */
 function buildActions(
   context: IToastStyleContext,
   actions: IToastAction[],
 ): IOverlayToastAction[] {
   const { colors, fonts } = context;
-  return actions.map((action, index) => {
-    const variant = action.variant ?? 'secondary';
-    const tokens = ACTION_VARIANTS[variant];
-    const isTertiary = variant === 'tertiary';
+  if (platformEnv.isDev && actions.length > 1) {
+    const primaries = actions.filter(
+      (action) => action.variant === 'primary',
+    ).length;
+    if (actions.length > 2 || primaries !== 1) {
+      console.warn(
+        `Toast: use at most two actions and mark exactly one as variant 'primary' (got ${actions.length} with ${primaries} primary): ${actions
+          .map((action) => action.label)
+          .join(', ')}`,
+      );
+    }
+  }
+  const ordered = actions
+    .map((action, index) => ({ action, index }))
+    .toSorted(
+      (a, b) =>
+        Number(a.action.variant === 'primary') -
+        Number(b.action.variant === 'primary'),
+    );
+  return ordered.map(({ action, index }, position) => {
+    const tokens =
+      ACTION_COLORS[
+        ordered.length > 1 && position < ordered.length - 1 ? 'plain' : 'pill'
+      ];
     return {
       id: toastActionId(index),
       label: action.label,
@@ -309,18 +285,12 @@ function buildActions(
       pressedBackgroundColor: action.disabled
         ? undefined
         : colors[tokens.activeBg],
-      focusRingColor: action.disabled ? undefined : colors[tokens.focusRing],
+      focusRingColor: action.disabled ? undefined : colors.focusRing,
       ...fonts.bodyMdMedium,
       fontFamily: context.fontFamily,
       fontFaces: context.fontFaces,
       paddingVertical: ACTION_PADDING_VERTICAL,
-      paddingHorizontal: isTertiary
-        ? ACTION_TERTIARY_PADDING_HORIZONTAL
-        : ACTION_PADDING_HORIZONTAL,
-      marginVertical: isTertiary ? ACTION_TERTIARY_MARGIN_VERTICAL : undefined,
-      marginHorizontal: isTertiary
-        ? ACTION_TERTIARY_MARGIN_HORIZONTAL
-        : undefined,
+      paddingHorizontal: ACTION_PADDING_HORIZONTAL,
       borderWidth: ACTION_BORDER_WIDTH,
       borderRadius: ACTION_RADIUS,
       disabledOpacity: ACTION_DISABLED_OPACITY,
@@ -365,40 +335,23 @@ function messageIcon(
 export function buildMessageToastSpec(
   context: IToastStyleContext,
   input: IToastMessageSpecInput,
-): IOverlayMessageToast & { statusIcon?: IToastStatusIcon } {
+): IOverlayMessageToast {
   const { colors } = context;
-  const status =
-    input.icon || input.haptic === 'none' ? undefined : input.haptic;
-  const tile = status && STATUS_TILE_COLORS[status];
   return {
     id: input.id,
     layout: 'message',
     duration: input.duration,
     position: input.position,
+    // A plain 20 solid status icon, no tile.
     icon: messageIcon(context, input),
-    statusIcon:
-      status && tile
-        ? {
-            kind: 'status',
-            status,
-            color: colors[tile.glyph],
-            backgroundColor: colors[tile.background],
-            size: STATUS_TILE_SIZE,
-          }
-        : undefined,
     title: input.title
       ? richText(context, input.title, 'headingSm', colors.text)
       : undefined,
     message: input.message
-      ? richText(
-          context,
-          input.message,
-          context.isWide ? 'bodyMd' : 'bodySm',
-          colors.textSubdued,
-        )
+      ? richText(context, input.message, 'bodyMd', colors.textSubdued)
       : undefined,
     actions: buildActions(context, input.actions),
-    actionsAlign: input.actionsAlign,
+    actionsAlign: 'right',
   };
 }
 
@@ -412,11 +365,13 @@ export function buildNotificationToastSpec(
     layout: 'notification',
     duration: input.duration,
     position: input.position,
+    // An image (a sender's avatar) fills the badge; a named icon sits in it.
     icon: input.iconImageUri
       ? {
           kind: 'image',
           uri: input.iconImageUri,
-          size: NOTIFICATION_ICON_IMAGE_SIZE,
+          size: NOTIFICATION_BADGE_SIZE,
+          borderRadius: NOTIFICATION_BADGE_SIZE / 2,
         }
       : namedIcon(
           context,
@@ -436,7 +391,7 @@ export function buildNotificationToastSpec(
         }
       : undefined,
     actions: buildActions(context, input.actions),
-    actionsAlign: input.actionsAlign,
+    actionsAlign: 'right',
     pressable: input.pressable,
   };
 }

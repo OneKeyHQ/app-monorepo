@@ -11,13 +11,67 @@ protocol MarketWidgetQuoteConfiguration {
 
 extension WidgetInfo: MarketWidgetQuoteConfiguration {}
 
-private func installedMarketWidgets() async throws -> [WidgetInfo] {
+func installedMarketWidgets() async throws -> [WidgetInfo] {
   try await withCheckedThrowingContinuation { continuation in
     WidgetCenter.shared.getCurrentConfigurations { continuation.resume(with: $0) }
   }
 }
 
+func installedMarketWidgets(timeout: TimeInterval?) async throws -> [WidgetInfo]? {
+  guard let timeout else { return try await installedMarketWidgets() }
+  return try await withCheckedThrowingContinuation { continuation in
+    let lock = NSLock()
+    var resumed = false
+    func finish(_ result: Result<[WidgetInfo]?, Error>) {
+      let shouldResume = lock.withLock {
+        guard !resumed else { return false }
+        resumed = true
+        return true
+      }
+      if shouldResume { continuation.resume(with: result) }
+    }
+    DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + timeout) {
+      finish(.success(nil))
+    }
+    WidgetCenter.shared.getCurrentConfigurations { result in
+      finish(result.map { Optional($0) })
+    }
+  }
+}
+
 extension MarketWidgetStore {
+  @available(iOS 17.0, *)
+  func installedInstancePreviews() async throws -> [MarketWidgetInstalledInstance] {
+    guard configuration().configuration.map({ $0.privacyMasked != true }) == true else { return [] }
+    let widgets = try await installedMarketWidgets()
+    let bindings = widgets.compactMap { info -> MarketWidgetInstanceBinding? in
+      let kind: MarketWidgetKind
+      switch info.kind {
+      case MarketWidgetKind.single.timelineKind: kind = .single
+      case MarketWidgetKind.list.timelineKind: kind = .list
+      default: return nil
+      }
+      guard let id = MarketWidgetQuoteReloader.homeInstanceID(for: info) else { return nil }
+      return MarketWidgetInstanceBinding(id: id, kind: kind)
+    }
+    return try installedInstancePreviews(for: bindings) { kinds in
+      for kind in kinds { WidgetCenter.shared.reloadTimelines(ofKind: kind.timelineKind) }
+    }
+  }
+
+  @available(iOS 17.0, *)
+  func unboundHomeWidgetCounts(timeout: TimeInterval? = nil) async -> [String: Int]? {
+    guard configuration().configuration.map({ $0.privacyMasked != true }) == true else { return nil }
+    do {
+      guard let widgets = try await installedMarketWidgets(timeout: timeout) else { return nil }
+      guard configuration().configuration.map({ $0.privacyMasked != true }) == true else { return nil }
+      return MarketWidgetQuoteReloader.unboundHomeWidgetCounts(configurations: widgets)
+    } catch {
+      MarketWidgetDiagnostics.event("editor.unbound_count_failed", error: error)
+      return nil
+    }
+  }
+
   @available(iOS 17.0, *)
   func reconcileInstalledInstances() async throws {
     let snapshot = try storedInstanceSettings()
@@ -26,8 +80,8 @@ extension MarketWidgetStore {
     var installed = Set<String>()
     for widget in widgets where widget.kind == MarketWidgetKind.list.timelineKind || widget.kind == MarketWidgetKind.single.timelineKind {
       // An unreadable intent makes this snapshot unsuitable for deleting user settings.
-      guard let intent = widget.widgetConfigurationIntent(of: MarketWidgetInstanceIntent.self) else { return }
-      if let id = intent.instanceID { installed.insert(id.uuidString.lowercased()) }
+      guard let state = MarketWidgetQuoteReloader.homeIntentState(for: widget) else { return }
+      if let id = state { installed.insert(id.uuidString.lowercased()) }
     }
     try reconcileInstanceSettings(snapshot: snapshot, installed: installed)
   }
@@ -110,32 +164,78 @@ final class MarketWidgetQuoteReloader {
     }
   }
 
+  nonisolated static func assetsForForegroundRefresh<C: MarketWidgetQuoteConfiguration>(configurations: [C],
+    store: MarketWidgetStore) -> [MarketWidgetAsset] {
+    configurations.flatMap { info in
+      let assets = selectedAssets(for: info, store: store)
+      if info.kind.hasPrefix("OneKeyMarketLockScreen"), !assets.isEmpty {
+        do { try store.rememberLockScreenAssets(assets) }
+        catch { MarketWidgetDiagnostics.event("quote.lock_screen_registration_failed", error: error) }
+      }
+      return assets
+    }
+  }
+
+  nonisolated static func selectedAssets<C: MarketWidgetQuoteConfiguration>(for info: C,
+    store: MarketWidgetStore) -> [MarketWidgetAsset] {
+    guard store.configuration().configuration.map({ $0.privacyMasked != true }) == true else { return [] }
+    switch info.kind {
+    case MarketWidgetKind.single.timelineKind, MarketWidgetKind.list.timelineKind:
+      var instanceID: UUID?
+      if #available(iOS 17.0, *) {
+        instanceID = homeInstanceID(for: info)
+      }
+      let kind: MarketWidgetKind = info.kind == MarketWidgetKind.single.timelineKind ? .single : .list
+      return store.selection(kind: kind, instanceID: instanceID).assets
+    case "OneKeyMarketLockScreenWatchlist":
+      guard #available(iOS 17.0, *) else { return [] }
+      return info.widgetConfigurationIntent(of: MarketLockScreenListIntent.self)?.assets ?? []
+    case "OneKeyMarketLockScreenCompact", "OneKeyMarketLockScreenPrice", "OneKeyMarketLockScreenChart":
+      guard #available(iOS 17.0, *),
+            let coin = info.widgetConfigurationIntent(of: MarketLockScreenSpotIntent.self)?.coin else { return [] }
+      return [coin.asset]
+    default:
+      return []
+    }
+  }
+
+  // Returns nil if the intent could not be read; returns .some(nil) for an unbound default widget.
+  @available(iOS 17.0, *)
+  nonisolated static func homeIntentState<C: MarketWidgetQuoteConfiguration>(for info: C) -> UUID?? {
+    guard info.kind == MarketWidgetKind.single.timelineKind || info.kind == MarketWidgetKind.list.timelineKind,
+          let intent = info.widgetConfigurationIntent(of: MarketWidgetInstanceIntent.self) else { return nil }
+    return .some(intent.instanceID)
+  }
+
+  @available(iOS 17.0, *)
+  nonisolated static func homeInstanceID<C: MarketWidgetQuoteConfiguration>(for info: C) -> UUID? {
+    homeIntentState(for: info) ?? nil
+  }
+
+  @available(iOS 17.0, *)
+  nonisolated static func unboundHomeWidgetCounts<C: MarketWidgetQuoteConfiguration>(
+    configurations: [C]
+  ) -> [String: Int] {
+    var counts: [String: Int] = [:]
+    for info in configurations {
+      let kind: MarketWidgetKind
+      switch info.kind {
+      case MarketWidgetKind.single.timelineKind: kind = .single
+      case MarketWidgetKind.list.timelineKind: kind = .list
+      default: continue
+      }
+      guard homeInstanceID(for: info) == nil else { continue }
+      counts[kind.rawValue, default: 0] += 1
+    }
+    return counts
+  }
+
   nonisolated static func affectedKinds<C: MarketWidgetQuoteConfiguration>(for assetIDs: Set<String>,
     configurations: [C], store: MarketWidgetStore) -> Set<String> {
     guard let configuration = store.configuration().configuration, configuration.privacyMasked != true else { return [] }
     var kinds = Set<String>()
     for info in configurations where !kinds.contains(info.kind) {
-      let assets: [MarketWidgetAsset]
-      switch info.kind {
-      case MarketWidgetKind.single.timelineKind, MarketWidgetKind.list.timelineKind:
-        var instanceID: UUID?
-        if #available(iOS 17.0, *) {
-          let intent = info.widgetConfigurationIntent(of: MarketWidgetInstanceIntent.self)
-          instanceID = intent?.instanceID
-        }
-        let kind: MarketWidgetKind = info.kind == MarketWidgetKind.single.timelineKind ? .single : .list
-        assets = store.selection(kind: kind, instanceID: instanceID).assets
-      case "OneKeyMarketLockScreenWatchlist":
-        guard #available(iOS 17.0, *) else { continue }
-        assets = info.widgetConfigurationIntent(of: MarketLockScreenListIntent.self)?.assets ?? []
-      case "OneKeyMarketLockScreenCompact", "OneKeyMarketLockScreenPrice", "OneKeyMarketLockScreenChart":
-        guard #available(iOS 17.0, *),
-              let coin = info.widgetConfigurationIntent(of: MarketLockScreenSpotIntent.self)?.coin else { continue }
-        assets = [coin.asset]
-      default:
-        continue
-      }
-      if assets.contains(where: { assetIDs.contains($0.id) }) { kinds.insert(info.kind) }
+      if selectedAssets(for: info, store: store).contains(where: { assetIDs.contains($0.id) }) { kinds.insert(info.kind) }
     }
     return kinds
   }

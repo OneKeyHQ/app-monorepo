@@ -11,12 +11,20 @@ import type { PropsWithChildren } from 'react';
 
 import BigNumber from 'bignumber.js';
 
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
-import { useDustSweepPreferencesPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  useDustSweepPreferencesAtom,
+  useDustSweepPreferencesPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
-import { EDustSweepItemStatus } from '@onekeyhq/shared/types/swap/dustSweep';
+import {
+  DUST_SWEEP_THRESHOLDS,
+  EDustSweepItemStatus,
+} from '@onekeyhq/shared/types/swap/dustSweep';
 import type {
+  IDustSweepNetwork,
   IDustSweepRouteParams,
   IDustSweepSnapshot,
   IDustSweepThreshold,
@@ -36,7 +44,6 @@ import { useDustSweepSession } from './hooks/useDustSweepSession';
 import { EDustSweepPhase } from './stateMachine';
 import {
   DUST_SWEEP_MIN_SLIPPAGE,
-  DUST_SWEEP_THRESHOLDS,
   filterDustSweepCandidates,
   isDustSweepBelowGasThreshold,
   isValidDustSweepSlippage,
@@ -51,10 +58,15 @@ function isDefaultSelected(token: IDustSweepToken) {
 
 function useDustSweepController(params: IDustSweepRouteParams) {
   const isFocused = useRouteIsFocused();
-  const [preferences, setPreferences] = useDustSweepPreferencesPersistAtom();
+  const [legacyPreferences] = useDustSweepPreferencesPersistAtom();
+  const [preferences] = useDustSweepPreferencesAtom();
   const [localThreshold, setLocalThreshold] = useState<IDustSweepThreshold>();
+  const thresholdReady = preferences.ready || localThreshold !== undefined;
   // Native persistence echoes asynchronously; keep this page's choice immediate.
-  const threshold = localThreshold ?? preferences.threshold;
+  const threshold =
+    localThreshold ??
+    DUST_SWEEP_THRESHOLDS.find((value) => value === preferences.threshold) ??
+    (legacyPreferences.threshold === 100 ? 100 : DUST_SWEEP_THRESHOLDS[0]);
   const loadParams = useMemo(
     () => ({
       walletId: params.walletId,
@@ -78,6 +90,7 @@ function useDustSweepController(params: IDustSweepRouteParams) {
     loadStatus,
     refreshStatus,
     partialError,
+    failedNetworkIds,
     providerInfo,
     freshNetworks,
     suspend,
@@ -198,11 +211,33 @@ function useDustSweepController(params: IDustSweepRouteParams) {
       ),
     [selectableNetworks],
   );
-  const defaultNetwork = visibleNetworks[0];
+  // A network whose assets failed to load has nothing to select, though its
+  // cached balance may still rank it first.
+  const loadedNetworks = visibleNetworks.filter(
+    (entry) => !data.failedNetworkIds?.includes(entry.network.networkId),
+  );
+  const hasDefaultSelectedUnderThreshold = (entry: IDustSweepNetwork) =>
+    filterDustSweepCandidates(
+      entry.tokens,
+      threshold,
+      includeHidden,
+    ).visible.some(isDefaultSelected);
+  // The Home banner's network leads while its assets loaded and it still has
+  // something selected by default under the current amount setting; then the
+  // first loaded network that qualifies, and the cached order only if none did.
+  const defaultNetwork =
+    loadedNetworks.find(
+      (entry) =>
+        entry.network.networkId === params.preferredNetworkId &&
+        hasDefaultSelectedUnderThreshold(entry),
+    ) ??
+    loadedNetworks.find(hasDefaultSelectedUnderThreshold) ??
+    loadedNetworks[0] ??
+    visibleNetworks[0];
   const chosenNetwork = networks.find(
     (entry) => entry.network.networkId === networkId,
   );
-  // A provisional cache default follows the displayed order after refresh.
+  // The automatic default can change when cached eligibility is refreshed.
   // Explicit user/route choices and execution keep their selected network.
   const keepChosenNetwork =
     chosenNetwork &&
@@ -223,7 +258,7 @@ function useDustSweepController(params: IDustSweepRouteParams) {
   const currentNetworkId = current?.network.networkId;
   const assetsUnavailable =
     data.loadFailed ||
-    !!(currentNetworkId && data.failedNetworkIds?.includes(currentNetworkId));
+    !!(currentNetworkId && failedNetworkIds?.includes(currentNetworkId));
   const currentOwner = current ? getDustSweepNetworkOwner(current) : undefined;
   const selection =
     selectionState?.scope === loadParams &&
@@ -239,7 +274,10 @@ function useDustSweepController(params: IDustSweepRouteParams) {
   // Cached assets remain usable while their first refresh is pending. A
   // post-transaction owner refresh retains its own barrier and exclusions.
   const assetsReady =
-    !!current && assetStatus === 'ready' && !assetsUnavailable;
+    thresholdReady &&
+    !!current &&
+    assetStatus === 'ready' &&
+    !assetsUnavailable;
   const sweptKeys = currentReconciliation?.sweptKeys;
   useEffect(() => {
     if (!selecting || !currentNetworkId || currentNetworkId === networkId)
@@ -266,7 +304,13 @@ function useDustSweepController(params: IDustSweepRouteParams) {
   );
   useEffect(() => {
     // Freeze each displayed selection before background reads can add tokens.
-    if (selecting && current && !selection && !assetsUnavailable)
+    if (
+      thresholdReady &&
+      selecting &&
+      current &&
+      !selection &&
+      !assetsUnavailable
+    )
       setSelection({
         scope: loadParams,
         owner: currentOwner,
@@ -282,6 +326,7 @@ function useDustSweepController(params: IDustSweepRouteParams) {
     selecting,
     selection,
     threshold,
+    thresholdReady,
   ]);
   const snapshot = useMemo<IDustSweepSnapshot | undefined>(
     () =>
@@ -316,7 +361,12 @@ function useDustSweepController(params: IDustSweepRouteParams) {
       visited.current = undefined;
       return;
     }
-    if (refreshStatus !== 'idle' || visited.current === loadParams) return;
+    if (
+      !thresholdReady ||
+      refreshStatus !== 'idle' ||
+      visited.current === loadParams
+    )
+      return;
     visited.current = loadParams;
     defaultLogger.dex.dustSweep.dustSweepPageVisited({
       page: 'select',
@@ -330,6 +380,7 @@ function useDustSweepController(params: IDustSweepRouteParams) {
     isFocused,
     loadParams,
     refreshStatus,
+    thresholdReady,
     params.entry,
     visible.length,
     hidden.length,
@@ -350,9 +401,13 @@ function useDustSweepController(params: IDustSweepRouteParams) {
       networkChoiceScope.current = loadParams;
       setLocalThreshold(value);
       setSelection(undefined);
-      void setPreferences((previous) => ({ ...previous, threshold: value }));
+      void backgroundApiProxy.serviceSwap
+        .setDustSweepThreshold(value)
+        .catch(() => {
+          // The background method reports storage errors to the user.
+        });
     },
-    [selecting, setPreferences, loadParams],
+    [selecting, loadParams],
   );
   const toggle = useCallback(
     (key: string) => {
@@ -402,9 +457,6 @@ function useDustSweepController(params: IDustSweepRouteParams) {
     setIncludeHidden(true);
     defaultLogger.dex.dustSweep.dustSweepAddHidden({
       hiddenCount: hidden.length,
-      hiddenTotalUsd: hidden
-        .reduce((sum, token) => sum.plus(token.valueUsd), new BigNumber(0))
-        .toNumber(),
     });
   }, [selecting, includeHidden, hidden, loadParams]);
   // Keep unconverted choices even if the balance index still lists spent tokens.
@@ -504,7 +556,8 @@ function useDustSweepController(params: IDustSweepRouteParams) {
     selectedValueUsd,
     canStart,
     isFocused,
-    loadStatus,
+    loadStatus:
+      !thresholdReady && loadStatus === 'ready' ? 'loading' : loadStatus,
     refreshStatus,
     assetStatus,
     retryAssets,

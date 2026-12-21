@@ -4,16 +4,14 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { useLocaleVariant } from '@onekeyhq/kit/src/hooks/useLocaleVariant';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import type { IMarketHighlightsPreview } from '@onekeyhq/shared/src/routes/market';
+import { isMarketXmrUnavailableOnWeb } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import { swrKeys } from '@onekeyhq/shared/src/utils/swrCacheUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
-import type { IMarketHighlight } from '@onekeyhq/shared/types/marketV2';
 
 import { getNativeTokenInfo } from '../MarketHomeV2/components/MarketTokenList/utils/tokenListHelpers';
 
-export type IMarketHighlightsPreview = {
-  locale: string;
-  items: IMarketHighlight[];
-};
+export type { IMarketHighlightsPreview };
 
 export function useMarketHighlights(initialResult?: IMarketHighlightsPreview) {
   const locale = useLocaleVariant();
@@ -42,18 +40,26 @@ export function useMarketHighlights(initialResult?: IMarketHighlightsPreview) {
     if (result?.locale !== locale) return undefined;
     return result.items.map((item) => ({
       ...item,
-      assets: item.assets.map((asset) => {
-        if (asset.type !== 'token') return asset;
-        const { isNative } = getNativeTokenInfo(
-          asset.isNative ?? asset.favorite.isNative,
-          asset.contractAddress,
-        );
-        return {
-          ...asset,
-          isNative,
-          favorite: { ...asset.favorite, isNative },
-        };
-      }),
+      assets: item.assets
+        .filter(
+          (asset) =>
+            !isMarketXmrUnavailableOnWeb({
+              networkId: asset.type === 'token' ? asset.chainId : undefined,
+              assetId: asset.type === 'asset' ? asset.assetId : undefined,
+            }),
+        )
+        .map((asset) => {
+          if (asset.type !== 'token') return asset;
+          const { isNative } = getNativeTokenInfo(
+            asset.isNative ?? asset.favorite.isNative,
+            asset.contractAddress,
+          );
+          return {
+            ...asset,
+            isNative,
+            favorite: { ...asset.favorite, isNative },
+          };
+        }),
     }));
   }, [locale, result]);
   return {

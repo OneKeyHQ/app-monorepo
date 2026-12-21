@@ -1,9 +1,30 @@
-import { shouldShowAddressQuerySpinner } from './utils';
+import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+
+import {
+  getAddressValidateTranslationId,
+  shouldShowAddressQuerySpinner,
+} from './utils';
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {},
 }));
+
+it('shows invoice guidance only for invalid Lightning recipients', () => {
+  const { lightning, tlightning, btc } = getNetworkIdsMap();
+  for (const id of [lightning, tlightning, 'lightningspark--0']) {
+    expect(getAddressValidateTranslationId('invalid', id)).toBe(
+      ETranslations.send_invalid_lightning_payment_request,
+    );
+    expect(getAddressValidateTranslationId('unknown', id)).toBe(
+      ETranslations.send_check_request_error,
+    );
+  }
+  expect(getAddressValidateTranslationId('invalid', btc)).toBe(
+    ETranslations.send_address_invalid,
+  );
+});
 
 describe('shouldShowAddressQuerySpinner', () => {
   it('never shows the spinner when idle', () => {

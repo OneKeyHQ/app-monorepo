@@ -116,6 +116,7 @@ type IEModeRowSubtitleParams = {
   offText: string;
   formatMaxLtv: (ltv: string) => string;
   needsActionText: string;
+  includeNeedsAction?: boolean;
 };
 
 // Picker rows always show LTV, including the base market LTV for Off.
@@ -124,12 +125,13 @@ export function buildEModeRowSubtitle({
   offText,
   formatMaxLtv,
   needsActionText,
+  includeNeedsAction = true,
 }: IEModeRowSubtitleParams): string {
   const parts = row.ltv ? [formatMaxLtv(row.ltv)] : [];
   if (!parts.length && row.isOff) {
     parts.push(offText);
   }
-  if (row.canSwitch === false) {
+  if (includeNeedsAction && row.canSwitch === false) {
     parts.push(needsActionText);
   }
   return parts.join(' · ');

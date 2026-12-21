@@ -252,6 +252,11 @@ const lightColors = {
   bgCautionStrong: caution.caution9,
   bgCautionSubdued: caution.caution2,
   bgCritical: critical.critical3,
+  // Under white words and icons (a destructive button, a toast, a count): dark enough for 4.5:1 in either theme, and a
+  // step darker under the pointer and pressed. The red that marks a fall or a sell in prices stays bgCriticalStrong.
+  bgCriticalEmphasis: '#d63941',
+  bgCriticalEmphasisActive: '#c01f2f',
+  bgCriticalEmphasisHover: '#ca2c37',
   bgCriticalStrong: critical.critical9,
   bgCriticalStrongActive: critical.critical11,
   bgCriticalStrongHover: critical.critical10,
@@ -365,6 +370,10 @@ const darkColors: typeof lightColors = {
   bgCautionStrong: cautionDark.caution9,
   bgCautionSubdued: cautionDark.caution2,
   bgCritical: criticalDark.critical3,
+  // As in the light theme: the same reds, opaque.
+  bgCriticalEmphasis: '#d63941',
+  bgCriticalEmphasisActive: '#c01f2f',
+  bgCriticalEmphasisHover: '#ca2c37',
   bgCriticalStrong: criticalDark.critical9,
   bgCriticalStrongActive: criticalDark.critical11,
   bgCriticalStrongHover: criticalDark.critical10,
@@ -686,6 +695,9 @@ declare module 'tamagui' {
       | 'card'
       | 'sidebarClearButton'
       | 'sidebarBrowserDivider'
+      | 'browserTabItem'
+      | 'browserTabColumn'
+      | 'browserTabClose'
       | 'marketTokenRow'
       | 'marketBannerCard';
   }

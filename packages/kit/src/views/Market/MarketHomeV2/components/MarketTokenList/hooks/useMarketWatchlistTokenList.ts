@@ -15,9 +15,15 @@ import { useCarouselIndex } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useMarketBasicConfig } from '@onekeyhq/kit/src/views/Market/hooks';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { getMarketWatchlistKey } from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
+import {
+  getMarketWatchlistKey,
+  getMarketWatchlistListKey,
+  isLegacyNativeFavorite,
+} from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
 import { getTokenSubtitle } from '@onekeyhq/shared/src/utils/perpsUtils';
+import { isMarketXmrUnavailableOnWeb } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type {
   IMarketListingWatchlistQuote,
@@ -27,9 +33,10 @@ import type {
 import {
   SORT_MAP,
   buildMarketNetworkLogoUriMap,
-  getNativeTokenInfo,
   getNetworkLogoUri,
+  marketTokenKey,
   normalizeStockMetadataValue,
+  toMarketRowKey,
   transformApiItemToToken,
 } from '../utils/tokenListHelpers';
 
@@ -135,6 +142,35 @@ export const marketWatchlistDataCacheRef: RefObject<
   IMarketWatchlistDataCache | undefined
 > = { current: undefined };
 
+const inFlightLegacyNativeMigrationKeys = new Set<string>();
+
+function buildSpotQuoteLookups<
+  TQuote extends {
+    networkId?: string;
+    chainId?: string;
+    address?: string;
+    isNative?: boolean;
+  },
+>(list: readonly TQuote[] | undefined) {
+  const quotesByKey = new Map<string, TQuote>();
+  const nativeQuotesByChain = new Map<string, TQuote>();
+  list?.forEach((quote) => {
+    if (typeof quote?.address !== 'string') return;
+    const identity = {
+      chainId: quote.networkId || quote.chainId || '',
+      contractAddress: quote.address,
+      isNative: quote.isNative,
+    };
+    const isNative = isLegacyNativeFavorite(identity);
+    const key = `${isNative}:${getMarketWatchlistKey(identity)}`;
+    if (!quotesByKey.has(key)) quotesByKey.set(key, quote);
+    if (isNative && !nativeQuotesByChain.has(identity.chainId)) {
+      nativeQuotesByChain.set(identity.chainId, quote);
+    }
+  });
+  return { quotesByKey, nativeQuotesByChain };
+}
+
 function isWatchlistSpotItem(item: IMarketWatchListItemV2) {
   return (
     !item.perpsCoin && !item.assetId && !item.stockId && Boolean(item.chainId)
@@ -163,10 +199,9 @@ function watchlistMountCacheCoversSources(
   const needsListing = items.some(isWatchlistListingItem);
   const needsPerps = items.some(isWatchlistPerpsItem);
   // An empty successful response still covers the same unresolved favorites.
-  const spotRequestKey = items
-    .filter(isWatchlistSpotItem)
-    .map(getMarketWatchlistKey)
-    .join('\n');
+  const spotRequestKey = getMarketWatchlistListKey(
+    items.filter(isWatchlistSpotItem),
+  );
   if (
     needsSpot &&
     !cache.spot?.list?.length &&
@@ -193,7 +228,7 @@ function watchlistMountCacheCoversSources(
 }
 
 export function useMarketWatchlistTokenList({
-  watchlist,
+  watchlist: savedWatchlist,
   isWatchlistReady = true,
   initialSortBy,
   initialSortType,
@@ -201,6 +236,16 @@ export function useMarketWatchlistTokenList({
   pollingInterval = timerUtils.getTimeDurationMs({ seconds: 30 }),
   dataCacheRef,
 }: IUseMarketWatchlistTokenListParams) {
+  const watchlist = useMemo(
+    () =>
+      platformEnv.isWeb
+        ? savedWatchlist.filter(
+            ({ assetId, chainId }) =>
+              !isMarketXmrUnavailableOnWeb({ networkId: chainId, assetId }),
+          )
+        : savedWatchlist,
+    [savedWatchlist],
+  );
   const { networkList } = useMarketBasicConfig();
   const networkLogoUriMap = useMemo(
     () => buildMarketNetworkLogoUriMap(networkList),
@@ -256,6 +301,9 @@ export function useMarketWatchlistTokenList({
     () => watchlist.filter(isWatchlistListingItem),
     [watchlist],
   );
+  const listingItemsRef = useRef(listingItems);
+  listingItemsRef.current = listingItems;
+  const listingRequestKey = getMarketWatchlistListKey(listingItems);
   const {
     result: listingQuotes,
     isLoading: listingLoading,
@@ -263,8 +311,10 @@ export function useMarketWatchlistTokenList({
   } = usePromiseResult(
     async () => {
       if (!isWatchlistReady) return undefined;
-      const assetItems = listingItems.filter((item) => item.assetId);
-      const stockItems = listingItems.filter(
+      if (!listingRequestKey) return [];
+      const currentListingItems = listingItemsRef.current;
+      const assetItems = currentListingItems.filter((item) => item.assetId);
+      const stockItems = currentListingItems.filter(
         (item) => !item.assetId && item.stockId,
       );
       const limit = pLimit(4);
@@ -333,15 +383,15 @@ export function useMarketWatchlistTokenList({
       }));
       return [...assetQuotes, ...stockQuotes];
     },
-    [isWatchlistReady, listingItems],
+    [isWatchlistReady, listingRequestKey],
     {
       pollingInterval,
       watchLoading: true,
-      revalidateOnFocus: true,
+      revalidateOnFocus: listingItems.length > 0,
       focusRevalidateMinIntervalMs: timerUtils.getTimeDurationMs({
         seconds: 15,
       }),
-      revalidateOnReconnect: true,
+      revalidateOnReconnect: listingItems.length > 0,
       overrideIsFocused: (isFocused) => isFocused && pageIndex === 0,
       checkIsFocused: true,
     },
@@ -371,7 +421,13 @@ export function useMarketWatchlistTokenList({
   // Identifies the spot items a result was fetched for. A failed request
   // keeps the previous result in `usePromiseResult`, so a result counts as
   // loaded only when it answers the current items.
-  const spotRequestKey = spotItems.map(getMarketWatchlistKey).join('\n');
+  const spotRequestKey = getMarketWatchlistListKey(spotItems);
+  const isEmptyWatchlist = watchlist.length === 0;
+  const activeSpotItems = spotItems.length === 0 ? undefined : spotItems;
+  // Keep an empty watchlist on stable deps so fresh `[]` references do not
+  // re-trigger loading; preserve the post-initial-load pass for spot lists.
+  const spotInitialLoadCycle = activeSpotItems ? isInitialLoad : false;
+  const initialEmptyDelayRef = useRef(true);
 
   // ── Spot data fetching (existing logic) ──
   const {
@@ -383,26 +439,21 @@ export function useMarketWatchlistTokenList({
       if (!isWatchlistReady) return undefined;
       // Cached results carry no key, so the result type allows none.
       const requestKey = spotRequestKey as string | undefined;
-      if (!watchlist || watchlist.length === 0) {
-        if (isInitialLoad) {
+      if (isEmptyWatchlist) {
+        if (initialEmptyDelayRef.current) {
+          initialEmptyDelayRef.current = false;
           await new Promise((resolve) => setTimeout(resolve, 300));
         }
         return { list: [], failed: false, requestKey } as const;
       }
-      if (spotItems.length === 0) {
+      if (!activeSpotItems || activeSpotItems.length === 0) {
         return { list: [], failed: false, requestKey } as const;
       }
-      const tokenAddressList = spotItems.map((item) => {
-        const { isNative } = getNativeTokenInfo(
-          item.isNative,
-          item.contractAddress,
-        );
-        return {
-          chainId: item.chainId,
-          contractAddress: item.contractAddress,
-          isNative,
-        };
-      });
+      const tokenAddressList = activeSpotItems.map((item) => ({
+        chainId: item.chainId,
+        contractAddress: item.contractAddress,
+        isNative: isLegacyNativeFavorite(item),
+      }));
       try {
         const response = await fetchMarketTokenListBatchForPlatform({
           tokenAddressList,
@@ -413,15 +464,22 @@ export function useMarketWatchlistTokenList({
         return { list: undefined, failed: true, requestKey };
       }
     },
-    [watchlist, spotItems, spotRequestKey, isInitialLoad, isWatchlistReady],
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- spotInitialLoadCycle triggers the post-mount retry pass for non-empty spot lists
+    [
+      activeSpotItems,
+      isEmptyWatchlist,
+      isWatchlistReady,
+      spotInitialLoadCycle,
+      spotRequestKey,
+    ],
     {
       pollingInterval,
       watchLoading: true,
-      revalidateOnFocus: true,
+      revalidateOnFocus: Boolean(activeSpotItems),
       focusRevalidateMinIntervalMs: timerUtils.getTimeDurationMs({
         seconds: 15,
       }),
-      revalidateOnReconnect: true,
+      revalidateOnReconnect: Boolean(activeSpotItems),
       overrideIsFocused: (isFocused) => isFocused && pageIndex === 0,
       checkIsFocused: true,
     },
@@ -457,7 +515,7 @@ export function useMarketWatchlistTokenList({
     {
       pollingInterval: timerUtils.getTimeDurationMs({ seconds: 30 }),
       watchLoading: true,
-      revalidateOnReconnect: platformEnv.isNative,
+      revalidateOnReconnect: platformEnv.isNative && perpsItems.length > 0,
       overrideIsFocused: (isFocused) => isFocused && pageIndex === 0,
       checkIsFocused: true,
     },
@@ -539,8 +597,8 @@ export function useMarketWatchlistTokenList({
   // Combined loading state
   const isLoading =
     isInitialLoad ||
-    apiLoading ||
-    listingLoading ||
+    (spotItems.length > 0 && Boolean(apiLoading)) ||
+    (listingItems.length > 0 && Boolean(listingLoading)) ||
     (perpsItems.length > 0 && Boolean(perpsLoading)) ||
     (platformEnv.isNative &&
       ((spotItems.length > 0 && apiLoading !== false && !spotResult) ||
@@ -572,7 +630,7 @@ export function useMarketWatchlistTokenList({
     const map = new Map<string, IMarketToken>();
     for (const t of tokens) {
       map.set(t.name, {
-        id: `perps_${t.name}`,
+        id: toMarketRowKey(`perps:${t.name}`),
         name: t.displayName,
         symbol: t.displayName,
         address: '',
@@ -599,57 +657,13 @@ export function useMarketWatchlistTokenList({
 
   // ── Merge spot + perps into transformedData ──
   const transformedData = useMemo(() => {
-    // Transform spot items
-    const spotTransformed: IMarketToken[] = [];
-    if (apiResult?.list) {
-      const tokenMap: Record<
-        string,
-        { chainId: string; sortIndex: number; isNative: boolean }
-      > = {};
-      spotItems.forEach((w) => {
-        const { isNative, normalizedAddress } = getNativeTokenInfo(
-          w.isNative,
-          w.contractAddress,
-        );
-        const key = `${w.chainId}:${normalizedAddress}`;
-        tokenMap[key] = {
-          chainId: w.chainId,
-          sortIndex: w.sortIndex ?? 0,
-          isNative,
-        };
-      });
-
-      apiResult.list
-        .filter(
-          (item) => item && item.address !== null && item.address !== undefined,
-        )
-        .forEach((item) => {
-          const networkId = item.networkId || '';
-          const { normalizedAddress } = getNativeTokenInfo(
-            item.isNative,
-            item.address,
-          );
-          const key = `${networkId}:${normalizedAddress}`;
-          const tokenInfo = tokenMap[key];
-          const chainId = tokenInfo?.chainId || networkId;
-          const networkLogoUri =
-            networkLogoUriMap.get(chainId) || getNetworkLogoUri(chainId);
-          const sortIndex = tokenInfo?.sortIndex;
-
-          spotTransformed.push(
-            transformApiItemToToken(item, {
-              chainId,
-              networkLogoUriMap,
-              networkLogoUri,
-              sortIndex,
-            }),
-          );
-        });
-    }
+    const { quotesByKey, nativeQuotesByChain } = buildSpotQuoteLookups(
+      apiResult?.list,
+    );
 
     // Build result array in watchlist order to maintain correct sorting
     const merged = watchlist
-      .map((watchlistItem) => {
+      .map((watchlistItem): IMarketToken | undefined => {
         if (watchlistItem.assetId || watchlistItem.stockId) {
           const key = getMarketWatchlistKey(watchlistItem);
           const entry = listingResult?.find((item) => item.key === key);
@@ -695,7 +709,7 @@ export function useMarketWatchlistTokenList({
             stockVariants: quote?.variants,
             networkLogoUri: '',
             sortIndex: watchlistItem.sortIndex ?? 0,
-          } satisfies IMarketToken;
+          };
         }
 
         // Perps item — look up from perpsTokenMap
@@ -708,38 +722,109 @@ export function useMarketWatchlistTokenList({
           return undefined;
         }
 
-        // Spot item — find in spotTransformed
-        const found = spotTransformed.find((token) => {
-          const { normalizedAddress: tokenKey } = getNativeTokenInfo(
-            token.isNative,
-            token.address,
-          );
-          const { normalizedAddress: watchlistKey } = getNativeTokenInfo(
-            watchlistItem.isNative,
-            watchlistItem.contractAddress,
-          );
-          return (
-            tokenKey === watchlistKey && watchlistItem.chainId === token.chainId
-          );
-        });
-        // Keep legacy chain favorites removable under their stored identity.
-        return found ? { ...found, stockId: watchlistItem.stockId } : undefined;
+        const { chainId, contractAddress, sortIndex } = watchlistItem;
+        const isNative = isLegacyNativeFavorite(watchlistItem);
+        const quote =
+          quotesByKey.get(
+            `${isNative}:${getMarketWatchlistKey(watchlistItem)}`,
+          ) ?? (isNative ? nativeQuotesByChain.get(chainId) : undefined);
+        if (!quote) return undefined;
+        // Quote aliases may differ from the identity used to remove or sort.
+        const token = transformApiItemToToken(
+          {
+            ...quote,
+            networkId: chainId,
+            address: contractAddress || '',
+            isNative,
+          },
+          {
+            chainId,
+            networkLogoUriMap,
+            networkLogoUri:
+              networkLogoUriMap.get(chainId) || getNetworkLogoUri(chainId),
+            sortIndex: sortIndex ?? 0,
+          },
+        );
+        const spotToken = {
+          ...token,
+          quoteAddress: quote.address,
+          stockId: undefined,
+        };
+        return { ...spotToken, id: marketTokenKey(spotToken) };
       })
-      .filter(Boolean);
+      .filter((item) => item !== undefined);
 
     return merged;
-  }, [
-    apiResult,
-    listingResult,
-    watchlist,
-    spotItems,
-    perpsTokenMap,
-    networkLogoUriMap,
-  ]);
+  }, [apiResult, listingResult, watchlist, perpsTokenMap, networkLogoUriMap]);
   const hasUnresolvedSpotFavorites =
     transformedData.filter(
       (item) => !item.perpsCoin && !item.assetId && !item.stockId,
     ).length < spotItems.length;
+
+  // Migrate legacy native chain favorites omitted by `/token/list/batch`
+  // (e.g. xrp--0, doge--0, xmr--0, ton--0) to their canonical `assetId`.
+  const handledLegacyNativeKeysRef = useRef(new Set<string>());
+  const lastCheckedSpotResultRef = useRef<typeof spotResult>(undefined);
+  useEffect(() => {
+    const activeSpotKeys = new Set(spotItems.map(getMarketWatchlistKey));
+    handledLegacyNativeKeysRef.current.forEach((key) => {
+      if (!activeSpotKeys.has(key)) {
+        handledLegacyNativeKeysRef.current.delete(key);
+      }
+    });
+    if (
+      !isWatchlistReady ||
+      !spotResult ||
+      spotResult === lastCheckedSpotResultRef.current ||
+      spotResult.failed ||
+      spotResult.requestKey !== spotRequestKey ||
+      !Array.isArray(spotResult.list) ||
+      spotItems.length === 0 ||
+      typeof backgroundApiProxy.serviceMarketV2
+        .migrateLegacyNativeWatchListItemsV2 !== 'function'
+    ) {
+      return;
+    }
+    lastCheckedSpotResultRef.current = spotResult;
+    const { quotesByKey, nativeQuotesByChain } = buildSpotQuoteLookups(
+      spotResult.list,
+    );
+    const unresolvedNativeItems = spotItems.filter((item) => {
+      if (!isLegacyNativeFavorite(item)) return false;
+      const itemKey = getMarketWatchlistKey(item);
+      if (
+        handledLegacyNativeKeysRef.current.has(itemKey) ||
+        inFlightLegacyNativeMigrationKeys.has(itemKey)
+      ) {
+        return false;
+      }
+      return !(
+        quotesByKey.get(`true:${itemKey}`) ??
+        nativeQuotesByChain.get(item.chainId)
+      );
+    });
+    if (unresolvedNativeItems.length === 0) return;
+
+    const keys = unresolvedNativeItems.map(getMarketWatchlistKey);
+    keys.forEach((key) => inFlightLegacyNativeMigrationKeys.add(key));
+    void backgroundApiProxy.serviceMarketV2
+      .migrateLegacyNativeWatchListItemsV2({ items: unresolvedNativeItems })
+      .then(({ migratedKeys, unresolvedKeys }) => {
+        [...migratedKeys, ...unresolvedKeys].forEach((key) =>
+          handledLegacyNativeKeysRef.current.add(key),
+        );
+      })
+      .catch((error: unknown) => {
+        defaultLogger.app?.error?.log(
+          `[useMarketWatchlistTokenList] migrateLegacyNativeWatchListItemsV2 failed (${keys.join(',')}): ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      })
+      .finally(() => {
+        keys.forEach((key) => inFlightLegacyNativeMigrationKeys.delete(key));
+      });
+  }, [isWatchlistReady, spotItems, spotRequestKey, spotResult]);
 
   useEffect(() => {
     if (
@@ -779,9 +864,7 @@ export function useMarketWatchlistTokenList({
     });
   }, [transformedData, sortBy, sortType]);
 
-  const watchlistGeneration = watchlist
-    .map((item) => getMarketWatchlistKey(item))
-    .join('\n');
+  const watchlistGeneration = getMarketWatchlistListKey(watchlist);
   if (watchlistGenerationRef.current !== watchlistGeneration) {
     const isInitialGeneration = watchlistGenerationRef.current === null;
     watchlistGenerationRef.current = watchlistGeneration;
@@ -852,6 +935,13 @@ export function useMarketWatchlistTokenList({
     void refetchListings();
   }, [refetchData, refetchListings]);
 
+  const resultIsLoading =
+    !isWatchlistReady || isLoading || isHoldingWatchlistFirstPaint;
+  // No favorites, or every source settled without rows (failed load, or
+  // favorites that resolve to nothing): the list renders its empty state.
+  const showsEmptyState =
+    watchlist.length === 0 || (!resultIsLoading && paginatedData.length === 0);
+
   const [cacheOwner] = useState(() => Symbol('watchlist-token-cache'));
   useEffect(() => {
     publishWatchlistTokenCache(cacheOwner, paginatedData);
@@ -866,7 +956,8 @@ export function useMarketWatchlistTokenList({
 
   return {
     data: paginatedData,
-    isLoading: !isWatchlistReady || isLoading || isHoldingWatchlistFirstPaint,
+    isLoading: resultIsLoading,
+    showsEmptyState,
     isError,
     isSpotError,
     isPerpsError,

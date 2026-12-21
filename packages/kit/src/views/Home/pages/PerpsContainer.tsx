@@ -1,11 +1,10 @@
-import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 
+import { useNavigation } from '@react-navigation/core';
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
-import { StyleSheet } from 'react-native';
 
 import {
-  Badge,
   Button,
   DashText,
   Icon,
@@ -16,16 +15,19 @@ import {
   Stack,
   XStack,
   YStack,
+  getIsInPageTwoColumn,
   rootNavigationRef,
   useMedia,
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
-import type { ISizableTextProps } from '@onekeyhq/components';
+import type { ISizableTextProps, IXStackProps } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { MarketPerpsTokenListItem } from '@onekeyhq/kit/src/components/MarketPerpsTokenListItem';
 import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import { isPerpsSimpleModeEnabled } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/perpsTradingUiMode';
 import {
   LeverageBadge,
   PerpDexBadge,
@@ -33,15 +35,15 @@ import {
 } from '@onekeyhq/kit/src/views/Market/components/PerpsBadges';
 import { useNavigateToMarketTab } from '@onekeyhq/kit/src/views/Market/hooks';
 import {
-  MARKET_CELL_LINE_GAP,
   MARKET_CELL_LOGO_GAP,
   MARKET_CELL_SUBTITLE_SIZE,
 } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketListCell';
 import { useMarketPerpsTokenList } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketPerpsList/hooks/useMarketPerpsTokenList';
-import { TokenIdentityItem } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/components/TokenIdentityItem';
 import { isSpotHoldingVisible } from '@onekeyhq/kit/src/views/Perp/components/OrderInfoPanel/utils';
 import { useShowDepositWithdrawModal } from '@onekeyhq/kit/src/views/Perp/hooks/useShowDepositWithdrawModal';
+import { openPerpPairBesideList } from '@onekeyhq/kit/src/views/Perp/PerpTabLayout/perpTabLayoutState';
 import {
+  perpsCustomSettingsAtom,
   perpsPendingInfoPanelTabAtom,
   spotActiveAssetAtom,
   tradingModeAtom,
@@ -52,19 +54,26 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import { PERPS_NETWORK_ID } from '@onekeyhq/shared/src/consts/perp';
+import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EMarketHomeEntrySource } from '@onekeyhq/shared/src/logger/scopes/market/marketHomeEntry';
 import {
   EPerpPageEnterSource,
   setPerpPageEnterSource,
 } from '@onekeyhq/shared/src/logger/scopes/perp/perpPageSource';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
+import {
+  EModalRoutes,
+  ERootRoutes,
+  ETabRoutes,
+} from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
+import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import {
   type INumberFormatProps,
   numberFormat,
@@ -81,20 +90,10 @@ import {
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 
 import { convertFiat } from '../../../utils/fiatConvert';
-import {
-  OVERVIEW_TILE_SHADOW,
-  buildOverviewGridStyle,
-} from '../components/DeFiListBlock/DeFiOverviewLayout';
-import { resolveOverviewCols } from '../components/DeFiListBlock/overviewColsResolver';
 import { HomeScrollView } from '../components/HomeScrollView';
-import {
-  HOME_PERPS_GUIDE_URL,
-  HOME_PERPS_HOT_REQUEST_CATEGORY_ID,
-} from '../components/PopularTrading/constants';
+import { HOME_PERPS_HOT_REQUEST_CATEGORY_ID } from '../components/PopularTrading/constants';
 import { PullToRefresh, onHomePageRefresh } from '../components/PullToRefresh';
 import { RichBlock } from '../components/RichBlock';
-import { SupportHub } from '../components/SupportHub/SupportHub';
-import { Upgrade } from '../components/Upgrade/Upgrade';
 import { HomeTestIDs } from '../testIDs';
 
 import { debugPerpsChain } from './perpsChainTrace';
@@ -109,14 +108,44 @@ const isPerpsChainDebugEnabled =
 
 const HYPER_EVM_LOGO_URI =
   'https://uni.onekey-asset.com/static/chain/hyper-evm.png';
-const SPAN_1: React.CSSProperties = { gridColumnEnd: 'span 1' };
+// Wide screens lay the position card's metrics out on three equal columns,
+// one gutter and two 16px insets (48px) apart.
+const ACCOUNT_GRID_COLUMNS = 3;
+const POSITION_METRIC_COLUMN_GAP = 48;
+// Holdings read as one wrapping row of chips, the same shape the DeFi tab uses
+// for its protocols, so the two tabs match.
+const HOLDING_CHIP_HEIGHT = 36;
+const HOLDING_CHIP_GAP = 8;
+const HOLDING_SKELETON_WIDTHS = [132, 116, 124];
+const HOLDING_CHIP_FRAME: IXStackProps = {
+  height: HOLDING_CHIP_HEIGHT,
+  borderRadius: '$full',
+  alignItems: 'center',
+  flexShrink: 0,
+  maxWidth: '100%',
+  cursor: 'default',
+  userSelect: 'none',
+  focusVisibleStyle: {
+    outlineColor: '$focusRing',
+    outlineStyle: 'solid',
+    outlineWidth: 2,
+  },
+};
+// Hot Markets keeps its names on the section edge, under the title, and puts
+// price and turnover on the second and third metric lines above. Across a row's
+// content width W the columns are (W-80)/3, (W-128)/3 and (W-80)/3.
 const HOT_MARKETS_DESKTOP_GRID: React.CSSProperties = {
   display: 'grid',
-  gridTemplateColumns: 'minmax(0, 1fr) 160px 160px 180px',
-  columnGap: 24,
+  gridTemplateColumns:
+    'calc((100% - 80px) / 3) calc((100% - 128px) / 3) calc((100% - 80px) / 3)',
+  columnGap: POSITION_METRIC_COLUMN_GAP,
   alignItems: 'center',
   width: '100%',
 };
+const VIEW_MORE_CHEVRON_PROPS = { ml: '$0' } as const;
+const DEPOSIT_ICON_PROPS = { mr: '$1.5' } as const;
+// A 44 target around the 30 high small button. Native only: the web ignores it.
+const DEPOSIT_HIT_SLOP = { top: 7, bottom: 7 };
 const noop = () => undefined;
 type IPerpsTradeMode = 'perp' | 'spot';
 type IPerpsInfoPanelTab = 'Positions' | 'Balances';
@@ -124,6 +153,24 @@ const VALUE_FORMATTER: INumberFormatProps['formatter'] = 'value';
 const VALUE_FORMATTER_OPTIONS: INumberFormatProps['formatterOptions'] = {
   currency: '$',
 };
+const PRICE_FORMATTER: INumberFormatProps['formatter'] = 'price';
+
+// On the web `focusable` adds no tab stop, so a pressable stack needs its own,
+// along with the keys a button answers to.
+function getPressableKeyboardProps(onPress: (() => void) | undefined) {
+  if (!onPress || platformEnv.isNative) {
+    return undefined;
+  }
+  return {
+    tabIndex: 0 as const,
+    onKeyDown: (event: { key: string; preventDefault: () => void }) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        onPress();
+      }
+    },
+  };
+}
 
 function isTradableSpotHolding(holding: IPerpsHomeHolding) {
   return Boolean(
@@ -136,27 +183,48 @@ function useEnsureHomePerpsAccount() {
     activeAccount: { account, indexedAccount, wallet },
   } = useActiveAccount({ num: 0 });
 
-  return useCallback(async () => {
-    if (!account?.id && !indexedAccount?.id) {
-      return undefined;
-    }
-    const deriveType =
-      await backgroundApiProxy.serviceNetwork.getGlobalDeriveTypeOfNetwork({
-        networkId: PERPS_NETWORK_ID,
+  return useCallback(
+    async (isCurrent?: () => boolean) => {
+      if (!account?.id && !indexedAccount?.id) {
+        return undefined;
+      }
+      const deriveType =
+        await backgroundApiProxy.serviceNetwork.getGlobalDeriveTypeOfNetwork({
+          networkId: PERPS_NETWORK_ID,
+        });
+      if (isCurrent && !isCurrent()) return undefined;
+      return backgroundApiProxy.serviceHyperliquid.changeActivePerpsAccount({
+        indexedAccountId: indexedAccount?.id ?? null,
+        accountId: account?.id ?? null,
+        walletId: wallet?.id ?? null,
+        deriveType: deriveType ?? 'default',
       });
-    return backgroundApiProxy.serviceHyperliquid.changeActivePerpsAccount({
-      indexedAccountId: indexedAccount?.id ?? null,
-      accountId: account?.id ?? null,
-      walletId: wallet?.id ?? null,
-      deriveType: deriveType ?? 'default',
-    });
-  }, [account?.id, indexedAccount?.id, wallet?.id]);
+    },
+    [account?.id, indexedAccount?.id, wallet?.id],
+  );
 }
 
-// Jump into the Perps tab (optionally focusing a coin), mirroring UniversalSearchPerpItem.
+// Serialize Home entries across position rows and hot markets.
+let homePerpsNavigationInFlight = false;
+
 function useOpenPerpAsset() {
   const navigation = useAppNavigation();
+  const { isFocused, addListener } = useNavigation();
   const ensureHomePerpsAccount = useEnsureHomePerpsAccount();
+  const generation = useRef(0);
+  const currentAccount = useRef(ensureHomePerpsAccount);
+  useLayoutEffect(() => {
+    currentAccount.current = ensureHomePerpsAccount;
+    const invalidate = () => {
+      generation.current += 1;
+    };
+    const unsubscribe = addListener('blur', invalidate);
+    return () => {
+      unsubscribe();
+      invalidate();
+    };
+  }, [addListener, ensureHomePerpsAccount]);
+
   return useCallback(
     (
       coin?: string,
@@ -164,19 +232,37 @@ function useOpenPerpAsset() {
       openMarket = true,
       infoPanelTab?: IPerpsInfoPanelTab,
     ) => {
+      if (homePerpsNavigationInFlight || !isFocused()) return;
+      homePerpsNavigationInFlight = true;
+      const requestGeneration = generation.current;
+      const isCurrent = () =>
+        generation.current === requestGeneration && isFocused();
+      const requestId = generateUUID();
       void (async () => {
-        const activePerpsAccount = await ensureHomePerpsAccount();
-        if (!activePerpsAccount) {
-          return;
-        }
-        if (coin && !activePerpsAccount?.accountAddress) {
-          return;
-        }
+        let pendingInstrumentWritten = false;
+        let navigationCommitted = false;
+        let perpAssetCommitted = false;
+        let isInstrumentCurrent: (() => boolean) | undefined;
         try {
+          const activePerpsAccount = await ensureHomePerpsAccount(isCurrent);
+          if (
+            !isCurrent() ||
+            !activePerpsAccount ||
+            (coin && !activePerpsAccount.accountAddress)
+          )
+            return;
+          const simple = await isPerpsSimpleModeEnabled();
+          if (!isCurrent()) return;
           if (coin && mode === 'perp') {
+            const { capturePerpsInstrumentChangeGuard } =
+              await import('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/actions');
+            if (!isCurrent()) return;
+            isInstrumentCurrent = capturePerpsInstrumentChangeGuard();
             await backgroundApiProxy.serviceHyperliquid.changeActiveAsset({
               coin,
             });
+            perpAssetCommitted = true;
+            if (!isCurrent()) return;
             await tradingModeAtom.set('perp');
           } else if (coin && mode === 'spot') {
             await spotActiveAssetAtom.set({
@@ -184,59 +270,128 @@ function useOpenPerpAsset() {
               assetId: undefined,
               universe: undefined,
             });
+            if (!isCurrent()) return;
             await tradingModeAtom.set('spot');
           }
-        } catch {
-          return;
-        }
-        if (infoPanelTab) {
-          await perpsPendingInfoPanelTabAtom.set(infoPanelTab);
-        }
-        // After the writes above and before the navigation that mounts the tab:
-        // recording it earlier would strand a pending pair whenever those
-        // writes bail out, and later would lose the race with the first mount.
-        // Isolated because losing it only costs that first-mount restore.
-        if (coin) {
-          try {
-            await backgroundApiProxy.serviceHyperliquid.setPendingInitialTradeInstrument(
-              { coin, mode },
-            );
-          } catch {
-            // ignore
+          if (!isCurrent()) return;
+          if (infoPanelTab && (!simple || mode === 'spot')) {
+            await perpsPendingInfoPanelTabAtom.set(infoPanelTab);
+            if (!isCurrent()) return;
           }
-        }
-        setPerpPageEnterSource(EPerpPageEnterSource.Home);
-        navigation.switchTab(ETabRoutes.Perp);
-        if (!coin) {
-          return;
-        }
-        try {
+          if (coin) {
+            // Request-scoped cleanup cannot clear a newer entry's target.
+            pendingInstrumentWritten = true;
+            await backgroundApiProxy.serviceHyperliquid.setPendingInitialTradeInstrument(
+              { coin, mode, requestId },
+            );
+            if (!isCurrent()) return;
+          }
+          setPerpPageEnterSource(EPerpPageEnterSource.Home);
+          navigation.switchTab(ETabRoutes.Perp);
+          navigationCommitted = true;
+          if (coin && simple && mode === 'spot') {
+            await perpsCustomSettingsAtom.set((previous) => ({
+              ...previous,
+              mobileTradingMode: 'pro',
+            }));
+            defaultLogger.perp.common.perpTradingModeSwitch({
+              fromMode: 'simple',
+              toMode: 'pro',
+              source: 'spotEntry',
+            });
+          }
+          if (!coin) return;
           appEventBus.emit(EAppEventBusNames.PerpSwitchActiveInstrument, {
             mode,
             coin,
           });
           if (infoPanelTab) {
             setTimeout(() => {
+              if (
+                rootNavigationRef.current?.getCurrentRoute()?.name !==
+                ETabRoutes.Perp
+              )
+                return;
               appEventBus.emit(EAppEventBusNames.PerpSwitchInfoPanelTab, {
                 tab: infoPanelTab,
               });
             }, 0);
           }
-        } catch {
-          return;
-        }
-        if (platformEnv.isNative && openMarket) {
-          // The Home navigator can't push into the Perp tab's stack, so go via the root.
-          setTimeout(() => {
-            rootNavigationRef.current?.navigate(ERootRoutes.Main, {
-              screen: ETabRoutes.Perp,
-              params: { screen: EModalPerpRoutes.MobilePerpMarket },
-            });
-          }, 500);
+          if (simple && mode === 'perp') {
+            const params = {
+              coin,
+              ...(infoPanelTab === 'Positions'
+                ? { initialPortfolioTab: 'positions' as const }
+                : {}),
+            };
+            if (getIsInPageTwoColumn()) {
+              openPerpPairBesideList(params);
+            } else {
+              navigation.pushModal(EModalRoutes.PerpModal, {
+                screen: EModalPerpRoutes.MobilePerpSimpleMarket,
+                params,
+              });
+            }
+            return;
+          }
+          // A tablet in landscape: the Perps tab already shows the chart beside the
+          // form, so no chart page is pushed over it.
+          if (platformEnv.isNative && openMarket && !getIsInPageTwoColumn()) {
+            // Only complete the delayed stack push while still on the Perps tab.
+            setTimeout(() => {
+              if (
+                currentAccount.current !== ensureHomePerpsAccount ||
+                rootNavigationRef.current?.getCurrentRoute()?.name !==
+                  ETabRoutes.Perp
+              )
+                return;
+              rootNavigationRef.current?.navigate(ERootRoutes.Main, {
+                screen: ETabRoutes.Perp,
+                params: { screen: EModalPerpRoutes.MobilePerpMarket },
+              });
+            }, 500);
+          }
+        } catch (error) {
+          if (isCurrent()) errorToastUtils.toastIfError(error);
+        } finally {
+          try {
+            if (pendingInstrumentWritten && !navigationCommitted) {
+              await backgroundApiProxy.serviceHyperliquid.clearPendingInitialTradeInstrument(
+                { requestId },
+              );
+            }
+            if (
+              perpAssetCommitted &&
+              !navigationCommitted &&
+              isInstrumentCurrent?.() &&
+              currentAccount.current === ensureHomePerpsAccount
+            ) {
+              const target =
+                await backgroundApiProxy.serviceHyperliquid.getActiveTradeInstrumentTarget();
+              if (
+                isInstrumentCurrent() &&
+                currentAccount.current === ensureHomePerpsAccount &&
+                target.mode === 'perp' &&
+                target.perpAsset &&
+                target.perpAsset.coin === coin
+              ) {
+                // Cancellation stops navigation, not synchronization of a BG
+                // write that is still the current account's actual target.
+                appEventBus.emit(EAppEventBusNames.PerpSwitchActiveInstrument, {
+                  mode: 'perp',
+                  coin: target.perpAsset.coin,
+                });
+              }
+            }
+          } catch (error) {
+            if (isCurrent()) errorToastUtils.toastIfError(error);
+          } finally {
+            homePerpsNavigationInFlight = false;
+          }
         }
       })();
     },
-    [ensureHomePerpsAccount, navigation],
+    [ensureHomePerpsAccount, isFocused, navigation],
   );
 }
 
@@ -351,83 +506,42 @@ function PerpsHoldingCard({
   const isPressable = Boolean(onPress);
   return (
     <XStack
-      flex={1}
+      {...HOLDING_CHIP_FRAME}
       bg="$bgSubdued"
-      borderRadius="$3"
-      px="$3"
-      py="$2.5"
-      alignItems="center"
-      gap="$2.5"
-      cursor={isPressable ? 'pointer' : 'default'}
+      pl="$2"
+      pr="$3"
+      gap="$2"
       focusable={isPressable}
-      focusVisibleStyle={{
-        outlineColor: '$focusRing',
-        outlineStyle: 'solid',
-        outlineWidth: 2,
-      }}
       hoverStyle={isPressable ? { bg: '$bgHover' } : undefined}
       pressStyle={isPressable ? { bg: '$bgActive' } : undefined}
-      $platform-web={{ boxShadow: OVERVIEW_TILE_SHADOW }}
-      $platform-native={{
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: '$borderSubdued',
-      }}
       onPress={onPress ?? noop}
       role={isPressable ? 'button' : undefined}
+      {...getPressableKeyboardProps(onPress)}
     >
-      <Stack
-        width={36}
-        height={36}
-        flexShrink={0}
-        alignItems="center"
-        justifyContent="center"
-      >
-        <Stack
-          width={32}
-          height={32}
-          borderRadius="$full"
-          bg="$bgApp"
-          alignItems="center"
-          justifyContent="center"
-          position="relative"
-        >
-          <Token
-            size="md"
-            tokenImageUri={getHyperliquidTokenImageUrl(holding.symbol)}
-          />
-          <Stack
-            position="absolute"
-            right="$-1"
-            bottom="$-1"
-            p="$0.5"
-            bg="$bgApp"
-            borderRadius="$full"
-          >
-            <Image
-              source={{ uri: hyperEvmLogoUri }}
-              w="$3.5"
-              h="$3.5"
-              borderRadius="$full"
-            />
-          </Stack>
-        </Stack>
-      </Stack>
-      <YStack flex={1} minWidth={0} gap="$1">
+      <Token
+        size="xs"
+        tokenImageUri={getHyperliquidTokenImageUrl(holding.symbol)}
+        symbol={holding.symbol}
+        networkImageUri={hyperEvmLogoUri}
+        showNetworkIcon
+      />
+      <XStack gap="$1.5" alignItems="center" minWidth={0}>
         <SizableText
-          size="$bodyMd"
-          color="$textSubdued"
+          size="$bodyMdMedium"
           numberOfLines={1}
+          maxWidth={140}
           ellipsizeMode="tail"
         >
           {holding.displaySymbol}
         </SizableText>
         <PerpsUsd
           value={holding.valueUsd}
-          size="$bodyLgMedium"
-          color="$text"
+          size="$bodyMd"
+          color="$textSubdued"
           numberOfLines={1}
+          flexShrink={0}
         />
-      </YStack>
+      </XStack>
     </XStack>
   );
 }
@@ -439,86 +553,45 @@ function PerpsHoldingsBlock({
   holdings: IPerpsHomeHolding[];
   hyperEvmLogoUri: string;
 }) {
-  const media = useMedia();
   const openPerp = useOpenPerpAsset();
-  const cols = useMemo(
-    () =>
-      resolveOverviewCols({
-        gtXl: media.gtXl,
-        gtLg: media.gtLg,
-      }),
-    [media.gtLg, media.gtXl],
-  );
 
   return (
     <XStack
       width="100%"
-      gap="$4"
-      rowGap="$5"
-      style={buildOverviewGridStyle(cols)}
-      py="$2"
+      flexWrap="wrap"
+      gap={HOLDING_CHIP_GAP}
+      // 12 below the heading; with the page gap, 16 above the position card.
+      pt="$3"
+      pb="$2"
     >
       {holdings.map((holding) => (
-        <XStack key={holding.symbol} minWidth={0} style={SPAN_1}>
-          <PerpsHoldingCard
-            holding={holding}
-            hyperEvmLogoUri={hyperEvmLogoUri}
-            onPress={
-              isTradableSpotHolding(holding)
-                ? () =>
-                    openPerp(
-                      holding.spotUniverseName,
-                      'spot',
-                      false,
-                      'Balances',
-                    )
-                : undefined
-            }
-          />
-        </XStack>
+        <PerpsHoldingCard
+          key={holding.symbol}
+          holding={holding}
+          hyperEvmLogoUri={hyperEvmLogoUri}
+          onPress={
+            isTradableSpotHolding(holding)
+              ? () =>
+                  openPerp(holding.spotUniverseName, 'spot', false, 'Balances')
+              : undefined
+          }
+        />
       ))}
     </XStack>
   );
 }
 
 function PerpsHoldingsSkeletonBlock() {
-  const media = useMedia();
-  const cols = useMemo(
-    () =>
-      resolveOverviewCols({
-        gtXl: media.gtXl,
-        gtLg: media.gtLg,
-      }),
-    [media.gtLg, media.gtXl],
-  );
-
   return (
-    <XStack
-      width="100%"
-      gap="$4"
-      rowGap="$5"
-      style={buildOverviewGridStyle(cols)}
-      py="$2"
-    >
-      {Array.from({ length: 5 }).map((_, index) => (
-        <XStack key={index} minWidth={0} style={SPAN_1}>
-          <XStack
-            bg="$bgSubdued"
-            borderRadius="$3"
-            px="$3"
-            py="$2.5"
-            gap="$2.5"
-            alignItems="center"
-            width="100%"
-            minHeight={72}
-          >
-            <Skeleton w="$8" h="$8" radius="round" />
-            <YStack gap="$2" flex={1}>
-              <Skeleton.BodyMd />
-              <Skeleton.BodyLg />
-            </YStack>
-          </XStack>
-        </XStack>
+    <XStack width="100%" flexWrap="wrap" gap={HOLDING_CHIP_GAP} pt="$3" pb="$2">
+      {/* The chips the holdings land in, at a plausible width. */}
+      {HOLDING_SKELETON_WIDTHS.map((width, index) => (
+        <Skeleton
+          key={index}
+          w={width}
+          h={HOLDING_CHIP_HEIGHT}
+          radius="round"
+        />
       ))}
     </XStack>
   );
@@ -570,6 +643,39 @@ function PerpsPositionSkeletonCard() {
           <Skeleton.BodyMd w={104} />
         </XStack>
       </XStack>
+    </YStack>
+  );
+}
+
+// The wide position card's shape: header, P&L headline, two rows of metrics.
+function PerpsWidePositionSkeletonCard() {
+  return (
+    <YStack bg="$bgSubdued" borderRadius="$3" px="$4" py="$4" gap="$3">
+      <XStack gap="$2" alignItems="center">
+        <Skeleton w="$4" h="$4" />
+        <Skeleton.BodyLg w={48} />
+        <Skeleton.BodySm w={48} />
+      </XStack>
+      <YStack gap="$4">
+        <YStack>
+          <Skeleton.BodySm w={56} />
+          <Skeleton.HeadingLg w={120} />
+        </YStack>
+        <YStack gap="$2">
+          {Array.from({ length: 2 }).map((_row, rowIndex) => (
+            <XStack key={rowIndex} gap={POSITION_METRIC_COLUMN_GAP}>
+              {Array.from({ length: ACCOUNT_GRID_COLUMNS }).map(
+                (_column, columnIndex) => (
+                  <YStack key={columnIndex} flexGrow={1} flexBasis={0}>
+                    <Skeleton.BodySm w={72} />
+                    <Skeleton.BodyMd w={88} />
+                  </YStack>
+                ),
+              )}
+            </XStack>
+          ))}
+        </YStack>
+      </YStack>
     </YStack>
   );
 }
@@ -653,15 +759,20 @@ function PerpsLoadingState() {
           title={<Skeleton.BodyLg w={120} />}
           subTitle={<Skeleton.HeadingXl w={120} />}
           headerContainerProps={{ px: 0, pb: 0 }}
-          headerActions={<Skeleton w={84} h={28} borderRadius="$full" />}
+          headerActions={<Skeleton w={94} h={28} borderRadius="$full" />}
           content={null}
           plainContentContainer
         />
         <PerpsHoldingsSkeletonBlock />
       </YStack>
-      <YStack gap="$3">
+      <YStack display="flex" $gtMd={{ display: 'none' }} gap="$3">
         {Array.from({ length: 2 }).map((_, index) => (
           <PerpsPositionSkeletonCard key={index} />
+        ))}
+      </YStack>
+      <YStack display="none" $gtMd={{ display: 'flex' }} gap="$3">
+        {Array.from({ length: 2 }).map((_, index) => (
+          <PerpsWidePositionSkeletonCard key={index} />
         ))}
       </YStack>
     </>
@@ -687,9 +798,11 @@ function PerpsEmptyRecommendSection() {
   }
 
   return (
-    <YStack mt="$6" gap="$3">
+    // The wide table's header row has 8px of padding above its labels, so a 4px
+    // gap keeps them 12 below the title, as the tiles are below Account Value.
+    <YStack mt="$6" gap="$3" $gtMd={{ gap: '$1' }}>
       <XStack alignItems="center" justifyContent="space-between" gap="$3">
-        <SizableText size="$headingLg" $gtMd={{ size: '$headingLg' }}>
+        <SizableText size="$headingXl">
           {intl.formatMessage({
             id: ETranslations.perp_home_hot_markets__title,
           })}
@@ -701,7 +814,13 @@ function PerpsEmptyRecommendSection() {
           variant="tertiary"
           color="$textSubdued"
           iconAfter="ChevronRightSmallOutline"
-          iconProps={{ color: '$iconSubdued' }}
+          // The chevron has 6.4px of air on each side of its 18px box. With no
+          // gap before it and 2px after, it sits next to the label and the
+          // hover fill reaches about 9px past both ends. The margin then puts
+          // its tip on the right edge of Deposit and the cards.
+          iconAfterProps={VIEW_MORE_CHEVRON_PROPS}
+          pr="$0.5"
+          mr={-9.5}
           testID={HomeTestIDs.popularViewMoreBtn}
           onPress={() =>
             navigateToMarketTab({
@@ -710,7 +829,7 @@ function PerpsEmptyRecommendSection() {
               perpsCategoryToSelect: HOME_PERPS_HOT_REQUEST_CATEGORY_ID,
             })
           }
-          cursor="pointer"
+          cursor="default"
         >
           {intl.formatMessage({ id: ETranslations.global_view_more })}
         </Button>
@@ -729,7 +848,6 @@ function PerpsEmptyRecommendSection() {
               size="$headingXs"
               color="$textSubdued"
               textTransform="uppercase"
-              textAlign="right"
             >
               {intl.formatMessage({ id: ETranslations.global_price })}
             </SizableText>
@@ -737,17 +855,6 @@ function PerpsEmptyRecommendSection() {
               size="$headingXs"
               color="$textSubdued"
               textTransform="uppercase"
-              textAlign="right"
-            >
-              {`${intl.formatMessage({
-                id: ETranslations.dexmarket_token_change,
-              })}(%)`}
-            </SizableText>
-            <SizableText
-              size="$headingXs"
-              color="$textSubdued"
-              textTransform="uppercase"
-              textAlign="right"
             >
               {intl.formatMessage({ id: ETranslations.dexmarket_turnover })}
             </SizableText>
@@ -759,12 +866,22 @@ function PerpsEmptyRecommendSection() {
             hoverStyle={{ bg: '$bgHover' }}
             pressStyle={{ bg: '$bgActive' }}
             onPress={() => openPerp(token.name, 'perp', false)}
-            cursor="pointer"
+            {...getPressableKeyboardProps(() =>
+              openPerp(token.name, 'perp', false),
+            )}
+            cursor="default"
             role="button"
+            focusVisibleStyle={{
+              outlineColor: '$focusRing',
+              outlineStyle: 'solid',
+              outlineWidth: 2,
+              outlineOffset: -2,
+            }}
             borderRadius="$3"
             mx="$-3"
             px="$3"
             py="$2"
+            minHeight={64}
           >
             <Stack style={HOT_MARKETS_DESKTOP_GRID}>
               <XStack
@@ -776,9 +893,10 @@ function PerpsEmptyRecommendSection() {
                   size="md"
                   borderRadius="$full"
                   tokenImageUri={token.tokenImageUrl}
+                  symbol={token.displayName}
                   fallbackIcon="CryptoCoinOutline"
                 />
-                <YStack flex={1} minWidth={0} gap={MARKET_CELL_LINE_GAP}>
+                <YStack flex={1} minWidth={0}>
                   <XStack
                     alignItems="center"
                     gap="$1"
@@ -807,65 +925,52 @@ function PerpsEmptyRecommendSection() {
                   ) : null}
                 </YStack>
               </XStack>
-              {token.markPrice ? (
-                <NumberSizeableText
-                  numberOfLines={1}
-                  size="$bodyLgMedium"
-                  textAlign="right"
-                  formatter="price"
-                  formatterOptions={{ currency: '$' }}
-                >
-                  {token.markPrice}
-                </NumberSizeableText>
-              ) : (
-                <SizableText
-                  size="$bodyLgMedium"
-                  color="$textSubdued"
-                  textAlign="right"
-                >
-                  --
-                </SizableText>
-              )}
-              {token.change24hPercent === undefined ? (
-                <SizableText
-                  size="$bodyLgMedium"
-                  color="$textSubdued"
-                  textAlign="right"
-                >
-                  --
-                </SizableText>
-              ) : (
-                <NumberSizeableText
-                  numberOfLines={1}
-                  size="$bodyLgMedium"
-                  textAlign="right"
-                  color={
-                    token.change24hPercent >= 0
-                      ? '$textSuccess'
-                      : '$textCritical'
-                  }
-                  formatter="priceChange"
-                  formatterOptions={{ showPlusMinusSigns: true }}
-                >
-                  {token.change24hPercent}
-                </NumberSizeableText>
-              )}
+              <YStack minWidth={0}>
+                {token.markPrice ? (
+                  <NumberSizeableText
+                    numberOfLines={1}
+                    size="$bodyLgMedium"
+                    formatter="price"
+                    formatterOptions={{ currency: '$' }}
+                  >
+                    {token.markPrice}
+                  </NumberSizeableText>
+                ) : (
+                  <SizableText size="$bodyLgMedium" color="$textSubdued">
+                    --
+                  </SizableText>
+                )}
+                {token.change24hPercent === undefined ? (
+                  <SizableText size="$bodyMd" color="$textSubdued">
+                    --
+                  </SizableText>
+                ) : (
+                  <NumberSizeableText
+                    numberOfLines={1}
+                    size="$bodyMd"
+                    color={
+                      token.change24hPercent >= 0
+                        ? '$textSuccess'
+                        : '$textCritical'
+                    }
+                    formatter="priceChange"
+                    formatterOptions={{ showPlusMinusSigns: true }}
+                  >
+                    {token.change24hPercent}
+                  </NumberSizeableText>
+                )}
+              </YStack>
               {token.volume24h ? (
                 <NumberSizeableText
                   numberOfLines={1}
                   size="$bodyLgMedium"
-                  textAlign="right"
                   formatter="marketCap"
                   formatterOptions={{ currency: '$' }}
                 >
                   {token.volume24h}
                 </NumberSizeableText>
               ) : (
-                <SizableText
-                  size="$bodyLgMedium"
-                  color="$textSubdued"
-                  textAlign="right"
-                >
+                <SizableText size="$bodyLgMedium" color="$textSubdued">
                   --
                 </SizableText>
               )}
@@ -874,67 +979,15 @@ function PerpsEmptyRecommendSection() {
         ))}
       </YStack>
       <YStack display="flex" $gtMd={{ display: 'none' }}>
-        {displayTokens.map((token) => {
-          const hasChange24hPercent =
-            token.change24hPercent !== undefined &&
-            token.change24hPercent !== null;
-          let change24hPercentColor = '$textSubdued';
-          if (hasChange24hPercent) {
-            change24hPercentColor =
-              token.change24hPercent >= 0 ? '$textSuccess' : '$textCritical';
-          }
-          return (
-            <Stack key={token.name}>
-              <XStack
-                hoverStyle={{ bg: '$bgHover' }}
-                pressStyle={{ bg: '$bgActive' }}
-                onPress={() => openPerp(token.name, 'perp', false)}
-                cursor="pointer"
-                role="button"
-                borderRadius="$3"
-                mx="$-3"
-                px="$3"
-                py="$3"
-                alignItems="center"
-                alignSelf="stretch"
-              >
-                <Stack flex={1} minWidth={0}>
-                  <TokenIdentityItem
-                    tokenLogoURI={token.tokenImageUrl}
-                    symbol={token.displayName}
-                    address=""
-                    showVolume
-                    volume={Number(token.volume24h)}
-                    maxLeverage={token.maxLeverage}
-                    perpsSubtitle={token.subtitle}
-                    perpsDexLabel={token.dexLabel}
-                  />
-                </Stack>
-
-                <YStack alignItems="flex-end">
-                  <NumberSizeableText
-                    userSelect="none"
-                    flexShrink={1}
-                    numberOfLines={1}
-                    size="$bodyLgMedium"
-                    formatter="price"
-                    formatterOptions={{ currency: '$' }}
-                  >
-                    {token.markPrice ?? '-'}
-                  </NumberSizeableText>
-                  <NumberSizeableText
-                    size="$bodyMd"
-                    color={change24hPercentColor}
-                    formatter="priceChange"
-                    formatterOptions={{ showPlusMinusSigns: true }}
-                  >
-                    {token.change24hPercent ?? '-'}
-                  </NumberSizeableText>
-                </YStack>
-              </XStack>
-            </Stack>
-          );
-        })}
+        <YStack mx="$-5">
+          {displayTokens.map((token) => (
+            <MarketPerpsTokenListItem
+              key={token.name}
+              item={token}
+              onPress={() => openPerp(token.name, 'perp', false)}
+            />
+          ))}
+        </YStack>
         <XStack
           px="$0"
           pt="$2"
@@ -947,7 +1000,7 @@ function PerpsEmptyRecommendSection() {
             size="medium"
             variant="secondary"
             width="100%"
-            cursor="pointer"
+            cursor="default"
             testID={HomeTestIDs.popularViewMoreBtn}
             onPress={() =>
               navigateToMarketTab({
@@ -1005,27 +1058,24 @@ function PerpsDepositButton({
   }
 
   return (
-    <Badge
+    <Button
       testID={testID}
-      borderRadius="$full"
-      size="medium"
-      variant="primary"
-      alignItems="center"
-      justifyContent="center"
-      flexDirection="row"
-      gap="$2"
-      px="$3"
-      h={28}
-      bg="$bgAccent"
-      opacity={isDepositDisabled ? 0.5 : 1}
-      cursor={isDepositDisabled ? 'default' : 'pointer'}
-      onPress={isDepositDisabled ? undefined : () => void handleDeposit()}
+      size="small"
+      variant="accent"
+      icon="AlignBottomOutline"
+      // The glyph sits 3px inside its box, so its side gets a tighter edge and
+      // gap to keep the icon and label optically centered.
+      pl="$2"
+      iconProps={DEPOSIT_ICON_PROPS}
+      // 30 tall in the 28 tall title row.
+      my={-1}
+      hitSlop={DEPOSIT_HIT_SLOP}
+      cursor="default"
+      disabled={isDepositDisabled}
+      onPress={() => void handleDeposit()}
     >
-      <Icon name="AlignBottomOutline" size="$4" color="$iconInverse" />
-      <SizableText size="$bodySmMedium" color="$textInverse">
-        {intl.formatMessage({ id: ETranslations.perp_trade_deposit })}
-      </SizableText>
-    </Badge>
+      {intl.formatMessage({ id: ETranslations.perp_trade_deposit })}
+    </Button>
   );
 }
 
@@ -1130,7 +1180,7 @@ function PerpsMobileHoldingRow({
       alignItems="center"
       justifyContent="space-between"
       gap="$3"
-      cursor={isPressable ? 'pointer' : 'default'}
+      cursor="default"
       hoverStyle={isPressable ? { bg: '$bgHover' } : undefined}
       pressStyle={isPressable ? { bg: '$bgActive' } : undefined}
       onPress={onPress ?? noop}
@@ -1162,6 +1212,7 @@ function PerpsMobileHoldingRow({
             <Token
               size="lg"
               tokenImageUri={getHyperliquidTokenImageUrl(holding.symbol)}
+              symbol={holding.symbol}
             />
             <Stack
               position="absolute"
@@ -1350,15 +1401,14 @@ function PerpsMetric({
 }) {
   const intl = useIntl();
   const [{ hideValue }] = useSettingsValuePersistAtom();
+  // `align` and `column` shape the small-screen card only. From gtMd up every
+  // metric takes an equal, left-aligned column of the account grid.
   const alignItems = align === 'right' ? 'flex-end' : 'flex-start';
   let columnFlexGrow = 1;
-  let columnGtMdFlexGrow = 1;
   if (column === 'left') {
     columnFlexGrow = 1.35;
-    columnGtMdFlexGrow = 1.45;
   } else if (column === 'center') {
     columnFlexGrow = 0.65;
-    columnGtMdFlexGrow = 0.55;
   }
   let valueColor = '$text';
   if (hideValue) {
@@ -1376,10 +1426,20 @@ function PerpsMetric({
       flexGrow={columnFlexGrow}
       flexBasis={0}
       minWidth={0}
-      $gtMd={{ flexGrow: columnGtMdFlexGrow }}
+      $gtMd={{ flexGrow: 1 }}
     >
-      <XStack width="100%" justifyContent={alignItems}>
-        <YStack width="100%" minWidth={0} gap="$1" alignItems={alignItems}>
+      <XStack
+        width="100%"
+        justifyContent={alignItems}
+        $gtMd={{ justifyContent: 'flex-start' }}
+      >
+        <YStack
+          width="100%"
+          minWidth={0}
+          gap="$1"
+          alignItems={alignItems}
+          $gtMd={{ gap: '$0', alignItems: 'flex-start' }}
+        >
           <XStack alignItems="center" gap="$1">
             <SizableText
               size="$bodySm"
@@ -1430,12 +1490,63 @@ function PerpsMetric({
   );
 }
 
-function PerpsPositionCard({ position }: { position: IPerpsHomePosition }) {
+// The wide card's headline: the P&L amount with its ROE as one figure, e.g.
+// "-$0.14 (-3.8%)" under "PNL (ROE)".
+function PerpsPositionPnl({
+  position,
+  roiPercent,
+}: {
+  position: IPerpsHomePosition;
+  roiPercent: string;
+}) {
+  const intl = useIntl();
+  const [{ hideValue }] = useSettingsValuePersistAtom();
+  const negative = position.pnlUsd < 0;
+  let pnlColor = negative ? '$red11' : '$green11';
+  if (hideValue) {
+    pnlColor = '$textSubdued';
+  }
+  return (
+    <YStack>
+      <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
+        {`${intl.formatMessage({
+          id: ETranslations.perp_position_pnl_mobile,
+        })} (${intl.formatMessage({ id: ETranslations.perp_share_roe })})`}
+      </SizableText>
+      <XStack alignItems="baseline" gap="$1.5" flexWrap="wrap">
+        <NumberSizeableText
+          hideValue={hideValue}
+          size="$headingLg"
+          color={pnlColor}
+          formatter="value"
+          formatterOptions={{ currency: negative ? '-$' : '+$' }}
+          contentStyle={{ color: pnlColor }}
+          decimalTextStyle={{ color: pnlColor }}
+          subTextStyle={{ color: pnlColor }}
+        >
+          {new BigNumber(position.pnlUsd).abs().toFixed()}
+        </NumberSizeableText>
+        {hideValue ? null : (
+          <SizableText
+            size="$bodyMdMedium"
+            color={position.roi < 0 ? '$red11' : '$green11'}
+          >
+            {`(${position.roi < 0 ? '-' : '+'}${roiPercent}%)`}
+          </SizableText>
+        )}
+      </XStack>
+    </YStack>
+  );
+}
+
+const PerpsPositionCard = memo(function PerpsPositionCard(
+  position: IPerpsHomePosition,
+) {
   const intl = useIntl();
   const media = useMedia();
   const openPerp = useOpenPerpAsset();
   const isLong = position.side === 'long';
-  const isCardPressable = media.gtMd;
+  const isWide = media.gtMd;
   const assetBadgeBgColor = isLong ? '$bgAccent' : '$bgCriticalStrong';
   const assetBadgeTextColor = isLong ? '$textInverse' : '$textOnColor';
   const handleOpenPerp = useCallback(() => {
@@ -1479,16 +1590,33 @@ function PerpsPositionCard({ position }: { position: IPerpsHomePosition }) {
     [position.fundingUsd],
   );
 
+  // The wide card shows prices the way the Hot Markets table below it does.
+  const getPriceProps = (price: string | null | undefined, text: string) =>
+    isWide && text !== 'N/A'
+      ? {
+          value: price || '0',
+          formatter: PRICE_FORMATTER,
+          formatterOptions: VALUE_FORMATTER_OPTIONS,
+        }
+      : { value: text };
+  // Funding that rounds to $0.00 was neither paid nor received, so the wide
+  // card gives it no sign and no color.
+  const isFundingNeutral = isWide && new BigNumber(fundingAmount).isZero();
+  let fundingCurrency = position.fundingUsd > 0 ? '-$' : '+$';
+  if (isFundingNeutral) {
+    fundingCurrency = '$';
+  }
+
   return (
     <YStack
       py="$3"
-      cursor={isCardPressable ? 'pointer' : 'default'}
-      focusable={isCardPressable}
-      role={isCardPressable ? 'button' : undefined}
-      hoverStyle={isCardPressable ? { bg: '$bgHover' } : undefined}
-      pressStyle={isCardPressable ? { bg: '$bgActive' } : undefined}
+      cursor="default"
+      focusable={isWide}
+      role={isWide ? 'button' : undefined}
+      hoverStyle={isWide ? { bg: '$bgHover' } : undefined}
+      pressStyle={isWide ? { bg: '$bgActive' } : undefined}
       focusVisibleStyle={
-        isCardPressable
+        isWide
           ? {
               outlineColor: '$focusRing',
               outlineStyle: 'solid',
@@ -1496,7 +1624,8 @@ function PerpsPositionCard({ position }: { position: IPerpsHomePosition }) {
             }
           : undefined
       }
-      onPress={isCardPressable ? handleOpenPerp : undefined}
+      onPress={isWide ? handleOpenPerp : undefined}
+      {...getPressableKeyboardProps(isWide ? handleOpenPerp : undefined)}
       $gtMd={{
         bg: '$bgSubdued',
         borderRadius: '$3',
@@ -1530,7 +1659,7 @@ function PerpsPositionCard({ position }: { position: IPerpsHomePosition }) {
           <SizableText
             size="$bodyMdMedium"
             color="$text"
-            $gtMd={{ size: '$headingMd' }}
+            $gtMd={{ size: '$bodyLgMedium' }}
           >
             {displayCoin}
           </SizableText>
@@ -1545,42 +1674,41 @@ function PerpsPositionCard({ position }: { position: IPerpsHomePosition }) {
             {leverageTypeText} {position.leverageValue}x
           </SizableText>
         </XStack>
-        <SizableText
-          testID={HomeTestIDs.perpsManageButton}
-          display="none"
-          size="$bodySm"
-          color="$textSubdued"
-          $gtMd={{ display: 'flex', size: '$bodySm' }}
-        >
-          {intl.formatMessage({ id: ETranslations.global_manage })}
-        </SizableText>
       </XStack>
 
-      <YStack gap="$3">
-        <XStack width="100%" justifyContent="space-between" alignItems="center">
-          <PerpsMetric
-            labelId={ETranslations.perp_position_pnl_mobile}
-            value={new BigNumber(position.pnlUsd).abs().toFixed()}
-            formatter={VALUE_FORMATTER}
-            formatterOptions={{
-              currency: position.pnlUsd < 0 ? '-$' : '+$',
-            }}
-            positive={position.pnlUsd >= 0}
-            negative={position.pnlUsd < 0}
-            emphasis
-          />
-          <PerpsMetric
-            labelId={ETranslations.perp_share_roe}
-            value={`${position.roi < 0 ? '-' : '+'}${roiPercent}%`}
-            align="right"
-            positive={position.roi >= 0}
-            negative={position.roi < 0}
-            emphasis
-          />
-        </XStack>
+      <YStack gap="$3" $gtMd={{ gap: '$4' }}>
+        {isWide ? (
+          <PerpsPositionPnl position={position} roiPercent={roiPercent} />
+        ) : (
+          <XStack
+            width="100%"
+            justifyContent="space-between"
+            alignItems="center"
+          >
+            <PerpsMetric
+              labelId={ETranslations.perp_position_pnl_mobile}
+              value={new BigNumber(position.pnlUsd).abs().toFixed()}
+              formatter={VALUE_FORMATTER}
+              formatterOptions={{
+                currency: position.pnlUsd < 0 ? '-$' : '+$',
+              }}
+              positive={position.pnlUsd >= 0}
+              negative={position.pnlUsd < 0}
+              emphasis
+            />
+            <PerpsMetric
+              labelId={ETranslations.perp_share_roe}
+              value={`${position.roi < 0 ? '-' : '+'}${roiPercent}%`}
+              align="right"
+              positive={position.roi >= 0}
+              negative={position.roi < 0}
+              emphasis
+            />
+          </XStack>
+        )}
 
-        <YStack gap="$3">
-          <XStack width="100%">
+        <YStack gap="$3" $gtMd={{ gap: '$2' }}>
+          <XStack width="100%" $gtMd={{ gap: POSITION_METRIC_COLUMN_GAP }}>
             <PerpsMetric
               labelId={ETranslations.perp_position_position_size}
               labelExtra={` (${displayCoin})`}
@@ -1596,33 +1724,31 @@ function PerpsPositionCard({ position }: { position: IPerpsHomePosition }) {
             />
             <PerpsMetric
               labelId={ETranslations.perp_position_entry_price}
-              value={entryPriceFormatted}
+              {...getPriceProps(position.entryPx, entryPriceFormatted)}
               align="right"
               column="right"
             />
           </XStack>
 
-          <XStack width="100%">
+          <XStack width="100%" $gtMd={{ gap: POSITION_METRIC_COLUMN_GAP }}>
             {/* fundingUsd > 0 = paid -> red '-$' (mirrors PositionsRow) */}
             <PerpsMetric
               labelId={ETranslations.perp_position_funding_2}
               value={fundingAmount}
               formatter={VALUE_FORMATTER}
-              formatterOptions={{
-                currency: position.fundingUsd > 0 ? '-$' : '+$',
-              }}
-              positive={position.fundingUsd <= 0}
-              negative={position.fundingUsd > 0}
+              formatterOptions={{ currency: fundingCurrency }}
+              positive={!isFundingNeutral && position.fundingUsd <= 0}
+              negative={!isFundingNeutral && position.fundingUsd > 0}
               column="left"
             />
             <PerpsMetric
               labelId={ETranslations.perp_position_mark_price}
-              value={markPriceFormatted}
+              {...getPriceProps(position.markPx, markPriceFormatted)}
               column="center"
             />
             <PerpsMetric
               labelId={ETranslations.perp_position_liq_price}
-              value={liquidationPriceFormatted}
+              {...getPriceProps(position.liqPx, liquidationPriceFormatted)}
               align="right"
               column="right"
             />
@@ -1640,7 +1766,7 @@ function PerpsPositionCard({ position }: { position: IPerpsHomePosition }) {
       </Button>
     </YStack>
   );
-}
+});
 
 export function PerpsContainer() {
   const intl = useIntl();
@@ -1735,7 +1861,7 @@ export function PerpsContainer() {
                       value={view.accountValueUsd}
                       isDegraded={view.isDegraded}
                       size="$headingXl"
-                      color="$textSubdued"
+                      color="$text"
                     />
                   }
                   headerContainerProps={{ px: 0, pb: 0 }}
@@ -1754,35 +1880,18 @@ export function PerpsContainer() {
                 />
               </YStack>
               {view.positions.length > 0 ? (
-                <YStack gap="$2">
+                <YStack gap="$2" $gtMd={{ gap: '$3' }}>
                   {view.positions.map((position) => (
                     <PerpsPositionCard
                       key={`${position.coin}-${position.side}`}
-                      position={position}
+                      {...position}
                     />
                   ))}
                 </YStack>
               ) : null}
             </>
           ) : null}
-          {viewState !== 'loading' ? (
-            <>
-              <PerpsEmptyRecommendSection />
-              <YStack
-                gap="$6"
-                mx="$-5"
-                $gtMd={{ gap: '$8', mx: '$-pagePadding' }}
-              >
-                <Upgrade />
-                <SupportHub
-                  helpCenterTitle={intl.formatMessage({
-                    id: ETranslations.perp_guide_title,
-                  })}
-                  helpCenterLink={HOME_PERPS_GUIDE_URL}
-                />
-              </YStack>
-            </>
-          ) : null}
+          {viewState !== 'loading' ? <PerpsEmptyRecommendSection /> : null}
         </YStack>
       </HomeScrollView>
     </Stack>

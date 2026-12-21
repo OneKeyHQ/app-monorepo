@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { type ReactNode, useMemo } from 'react';
 
 import BigNumber from 'bignumber.js';
 
@@ -44,6 +44,7 @@ interface ITokenListProps {
   disableInternalTokenDetailFetch?: boolean;
   tokenDetailsLoading?: boolean;
   sortTokensByValue?: boolean;
+  footer?: ReactNode;
 }
 
 export function TokenList({
@@ -57,6 +58,7 @@ export function TokenList({
   disableInternalTokenDetailFetch,
   tokenDetailsLoading,
   sortTokensByValue = true,
+  footer,
 }: ITokenListProps) {
   const { activeAccount } = useActiveAccount({ num: 0 });
   const currencySymbol = '$';
@@ -255,6 +257,7 @@ export function TokenList({
               );
             })}
       </YStack>
+      {footer}
       {disabledOnSwitchToTrade ? null : (
         <SwitchToTradePrompt onTradePress={onTradePress} />
       )}

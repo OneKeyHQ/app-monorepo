@@ -26,13 +26,14 @@ import { EModalMarketRoutes } from '../../../views/Market/router/types';
 
 import { handleMarketWidgetLink } from './marketWidgetLink';
 
-import type {
-  NavigationState,
-  StackActionType,
-} from '@react-navigation/native';
+import type { NavigationState } from '@react-navigation/native';
+
+type IStackAction = Parameters<
+  ReturnType<typeof StackRouter>['getStateForAction']
+>[1];
 
 const mockGetRootState = jest.fn<NavigationState | undefined, []>();
-const mockRootDispatch = jest.fn<void, [StackActionType]>();
+const mockRootDispatch = jest.fn<void, [IStackAction]>();
 
 jest.mock('@react-navigation/native', () =>
   jest.requireActual<typeof import('@react-navigation/routers')>(
@@ -44,7 +45,7 @@ jest.mock('@onekeyhq/components', () => ({
   rootNavigationRef: {
     current: {
       getRootState: () => mockGetRootState(),
-      dispatch: (action: StackActionType) => mockRootDispatch(action),
+      dispatch: (action: IStackAction) => mockRootDispatch(action),
     },
   },
 }));
@@ -408,6 +409,7 @@ describe('market widget destination mapping', () => {
 
   it('opens the bound profile editor without resolving market data', async () => {
     platformEnv.isNativeAndroid = false;
+    platformEnv.isNativeIOS = true;
     const profileId = '4bdfeb88-a55d-4a91-bedb-df13acfaea39';
     await handleMarketWidgetLink({
       target: { kind: 'editor', profileId },
@@ -419,6 +421,97 @@ describe('market widget destination mapping', () => {
     });
     expect(navigate).not.toHaveBeenCalled();
     expect(fetchAssetDetail).not.toHaveBeenCalled();
+  });
+
+  it('switches the focused iOS editor to the requested widget and deduplicates reopening it', async () => {
+    platformEnv.isNativeAndroid = false;
+    platformEnv.isNativeIOS = true;
+    const firstProfileId = '4bdfeb88-a55d-4a91-bedb-df13acfaea39';
+    const nextProfileId = '7c78d1d4-adba-455c-8024-f1fbcc831653';
+    const router = StackRouter({
+      initialRouteName: EModalMarketRoutes.MarketWidgetList,
+    });
+    const options = {
+      routeNames: [
+        EModalMarketRoutes.MarketWidgetList,
+        EModalMarketRoutes.MarketWidgetEditor,
+      ],
+      routeParamList: {},
+      routeGetIdList: {},
+    };
+    let editorStack = router.getRehydratedState(
+      {
+        routes: [
+          { name: EModalMarketRoutes.MarketWidgetList },
+          {
+            name: EModalMarketRoutes.MarketWidgetEditor,
+            params: { profileId: firstProfileId, kind: 'single' },
+          },
+        ],
+      },
+      options,
+    );
+    const [listRoute, editorRoute] = editorStack.routes;
+    const { getState } = setRootStack([
+      { name: ERootRoutes.Modal, screen: EModalRoutes.MarketModal },
+    ]);
+    const root = getState();
+    mockGetRootState.mockImplementation(() => ({
+      ...root,
+      routes: [
+        root.routes[0],
+        {
+          ...root.routes[1],
+          state: {
+            key: 'modal-stack',
+            type: 'stack',
+            stale: false,
+            index: 0,
+            routeNames: [EModalRoutes.MarketModal],
+            routes: [
+              {
+                key: 'market-modal',
+                name: EModalRoutes.MarketModal,
+                state: editorStack,
+              },
+            ],
+          },
+        },
+      ],
+    }));
+    mockRootDispatch.mockImplementation((action) => {
+      if (action.target === editorStack.key) {
+        const next = router.getStateForAction(editorStack, action, options);
+        if (next) editorStack = router.getRehydratedState(next, options);
+      }
+    });
+
+    const link = {
+      target: {
+        kind: 'editor',
+        profileId: nextProfileId,
+        widgetKind: 'single',
+      },
+      shouldContinue: () => true,
+    } as const;
+    await handleMarketWidgetLink(link);
+
+    expect(editorStack.routes).toEqual([
+      listRoute,
+      expect.objectContaining({
+        key: editorRoute.key,
+        params: expect.objectContaining({
+          profileId: nextProfileId,
+          kind: 'single',
+        }),
+      }),
+    ]);
+
+    const updatedStack = editorStack;
+    await handleMarketWidgetLink(link);
+
+    expect(editorStack).toBe(updatedStack);
+    expect(pushModal).not.toHaveBeenCalled();
   });
 
   it.each(['single', 'list'] as const)(
@@ -446,6 +539,18 @@ describe('market widget destination mapping', () => {
     expect(pushModal).toHaveBeenCalledWith(EModalRoutes.MarketModal, {
       screen: EModalMarketRoutes.MarketWidgetEditor,
       params: { editorSession },
+    });
+  });
+
+  it('opens editable settings for an unbound widget with a legacy setup link', async () => {
+    platformEnv.isNativeAndroid = false;
+    platformEnv.isNativeIOS = true;
+    await handleMarketWidgetLink({
+      target: { kind: 'editor' },
+      shouldContinue: () => true,
+    });
+    expect(pushModal).toHaveBeenCalledWith(EModalRoutes.MarketModal, {
+      screen: EModalMarketRoutes.MarketWidgetList,
     });
   });
 
@@ -479,29 +584,64 @@ describe('market widget destination mapping', () => {
     expect(Toast.error).toHaveBeenCalledTimes(1);
   });
 
-  it('opens native detail for an empty native-token address', async () => {
+  it.each(['btc--0', 'evm--1', 'sol--101'])(
+    'allows the current %s detail to resolve the native asset',
+    async (chainId) => {
+      platformEnv.isNativeIOS = true;
+      await handleMarketWidgetLink({
+        target: {
+          kind: 'token',
+          chainId,
+          contractAddress: '',
+          isNative: true,
+        },
+        shouldContinue: () => true,
+      });
+      expect(navigate).toHaveBeenCalledWith(ERootRoutes.Main, {
+        screen: ETabRoutes.Market,
+        params: {
+          screen: ETabMarketRoutes.MarketDetailV2,
+          params: expect.objectContaining({
+            network: chainId,
+            isNative: true,
+            marketWidgetToken: {
+              networkId: chainId,
+              tokenAddress: '',
+              isNative: true,
+            },
+          }),
+        },
+      });
+      expect(navigate.mock.calls[0]?.[1]?.params.params).not.toHaveProperty(
+        'preserveTokenQuote',
+      );
+      expect(fetchAssetDetail).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps an iOS stock token on its chain quote', async () => {
     platformEnv.isNativeIOS = true;
     await handleMarketWidgetLink({
       target: {
         kind: 'token',
-        chainId: 'evm--1',
-        contractAddress: '',
-        isNative: true,
+        chainId: 'sol--101',
+        contractAddress: 'aaplx-mint',
+        isNative: false,
       },
       shouldContinue: () => true,
     });
     expect(navigate).toHaveBeenCalledWith(ERootRoutes.Main, {
       screen: ETabRoutes.Market,
       params: {
-        screen: ETabMarketRoutes.MarketNativeDetail,
+        screen: ETabMarketRoutes.MarketDetailV2,
         params: expect.objectContaining({
-          network: 'evm--1',
-          isNative: true,
+          network: 'sol--101',
+          tokenAddress: 'aaplx-mint',
+          isNative: false,
           preserveTokenQuote: true,
         }),
       },
     });
-    expect(fetchAssetDetail).not.toHaveBeenCalled();
   });
 
   it('preserves the native Move type tag when opening SUI detail', async () => {
@@ -526,36 +666,43 @@ describe('market widget destination mapping', () => {
     });
   });
 
-  it('resolves a listing through its selected variant and retains the listing identity', async () => {
-    fetchAssetDetail.mockResolvedValue({
-      selectedVariant: {
-        networkId: 'btc--0',
-        tokenAddress: '',
-        isNative: true,
-        variantId: 'btc-native',
-      },
-    } as IMarketAssetDetailData);
-    await handleMarketWidgetLink({
-      target: { kind: 'asset', assetId: 'bitcoin' },
-      shouldContinue: () => true,
-    });
-    expect(fetchAssetDetail).toHaveBeenCalledWith({
-      assetId: 'bitcoin',
-      currency: 'usd',
-      autoHandleError: false,
-    });
-    expect(navigate).toHaveBeenCalledWith(ERootRoutes.Main, {
-      screen: ETabRoutes.Market,
-      params: {
-        screen: ETabMarketRoutes.MarketNativeDetail,
-        params: expect.objectContaining({
-          network: 'btc--0',
-          marketTokenId: 'bitcoin',
-          marketVariantId: 'btc-native',
-        }),
-      },
-    });
-  });
+  it.each([
+    ['btc', 'btc--0'],
+    ['eth', 'evm--1'],
+    ['sol', 'sol--101'],
+  ])(
+    'opens the current %s detail while retaining its selected variant',
+    async (assetId, networkId) => {
+      fetchAssetDetail.mockResolvedValue({
+        selectedVariant: {
+          networkId,
+          tokenAddress: '',
+          isNative: true,
+          variantId: `${assetId}-native`,
+        },
+      } as IMarketAssetDetailData);
+      await handleMarketWidgetLink({
+        target: { kind: 'asset', assetId },
+        shouldContinue: () => true,
+      });
+      expect(fetchAssetDetail).toHaveBeenCalledWith({
+        assetId,
+        currency: 'usd',
+        autoHandleError: false,
+      });
+      expect(navigate).toHaveBeenCalledWith(ERootRoutes.Main, {
+        screen: ETabRoutes.Market,
+        params: {
+          screen: ETabMarketRoutes.MarketDetailV2,
+          params: expect.objectContaining({
+            network: networkId,
+            marketTokenId: assetId,
+            marketVariantId: `${assetId}-native`,
+          }),
+        },
+      });
+    },
+  );
 
   it('shows an error instead of opening a wrong coin when listing resolution fails', async () => {
     fetchAssetDetail.mockRejectedValue(new Error('offline'));
