@@ -2148,4 +2148,135 @@ describe('Stock detail status freshness', () => {
     expect(result.current.isStockDetailStatusError).toBe(false);
     unmount();
   });
+
+  it('keeps context reference stable across unchanged token variant polling ticks', async () => {
+    jest.useFakeTimers({ now: 1_800_000_000_000 });
+    const baseVariant: IMarketStockTokenVariant = {
+      tokenId: 'aapl-ondo',
+      issuer: 'ondo',
+      networkId: 'evm--1',
+      contractAddress: '0xaapl',
+      currency: 'USD',
+      status: 'active',
+      tradingEnabled: true,
+    };
+    service.fetchMarketStockDetail.mockResolvedValue(detail);
+    service.fetchMarketStockTokenVariants
+      .mockResolvedValueOnce({
+        stockId: 'AAPL',
+        defaultTokenId: 'aapl-ondo',
+        items: [{ ...baseVariant }],
+      })
+      .mockResolvedValueOnce({
+        stockId: 'AAPL',
+        defaultTokenId: 'aapl-ondo',
+        items: [{ ...baseVariant }],
+      })
+      .mockResolvedValueOnce({
+        stockId: 'AAPL',
+        defaultTokenId: 'aapl-ondo',
+        items: [{ ...baseVariant, status: 'paused', tradingEnabled: false }],
+      });
+
+    let renderCount = 0;
+    const { result, unmount } = renderHook(
+      () => {
+        renderCount += 1;
+        return useStockDetail();
+      },
+      { wrapper },
+    );
+
+    await act(async () => jest.advanceTimersByTimeAsync(0));
+    expect(result.current.tokenVariants).toHaveLength(1);
+    expect(result.current.isTokenVariantsLoading).toBe(false);
+    const settledVariantsRef = result.current.tokenVariants;
+    const settledRenderCount = renderCount;
+
+    // 6s background poll returns an equivalent payload: no consumer re-render.
+    await act(async () => jest.advanceTimersByTimeAsync(6000));
+    expect(service.fetchMarketStockTokenVariants.mock.calls).toHaveLength(2);
+    expect(renderCount).toBe(settledRenderCount);
+    expect(result.current.tokenVariants).toBe(settledVariantsRef);
+    expect(result.current.isTokenVariantsLoading).toBe(false);
+
+    // Next 6s poll changes variant status: consumers update immediately.
+    await act(async () => jest.advanceTimersByTimeAsync(6000));
+    expect(service.fetchMarketStockTokenVariants.mock.calls).toHaveLength(3);
+    expect(renderCount).toBeGreaterThan(settledRenderCount);
+    expect(result.current.tokenVariants[0].tradingEnabled).toBe(false);
+    unmount();
+  });
+
+  it('keeps retry loading state when a stale token-variant poll resolves after a newer request fails', async () => {
+    jest.useFakeTimers({ now: 1_800_000_000_000 });
+    const baseVariant: IMarketStockTokenVariant = {
+      tokenId: 'aapl-ondo',
+      issuer: 'ondo',
+      networkId: 'evm--1',
+      contractAddress: '0xaapl',
+      currency: 'USD',
+      status: 'active',
+      tradingEnabled: true,
+    };
+    const stalePoll = createDeferred<IMarketStockTokenVariantsResponse>();
+    const recoveryRetry = createDeferred<IMarketStockTokenVariantsResponse>();
+
+    service.fetchMarketStockDetail.mockResolvedValue(detail);
+    service.fetchMarketStockTokenVariants
+      .mockResolvedValueOnce({
+        stockId: 'AAPL',
+        defaultTokenId: 'aapl-ondo',
+        items: [{ ...baseVariant }],
+      })
+      .mockReturnValueOnce(stalePoll.promise)
+      .mockRejectedValueOnce(new Error('network error'))
+      .mockReturnValueOnce(recoveryRetry.promise);
+
+    const { result, unmount } = renderHook(() => useStockDetail(), { wrapper });
+
+    await act(async () => jest.advanceTimersByTimeAsync(0));
+    expect(result.current.tokenVariants).toHaveLength(1);
+    expect(result.current.isTokenVariantsLoading).toBe(false);
+
+    // 6s poll A starts and remains pending while newer retry B starts and fails.
+    await act(async () => jest.advanceTimersByTimeAsync(6000));
+    expect(service.fetchMarketStockTokenVariants.mock.calls).toHaveLength(2);
+
+    await act(async () => result.current.retryTokenVariants());
+    expect(service.fetchMarketStockTokenVariants.mock.calls).toHaveLength(3);
+    expect(result.current.isTokenVariantsError).toBe(true);
+    expect(result.current.isTokenVariantsLoading).toBe(false);
+
+    // Stale poll A later resolves; its result is discarded and must not clear
+    // the failure flag that re-enables loading UI for the next retry.
+    await act(async () => {
+      stalePoll.resolve({
+        stockId: 'AAPL',
+        defaultTokenId: 'aapl-ondo',
+        items: [{ ...baseVariant }],
+      });
+      await Promise.resolve();
+    });
+    expect(result.current.isTokenVariantsError).toBe(true);
+
+    let recoveryPromise: Promise<void> | undefined;
+    await act(async () => {
+      recoveryPromise = result.current.retryTokenVariants();
+      await Promise.resolve();
+    });
+    expect(result.current.isTokenVariantsLoading).toBe(true);
+
+    await act(async () => {
+      recoveryRetry.resolve({
+        stockId: 'AAPL',
+        defaultTokenId: 'aapl-ondo',
+        items: [{ ...baseVariant }],
+      });
+      await recoveryPromise;
+    });
+    expect(result.current.isTokenVariantsLoading).toBe(false);
+    expect(result.current.isTokenVariantsError).toBe(false);
+    unmount();
+  });
 });
