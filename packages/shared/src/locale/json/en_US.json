@@ -4386,6 +4386,7 @@
   "perp_liquidation_map_more__desc": "Width, hover details, color, what-if line, changes",
   "perp_liquidation_map_more_longs__desc": "{ratio}× more longs",
   "perp_liquidation_map_more_shorts__desc": "{ratio}× more shorts",
+  "perp_liquidation_map_no_data__desc": "No liquidation data available",
   "perp_liquidation_map_notional__title": "Notional",
   "perp_liquidation_map_only_longs__desc": "Only longs",
   "perp_liquidation_map_only_shorts__desc": "Only shorts",

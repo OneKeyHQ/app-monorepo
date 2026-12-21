@@ -709,7 +709,8 @@ export const TradingViewNativeChart = memo(
     const hasLiquidationMap = useMemo(
       () =>
         chartComponents.some(
-          (component) => component.type === 'liquidationMap',
+          (component) =>
+            component.type === 'liquidationMap' && !component.props.emptyNote,
         ),
       [chartComponents],
     );
