@@ -844,6 +844,11 @@ final class BootRecoveryStateMachine {
     "MarketHomeTabLayout",
     "TradingViewNativeFullscreenPage",
   ]
+  /// Tokenized interactive recovery screens that must remain actionable even when
+  /// main/background core runtime startup has failed or stalled.
+  private static let preRuntimeInteractiveRecoverySources: Set<String> = [
+    "NativeStorageBootstrapErrorScreen",
+  ]
 
   private struct NavigationStabilityHandoffCandidate {
     let generation: Int
@@ -1767,6 +1772,10 @@ final class BootRecoveryStateMachine {
     }
 
     guard currentRecord.phase == .initializing else {
+      if (currentRecord.phase == .foregroundBooting || currentRecord.phase == .foregroundHang),
+         isCoreRuntimeReady {
+        maybeStartStabilityWindow(now: monotonicNow())
+      }
       log(
         "runtime_ready recorded_without_transition: source=\(source) phase=\(currentRecord.phase.rawValue) main=\(mainCoreReady) bg=\(backgroundCoreReady)"
       )
@@ -2107,7 +2116,8 @@ final class BootRecoveryStateMachine {
            (currentRecord.phase == .foregroundBooting || currentRecord.phase == .foregroundHang),
            candidate.generation == runtimeGeneration,
            now <= candidate.expiresAtMonotonic,
-           Self.isNavigationHandoffEligibleSource(source) {
+           Self.isNavigationHandoffEligibleSource(source),
+           isTokenizedSourceEligibleForHealthy(source) {
           restoredStabilityStart = candidate.stabilityStartMonotonic
         } else {
           restoredStabilityStart = nil
@@ -2254,9 +2264,16 @@ final class BootRecoveryStateMachine {
       return false
     }
 
-    guard activeMainUIReadyTokens[token] != nil else {
+    guard let source = activeMainUIReadyTokens[token] else {
       log(
         "stability_probe_ack rejected: inactive_or_revoked_token token=\(token) gen=\(runtimeGeneration)"
+      )
+      return false
+    }
+
+    guard isTokenizedSourceEligibleForHealthy(source) else {
+      log(
+        "stability_probe_ack rejected: runtime_checkpoint_pending source=\(source) token=\(token) main=\(mainCoreReady) bg=\(backgroundCoreReady) requiresBg=\(config.requiresBackgroundRuntimeCheckpoint)"
       )
       return false
     }
@@ -2676,6 +2693,36 @@ final class BootRecoveryStateMachine {
     )
   }
 
+  private static func isPreRuntimeInteractiveRecoverySource(_ source: String) -> Bool {
+    preRuntimeInteractiveRecoverySources.contains(
+      source.trimmingCharacters(in: .whitespacesAndNewlines)
+    )
+  }
+
+  private func isTokenizedSourceEligibleForHealthy(_ source: String) -> Bool {
+    if Self.isPreRuntimeInteractiveRecoverySource(source) {
+      return true
+    }
+    return isCoreRuntimeReady
+  }
+
+  func isActiveTokenEligibleForHealthy(_ token: String) -> Bool {
+    guard
+      mainUIReadyGeneration == runtimeGeneration,
+      let source = activeMainUIReadyTokens[token]
+    else {
+      return false
+    }
+    return isTokenizedSourceEligibleForHealthy(source)
+  }
+
+  private func hasEligibleTokenizedUIReadiness() -> Bool {
+    guard mainUIReadyGeneration == runtimeGeneration else {
+      return false
+    }
+    return activeMainUIReadyTokens.values.contains { isTokenizedSourceEligibleForHealthy($0) }
+  }
+
   private func clearReentryRecoveryGrace() {
     reentryRecoveryGraceArmed = false
     reentryRecoveryGraceConsumed = false
@@ -2766,16 +2813,17 @@ final class BootRecoveryStateMachine {
       return false
     }
     if let token = proof.verifiedSourceToken {
-      return activeMainUIReadyTokens[token] != nil
+      return isActiveTokenEligibleForHealthy(token)
     }
-    return hasUntokenizedJSLayoutEvidence || pendingLegacyUIReadyGeneration == runtimeGeneration
+    return (mainUIReadyGeneration == runtimeGeneration && hasUntokenizedJSLayoutEvidence)
+      || pendingLegacyUIReadyGeneration == runtimeGeneration
   }
 
   private func requiresStabilityProbeAck() -> Bool {
     if hasUntokenizedJSLayoutEvidence || pendingLegacyUIReadyGeneration == runtimeGeneration {
       return false
     }
-    return mainUIReadyGeneration == runtimeGeneration && !activeMainUIReadyTokens.isEmpty
+    return hasEligibleTokenizedUIReadiness()
   }
 
   private func healthyPersistRetryDelay(forAttempt attempt: Int) -> TimeInterval {
@@ -2833,13 +2881,13 @@ final class BootRecoveryStateMachine {
   }
 
   private func hasCurrentGenerationUIReadiness() -> Bool {
-    if mainUIReadyGeneration == runtimeGeneration && hasJSLayoutEvidence {
-      return true
-    }
     if pendingLegacyUIReadyGeneration == runtimeGeneration {
       return true
     }
-    return false
+    if mainUIReadyGeneration == runtimeGeneration && hasUntokenizedJSLayoutEvidence {
+      return true
+    }
+    return hasEligibleTokenizedUIReadiness()
   }
 
   private func maybeStartStabilityWindow(

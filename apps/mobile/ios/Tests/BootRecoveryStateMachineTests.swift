@@ -199,6 +199,19 @@ struct BootRecoveryStateMachineTests {
     )
   }
 
+  private static func markCoreRuntimesReady(_ sm: BootRecoveryStateMachine) {
+    sm.onBackgroundRuntimeReady(
+      source: "main_storage_bootstrap",
+      generation: sm.currentRuntimeGeneration(for: "main")
+    )
+    if sm.config.requiresBackgroundRuntimeCheckpoint {
+      sm.onBackgroundRuntimeReady(
+        source: "background_entry",
+        generation: sm.currentRuntimeGeneration(for: "bg")
+      )
+    }
+  }
+
   static func main() throws {
     testBackgroundWakesFiveTimesDoNotPolluteOrTriggerRecovery()
     testBothRuntimeCheckpointsArrivalOrderAndEarlyMainCrashAfterBgReady()
@@ -260,6 +273,7 @@ struct BootRecoveryStateMachineTests {
     testNeedsNativeWindowSurfaceRecheckConditions()
     testActiveThresholdHangArmsGraceWithoutHomeAndHandlesAckOrBackground()
     testForegroundHangGraceLateValidLayoutRevocationAndBoundedCap()
+    testTokenizedNormalUIRequiresRuntimeCheckpointsAndPreservesRecoveryAndLegacy()
     testDeferredSilentRemoteNotificationQueue()
     print("BootRecoveryStateMachineTests: ALL \(checks) checks passed")
   }
@@ -2393,6 +2407,7 @@ struct BootRecoveryStateMachineTests {
       _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
       sm.onHostStarted()
       _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      markCoreRuntimesReady(sm)
 
       let gen = sm.runtimeGeneration
       expect(
@@ -2472,6 +2487,7 @@ struct BootRecoveryStateMachineTests {
       _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
       sm.onHostStarted()
       _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      markCoreRuntimesReady(sm)
       let gen = sm.runtimeGeneration
 
       expect(
@@ -3128,6 +3144,7 @@ struct BootRecoveryStateMachineTests {
       _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
       sm.onHostStarted()
       _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      markCoreRuntimesReady(sm)
       let gen = sm.runtimeGeneration
 
       expect(
@@ -3187,6 +3204,7 @@ struct BootRecoveryStateMachineTests {
       _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
       sm.onHostStarted()
       _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      markCoreRuntimesReady(sm)
       let gen = sm.runtimeGeneration
 
       expect(
@@ -3292,6 +3310,7 @@ struct BootRecoveryStateMachineTests {
       _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
       sm.onHostStarted()
       _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      markCoreRuntimesReady(sm)
       let gen = sm.runtimeGeneration
 
       expect(
@@ -3340,6 +3359,7 @@ struct BootRecoveryStateMachineTests {
       let sm = makeMachine(persistence: store, clock: clock)
       _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
       sm.onHostStarted()
+      markCoreRuntimesReady(sm)
       let gen = sm.runtimeGeneration
 
       // Tokenized ready reported while still offscreen/initializing (no native surface yet).
@@ -3594,6 +3614,7 @@ struct BootRecoveryStateMachineTests {
       _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
       sm.onHostStarted()
       _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      markCoreRuntimesReady(sm)
       let gen = sm.runtimeGeneration
 
       let pages: [(String, String)] = [
@@ -3712,6 +3733,7 @@ struct BootRecoveryStateMachineTests {
       _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
       sm.onHostStarted()
       _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      markCoreRuntimesReady(sm)
       let gen = sm.runtimeGeneration
 
       // Long gap (>1.0s) resets full stability.
@@ -3794,6 +3816,7 @@ struct BootRecoveryStateMachineTests {
       _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
       sm.onHostStarted()
       _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      markCoreRuntimesReady(sm)
       let gen = sm.runtimeGeneration
 
       // AppResetStartupGate ready for 4.0s, then user taps Retry (revoked), then BasicPage arrives 0.2s later.
@@ -3885,6 +3908,7 @@ struct BootRecoveryStateMachineTests {
       _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
       sm.onHostStarted()
       _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      markCoreRuntimesReady(sm)
       let gen = sm.runtimeGeneration
 
       expect(
@@ -3973,6 +3997,7 @@ struct BootRecoveryStateMachineTests {
       _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
       sm.onHostStarted()
       _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      markCoreRuntimesReady(sm)
       let gen = sm.runtimeGeneration
 
       // 5a. resignActive during handoff clears candidate.
@@ -4238,6 +4263,7 @@ struct BootRecoveryStateMachineTests {
       expect(!launch.shouldLatchRecoveryGate, "reentry-wedge: count=1 does not latch")
       sm.onHostStarted()
       _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      markCoreRuntimesReady(sm)
       let gen = sm.runtimeGeneration
 
       // JS registers layout token but never ACKs stability probe.
@@ -4318,6 +4344,7 @@ struct BootRecoveryStateMachineTests {
       _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
       sm.onHostStarted()
       _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      markCoreRuntimesReady(sm)
       let gen = sm.runtimeGeneration
       _ = sm.onMainUIReady(
         generation: gen,
@@ -4368,6 +4395,7 @@ struct BootRecoveryStateMachineTests {
       _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
       sm.onHostStarted()
       _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      markCoreRuntimesReady(sm)
       let gen = sm.runtimeGeneration
       _ = sm.onMainUIReady(
         generation: gen,
@@ -4426,6 +4454,7 @@ struct BootRecoveryStateMachineTests {
       _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
       sm.onHostStarted()
       _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      markCoreRuntimesReady(sm)
       let gen = sm.runtimeGeneration
 
       expect(
@@ -4488,6 +4517,7 @@ struct BootRecoveryStateMachineTests {
       _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
       sm.onHostStarted()
       _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      markCoreRuntimesReady(sm)
       let gen = sm.runtimeGeneration
       expect(
         sm.onMainUIReady(
@@ -4614,6 +4644,7 @@ struct BootRecoveryStateMachineTests {
       _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
       sm.onHostStarted()
       _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      markCoreRuntimesReady(sm)
       let gen = sm.runtimeGeneration
 
       expect(
@@ -4677,6 +4708,7 @@ struct BootRecoveryStateMachineTests {
       _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
       sm.onHostStarted()
       _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      markCoreRuntimesReady(sm)
       let gen = sm.runtimeGeneration
 
       expect(
@@ -4746,6 +4778,7 @@ struct BootRecoveryStateMachineTests {
       _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
       sm.onHostStarted()
       _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      markCoreRuntimesReady(sm)
       expect(
         sm.onMainUIReady(
           generation: sm.runtimeGeneration,
@@ -4773,6 +4806,7 @@ struct BootRecoveryStateMachineTests {
       _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
       sm.onHostStarted()
       _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      markCoreRuntimesReady(sm)
       expect(
         sm.onMainUIReady(
           generation: sm.runtimeGeneration,
@@ -4806,6 +4840,7 @@ struct BootRecoveryStateMachineTests {
       _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
       sm.onHostStarted()
       _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      markCoreRuntimesReady(sm)
       let gen = sm.runtimeGeneration
       expect(
         sm.onMainUIReady(
@@ -4849,6 +4884,7 @@ struct BootRecoveryStateMachineTests {
       _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
       sm.onHostStarted()
       _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      markCoreRuntimesReady(sm)
       let gen = sm.runtimeGeneration
       expect(
         sm.onMainUIReady(
@@ -4903,6 +4939,7 @@ struct BootRecoveryStateMachineTests {
       _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
       sm.onHostStarted()
       _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      markCoreRuntimesReady(sm)
       let gen = sm.runtimeGeneration
       expect(
         sm.onMainUIReady(
@@ -5251,6 +5288,7 @@ struct BootRecoveryStateMachineTests {
       let oldMainGen = sm.currentRuntimeGeneration(for: "main")
       let oldBgGen = sm.currentRuntimeGeneration(for: "background")
       expect(oldMainGen == 1 && oldBgGen == 1, "post-reload-reject: initial gens are 1")
+      markCoreRuntimesReady(sm)
 
       // Gen 1 UI reports ready and receives a stability challenge (not yet ACKed).
       expect(
@@ -5594,6 +5632,7 @@ struct BootRecoveryStateMachineTests {
       _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
       sm.onHostStarted()
       _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      markCoreRuntimesReady(sm)
       let gen = sm.runtimeGeneration
       expect(
         sm.onMainUIReady(
@@ -5750,6 +5789,7 @@ struct BootRecoveryStateMachineTests {
     _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
     sm.onHostStarted()
     _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+    markCoreRuntimesReady(sm)
     let gen = sm.runtimeGeneration
 
     expect(
@@ -5889,6 +5929,7 @@ struct BootRecoveryStateMachineTests {
     _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
     sm.onHostStarted()
     _ = sm.onForegroundActive(hasValidLayoutSurface: false)
+    markCoreRuntimesReady(sm)
     let gen = sm.runtimeGeneration
 
     expect(!sm.needsNativeWindowSurfaceRecheck, "surface-recheck: false before JS layout")
@@ -5995,6 +6036,7 @@ struct BootRecoveryStateMachineTests {
     // B. Timely valid ACK within 7.0s heals without HOME.
     do {
       let (clock, sm, gen) = setupCount1ActiveHang(launchTag: "timely-ack")
+      markCoreRuntimesReady(sm)
       expect(
         sm.onMainUIReady(
           generation: gen,
@@ -6093,6 +6135,7 @@ struct BootRecoveryStateMachineTests {
     // A. Late genuine valid layout at t+3 finishes 5s stability (t+8) + fresh ACK (t+9) -> healthy.
     do {
       let (clock, sm, gen) = setupThresholdHang(tag: "late-t3-ack")
+      markCoreRuntimesReady(sm)
       clock.advance(3.0)
       expect(
         sm.onMainUIReady(
@@ -6157,6 +6200,7 @@ struct BootRecoveryStateMachineTests {
     //    revoked layout after 7s recovers immediately on next evaluation.
     do {
       let (clock, sm, gen) = setupThresholdHang(tag: "revoked-early")
+      markCoreRuntimesReady(sm)
       clock.advance(3.0)
       _ = sm.onMainUIReady(
         generation: gen,
@@ -6181,6 +6225,7 @@ struct BootRecoveryStateMachineTests {
     }
     do {
       let (clock, sm, gen) = setupThresholdHang(tag: "revoked-late")
+      markCoreRuntimesReady(sm)
       clock.advance(3.0)
       _ = sm.onMainUIReady(
         generation: gen,
@@ -6200,6 +6245,7 @@ struct BootRecoveryStateMachineTests {
     // D. Repeated layout churn cannot extend past fixed absolute upper cap (initial grace + 7s = 14s).
     do {
       let (clock, sm, gen) = setupThresholdHang(tag: "bounded-cap")
+      markCoreRuntimesReady(sm)
       clock.advance(3.0) // t+3
       _ = sm.onMainUIReady(
         generation: gen,
@@ -6237,6 +6283,473 @@ struct BootRecoveryStateMachineTests {
         sm.evaluateTimers() == .showRecovery(reason: "foreground_hang_reentry_grace_expired"),
         "grace-cap-bounded-cap: recovers at fixed 14.0s cap despite repeated layout"
       )
+    }
+  }
+
+  // 56. P1 #15359: New tokenized normal UI (e.g. AppStateLock) requires required runtime checkpoints
+  //     before stability/challenge/ACK/healthy; preserves NativeStorageBootstrapErrorScreen, legacy
+  //     untokenized/markBootSuccess compatibility, single-runtime, stale-generation rejection, and
+  //     late runtime_ready starting stability while visible.
+  private static func testTokenizedNormalUIRequiresRuntimeCheckpointsAndPreservesRecoveryAndLegacy() {
+    // A. Lock before BG (BG stalled): AppStateLock mounts after main ready while BG is NOT ready ->
+    //    must NOT issue challenge or clear failure count at 5s+; hits foregroundHang at 25s.
+    //    Then BG arriving later while AppStateLock is still visible starts stability and heals.
+    do {
+      let store = InMemoryPersistence()
+      store.record = BootRecoveryRecord(
+        launchToken: "prev-lock-before-bg",
+        nativeAppVersion: builtinId.nativeAppVersion,
+        nativeBuildNumber: builtinId.nativeBuildNumber,
+        bundleIdentity: builtinId.bundleIdentity,
+        phase: .foregroundHang,
+        confirmedFailureCount: 1,
+        attemptSettled: true,
+        forcedRecovery: false,
+        lastOutcome: .settledForegroundHang,
+        lastUpdatedAtEpochMs: 1_000
+      )
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted(identity: builtinId)
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+
+      let mainGen = sm.currentRuntimeGeneration(for: "main")
+      let bgGen = sm.currentRuntimeGeneration(for: "background")
+
+      // Main finishes bootstrap and fast Jotai hydration renders AppStateLock before BG is ready.
+      sm.onBackgroundRuntimeReady(source: "main_storage_bootstrap", generation: mainGen)
+      expect(sm.mainCoreReady && !sm.backgroundCoreReady, "lock-before-bg: main ready, bg pending")
+      expect(
+        sm.onMainUIReady(
+          generation: mainGen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "AppStateLock",
+          sourceToken: "AppStateLock#1"
+        ),
+        "lock-before-bg: AppStateLock token recorded"
+      )
+      expect(
+        !sm.isActiveTokenEligibleForHealthy("AppStateLock#1"),
+        "lock-before-bg: AppStateLock token ineligible while BG pending"
+      )
+
+      // Advancing 10s (> 5s stability) with BG stalled must NOT issue challenge or clear count.
+      clock.advance(10.0)
+      _ = sm.evaluateTimers()
+      expect(sm.pendingStabilityChallenge == nil, "lock-before-bg: no stability challenge while BG stalled")
+      expect(sm.currentRecord.phase == .foregroundBooting, "lock-before-bg: remains foregroundBooting")
+      expect(sm.currentRecord.confirmedFailureCount == 1, "lock-before-bg: prior failure count preserved")
+
+      // Stalling to 25s records foregroundHang and increments count to 2 (no false clears).
+      clock.advance(15.0)
+      let hangEval = sm.evaluateTimers()
+      expect(
+        hangEval == .foregroundHangDetected(confirmedFailureCount: 2),
+        "lock-before-bg: BG stall hits foregroundHang at 25s"
+      )
+      expect(sm.currentRecord.phase == .foregroundHang, "lock-before-bg: phase is foregroundHang")
+      expect(sm.currentRecord.confirmedFailureCount == 2, "lock-before-bg: count incremented to 2")
+      expect(sm.pendingStabilityChallenge == nil, "lock-before-bg: still no challenge before BG ready")
+
+      // BG finally arrives while AppStateLock is still visible in foregroundHang -> starts stability!
+      clock.advance(1.0)
+      sm.onBackgroundRuntimeReady(source: "background_entry", generation: bgGen)
+      expect(
+        sm.isActiveTokenEligibleForHealthy("AppStateLock#1"),
+        "lock-before-bg: AppStateLock becomes eligible once BG arrives"
+      )
+      clock.advance(4.9)
+      _ = sm.evaluateTimers()
+      expect(sm.pendingStabilityChallenge == nil, "lock-before-bg: 4.9s after BG ready is not enough")
+      clock.advance(0.1)
+      _ = sm.evaluateTimers()
+      guard let challenge = sm.pendingStabilityChallenge else {
+        expect(false, "lock-before-bg: challenge issued 5.0s after late BG ready")
+        return
+      }
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: mainGen,
+          sourceToken: "AppStateLock#1",
+          challenge: challenge.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "lock-before-bg: ACK succeeds after BG ready"
+      )
+      expect(sm.currentRecord.phase == .healthy, "lock-before-bg: transitions to healthy after BG ready + ACK")
+      expect(sm.currentRecord.confirmedFailureCount == 0, "lock-before-bg: clears count after healthy")
+    }
+
+    // B. BG arriving later in foregroundBooting while AppStateLock is already visible:
+    //    stability starts at BG arrival time (not earlier AppStateLock layout time), then heals.
+    do {
+      let store = InMemoryPersistence()
+      store.record = BootRecoveryRecord(
+        launchToken: "prev-bg-arrives-later",
+        nativeAppVersion: builtinId.nativeAppVersion,
+        nativeBuildNumber: builtinId.nativeBuildNumber,
+        bundleIdentity: builtinId.bundleIdentity,
+        phase: .foregroundHang,
+        confirmedFailureCount: 1,
+        attemptSettled: true,
+        forcedRecovery: false,
+        lastOutcome: .settledForegroundHang,
+        lastUpdatedAtEpochMs: 1_000
+      )
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted(identity: builtinId)
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+
+      let mainGen = sm.currentRuntimeGeneration(for: "main")
+      let bgGen = sm.currentRuntimeGeneration(for: "background")
+
+      sm.onBackgroundRuntimeReady(source: "main_storage_bootstrap", generation: mainGen)
+      expect(
+        sm.onMainUIReady(
+          generation: mainGen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "AppStateLock",
+          sourceToken: "AppStateLock#later"
+        ),
+        "bg-later: AppStateLock recorded"
+      )
+
+      // 4.0s elapse before BG arrives; no stability progress should be credited yet.
+      clock.advance(4.0)
+      _ = sm.evaluateTimers()
+      expect(sm.pendingStabilityChallenge == nil, "bg-later: no challenge before BG arrives")
+
+      // BG arrives at t=4.0s -> stability window starts at t=4.0s.
+      sm.onBackgroundRuntimeReady(source: "background_entry", generation: bgGen)
+      clock.advance(2.0) // t=6.0s (6s since layout, only 2s since BG ready)
+      _ = sm.evaluateTimers()
+      expect(sm.pendingStabilityChallenge == nil, "bg-later: only 2s since BG ready -> no challenge yet")
+
+      clock.advance(3.0) // t=9.0s (5.0s since BG ready)
+      _ = sm.evaluateTimers()
+      guard let challenge = sm.pendingStabilityChallenge else {
+        expect(false, "bg-later: challenge issued 5.0s after BG arrival")
+        return
+      }
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: mainGen,
+          sourceToken: "AppStateLock#later",
+          challenge: challenge.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "bg-later: valid ACK transitions to healthy"
+      )
+      expect(sm.currentRecord.phase == .healthy && sm.currentRecord.confirmedFailureCount == 0, "bg-later: healthy and cleared")
+    }
+
+    // C. Interactive recovery (NativeStorageBootstrapErrorScreen) works before BG/main readiness,
+    //    AND normal token (AppStateLock) cannot prematurely ACK when only interactive recovery is eligible;
+    //    revoking interactive recovery invalidates stability even while normal token remains mounted.
+    do {
+      let store = InMemoryPersistence()
+      store.record = BootRecoveryRecord(
+        launchToken: "prev-interactive-recovery",
+        nativeAppVersion: builtinId.nativeAppVersion,
+        nativeBuildNumber: builtinId.nativeBuildNumber,
+        bundleIdentity: builtinId.bundleIdentity,
+        phase: .foregroundHang,
+        confirmedFailureCount: 1,
+        attemptSettled: true,
+        forcedRecovery: false,
+        lastOutcome: .settledForegroundHang,
+        lastUpdatedAtEpochMs: 1_000
+      )
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted(identity: builtinId)
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+
+      let gen = sm.runtimeGeneration
+      expect(!sm.mainCoreReady && !sm.backgroundCoreReady, "interactive-recovery: neither core runtime ready")
+
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "NativeStorageBootstrapErrorScreen",
+          sourceToken: "NativeStorageBootstrapErrorScreen#1"
+        ),
+        "interactive-recovery: error screen accepted without core checkpoints"
+      )
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "AppStateLock",
+          sourceToken: "AppStateLock#mixed"
+        ),
+        "interactive-recovery: normal token also recorded"
+      )
+      expect(
+        sm.isActiveTokenEligibleForHealthy("NativeStorageBootstrapErrorScreen#1"),
+        "interactive-recovery: error screen token is eligible"
+      )
+      expect(
+        !sm.isActiveTokenEligibleForHealthy("AppStateLock#mixed"),
+        "interactive-recovery: normal token is NOT eligible without core checkpoints"
+      )
+
+      // 5s elapses -> stability challenge issued because interactive recovery source is eligible.
+      clock.advance(5.0)
+      _ = sm.evaluateTimers()
+      guard let challenge1 = sm.pendingStabilityChallenge else {
+        expect(false, "interactive-recovery: challenge issued at 5s")
+        return
+      }
+
+      // Normal token CANNOT ACK the challenge while core runtimes are not ready!
+      expect(
+        !sm.onMainUIStabilityProbeAck(
+          generation: gen,
+          sourceToken: "AppStateLock#mixed",
+          challenge: challenge1.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "interactive-recovery: normal token ACK rejected when only interactive recovery is eligible"
+      )
+      expect(sm.currentRecord.phase == .foregroundBooting, "interactive-recovery: not prematurely healthy")
+      expect(sm.currentRecord.confirmedFailureCount == 1, "interactive-recovery: failure count preserved")
+
+      // Revoking the interactive recovery source while normal token remains mounted invalidates stability/challenge.
+      expect(
+        sm.onMainUIReadyRevoked(generation: gen, sourceToken: "NativeStorageBootstrapErrorScreen#1"),
+        "interactive-recovery: revoking error screen accepted"
+      )
+      expect(
+        sm.pendingStabilityChallenge == nil,
+        "interactive-recovery: revoking sole eligible source invalidates challenge despite remaining ineligible normal token"
+      )
+
+      // Re-mounting NativeStorageBootstrapErrorScreen starts fresh 5s and its own ACK succeeds without core checkpoints.
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "NativeStorageBootstrapErrorScreen",
+          sourceToken: "NativeStorageBootstrapErrorScreen#2"
+        ),
+        "interactive-recovery: fresh error screen accepted"
+      )
+      clock.advance(5.0)
+      _ = sm.evaluateTimers()
+      guard let challenge2 = sm.pendingStabilityChallenge else {
+        expect(false, "interactive-recovery: fresh challenge issued for error screen")
+        return
+      }
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: gen,
+          sourceToken: "NativeStorageBootstrapErrorScreen#2",
+          challenge: challenge2.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "interactive-recovery: error screen ACK succeeds without main/bg checkpoints"
+      )
+      expect(sm.currentRecord.phase == .healthy && sm.currentRecord.confirmedFailureCount == 0, "interactive-recovery: healthy")
+    }
+
+    // D. Stale generation runtime checkpoints after full reload and UI-only reload:
+    //    - Full reload clears both main & bg; stale gen 1 runtime_ready cannot unlock gen 2 AppStateLock.
+    //    - UI-only reload preserves BG but clears main; gen 2 AppStateLock still waits for gen 2 main checkpoint.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted(identity: builtinId)
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      markCoreRuntimesReady(sm)
+
+      // Full reload -> main gen 2, bg gen 2, both core flags reset.
+      sm.onHostReloadWillStart(identity: builtinId, reason: "BackgroundThread.restart(all): test")
+      sm.onHostStarted(identity: builtinId)
+      expect(sm.runtimeGeneration == 2 && sm.backgroundRuntimeGeneration == 2, "stale-gen: full reload bumped both gens to 2")
+      expect(!sm.mainCoreReady && !sm.backgroundCoreReady, "stale-gen: core flags cleared")
+
+      expect(
+        sm.onMainUIReady(
+          generation: 2,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "AppStateLock",
+          sourceToken: "AppStateLock#gen2"
+        ),
+        "stale-gen: gen 2 AppStateLock recorded"
+      )
+
+      // Stale gen 1 checkpoints must be ignored and keep gen 2 AppStateLock ineligible.
+      sm.onBackgroundRuntimeReady(source: "main_storage_bootstrap", generation: 1)
+      sm.onBackgroundRuntimeReady(source: "background_entry", generation: 1)
+      expect(!sm.mainCoreReady && !sm.backgroundCoreReady, "stale-gen: gen 1 checkpoints rejected")
+      clock.advance(6.0)
+      _ = sm.evaluateTimers()
+      expect(sm.pendingStabilityChallenge == nil, "stale-gen: stale checkpoints cannot start stability")
+
+      // Current gen 2 checkpoints unlock stability -> 5s -> ACK -> healthy.
+      sm.onBackgroundRuntimeReady(source: "main_storage_bootstrap", generation: 2)
+      sm.onBackgroundRuntimeReady(source: "background_entry", generation: 2)
+      clock.advance(5.0)
+      _ = sm.evaluateTimers()
+      guard let gen2Challenge = sm.pendingStabilityChallenge else {
+        expect(false, "stale-gen: gen 2 challenge issued after gen 2 checkpoints")
+        return
+      }
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: 2,
+          sourceToken: "AppStateLock#gen2",
+          challenge: gen2Challenge.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "stale-gen: gen 2 ACK succeeds"
+      )
+      expect(sm.currentRecord.phase == .healthy, "stale-gen: gen 2 healthy")
+
+      // UI-only reload -> main gen 3, bg gen 2 preserved (backgroundCoreReady == true, mainCoreReady == false).
+      sm.onHostReloadWillStart(identity: builtinId, reason: "BackgroundThread.restart(ui): lang")
+      sm.onHostStarted(identity: builtinId)
+      expect(sm.runtimeGeneration == 3 && sm.backgroundRuntimeGeneration == 2, "ui-reload: main gen 3, bg gen 2")
+      expect(!sm.mainCoreReady && sm.backgroundCoreReady, "ui-reload: bg preserved, main reset")
+
+      expect(
+        sm.onMainUIReady(
+          generation: 3,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "AppStateLock",
+          sourceToken: "AppStateLock#gen3"
+        ),
+        "ui-reload: gen 3 AppStateLock recorded"
+      )
+      // Stale main gen 2 rejected -> still ineligible.
+      sm.onBackgroundRuntimeReady(source: "main_storage_bootstrap", generation: 2)
+      clock.advance(6.0)
+      _ = sm.evaluateTimers()
+      expect(sm.pendingStabilityChallenge == nil, "ui-reload: stale main gen 2 cannot unlock gen 3 UI")
+
+      // Gen 3 main checkpoint arrives (BG already ready from gen 2) -> starts stability -> heals.
+      sm.onBackgroundRuntimeReady(source: "main_storage_bootstrap", generation: 3)
+      clock.advance(5.0)
+      _ = sm.evaluateTimers()
+      guard let gen3Challenge = sm.pendingStabilityChallenge else {
+        expect(false, "ui-reload: gen 3 challenge issued after gen 3 main checkpoint")
+        return
+      }
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: 3,
+          sourceToken: "AppStateLock#gen3",
+          challenge: gen3Challenge.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "ui-reload: gen 3 ACK succeeds"
+      )
+      expect(sm.currentRecord.phase == .healthy, "ui-reload: gen 3 healthy")
+    }
+
+    // E. Legacy compatibility (untokenized + legacy markBootSuccess) & Single-runtime mode:
+    //    - Legacy untokenized and markBootSuccess paths still work without runtime checkpoints.
+    //    - Single-runtime mode requires mainCoreReady (not backgroundCoreReady) for normal tokenized UI.
+    do {
+      // E1: Legacy untokenized in dual-runtime without runtime checkpoints.
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted(identity: builtinId)
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      expect(
+        sm.onMainUIReady(
+          generation: sm.runtimeGeneration,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "legacy_markBootSuccess",
+          sourceToken: nil
+        ),
+        "legacy-compat: untokenized accepted without runtime checkpoints"
+      )
+      clock.advance(5.0)
+      expect(sm.evaluateTimers() == .becameHealthy, "legacy-compat: untokenized becomes healthy without runtime checkpoints")
+    }
+    do {
+      // E2: Legacy markBootSuccess observer in dual-runtime without runtime checkpoints.
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted(identity: builtinId)
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      expect(
+        sm.onLegacyMarkBootSuccessObserved(
+          hasValidLayoutSurface: true,
+          observedGeneration: sm.runtimeGeneration
+        ),
+        "legacy-observer: markBootSuccess accepted without runtime checkpoints"
+      )
+      clock.advance(5.0)
+      expect(sm.evaluateTimers() == .becameHealthy, "legacy-observer: becomes healthy without runtime checkpoints")
+    }
+    do {
+      // E3: Single-runtime mode (requiresBackgroundRuntimeCheckpoint == false):
+      //     requires mainCoreReady, does NOT require backgroundCoreReady.
+      var singleConfig = BootRecoveryConfig.default
+      singleConfig.requiresBackgroundRuntimeCheckpoint = false
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock, config: singleConfig)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted(identity: builtinId)
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      let gen = sm.runtimeGeneration
+
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "AppStateLock",
+          sourceToken: "AppStateLock#single"
+        ),
+        "single-runtime: AppStateLock recorded"
+      )
+      clock.advance(6.0)
+      _ = sm.evaluateTimers()
+      expect(sm.pendingStabilityChallenge == nil, "single-runtime: ineligible before main runtime checkpoint")
+
+      // Main runtime checkpoint alone suffices (no BG checkpoint needed).
+      sm.onBackgroundRuntimeReady(source: "main_storage_bootstrap", generation: gen)
+      expect(sm.mainCoreReady && !sm.backgroundCoreReady, "single-runtime: main ready, bg not needed")
+      clock.advance(5.0)
+      _ = sm.evaluateTimers()
+      guard let challenge = sm.pendingStabilityChallenge else {
+        expect(false, "single-runtime: challenge issued 5s after main checkpoint")
+        return
+      }
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: gen,
+          sourceToken: "AppStateLock#single",
+          challenge: challenge.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "single-runtime: ACK succeeds without BG checkpoint"
+      )
+      expect(sm.currentRecord.phase == .healthy, "single-runtime: healthy")
     }
   }
 

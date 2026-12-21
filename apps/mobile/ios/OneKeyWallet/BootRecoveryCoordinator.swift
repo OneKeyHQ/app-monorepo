@@ -373,6 +373,7 @@ final class BootRecoveryCoordinator {
     queue.async { [weak self] in
       guard let self else { return }
       self.stateMachine.onBackgroundRuntimeReady(source: source, generation: generation)
+      self.rescheduleTimerLocked()
     }
   }
 
@@ -990,7 +991,8 @@ final class BootRecoveryCoordinator {
 
     var deliverableKeys: [StabilityProbeWaiterKey] = []
     for key in stabilityProbeWaiters.keys {
-      if lastDeliveredStabilityChallenge[key] != pending.challenge {
+      if stateMachine.isActiveTokenEligibleForHealthy(key.sourceToken),
+         lastDeliveredStabilityChallenge[key] != pending.challenge {
         deliverableKeys.append(key)
       }
     }
