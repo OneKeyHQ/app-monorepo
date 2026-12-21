@@ -202,6 +202,8 @@ final class BootRecoveryCoordinator {
 
   private static let queueSpecificKey = DispatchSpecificKey<UInt8>()
   private static let queueSpecificValue: UInt8 = 1
+  private static let nativeSurfaceRecheckIntervalSeconds: TimeInterval = 0.5
+  private static let maxNativeSurfaceRecheckAttempts = 12
 
   private let queue = DispatchQueue(label: "so.onekey.boot-recovery", qos: .userInitiated)
   private let stateMachine: BootRecoveryStateMachine
@@ -211,10 +213,15 @@ final class BootRecoveryCoordinator {
   }
 
   private var evaluationTimer: DispatchSourceTimer?
+  private var nativeSurfaceCheckInFlight = false
+  private var nativeSurfaceRecheckAttempts = 0
+  private var nativeSurfaceRecheckGeneration = 0
+  private var nextNativeSurfaceRecheckUptime: TimeInterval?
   private var stabilityProbeWaiters: [StabilityProbeWaiterKey: (String?) -> Void] = [:]
   private var lastDeliveredStabilityChallenge: [StabilityProbeWaiterKey: String] = [:]
   private var defaultsObserver: NSObjectProtocol?
   private var reloadObserver: NSObjectProtocol?
+  private var windowSurfaceObservers: [NSObjectProtocol] = []
   private var hasLaunched = false
   private var foregroundCrashScheduled = false
   #if DEBUG && targetEnvironment(simulator)
@@ -325,6 +332,7 @@ final class BootRecoveryCoordinator {
         if !isHarnessMode {
           installLegacyDefaultsObserverLocked()
           installReloadObserverLocked()
+          installWindowSurfaceObserversLocked()
         }
       }
       return launchResult
@@ -779,6 +787,22 @@ final class BootRecoveryCoordinator {
     }
   }
 
+  private func installWindowSurfaceObserversLocked() {
+    guard windowSurfaceObservers.isEmpty else { return }
+    let names: [Notification.Name] = [
+      UIWindow.didBecomeVisibleNotification,
+      UIWindow.didBecomeKeyNotification,
+    ]
+    windowSurfaceObservers = names.map { name in
+      NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+        self?.queue.async { [weak self] in
+          guard let self, self.stateMachine.needsNativeWindowSurfaceRecheck else { return }
+          self.requestNativeWindowSurfaceCheckLocked(consumeBudget: false)
+        }
+      }
+    }
+  }
+
   private func installLegacyDefaultsObserverLocked() {
     guard defaultsObserver == nil else { return }
     defaultsObserver = NotificationCenter.default.addObserver(
@@ -834,7 +858,82 @@ final class BootRecoveryCoordinator {
     evaluationTimer?.setEventHandler {}
     evaluationTimer?.cancel()
     evaluationTimer = nil
+    resetNativeSurfaceRecheckLocked()
     reconcileStabilityProbeWaitersLocked()
+  }
+
+  private func resetNativeSurfaceRecheckLocked() {
+    nativeSurfaceRecheckAttempts = 0
+    nextNativeSurfaceRecheckUptime = nil
+  }
+
+  private func requestNativeWindowSurfaceCheckLocked(consumeBudget: Bool) {
+    guard !nativeSurfaceCheckInFlight, stateMachine.needsNativeWindowSurfaceRecheck else {
+      return
+    }
+    let expectedGeneration = stateMachine.runtimeGeneration
+    if nativeSurfaceRecheckGeneration != expectedGeneration {
+      nativeSurfaceRecheckGeneration = expectedGeneration
+      nativeSurfaceRecheckAttempts = 0
+    }
+    if consumeBudget {
+      guard nativeSurfaceRecheckAttempts < Self.maxNativeSurfaceRecheckAttempts else {
+        return
+      }
+      nativeSurfaceRecheckAttempts += 1
+    }
+    nativeSurfaceCheckInFlight = true
+    nextNativeSurfaceRecheckUptime = nil
+
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      let nativeWindowValid = Self.inspectWindowLayoutOnMain(window: nil)
+      self.queue.async {
+        self.nativeSurfaceCheckInFlight = false
+        guard
+          self.stateMachine.runtimeGeneration == expectedGeneration,
+          self.stateMachine.needsNativeWindowSurfaceRecheck
+        else {
+          if self.stateMachine.needsNativeWindowSurfaceRecheck {
+            self.rescheduleTimerLocked()
+          }
+          return
+        }
+        if nativeWindowValid {
+          self.resetNativeSurfaceRecheckLocked()
+          self.stateMachine.onNativeWindowSurfaceUpdated(hasValidNativeSurface: true)
+        }
+        self.rescheduleTimerLocked()
+      }
+    }
+  }
+
+  private func nextNativeSurfaceRecheckDelayLocked() -> TimeInterval? {
+    guard stateMachine.needsNativeWindowSurfaceRecheck else {
+      resetNativeSurfaceRecheckLocked()
+      return nil
+    }
+    let currentGen = stateMachine.runtimeGeneration
+    if nativeSurfaceRecheckGeneration != currentGen {
+      nativeSurfaceRecheckGeneration = currentGen
+      resetNativeSurfaceRecheckLocked()
+    }
+    guard !nativeSurfaceCheckInFlight,
+          nativeSurfaceRecheckAttempts < Self.maxNativeSurfaceRecheckAttempts
+    else {
+      return nil
+    }
+    let now = ProcessInfo.processInfo.systemUptime
+    if let scheduledAt = nextNativeSurfaceRecheckUptime {
+      if now >= scheduledAt {
+        requestNativeWindowSurfaceCheckLocked(consumeBudget: true)
+        return nil
+      }
+      return max(0.05, scheduledAt - now)
+    }
+    let delay = Self.nativeSurfaceRecheckIntervalSeconds
+    nextNativeSurfaceRecheckUptime = now + delay
+    return delay
   }
 
   private func reconcileStabilityProbeWaitersLocked() {
@@ -910,28 +1009,48 @@ final class BootRecoveryCoordinator {
     var evaluation = stateMachine.evaluateTimers()
     if case .foregroundHangDetected = evaluation {
       // Foreground hang settles the attempt once; re-evaluate immediately so an already
-      // started stability window (e.g. slow first layout between 20s-25s) keeps running.
+      // started stability window or threshold recovery grace keeps running.
       evaluation = stateMachine.evaluateTimers()
     }
     reconcileStabilityProbeWaitersLocked()
+
+    let surfaceRecheckDelay: TimeInterval?
+    switch evaluation {
+    case .pending, .idle:
+      surfaceRecheckDelay = nextNativeSurfaceRecheckDelayLocked()
+    case .showRecovery, .becameHealthy, .foregroundHangDetected:
+      resetNativeSurfaceRecheckLocked()
+      surfaceRecheckDelay = nil
+    }
+
     switch evaluation {
     case .pending(let delay):
-      let timer = DispatchSource.makeTimerSource(queue: queue)
-      timer.schedule(deadline: .now() + delay, leeway: .milliseconds(100))
-      timer.setEventHandler { [weak self] in
-        guard let self else { return }
-        self.rescheduleTimerLocked()
+      let nextDelay = surfaceRecheckDelay.map { min(delay, $0) } ?? delay
+      scheduleEvaluationTimerLocked(after: nextDelay)
+
+    case .idle:
+      if let surfaceRecheckDelay {
+        scheduleEvaluationTimerLocked(after: surfaceRecheckDelay)
       }
-      evaluationTimer = timer
-      timer.resume()
 
     case .showRecovery(let reason):
       BootRecoveryBridge.logInfo("timer_evaluation: show_recovery reason=\(reason)")
       dispatchRecoveryPresentationOnMain()
 
-    case .becameHealthy, .foregroundHangDetected, .idle:
+    case .becameHealthy, .foregroundHangDetected:
       break
     }
+  }
+
+  private func scheduleEvaluationTimerLocked(after delay: TimeInterval) {
+    let timer = DispatchSource.makeTimerSource(queue: queue)
+    timer.schedule(deadline: .now() + delay, leeway: .milliseconds(100))
+    timer.setEventHandler { [weak self] in
+      guard let self else { return }
+      self.rescheduleTimerLocked()
+    }
+    evaluationTimer = timer
+    timer.resume()
   }
 
   private func dispatchRecoveryPresentationOnMain() {

@@ -311,7 +311,9 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
         object: nil,
         queue: .main
       ) { [weak self] _ in
-        self?.resumeDeferredLaunchIfNeeded()
+        Task { @MainActor [weak self] in
+          self?.resumeDeferredLaunchIfNeeded()
+        }
       }
     }
     // Close any race if the device unlocked between preflight and observer registration.

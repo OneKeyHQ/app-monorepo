@@ -888,6 +888,19 @@ final class BootRecoveryStateMachine {
     )
   }
 
+  /// True only when an active, unresolved foreground phase has current-generation positive JS
+  /// layout evidence but is still lacking a visible native window surface.
+  var needsNativeWindowSurfaceRecheck: Bool {
+    !isHarnessMode
+      && !isDeferredForProtectedData
+      && !recoveryGateLatched
+      && !recoveryCompletedAwaitingRestart
+      && isForegroundActive
+      && !hasNativeWindowSurface
+      && (currentRecord.phase == .foregroundBooting || currentRecord.phase == .foregroundHang)
+      && hasCurrentGenerationUIReadiness()
+  }
+
   private(set) var isForegroundActive: Bool = false
   private(set) var hasNativeWindowSurface: Bool = false
   private(set) var hasJSLayoutEvidence: Bool = false
@@ -2079,34 +2092,38 @@ final class BootRecoveryStateMachine {
 
     mainUIReadyGeneration = runtimeGeneration
     hasJSLayoutEvidence = true
-    self.hasNativeWindowSurface = hasNativeWindowSurface
 
     let now = monotonicNow()
     let restoredStabilityStart: TimeInterval?
     if !hasNativeWindowSurface {
-      navigationHandoffCandidate = nil
+      onNativeWindowSurfaceUpdated(hasValidNativeSurface: false)
       restoredStabilityStart = nil
-    } else if let candidate = navigationHandoffCandidate {
-      navigationHandoffCandidate = nil
-      if token != nil,
-         isForegroundActive,
-         (currentRecord.phase == .foregroundBooting || currentRecord.phase == .foregroundHang),
-         candidate.generation == runtimeGeneration,
-         now <= candidate.expiresAtMonotonic,
-         Self.isNavigationHandoffEligibleSource(source) {
-        restoredStabilityStart = candidate.stabilityStartMonotonic
+    } else {
+      self.hasNativeWindowSurface = true
+      if let candidate = navigationHandoffCandidate {
+        navigationHandoffCandidate = nil
+        if token != nil,
+           isForegroundActive,
+           (currentRecord.phase == .foregroundBooting || currentRecord.phase == .foregroundHang),
+           candidate.generation == runtimeGeneration,
+           now <= candidate.expiresAtMonotonic,
+           Self.isNavigationHandoffEligibleSource(source) {
+          restoredStabilityStart = candidate.stabilityStartMonotonic
+        } else {
+          restoredStabilityStart = nil
+        }
       } else {
         restoredStabilityStart = nil
       }
-    } else {
-      restoredStabilityStart = nil
     }
 
     log(
       "main_ui_ready recorded: source=\(source) token=\(token ?? "legacy") gen=\(runtimeGeneration) activeTokens=\(activeMainUIReadyTokens.count) phase=\(currentRecord.phase.rawValue) active=\(isForegroundActive) nativeSurface=\(hasNativeWindowSurface) handoffRestored=\(restoredStabilityStart != nil)"
     )
 
-    maybeStartStabilityWindow(now: now, restoredStabilityStart: restoredStabilityStart)
+    if hasNativeWindowSurface {
+      maybeStartStabilityWindow(now: now, restoredStabilityStart: restoredStabilityStart)
+    }
     return true
   }
 
@@ -2645,9 +2662,13 @@ final class BootRecoveryStateMachine {
     currentRecord.lastOutcome = .settledForegroundHang
     currentRecord.lastUpdatedAtEpochMs = nowEpochMs()
     activeSegmentStartMonotonic = nil
+    if isForegroundActive && currentRecord.confirmedFailureCount >= config.failureThreshold {
+      reentryRecoveryGraceArmed = true
+      reentryRecoveryGraceStartMonotonic = monotonicNow()
+    }
     persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
     log(
-      "phase transition: foregroundBooting -> foregroundHang count=\(currentRecord.confirmedFailureCount)"
+      "phase transition: foregroundBooting -> foregroundHang count=\(currentRecord.confirmedFailureCount) recoveryGraceArmed=\(reentryRecoveryGraceArmed)"
     )
   }
 

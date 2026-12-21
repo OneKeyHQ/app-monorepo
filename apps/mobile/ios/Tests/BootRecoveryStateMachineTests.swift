@@ -256,6 +256,9 @@ struct BootRecoveryStateMachineTests {
     testPlannedRestartDeferredUntilActualHostReplacementAndResponsiveVsHungFailures()
     try testProtectedDataAvailabilityAndUnreadableLedgerHandling()
     testReentryRecoveryGraceResetsOnInactiveInterruptionAndEnforcesContinuousActiveBound()
+    testInvalidNativeWindowSurfaceInvalidatesStabilityChallengeAndProof()
+    testNeedsNativeWindowSurfaceRecheckConditions()
+    testActiveThresholdHangArmsGraceWithoutHomeAndHandlesAckOrBackground()
     print("BootRecoveryStateMachineTests: ALL \(checks) checks passed")
   }
 
@@ -5732,6 +5735,324 @@ struct BootRecoveryStateMachineTests {
       let res = nextProcess.onForegroundActive(hasValidLayoutSurface: true)
       expect(res == .showRecovery(reason: "threshold_reached"), "reentry-reset-D: foreground shows threshold recovery")
       expect(nextProcess.currentRecord.confirmedFailureCount == 2, "reentry-reset-D: count preserved")
+    }
+  }
+
+  // 52. Accepted positive layout with hasNativeWindowSurface=false invalidates prior stability/challenge/proof;
+  //     later visible native surface begins fresh 5s epoch, old ACK rejected; stale/revoked signal does not invalidate.
+  private static func testInvalidNativeWindowSurfaceInvalidatesStabilityChallengeAndProof() {
+    let store = InMemoryPersistence()
+    let clock = FakeClock()
+    let sm = makeMachine(persistence: store, clock: clock)
+
+    _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+    sm.onHostStarted()
+    _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+    let gen = sm.runtimeGeneration
+
+    expect(
+      sm.onMainUIReady(
+        generation: gen,
+        hasJSLayout: true,
+        hasNativeWindowSurface: true,
+        source: "BasicPage",
+        sourceToken: "BasicPage#s1"
+      ),
+      "native-surface-invalidation: initial positive layout accepted"
+    )
+
+    // Register and revoke a separate token so we can test revoked signal non-invalidation.
+    expect(
+      sm.onMainUIReady(
+        generation: gen,
+        hasJSLayout: true,
+        hasNativeWindowSurface: true,
+        source: "BasicPage",
+        sourceToken: "BasicPage#revoked"
+      ),
+      "native-surface-invalidation: second token accepted"
+    )
+    sm.onMainUIReadyRevoked(generation: gen, sourceToken: "BasicPage#revoked")
+
+    // Advance 5.0s to issue stability challenge.
+    clock.advance(5.0)
+    _ = sm.evaluateTimers()
+    guard let challenge1 = sm.pendingStabilityChallenge else {
+      expect(false, "native-surface-invalidation: initial challenge should be issued at 5.0s")
+      return
+    }
+
+    // Stale generation report with hasNativeWindowSurface=false must be rejected and not invalidate.
+    expect(
+      !sm.onMainUIReady(
+        generation: gen + 1,
+        hasJSLayout: true,
+        hasNativeWindowSurface: false,
+        source: "BasicPage",
+        sourceToken: "BasicPage#stale"
+      ),
+      "native-surface-invalidation: stale generation rejected"
+    )
+    expect(sm.hasNativeWindowSurface, "native-surface-invalidation: stale signal preserves native surface")
+    expect(
+      sm.pendingStabilityChallenge?.challenge == challenge1.challenge,
+      "native-surface-invalidation: stale signal preserves pending challenge"
+    )
+
+    // Revoked token report with hasNativeWindowSurface=false must be rejected and not invalidate.
+    expect(
+      !sm.onMainUIReady(
+        generation: gen,
+        hasJSLayout: true,
+        hasNativeWindowSurface: false,
+        source: "BasicPage",
+        sourceToken: "BasicPage#revoked"
+      ),
+      "native-surface-invalidation: revoked token rejected"
+    )
+    expect(sm.hasNativeWindowSurface, "native-surface-invalidation: revoked signal preserves native surface")
+    expect(
+      sm.pendingStabilityChallenge?.challenge == challenge1.challenge,
+      "native-surface-invalidation: revoked signal preserves pending challenge"
+    )
+
+    // Accepted valid source report with hasNativeWindowSurface=false invalidates prior stability/challenge/proof.
+    expect(
+      sm.onMainUIReady(
+        generation: gen,
+        hasJSLayout: true,
+        hasNativeWindowSurface: false,
+        source: "BasicPage",
+        sourceToken: "BasicPage#s1"
+      ),
+      "native-surface-invalidation: valid source report with invalid native surface accepted"
+    )
+    expect(!sm.hasNativeWindowSurface, "native-surface-invalidation: native surface marked invalid")
+    expect(sm.pendingStabilityChallenge == nil, "native-surface-invalidation: prior challenge invalidated")
+    expect(
+      !sm.onMainUIStabilityProbeAck(
+        generation: gen,
+        sourceToken: "BasicPage#s1",
+        challenge: challenge1.challenge,
+        hasNativeWindowSurface: true
+      ),
+      "native-surface-invalidation: old ACK rejected after invalidation"
+    )
+
+    // Later visible native surface begins a fresh 5s epoch.
+    sm.onNativeWindowSurfaceUpdated(hasValidNativeSurface: true)
+    expect(sm.hasNativeWindowSurface, "native-surface-invalidation: native surface restored")
+    clock.advance(4.9)
+    _ = sm.evaluateTimers()
+    expect(sm.pendingStabilityChallenge == nil, "native-surface-invalidation: fresh epoch not ready at 4.9s")
+
+    clock.advance(0.1)
+    _ = sm.evaluateTimers()
+    guard let challenge2 = sm.pendingStabilityChallenge else {
+      expect(false, "native-surface-invalidation: fresh challenge should be issued at 5.0s")
+      return
+    }
+    expect(
+      challenge2.challenge != challenge1.challenge,
+      "native-surface-invalidation: fresh challenge differs from invalidated challenge"
+    )
+    expect(
+      !sm.onMainUIStabilityProbeAck(
+        generation: gen,
+        sourceToken: "BasicPage#s1",
+        challenge: challenge1.challenge,
+        hasNativeWindowSurface: true
+      ),
+      "native-surface-invalidation: old ACK still rejected during fresh challenge"
+    )
+    expect(
+      sm.onMainUIStabilityProbeAck(
+        generation: gen,
+        sourceToken: "BasicPage#s1",
+        challenge: challenge2.challenge,
+        hasNativeWindowSurface: true
+      ),
+      "native-surface-invalidation: fresh ACK accepted"
+    )
+    expect(sm.currentRecord.phase == .healthy, "native-surface-invalidation: transitions to healthy on fresh ACK")
+  }
+
+  // 53. Active unresolved generation has needsNativeWindowSurfaceRecheck true only after JS layout
+  //     and invalid native window, false on valid/background/healthy.
+  private static func testNeedsNativeWindowSurfaceRecheckConditions() {
+    let store = InMemoryPersistence()
+    let clock = FakeClock()
+    let sm = makeMachine(persistence: store, clock: clock)
+
+    _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+    sm.onHostStarted()
+    _ = sm.onForegroundActive(hasValidLayoutSurface: false)
+    let gen = sm.runtimeGeneration
+
+    expect(!sm.needsNativeWindowSurfaceRecheck, "surface-recheck: false before JS layout")
+
+    expect(
+      sm.onMainUIReady(
+        generation: gen,
+        hasJSLayout: true,
+        hasNativeWindowSurface: false,
+        source: "BasicPage",
+        sourceToken: "BasicPage#recheck"
+      ),
+      "surface-recheck: JS layout with invalid native surface accepted"
+    )
+    expect(sm.needsNativeWindowSurfaceRecheck, "surface-recheck: true after JS layout with invalid native window")
+
+    sm.onWillResignActive()
+    expect(!sm.needsNativeWindowSurfaceRecheck, "surface-recheck: false while inactive")
+    sm.onDidEnterBackground()
+    expect(!sm.needsNativeWindowSurfaceRecheck, "surface-recheck: false in background")
+
+    _ = sm.onForegroundActive(hasValidLayoutSurface: false)
+    expect(sm.needsNativeWindowSurfaceRecheck, "surface-recheck: true again on foreground active with invalid window")
+
+    sm.onNativeWindowSurfaceUpdated(hasValidNativeSurface: true)
+    expect(!sm.needsNativeWindowSurfaceRecheck, "surface-recheck: false once native window is valid")
+
+    clock.advance(5.0)
+    _ = sm.evaluateTimers()
+    guard let challenge = sm.pendingStabilityChallenge else {
+      expect(false, "surface-recheck: challenge should be issued at 5.0s")
+      return
+    }
+    expect(
+      sm.onMainUIStabilityProbeAck(
+        generation: gen,
+        sourceToken: "BasicPage#recheck",
+        challenge: challenge.challenge,
+        hasNativeWindowSurface: true
+      ),
+      "surface-recheck: ACK accepted"
+    )
+    expect(sm.currentRecord.phase == .healthy, "surface-recheck: became healthy")
+    expect(!sm.needsNativeWindowSurfaceRecheck, "surface-recheck: false when healthy")
+
+    sm.onNativeWindowSurfaceUpdated(hasValidNativeSurface: false)
+    expect(!sm.needsNativeWindowSurfaceRecheck, "surface-recheck: remains false when healthy even if surface invalidated")
+  }
+
+  // 54. count 1->2 active 25s timeout records once and arms grace automatically;
+  //     uninterrupted no ACK expires at 7s shows recovery without HOME;
+  //     timely valid ACK heals; inactive/background behavior retains no double count.
+  private static func testActiveThresholdHangArmsGraceWithoutHomeAndHandlesAckOrBackground() {
+    func setupCount1ActiveHang(launchTag: String) -> (FakeClock, BootRecoveryStateMachine, Int) {
+      let store = InMemoryPersistence()
+      store.record = BootRecoveryRecord(
+        launchToken: "prev-\(launchTag)",
+        nativeAppVersion: builtinId.nativeAppVersion,
+        nativeBuildNumber: builtinId.nativeBuildNumber,
+        bundleIdentity: builtinId.bundleIdentity,
+        phase: .foregroundHang,
+        confirmedFailureCount: 1,
+        attemptSettled: true,
+        forcedRecovery: false,
+        lastOutcome: .settledForegroundHang,
+        lastUpdatedAtEpochMs: 1000
+      )
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      let gen = sm.runtimeGeneration
+      clock.advance(25.0)
+      let hangEval = sm.evaluateTimers()
+      expect(
+        hangEval == .foregroundHangDetected(confirmedFailureCount: 2),
+        "auto-grace-\(launchTag): 25s timeout records count=2 once"
+      )
+      expect(sm.currentRecord.phase == .foregroundHang, "auto-grace-\(launchTag): phase is foregroundHang")
+      expect(sm.currentRecord.confirmedFailureCount == 2, "auto-grace-\(launchTag): count is 2")
+      return (clock, sm, gen)
+    }
+
+    // A. Uninterrupted no ACK expires at 7.0s and shows recovery without HOME.
+    do {
+      let (clock, sm, _) = setupCount1ActiveHang(launchTag: "no-ack")
+      clock.advance(6.9)
+      if case .pending = sm.evaluateTimers() {
+        // expected
+      } else {
+        expect(false, "auto-grace-no-ack: still pending at 6.9s")
+      }
+      clock.advance(0.1)
+      let expired = sm.evaluateTimers()
+      expect(
+        expired == .showRecovery(reason: "foreground_hang_reentry_grace_expired"),
+        "auto-grace-no-ack: expires at 7.0s without HOME"
+      )
+      expect(sm.currentRecord.phase == .recoveryShown, "auto-grace-no-ack: transitions to recoveryShown")
+      expect(sm.currentRecord.confirmedFailureCount == 2, "auto-grace-no-ack: no double count")
+    }
+
+    // B. Timely valid ACK within 7.0s heals without HOME.
+    do {
+      let (clock, sm, gen) = setupCount1ActiveHang(launchTag: "timely-ack")
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#late-heal"
+        ),
+        "auto-grace-timely-ack: late UI ready accepted during grace"
+      )
+      clock.advance(5.0)
+      _ = sm.evaluateTimers()
+      guard let challenge = sm.pendingStabilityChallenge else {
+        expect(false, "auto-grace-timely-ack: challenge should be issued at 5.0s")
+        return
+      }
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: gen,
+          sourceToken: "BasicPage#late-heal",
+          challenge: challenge.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "auto-grace-timely-ack: valid ACK accepted"
+      )
+      expect(sm.currentRecord.phase == .healthy, "auto-grace-timely-ack: heals to healthy")
+      expect(sm.currentRecord.confirmedFailureCount == 0, "auto-grace-timely-ack: count cleared on healthy")
+    }
+
+    // C. Inactive/background behavior retains no double count and still expires at 7.0s on continuous active.
+    do {
+      let (clock, sm, _) = setupCount1ActiveHang(launchTag: "bg-no-double")
+      clock.advance(3.0)
+      _ = sm.evaluateTimers()
+      expect(sm.currentRecord.confirmedFailureCount == 2, "auto-grace-bg: count remains 2 during grace")
+
+      sm.onWillResignActive()
+      clock.advance(10.0)
+      expect(sm.evaluateTimers() == .idle, "auto-grace-bg: idle while inactive")
+      expect(sm.currentRecord.confirmedFailureCount == 2, "auto-grace-bg: no double count while inactive")
+
+      expect(
+        sm.onForegroundActive(hasValidLayoutSurface: true) == .proceedNormal,
+        "auto-grace-bg: reactivation after inactive continues armed grace"
+      )
+      clock.advance(3.0)
+      _ = sm.evaluateTimers()
+      expect(sm.currentRecord.confirmedFailureCount == 2, "auto-grace-bg: count remains 2 after reactivation")
+
+      sm.onDidEnterBackground()
+      clock.advance(10.0)
+      expect(sm.evaluateTimers() == .idle, "auto-grace-bg: idle in background")
+      expect(sm.currentRecord.confirmedFailureCount == 2, "auto-grace-bg: no double count in background")
+
+      let reentry = sm.onForegroundActive(hasValidLayoutSurface: true)
+      expect(
+        reentry == .showRecovery(reason: "foreground_hang_threshold_reached"),
+        "auto-grace-bg: background reentry without ready UI shows recovery immediately"
+      )
+      expect(sm.currentRecord.confirmedFailureCount == 2, "auto-grace-bg: no double count on background reentry")
     }
   }
 }
