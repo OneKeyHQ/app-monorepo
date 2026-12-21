@@ -4386,6 +4386,7 @@
   "perp_liquidation_map_more__desc": "ความกว้าง, รายละเอียดเมื่อชี้, สี, เส้นราคาสมมติ, การเปลี่ยนแปลง",
   "perp_liquidation_map_more_longs__desc": "Long มากกว่า {ratio} เท่า",
   "perp_liquidation_map_more_shorts__desc": "Short มากกว่า {ratio} เท่า",
+  "perp_liquidation_map_no_data__desc": "ไม่มีข้อมูลลิควิเดชัน",
   "perp_liquidation_map_notional__title": "มูลค่าตามสัญญา",
   "perp_liquidation_map_only_longs__desc": "มีแต่ Long",
   "perp_liquidation_map_only_shorts__desc": "มีแต่ Short",

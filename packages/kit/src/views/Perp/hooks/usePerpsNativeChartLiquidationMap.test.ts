@@ -56,7 +56,7 @@ jest.mock('./usePerpLiquidationMapLiveData', () => ({
 
 jest.mock('@onekeyhq/components', () => ({
   useThemeName: () => mockThemeName,
-  useTheme: () => ({ text: { val: '#111111' } }),
+  useTheme: () => ({ text: { val: '#111111' }, textSubdued: { val: '#777' } }),
 }));
 
 jest.mock('react-intl', () => {
@@ -308,9 +308,45 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     const { result } = renderMap(BTC);
     reportPrice(result, MARK);
 
-    expect(result.current.chartComponents).toEqual([]);
+    const map = findMap(result.current.chartComponents);
+    expect(map?.props.groups ?? []).toEqual([]);
     expect(result.current.card.groups).toEqual([]);
     expect(result.current.card.snapshot).toBeUndefined();
+  });
+
+  it.each<IPerpLiquidationMapLiveData>([
+    { status: 'error', errorReason: 'network', coin: 'BTC' },
+    { status: 'noMarket', coin: 'BTC', snapshot: SNAPSHOT },
+    { ...READY, map: { ...MAP, groups: {} } },
+  ])('says a read without a map has no data ($status)', (live) => {
+    mockSettings = { layout: 'rail', side: 'left', whatIf: true };
+    mockLive = { status: 'loading', coin: 'BTC' };
+    const { result, rerender } = renderMap(BTC);
+    expect(result.current.chartComponents).toEqual([]);
+
+    mockLive = live;
+    rerender(BTC);
+    expect(result.current.chartComponents).toHaveLength(1);
+    expect(findMap(result.current.chartComponents)?.props).toMatchObject({
+      emptyNote: { color: '#777', text: 'No liquidation data available' },
+      groups: [],
+      layout: 'rail',
+      side: 'left',
+    });
+
+    // Another market waits for an answer of its own.
+    rerender(ETH);
+    expect(result.current.chartComponents).toEqual([]);
+    mockShowLiquidationMap = false;
+    rerender(BTC);
+    expect(result.current.chartComponents).toEqual([]);
+
+    mockShowLiquidationMap = true;
+    mockLive = READY;
+    rerender(BTC);
+    const drawn = findMap(result.current.chartComponents)?.props;
+    expect(drawn?.groups).toEqual(getPerpLiquidationMapBucketGroups(MAP));
+    expect(drawn?.emptyNote).toBeUndefined();
   });
 
   it('asks for the previous snapshot only when change marks are on', () => {
