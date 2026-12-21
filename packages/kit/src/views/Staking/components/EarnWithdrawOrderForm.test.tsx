@@ -219,11 +219,19 @@ jest.mock('@onekeyhq/components', () => {
       }>,
     ) => {
       const nodeRef = ReactModule.useRef<HTMLDivElement>(null);
-      ReactModule.useImperativeHandle(ref, () => ({
-        scrollTo: mockScrollTo,
-        getScrollableNode: () => nodeRef.current,
-      }));
+      // One handle a mount, given again as the list renders, as the
+      // components' ScrollView gives its instance
+      const handle = ReactModule.useMemo(
+        () => ({
+          scrollTo: mockScrollTo,
+          getScrollableNode: () => nodeRef.current,
+        }),
+        [],
+      );
+      ReactModule.useImperativeHandle(ref, () => handle);
       ReactModule.useEffect(() => {
+        // A list mounts at its top
+        mockListScroll.current = 0;
         const node = nodeRef.current;
         if (node) {
           Object.defineProperties(node, {
@@ -628,6 +636,47 @@ describe('EarnWithdrawOrderForm (STAKE-03)', () => {
       });
       expect(mockScrollTo).toHaveBeenCalledTimes(1);
     });
+
+    // A list that mounts again stands at its top: terms that came late move
+    // it over the amount box, and its pick is brought in again, once
+    it.each([
+      { name: 'the web', isNative: false },
+      { name: 'native', isNative: true },
+    ])(
+      'is brought into a list that mounts again on $name',
+      async ({ isNative }) => {
+        platformEnv.isNative = isNative;
+        let lateTerms!: (config: { allowPartialWithdraw: boolean }) => void;
+        mockGetStakingConfigs.mockReturnValueOnce(
+          new Promise((resolve) => {
+            lateTerms = resolve;
+          }),
+        );
+        await openList();
+        expect(mockScrollTo).toHaveBeenCalledTimes(1);
+
+        await act(async () => {
+          lateTerms({ allowPartialWithdraw: true });
+        });
+        expect(lastForm()?.listsStakesInPlace).toBe(false);
+        expect(screen.getAllByTestId('earn-withdraw-order-row')).toHaveLength(
+          8,
+        );
+        expect(mockScrollTo).toHaveBeenCalledTimes(2);
+        expect(mockScrollTo).toHaveBeenLastCalledWith({
+          y: rowFoot(6) - mockListHeight.current,
+          animated: false,
+        });
+
+        // Scrolled by hand after it, the list stays where it is put
+        act(() => {
+          mockListEvents.onScroll?.(0);
+          mockRowLayouts.slice(-8).forEach((report) => report());
+          mockListEvents.onLayout?.(mockListHeight.current);
+        });
+        expect(mockScrollTo).toHaveBeenCalledTimes(2);
+      },
+    );
 
     it('measures a window still opening at its scale', async () => {
       mockWindowScale.current = 0.95;

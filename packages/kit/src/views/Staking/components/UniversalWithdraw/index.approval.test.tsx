@@ -4942,6 +4942,34 @@ describe('UniversalWithdraw share approval continuation', () => {
         );
       });
 
+      // A provider's stakes share one fee scope: the fee of the stake before
+      // never stands for the stake picked while its own is asked
+      it("never shows the last stake's fee for the stake picked", async () => {
+        mockGetAccount.mockResolvedValue({ address: 'sol-address' });
+        mockEstimateFee.mockResolvedValueOnce({ feeFiatValue: '1' });
+        const screen = render(
+          <UniversalWithdraw {...stakeProps('stake-a', '1')} />,
+        );
+        const feeRow = () => screen.queryByTestId('earn-withdraw-network-fee');
+        await settle(screen);
+        await act(async () => {
+          mockEstimateResult = await mockEstimateRequest?.();
+        });
+        screen.rerender(<UniversalWithdraw {...stakeProps('stake-a', '1')} />);
+        expect(feeRow()?.textContent).toBe('global.est_network_fee1');
+
+        screen.rerender(<UniversalWithdraw {...stakeProps('stake-b', '2')} />);
+        await settle(screen);
+        expect(feeRow()?.textContent).toBe('global.est_network_fee');
+
+        mockEstimateFee.mockResolvedValueOnce({ feeFiatValue: '2' });
+        await act(async () => {
+          mockEstimateResult = await mockEstimateRequest?.();
+        });
+        screen.rerender(<UniversalWithdraw {...stakeProps('stake-b', '2')} />);
+        expect(feeRow()?.textContent).toBe('global.est_network_fee2');
+      });
+
       it('sends a press made while the answers are out only once they pass, for the stake picked', async () => {
         const screen = render(
           <UniversalWithdraw {...stakeProps('stake-a', '1')} />,
