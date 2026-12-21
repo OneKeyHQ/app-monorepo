@@ -25,6 +25,7 @@ import {
   clampSwapTwapProtectionPercent,
   getSwapTwapProtectionTier,
   getSwapTwapTotalDurationSeconds,
+  isTwapPartTooSmallMessage,
   validateSwapTwapForm,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import {
@@ -66,23 +67,6 @@ function formatTwapToAmountForInput(amount: string, decimals: number) {
   return rawBn
     .decimalPlaces(maxDisplayDecimals, BigNumber.ROUND_DOWN)
     .toFixed();
-}
-
-function isPartTooSmallMessage(rawMessage?: string) {
-  const message = (rawMessage ?? '').toLowerCase();
-  return (
-    message.includes('part_amount_too_small') ||
-    message.includes('part amount too small') ||
-    message.includes('sellamountdoesnotcoverfee') ||
-    message.includes('sell amount does not cover fee') ||
-    message.includes('provider_min_amount_required') ||
-    message.includes('min amount requires') ||
-    message.includes('minimum sell size') ||
-    message.includes('each part must be at least') ||
-    message.includes('最低金额要求') ||
-    message.includes('最小卖出金额') ||
-    message.includes('每份至少')
-  );
 }
 
 interface ITwapQuoteAnswer {
@@ -213,7 +197,7 @@ export function useSwapTwapQuote({
     if (
       quoteState.termsKey === termsKey ||
       // The minimum size depends on the amount and parts only.
-      isPartTooSmallMessage(quoteState.quote.errorMessage)
+      isTwapPartTooSmallMessage(quoteState.quote.errorMessage)
     ) {
       return quoteState.quote;
     }
@@ -331,7 +315,7 @@ export function useSwapTwapQuote({
     ],
   );
 
-  const isServerPartTooSmall = isPartTooSmallMessage(
+  const isServerPartTooSmall = isTwapPartTooSmallMessage(
     quote?.errorMessage ?? quoteError,
   );
 
