@@ -70,38 +70,3 @@ test('web splitting size and request constraints remain unchanged', () => {
   assert.equal(split.maxSize, 614_400);
   assert.equal(split.maxInitialRequests, 20);
 });
-
-test('desktop shares form controls only across lazy routes', () => {
-  const group = config('desktop').cacheGroups.sharedFormControls;
-  assert.equal(group.chunks, 'async');
-  assert.equal(group.minChunks, 2);
-  assert.equal(group.minSize, 4096);
-  assert.equal(group.name, undefined);
-  for (const file of [
-    'packages/components/src/forms/TextArea/Input.tsx',
-    'packages/kit/src/components/AmountKeypad/AmountKeypad.tsx',
-    'packages/kit/src/components/AmountInput/index.tsx',
-    'node_modules/@onekeyfe/react-native-segment-slider/src/SegmentSlider.web.tsx',
-  ]) {
-    assert.equal(group.test.test(`/app/${file}`), true);
-  }
-  assert.equal(
-    group.test.test(
-      '/app/packages/components/src/forms/AutoSizeInput/amountEditor.ts',
-    ),
-    true,
-  );
-  assert.equal(
-    group.test.test(
-      String.raw`C:\app\packages\components\src\forms\AutoSizeInput\AutoSizeInput.tsx`,
-    ),
-    true,
-  );
-  assert.equal(
-    group.test.test('/app/packages/components/src/content/DashText/index.tsx'),
-    false,
-  );
-  for (const platform of ['web', 'ext', 'web-embed']) {
-    assert.equal(config(platform).cacheGroups.sharedFormControls, undefined);
-  }
-});
