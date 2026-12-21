@@ -6,7 +6,6 @@ import { useIntl } from 'react-intl';
 import { useReducedMotion } from 'react-native-reanimated';
 
 import {
-  Accordion,
   Button,
   SizableText,
   Skeleton,
@@ -16,8 +15,8 @@ import {
   getFontSize,
   useMedia,
 } from '@onekeyhq/components';
-import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
 import { Currency } from '@onekeyhq/kit/src/components/Currency';
+import { EarnFormFold } from '@onekeyhq/kit/src/components/EarnFormFold';
 import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
 import { convertFiat } from '@onekeyhq/kit/src/utils/fiatConvert';
 import {
@@ -31,11 +30,8 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useWarmOffersDeposit } from '../../pages/EarnRouter/useWarmOffersDeposit';
 import { getEarnYearlyEstimate } from '../../utils/availableAssetsUtils';
-import {
-  LIST_HIDDEN_STYLE,
-  getListHeightTransition,
-  getListRowMotion,
-} from '../../utils/earnListMotion';
+import { getListFoldTiming } from '../../utils/earnListFoldTiming';
+import { getListRowMotion } from '../../utils/earnListMotion';
 import { AprText } from '../AprText';
 import { EarnAprSuffixText } from '../EarnAprSuffixText';
 import { EarnPhoneSectionTitle } from '../EarnPhoneSectionTitle';
@@ -63,7 +59,6 @@ import type {
 const ROW_LIMIT = 5;
 // The phone home's sections show four rows each
 const PHONE_ROW_LIMIT = 4;
-const MORE_ROWS_VALUE = 'more';
 // The pointer resting this long on a row gets its deposit form's data ready;
 // passing over the list doesn't
 const WARM_INTENT_MS = 100;
@@ -645,35 +640,18 @@ function BasicEarnDesktopHoldCard({
       </YStack>
       {/* The rest unfold under the first rows, and fade as they fold */}
       {moreCount > 0 ? (
-        <Accordion
-          type="single"
-          collapsible
-          value={isExpanded ? MORE_ROWS_VALUE : ''}
+        <EarnFormFold
+          shows={isExpanded}
+          {...getListFoldTiming(isExpanded, reduceMotion)}
         >
-          <Accordion.Item value={MORE_ROWS_VALUE}>
-            <Accordion.HeightAnimator
-              transition={getListHeightTransition(isExpanded, reduceMotion)}
-            >
-              <Accordion.Content
-                unstyled
-                transition="quick"
-                animateOnly={ANIMATE_ONLY_OPACITY}
-                exitStyle={LIST_HIDDEN_STYLE}
-              >
-                <YStack gap="$2" pt="$2">
-                  {rows.slice(ROW_LIMIT).map((row, index) => (
-                    <YStack
-                      key={row.key}
-                      {...getListRowMotion(index, reduceMotion)}
-                    >
-                      {renderRow(row)}
-                    </YStack>
-                  ))}
-                </YStack>
-              </Accordion.Content>
-            </Accordion.HeightAnimator>
-          </Accordion.Item>
-        </Accordion>
+          <YStack gap="$2" pt="$2">
+            {rows.slice(ROW_LIMIT).map((row, index) => (
+              <YStack key={row.key} {...getListRowMotion(index, reduceMotion)}>
+                {renderRow(row)}
+              </YStack>
+            ))}
+          </YStack>
+        </EarnFormFold>
       ) : null}
       {moreCount > 0 ? (
         // On the tiles' content edge, under the token icons
