@@ -21,6 +21,7 @@ import {
   useMedia,
   useTheme,
 } from '@onekeyhq/components';
+import { TradingViewNativeEdgeControlContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/multiChart/TradingViewNativeMultiChartPanelContext';
 import { usePerpsLayoutStateAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { PERP_LAYOUT_CONFIG } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
@@ -66,6 +67,8 @@ function PerpDesktopLayout() {
   >();
   const chartSplitRef = useRef<AllotmentHandle>(null);
   const scrollContainerRef = useRef<HTMLElement>(null);
+  // Stands on the right edge of the charts, which draw around it.
+  const orderBookToggleRef = useRef<HTMLElement>(null);
 
   const layout = useMemo(
     () => getResponsivePerpDesktopLayout(viewportWidth, viewportHeight),
@@ -241,6 +244,7 @@ function PerpDesktopLayout() {
         ) : null}
 
         <Stack
+          ref={orderBookToggleRef as any}
           display={gtXl && !chartExpanded ? 'flex' : 'none'}
           position="absolute"
           top="50%"
@@ -358,7 +362,11 @@ function PerpDesktopLayout() {
                     minSize={PERP_DESKTOP_CHART_MIN_HEIGHT}
                     preferredSize={layout.marketContentHeight}
                   >
-                    {marketPanel}
+                    <TradingViewNativeEdgeControlContext.Provider
+                      value={orderBookToggleRef}
+                    >
+                      {marketPanel}
+                    </TradingViewNativeEdgeControlContext.Provider>
                   </Allotment.Pane>
                   <Allotment.Pane
                     minSize={PERP_DESKTOP_INFO_MIN_HEIGHT}
