@@ -52,6 +52,9 @@ describe('prize claim phone numbers', () => {
     ['all zeros', 'US', '+1', '0000000000'],
     ['more than 15 E.164 digits', 'DE', '+49', '0301234567890123'],
     ['no dial code', 'CN', '', '13800001111'],
+    ['mixed full-width digits', 'DE', '+49', '030 123４45678'],
+    ['mixed Arabic-Indic digits', 'DE', '+49', '030 123٤45678'],
+    ['mixed Thai digits', 'DE', '+49', '030 123๔45678'],
   ])('rejects %s', (_name, country, dialCode, typed) => {
     expect(
       parsePrizePhone({ country, dialCode, number: typed }),
@@ -71,6 +74,7 @@ describe('prize claim phone numbers', () => {
     ['Tel/Fax 030 12345678', '03012345678'],
     ['030 12345678, ext. 9', '03012345678'],
     ['030 12345678-x9', '03012345678'],
+    ['+49 30 12345678 (ext. 9)', '+493012345678'],
     ['Tel:\n+49 30 12345678 x9', '+493012345678'],
     ['Tel/Fax 030 12345678 x9', '03012345678'],
   ])('reads the main number from %s', (typed, cleaned) => {
