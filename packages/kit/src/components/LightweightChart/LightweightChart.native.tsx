@@ -60,7 +60,7 @@ export function LightweightChart(
 ) {
   const { height, onHover, onSkiaError, nativeScrubOptions, pulseLastPoint } =
     props;
-  const { onScrubChange } = props;
+  const { onScrubChange, onPlotWidthChange } = props;
   useEffect(() => () => onScrubChange?.(false), [onScrubChange]);
   const [width, setWidth] = useState(0);
   const chartConfig = useChartConfig(props);
@@ -68,9 +68,15 @@ export function LightweightChart(
     () => ({
       ...chartConfig,
       hideCrosshairPriceLabel: props.hideCrosshairPriceLabel,
+      compactPriceAxis: props.compactPriceAxis,
       secondaryLineBlankSlots: props.secondaryLineBlankSlots,
     }),
-    [chartConfig, props.hideCrosshairPriceLabel, props.secondaryLineBlankSlots],
+    [
+      chartConfig,
+      props.compactPriceAxis,
+      props.hideCrosshairPriceLabel,
+      props.secondaryLineBlankSlots,
+    ],
   );
   const fontSize = config.fontSize ?? 12;
   const typeface = useChartTypeface();
@@ -126,6 +132,8 @@ export function LightweightChart(
         .join(''),
     [nativeScrubOptions?.labels],
   );
+  const inlineLabel = config.referenceLine?.inlineLabel?.text ?? '';
+  const hoverZoneLabel = config.referenceLine?.hoverZone?.label ?? '';
   const timeFont = useMemo(
     () =>
       createTradingViewNativeSkiaFontForText({
@@ -133,9 +141,15 @@ export function LightweightChart(
         fontSize: 12,
         locale: config.locale ?? 'en',
         // The ellipsis ends a session row too long for the card.
-        requiredText: `${config.referenceLine?.title ?? ''}${sessionCharacters}…`,
+        requiredText: `${config.referenceLine?.title ?? ''}${inlineLabel}${hoverZoneLabel}${sessionCharacters}…`,
       }),
-    [config.locale, config.referenceLine?.title, sessionCharacters],
+    [
+      config.locale,
+      config.referenceLine?.title,
+      inlineLabel,
+      hoverZoneLabel,
+      sessionCharacters,
+    ],
   );
   const timeAxisFont = useMemo(() => {
     const locale =
@@ -168,27 +182,48 @@ export function LightweightChart(
         width,
         height,
         measureText: (text, font) => {
+          if (font === 'priceAxis' && config.compactPriceAxis) {
+            // The canvas draws proportional figures. Include any right ink overhang.
+            const bounds = axisFont.measureText(text);
+            return Math.ceil(bounds.width + Math.max(0, bounds.x));
+          }
           if (font === 'priceAxis')
             return getTradingViewNativeSkiaPriceAxisLabelWidth(
               text,
               axisFont,
               digitWidth,
             );
+          if (font === 'tradingLineLabel')
+            return timeFont.measureText(text).width;
           const measureFont =
             font === 'referenceLineLabel' ? referenceFont : timeAxisFont;
           return measureFont.measureText(text).width;
         },
       }),
-    [config, width, height, axisFont, digitWidth, referenceFont, timeAxisFont],
+    [
+      config,
+      width,
+      height,
+      axisFont,
+      digitWidth,
+      referenceFont,
+      timeAxisFont,
+      timeFont,
+    ],
   );
+  useEffect(() => {
+    // An off-scale label can start listening after the plot has been measured.
+    if (scene.plot.width > 0) onPlotWidthChange?.(scene.plot.width);
+  }, [scene.plot.width, onPlotWidthChange]);
   const scrubOptions = useMemo(
     () =>
       fitNativeScrubSessionLabels(
         nativeScrubOptions,
         (text) => timeFont.measureText(text).width,
         scene.plot.width,
+        (text) => labelFont.measureText(text).width,
       ),
-    [nativeScrubOptions, timeFont, scene.plot.width],
+    [nativeScrubOptions, timeFont, labelFont, scene.plot.width],
   );
   const { textSubduedColor, lineColor } = config.theme;
   const gridColor = config.horzLineColor ?? '#E5E5EA';
@@ -242,11 +277,17 @@ export function LightweightChart(
     () => {
       'worklet';
       const commands = isScrubInPlot.value
-        ? scene.commands.filter(
-            (command) =>
+        ? scene.commands.filter((command) => {
+            if (command.kind === 'roundRect')
+              return command.customPaintId !== 'inlineLabel';
+            if (command.kind === 'text')
+              return command.customPaintId !== 'inlineLabelText';
+            return (
               command.kind !== 'polyline' ||
-              command.customPaintId !== 'secondary',
-          )
+              (command.customPaintId !== 'secondary' &&
+                command.customPaintId !== 'secondaryZone')
+            );
+          })
         : scene.commands;
       return createTradingViewNativeSkiaCommandPicture({
         commands,

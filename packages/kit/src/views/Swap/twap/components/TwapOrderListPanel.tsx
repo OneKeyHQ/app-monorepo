@@ -31,6 +31,7 @@ import {
   resolveTwapEffectiveOrderState,
 } from '../utils/twapDisplayUtils';
 
+import type { ISwapRateTab } from '../../components/SwapOrderTabsPanel';
 import type { ITwapNextPartWarning } from '../utils/twapDisplayUtils';
 
 type ITwapOrderPanelTab = 'open' | 'history';
@@ -324,12 +325,14 @@ export const TwapOrderListDialogBody = memo(function TwapOrderListDialogBody({
         options={[
           {
             label: intl.formatMessage({ id: ETranslations.Limit_open_order }),
+            testID: 'twap-dialog-tab-open',
             value: 'open',
           },
           {
             label: intl.formatMessage({
               id: ETranslations.Limit_order_history,
             }),
+            testID: 'twap-dialog-tab-history',
             value: 'history',
           },
         ]}
@@ -363,6 +366,7 @@ export const TwapDesktopOrderPanel = memo(function TwapDesktopOrderPanel({
   warningsByOrderId,
   onOrderPress,
   borderless,
+  rateTab,
 }: {
   openOrders: ISwapTwapLocalOrder[];
   historyOrders: ISwapTwapLocalOrder[];
@@ -371,9 +375,10 @@ export const TwapDesktopOrderPanel = memo(function TwapDesktopOrderPanel({
   warningsByOrderId?: Record<string, ITwapNextPartWarning | undefined>;
   onOrderPress: (order: ISwapTwapLocalOrder) => void;
   borderless?: boolean;
+  rateTab?: ISwapRateTab;
 }) {
   return (
-    <SwapOrderTabsPanel borderless={borderless}>
+    <SwapOrderTabsPanel borderless={borderless} rateTab={rateTab}>
       {(activeTab) => (
         <ScrollView
           flex={1}
