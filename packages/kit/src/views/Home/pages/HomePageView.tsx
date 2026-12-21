@@ -127,6 +127,7 @@ import {
   useHomeTradeColumnDocked,
 } from './homePageContentMaxWidth';
 import {
+  isHomePageMainUIVisible,
   isWalletListResolvedNoWallet,
   shouldShowNoWalletContent,
 } from './homePageNoWalletContent';
@@ -222,8 +223,13 @@ function HistoryTabNotificationAlertSlot() {
   );
 }
 
-function NoWalletContent({ tabBarHeight = 0 }: { tabBarHeight?: number }) {
-  const isSyncLoading = useIsAccountSelectorSyncLoading(0);
+function NoWalletContent({
+  tabBarHeight = 0,
+  isSyncLoading,
+}: {
+  tabBarHeight?: number;
+  isSyncLoading: boolean;
+}) {
   if (isSyncLoading) {
     return (
       <Stack flex={1} justifyContent="center" alignItems="center">
@@ -1958,7 +1964,12 @@ function BaseHomePageView({
     let content = <Stack flex={1} />;
 
     if (showNoWalletContent) {
-      content = <NoWalletContent tabBarHeight={tabBarHeight} />;
+      content = (
+        <NoWalletContent
+          tabBarHeight={tabBarHeight}
+          isSyncLoading={isHeaderSyncLoading}
+        />
+      );
     }
 
     if (!hasNoUsableWallet) {
@@ -2044,6 +2055,7 @@ function BaseHomePageView({
     isTravelModeRuntime,
     hasNoUsableWallet,
     showNoWalletContent,
+    isHeaderSyncLoading,
     tabPageHeight,
     showIos26PagerOverlay,
     sceneName,
@@ -2056,9 +2068,13 @@ function BaseHomePageView({
     contentMaxWidthSx,
   ]);
 
-  const isMainUIVisible =
-    Boolean(ready || isTravelModeRuntime) &&
-    (!hasNoUsableWallet || showNoWalletContent);
+  const isMainUIVisible = isHomePageMainUIVisible({
+    ready: Boolean(ready),
+    isTravelModeRuntime,
+    hasNoUsableWallet,
+    showNoWalletContent,
+    isAccountSelectorSyncLoading: isHeaderSyncLoading,
+  });
 
   return useMemo(() => {
     return (

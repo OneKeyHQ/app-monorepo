@@ -64,6 +64,11 @@ static void OneKeyUpdateTravelModeAppIcon(BOOL enabled)
 @property(nonatomic, strong) dispatch_queue_t launchEpochQueue;
 @end
 
+// Tracks when a pending-launch-epoch removal mutated in-memory NSUserDefaults
+// without a confirmed disk synchronize, so the next recovery cleanup retries
+// synchronize even if the five pending keys are already absent from memory.
+static BOOL OneKeyPendingRecoveryClearPersistenceDirty = NO;
+
 static BOOL OneKeyHasTravelModePendingLaunchEpochLocked(NSUserDefaults *defaults)
 {
   return [defaults objectForKey:OneKeyTravelModePendingEpochKey] != nil ||
@@ -73,9 +78,8 @@ static BOOL OneKeyHasTravelModePendingLaunchEpochLocked(NSUserDefaults *defaults
          [defaults objectForKey:OneKeyTravelModeBackgroundAckEpochKey] != nil;
 }
 
-static BOOL OneKeyClearTravelModePendingLaunchEpochLocked(void)
+static BOOL OneKeyClearTravelModePendingLaunchEpochLocked(NSUserDefaults *defaults)
 {
-  NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
   [defaults removeObjectForKey:OneKeyTravelModePendingEpochKey];
   [defaults removeObjectForKey:OneKeyTravelModePendingProfileKey];
   [defaults removeObjectForKey:OneKeyTravelModePendingDeadlineKey];
@@ -96,11 +100,16 @@ static BOOL OneKeyClearTravelModePendingLaunchEpochForRecoveryWithChange(BOOL *d
     @synchronized (OneKeyTravelModeLaunchEpoch.class) {
       NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
       BOOL hadPending = OneKeyHasTravelModePendingLaunchEpochLocked(defaults);
-      if (!OneKeyClearTravelModePendingLaunchEpochLocked()) {
+      if (!hadPending && !OneKeyPendingRecoveryClearPersistenceDirty) {
+        return YES;
+      }
+      OneKeyPendingRecoveryClearPersistenceDirty = YES;
+      if (!OneKeyClearTravelModePendingLaunchEpochLocked(defaults)) {
         return NO;
       }
+      OneKeyPendingRecoveryClearPersistenceDirty = NO;
       if (didChange != NULL) {
-        *didChange = hadPending;
+        *didChange = YES;
       }
       return YES;
     }
@@ -173,7 +182,11 @@ RCT_EXPORT_MODULE(OneKeyTravelModeLaunchEpoch)
   [defaults removeObjectForKey:OneKeyTravelModePendingDeadlineKey];
   [defaults removeObjectForKey:OneKeyTravelModeMainAckEpochKey];
   [defaults removeObjectForKey:OneKeyTravelModeBackgroundAckEpochKey];
-  [defaults synchronize];
+  if (![defaults synchronize]) {
+    OneKeyPendingRecoveryClearPersistenceDirty = YES;
+  } else {
+    OneKeyPendingRecoveryClearPersistenceDirty = NO;
+  }
   return OneKeyTravelModeLaunchStatus(@"complete", requestedEpoch, 0);
 }
 
@@ -201,6 +214,7 @@ RCT_REMAP_METHOD(prepareRestart,
       reject(@"TRAVEL_MODE_LAUNCH_PREPARE_FAILED", @"Launch epoch commit failed", nil);
       return;
     }
+    OneKeyPendingRecoveryClearPersistenceDirty = NO;
     // A failed or missing icon callback must not block the committed restart.
     OneKeyUpdateTravelModeAppIcon([profile isEqualToString:@"travel-mode"]);
     resolve(@(epoch));
@@ -282,6 +296,7 @@ RCT_REMAP_METHOD(acknowledgeRuntimeLaunch,
       reject(@"TRAVEL_MODE_LAUNCH_ACK_FAILED", @"Runtime acknowledgement commit failed", nil);
       return;
     }
+    OneKeyPendingRecoveryClearPersistenceDirty = NO;
     resolve([self readStatusForEpoch:pendingEpoch]);
   }
 }

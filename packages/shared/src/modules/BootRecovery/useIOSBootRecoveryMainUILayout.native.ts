@@ -17,6 +17,14 @@ function mintSourceToken(source: string): string {
   return `${source}#${nextSourceTokenSeq}`;
 }
 
+interface ITrackingState {
+  generation: number | null;
+  hasLayout: boolean;
+  token: string | null;
+  pendingGeneration: boolean;
+  hasRetriedGeneration: boolean;
+}
+
 export function useIOSBootRecoveryMainUILayout({
   source,
   enabled = true,
@@ -25,9 +33,7 @@ export function useIOSBootRecoveryMainUILayout({
 }: IUseIOSBootRecoveryMainUILayoutParams):
   | ((event: IBootRecoveryLayoutEvent) => void)
   | undefined {
-  const generationRef = useRef<number | null>(null);
-  const hasRealLayoutRef = useRef(false);
-  const activeTokenRef = useRef<string | null>(null);
+  const trackingRef = useRef<ITrackingState | null>(null);
   const isInheritedVisible = useIOSBootRecoveryMainUIVisibility();
   const isAvailable =
     Platform.OS === 'ios' && BootRecovery.isIOSLifecycleCoordinatorAvailable();
@@ -37,34 +43,71 @@ export function useIOSBootRecoveryMainUILayout({
   const shouldReportRef = useRef(false);
 
   const revokeActiveToken = useCallback(() => {
-    const token = activeTokenRef.current;
-    if (!token) {
+    const state = trackingRef.current;
+    if (!state?.token) {
       return;
     }
-    activeTokenRef.current = null;
-    const gen = generationRef.current;
-    if (typeof gen !== 'number' || gen <= 0) {
+    const { token, generation } = state;
+    state.token = null;
+    if (generation !== null) {
+      void BootRecovery.revokeMainUIReady(generation, token).catch(
+        () => undefined,
+      );
+    }
+  }, []);
+
+  const reportIfReadyRef = useRef<() => void>(() => undefined);
+
+  const requestGenerationIfNeeded = useCallback(function fetchGeneration(
+    state: ITrackingState,
+  ) {
+    if (
+      trackingRef.current !== state ||
+      state.pendingGeneration ||
+      state.generation !== null
+    ) {
       return;
     }
-    void BootRecovery.revokeMainUIReady(gen, token).catch(() => undefined);
+    state.pendingGeneration = true;
+    void BootRecovery.getRuntimeGeneration('main')
+      .catch(() => null)
+      .then((gen) => {
+        if (trackingRef.current !== state) {
+          return;
+        }
+        state.pendingGeneration = false;
+        if (typeof gen === 'number' && gen > 0) {
+          state.generation = gen;
+          reportIfReadyRef.current();
+        } else if (
+          shouldReportRef.current &&
+          state.hasLayout &&
+          !state.hasRetriedGeneration
+        ) {
+          state.hasRetriedGeneration = true;
+          fetchGeneration(state);
+        }
+      });
   }, []);
 
   const reportIfReady = useCallback(() => {
-    if (!shouldReportRef.current || !hasRealLayoutRef.current) {
+    const state = trackingRef.current;
+    if (!state || !shouldReportRef.current || !state.hasLayout) {
       return;
     }
-    const gen = generationRef.current;
-    if (typeof gen !== 'number' || gen <= 0) {
+    if (state.generation === null) {
+      requestGenerationIfNeeded(state);
       return;
     }
-    const token = activeTokenRef.current ?? mintSourceToken(source);
-    activeTokenRef.current = token;
-    void BootRecovery.reportMainUIReady(source, true, gen, token).catch(
-      () => undefined,
-    );
-  }, [source]);
+    state.token ??= mintSourceToken(source);
+    void BootRecovery.reportMainUIReady(
+      source,
+      true,
+      state.generation,
+      state.token,
+    ).catch(() => undefined);
+  }, [requestGenerationIfNeeded, source]);
 
-  const reportIfReadyRef = useRef(reportIfReady);
   reportIfReadyRef.current = reportIfReady;
 
   // Reuse the cached owning main JS runtime generation so later mounts or
@@ -73,27 +116,25 @@ export function useIOSBootRecoveryMainUILayout({
   // readiness synchronously on React commit.
   useLayoutEffect(() => {
     if (!isLayoutTracked) {
-      revokeActiveToken();
-      hasRealLayoutRef.current = false;
-      generationRef.current = null;
       return undefined;
     }
-    let cancelled = false;
-    void BootRecovery.getRuntimeGeneration('main')
-      .then((gen) => {
-        if (cancelled) return;
-        generationRef.current = gen;
-        reportIfReadyRef.current();
-      })
-      .catch(() => undefined);
+    const state: ITrackingState = {
+      generation: null,
+      hasLayout: false,
+      token: null,
+      pendingGeneration: false,
+      hasRetriedGeneration: false,
+    };
+    trackingRef.current = state;
+    requestGenerationIfNeeded(state);
 
     return () => {
-      cancelled = true;
-      revokeActiveToken();
-      hasRealLayoutRef.current = false;
-      generationRef.current = null;
+      if (trackingRef.current === state) {
+        revokeActiveToken();
+        trackingRef.current = null;
+      }
     };
-  }, [isLayoutTracked, revokeActiveToken]);
+  }, [isLayoutTracked, requestGenerationIfNeeded, revokeActiveToken]);
 
   // Focus/canReport, inherited visibility, direct navigation focus/blur, and
   // AppState gate reporting and listener lifetime while preserving layout
@@ -132,9 +173,7 @@ export function useIOSBootRecoveryMainUILayout({
 
     if (!navigation) {
       updateVisibility(true);
-      return () => {
-        updateVisibility(false);
-      };
+      return () => updateVisibility(false);
     }
 
     if (
@@ -162,15 +201,16 @@ export function useIOSBootRecoveryMainUILayout({
 
   const handleLayout = useCallback(
     (event: IBootRecoveryLayoutEvent) => {
-      if (!isLayoutTracked) {
+      const state = trackingRef.current;
+      if (!isLayoutTracked || !state) {
         return;
       }
       const { width, height } = event.nativeEvent.layout;
       if (width > 0 && height > 0) {
-        hasRealLayoutRef.current = true;
+        state.hasLayout = true;
         reportIfReady();
       } else {
-        hasRealLayoutRef.current = false;
+        state.hasLayout = false;
         revokeActiveToken();
       }
     },

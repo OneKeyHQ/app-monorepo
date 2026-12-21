@@ -40,6 +40,7 @@ function PageProvider({
   fullPage,
   testID,
   backgroundColor,
+  reportIOSBootRecoveryReady,
   directFooter,
   onMounted,
   onUnmounted,
@@ -86,6 +87,7 @@ function PageProvider({
             fullPage={fullPage}
             testID={testID}
             backgroundColor={backgroundColor}
+            reportIOSBootRecoveryReady={reportIOSBootRecoveryReady}
             directFooter={directFooter}
           >
             {children}

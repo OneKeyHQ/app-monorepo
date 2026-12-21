@@ -51,6 +51,12 @@ export type IBasicPageProps = PropsWithChildren<
      * @default $bgApp
      */
     backgroundColor?: IStackProps['backgroundColor'];
+    /** @platform native
+     * @description Whether this page reports iOS boot recovery main UI readiness once laid out and focused.
+     * Set to false on loading-only placeholder pages (e.g. Suspense spinner fallbacks).
+     * @default true
+     */
+    reportIOSBootRecoveryReady?: boolean;
   } & IPageLifeCycle
 >;
 

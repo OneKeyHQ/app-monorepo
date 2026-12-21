@@ -1,6 +1,8 @@
 import { ReactNativeDeviceUtils } from '@onekeyfe/react-native-device-utils';
 import { NativeModules, Platform } from 'react-native';
 
+import platformEnv from '../../platformEnv';
+
 interface IOneKeyBootRecoveryNativeModule {
   markBackgroundRuntimeReady?(source: string): void;
   markRuntimeReadyWithGeneration?(generation: number, source: string): void;
@@ -61,13 +63,7 @@ function getIOSBootRecoveryModule():
 }
 
 function isBackgroundRuntime(): boolean {
-  return (
-    (
-      globalThis as typeof globalThis & {
-        __ONEKEY_RUNTIME_KIND__?: 'main' | 'background';
-      }
-    ).__ONEKEY_RUNTIME_KIND__ === 'background'
-  );
+  return Boolean(platformEnv.isNativeBackgroundThread);
 }
 
 const mainRuntimeGenerationCache = new WeakMap<
@@ -129,9 +125,17 @@ const BootRecovery = {
       if (cached) {
         return cached;
       }
-      const promise = fetchRuntimeGeneration(iosModule, 'main').catch(
-        () => null,
-      );
+      const promise = fetchRuntimeGeneration(iosModule, 'main')
+        .catch(() => null)
+        .then((generation) => {
+          if (typeof generation !== 'number' || generation <= 0) {
+            if (mainRuntimeGenerationCache.get(iosModule) === promise) {
+              mainRuntimeGenerationCache.delete(iosModule);
+            }
+            return null;
+          }
+          return generation;
+        });
       mainRuntimeGenerationCache.set(iosModule, promise);
       return promise;
     }

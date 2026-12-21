@@ -1,17 +1,6 @@
 describe('BootRecovery native compatibility bridge', () => {
-  const originalRuntimeKind = (
-    globalThis as typeof globalThis & {
-      __ONEKEY_RUNTIME_KIND__?: 'main' | 'background';
-    }
-  ).__ONEKEY_RUNTIME_KIND__;
-
   afterEach(() => {
     jest.resetModules();
-    (
-      globalThis as typeof globalThis & {
-        __ONEKEY_RUNTIME_KIND__?: 'main' | 'background';
-      }
-    ).__ONEKEY_RUNTIME_KIND__ = originalRuntimeKind;
   });
 
   function loadModule({
@@ -23,18 +12,18 @@ describe('BootRecovery native compatibility bridge', () => {
     iosNativeModule?: Record<string, jest.Mock>;
     runtimeKind?: 'main' | 'background';
   }) {
-    (
-      globalThis as typeof globalThis & {
-        __ONEKEY_RUNTIME_KIND__?: 'main' | 'background';
-      }
-    ).__ONEKEY_RUNTIME_KIND__ = runtimeKind;
-
     const deviceUtilsMock = {
       markBootSuccess: jest.fn(),
       setConsecutiveBootFailCount: jest.fn(),
       getAndClearRecoveryAction: jest.fn(async () => 'auto_repair'),
     };
 
+    jest.doMock('../../platformEnv', () => ({
+      __esModule: true,
+      default: {
+        isNativeBackgroundThread: runtimeKind === 'background',
+      },
+    }));
     jest.doMock('@onekeyfe/react-native-device-utils', () => ({
       ReactNativeDeviceUtils: deviceUtilsMock,
     }));
@@ -564,5 +553,31 @@ describe('BootRecovery native compatibility bridge', () => {
       'legacy_markBootSuccess',
       true,
     );
+  });
+
+  it('evicts failed or non-positive main runtime generation promises so a subsequent call retries and pins the first valid generation', async () => {
+    const iosMod = {
+      markMainUIReady: jest.fn(async () => true),
+      getRuntimeGenerationForRuntime: jest
+        .fn<Promise<number | null>, [string]>()
+        .mockRejectedValueOnce(new Error('bridge not ready'))
+        .mockResolvedValueOnce(0)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(6)
+        .mockResolvedValueOnce(7),
+    };
+    const { BootRecovery } = loadModule({
+      platformOS: 'ios',
+      iosNativeModule: iosMod,
+      runtimeKind: 'main',
+    });
+
+    expect(await BootRecovery.getRuntimeGeneration('main')).toBeNull();
+    expect(await BootRecovery.getRuntimeGeneration('main')).toBeNull();
+    expect(await BootRecovery.getRuntimeGeneration('main')).toBeNull();
+    expect(await BootRecovery.getRuntimeGeneration('main')).toBe(6);
+    // Once a positive generation is cached, subsequent calls reuse it.
+    expect(await BootRecovery.getRuntimeGeneration('main')).toBe(6);
+    expect(iosMod.getRuntimeGenerationForRuntime).toHaveBeenCalledTimes(4);
   });
 });

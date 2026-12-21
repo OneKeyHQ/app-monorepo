@@ -335,4 +335,67 @@ describe('BasicPage iOS boot recovery readiness', () => {
     expect(iosMod.revokeMainUIReady).toHaveBeenCalledTimes(2);
     expect(iosMod.revokeMainUIReady).toHaveBeenLastCalledWith(6, secondToken);
   });
+
+  it('opts out of readiness tracking and reporting when reportIOSBootRecoveryReady is false', async () => {
+    const iosMod = {
+      markMainUIReady: jest.fn(async () => true),
+      markMainUIReadyWithToken: jest.fn<
+        Promise<boolean>,
+        [number, string, boolean, string]
+      >(async () => true),
+      revokeMainUIReady: jest.fn<Promise<boolean>, [number, string]>(
+        async () => true,
+      ),
+      getRuntimeGeneration: jest.fn(async () => 9),
+    };
+    mockState.nativeModules = { OneKeyBootRecovery: iosMod };
+    const navigation = createMockNavigation(true);
+
+    const { rerender, unmount } = render(
+      <NavigationContext.Provider value={navigation as never}>
+        <BasicPage reportIOSBootRecoveryReady={false}>
+          <div>loading fallback</div>
+        </BasicPage>
+      </NavigationContext.Provider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(mockState.lastStackOnLayout).toBeUndefined();
+    expect(navigation.addListener).not.toHaveBeenCalled();
+    expect(mockAddAppStateListener).not.toHaveBeenCalled();
+    expect(iosMod.getRuntimeGeneration).not.toHaveBeenCalled();
+    expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
+
+    // Default actionable page still tracks and reports readiness.
+    rerender(
+      <NavigationContext.Provider value={navigation as never}>
+        <BasicPage>
+          <div>actionable page</div>
+        </BasicPage>
+      </NavigationContext.Provider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(typeof mockState.lastStackOnLayout).toBe('function');
+
+    act(() => {
+      mockState.lastStackOnLayout?.({
+        nativeEvent: { layout: { width: 390, height: 844 } },
+      });
+    });
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledWith(
+      9,
+      'BasicPage',
+      true,
+      expect.stringMatching(/^BasicPage#/),
+    );
+
+    unmount();
+  });
 });

@@ -29,6 +29,13 @@ const mockAddEventListener = jest.fn(
   },
 );
 
+jest.mock('../../platformEnv', () => ({
+  __esModule: true,
+  default: {
+    isNativeBackgroundThread: false,
+  },
+}));
+
 jest.mock('@onekeyfe/react-native-device-utils', () => ({
   ReactNativeDeviceUtils: {
     markBootSuccess: jest.fn(),
@@ -701,6 +708,253 @@ describe('useIOSBootRecoveryMainUILayout', () => {
     unmount();
     expect(iosMod.revokeMainUIReady).toHaveBeenCalledTimes(2);
     expect(iosMod.revokeMainUIReady).toHaveBeenLastCalledWith(15, secondToken);
+  });
+
+  it('retries once on the same mount when initial generation fails after positive layout while visible, and pins the successful generation', async () => {
+    let rejectFirstGeneration!: (err: Error) => void;
+    const iosMod = {
+      markMainUIReady: jest.fn(async () => true),
+      markMainUIReadyWithToken: jest.fn<
+        Promise<boolean>,
+        [number, string, boolean, string]
+      >(async () => true),
+      revokeMainUIReady: jest.fn<Promise<boolean>, [number, string]>(
+        async () => true,
+      ),
+      getRuntimeGeneration: jest
+        .fn<Promise<number | null>, []>()
+        .mockImplementationOnce(
+          () =>
+            new Promise<number | null>((_resolve, reject) => {
+              rejectFirstGeneration = reject;
+            }),
+        )
+        .mockResolvedValueOnce(17)
+        .mockResolvedValueOnce(18),
+    };
+    mockState.nativeModules = { OneKeyBootRecovery: iosMod };
+
+    const { result, unmount } = renderHook(() =>
+      useIOSBootRecoveryMainUILayout({
+        source: 'BasicPage',
+        enabled: true,
+        canReport: true,
+      }),
+    );
+
+    // Positive layout arrives while initial generation request is still in flight.
+    act(() => {
+      result.current?.({
+        nativeEvent: { layout: { width: 390, height: 844 } },
+      });
+    });
+    expect(iosMod.getRuntimeGeneration).toHaveBeenCalledTimes(1);
+    expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
+
+    // First request rejects; hook immediately performs its bounded retry and reports.
+    await act(async () => {
+      rejectFirstGeneration(new Error('transient bridge failure'));
+      for (let i = 0; i < 6; i += 1) {
+        await Promise.resolve();
+      }
+    });
+
+    expect(iosMod.getRuntimeGeneration).toHaveBeenCalledTimes(2);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+    const token = iosMod.markMainUIReadyWithToken.mock.calls[0][3];
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledWith(
+      17,
+      'BasicPage',
+      true,
+      token,
+    );
+
+    // Foreground active reuses pinned generation 17 without re-fetching.
+    act(() => {
+      emitAppState('active');
+    });
+    expect(iosMod.getRuntimeGeneration).toHaveBeenCalledTimes(2);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(2);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenLastCalledWith(
+      17,
+      'BasicPage',
+      true,
+      token,
+    );
+
+    unmount();
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledWith(17, token);
+  });
+
+  it('bounds automatic retry to a single attempt when generation keeps returning null/0 to prevent infinite loops', async () => {
+    let resolveFirst!: (value: number | null) => void;
+    const iosMod = {
+      markMainUIReady: jest.fn(async () => true),
+      markMainUIReadyWithToken: jest.fn<
+        Promise<boolean>,
+        [number, string, boolean, string]
+      >(async () => true),
+      revokeMainUIReady: jest.fn<Promise<boolean>, [number, string]>(
+        async () => true,
+      ),
+      getRuntimeGeneration: jest
+        .fn<Promise<number | null>, []>()
+        .mockImplementationOnce(
+          () =>
+            new Promise<number | null>((resolve) => {
+              resolveFirst = resolve;
+            }),
+        )
+        .mockResolvedValueOnce(0)
+        .mockResolvedValueOnce(21),
+    };
+    mockState.nativeModules = { OneKeyBootRecovery: iosMod };
+
+    const { result, unmount } = renderHook(() =>
+      useIOSBootRecoveryMainUILayout({
+        source: 'AppStateLock',
+        enabled: true,
+        canReport: true,
+      }),
+    );
+
+    act(() => {
+      result.current?.({
+        nativeEvent: { layout: { width: 390, height: 844 } },
+      });
+    });
+
+    await act(async () => {
+      resolveFirst(null);
+      for (let i = 0; i < 6; i += 1) {
+        await Promise.resolve();
+      }
+    });
+
+    // Initial request (null) + 1 bounded retry (0) = 2 calls total, no infinite loop.
+    expect(iosMod.getRuntimeGeneration).toHaveBeenCalledTimes(2);
+    expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
+
+    // A later explicit signal (e.g. AppState active) can still recover.
+    await act(async () => {
+      emitAppState('active');
+      for (let i = 0; i < 4; i += 1) {
+        await Promise.resolve();
+      }
+    });
+    expect(iosMod.getRuntimeGeneration).toHaveBeenCalledTimes(3);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenLastCalledWith(
+      21,
+      'AppStateLock',
+      true,
+      expect.stringMatching(/^AppStateLock#/),
+    );
+
+    unmount();
+  });
+
+  it('does not retry or report when initial generation fails after blur or unmount', async () => {
+    let resolveFirst!: (value: number | null) => void;
+    const iosMod = {
+      markMainUIReady: jest.fn(async () => true),
+      markMainUIReadyWithToken: jest.fn<
+        Promise<boolean>,
+        [number, string, boolean, string]
+      >(async () => true),
+      revokeMainUIReady: jest.fn<Promise<boolean>, [number, string]>(
+        async () => true,
+      ),
+      getRuntimeGeneration: jest
+        .fn<Promise<number | null>, []>()
+        .mockImplementationOnce(
+          () =>
+            new Promise<number | null>((resolve) => {
+              resolveFirst = resolve;
+            }),
+        )
+        .mockResolvedValueOnce(25),
+    };
+    mockState.nativeModules = { OneKeyBootRecovery: iosMod };
+
+    const { result, rerender, unmount } = renderHook(
+      ({ canReport }: { canReport: boolean }) =>
+        useIOSBootRecoveryMainUILayout({
+          source: 'BasicPage',
+          enabled: true,
+          canReport,
+        }),
+      { initialProps: { canReport: true } },
+    );
+
+    act(() => {
+      result.current?.({
+        nativeEvent: { layout: { width: 390, height: 844 } },
+      });
+    });
+
+    // Blur before initial generation settles.
+    rerender({ canReport: false });
+
+    await act(async () => {
+      resolveFirst(null);
+      for (let i = 0; i < 6; i += 1) {
+        await Promise.resolve();
+      }
+    });
+
+    expect(iosMod.getRuntimeGeneration).toHaveBeenCalledTimes(1);
+    expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
+    expect(iosMod.revokeMainUIReady).not.toHaveBeenCalled();
+
+    // Unmount race: reject after unmount must not retry or report.
+    unmount();
+    let rejectAfterUnmount!: (err: Error) => void;
+    const iosMod2 = {
+      markMainUIReady: jest.fn(async () => true),
+      markMainUIReadyWithToken: jest.fn<
+        Promise<boolean>,
+        [number, string, boolean, string]
+      >(async () => true),
+      revokeMainUIReady: jest.fn<Promise<boolean>, [number, string]>(
+        async () => true,
+      ),
+      getRuntimeGeneration: jest
+        .fn<Promise<number | null>, []>()
+        .mockImplementationOnce(
+          () =>
+            new Promise<number | null>((_resolve, reject) => {
+              rejectAfterUnmount = reject;
+            }),
+        )
+        .mockResolvedValueOnce(26),
+    };
+    mockState.nativeModules = { OneKeyBootRecovery: iosMod2 };
+
+    const second = renderHook(() =>
+      useIOSBootRecoveryMainUILayout({
+        source: 'BasicPage',
+        enabled: true,
+        canReport: true,
+      }),
+    );
+    act(() => {
+      second.result.current?.({
+        nativeEvent: { layout: { width: 390, height: 844 } },
+      });
+    });
+    second.unmount();
+
+    await act(async () => {
+      rejectAfterUnmount(new Error('late failure'));
+      for (let i = 0; i < 6; i += 1) {
+        await Promise.resolve();
+      }
+    });
+
+    expect(iosMod2.getRuntimeGeneration).toHaveBeenCalledTimes(1);
+    expect(iosMod2.markMainUIReadyWithToken).not.toHaveBeenCalled();
+    expect(iosMod2.revokeMainUIReady).not.toHaveBeenCalled();
   });
 
   it('returns undefined on non-native platforms', () => {

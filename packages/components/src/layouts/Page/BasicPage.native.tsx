@@ -49,6 +49,7 @@ export function BasicPage({
   children,
   testID,
   backgroundColor,
+  reportIOSBootRecoveryReady = true,
 }: IBasicPageProps) {
   const { layout, onPageLayout } = useIPadModalPageSizeChange();
   const isIpadModalPage = useIsIpadModalPage();
@@ -58,7 +59,10 @@ export function BasicPage({
     BootRecovery.isIOSLifecycleCoordinatorAvailable();
   const handleBootRecoveryLayout = useIOSBootRecoveryMainUILayout({
     source: 'BasicPage',
-    enabled: isIOSBootRecoveryAvailable && Boolean(navigation),
+    enabled:
+      isIOSBootRecoveryAvailable &&
+      reportIOSBootRecoveryReady &&
+      Boolean(navigation),
     navigation,
   });
 

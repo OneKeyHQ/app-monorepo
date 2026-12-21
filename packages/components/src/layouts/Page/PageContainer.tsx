@@ -14,6 +14,7 @@ export function PageContainer({
   fullPage,
   testID,
   backgroundColor,
+  reportIOSBootRecoveryReady,
   directFooter,
 }: IPageProps) {
   const { scrollEnabled, scrollProps } = useContext(PageContext);
@@ -25,6 +26,7 @@ export function PageContainer({
           fullPage={fullPage}
           testID={testID}
           backgroundColor={backgroundColor}
+          reportIOSBootRecoveryReady={reportIOSBootRecoveryReady}
         >
           {scrollEnabled ? (
             <ScrollView {...scrollProps}>{children}</ScrollView>
@@ -39,6 +41,7 @@ export function PageContainer({
       fullPage,
       testID,
       backgroundColor,
+      reportIOSBootRecoveryReady,
       scrollEnabled,
       scrollProps,
       children,

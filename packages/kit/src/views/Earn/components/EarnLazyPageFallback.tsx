@@ -24,7 +24,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
  */
 export function EarnLazyPageFallback() {
   return (
-    <Page>
+    <Page reportIOSBootRecoveryReady={false}>
       {platformEnv.isNativeIOS26Plus ? <Page.Header headerShown /> : null}
       <Page.Body>
         <Stack flex={1} alignItems="center" justifyContent="center">
