@@ -22,6 +22,7 @@ const NOON = new Date(2026, 11, 10, 12).getTime();
 let mockTrades: ISwapTxHistory[] = [];
 let mockLimitOrders: IFetchLimitOrderRes[] = [];
 let mockShowLimitOrders = true;
+let mockIsNativeIOS = false;
 // The app hands the same intl and navigation objects to every render.
 const mockIntl = { formatMessage: ({ id }: { id: string }) => id };
 const mockNavigation = {};
@@ -42,6 +43,14 @@ function writeLimitOrders(orders: IFetchLimitOrderRes[]) {
   });
 }
 
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: {
+    get isNativeIOS() {
+      return mockIsNativeIOS;
+    },
+  },
+}));
 jest.mock('@onekeyhq/components', () => {
   const Stack = ({ children }: { children?: ReactNode }) => (
     <div>{children}</div>
@@ -50,6 +59,8 @@ jest.mock('@onekeyhq/components', () => {
   return {
     Empty: () => <div>empty</div>,
     Heading: Stack,
+    Illustration: Stack,
+    SizableText: Stack,
     Skeleton: Stack,
     Stack,
     XStack: Stack,
@@ -57,22 +68,27 @@ jest.mock('@onekeyhq/components', () => {
     useSafeAreaInsets: () => ({ bottom: 0 }),
     SectionList: ({
       sections,
+      scrollEnabled = true,
       renderItem,
       renderSectionHeader,
       ListEmptyComponent,
     }: {
       sections: ISection[];
+      scrollEnabled?: boolean;
       renderItem: (info: { item: unknown }) => ReactNode;
       renderSectionHeader: (info: { section: ISection }) => ReactNode;
       ListEmptyComponent: ReactNode;
     }) =>
       sections.length
         ? sections.map((section) => (
-            <section key={section.title}>
+            <section key={section.title} data-scroll-enabled={scrollEnabled}>
               {renderSectionHeader({ section })}
-              {section.data.map((item, index) => (
-                <div key={index}>{renderItem({ item })}</div>
-              ))}
+              {/* A disabled virtual list cannot advance its initial window. */}
+              {section.data
+                .slice(0, scrollEnabled ? undefined : 10)
+                .map((item, index) => (
+                  <div key={index}>{renderItem({ item })}</div>
+                ))}
             </section>
           ))
         : ListEmptyComponent,
@@ -83,7 +99,7 @@ jest.mock('react-intl', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/components/ListItem', () => ({}));
 jest.mock('@onekeyhq/kit/src/components/NotificationEnableAlert', () => ({
-  NotificationEnableAlert: () => null,
+  NotificationEnableAlert: () => <div>history alert</div>,
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
@@ -170,6 +186,7 @@ const sections = () =>
 
 describe('SwapMarketHistoryList', () => {
   beforeEach(() => {
+    mockIsNativeIOS = false;
     mockShowLimitOrders = true;
     mockTrades = [
       trade('pending', NOON - 2 * DAY, ESwapTxHistoryStatus.PENDING),
@@ -182,6 +199,86 @@ describe('SwapMarketHistoryList', () => {
       limitOrder('expired', NOON - DAY, ESwapLimitOrderStatus.EXPIRED),
     ];
     mockTradeRowRender.mockClear();
+  });
+
+  it('renders the full embedded iOS history without a nested list', () => {
+    mockIsNativeIOS = true;
+    mockTrades = Array.from({ length: 300 }, (_, index) =>
+      trade(`trade-${index}`, NOON - index, ESwapTxHistoryStatus.SUCCESS),
+    );
+    const onLimitOrderPress = jest.fn();
+    render(
+      <SwapMarketHistoryList
+        isEmbeddedTab
+        onLimitOrderPress={onLimitOrderPress}
+        clearScope="swap"
+      />,
+    );
+    expect(screen.getAllByText(/^trade-/)).toHaveLength(300);
+    expect(screen.getByText('trade-299').closest('section')).toBeNull();
+    expect(screen.getAllByText('history alert')).toHaveLength(1);
+    expect(screen.getAllByText('clear swap icon')).toHaveLength(1);
+    fireEvent.click(screen.getByText('expired'));
+    expect(onLimitOrderPress).toHaveBeenCalledWith(mockLimitOrders[2]);
+    mockTradeRowRender.mockClear();
+    writeLimitOrders(mockLimitOrders.map((order) => ({ ...order })));
+    expect(mockTradeRowRender).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes iOS trades created together without swap order IDs', () => {
+    mockIsNativeIOS = true;
+    mockTrades = ['provider-a', 'provider-b', undefined, undefined].map(
+      (orderId) => {
+        const item = trade('', NOON, ESwapTxHistoryStatus.SUCCESS);
+        delete item.swapInfo.orderId;
+        item.txInfo.orderId = orderId;
+        return item;
+      },
+    );
+    const errors = jest.spyOn(console, 'error');
+    try {
+      render(<SwapMarketHistoryList isEmbeddedTab />);
+      expect(mockTradeRowRender).toHaveBeenCalledTimes(4);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it('keeps pending stocks and their clear action in the embedded iOS tab', () => {
+    mockIsNativeIOS = true;
+    mockTrades[0].baseInfo.fromToken.isStock = true;
+    const view = render(
+      <SwapMarketHistoryList
+        isEmbeddedTab
+        protocol={EProtocolOfExchange.STOCK}
+        clearScope="stock"
+      />,
+    );
+    expect(screen.getByText('pending').closest('section')).toBeNull();
+    expect(screen.queryByText('late')).toBeNull();
+    expect(screen.getAllByText('clear stock icon')).toHaveLength(1);
+    mockTrades = [];
+    view.rerender(
+      <SwapMarketHistoryList
+        isEmbeddedTab
+        protocol={EProtocolOfExchange.STOCK}
+      />,
+    );
+    expect(screen.queryByText('pending')).toBeNull();
+    expect(screen.queryByText('history alert')).toBeNull();
+    expect(screen.queryByText('clear stock icon')).toBeNull();
+  });
+
+  it('keeps standalone iOS and non-iOS history scrollable', () => {
+    mockIsNativeIOS = true;
+    const view = render(<SwapMarketHistoryList />);
+    const scrollEnabled = () =>
+      screen.getByText('late').closest('section')?.dataset.scrollEnabled;
+    expect(scrollEnabled()).toBe('true');
+    mockIsNativeIOS = false;
+    view.rerender(<SwapMarketHistoryList isEmbeddedTab />);
+    expect(scrollEnabled()).toBe('true');
   });
 
   it('puts finished limit orders among the trades of their day', () => {

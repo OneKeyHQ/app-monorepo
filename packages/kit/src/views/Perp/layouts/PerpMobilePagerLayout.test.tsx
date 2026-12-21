@@ -213,7 +213,10 @@ jest.mock('@onekeyhq/components', () => {
     GlassButtonCapsule: Stack,
     Icon: Stack,
     ScrollView: Stack,
-    SizableText: Stack,
+    getFontSize: (size: string) => (size === '$headingSm' ? 14 : 12),
+    SizableText: ({ children, size }: PropsWithChildren<{ size?: string }>) => (
+      <span data-size={size}>{children}</span>
+    ),
     Spinner: () => <div data-testid="preview" />,
     usePageWidth: () => 400,
     useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
@@ -351,7 +354,7 @@ jest.mock('../components/PerpMobileChartPanel', () => ({
   PerpMobileChartPanel: () => null,
 }));
 jest.mock('../components/PerpMobileNetworkAlert', () => ({
-  PerpMobileNetworkAlert: () => null,
+  PerpMobileNetworkAlert: () => <div data-testid="network-alert" />,
 }));
 jest.mock('../components/PerpMobileTopChartProvider', () => ({
   PerpMobileTopChartProvider: ({
@@ -374,7 +377,9 @@ jest.mock('../components/PerpsRecallBanner', () => ({
     return <div data-testid="recall-banner" />;
   },
 }));
-jest.mock('../components/PerpTips', () => ({ PerpTips: () => null }));
+jest.mock('../components/PerpTips', () => ({
+  PerpTips: () => <div data-testid="campaign-banner" />,
+}));
 jest.mock('../components/TradingPanel/PerpTradingPanel', () => ({
   PerpTradingPanel: () => null,
 }));
@@ -546,12 +551,19 @@ afterEach(() => {
   mockUnderlineX = undefined;
 });
 
-it('measures recall impressions inside the clipped pager below the ticker', () => {
+it('keeps the campaign banner above the ticker and measures recall inside the pager', () => {
   mockFocusedTab = ETabName.Positions;
   const view = render(<PerpMobilePagerLayout />);
   const viewport = mockBannerViewport.current;
+  const banner = view.getByTestId('campaign-banner');
+  const ticker = view.getByTestId('ticker');
+  expect(banner.compareDocumentPosition(ticker)).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+  expect(viewport?.contains(banner)).toBe(false);
+  expect(viewport?.contains(ticker)).toBe(false);
+  expect(viewport?.contains(view.getByTestId('network-alert'))).toBe(true);
   expect(viewport?.contains(view.getByTestId('recall-banner'))).toBe(true);
-  expect(viewport?.contains(view.getByTestId('ticker'))).toBe(false);
   expect(viewport?.style.overflow).toBe('hidden');
 });
 
@@ -593,7 +605,10 @@ it('previews first visits and hidden orders without mounting or activating the d
 
   pressNativeTab(ETabName.Balances);
   expect(mockJump).toHaveBeenLastCalledWith(ETabName.Balances);
-  expect(mockPager.nativeTabBar?.selectedKey).toBe(ETabName.Positions);
+  expect(mockPager.nativeTabBar).toMatchObject({
+    selectedKey: ETabName.Positions,
+    style: { fontSize: 14 },
+  });
   expect(balances.queryByRole('button')).toBeNull();
 
   selectTab(ETabName.OpenOrders, 1);
@@ -670,6 +685,11 @@ it('keeps the native underline on scroll progress while selection events update 
     marketTabs().filter((tab) => tab.getAttribute('aria-selected') === 'true');
   const info = view.getByTestId('perp-market-tab-info');
   const data = view.getByTestId('perp-market-tab-funding');
+  for (const tab of marketTabs()) {
+    expect(tab.querySelector('[data-size]')?.getAttribute('data-size')).toBe(
+      '$headingSm',
+    );
+  }
   act(() =>
     marketTabs().forEach((tab, index) => {
       const id = tab.getAttribute('data-testid') ?? '';

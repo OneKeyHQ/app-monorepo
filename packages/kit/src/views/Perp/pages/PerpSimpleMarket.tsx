@@ -84,6 +84,7 @@ import { PerpsProviderMirror } from '../PerpsProviderMirror';
 import { PerpSimplePairContext } from '../PerpTabLayout/perpTabLayoutState';
 import { getSimpleChartDisplayPerformance } from '../utils/simpleChart';
 import { simplePrice, simpleUsd } from '../utils/simpleDisplay';
+import { getFundingRateTextColor } from '../utils/styleUtils';
 
 import type { ISimpleChartPerformance } from '../utils/simpleChart';
 import type { RouteProp } from '@react-navigation/native';
@@ -451,9 +452,14 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
 });
 
 function formatSimpleFundingRate(rate?: string) {
-  return rate && Number.isFinite(Number(rate))
-    ? `${(Number(rate) * 100).toFixed(4)}%`
-    : '--';
+  const numericRate = Number(rate);
+  if (!rate || !Number.isFinite(numericRate)) {
+    return { value: '--', valueColor: '$text' } as const;
+  }
+  return {
+    value: `${(numericRate * 100).toFixed(4)}%`,
+    valueColor: getFundingRateTextColor(numericRate),
+  } as const;
 }
 
 function SimpleMarketMetricsContent({
@@ -480,7 +486,7 @@ function SimpleMarketMetricsContent({
       label: intl.formatMessage({
         id: ETranslations.perp_position_funding,
       }),
-      value: formatSimpleFundingRate(
+      ...formatSimpleFundingRate(
         hasMarketData ? assetCtx?.fundingRate : undefined,
       ),
     },
@@ -527,8 +533,8 @@ function SimpleMarketMetricsContent({
   ];
   return (
     <YStack gap="$3">
-      {items.map(({ label, value }) => (
-        <SimpleValue key={label} compact label={label} value={value} />
+      {items.map((item) => (
+        <SimpleValue key={item.label} compact {...item} />
       ))}
     </YStack>
   );
@@ -546,6 +552,7 @@ const SimpleMarketMetrics = memo(function SimpleMarketMetrics({
   fundingRate?: string;
 }) {
   const intl = useIntl();
+  const funding = formatSimpleFundingRate(fundingRate);
   const dialog = useInPageDialog();
   const dialogRef = useRef<ReturnType<typeof dialog.show> | undefined>(
     undefined,
@@ -611,8 +618,12 @@ const SimpleMarketMetrics = memo(function SimpleMarketMetrics({
       >
         {intl.formatMessage({ id: ETranslations.perp_position_funding })}
       </SizableText>
-      <SizableText size="$bodySmMedium" numberOfLines={1}>
-        {formatSimpleFundingRate(fundingRate)}
+      <SizableText
+        size="$bodySmMedium"
+        numberOfLines={1}
+        color={funding.valueColor}
+      >
+        {funding.value}
       </SizableText>
       <Icon
         ml="auto"
