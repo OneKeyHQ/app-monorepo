@@ -461,6 +461,7 @@ const SwapMainLoad = ({
     undefined,
   );
   const {
+    captureTwapReviewInput,
     preSwapStepsStart,
     preSwapBeforeStepActions,
     rebuildSwapWithSlippage,
@@ -470,6 +471,7 @@ const SwapMainLoad = ({
     invalidateSwapReview,
     markCurrentGasAccountReviewSubmitted,
   } = useSwapBuildTx({
+    isFocused,
     reviewAnalyticsRef,
     onSwapBroadcast,
     // Order attribution must not change the quote's provider pool.
@@ -2519,6 +2521,7 @@ const SwapMainLoad = ({
     if (swapTypeSwitch === ESwapTabSwitchType.TWAP) {
       return (
         <SwapTwapContainer
+          captureReviewInput={captureTwapReviewInput}
           pageType={pageType}
           storeName={storeName}
           onSelectToken={onSelectToken}
@@ -2647,6 +2650,7 @@ const SwapMainLoad = ({
       />
     );
   }, [
+    captureTwapReviewInput,
     showThirdPartyNotice,
     swapTypeSwitch,
     marketStockTrade,

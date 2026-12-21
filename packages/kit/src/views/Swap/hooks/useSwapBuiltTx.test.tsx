@@ -45,12 +45,19 @@ import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
 import {
   ProviderJotaiContextSwap,
+  buildSwapInputAmountDraft,
   swapFromTokenAmountAtom,
+  swapInputAmountDraftsAtom,
   swapQuoteActionLockAtom,
   swapQuoteListAtom,
   swapRecentTokenPairSelectionAtom,
   swapStepNetFeeLevelAtom,
   swapStepsAtom,
+  swapToAnotherAccountAddressAtom,
+  swapToTokenAmountAtom,
+  swapTwapIntervalSecondsAtom,
+  swapTwapNumberOfPartsAtom,
+  swapTwapPriceProtectionPercentAtom,
   swapTypeSwitchAtom,
 } from '../../../states/jotai/contexts/swap';
 import { buildSwapReviewState } from '../utils/buildSwapReviewState';
@@ -179,8 +186,12 @@ const quote: IFetchQuoteResult = {
 };
 let mockSelectedQuote = quote;
 let mockGasAccountEnabled = false;
-let mockFromAccountId = 'hd-repro--0';
-let mockToAccountId = 'hd-repro--0';
+let mockFromAccountId: string | undefined = 'hd-repro--0';
+let mockToAccountId: string | undefined = 'hd-repro--0';
+let mockRecipientSettings = {
+  swapToAnotherAccountSwitchOn: false,
+  swapEnableRecipientAddress: true,
+};
 const watchOnlyAccountId =
   'watching--60--0x0000000000000000000000000000000000000002';
 
@@ -208,7 +219,16 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
     jest.fn(),
   ],
   useCurrencyPersistAtom: () => [{ currencyMap: {} }],
-  useSettingsAtom: () => [{}, jest.fn()],
+  useSettingsAtom: () => [
+    mockRecipientSettings,
+    (
+      update: (
+        prev: typeof mockRecipientSettings,
+      ) => typeof mockRecipientSettings,
+    ) => {
+      mockRecipientSettings = update(mockRecipientSettings);
+    },
+  ],
   useInAppNotificationAtom: () => [mockNotificationState, mockSetNotification],
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings', () => ({
@@ -374,14 +394,20 @@ function renderExecutionReview({
       {children}
     </ProviderJotaiContextSwap>
   );
+  const isFocusedRef = { current: true };
   const hook = renderHook(
-    () => useSwapBuildTx({ onSwapBroadcast, buildTxSource }),
+    () =>
+      useSwapBuildTx({
+        onSwapBroadcast,
+        buildTxSource,
+        isFocused: isFocusedRef.current,
+      }),
     {
       wrapper: Wrapper,
     },
   );
   hook.result.current.beginSwapReview();
-  return { ...hook, store, onSwapBroadcast };
+  return { ...hook, store, onSwapBroadcast, isFocusedRef };
 }
 
 describe('useSwapBuildTx confirmed execution ownership', () => {
@@ -422,6 +448,233 @@ describe('useSwapBuildTx confirmed execution ownership', () => {
     mockSaveSendHistory.mockClear();
     mockGenerateSwapHistory.mockClear();
     mockNavigateTxConfirm.mockReset();
+  });
+
+  describe('TWAP review input', () => {
+    const recipient = {
+      address: '0x1111111111111111111111111111111111111111',
+      networkId: fromToken.networkId,
+      accountInfo: undefined,
+    };
+
+    function reviewTwap() {
+      mockSelectedQuote = {
+        ...quote,
+        protocol: EProtocolOfExchange.TWAP,
+        toTokenInfo: { ...toToken, networkId: fromToken.networkId },
+      };
+      mockRecipientSettings.swapToAnotherAccountSwitchOn = true;
+      const { result, store, rerender, unmount, isFocusedRef } =
+        renderExecutionReview({ reviewQuote: mockSelectedQuote });
+      act(() => {
+        store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.TWAP);
+        store.set(swapFromTokenAmountAtom(), { value: '1', isInput: true });
+        store.set(swapToTokenAmountAtom(), { value: '2', isInput: false });
+        store.set(swapToAnotherAccountAddressAtom(), recipient);
+      });
+      const { consumeInput: consume } = result.current.captureTwapReviewInput(
+        recipient.address,
+      );
+      return { store, consume, rerender, unmount, isFocusedRef, result };
+    }
+
+    afterEach(() => {
+      mockSelectedQuote = quote;
+      mockRecipientSettings.swapToAnotherAccountSwitchOn = false;
+    });
+
+    it('clears the submitted recipient and amounts without hiding the entry', () => {
+      const { store, consume } = reviewTwap();
+      expect(store.get(swapToAnotherAccountAddressAtom())).toBe(recipient);
+      act(consume);
+      expect(mockRecipientSettings).toEqual({
+        swapToAnotherAccountSwitchOn: false,
+        swapEnableRecipientAddress: true,
+      });
+      expect(store.get(swapFromTokenAmountAtom()).value).toBe('');
+      expect(store.get(swapToTokenAmountAtom()).value).toBe('');
+      // Another entry turning the switch back on must not revive the address.
+      expect(store.get(swapToAnotherAccountAddressAtom())).toEqual({
+        address: undefined,
+        networkId: undefined,
+        accountInfo: undefined,
+      });
+    });
+
+    it('resets the shared switch only when the cleared form regains focus', () => {
+      const { store, consume, isFocusedRef, rerender } = reviewTwap();
+      isFocusedRef.current = false;
+      rerender();
+      act(consume);
+      expect(
+        store.get(swapToAnotherAccountAddressAtom()).address,
+      ).toBeUndefined();
+      expect(mockRecipientSettings.swapToAnotherAccountSwitchOn).toBe(true);
+      isFocusedRef.current = true;
+      rerender();
+      expect(mockRecipientSettings.swapToAnotherAccountSwitchOn).toBe(false);
+    });
+
+    it('keeps a new recipient selected before the form regains focus', () => {
+      const { store, consume, isFocusedRef, rerender } = reviewTwap();
+      isFocusedRef.current = false;
+      rerender();
+      act(consume);
+      act(() => store.set(swapToAnotherAccountAddressAtom(), { ...recipient }));
+      isFocusedRef.current = true;
+      rerender();
+      expect(mockRecipientSettings.swapToAnotherAccountSwitchOn).toBe(true);
+      expect(store.get(swapToAnotherAccountAddressAtom())).toEqual(recipient);
+    });
+
+    it('clears the submitted draft when another Swap opens on the default account', () => {
+      mockToAccountId = 'hd-repro--1';
+      const { store, consume, isFocusedRef, rerender } = reviewTwap();
+      isFocusedRef.current = false;
+      // Opening the wallet Swap modal resets the shared switch and resolves
+      // the TO account back to the sender without editing this TWAP draft.
+      mockRecipientSettings.swapToAnotherAccountSwitchOn = false;
+      mockToAccountId = mockFromAccountId;
+      rerender();
+      act(consume);
+      expect(store.get(swapFromTokenAmountAtom()).value).toBe('');
+      expect(store.get(swapToTokenAmountAtom()).value).toBe('');
+      mockRecipientSettings.swapToAnotherAccountSwitchOn = true;
+      rerender();
+      expect(
+        store.get(swapToAnotherAccountAddressAtom()).address,
+      ).toBeUndefined();
+    });
+
+    it('clears only the submitted TWAP draft after resolving the account on return from Stock', () => {
+      const { store, consume, rerender } = reviewTwap();
+      const draft = buildSwapInputAmountDraft({
+        fromTokenAmount: store.get(swapFromTokenAmountAtom()),
+        toTokenAmount: store.get(swapToTokenAmountAtom()),
+      });
+      if (!draft) throw new OneKeyLocalError('Expected a TWAP draft');
+      const stockInput = { value: '7', isInput: true };
+      act(() => {
+        store.set(swapInputAmountDraftsAtom(), {
+          [ESwapTabSwitchType.TWAP]: draft,
+        });
+        store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.STOCK);
+        store.set(swapFromTokenAmountAtom(), stockInput);
+      });
+      act(consume);
+      expect(store.get(swapFromTokenAmountAtom())).toBe(stockInput);
+      expect(store.get(swapToAnotherAccountAddressAtom())).toBe(recipient);
+      expect(mockRecipientSettings.swapToAnotherAccountSwitchOn).toBe(true);
+      const payerId = mockFromAccountId;
+      mockFromAccountId = undefined;
+      act(() => {
+        store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.TWAP);
+        store.set(swapFromTokenAmountAtom(), draft.fromTokenAmount);
+        store.set(swapToTokenAmountAtom(), draft.toTokenAmount);
+        store.set(swapInputAmountDraftsAtom(), {});
+      });
+      expect(store.get(swapFromTokenAmountAtom())).toBe(draft.fromTokenAmount);
+      mockFromAccountId = payerId;
+      rerender();
+      expect(store.get(swapFromTokenAmountAtom()).value).toBe('');
+      expect(
+        store.get(swapToAnotherAccountAddressAtom()).address,
+      ).toBeUndefined();
+      expect(mockRecipientSettings.swapToAnotherAccountSwitchOn).toBe(false);
+    });
+
+    it('preserves a newer shared recipient selection in another extension window', () => {
+      const previous = platformEnv.isExtensionUi;
+      platformEnv.isExtensionUi = true;
+      try {
+        const { store, consume, rerender } = reviewTwap();
+        mockRecipientSettings = { ...mockRecipientSettings };
+        rerender();
+        act(consume);
+        expect(mockRecipientSettings.swapToAnotherAccountSwitchOn).toBe(true);
+        expect(
+          store.get(swapToAnotherAccountAddressAtom()).address,
+        ).toBeUndefined();
+      } finally {
+        platformEnv.isExtensionUi = previous;
+      }
+    });
+
+    type IReview = ReturnType<typeof reviewTwap>;
+    it.each<[string, (review: IReview) => void]>([
+      [
+        'reselecting the same recipient',
+        ({ store }) => {
+          store.set(swapToAnotherAccountAddressAtom(), { ...recipient });
+        },
+      ],
+      [
+        'editing the amount',
+        ({ store }) => {
+          store.set(swapFromTokenAmountAtom(), { value: '3', isInput: true });
+        },
+      ],
+      [
+        'switching accounts',
+        ({ rerender }) => {
+          mockFromAccountId = 'hd-repro--1';
+          rerender();
+        },
+      ],
+      [
+        'changing the buy token',
+        ({ rerender }) => {
+          mockSelectedQuote = {
+            ...mockSelectedQuote,
+            toTokenInfo: {
+              ...mockSelectedQuote.toTokenInfo,
+              contractAddress: '0x2222222222222222222222222222222222222222',
+            },
+          };
+          rerender();
+        },
+      ],
+      [
+        'switching tabs',
+        ({ store }) => {
+          store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+        },
+      ],
+      [
+        'changing the interval',
+        ({ store }) => {
+          store.set(swapTwapIntervalSecondsAtom(), (v) => v + 60);
+        },
+      ],
+      [
+        'changing the part count',
+        ({ store }) => {
+          store.set(swapTwapNumberOfPartsAtom(), (v) => v + 1);
+        },
+      ],
+      [
+        'changing price protection',
+        ({ store }) => {
+          store.set(swapTwapPriceProtectionPercentAtom(), (v) => v + 1);
+        },
+      ],
+      [
+        'reopening review',
+        ({ result }) => {
+          result.current.captureTwapReviewInput(recipient.address);
+        },
+      ],
+      ['leaving the form', ({ unmount }) => unmount()],
+    ])('preserves the next draft on late success after %s', (_, change) => {
+      const review = reviewTwap();
+      const { store, consume } = review;
+      act(() => change(review));
+      const amount = store.get(swapFromTokenAmountAtom());
+      act(consume);
+      expect(store.get(swapFromTokenAmountAtom())).toBe(amount);
+      expect(store.get(swapToAnotherAccountAddressAtom())).toEqual(recipient);
+      expect(mockRecipientSettings.swapToAnotherAccountSwitchOn).toBe(true);
+    });
   });
 
   describe('XMR Swap Review', () => {
