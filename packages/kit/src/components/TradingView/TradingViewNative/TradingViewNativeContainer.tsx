@@ -580,7 +580,6 @@ const TradingViewNativeContent = memo(
     );
     const {
       calendarAvailableTimeRange,
-      candleTimeMode,
       dataProviderKey,
       dataState,
       getVisibleTimeRange,
@@ -640,6 +639,7 @@ const TradingViewNativeContent = memo(
     });
     const {
       candleIntervalSeconds,
+      candleTimeMode,
       chartPictureVersion,
       chartType: automaticChartType,
       compareSeriesData,

@@ -17,6 +17,7 @@ export const TRADING_VIEW_NATIVE_COMPARE_INTERVAL_HANDOFF_TIMEOUT = 1000;
 export type ITradingViewNativeCompareIntervalView = Pick<
   ReturnType<typeof useTradingViewNativeKLine>,
   | 'candleIntervalSeconds'
+  | 'candleTimeMode'
   | 'chartPictureVersion'
   | 'chartType'
   | 'displayedInterval'

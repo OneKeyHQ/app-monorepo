@@ -113,6 +113,7 @@ describe('TradingViewNative compare interval handoff with the compare series hoo
       symbols,
       view: {
         candleIntervalSeconds: interval.seconds,
+        candleTimeMode: 'calendar',
         chartPictureVersion: 0,
         chartType: 'candlestick',
         compareSeriesData,

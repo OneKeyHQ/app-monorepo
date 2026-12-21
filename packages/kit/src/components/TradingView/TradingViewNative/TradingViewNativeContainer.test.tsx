@@ -172,6 +172,7 @@ let mockChartType: 'candlestick' | 'line' = 'candlestick';
 let mockPoints: IMarketTokenKLineDataPoint[];
 // The points are candles kept from the last time the chart was open.
 let mockIsShowingRecentChartData = false;
+let mockCandleTimeMode: 'calendar' | 'fixed' = 'calendar';
 let mockVisibleTimeRange: { from: number; to: number } | undefined;
 const mockGetVisibleTimeRange = jest.fn(
   (_options?: { requireCandleInView?: boolean }) => mockVisibleTimeRange,
@@ -205,6 +206,7 @@ const mockUseTradingViewNativeKLine = jest.fn(
     return {
       calendarAvailableTimeRange: { from: 100 },
       candleIntervalSeconds: mockCandleIntervalSeconds,
+      candleTimeMode: mockCandleTimeMode,
       chartType: mockChartType,
       chartPictureVersion: 0,
       dataProviderKey: mockDataProviderKey,
@@ -617,6 +619,7 @@ describe('TradingViewNativeContainer', () => {
     };
     mockPoints = [];
     mockIsShowingRecentChartData = false;
+    mockCandleTimeMode = 'calendar';
     mockVisibleTimeRange = undefined;
     mockRealtimePointListener = undefined;
     mockViewportRequest = null;
@@ -3494,23 +3497,28 @@ describe('TradingViewNativeContainer', () => {
       )?.[0] as ITradingViewNativeChartProps;
     mockDataState = { status: 'live' };
     mockPoints = hourPoints;
+    mockCandleTimeMode = 'fixed';
     mockCompareSeriesData = compared('ready', hourPoints);
     const { rerender } = render(chart());
     expect(lastChartProps()).toMatchObject({
       candleIntervalSeconds: 3600,
+      candleTimeMode: 'fixed',
       isSwitchingInterval: false,
       points: hourPoints,
     });
 
     // 4H candles of the chart's own symbol are in, ETH's are still loading.
+    // The candles the chart goes on showing keep their time mode.
     mockActiveInterval = '240';
     mockDisplayedInterval = '240';
     mockCandleIntervalSeconds = 14_400;
+    mockCandleTimeMode = 'calendar';
     mockPoints = fourHourPoints;
     mockCompareSeriesData = compared('loading', []);
     rerender(chart());
     expect(lastChartProps()).toMatchObject({
       candleIntervalSeconds: 3600,
+      candleTimeMode: 'fixed',
       isSwitchingInterval: true,
       points: hourPoints,
     });
@@ -3519,6 +3527,7 @@ describe('TradingViewNativeContainer', () => {
     rerender(chart());
     expect(lastChartProps()).toMatchObject({
       candleIntervalSeconds: 14_400,
+      candleTimeMode: 'calendar',
       isSwitchingInterval: false,
       points: fourHourPoints,
     });

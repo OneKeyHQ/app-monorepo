@@ -71,6 +71,7 @@ function chartView(
 ): ITradingViewNativeCompareIntervalView {
   return {
     candleIntervalSeconds: interval.seconds,
+    candleTimeMode: 'calendar',
     chartPictureVersion: 0,
     chartType: 'candlestick',
     compareSeriesData,
