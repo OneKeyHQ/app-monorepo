@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 import type { ComponentProps, ReactNode } from 'react';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { EarnDesktopEarnTab } from './EarnDesktopEarnTab';
 
@@ -192,6 +192,19 @@ const getRows = () => screen.getAllByTestId(/^earn-desktop-row-earn:/);
 const isOpen = (row: HTMLElement) =>
   row.getAttribute('aria-expanded') === 'true';
 
+// A box across the page between two edges, as getBoundingClientRect gives it
+const box = (top: number, bottom: number) => ({
+  top,
+  bottom,
+  height: bottom - top,
+  left: 0,
+  right: 800,
+  width: 800,
+  x: 0,
+  y: top,
+  toJSON: () => ({}),
+});
+
 // Where the page has the rows: on screen, or scrolled above it. The list's
 // header sits right above them unless placed, and the page's scroller where
 // one is placed
@@ -213,17 +226,7 @@ const placeRows = (
         edges = spots.scroller;
       }
       const [y, bottom] = edges;
-      return {
-        top: y,
-        bottom,
-        height: bottom - y,
-        left: 0,
-        right: 800,
-        width: 800,
-        x: 0,
-        y,
-        toJSON: () => ({}),
-      };
+      return box(y, bottom);
     });
 // The page's own scroller, as EarnPageContainer's ScrollView is on web
 const PageScroller = ({ children }: { children?: ReactNode }) => (
@@ -240,6 +243,7 @@ beforeAll(() => {
   });
 });
 afterEach(() => {
+  jest.useRealTimers();
   jest.restoreAllMocks();
 });
 
@@ -266,6 +270,57 @@ describe('Compare all back on the list', () => {
     expect(isOpen(usdc)).toBe(true);
     expect(eth.closest('[hidden]')).toBeTruthy();
     expect(usdc.closest('[hidden]')).toBeNull();
+    expect(onShowList).not.toHaveBeenCalled();
+  });
+
+  // The page scrolled 400 px down a list taller than it: ETH's row at 300
+  // under the pinned header, USDC's right below it until ETH's leaves. The
+  // pin's frames run as the test moves the clock
+  it('holds the kept row where it was on screen while the rows above it fold', () => {
+    jest.useFakeTimers();
+    const onShowList = jest.fn();
+    const view = render(
+      <EarnDesktopEarnTab {...props} onShowList={onShowList} />,
+      { wrapper: PageScroller },
+    );
+    const [eth, usdc] = getRows();
+    let scrollTop = 400;
+    const scrollBy = jest.fn(({ top = 0 }: ScrollToOptions) => {
+      scrollTop += top;
+    });
+    Object.defineProperties(screen.getByTestId('earn-page-scroller'), {
+      scrollHeight: { configurable: true, value: 2000 },
+      clientHeight: { configurable: true, value: 768 },
+      scrollBy: { configurable: true, value: scrollBy },
+    });
+    const rowAt = (top: number) => box(top - scrollTop, top - scrollTop + 56);
+    jest
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function spot(this: HTMLElement) {
+        if (this.dataset.testid === 'earn-desktop-earn-header') {
+          return box(252, 300);
+        }
+        if (this === eth) return rowAt(700);
+        if (this === usdc) return rowAt(eth.closest('[hidden]') ? 700 : 756);
+        return box(0, 768);
+      });
+    fireEvent.click(usdc);
+    // The press's own pin, long over when Compare all comes
+    act(() => jest.advanceTimersByTime(1000));
+
+    view.rerender(
+      <EarnDesktopEarnTab
+        {...props}
+        onShowList={onShowList}
+        categoryRequest={{ category: 'stable', at: 1, keepsPlace: true }}
+      />,
+    );
+    expect(eth.closest('[hidden]')).toBeTruthy();
+    act(() => jest.advanceTimersByTime(1000));
+    expect(scrollBy).toHaveBeenCalledTimes(1);
+    expect(scrollBy).toHaveBeenCalledWith({ top: -56, behavior: 'instant' });
+    expect(usdc.getBoundingClientRect().top).toBe(356);
+    expect(isOpen(usdc)).toBe(true);
     expect(onShowList).not.toHaveBeenCalled();
   });
 
