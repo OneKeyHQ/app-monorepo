@@ -324,6 +324,18 @@ test('workflow separation of privilege: hot-update workflows stay packages:read 
   }
 
   assert.deepEqual(Object.keys(archiveWf.on), ['workflow_dispatch']);
+  assert.equal(
+    archiveWf.jobs['archive-base-dry-run'].permissions.packages,
+    'read',
+  );
+  assert.equal(
+    archiveWf.jobs['archive-mobile-dry-run'].permissions.packages,
+    'read',
+  );
+  assert.match(
+    String(archiveWf.jobs['archive-mobile-dry-run'].if),
+    /github\.ref_protected/,
+  );
   assert.equal(archiveWf.jobs['archive-base'].permissions.packages, 'write');
   const steps = archiveWf.jobs['archive-base'].steps;
   const easInstallIdx = steps.findIndex(

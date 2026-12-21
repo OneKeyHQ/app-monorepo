@@ -3875,21 +3875,29 @@ class ServiceAppUpdate extends ServiceBase {
           }
 
           // Bug C (in-flight transfer): When an active download/verify is in
-          // flight for `prev` and a different target arrives, preserve
-          // `prev` unchanged (only updating `updateAt`) to prevent mid-download
-          // metadata corruption.
+          // flight for `prev` and a different target or changed diff identity
+          // arrives, preserve `prev` unchanged (only updating `updateAt`) so
+          // mid-download metadata and the attempted diff identity stay intact
+          // until the transfer settles.
           const isInFlightTransferOrVerify = [
             EAppUpdateStatus.downloadPackage,
             EAppUpdateStatus.downloadASC,
             EAppUpdateStatus.verifyASC,
             EAppUpdateStatus.verifyPackage,
           ].includes(prev.status);
+          const isDiffIdentityChanged =
+            Boolean(prev.jsBundle?.diffDownloadUrl) !==
+              Boolean(effectiveJsBundle?.diffDownloadUrl) ||
+            (prev.jsBundle?.diffSha256 || undefined) !==
+              (effectiveJsBundle?.diffSha256 || undefined) ||
+            (prev.jsBundle?.diffSignature || undefined) !==
+              (effectiveJsBundle?.diffSignature || undefined);
           if (
             !revalidation &&
             shouldUpdate &&
             isUpdating &&
             !isFailed &&
-            isDifferentTarget &&
+            (isDifferentTarget || isDiffIdentityChanged) &&
             isInFlightTransferOrVerify
           ) {
             defaultLogger.app.appUpdate.pendingTaskUpsertDecision({

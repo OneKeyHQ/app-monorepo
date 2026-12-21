@@ -1105,3 +1105,121 @@ test('Android aapt2 Metro alignment: double-underscore prefix, short filenames, 
     );
     assert.ok(aabRes.diffManifest.changedFiles[posterKey]);
   }));
+
+test('archive-ota-base-bundle rejects bare EAS slug impersonation, enforces protected provenance, and produces byte-identical tar.gz across re-runs', () =>
+  withTempDir((tmpDir) => {
+    const commitSha = 'c'.repeat(40);
+    // 1. Bare slug from an untrusted owner MUST NOT pass default trusted EAS project check
+    assert.throws(
+      () =>
+        validateEasBuildRecord(
+          {
+            id: 'eas-evil-1',
+            status: 'FINISHED',
+            platform: 'IOS',
+            buildProfile: 'production-store',
+            appVersion: '6.9.0',
+            gitCommitHash: commitSha,
+            project: {
+              fullName: '@evil-owner/OneKey-Wallet',
+              slug: 'OneKey-Wallet',
+              id: 'evil-project-id',
+            },
+          },
+          {
+            platform: 'ios',
+            appVersion: '6.9.0',
+            buildId: 'eas-evil-1',
+            sourceCommit: commitSha,
+            allowLocalArtifactOnly: true,
+          },
+        ),
+      /project mismatch/,
+    );
+
+    // 2. Repeated archival with fresh file timestamps + long (>100 char) path yields identical baseBundleSha256
+    const rendererA = path.join(tmpDir, 'renderer-a');
+    const rendererB = path.join(tmpDir, 'renderer-b');
+    const longRel =
+      'assets/assets/node_modules/@react-navigation/elements/lib/module/assets/very-long-back-icon-mask-filename-for-ustar-prefix-test.png';
+    for (const [dir, mtimeSec] of [
+      [rendererA, 1_700_000_000],
+      [rendererB, 1_750_000_000],
+    ]) {
+      fs.mkdirSync(path.join(dir, path.posix.dirname(longRel)), {
+        recursive: true,
+      });
+      const idxPath = path.join(dir, 'index.html');
+      const longPath = path.join(dir, longRel);
+      fs.writeFileSync(idxPath, '<html>deterministic</html>');
+      fs.writeFileSync(longPath, 'png-payload-bytes');
+      fs.utimesSync(idxPath, mtimeSec, mtimeSec);
+      fs.utimesSync(longPath, mtimeSec, mtimeSec);
+    }
+
+    const provPath = path.join(tmpDir, 'prov.json');
+    fs.writeFileSync(
+      provPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        appVersion: '6.9.0',
+        buildNumber: '1',
+        sourceCommit: commitSha,
+        allowSkipGpg: false,
+        ref: 'refs/heads/release/6.9.0',
+        refProtected: true,
+      }),
+    );
+
+    const run1 = archiveDesktopBase({
+      appVersion: '6.9.0',
+      rendererDir: rendererA,
+      provenancePath: provPath,
+      requireProtectedProvenance: true,
+      sourceCommit: commitSha,
+      buildId: 'gh-run-200',
+      buildNumber: '1',
+      dryRun: true,
+    });
+    const run2 = archiveDesktopBase({
+      appVersion: '6.9.0',
+      rendererDir: rendererB,
+      provenancePath: provPath,
+      requireProtectedProvenance: true,
+      sourceCommit: commitSha,
+      buildId: 'gh-run-200',
+      buildNumber: '1',
+      dryRun: true,
+    });
+    assert.equal(run1.baseBundleSha256, run2.baseBundleSha256);
+    assert.equal(run1.metadataSha256, run2.metadataSha256);
+
+    // 3. Unprotected feature-branch provenance is rejected when requireProtectedProvenance=true
+    const featureProvPath = path.join(tmpDir, 'prov-feature.json');
+    fs.writeFileSync(
+      featureProvPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        appVersion: '6.9.0',
+        buildNumber: '1',
+        sourceCommit: commitSha,
+        allowSkipGpg: false,
+        ref: 'refs/heads/feat/unapproved',
+        refProtected: false,
+      }),
+    );
+    assert.throws(
+      () =>
+        archiveDesktopBase({
+          appVersion: '6.9.0',
+          rendererDir: rendererA,
+          provenancePath: featureProvPath,
+          requireProtectedProvenance: true,
+          sourceCommit: commitSha,
+          buildId: 'gh-run-201',
+          buildNumber: '1',
+          dryRun: true,
+        }),
+      /refProtected is not true/,
+    );
+  }));

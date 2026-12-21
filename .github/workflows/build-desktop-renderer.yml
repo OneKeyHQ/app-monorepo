@@ -339,6 +339,9 @@ jobs:
             buildBundleVersion: process.env.BUILD_BUNDLE_VERSION || '',
             sourceCommit: process.env.WORKFLOW_GITHUB_SHA || process.env.GITHUB_SHA || '',
             allowSkipGpg: process.env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION === 'true',
+            ref: process.env.GITHUB_REF || '',
+            refName: process.env.GITHUB_REF_NAME || '',
+            refProtected: process.env.GITHUB_REF_PROTECTED === 'true',
           };
           fs.writeFileSync(
             `${process.env.RUNNER_TEMP}/desktop-renderer-provenance.json`,

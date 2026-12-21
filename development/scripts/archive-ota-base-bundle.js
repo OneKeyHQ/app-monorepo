@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 /* eslint-disable onekey/no-raw-error */
-/* cspell:ignore eascli aapt */
+/* cspell:ignore eascli aapt ustar typeflag */
 
 const { execFileSync } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const zlib = require('zlib');
 
 const {
   deterministicStringify,
@@ -35,7 +36,6 @@ function loadDefaultTrustedEasProjectIdentifiers() {
     const ids = [];
     if (projectId) ids.push(projectId);
     if (owner && slug) ids.push(`@${owner}/${slug}`);
-    if (slug) ids.push(slug);
     return ids;
   } catch {
     return [];
@@ -175,7 +175,6 @@ function validateEasBuildRecord(
 
   const projectCandidates = [
     record.project?.fullName,
-    record.project?.slug,
     record.project?.id,
     record.projectId,
   ]
@@ -253,6 +252,80 @@ function mapAndroidAabEntryToMetadataKey(entryName) {
   return null;
 }
 
+const DETERMINISTIC_TAR_MTIME_SEC = Math.floor(
+  Date.parse('2020-01-01T00:00:00.000Z') / 1000,
+);
+
+function buildUstarHeader({ name, prefix = '', size, mode, typeflag }) {
+  const header = Buffer.alloc(512, 0);
+  const writeStr = (str, offset, maxLen) => {
+    const buf = Buffer.from(str, 'utf8');
+    if (buf.length > maxLen) {
+      throw new Error(`Tar header field exceeds ${maxLen} bytes: ${str}`);
+    }
+    buf.copy(header, offset);
+  };
+  const writeOctal = (num, offset, width) => {
+    const oct = Math.floor(num)
+      .toString(8)
+      .padStart(width - 1, '0');
+    header.write(`${oct}\0`, offset, width, 'ascii');
+  };
+  writeStr(name, 0, 100);
+  writeOctal(mode, 100, 8);
+  writeOctal(0, 108, 8);
+  writeOctal(0, 116, 8);
+  writeOctal(size, 124, 12);
+  writeOctal(DETERMINISTIC_TAR_MTIME_SEC, 136, 12);
+  header.fill(0x20, 148, 156);
+  header.write(typeflag, 156, 1, 'ascii');
+  header.write('ustar\0', 257, 6, 'ascii');
+  header.write('00', 263, 2, 'ascii');
+  if (prefix) {
+    writeStr(prefix, 345, 155);
+  }
+  let checksum = 0;
+  for (let i = 0; i < 512; i += 1) {
+    checksum += header[i];
+  }
+  header.write(`${checksum.toString(8).padStart(6, '0')}\0 `, 148, 8, 'ascii');
+  return header;
+}
+
+function splitUstarPath(relPath) {
+  if (Buffer.byteLength(relPath, 'utf8') <= 100) {
+    return { name: relPath, prefix: '', needsPax: false };
+  }
+  let idx = relPath.lastIndexOf('/');
+  while (idx > 0) {
+    const prefix = relPath.slice(0, idx);
+    const name = relPath.slice(idx + 1);
+    if (
+      Buffer.byteLength(prefix, 'utf8') <= 155 &&
+      Buffer.byteLength(name, 'utf8') <= 100
+    ) {
+      return { name, prefix, needsPax: false };
+    }
+    idx = relPath.lastIndexOf('/', idx - 1);
+  }
+  return { name: '', prefix: '', needsPax: true };
+}
+
+function encodePaxPathRecord(relPath) {
+  const body = ` path=${relPath}\n`;
+  let len = Buffer.byteLength(body, 'utf8') + 1;
+  while (Buffer.byteLength(`${len}${body}`, 'utf8') !== len) {
+    len = Buffer.byteLength(`${len}${body}`, 'utf8');
+  }
+  return Buffer.from(`${len}${body}`, 'utf8');
+}
+
+function padTarBlock(buf) {
+  const rem = buf.length % 512;
+  if (rem === 0) return buf;
+  return Buffer.concat([buf, Buffer.alloc(512 - rem, 0)]);
+}
+
 function packWhitelistedBaseBundleTar(bundleStageDir, archiveOutPath) {
   const entries = [];
   const walk = (dir, rel) => {
@@ -269,19 +342,60 @@ function packWhitelistedBaseBundleTar(bundleStageDir, archiveOutPath) {
       if (entry.isDirectory()) {
         walk(full, nextRel);
       } else if (entry.isFile()) {
-        entries.push(nextRel);
+        entries.push({ rel: nextRel, full });
       }
     }
   };
   walk(bundleStageDir, '');
-  execFileSync(
-    'tar',
-    ['-czf', archiveOutPath, '-C', bundleStageDir, ...entries],
-    {
-      env: { ...process.env, COPYFILE_DISABLE: '1', TZ: 'UTC' },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    },
-  );
+  entries.sort((a, b) => (a.rel < b.rel ? -1 : Number(a.rel > b.rel)));
+
+  const tarChunks = [];
+  for (const { rel, full } of entries) {
+    const content = fs.readFileSync(full);
+    const split = splitUstarPath(rel);
+    if (split.needsPax) {
+      const paxData = encodePaxPathRecord(rel);
+      const fallbackName = path.posix
+        .basename(rel)
+        .slice(0, 90)
+        .replace(/[^\x20-\x7e]/g, '_');
+      tarChunks.push(
+        buildUstarHeader({
+          name: `PaxHeaders/${fallbackName || 'entry'}`,
+          size: paxData.length,
+          mode: 0o644,
+          typeflag: 'x',
+        }),
+        padTarBlock(paxData),
+        buildUstarHeader({
+          name: fallbackName || 'entry',
+          size: content.length,
+          mode: 0o644,
+          typeflag: '0',
+        }),
+      );
+    } else {
+      tarChunks.push(
+        buildUstarHeader({
+          name: split.name,
+          prefix: split.prefix,
+          size: content.length,
+          mode: 0o644,
+          typeflag: '0',
+        }),
+      );
+    }
+    if (content.length > 0) {
+      tarChunks.push(padTarBlock(content));
+    }
+  }
+  tarChunks.push(Buffer.alloc(1024, 0));
+
+  const gz = zlib.gzipSync(Buffer.concat(tarChunks), { level: 6 });
+  // Canonicalize gzip MTIME (bytes 4..7 = 0) and OS byte (byte 9 = 3 Unix)
+  gz.writeUInt32LE(0, 4);
+  gz[9] = 3;
+  fs.writeFileSync(archiveOutPath, gz);
   return archiveOutPath;
 }
 
@@ -613,6 +727,7 @@ function archiveDesktopBase({
   buildId,
   buildNumber = '',
   allowSkipGpg = false,
+  requireProtectedProvenance = false,
   registry = OCI_REGISTRY,
   repository = OCI_REPOSITORY,
   dryRun = false,
@@ -668,6 +783,27 @@ function archiveDesktopBase({
         `Desktop provenance buildNumber mismatch: expected "${String(buildNumber).trim()}", got "${String(prov?.buildNumber || '').trim()}"`,
       );
     }
+    if (requireProtectedProvenance) {
+      if (prov?.refProtected !== true) {
+        throw new Error(
+          'Refusing desktop build: provenance refProtected is not true',
+        );
+      }
+      const provRef = String(prov?.ref || '').trim();
+      if (
+        !/^refs\/(?:heads\/(?:x|release\/.+)|tags\/v\d+\.\d+\.\d+)$/.test(
+          provRef,
+        )
+      ) {
+        throw new Error(
+          `Refusing desktop build: provenance ref "${provRef}" is not an approved release ref`,
+        );
+      }
+    }
+  } else if (requireProtectedProvenance) {
+    throw new Error(
+      'Desktop base archival requires --provenance-path when --require-protected-provenance is set',
+    );
   }
   const bundleStageDir = fs.mkdtempSync(
     path.join(os.tmpdir(), 'ota-archive-desktop-stage-'),
@@ -727,6 +863,8 @@ function runCli(argv = process.argv.slice(2)) {
     const arg = argv[i];
     if (arg === '--dry-run') {
       options.dryRun = true;
+    } else if (arg === '--require-protected-provenance') {
+      options.requireProtectedProvenance = true;
     } else {
       const eq = arg.indexOf('=');
       const flag = eq >= 0 ? arg.slice(0, eq) : arg;

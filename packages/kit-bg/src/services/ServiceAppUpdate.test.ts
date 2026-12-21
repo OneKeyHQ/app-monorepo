@@ -7851,6 +7851,37 @@ describe('update self-healing and startup self-check', () => {
         EAppUpdateStatus.downloadPackage,
       );
       expect(mockedBundleUpdate.clearDownload).not.toHaveBeenCalled();
+      // Preserve the attempted diff identity while the transfer is in flight
+      // so a subsequent download failure still detects the server's diff repair.
+      expect(inFlightAfterRefresh.jsBundle?.diffSha256).toBe(oldDiffSha);
+      expect(inFlightAfterRefresh.jsBundle?.diffSignature).toBe('diff-sig-old');
+
+      // Once the original transfer fails without producing downloadedEvent,
+      // the next check against the repaired diff metadata must reopen to notify.
+      resetAtom({
+        ...inFlightAfterRefresh,
+        status: EAppUpdateStatus.downloadPackageFailed,
+        downloadedEvent: undefined,
+      });
+      jest.spyOn(service, 'fetchConfig').mockResolvedValueOnce({
+        version: '1.0.0',
+        jsBundleVersion: '60',
+        updateStrategy: EUpdateStrategy.seamless,
+        jsBundle: {
+          downloadUrl: 'https://cdn.onekey.so/full-60.zip',
+          sha256: fullSha,
+          signature: 'full-sig',
+          diffDownloadUrl: 'https://cdn.onekey.so/diff-60-fixed.zip',
+          diffSha256: fixedDiffSha,
+          diffSignature: 'diff-sig-fixed',
+        },
+      });
+      const reopenedAfterInFlightFail = await service.fetchAppUpdateInfo(true);
+      expect(reopenedAfterInFlightFail.status).toBe(EAppUpdateStatus.notify);
+      expect(reopenedAfterInFlightFail.jsBundle?.diffSha256).toBe(fixedDiffSha);
+      expect(reopenedAfterInFlightFail.jsBundle?.diffSignature).toBe(
+        'diff-sig-fixed',
+      );
     } finally {
       (platformEnv as { version: string | undefined }).version = prevVersion;
       (platformEnv as { bundleVersion: string | undefined }).bundleVersion =
