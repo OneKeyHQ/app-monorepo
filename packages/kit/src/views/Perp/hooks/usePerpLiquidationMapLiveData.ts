@@ -163,7 +163,7 @@ export function usePerpLiquidationMapLiveData({
       setState({ data: IDLE });
       return undefined;
     }
-    // A hidden chart keeps its current map only while its coin and endpoint
+    // A hidden chart keeps its last result only while its coin and endpoint
     // stay the same; otherwise clear stale data without starting a request or
     // timer. Shown again, the read below runs only if needed.
     if (!isVisible) {
@@ -171,7 +171,7 @@ export function usePerpLiquidationMapLiveData({
         if (
           current.endpoint === endpoint &&
           current.data.coin === coin &&
-          current.data.status === 'ready'
+          current.data.status !== 'loading'
         ) {
           return current;
         }
@@ -281,7 +281,7 @@ export function usePerpLiquidationMapLiveData({
     setState((current) =>
       current.endpoint === endpoint &&
       current.data.coin === coin &&
-      current.data.status === 'ready'
+      current.data.status !== 'loading'
         ? current
         : { endpoint, data: { status: 'loading', coin } },
     );
