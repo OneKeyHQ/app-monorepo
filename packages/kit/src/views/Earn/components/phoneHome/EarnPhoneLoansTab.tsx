@@ -37,7 +37,6 @@ import {
   EarnDesktopLoanFailedRow,
   EarnDesktopLoanNetApy,
   EarnDesktopLoanPairIcons,
-  EarnDesktopLoansGhostFrame,
   EarnDesktopLoansMoreRows,
   formatEarnLoanPairRate,
   useEarnDesktopOpenLoanPair,
@@ -519,19 +518,15 @@ function BasicEarnPhoneLoansTab({
       <>
         {failedRows}
         {errors.length || !failedRows.length ? (
-          <EarnDesktopLoansGhostFrame
-            isWide={false}
-            hidesChevron
-            testID="earn-phone-loans-failed"
-          >
+          <YStack testID="earn-phone-loans-failed" px="$pagePadding">
             {errors.length ? (
               errors
             ) : (
-              <SizableText size="$bodyMd" color="$textSubdued">
+              <SizableText size="$bodyMd" color="$textSubdued" py="$3">
                 {earnCopy.loadFailed}
               </SizableText>
             )}
-          </EarnDesktopLoansGhostFrame>
+          </YStack>
         ) : null}
       </>
     );
@@ -543,6 +538,7 @@ function BasicEarnPhoneLoansTab({
     body = (
       <EarnEmptyState
         testID="earn-phone-loans-search-empty"
+        kind="miss"
         title={intl.formatMessage(
           { id: ETranslations.earn_search_no_pairs_match__title },
           { query: searchText.trim() },
@@ -561,6 +557,7 @@ function BasicEarnPhoneLoansTab({
     body = (
       <EarnEmptyState
         testID="earn-phone-loans-empty"
+        kind={isFiltered && pairs.length > 0 ? 'miss' : 'empty'}
         title={intl.formatMessage({
           id:
             isFiltered && pairs.length > 0

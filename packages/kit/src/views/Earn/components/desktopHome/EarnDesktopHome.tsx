@@ -520,18 +520,24 @@ export function EarnDesktopHome({
   );
 
   const hasHoldError = Boolean(hold.failedSymbols?.length);
+  // One Retry for one read (OK-69806): on a wide screen the Earn tab's list
+  // says the tokens it is missing and reads them again itself, as the phone
+  // home's list does, so this line leaves them to it while that list is in
+  // view. Under the Loans tab nothing else says them
+  const saysAssetError =
+    hasAssetError && !(isWideDesktop && hasMissingAssetError && tab === 'earn');
   const assetError =
-    hasAssetError || hasHoldError ? (
+    saysAssetError || hasHoldError ? (
       <EarnAccountMarketsError
         testID="earn-assets-retry"
         details={isWideDesktop ? undefined : hold.failedSymbols?.join(', ')}
         onRetry={async () => {
           await Promise.all([
-            ...(hasAssetError ? [retryAssets()] : []),
+            ...(saysAssetError ? [retryAssets()] : []),
             ...(hasHoldError ? [hold.retry()] : []),
           ]);
         }}
-        isRetrying={isRetryingAssets || hold.isRetrying}
+        isRetrying={(saysAssetError && isRetryingAssets) || hold.isRetrying}
       />
     ) : null;
   // A failed read of the hero's own figures says so wherever it leaves them

@@ -1,19 +1,10 @@
-import { Children } from 'react';
-import type { ReactNode } from 'react';
-
 import { useIntl } from 'react-intl';
 
-import {
-  Button,
-  SizableText,
-  Stack,
-  XStack,
-  YStack,
-} from '@onekeyhq/components';
+import type { IButtonProps, IIllustrationName } from '@onekeyhq/components';
+import { Empty, Stack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-/** A bar or a circle in an empty list's ghost rows */
+/** A bar or a circle standing for a figure that could not be read */
 export function EarnEmptyPlaceholder({
   width,
   height = 12,
@@ -24,78 +15,64 @@ export function EarnEmptyPlaceholder({
   return <Stack w={width} h={height} borderRadius="$full" bg="$bgActive" />;
 }
 
-const GHOST_MASK = {
-  WebkitMaskImage: 'linear-gradient(180deg, #000 10%, transparent 100%)',
-  maskImage: 'linear-gradient(180deg, #000 10%, transparent 100%)',
+/**
+ * Why the list has nothing: none of what it lists exists yet, or a search or
+ * a filter found none. A list that could not be read is neither: it has its
+ * line with Retry (EarnAccountMarketsError)
+ */
+export type IEarnEmptyKind = 'empty' | 'miss';
+
+// The product's own pictures: its empty lists', and its searches' that find
+// nothing
+const ILLUSTRATIONS: Record<IEarnEmptyKind, IIllustrationName> = {
+  empty: 'BlockCoins',
+  miss: 'QuestionMark',
 };
-// Native has no CSS mask: the rows fade in steps instead
-const NATIVE_GHOST_OPACITY = [0.8, 0.45, 0.15];
+
+export type IEarnEmptyAction = Pick<
+  IButtonProps,
+  'onPress' | 'testID' | 'loading'
+> & { label: string };
 
 /**
- * A list with nothing to show, in its own frame: faded rows in the list's
- * row shape where its rows would be, one line saying why, and an action only
- * where one can change it. The list's filters and header stay above it.
+ * A list with nothing to show: the product's own empty state as it is, in
+ * the list's place under its filters and header. One line says why, a second
+ * where one helps, and a button only where it changes something.
+ *
+ * The list's rows were drawn here as faded outlines. Grey rows are what a
+ * list shows while it loads, so an empty or missed list read as one still
+ * loading (OK-69504, OK-68967)
  */
 export function EarnEmptyFrame({
-  ghost,
   title,
+  description,
   action,
+  kind = 'empty',
   testID,
 }: {
-  /** The list's own rows, as outlines */
-  ghost: ReactNode;
   title: string;
-  action?: ReactNode;
+  description?: string;
+  action?: IEarnEmptyAction;
+  kind?: IEarnEmptyKind;
   testID?: string;
 }) {
-  const rows = Children.toArray(ghost);
   return (
-    <YStack testID={testID}>
-      <YStack
-        testID="earn-empty-ghost"
-        pointerEvents="none"
-        aria-hidden
-        style={platformEnv.isNative ? undefined : GHOST_MASK}
-      >
-        {platformEnv.isNative
-          ? rows.map((row, index) => (
-              <YStack
-                key={index}
-                opacity={
-                  NATIVE_GHOST_OPACITY[
-                    Math.min(index, NATIVE_GHOST_OPACITY.length - 1)
-                  ]
-                }
-              >
-                {row}
-              </YStack>
-            ))
-          : rows}
-      </YStack>
-      <YStack ai="center" px="$pagePadding" pt="$1" pb="$8" gap="$3">
-        <SizableText size="$headingMd" textAlign="center">
-          {title}
-        </SizableText>
-        {action}
-      </YStack>
-    </YStack>
-  );
-}
-
-// A token row's outline, as the Earn lists draw their rows: the logo, the
-// name, the figure at the end
-const GHOST_ROW_WIDTHS = [1, 0.78, 0.9];
-function GhostTokenRow({ factor }: { factor: number }) {
-  return (
-    // The ListItem rows' frame, drawn here: the kit's ListItem would bring
-    // avatars and the background API to every list that imports this
-    <XStack ai="center" minHeight={56} gap="$3" py="$2" px="$3" mx="$2">
-      <EarnEmptyPlaceholder width={32} height={32} />
-      <YStack flex={1}>
-        <EarnEmptyPlaceholder width={Math.round(60 * factor)} />
-      </YStack>
-      <EarnEmptyPlaceholder width={Math.round(92 * factor)} />
-    </XStack>
+    <Empty
+      testID={testID}
+      illustration={ILLUSTRATIONS[kind]}
+      title={title}
+      description={description}
+      buttonProps={
+        action
+          ? {
+              testID: action.testID,
+              loading: action.loading,
+              onPress: action.onPress,
+              children: action.label,
+            }
+          : undefined
+      }
+    />
   );
 }
 
@@ -112,15 +89,12 @@ export function EarnListEmptyState({
   isFiltered,
   onReset,
   resetTestID,
-  ghost,
   title,
 }: {
   isFiltered: boolean;
   /** Clears the filters a miss came from, where a list sets some itself */
   onReset?: () => void;
   resetTestID?: string;
-  /** The list's own row shape; token rows by default */
-  ghost?: ReactNode;
   /** What the list is missing, where "No data" says too little */
   title?: string;
 }) {
@@ -128,12 +102,7 @@ export function EarnListEmptyState({
   return (
     <EarnEmptyFrame
       testID="earn-list-empty"
-      ghost={
-        ghost ??
-        GHOST_ROW_WIDTHS.map((factor) => (
-          <GhostTokenRow key={factor} factor={factor} />
-        ))
-      }
+      kind={isFiltered ? 'miss' : 'empty'}
       title={
         title ??
         intl.formatMessage({
@@ -143,16 +112,13 @@ export function EarnListEmptyState({
         })
       }
       action={
-        isFiltered && onReset ? (
-          <Button
-            testID={resetTestID}
-            size="small"
-            variant="secondary"
-            onPress={onReset}
-          >
-            {intl.formatMessage({ id: ETranslations.global_reset })}
-          </Button>
-        ) : undefined
+        isFiltered && onReset
+          ? {
+              testID: resetTestID,
+              label: intl.formatMessage({ id: ETranslations.global_reset }),
+              onPress: onReset,
+            }
+          : undefined
       }
     />
   );
