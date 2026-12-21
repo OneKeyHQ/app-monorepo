@@ -41,7 +41,7 @@ describe('resolveMarketTopCoinNavigationTarget', () => {
     } as ReturnType<typeof networkUtils.getLocalNetworkInfo>);
   });
 
-  it('rejects empty quote strings instead of converting them to zero', async () => {
+  it('rejects empty, whitespace, null, and undefined quote fields instead of converting or throwing', async () => {
     fetchMarketAssetDetail.mockResolvedValue({
       asset: {
         assetId: 'eth',
@@ -52,8 +52,8 @@ describe('resolveMarketTopCoinNavigationTarget', () => {
       market: {
         price: '',
         priceChange24hPercent: '   ',
-        marketCap: '',
-        volume24h: '',
+        marketCap: null,
+        volume24h: undefined,
       },
       selectedVariant: {
         variantId: 'eth-native',
@@ -61,7 +61,7 @@ describe('resolveMarketTopCoinNavigationTarget', () => {
         tokenAddress: '',
         isNative: true,
       },
-    } as IMarketAssetDetailData);
+    } as unknown as IMarketAssetDetailData);
 
     const target = await resolveMarketTopCoinNavigationTarget({
       assetId: 'eth',
