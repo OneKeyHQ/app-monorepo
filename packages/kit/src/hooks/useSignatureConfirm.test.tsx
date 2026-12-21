@@ -121,6 +121,15 @@ const mockPlatformEnv = jest.requireMock<{
 }>('@onekeyhq/shared/src/platformEnv').default;
 
 const mockReleaseUnsignedTxs = jest.fn(async (_params: unknown) => undefined);
+// The keyboard goes away at once unless a case holds it
+const mockDismissKeyboard = jest.fn(() => Promise.resolve());
+
+jest.mock('@onekeyhq/shared/src/keyboard', () => ({
+  ...jest.requireActual<typeof import('@onekeyhq/shared/src/keyboard')>(
+    '@onekeyhq/shared/src/keyboard',
+  ),
+  dismissKeyboardWithDelay: () => mockDismissKeyboard(),
+}));
 
 jest.mock('../views/Earn/earnWindowReturn', () => ({
   captureEarnWindowReturnOnSend: (
@@ -914,6 +923,54 @@ describe('useSignatureConfirm', () => {
       expect(mockPushModal).not.toHaveBeenCalled();
       expect(mockPush).not.toHaveBeenCalled();
     });
+
+    // Another stake picked while the keyboard goes away ends the withdrawal
+    // there: its confirmation never opens over the stake now picked
+    it.each([
+      {
+        name: 'over the form',
+        where: { sameModal: true, floatsOverForm: true },
+      },
+      { name: 'over the page', where: {} },
+    ])(
+      'opens nothing $name for a request left during the keyboard wait',
+      async ({ where }) => {
+        let keyboardGone!: () => void;
+        mockDismissKeyboard.mockImplementationOnce(
+          () =>
+            new Promise<void>((resolve) => {
+              keyboardGone = resolve;
+            }),
+        );
+        let active = true;
+        const { result } = renderHook(() =>
+          useSignatureConfirm({
+            accountId: 'account-id',
+            networkId: 'network-id',
+          }),
+        );
+        let navigation!: Promise<void>;
+        await act(async () => {
+          navigation = result.current.normalizeTxConfirm({
+            unsignedTxs: [unsignedTx],
+            isInternalSwap: true,
+            isNavigationCurrent: () => active,
+            ...where,
+          });
+        });
+        await waitFor(() =>
+          expect(mockDismissKeyboard).toHaveBeenCalledTimes(1),
+        );
+        await act(async () => {
+          active = false;
+          keyboardGone();
+          await navigation;
+        });
+        expect(mockPush).not.toHaveBeenCalled();
+        expect(mockPushConfirmSheet).not.toHaveBeenCalled();
+        expect(mockPushModal).not.toHaveBeenCalled();
+      },
+    );
 
     it('floats a message the wallet asks for', async () => {
       const { result } = renderHook(() =>
