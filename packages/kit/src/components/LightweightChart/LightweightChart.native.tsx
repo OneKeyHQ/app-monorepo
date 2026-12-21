@@ -53,9 +53,20 @@ const FONT_FAMILY = platformEnv.isNativeAndroid ? 'sans-serif' : 'System';
 const PULSE_DOT_RADIUS = 4;
 const PULSE_DOT_SIZE = PULSE_DOT_RADIUS * 2;
 const pulseStyles = StyleSheet.create({
+  // Skia coordinates and Reanimated translateX are physical LTR; lock the
+  // pulse overlay and clip box to LTR so RTL mirroring does not flip `left`.
+  overlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    direction: 'ltr',
+  },
   clip: {
     position: 'absolute',
     overflow: 'hidden',
+    direction: 'ltr',
   },
   anchor: {
     position: 'absolute',
@@ -543,15 +554,17 @@ export function LightweightChart(
           full-chart Skia TextureView so continuous 60/120fps pulses do not
           compete with Android scroll composition. */}
       {hasPulsePoint ? (
-        <View
-          testID="lightweight-chart-pulse"
-          pointerEvents="none"
-          style={pulseClipStyle}
-        >
-          <Animated.View style={[pulseStyles.anchor, pulseAnchorStyle]}>
-            <Animated.View style={[pulseCircleColorStyle, pulseRingStyle]} />
-            <Animated.View style={[pulseCircleColorStyle, pulseDotStyle]} />
-          </Animated.View>
+        <View pointerEvents="none" style={pulseStyles.overlay}>
+          <View
+            testID="lightweight-chart-pulse"
+            pointerEvents="none"
+            style={pulseClipStyle}
+          >
+            <Animated.View style={[pulseStyles.anchor, pulseAnchorStyle]}>
+              <Animated.View style={[pulseCircleColorStyle, pulseRingStyle]} />
+              <Animated.View style={[pulseCircleColorStyle, pulseDotStyle]} />
+            </Animated.View>
+          </View>
         </View>
       ) : null}
     </Stack>

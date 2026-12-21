@@ -77,9 +77,27 @@ jest.mock('react-native', () => ({
       bottom: 0,
     },
   },
-  View: ({ children, testID }: { children?: ReactNode; testID?: string }) => (
-    <div data-testid={testID}>{children}</div>
-  ),
+  View: ({
+    children,
+    style,
+    testID,
+  }: {
+    children?: ReactNode;
+    style?: Record<string, unknown> | Record<string, unknown>[];
+    testID?: string;
+  }) => {
+    const mergedStyle = Array.isArray(style)
+      ? Object.assign({}, ...style)
+      : (style ?? {});
+    return (
+      <div
+        data-testid={testID}
+        data-direction={mergedStyle.direction as string | undefined}
+      >
+        {children}
+      </div>
+    );
+  },
 }));
 jest.mock('react-native-gesture-handler', () => ({
   GestureDetector: ({ children }: { children: ReactNode }) => children,
@@ -689,7 +707,10 @@ it('renders pulseLastPoint without a second Skia Canvas and pauses animation on 
     </NavigationContext.Provider>,
   );
 
-  expect(getByTestId('lightweight-chart-pulse')).toBeTruthy();
+  const pulseClip = getByTestId('lightweight-chart-pulse');
+  expect(pulseClip).toBeTruthy();
+  expect(pulseClip.getAttribute('data-direction')).toBe('ltr');
+  expect(pulseClip.parentElement?.getAttribute('data-direction')).toBe('ltr');
   expect(mockCanvas).toHaveBeenCalledWith('lightweight-chart-skia');
   expect(mockCanvas).not.toHaveBeenCalledWith('lightweight-chart-pulse');
   expect(mockWithRepeat).toHaveBeenCalledTimes(1);
