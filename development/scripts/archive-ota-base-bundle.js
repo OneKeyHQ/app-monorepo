@@ -811,6 +811,14 @@ function verifyDesktopReleaseRun({
       `Desktop release run branch "${headBranch}" is not protected`,
     );
   }
+  const branchHeadSha = String(branchInfo?.commit?.sha || '')
+    .trim()
+    .toLowerCase();
+  if (!COMMIT_SHA_RE.test(branchHeadSha)) {
+    throw new Error(
+      `Protected branch "${headBranch}" returned invalid tip commit "${branchInfo?.commit?.sha}"`,
+    );
+  }
 
   const runHeadSha = String(run?.head_sha || '')
     .trim()
@@ -819,6 +827,20 @@ function verifyDesktopReleaseRun({
     throw new Error(
       `Run ${normalizedRunId} returned invalid head_sha "${run?.head_sha}"`,
     );
+  }
+  if (runHeadSha !== branchHeadSha) {
+    const branchCompare = ghApiJson(
+      `repos/${expectedRepo}/compare/${runHeadSha}...${branchHeadSha}`,
+    );
+    const branchCompareStatus = String(branchCompare?.status || '');
+    if (
+      branchCompareStatus !== 'ahead' &&
+      branchCompareStatus !== 'identical'
+    ) {
+      throw new Error(
+        `Run ${normalizedRunId} head_sha ${runHeadSha} is not on protected branch "${headBranch}" tip ${branchHeadSha} (compare status: ${branchCompareStatus})`,
+      );
+    }
   }
   if (runHeadSha !== validCommit) {
     const compare = ghApiJson(
@@ -859,16 +881,64 @@ function verifyDesktopReleaseRun({
       `Run ${normalizedRunId} does not have a completed successful build-renderer job`,
     );
   }
-  const hasSucceededPackagingJob = jobs.some(
+  const succeededPackageWinJobs = jobs.filter(
     (job) =>
       typeof job?.name === 'string' &&
-      /\bpackage-(?:mac|win|linux)\b/.test(job.name) &&
+      /\bpackage-win\b/.test(job.name) &&
       job.status === 'completed' &&
-      job.conclusion === 'success',
+      job.conclusion === 'success' &&
+      Number.isSafeInteger(job.id) &&
+      job.id > 0,
   );
-  if (!hasSucceededPackagingJob) {
+  if (succeededPackageWinJobs.length === 0) {
     throw new Error(
-      `Run ${normalizedRunId} does not have a completed successful desktop packaging job`,
+      `Run ${normalizedRunId} does not have a completed successful package-win release signing job`,
+    );
+  }
+  const expectedSigningJobUrls = new Set(
+    succeededPackageWinJobs.map(
+      (job) =>
+        `https://github.com/${expectedRepo}/actions/runs/${normalizedRunId}/job/${job.id}`,
+    ),
+  );
+  const deployments = ghApiJson(
+    `repos/${expectedRepo}/deployments?sha=${runHeadSha}&environment=windows-release-signing&per_page=100`,
+  );
+  const candidateDeployments = Array.isArray(deployments)
+    ? deployments.filter(
+        (d) =>
+          d?.environment === 'windows-release-signing' &&
+          String(d?.sha || '')
+            .trim()
+            .toLowerCase() === runHeadSha &&
+          String(d?.ref || '').trim() === headBranch &&
+          d?.creator?.login === 'github-actions[bot]' &&
+          Number.isSafeInteger(d?.id) &&
+          d.id > 0,
+      )
+    : [];
+  let approvedDeploymentId = 0;
+  for (const dep of candidateDeployments) {
+    const statuses = ghApiJson(
+      `repos/${expectedRepo}/deployments/${dep.id}/statuses?per_page=20`,
+    );
+    const hasBoundSuccess =
+      Array.isArray(statuses) &&
+      statuses.some(
+        (st) =>
+          st?.state === 'success' &&
+          st?.environment === 'windows-release-signing' &&
+          st?.creator?.login === 'github-actions[bot]' &&
+          expectedSigningJobUrls.has(String(st?.log_url || '').trim()),
+      );
+    if (hasBoundSuccess) {
+      approvedDeploymentId = dep.id;
+      break;
+    }
+  }
+  if (!approvedDeploymentId) {
+    throw new Error(
+      `Run ${normalizedRunId} lacks a successful windows-release-signing deployment approval record bound to its package-win job on protected branch "${headBranch}"`,
     );
   }
 
@@ -925,6 +995,7 @@ function verifyDesktopReleaseRun({
     headBranch,
     runHeadSha,
     sourceCommit: validCommit,
+    approvedDeploymentId,
     rendererArtifactId: rendererArtifact.id,
     rendererArtifactName: rendererArtifact.name,
     rendererArtifactDigest: rendererArtifact.digest,

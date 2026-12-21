@@ -441,10 +441,20 @@ test('verifyDesktopReleaseRun enforces protected branch, allows pinned ancestor 
       if (endpoint.startsWith(`repos/${repo}/branches/`)) {
         return JSON.stringify({
           protected: true,
+          commit: { sha: dispatchHeadSha },
           ...overrides.branch,
         });
       }
       if (endpoint.startsWith(`repos/${repo}/compare/`)) {
+        if (
+          overrides.branchCompare &&
+          endpoint.includes(`${dispatchHeadSha}...`)
+        ) {
+          return JSON.stringify({
+            status: 'ahead',
+            ...overrides.branchCompare,
+          });
+        }
         return JSON.stringify({
           status: 'ahead',
           ...overrides.compare,
@@ -455,25 +465,53 @@ test('verifyDesktopReleaseRun enforces protected branch, allows pinned ancestor 
         return JSON.stringify({
           jobs: overrides.jobs || [
             {
+              id: 7001,
               name: 'renderer / build-renderer (24.x)',
               run_attempt: 1,
               status: 'completed',
               conclusion: 'success',
             },
             {
-              name: 'package-mac (24.x)',
+              id: 7002,
+              name: 'package-win (24.x)',
               run_attempt: 1,
               status: 'completed',
               conclusion: 'failure',
             },
             {
-              name: 'package-mac (24.x)',
+              id: 7003,
+              name: 'package-win (24.x)',
               run_attempt: 2,
               status: 'completed',
               conclusion: 'success',
             },
           ],
         });
+      }
+      if (endpoint.startsWith(`repos/${repo}/deployments?`)) {
+        return JSON.stringify(
+          overrides.deployments || [
+            {
+              id: 8801,
+              sha: dispatchHeadSha,
+              ref: 'release/6.9.0',
+              environment: 'windows-release-signing',
+              creator: { login: 'github-actions[bot]' },
+            },
+          ],
+        );
+      }
+      if (endpoint.includes('/deployments/8801/statuses')) {
+        return JSON.stringify(
+          overrides.deploymentStatuses || [
+            {
+              state: 'success',
+              environment: 'windows-release-signing',
+              creator: { login: 'github-actions[bot]' },
+              log_url: `https://github.com/${repo}/actions/runs/9001/job/7003`,
+            },
+          ],
+        );
       }
       if (endpoint.includes('/artifacts')) {
         return JSON.stringify({
@@ -553,7 +591,7 @@ test('verifyDesktopReleaseRun enforces protected branch, allows pinned ancestor 
     /does not contain source_commit/,
   );
 
-  // 5. Missing build-renderer or packaging job is rejected, as is a later failed attempt.
+  // 5. Missing build-renderer or package-win signing job is rejected, as is a later failed attempt.
   assert.throws(
     () =>
       verifyDesktopReleaseRun({
@@ -563,6 +601,7 @@ test('verifyDesktopReleaseRun enforces protected branch, allows pinned ancestor 
         execFileSyncImpl: makeMockGh({
           jobs: [
             {
+              id: 7001,
               name: 'renderer / build-renderer (24.x)',
               run_attempt: 1,
               status: 'completed',
@@ -571,7 +610,7 @@ test('verifyDesktopReleaseRun enforces protected branch, allows pinned ancestor 
           ],
         }),
       }),
-    /desktop packaging job/,
+    /package-win release signing job/,
   );
 
   assert.throws(
@@ -583,19 +622,22 @@ test('verifyDesktopReleaseRun enforces protected branch, allows pinned ancestor 
         execFileSyncImpl: makeMockGh({
           jobs: [
             {
+              id: 7001,
               name: 'renderer / build-renderer (24.x)',
               run_attempt: 1,
               status: 'completed',
               conclusion: 'success',
             },
             {
+              id: 7004,
               name: 'renderer / build-renderer (24.x)',
               run_attempt: 2,
               status: 'completed',
               conclusion: 'failure',
             },
             {
-              name: 'package-mac (24.x)',
+              id: 7003,
+              name: 'package-win (24.x)',
               run_attempt: 2,
               status: 'completed',
               conclusion: 'success',
@@ -604,6 +646,42 @@ test('verifyDesktopReleaseRun enforces protected branch, allows pinned ancestor 
         }),
       }),
     /build-renderer job/,
+  );
+
+  // 6. Tag-named run matching a protected branch whose head_sha is not on the branch tip is rejected.
+  assert.throws(
+    () =>
+      verifyDesktopReleaseRun({
+        runId: '9001',
+        sourceCommit: pinnedCommitSha,
+        repo,
+        execFileSyncImpl: makeMockGh({
+          branch: { protected: true, commit: { sha: '8'.repeat(40) } },
+          branchCompare: { status: 'diverged' },
+        }),
+      }),
+    /is not on protected branch/,
+  );
+
+  // 7. Run without a bound windows-release-signing deployment status for this run/job is rejected.
+  assert.throws(
+    () =>
+      verifyDesktopReleaseRun({
+        runId: '9001',
+        sourceCommit: pinnedCommitSha,
+        repo,
+        execFileSyncImpl: makeMockGh({
+          deploymentStatuses: [
+            {
+              state: 'success',
+              environment: 'windows-release-signing',
+              creator: { login: 'github-actions[bot]' },
+              log_url: `https://github.com/${repo}/actions/runs/9999/job/7003`,
+            },
+          ],
+        }),
+      }),
+    /windows-release-signing deployment approval record/,
   );
 });
 
