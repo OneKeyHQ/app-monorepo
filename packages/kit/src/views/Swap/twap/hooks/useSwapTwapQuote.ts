@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
+import { useIntl } from 'react-intl';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useIsMounted } from '@onekeyhq/kit/src/hooks/useIsMounted';
@@ -48,6 +49,7 @@ import {
   resolveVerifiedSwapBalance,
 } from '../../utils/swapBalanceOwnerUtils';
 import {
+  getTwapMinSellPerPart,
   getTwapPairKey,
   resolveTwapRateTarget,
 } from '../utils/twapDisplayUtils';
@@ -92,6 +94,7 @@ export function useSwapTwapQuote({
   paused = false,
 }: { paused?: boolean } = {}) {
   const isFocused = useRouteIsFocused();
+  const intl = useIntl();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
   const [fromToken] = useSwapSelectFromTokenAtom();
   const [toToken] = useSwapSelectToTokenAtom();
@@ -148,7 +151,10 @@ export function useSwapTwapQuote({
     undefined,
   );
   const [quoteLoading, setQuoteLoading] = useState(false);
-  const [quoteError, setQuoteError] = useState<string | undefined>(undefined);
+  const [fetchError, setFetchError] = useState<{
+    contextKey: string;
+    message: string;
+  }>();
   // True while the next poll is counting down, so the refresh icon runs with it.
   const [autoRefreshActive, setAutoRefreshActive] = useState(false);
   const [termsRetryCount, setTermsRetryCount] = useState(0);
@@ -193,6 +199,14 @@ export function useSwapTwapQuote({
   ].join('|');
   const referenceQuote =
     quoteState?.contextKey === contextKey ? quoteState.quote : undefined;
+  // A provider message belongs to its quote. Keeping a second copy would
+  // briefly show the previous minimum while the new input is debounced.
+  const quoteError =
+    referenceQuote?.errorMessage ??
+    (fetchError?.contextKey === contextKey ? fetchError.message : undefined);
+  const hasPerPartMinimum = Boolean(
+    getTwapMinSellPerPart(intl, referenceQuote),
+  );
   // Refresh the percentage from the user's price, never the other way around.
   const rateTerms = useMemo(() => {
     if (!protectionRate || !fromToken || !toToken) return undefined;
@@ -243,7 +257,10 @@ export function useSwapTwapQuote({
   // screen instead of blanking out and coming back.
   const quote = useMemo(() => {
     if (!quoteState || !referenceQuote) return undefined;
-    if (isTwapPartTooSmallMessage(referenceQuote.errorMessage)) {
+    if (
+      hasPerPartMinimum ||
+      isTwapPartTooSmallMessage(referenceQuote.errorMessage)
+    ) {
       return referenceQuote;
     }
     if (protectionRate) {
@@ -260,6 +277,7 @@ export function useSwapTwapQuote({
       minPartLimit: rateTerms?.minPartLimit,
     });
   }, [
+    hasPerPartMinimum,
     referenceQuote,
     intervalSeconds,
     priceProtectionPercent,
@@ -376,9 +394,8 @@ export function useSwapTwapQuote({
     ],
   );
 
-  const isServerPartTooSmall = isTwapPartTooSmallMessage(
-    quote?.errorMessage ?? quoteError,
-  );
+  const isServerPartTooSmall =
+    hasPerPartMinimum || isTwapPartTooSmallMessage(quoteError);
 
   const formError = useMemo(() => {
     if (
@@ -485,7 +502,7 @@ export function useSwapTwapQuote({
       if (!silent) {
         setQuoteLoading(true);
       }
-      setQuoteError(undefined);
+      setFetchError(undefined);
 
       const userAddress = form.fromAddress || PREVIEW_FALLBACK_EVM_ADDRESS;
       const buildAnswer = (answer?: ISwapTwapQuoteResult) => ({
@@ -524,16 +541,13 @@ export function useSwapTwapQuote({
             isInput: false,
           });
         }
-        if (res?.errorMessage) {
-          setQuoteError(res.errorMessage);
-        }
       } catch (error) {
         if (requestId !== requestIdRef.current) {
           return;
         }
         const message =
           error instanceof Error ? error.message : String(error ?? '');
-        setQuoteError(message);
+        setFetchError({ contextKey: form.contextKey, message });
         if (!silent) {
           setQuoteState(buildAnswer());
           setToTokenAmount({
@@ -595,7 +609,7 @@ export function useSwapTwapQuote({
       requestIdRef.current += 1;
       clearPollTimer();
       setQuoteState(undefined);
-      setQuoteError(undefined);
+      setFetchError(undefined);
       setQuoteLoading(false);
       setToTokenAmount({
         value: '',
@@ -607,7 +621,7 @@ export function useSwapTwapQuote({
     if (contextChanged) {
       requestIdRef.current += 1;
       setQuoteLoading(false);
-      setQuoteError(undefined);
+      setFetchError(undefined);
       keepQuoteForDisplayOnly();
     }
 

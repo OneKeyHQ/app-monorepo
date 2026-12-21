@@ -1,4 +1,6 @@
 /** @jest-environment jsdom */
+import { useLayoutEffect } from 'react';
+
 import { act, renderHook } from '@testing-library/react';
 
 import {
@@ -25,6 +27,17 @@ const mockFetchTwapQuote = jest.fn<
   Promise<ISwapTwapQuoteResult | undefined>,
   [ISwapTwapQuoteParams]
 >();
+
+jest.mock('react-intl', () => {
+  const actual = jest.requireActual<typeof import('react-intl')>('react-intl');
+  const intl = actual.createIntl({
+    locale: 'fr-FR',
+    messages: jest.requireActual<
+      typeof import('@onekeyhq/shared/src/locale/json/fr_FR.json')
+    >('@onekeyhq/shared/src/locale/json/fr_FR.json'),
+  });
+  return { ...actual, useIntl: () => intl };
+});
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -705,6 +718,25 @@ describe('useSwapTwapQuote', () => {
       expect(mockToTokenAmount.value).toBe('');
     },
   );
+
+  it('drops the previous minimum on the first render after editing the amount', async () => {
+    const message = 'Montant minimum requis 1.000194 USDC';
+    mockFetchTwapQuote.mockResolvedValue(buildErrorAnswer(message));
+    const errors: (string | undefined)[] = [];
+    const { result, rerender } = renderHook(() => {
+      const state = useSwapTwapQuote();
+      useLayoutEffect(() => {
+        errors.push(state.quoteError);
+      });
+      return state;
+    });
+    await flushQuoteDebounce();
+    expect(result.current.quoteError).toBe(message);
+    errors.length = 0;
+    mockFromAmount = '1.8';
+    rerender();
+    expect(errors).not.toContain(message);
+  });
 
   it('surfaces PART_TOO_SMALL only when server quote returns a minimum amount error', async () => {
     mockNumberOfParts = 4;
@@ -1391,22 +1423,28 @@ describe('useSwapTwapQuote', () => {
     expect(result.current.quoteLoading).toBe(false);
   });
 
-  it('keeps the minimum size message when only the interval or protection changes', async () => {
-    mockPriceProtectionEdited = true;
-    mockFetchTwapQuote.mockImplementation(async () =>
-      buildErrorAnswer('twap__part_amount_too_small'),
-    );
-    const { result, rerender } = renderHook(() => useSwapTwapQuote());
-    await flushQuoteDebounce();
+  it.each([
+    'twap__part_amount_too_small',
+    'Montant minimum requis 1.000194 USDC',
+  ])(
+    'keeps the minimum size message %s when only the interval or protection changes',
+    async (message) => {
+      mockPriceProtectionEdited = true;
+      mockFetchTwapQuote.mockImplementation(async () =>
+        buildErrorAnswer(message),
+      );
+      const { result, rerender } = renderHook(() => useSwapTwapQuote());
+      await flushQuoteDebounce();
 
-    mockIntervalSeconds = 14_400;
-    mockPriceProtectionPercent = 8;
-    rerender();
-    expect(result.current.formError).toBe(ESwapTwapFormError.PART_TOO_SMALL);
-    await flushQuoteDebounce();
-    expect(result.current.formError).toBe(ESwapTwapFormError.PART_TOO_SMALL);
-    expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
-  });
+      mockIntervalSeconds = 14_400;
+      mockPriceProtectionPercent = 8;
+      rerender();
+      expect(result.current.formError).toBe(ESwapTwapFormError.PART_TOO_SMALL);
+      await flushQuoteDebounce();
+      expect(result.current.formError).toBe(ESwapTwapFormError.PART_TOO_SMALL);
+      expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it('replaces a quote older than two minutes before it can be reviewed', async () => {
     mockFetchTwapQuote.mockImplementationOnce(async (params) =>

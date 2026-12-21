@@ -79,6 +79,7 @@ import {
   formatTwapCurrentRate,
   formatTwapDuration,
   getTwapDurationLabelParts,
+  getTwapMinSellPerPart,
 } from '../utils/twapDisplayUtils';
 
 import type { useTwapProtectionInput } from '../hooks/useTwapProtectionInput';
@@ -784,7 +785,9 @@ export const TwapActionSection = memo(function TwapActionSection({
   // The button prioritizes balance, but the notice explains the quote error.
   const showQuoteErrorAlert =
     hasPositiveAmount && !quoteLoading && Boolean(rawServerError);
-  const isMinSellSizeError = isTwapPartTooSmallMessage(rawServerError);
+  const minimum = getTwapMinSellPerPart(intl, quote);
+  const isMinSellSizeError =
+    Boolean(minimum) || isTwapPartTooSmallMessage(rawServerError);
 
   return (
     <YStack gap="$3">
@@ -805,7 +808,14 @@ export const TwapActionSection = memo(function TwapActionSection({
               ? ETranslations.swap_twap_min_sell_size__title
               : ETranslations.swap_page_provider_rate_unavailable,
           })}
-          description={humanReadableServerError}
+          description={
+            minimum
+              ? intl.formatMessage(
+                  { id: ETranslations.swap_twap_min_sell_per_part__desc },
+                  minimum,
+                )
+              : humanReadableServerError
+          }
         />
       ) : null}
 

@@ -256,11 +256,14 @@ jest.mock('react-intl', () => {
       locale: intl.locale,
       formatMessage: (
         { id }: { id: ETranslations },
-        values?: { percent: number | string },
+        values?: Record<string, number | string>,
       ) => {
         if (id === 'swap_twap_price_protection__title') return mockMessages[id];
         if (
           id === ETranslations.global_switch ||
+          id === ETranslations.provider_min_amount_required ||
+          id === ETranslations.swap_twap_min_sell_per_part__desc ||
+          id === ETranslations.swap_twap_min_sell_size__title ||
           id === 'swap_twap_price_protection_high__desc' ||
           id === 'swap_twap_min_rate_protection__msg' ||
           id === 'swap_twap_max_rate_protection__msg' ||
@@ -1412,8 +1415,11 @@ describe('TwapActionSection', () => {
 
     rerender(<TwapActionSection {...overBalance} quote={quote} />);
     expect(screen.getByRole('alert').dataset.type).toBe('warning');
-    expect(screen.getByText('swap_twap_min_sell_size__title')).toBeTruthy();
-    expect(screen.getByText(message)).toBeTruthy();
+    expect(screen.getByText('Sell amount too low')).toBeTruthy();
+    expect(
+      screen.getByText('Sell at least 1.000194 USDC per part.'),
+    ).toBeTruthy();
+    expect(screen.queryByText(message)).toBeNull();
     expect(
       screen.getByText('swap_page.button_insufficient_balance'),
     ).toBeTruthy();
@@ -1428,8 +1434,39 @@ describe('TwapActionSection', () => {
     expect(
       screen.getByText('swap_page.provider.rate_unavailable'),
     ).toBeTruthy();
-    expect(screen.queryByText('swap_twap_min_sell_size__title')).toBeNull();
+    expect(screen.queryByText('Sell amount too low')).toBeNull();
+    expect(screen.queryByText(/per part/)).toBeNull();
   });
+
+  it.each([
+    'Min amount requires 0 USDC',
+    'Min amount requires 1.07 USDT',
+    'Min amount requires 1,000 USDC',
+    'Sell amount does not cover fee (2 USDC)',
+  ])(
+    'preserves the warning without guessing a minimum for %s',
+    (errorMessage) => {
+      render(
+        <TwapActionSection
+          fromToken={usdc}
+          toToken={eth}
+          fromAmount="6"
+          quote={parseSwapTwapQuote({
+            info: { provider: 'TwapCow' },
+            fromTokenInfo: usdc,
+            toTokenInfo: eth,
+            errorMessage,
+          })}
+          quoteLoading={false}
+          formError={ESwapTwapFormError.PART_TOO_SMALL}
+          onReviewPress={jest.fn()}
+        />,
+      );
+      expect(screen.getByRole('alert').dataset.type).toBe('warning');
+      expect(screen.getByText(errorMessage)).toBeTruthy();
+      expect(screen.queryByText(/per part/)).toBeNull();
+    },
+  );
 
   const renderRow = (
     settingOn: boolean,
