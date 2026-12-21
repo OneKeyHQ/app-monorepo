@@ -6,20 +6,16 @@ import { useReducedMotion } from 'react-native-reanimated';
 
 import {
   Badge,
+  Button,
   Icon,
   SizableText,
   Skeleton,
   Stack,
   XStack,
   YStack,
-  getFontSize,
   useMedia,
 } from '@onekeyhq/components';
-import type { ColorTokens } from '@onekeyhq/components';
-import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
-import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import { useSettingsValuePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IBorrowMarketItem } from '@onekeyhq/shared/types/staking';
@@ -27,19 +23,12 @@ import type { IBorrowMarketItem } from '@onekeyhq/shared/types/staking';
 import { getBorrowMarketLabel } from '../../../Borrow/borrowMarketDisplayName';
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
 import { BorrowNavigation } from '../../../Borrow/borrowUtils';
-import { resolveHealthFactorValueColor } from '../../../Borrow/components/healthFactorValueColor';
 import { ProtocolImage } from '../../../Staking/components/ProtocolDisplayShared';
 import { useEarnPhonePhase } from '../../earnPhoneRollout';
 import { EarnNavigation } from '../../earnUtils';
-import {
-  LOAN_HEALTH_TEXT_COLOR,
-  getLoanHealthTone,
-} from '../../pages/EarnLoanRouter/loanRouter.utils';
 
-import { EarnAccountMarketsError } from './EarnAccountMarketsError';
 import { ANIMATE_ONLY_BG_COLOR } from './earnDesktopColorEase';
 import {
-  readLoanHealth,
   sortLoansByRisk,
   summarizeLoanPosition,
 } from './earnDesktopHome.utils';
@@ -47,152 +36,56 @@ import { useEarnDesktopHomeCopy } from './earnDesktopHomeCopy';
 import { buildKeyboardPressProps } from './earnDesktopPressable';
 import { EasedSection } from './EarnEasedSection';
 import { EarnLoanAssetLogos } from './EarnLoanAssetLogos';
-import { ASTERISK_DROP } from './EarnTickingTotal';
+import {
+  EarnYourLoanAmount,
+  EarnYourLoanCompactCells,
+  EarnYourLoansFold,
+  YOUR_LOANS_COLUMN,
+  YOUR_LOANS_COLUMN_GAP,
+  isYourLoanHealthy,
+  readYourLoanHealth,
+} from './EarnYourLoansParts';
+import { capYourLoansPending, splitYourLoans } from './yourLoansFold';
 
 import type { IEarnDesktopAccountMarket } from './useEarnDesktopHomeData';
 
-// Wide, the cards share a row three to a row, as the offer cards do
-const CARDS_PER_ROW = 3;
 const HOVER_MOTION = {
   transition: 'quick',
   animateOnly: ANIMATE_ONLY_BG_COLOR,
 } as const;
-// Every card's frame, loaded, loading or failed; the cards of a row take the
-// tallest one's height
-const CARD_FRAME = {
-  gap: '$3',
-  p: '$4',
+// Every row's frame, loaded, loading or failed: a tile of the card color, as
+// the holdings' rows are (D150)
+const ROW_FRAME = {
+  minHeight: 64,
+  px: '$4',
+  ai: 'center',
+  gap: YOUR_LOANS_COLUMN_GAP,
   bg: '$bgSubdued',
   borderRadius: '$3',
   borderCurve: 'continuous',
-  flexGrow: 1,
 } as const;
 
 // How many loans each account had when last read, so a visit while they
 // load again keeps their place instead of pushing the list down later
 const loanCountByAccount = new Map<string, number>();
 
-// A line of the card as the Loans window's position writes it: the label on
-// the left, the figure on the right
-function LoanCardRow({
-  label,
-  children,
-}: {
-  label: string;
-  children: ReactNode;
-}) {
-  return (
-    <XStack jc="space-between" ai="center" gap="$3" minHeight="$6">
-      <SizableText
-        size="$bodyMd"
-        color="$textSubdued"
-        numberOfLines={1}
-        flexShrink={0}
-      >
-        {label}
-      </SizableText>
-      <XStack ai="center" jc="flex-end" gap="$2" flexShrink={1} minWidth={0}>
-        {children}
-      </XStack>
-    </XStack>
-  );
-}
-
-function LoanCardValue({
-  children,
-  color,
-}: {
-  children: string;
-  color?: ColorTokens;
-}) {
-  return (
-    <SizableText
-      size="$bodyMdMedium"
-      color={color}
-      numberOfLines={1}
-      fontVariant={['tabular-nums']}
-    >
-      {children}
-    </SizableText>
-  );
-}
-
-// An amount the eye hides, its asterisks dropped onto the line the figures
-// fill, as the home's other amounts
-function LoanCardAmount({ value }: { value: number }) {
-  const { symbol: currency } = useCurrency();
-  const [{ hideValue: isHidden }] = useSettingsValuePersistAtom();
-  return (
-    <NumberSizeableTextWrapper
-      hideValue
-      size="$bodyMdMedium"
-      formatter="value"
-      formatterOptions={{ currency }}
-      numberOfLines={1}
-      fontVariant={['tabular-nums']}
-      y={
-        isHidden
-          ? Math.round(getFontSize('$bodyMdMedium') * ASTERISK_DROP)
-          : undefined
-      }
-    >
-      {String(value)}
-    </NumberSizeableTextWrapper>
-  );
-}
-
-function BasicLoanCard({
+// A wide row's cells: the market, what backs the loan and what it borrows
+// with their logos, the Health Factor with the server's tag before it once
+// the loan is at risk, and the chevron (D150, D158)
+function WideLoanCells({
   entry,
-  onOpenMarket,
+  ringColor,
 }: {
   entry: IEarnDesktopAccountMarket;
-  onOpenMarket: (market: IBorrowMarketItem) => void;
+  ringColor: '$gray3' | '$bgSubdued';
 }) {
-  const intl = useIntl();
-  const reduceMotion = useReducedMotion();
-  // The logos' rings take the card's color as it lights
-  const [isHovered, setIsHovered] = useState(false);
   const { market } = entry;
-  const marketLabel = getBorrowMarketLabel(market);
   const position = summarizeLoanPosition(entry.reserves);
-  // The figure, its color and status as the Borrow page the card opens
-  // shows them
-  const health = readLoanHealth(entry.healthFactor);
-  let healthColor: ColorTokens | undefined;
-  if (health.detail) {
-    healthColor = resolveHealthFactorValueColor(health.detail);
-  } else if (health.value !== undefined) {
-    healthColor = LOAN_HEALTH_TEXT_COLOR[getLoanHealthTone(health.value)];
-  }
-  // A healthy loan says so with its figure's color alone; the server's tag
-  // shows once the loan is at risk
-  const status = health.detail?.status;
-  const riskStatus =
-    status?.tag && (status.badge === 'warning' || status.badge === 'critical')
-      ? status
-      : undefined;
-  // The hover color is see-through: a ring in it would show the card twice
-  // over, so the ring takes the solid step the lit card shows as
-  const ringColor = isHovered ? '$gray3' : '$bgSubdued';
-  const open = () => onOpenMarket(market);
+  const health = readYourLoanHealth(entry);
   return (
-    <YStack
-      testID={`earn-desktop-your-loan-${buildBorrowMarketKey(market)}`}
-      role="button"
-      aria-label={`${marketLabel}, ${market.network.name}`}
-      {...CARD_FRAME}
-      cursor="pointer"
-      userSelect="none"
-      hoverStyle={{ bg: '$bgHover' }}
-      pressStyle={{ bg: '$bgActive' }}
-      onHoverIn={() => setIsHovered(true)}
-      onHoverOut={() => setIsHovered(false)}
-      onPress={open}
-      {...(reduceMotion ? undefined : HOVER_MOTION)}
-      {...buildKeyboardPressProps(open, 2)}
-    >
+    <>
       {/* One line: the network is the badge on the market's logo */}
-      <XStack ai="center" gap="$3">
+      <XStack flex={1} minWidth={0} ai="center" gap="$3">
         <ProtocolImage
           logoURI={market.logoURI}
           networkLogoURI={market.network.logoURI}
@@ -203,119 +96,257 @@ function BasicLoanCard({
           flex={1}
           minWidth={0}
         >
-          {marketLabel}
+          {getBorrowMarketLabel(market)}
         </SizableText>
-        {/* The market's card on My portfolio opens */}
-        <Icon
-          name="ChevronRightSmallOutline"
-          size="$5"
-          color="$iconSubdued"
-          flexShrink={0}
-        />
       </XStack>
-      <YStack gap="$2">
-        <LoanCardRow
-          label={intl.formatMessage({ id: ETranslations.defi_collateral })}
+      <XStack
+        w={YOUR_LOANS_COLUMN.amount}
+        flexShrink={0}
+        ai="center"
+        jc="flex-end"
+        gap="$2"
+      >
+        <EarnLoanAssetLogos
+          assets={position.collateralAssets}
+          ringColor={ringColor}
+        />
+        <EarnYourLoanAmount value={position.collateralValue} />
+      </XStack>
+      <XStack
+        w={YOUR_LOANS_COLUMN.amount}
+        flexShrink={0}
+        ai="center"
+        jc="flex-end"
+        gap="$2"
+      >
+        <EarnLoanAssetLogos
+          assets={position.debtAssets}
+          ringColor={ringColor}
+        />
+        <EarnYourLoanAmount value={position.debtValue} />
+      </XStack>
+      <XStack
+        w={YOUR_LOANS_COLUMN.health}
+        flexShrink={0}
+        ai="center"
+        jc="flex-end"
+        gap="$2"
+      >
+        {health.riskStatus ? (
+          <Badge badgeType={health.riskStatus.badge}>
+            {health.riskStatus.tag}
+          </Badge>
+        ) : null}
+        <SizableText
+          size="$bodyLgMedium"
+          color={health.color}
+          numberOfLines={1}
+          fontVariant={['tabular-nums']}
         >
-          <EarnLoanAssetLogos
-            assets={position.collateralAssets}
-            ringColor={ringColor}
-          />
-          <LoanCardAmount value={position.collateralValue} />
-        </LoanCardRow>
-        <LoanCardRow
-          label={intl.formatMessage({
-            id: ETranslations.wallet_defi_asset_type_borrowed,
-          })}
-        >
-          <EarnLoanAssetLogos
-            assets={position.debtAssets}
-            ringColor={ringColor}
-          />
-          <LoanCardAmount value={position.debtValue} />
-        </LoanCardRow>
-        <LoanCardRow
-          label={intl.formatMessage({ id: ETranslations.defi_health_factor })}
-        >
-          <LoanCardValue color={healthColor}>
-            {health.text || '–'}
-          </LoanCardValue>
-          {riskStatus ? (
-            <Badge badgeType={riskStatus.badge}>{riskStatus.tag}</Badge>
-          ) : null}
-        </LoanCardRow>
-      </YStack>
-    </YStack>
+          {health.text || '–'}
+        </SizableText>
+      </XStack>
+      {/* The market's card on My portfolio opens */}
+      <XStack w={YOUR_LOANS_COLUMN.chevron} flexShrink={0} jc="flex-end">
+        <Icon name="ChevronRightSmallOutline" size="$5" color="$iconSubdued" />
+      </XStack>
+    </>
   );
 }
 
-const LoanCard = memo(BasicLoanCard);
-
-function LoanCardSkeleton() {
+function BasicYourLoanRow({
+  entry,
+  isWide,
+  onOpenMarket,
+}: {
+  entry: IEarnDesktopAccountMarket;
+  isWide: boolean;
+  onOpenMarket: (market: IBorrowMarketItem) => void;
+}) {
+  const reduceMotion = useReducedMotion();
+  // The logos' rings take the row's color as it lights
+  const [isHovered, setIsHovered] = useState(false);
+  const { market } = entry;
+  const open = () => onOpenMarket(market);
   return (
-    <YStack {...CARD_FRAME}>
-      <XStack ai="center" gap="$3">
+    <XStack
+      testID={`earn-desktop-your-loan-${buildBorrowMarketKey(market)}`}
+      role="button"
+      aria-label={`${getBorrowMarketLabel(market)}, ${market.network.name}`}
+      {...ROW_FRAME}
+      cursor="pointer"
+      userSelect="none"
+      hoverStyle={{ bg: '$bgHover' }}
+      pressStyle={{ bg: '$bgActive' }}
+      onHoverIn={() => setIsHovered(true)}
+      onHoverOut={() => setIsHovered(false)}
+      onPress={open}
+      {...(reduceMotion ? undefined : HOVER_MOTION)}
+      {...buildKeyboardPressProps(open, 2)}
+    >
+      {isWide ? (
+        // The hover color is see-through: a ring in it would show the row
+        // twice over, so the ring takes the solid step the lit row shows as
+        <WideLoanCells
+          entry={entry}
+          ringColor={isHovered ? '$gray3' : '$bgSubdued'}
+        />
+      ) : (
+        <EarnYourLoanCompactCells entry={entry} />
+      )}
+    </XStack>
+  );
+}
+
+const YourLoanRow = memo(BasicYourLoanRow);
+
+function YourLoanRowSkeleton({ isWide }: { isWide: boolean }) {
+  return (
+    <XStack {...ROW_FRAME}>
+      <XStack flex={1} minWidth={0} ai="center" gap="$3">
         <Skeleton w="$9" h="$9" borderRadius="$2" />
-        <Skeleton w={96} h={16} borderRadius="$2" />
+        {isWide ? (
+          <Skeleton w={120} h={16} borderRadius="$2" />
+        ) : (
+          <YStack gap="$2">
+            <Skeleton w={96} h={14} borderRadius="$2" />
+            <Skeleton w={72} h={12} borderRadius="$2" />
+          </YStack>
+        )}
       </XStack>
-      <YStack gap="$2">
-        {[0, 1, 2].map((index) => (
-          <XStack key={index} h="$6" jc="space-between" ai="center">
-            <Skeleton w={72} h={14} borderRadius="$2" />
-            <Skeleton w={64} h={14} borderRadius="$2" />
+      {isWide ? (
+        <>
+          <XStack w={YOUR_LOANS_COLUMN.amount} flexShrink={0} jc="flex-end">
+            <Skeleton w={96} h={16} borderRadius="$2" />
           </XStack>
-        ))}
-      </YStack>
-    </YStack>
+          <XStack w={YOUR_LOANS_COLUMN.amount} flexShrink={0} jc="flex-end">
+            <Skeleton w={80} h={16} borderRadius="$2" />
+          </XStack>
+          <XStack w={YOUR_LOANS_COLUMN.health} flexShrink={0} jc="flex-end">
+            <Skeleton w={40} h={16} borderRadius="$2" />
+          </XStack>
+          <Stack w={YOUR_LOANS_COLUMN.chevron} flexShrink={0} />
+        </>
+      ) : (
+        <YStack ai="flex-end" gap="$2">
+          <Skeleton w={40} h={14} borderRadius="$2" />
+          <Skeleton w={84} h={12} borderRadius="$2" />
+        </YStack>
+      )}
+    </XStack>
   );
 }
 
 /**
- * A market whose account read failed keeps a card in the grid (P190): the
- * market's name where it is known, then what failed and Retry, the line every
- * failed read has. A failure no market is named for shows one such card
- * unnamed. No grey figures: grey is what a card shows while it loads
+ * A market whose account read failed keeps a row among the loans (P190, D161):
+ * the market's name where it is known with what failed under it, and Retry. No
+ * grey figures: grey is what a row shows while it loads (OK-69806). A failure
+ * no market is named for shows one such row unnamed
  */
-function LoanCardFailed({
+function YourLoanFailedRow({
   market,
+  isWide,
   onRetry,
 }: {
   market?: IBorrowMarketItem;
+  isWide: boolean;
   onRetry: () => Promise<void>;
 }) {
+  const intl = useIntl();
   const earnCopy = useEarnDesktopHomeCopy();
+  const [isRetrying, setIsRetrying] = useState(false);
+  const retry = async () => {
+    setIsRetrying(true);
+    try {
+      await onRetry();
+    } finally {
+      setIsRetrying(false);
+    }
+  };
   return (
-    <YStack testID="earn-desktop-your-loan-failed" {...CARD_FRAME}>
-      {market ? (
-        <XStack ai="center" gap="$3">
+    <XStack testID="earn-desktop-your-loan-failed" {...ROW_FRAME}>
+      <XStack flex={1} minWidth={0} ai="center" gap="$3">
+        {market ? (
           <ProtocolImage
             logoURI={market.logoURI}
             networkLogoURI={market.network.logoURI}
           />
-          <SizableText
-            size="$bodyLgMedium"
-            numberOfLines={1}
-            flex={1}
-            minWidth={0}
-          >
-            {getBorrowMarketLabel(market)}
+        ) : null}
+        <YStack flex={1} minWidth={0}>
+          {market ? (
+            <SizableText size="$bodyLgMedium" numberOfLines={1}>
+              {getBorrowMarketLabel(market)}
+            </SizableText>
+          ) : null}
+          <SizableText size="$bodyMd" color="$textSubdued" numberOfLines={1}>
+            {earnCopy.loadFailed}
           </SizableText>
-        </XStack>
+        </YStack>
+      </XStack>
+      {isWide ? (
+        <>
+          <Stack w={YOUR_LOANS_COLUMN.amount} flexShrink={0} />
+          <Stack w={YOUR_LOANS_COLUMN.amount} flexShrink={0} />
+        </>
       ) : null}
-      <EarnAccountMarketsError title={earnCopy.loadFailed} onRetry={onRetry} />
-    </YStack>
+      <XStack
+        w={isWide ? YOUR_LOANS_COLUMN.health : undefined}
+        flexShrink={0}
+        jc="flex-end"
+      >
+        <Button
+          testID="earn-desktop-your-loan-retry"
+          size="small"
+          variant="secondary"
+          loading={isRetrying}
+          onPress={retry}
+        >
+          {intl.formatMessage({ id: ETranslations.global_retry })}
+        </Button>
+      </XStack>
+      {isWide ? <Stack w={YOUR_LOANS_COLUMN.chevron} flexShrink={0} /> : null}
+    </XStack>
+  );
+}
+
+// The column labels over the wide rows, as the holdings' labels stand over
+// theirs. The market's column has none: the names name themselves
+function YourLoansLabels() {
+  const intl = useIntl();
+  const label = (id: ETranslations) => (
+    <SizableText
+      size="$bodySmMedium"
+      color="$textSubdued"
+      textAlign="right"
+      numberOfLines={1}
+    >
+      {intl.formatMessage({ id })}
+    </SizableText>
+  );
+  return (
+    <XStack h="$8" ai="center" gap={YOUR_LOANS_COLUMN_GAP} px="$4" mt="$3">
+      <Stack flex={1} />
+      <Stack w={YOUR_LOANS_COLUMN.amount} flexShrink={0}>
+        {label(ETranslations.defi_collateral)}
+      </Stack>
+      <Stack w={YOUR_LOANS_COLUMN.amount} flexShrink={0}>
+        {label(ETranslations.wallet_defi_asset_type_borrowed)}
+      </Stack>
+      <Stack w={YOUR_LOANS_COLUMN.health} flexShrink={0}>
+        {label(ETranslations.defi_health_factor)}
+      </Stack>
+      <Stack w={YOUR_LOANS_COLUMN.chevron} flexShrink={0} />
+    </XStack>
   );
 }
 
 /**
- * The account's loans above the Loans list, one card per market it borrows
- * in, the riskiest first: the market, then what backs its loans, what is
- * borrowed and the health factor, written as the Loans window writes the
- * position, the health factor in the Borrow page's words. Every card shows,
- * three to a row when wide: a loan near liquidation never folds away. A card
- * opens that market's card on My portfolio, where its rows withdraw, repay
- * and set collateral (useEarnDesktopOpenYourLoan). Nothing shows without a
- * loan
+ * The account's loans above the Loans list, a row per market it borrows in:
+ * the market, then what backs its loans, what is borrowed and the Health
+ * Factor, written as the Loans window writes the position, the Health Factor
+ * in the Borrow page's words. A row opens that market's card on My portfolio,
+ * where its rows withdraw, repay and set collateral
+ * (useEarnDesktopOpenYourLoan). Nothing shows without a loan
  */
 export type IEarnDesktopYourLoansProps = {
   loans: IEarnDesktopAccountMarket[];
@@ -324,8 +355,8 @@ export type IEarnDesktopYourLoansProps = {
   hasError: boolean;
   onRetry?: () => Promise<void>;
   /**
-   * The markets the account's read failed for. One with no card among the
-   * loans gets a failed card that names it
+   * The markets the account's read failed for. One with no row among the
+   * loans gets a failed row that names it
    */
   failedMarkets?: IBorrowMarketItem[];
   accountScope: string;
@@ -333,10 +364,12 @@ export type IEarnDesktopYourLoansProps = {
 };
 
 /**
- * What Your loans lists, as cards here or as the phone home's rows
- * (EarnPhoneLoansTab): the loans, riskiest first; the markets whose read
- * failed and have no loan to show (one unnamed where none is named); and how
- * many loans still to come hold their place while they load
+ * What Your loans lists, as rows here and on the phone home
+ * (EarnPhoneLoansTab), in this order: the loans that never fold (at risk, or
+ * without a figure), riskiest first; the markets whose read failed and have
+ * no loan to show (one unnamed where none is named); the healthy loans that
+ * keep their rows; how many loans still to come hold their place while they
+ * load; and the healthy loans folded under one line (yourLoansFold)
  */
 export function useEarnYourLoansEntries({
   loans,
@@ -370,7 +403,22 @@ export function useEarnYourLoansEntries({
       1,
     );
   }
-  return { sortedLoans, failed, pendingCount };
+  const { leading, healthy, folded } = splitYourLoans({
+    loans: sortedLoans,
+    failedCount: failed.length,
+    isHealthy: isYourLoanHealthy,
+  });
+  return {
+    leading,
+    failed,
+    healthy,
+    pendingCount: capYourLoansPending({
+      pendingCount,
+      loadedCount: sortedLoans.length + failed.length,
+      shownCount: leading.length + failed.length + healthy.length,
+    }),
+    folded,
+  };
 }
 
 function BasicEarnDesktopYourLoans({
@@ -386,73 +434,66 @@ function BasicEarnDesktopYourLoans({
   const media = useMedia();
   const isWide = media.gtMd;
 
-  const { sortedLoans, failed, pendingCount } = useEarnYourLoansEntries({
-    loans,
-    isLoaded,
-    hasError,
-    onRetry,
-    failedMarkets,
-    accountScope,
-  });
-  const cards: ReactNode[] = sortedLoans.map((entry) => (
-    <LoanCard
+  const { leading, failed, healthy, pendingCount, folded } =
+    useEarnYourLoansEntries({
+      loans,
+      isLoaded,
+      hasError,
+      onRetry,
+      failedMarkets,
+      accountScope,
+    });
+  const renderLoan = (entry: IEarnDesktopAccountMarket) => (
+    <YourLoanRow
       key={buildBorrowMarketKey(entry.market)}
       entry={entry}
+      isWide={isWide}
       onOpenMarket={onOpenMarket}
     />
-  ));
+  );
+  const rows: ReactNode[] = leading.map(renderLoan);
   if (onRetry) {
     failed.forEach((market) => {
-      cards.push(
-        <LoanCardFailed
+      rows.push(
+        <YourLoanFailedRow
           key={market ? `failed-${buildBorrowMarketKey(market)}` : 'failed'}
           market={market}
+          isWide={isWide}
           onRetry={onRetry}
         />,
       );
     });
   }
-  // The loans still to come hold their place as cards of the same shape
+  healthy.forEach((entry) => rows.push(renderLoan(entry)));
+  // The loans still to come hold their place as rows of the same shape
   Array.from({ length: pendingCount }).forEach((_, index) => {
-    cards.push(<LoanCardSkeleton key={`skeleton-${index}`} />);
+    rows.push(
+      <YourLoanRowSkeleton key={`skeleton-${index}`} isWide={isWide} />,
+    );
   });
 
-  let grid: ReactNode = null;
-  if (cards.length && !isWide) {
-    grid = <YStack gap="$2">{cards}</YStack>;
-  } else if (cards.length) {
-    // Rows of three; a short row keeps the cards a third wide
-    const rows: ReactNode[][] = [];
-    for (let index = 0; index < cards.length; index += CARDS_PER_ROW) {
-      rows.push(cards.slice(index, index + CARDS_PER_ROW));
-    }
-    grid = (
-      <YStack gap="$3">
-        {rows.map((row, rowIndex) => (
-          <XStack key={rowIndex} gap="$3">
-            {row.map((card, index) => (
-              <Stack key={index} flex={1} flexBasis={0} minWidth={0}>
-                {card}
-              </Stack>
-            ))}
-            {Array.from({ length: CARDS_PER_ROW - row.length }).map(
-              (_, index) => (
-                <Stack key={`room-${index}`} flex={1} flexBasis={0} />
-              ),
-            )}
-          </XStack>
-        ))}
-      </YStack>
-    );
-  }
-
   return (
-    // The cards come and go with the room under them, easing the list below
+    // The rows come and go with the room under them, easing the list below
     <EasedSection>
-      {grid ? (
-        <YStack testID="earn-desktop-your-loans" gap="$3" pb="$8">
+      {rows.length ? (
+        <YStack testID="earn-desktop-your-loans" pb="$8">
           <SizableText size="$headingMd">{earnCopy.yourLoans}</SizableText>
-          {grid}
+          {isWide ? <YourLoansLabels /> : null}
+          <YStack gap="$2" mt={isWide ? '$1' : '$3'}>
+            {rows}
+            {folded.length ? (
+              <YStack mt="$2">
+                <EarnYourLoansFold
+                  testID="earn-desktop-your-loans-more"
+                  loans={folded}
+                  isWide={isWide}
+                  px="$4"
+                  gap="$2"
+                  renderLoan={renderLoan}
+                />
+              </YStack>
+            ) : null}
+          </YStack>
         </YStack>
       ) : null}
     </EasedSection>
@@ -462,10 +503,10 @@ function BasicEarnDesktopYourLoans({
 export const EarnDesktopYourLoans = memo(BasicEarnDesktopYourLoans);
 
 /**
- * A Your loans card opens My portfolio on its market's card (demo 11-03),
+ * A Your loans row opens My portfolio on its market's card (demo 11-03),
  * where the market's rows withdraw, repay and set collateral. The apps do
  * the same once the Loans phase retires the Borrow page (P152, P160); until
- * then the card opens the market's Borrow page there, as before
+ * then the row opens the market's Borrow page there, as before
  */
 export function useEarnDesktopOpenYourLoan() {
   const navigation = useAppNavigation();
@@ -495,10 +536,10 @@ type IEarnYourLoansSource = {
 };
 
 /**
- * Your loans over the home's account markets, for the wide home's cards and
- * the phone home's rows: the loans, the markets whose read failed (each
- * keeps a card that names it, GLOBAL-08), and each opening its market's card
- * on My portfolio
+ * Your loans over the home's account markets, for the desktop home's rows
+ * and the phone home's: the loans, the markets whose read failed (each keeps
+ * a row that names it, GLOBAL-08), and each opening its market's card on My
+ * portfolio
  */
 export function useEarnDesktopYourLoansProps({
   loans,

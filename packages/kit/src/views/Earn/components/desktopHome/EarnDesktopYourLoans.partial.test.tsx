@@ -10,18 +10,29 @@ let mockIsWide = false;
 let mockHideValue = false;
 type IMockHealth = {
   text: string;
+  value?: number;
   detail?: { status: { tag: string; badge: string } };
 };
-const mockReadLoanHealth = jest.fn((): IMockHealth => ({ text: '1.5' }));
+const mockReadLoanHealth = jest.fn(
+  (_healthFactor?: unknown): IMockHealth => ({ text: '1.5' }),
+);
+const mockHealthTone = jest.fn((_value?: number) => 'neutral');
 
 jest.mock('@onekeyhq/components', () => {
   const Box = ({
     children,
     testID,
+    onPress,
   }: {
     children?: React.ReactNode;
     testID?: string;
-  }) => <div data-testid={testID}>{children}</div>;
+    onPress?: () => void;
+  }) => (
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events
+    <div data-testid={testID} onClick={onPress}>
+      {children}
+    </div>
+  );
   return {
     Badge: Box,
     Button: ({
@@ -78,7 +89,7 @@ jest.mock('../../../Borrow/borrowUtils', () => ({ BorrowNavigation: {} }));
 jest.mock('../../earnUtils', () => ({ EarnNavigation: {} }));
 jest.mock('../../pages/EarnLoanRouter/loanRouter.utils', () => ({
   LOAN_HEALTH_TEXT_COLOR: {},
-  getLoanHealthTone: () => 'neutral',
+  getLoanHealthTone: (value?: number) => mockHealthTone(value),
 }));
 jest.mock('../../../Staking/components/ProtocolDisplayShared', () => ({
   ProtocolImage: () => null,
@@ -99,6 +110,7 @@ jest.mock('./earnDesktopHomeCopy', () => ({
   useEarnDesktopHomeCopy: () => ({
     yourLoans: 'Your loans',
     loadFailed: 'Unable to load',
+    more: (count: number) => `${count} more`,
   }),
 }));
 jest.mock('./earnDesktopHome.utils', () => ({
@@ -109,7 +121,7 @@ jest.mock('./earnDesktopHome.utils', () => ({
     debtAssets: [],
     debtValue: 1,
   }),
-  readLoanHealth: () => mockReadLoanHealth(),
+  readLoanHealth: (healthFactor?: unknown) => mockReadLoanHealth(healthFactor),
 }));
 
 const makeMarket = (name: string, marketAddress = `0x${name}`) => ({
@@ -120,15 +132,38 @@ const makeMarket = (name: string, marketAddress = `0x${name}`) => ({
   logoURI: '',
   network: { networkId: 'evm--1', name: 'Ethereum', logoURI: '' },
 });
-const makeLoan = (name: string) =>
-  ({ market: makeMarket(name) }) as IEarnDesktopAccountMarket;
+const makeLoan = (name: string, healthFactor?: string) =>
+  ({ market: makeMarket(name), healthFactor }) as IEarnDesktopAccountMarket;
 const entry = makeLoan('Aave');
 
 beforeEach(() => {
   mockIsWide = false;
   mockHideValue = false;
   mockReadLoanHealth.mockImplementation(() => ({ text: '1.5' }));
+  mockHealthTone.mockImplementation(() => 'neutral');
 });
+
+// Each loan's figure from its own Health Factor; at risk below 1.5, with the
+// server's tag
+const readFactors = () => {
+  mockReadLoanHealth.mockImplementation((healthFactor) => {
+    const value = Number(healthFactor);
+    return value < 1.5
+      ? {
+          text: String(healthFactor),
+          value,
+          detail: { status: { tag: 'High Risk', badge: 'critical' } },
+        }
+      : { text: String(healthFactor), value };
+  });
+  mockHealthTone.mockImplementation((value) =>
+    value !== undefined && value >= 1.5 ? 'success' : 'critical',
+  );
+};
+const healthyLoans = (count: number) =>
+  Array.from({ length: count }, (_, index) =>
+    makeLoan(`Loan ${index + 1}`, (1.6 + index / 10).toFixed(2)),
+  );
 
 it('keeps a successful loan visible while another market remains unresolved', () => {
   render(
@@ -240,6 +275,7 @@ it('shows no empty loan section while the public catalog owns recovery', () => {
 });
 
 it('hides the amounts with the eye and keeps the health factor', () => {
+  mockIsWide = true;
   const view = render(
     <EarnDesktopYourLoans
       loans={[entry]}
@@ -297,7 +333,7 @@ it('tags the health factor only once the loan is at risk', () => {
   }
 });
 
-it('titles a card with its market alone, the network on its logo', () => {
+it('titles a row with its market alone, the network on its logo', () => {
   render(
     <EarnDesktopYourLoans
       loans={[entry]}
@@ -312,20 +348,91 @@ it('titles a card with its market alone, the network on its logo', () => {
 });
 
 it.each([false, true])(
-  'shows every loan, none folded away (wide: %s)',
+  'keeps a row for every loan up to six, all healthy too (wide: %s)',
   (isWide) => {
     mockIsWide = isWide;
-    const names = ['Aave', 'Spark', 'Kamino', 'Morpho', 'Compound'];
+    readFactors();
+    const loans = healthyLoans(6);
     render(
       <EarnDesktopYourLoans
-        loans={names.map(makeLoan)}
+        loans={loans}
         isLoaded
         hasError={false}
-        accountScope={`all-${String(isWide)}`}
+        accountScope={`six-${String(isWide)}`}
         onOpenMarket={() => undefined}
       />,
     );
-    names.forEach((name) => expect(screen.getByText(name)).toBeTruthy());
+    loans.forEach(({ market }) =>
+      expect(screen.getByText(market.name)).toBeTruthy(),
+    );
     expect(screen.queryByTestId('earn-desktop-your-loans-more')).toBeNull();
   },
 );
+
+it.each([false, true])(
+  'from seven shows five rows and folds the healthy rest under one line that opens in place (wide: %s)',
+  (isWide) => {
+    mockIsWide = isWide;
+    readFactors();
+    const loans = healthyLoans(8);
+    render(
+      <EarnDesktopYourLoans
+        loans={loans}
+        isLoaded
+        hasError={false}
+        accountScope={`eight-${String(isWide)}`}
+        onOpenMarket={() => undefined}
+      />,
+    );
+    const names = loans.map(({ market }) => market.name);
+    names
+      .slice(0, 5)
+      .forEach((name) => expect(screen.getByText(name)).toBeTruthy());
+    names
+      .slice(5)
+      .forEach((name) => expect(screen.queryByText(name)).toBeNull());
+    const line = screen.getByTestId('earn-desktop-your-loans-more');
+    expect(line.textContent).toContain('3 more');
+    expect(line.textContent).toContain('perp_portfolio_health_status_healthy');
+    // Wide, the line totals what the folded loans hold and owe under the
+    // columns; narrow, it has no columns
+    expect(screen.queryAllByText('$3')).toHaveLength(isWide ? 2 : 0);
+
+    fireEvent.click(line);
+    names.forEach((name) => expect(screen.getByText(name)).toBeTruthy());
+    // The line keeps its place, open
+    expect(screen.getByTestId('earn-desktop-your-loans-more')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('earn-desktop-your-loans-more'));
+    names
+      .slice(5)
+      .forEach((name) => expect(screen.queryByText(name)).toBeNull());
+  },
+);
+
+it('never folds a loan at risk, which leads with its tag', () => {
+  readFactors();
+  const loans = [
+    makeLoan('USDC | cbBTC', '1.08'),
+    makeLoan('USDT | wstETH', '1.32'),
+    ...healthyLoans(6),
+  ];
+  render(
+    <EarnDesktopYourLoans
+      loans={loans}
+      isLoaded
+      hasError={false}
+      accountScope="at-risk"
+      onOpenMarket={() => undefined}
+    />,
+  );
+  ['USDC | cbBTC', 'USDT | wstETH', 'Loan 1', 'Loan 2', 'Loan 3'].forEach(
+    (name) => expect(screen.getByText(name)).toBeTruthy(),
+  );
+  ['Loan 4', 'Loan 5', 'Loan 6'].forEach((name) =>
+    expect(screen.queryByText(name)).toBeNull(),
+  );
+  expect(screen.getAllByText('High Risk')).toHaveLength(2);
+  expect(
+    screen.getByTestId('earn-desktop-your-loans-more').textContent,
+  ).toContain('3 more');
+});
