@@ -19,16 +19,19 @@ import type {
   ITradingViewNativePriceUpdateData,
   ITradingViewNativeReferenceLineAction,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
+import { TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RAIL_WIDTH } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/utils/liquidationMapScene';
 import { usePerpsCustomSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import {
   getDevSettingsPerpsLiquidationMapEnabled,
   useDevSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import type { IMarketTokenKLineDataPoint } from '@onekeyhq/shared/types/marketV2';
 import { TRADING_VIEW_NATIVE_THEME_COLORS } from '@onekeyhq/shared/types/tradingViewNative';
 
 import { getPerpOiSource } from '../utils/fetchPerpOiHistory';
 import {
+  extendPerpLiquidationMapTradedRange,
   formatPerpLiquidationMapWhatIfLabel,
   getPerpLiquidationMapBucketGroups,
   getPerpLiquidationMapSettings,
@@ -51,9 +54,6 @@ const EMPTY_COMPONENTS: ITradingViewNativeChartComponentNode[] = [];
 const EMPTY_GROUPS: IPerpLiquidationMapBucketGroup[] = [];
 // The what-if line starts 1% above the price, as the provider's does.
 const WHAT_IF_START_RATIO = 1.01;
-// The what-if label measures from a price kept within this share of the
-// latest one, so price ticks do not render the chart's owner each time.
-const WHAT_IF_REFERENCE_TOLERANCE = 0.0005;
 const WHAT_IF_LABEL_OFFSET = 10;
 
 interface IMapSource {
@@ -134,17 +134,16 @@ export function usePerpsNativeChartLiquidationMap(
 
   // For price updates, which arrive outside of rendering.
   const mapSourceRef = useRef(mapSource);
-  useEffect(() => {
+  useLayoutEffect(() => {
     mapSourceRef.current = mapSource;
   }, [mapSource]);
   // The lowest and highest price since the snapshot: ranges the price went
   // through are faded, their positions already liquidated.
-  const [tradedPriceRange, setTradedPriceRange] = useState<{
-    coin: string;
-    snapshotId: string;
-    low: number;
-    high: number;
-  }>();
+  const [tradedPriceRange, setTradedPriceRange] = useState<
+    { coin: string; snapshotId: string } & IPerpLiquidationMapTradedPriceRange
+  >();
+  // The chart's candles also tell where the price went while the map was off.
+  const candlesRef = useRef<readonly IMarketTokenKLineDataPoint[] | null>(null);
   // The chart reports its price only as it changes, so the latest one is kept
   // while the map is off: switched on, the range is measured from it.
   const latestPriceRef = useRef<{ coin: string; price: number } | undefined>(
@@ -172,7 +171,10 @@ export function usePerpsNativeChartLiquidationMap(
     }
   }, [coin, isWhatIfShown]);
   const handlePriceUpdate = useCallback(
-    ({ price }: ITradingViewNativePriceUpdateData) => {
+    ({
+      price,
+    }: Pick<ITradingViewNativePriceUpdateData, 'price'> &
+      Partial<ITradingViewNativePriceUpdateData>) => {
       if (!Number.isFinite(price) || price <= 0) return;
       const latestPrice = latestPriceRef.current;
       // Where the price was until now, also while a snapshot was on its way.
@@ -181,6 +183,7 @@ export function usePerpsNativeChartLiquidationMap(
       latestPriceRef.current = { coin, price };
       const source = mapSourceRef.current;
       if (isEnabled && source?.coin === coin) {
+        const candles = candlesRef.current ?? [];
         // Updates only when the price reaches a new low or high, so most
         // ticks leave the state as it is.
         setTradedPriceRange((current) => {
@@ -198,24 +201,42 @@ export function usePerpsNativeChartLiquidationMap(
           // A price that came while the snapshot was on its way reached only
           // `latestPriceRef`, so where the price was until now counts too,
           // also for a snapshot kept from before the map was off.
-          const high = Math.max(base.high, priceBefore, price);
-          const low = Math.min(base.low, priceBefore, price);
-          return high === base.high && low === base.low
-            ? base
-            : { ...base, high, low };
+          const range = extendPerpLiquidationMapTradedRange({
+            asOf: source.snapshot.asOf,
+            candles,
+            prices: [priceBefore, price],
+            range: base,
+          });
+          return range === base ? current : range;
         });
       }
       if (isWhatIfShown) {
+        // Every price counts: the smallest move can take it over the line.
         setWhatIfReference((current) =>
-          current?.coin === coin &&
-          Math.abs(price - current.price) / current.price <=
-            WHAT_IF_REFERENCE_TOLERANCE
+          current?.coin === coin && current.price === price
             ? current
             : { coin, price },
         );
       }
     },
     [coin, isEnabled, isWhatIfShown],
+  );
+  // Switched on, or with a new snapshot, the map does not wait for a price to
+  // leave out what was already traded through. Before paint, so no total
+  // counts it.
+  useLayoutEffect(() => {
+    const latestPrice = latestPriceRef.current;
+    if (mapSource && latestPrice?.coin === coin) handlePriceUpdate(latestPrice);
+  }, [coin, handlePriceUpdate, mapSource]);
+  // The chart reports a price before it has the candle that came with it, so
+  // a new high or low is taken from the candle once it is there.
+  const handleCandles = useCallback(
+    (candles: readonly IMarketTokenKLineDataPoint[] | null) => {
+      candlesRef.current = candles;
+      const latestPrice = latestPriceRef.current;
+      if (candles && latestPrice?.coin === coin) handlePriceUpdate(latestPrice);
+    },
+    [coin, handlePriceUpdate],
   );
 
   // The chart hands the hovered range straight to the card, so a pointer move
@@ -355,6 +376,11 @@ export function usePerpsNativeChartLiquidationMap(
             label: {
               backgroundColor,
               color: guideColor,
+              // A rail on the left is drawn over the start of the plot.
+              inset:
+                settings.layout === 'rail' && settings.side === 'left'
+                  ? TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RAIL_WIDTH
+                  : undefined,
               offset: WHAT_IF_LABEL_OFFSET,
               variant: 'order' as const,
             },
@@ -410,6 +436,8 @@ export function usePerpsNativeChartLiquidationMap(
   );
 
   return {
+    /** For the chart to hand its candles to. */
+    candlesRef: handleCandles,
     /** Props of `PerpLiquidationMapCard`, to render beside the chart. */
     card,
     chartComponents,

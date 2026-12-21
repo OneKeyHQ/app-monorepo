@@ -171,6 +171,13 @@ export type IPerpLiquidationMapVerdict =
   | { type: 'only'; side: IPerpLiquidationMapSide }
   | { type: 'more'; side: IPerpLiquidationMapSide; ratio: number };
 
+/** A candle of the chart; `t` is when it opened, in seconds. */
+export interface IPerpLiquidationMapCandle {
+  h: number;
+  l: number;
+  t: number;
+}
+
 /**
  * The lowest and highest price since a snapshot was taken. The positions of
  * a range the price went through are gone, so no total counts them.
@@ -178,6 +185,49 @@ export type IPerpLiquidationMapVerdict =
 export interface IPerpLiquidationMapTradedPriceRange {
   low: number;
   high: number;
+  /** The candle the snapshot was taken in, as the map first saw it. */
+  snapshotCandle?: IPerpLiquidationMapCandle;
+}
+
+/**
+ * Adds to `range` the prices since its snapshot was taken (`asOf`, in
+ * milliseconds): `prices`, and those `candles`, oldest first, show, which also
+ * cover the time the map was off. The candle the snapshot was taken in does not
+ * tell which of its prices came later, so only a high or low it reached since
+ * the map first saw it counts.
+ */
+export function extendPerpLiquidationMapTradedRange<
+  T extends IPerpLiquidationMapTradedPriceRange,
+>({
+  asOf,
+  candles,
+  prices,
+  range,
+}: {
+  asOf: number;
+  candles: readonly IPerpLiquidationMapCandle[];
+  prices: readonly number[];
+  range: T;
+}): T {
+  let { snapshotCandle } = range;
+  let high = Math.max(range.high, ...prices);
+  let low = Math.min(range.low, ...prices);
+  for (let index = candles.length - 1; index >= 0; index -= 1) {
+    const candle = candles[index];
+    if (candle.t * 1000 < asOf) {
+      if (snapshotCandle?.t !== candle.t) snapshotCandle = candle;
+      if (candle.h > snapshotCandle.h) high = Math.max(high, candle.h);
+      if (candle.l < snapshotCandle.l) low = Math.min(low, candle.l);
+      break;
+    }
+    high = Math.max(high, candle.h);
+    low = Math.min(low, candle.l);
+  }
+  return high === range.high &&
+    low === range.low &&
+    snapshotCandle === range.snapshotCandle
+    ? range
+    : { ...range, high, low, snapshotCandle };
 }
 
 /** What the hover card says about one price range of the map. */
@@ -485,6 +535,8 @@ export function getPerpLiquidationMapWhatIf({
     if (
       bucket.side === side &&
       isReached &&
+      // A price that has not moved liquidates nothing, also inside a range.
+      price !== referencePrice &&
       // On the way from the current price, and not already gone through.
       isTradingViewNativeLiquidationMapBucketOpen(
         bucket,

@@ -60,6 +60,8 @@ interface IDrawTradingViewNativeCanvasChartOptions {
   lastTradedPrice?: number;
   /** The pointer over the canvas, which liquidation maps follow. */
   liquidationMapPointer?: { x: number; y: number } | null;
+  /** A control over the chart's bottom left corner, which map totals clear. */
+  cornerControl?: { top: number; bottom: number };
   mainSeriesLabel?: string;
   points: IMarketTokenKLineDataPoint[];
   pinnedPriceRange: ITradingViewNativePriceRange | null;
@@ -107,6 +109,7 @@ export function drawTradingViewNativeCanvasChart({
   isMobileLayout,
   lastTradedPrice,
   liquidationMapPointer,
+  cornerControl,
   mainSeriesLabel,
   points,
   pinnedPriceRange,
@@ -170,6 +173,7 @@ export function drawTradingViewNativeCanvasChart({
     isMobileLayout,
     lastTradedPrice,
     liquidationMapPointer,
+    cornerControl,
     mainSeriesLabel,
     measureTextWidth: (text, font) => {
       context.font = getTradingViewNativeCanvasFont(
