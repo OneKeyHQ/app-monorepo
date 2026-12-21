@@ -5,6 +5,7 @@ import { useIntl } from 'react-intl';
 import { useWindowDimensions } from 'react-native';
 
 import {
+  AutoSizeInput,
   Button,
   Dialog,
   Input,
@@ -13,21 +14,19 @@ import {
   YStack,
   useIsTabletWindow,
 } from '@onekeyhq/components';
+import { formatAmountInput } from '@onekeyhq/components/src/forms/AutoSizeInput/amountEditor';
+import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import { AmountKeypadKeys } from '@onekeyhq/kit/src/components/AmountKeypad';
-import { AMOUNT_KEYPAD_INPUT_PROPS } from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
+import type { IAmountKeypadKey } from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { formatHlPrice } from '@onekeyhq/shared/src/utils/perpsUtils';
 
 import { useTradingPrice } from '../../hooks/useTradingPrice';
 import { PerpsProviderMirror } from '../../PerpsProviderMirror';
-import {
-  applySimpleAmountKey,
-  getSimpleLimitPricePreset,
-} from '../../utils/simpleTrading';
+import { getSimpleLimitPricePreset } from '../../utils/simpleTrading';
 
 import type { IntlShape } from 'react-intl';
-import type { TextInputSelectionChangeEvent } from 'react-native';
 
 export type ISimpleOrderType = { type: 'market' | 'limit'; price: string };
 
@@ -59,43 +58,40 @@ function OrderTypeContent({
       : 'default';
   const { midPrice = '' } = useTradingPrice({ perpCoin: coin });
   const [type, setType] = useState(value.type);
-  const [edit, setEdit] = useState(() => {
-    const price = value.type === 'limit' ? value.price : '';
-    return { price, selection: { start: 0, end: price.length } };
-  });
-  const { price, selection } = edit;
+  const [price, setPrice] = useState(value.type === 'limit' ? value.price : '');
+  const editor = useAmountEditor(price, { selectAll: true });
   const pricePlaceholder = `${intl.formatMessage({ id: ETranslations.perp_orderbook_price })} (USD)`;
   const normalizedPrice = formatHlPrice(price, szDecimals);
   const validPrice =
     Boolean(normalizedPrice) && new BigNumber(normalizedPrice).eq(price);
   const showPriceError = Boolean(price && !validPrice);
   const updatePrice = (next: string) => {
-    if (/^\d*\.?\d*$/.test(next)) {
-      setEdit((prev) => ({ ...prev, price: next }));
-    }
+    if (/^\d*\.?\d*$/.test(next)) setPrice(next);
   };
   const replacePrice = (next: string) => {
-    setEdit({
-      price: next,
-      selection: { start: next.length, end: next.length },
+    editor.reset();
+    setPrice(next);
+  };
+  const pressPriceKey = (key: IAmountKeypadKey) => {
+    editor.applyKey(price, key, {
+      accept: (next) => {
+        setPrice(next);
+        return true;
+      },
     });
   };
-  const pressPriceKey = (key: string) => {
-    setEdit((prev) => {
-      const { start, end } = prev.selection;
-      const before = prev.price.slice(0, start);
-      const after = prev.price.slice(end);
-      if (key === '.' && (before.includes('.') || after.includes('.')))
-        return prev;
-      const prefix =
-        key === 'backspace' && start !== end
-          ? before
-          : applySimpleAmountKey(before, key);
-      return {
-        price: prefix + after,
-        selection: { start: prefix.length, end: prefix.length },
-      };
-    });
+  const priceProps = {
+    testID: 'perps-simple-limit-price',
+    value: price,
+    onChangeText: updatePrice,
+    placeholder: pricePlaceholder,
+    accessibilityLabel: intl.formatMessage(
+      { id: ETranslations.perp_simple_limit_price_accessibility__desc },
+      {
+        price:
+          (platformEnv.isNative ? formatAmountInput(price) : price) || '--',
+      },
+    ),
   };
   const confirm = (action?: { preventClose: () => void }) => {
     if (type === 'limit' && !validPrice) {
@@ -141,50 +137,26 @@ function OrderTypeContent({
           </YStack>
           {option === 'limit' && type === 'limit' ? (
             <YStack gap="$2">
-              <Input
-                testID="perps-simple-limit-price"
-                size="large"
-                value={price}
-                onChangeText={updatePrice}
-                placeholder={pricePlaceholder}
-                accessibilityLabel={intl.formatMessage(
-                  {
-                    id: ETranslations.perp_simple_limit_price_accessibility__desc,
-                  },
-                  { price: price || '--' },
-                )}
-                {...(platformEnv.isNative && {
-                  containerProps: {
-                    bg: '$bgSubdued',
-                    borderRadius: '$3',
-                    borderWidth: 0,
-                  },
-                  h: 40,
-                  pl: '$3',
-                  pr: '$3',
-                  py: '$2',
-                  fontWeight: '400',
-                  adjustsFontSizeToFit: true,
-                  autoFocus: true,
-                  autoScrollToTop: false,
-                  keyboardType: 'decimal-pad' as const,
-                  // The keys below type the price.
-                  ...AMOUNT_KEYPAD_INPUT_PROPS,
-                  selectTextOnFocus: true,
-                  selection,
-                  onSelectionChange: ({
-                    nativeEvent,
-                  }: TextInputSelectionChangeEvent) => {
-                    const next = nativeEvent.selection;
-                    setEdit((prev) =>
-                      prev.selection.start === next.start &&
-                      prev.selection.end === next.end
-                        ? prev
-                        : { ...prev, selection: next },
-                    );
-                  },
-                })}
-              />
+              {platformEnv.isNative ? (
+                <YStack bg="$bgSubdued" borderRadius="$3" px="$3">
+                  <AutoSizeInput
+                    {...priceProps}
+                    editor={editor}
+                    autoSize={false}
+                    animated={false}
+                    autoFocus
+                    height={40}
+                    fontSize={16}
+                    fontWeight="400"
+                  />
+                </YStack>
+              ) : (
+                <Input
+                  size="large"
+                  {...priceProps}
+                  testID={priceProps.testID}
+                />
+              )}
               {platformEnv.isNativeAndroid || showPriceError ? (
                 <SizableText
                   size="$bodySm"
@@ -239,11 +211,8 @@ function OrderTypeContent({
               <AmountKeypadKeys
                 testID="perps-limit-price-keypad"
                 size={keySize}
-                hasDecimal={(
-                  edit.price.slice(0, edit.selection.start) +
-                  edit.price.slice(edit.selection.end)
-                ).includes('.')}
-                isEmpty={!edit.price}
+                hasDecimal={price.includes('.') && !editor.decimalSelected}
+                isEmpty={!price}
                 onKeyPress={pressPriceKey}
                 onClear={() => replacePrice('')}
               />

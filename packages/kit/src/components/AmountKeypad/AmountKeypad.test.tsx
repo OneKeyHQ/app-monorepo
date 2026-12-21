@@ -9,10 +9,10 @@ import {
   ImpactFeedbackStyle,
   useButtonPressHaptic,
 } from '@onekeyhq/components';
+import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 
 import { AmountKeypad } from './AmountKeypad';
 import { AmountKeypadPanel } from './AmountKeypadPanel';
-import { useAmountEditor } from './useAmountEditor';
 
 import type { IAmountKeypadKeyProps } from './AmountKeypadKey.types';
 
@@ -147,6 +147,120 @@ describe('AmountKeypad keys', () => {
 });
 
 describe('AmountKeypad amount', () => {
+  it.each([
+    ['123', 1, '1.0', '11.023'],
+    ['1234', 2, '1.00', '121.0034'],
+    ['12', 2, '.5', '12.5'],
+    ['', 0, '.5', '0.5'],
+  ] as const)(
+    'inserts a decimal fragment into %s at %i',
+    (value, start, pasted, expected) => {
+      let editor!: ReturnType<typeof useAmountEditor>;
+      function Form() {
+        editor = useAmountEditor(value);
+        return null;
+      }
+      render(<Form />);
+      act(() => editor.onSelection({ value, start, end: start }));
+      act(() => {
+        expect(editor.applyPaste(value, pasted)).toEqual({
+          status: 'accepted',
+          value: expected,
+        });
+      });
+    },
+  );
+
+  it('reads the live Send amount when backspace and a digit arrive in one batch', () => {
+    let editor!: ReturnType<typeof useAmountEditor>;
+    let amount = '1';
+    function Form() {
+      editor = useAmountEditor(amount);
+      return null;
+    }
+    render(<Form />);
+    const readAmount = () => amount;
+    act(() => {
+      for (const key of ['backspace', '9'] as const) {
+        const edit = editor.applyKey(readAmount, key);
+        if (edit.status === 'accepted') {
+          if (!edit.value) editor.reset();
+          amount = edit.value;
+        }
+      }
+    });
+    expect(amount).toBe('9');
+  });
+
+  it('mixes overlay keys, hardware keys and paste before a form echo', () => {
+    let editor!: ReturnType<typeof useAmountEditor>;
+    const accept = jest.fn(() => true);
+    function Form() {
+      editor = useAmountEditor('123');
+      return <AmountKeypad value="123" editor={editor} onChange={accept} />;
+    }
+    const view = render(<Form />);
+    act(() => {
+      editor.onSelection({ value: '123', start: 1, end: 1 });
+      view.getByText('9').click();
+      editor.applyKey('123', '8', { accept });
+      editor.applyPaste('123', '00', { maxDecimals: 6, accept });
+      view.getByText('7').click();
+    });
+    expect(accept.mock.calls).toEqual([
+      ['1923'],
+      ['19823'],
+      ['1980023'],
+      ['19800723'],
+    ]);
+  });
+
+  it.each([
+    { acceptClear: true, expected: '9' },
+    { acceptClear: false, expected: '1923' },
+  ])(
+    'types after a long-press clear before the form echoes it (accepted: $acceptClear)',
+    ({ acceptClear, expected }) => {
+      let editor!: ReturnType<typeof useAmountEditor>;
+      const onChange = jest.fn((text: string) => text !== '' || acceptClear);
+      function Form({ value }: { value: string }) {
+        editor = useAmountEditor(value);
+        return (
+          <AmountKeypad value={value} editor={editor} onChange={onChange} />
+        );
+      }
+      const view = render(<Form value="123" />);
+      act(() => editor.onSelection({ value: '123', start: 1, end: 1 }));
+      fireEvent.doubleClick(view.getByText('backspace'));
+      fireEvent.click(view.getByText('9'));
+      expect(onChange.mock.calls).toEqual([[''], [expected]]);
+      view.rerender(<Form value={expected} />);
+      expect(editor.caret).toBe(acceptClear ? 1 : 2);
+    },
+  );
+
+  it('does not queue or move the caret for an edit refused by the form', () => {
+    let editor!: ReturnType<typeof useAmountEditor>;
+    const onChange = jest.fn((text: string) => text !== '1923');
+    function Form() {
+      editor = useAmountEditor('123');
+      return <AmountKeypad value="123" editor={editor} onChange={onChange} />;
+    }
+    const view = render(<Form />);
+    act(() => editor.onSelection({ value: '123', start: 1, end: 1 }));
+    act(() => {
+      expect(
+        editor.applyPaste('123', '9', { maxDecimals: 6, accept: () => false }),
+      ).toEqual({
+        status: 'rejected',
+      });
+    });
+    fireEvent.click(view.getByText('9'));
+    expect(editor.revision).toBe(0);
+    fireEvent.click(view.getByText('8'));
+    expect(onChange.mock.calls).toEqual([['1923'], ['1823']]);
+  });
+
   it('moves the native caret without a form render and collapses same-value edits', () => {
     let editor!: ReturnType<typeof useAmountEditor>;
     let renders = 0;
@@ -350,4 +464,54 @@ describe('AmountKeypadPanel slot', () => {
     expect(hidden(view)).toBe('false');
     jest.useRealTimers();
   });
+});
+
+it('keeps the RN caret after rapid edits, replacement, a rejected key and a preset', () => {
+  let field!: ReturnType<typeof useAmountEditor>;
+  function Form() {
+    const [value, setValue] = useState('123.45');
+    field = useAmountEditor(value);
+    return (
+      <>
+        <output data-testid="amount">{value}</output>
+        <button type="button" onClick={() => setValue('0.12')}>
+          Max
+        </button>
+        <AmountKeypad
+          editor={field}
+          value={value}
+          maxDecimals={2}
+          onChange={setValue}
+        />
+      </>
+    );
+  }
+  const view = render(<Form />);
+  function select(start: number, end = start) {
+    act(() =>
+      field.onSelection({
+        value: view.getByTestId('amount').textContent ?? '',
+        start,
+        end,
+      }),
+    );
+  }
+  select(1);
+  act(() => {
+    view.getByText('9').click();
+    view.getByText('8').click();
+  });
+  expect(view.getByTestId('amount').textContent).toBe('19823.45');
+  expect(field.selection).toEqual({ start: 3, end: 3 });
+  select(5, 6);
+  fireEvent.click(view.getByText('.'));
+  expect(field.selection).toEqual({ start: 6, end: 6 });
+  fireEvent.click(view.getByText('1'));
+  expect(view.getByTestId('amount').textContent).toBe('19823.45');
+  expect(field.selection).toEqual({ start: 6, end: 6 });
+  select(0, 3);
+  fireEvent.click(view.getByText('Max'));
+  expect(field.selection).toEqual({ start: 4, end: 4 });
+  fireEvent.click(view.getByText('backspace'));
+  expect(view.getByTestId('amount').textContent).toBe('0.1');
 });
