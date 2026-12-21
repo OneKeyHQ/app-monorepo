@@ -17,7 +17,6 @@ import { type ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import SwapProPositionItem from '../../components/SwapProPositionItem';
 import SwapProPositionListFooter from '../../components/SwapProPositionListFooter';
-import SwapProPositionListHeader from '../../components/SwapProPositionListHeader';
 import { useSwapProPositionsListFilter } from '../../hooks/useSwapPro';
 import { useSwapProPositionsPnl } from '../../hooks/useSwapProPositionsPnl';
 
@@ -69,16 +68,13 @@ function SwapProPositionsListSkeleton({
   stockLayout?: boolean;
 }) {
   return (
-    <YStack gap={stockLayout ? '$3.5' : undefined}>
-      <SwapProPositionListHeader stockLayout={stockLayout} />
-      <YStack>
-        {Array.from({ length: rowCount }).map((_, index) => (
-          <SwapProPositionItemSkeleton
-            key={`position-skeleton-${index}`}
-            stockLayout={stockLayout}
-          />
-        ))}
-      </YStack>
+    <YStack pt={stockLayout ? undefined : '$2'}>
+      {Array.from({ length: rowCount }).map((_, index) => (
+        <SwapProPositionItemSkeleton
+          key={`position-skeleton-${index}`}
+          stockLayout={stockLayout}
+        />
+      ))}
     </YStack>
   );
 }
@@ -141,29 +137,26 @@ const SwapProPositionsList = ({
   }
   if (positionLoadError && displayTokenList.length === 0) {
     return (
-      <YStack gap={stockLayout ? '$3.5' : undefined}>
-        <SwapProPositionListHeader stockLayout={stockLayout} />
-        <Empty
-          illustration="GlobeError"
-          title={intl.formatMessage({
-            id: ETranslations.global_network_error,
-          })}
-          buttonProps={{
-            children: intl.formatMessage({
-              id: ETranslations.global_retry,
-            }),
-            onPress: onRetry,
-          }}
-        />
-      </YStack>
+      <Empty
+        illustration="GlobeError"
+        title={intl.formatMessage({
+          id: ETranslations.global_network_error,
+        })}
+        buttonProps={{
+          children: intl.formatMessage({
+            id: ETranslations.global_retry,
+          }),
+          onPress: onRetry,
+        }}
+      />
     );
   }
   return (
     <YStack
       testID="swap-pro-positions-list"
+      pt={stockLayout ? undefined : '$2'}
       gap={stockLayout ? '$3.5' : undefined}
     >
-      <SwapProPositionListHeader stockLayout={stockLayout} />
       <YStack>
         {displayTokenList.length > 0 ? (
           displayTokenList.map((item) => (
