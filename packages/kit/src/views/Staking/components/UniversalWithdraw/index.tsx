@@ -1830,8 +1830,11 @@ export function UniversalWithdraw({
       watchLoading: true,
     },
   );
+  // The fee asked for what is on screen: a provider's stakes share one scope,
+  // so the last stake's fee would stand for the stake picked until its own
   const estimateFeeResp =
-    estimateFeeResult?.scope === estimateFeeScope
+    estimateFeeResult?.scope === estimateFeeScope &&
+    estimateFeeResult.feeFundingKey === feeFundingKey
       ? estimateFeeResult.value
       : undefined;
   const isEstimatingFee =

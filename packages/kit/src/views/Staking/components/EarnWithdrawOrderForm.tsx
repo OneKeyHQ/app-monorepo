@@ -61,7 +61,7 @@ type IOrderSpan = { top: number; height: number };
  * pick. Native keeps the rows' own layout, which changes only when they do.
  */
 function useRevealPickedOrder(pickedId: string | undefined) {
-  const listRef = useRef<IScrollViewRef>(null);
+  const listRef = useRef<IScrollViewRef | null>(null);
   const pressedIdRef = useRef<string | undefined>(undefined);
   const viewRef = useRef<IOrderSpan>({ top: 0, height: 0 });
   const rowsRef = useRef(new Map<string, IOrderSpan>());
@@ -142,9 +142,23 @@ function useRevealPickedOrder(pickedId: string | undefined) {
   const markPressed = useCallback((id: string) => {
     pressedIdRef.current = id;
   }, []);
+  // A list that mounts again (a reload, or terms that came late moving it)
+  // stands at its top with its rows not laid out yet: what was measured was
+  // the last one's, and the pick is brought into it as into the first, once.
+  // The same list is given again as it renders, and kept while none shows
+  const setListRef = useCallback(
+    (list: IScrollViewRef | null) => {
+      if (!list || list === listRef.current) return;
+      listRef.current = list;
+      viewRef.current = { top: 0, height: 0 };
+      rowsRef.current.clear();
+      waitingIdRef.current = pickedId;
+    },
+    [pickedId],
+  );
 
   return {
-    listRef,
+    setListRef,
     onListLayout,
     onListScroll,
     onRowLayout: platformEnv.isNative ? onRowLayout : undefined,
@@ -369,7 +383,7 @@ export function EarnWithdrawOrderForm({
   );
   const pickedIdentity = picked?.id;
 
-  const { listRef, onListLayout, onListScroll, onRowLayout, markPressed } =
+  const { setListRef, onListLayout, onListScroll, onRowLayout, markPressed } =
     useRevealPickedOrder(pickedIdentity);
   // The withdrawal being prepared, until its confirmation opens. It is for
   // the stake it was pressed for: another stake picked meanwhile ends it
@@ -555,7 +569,7 @@ export function EarnWithdrawOrderForm({
     rows = (
       <YStack gap="$2">
         <ScrollView
-          ref={listRef}
+          ref={setListRef}
           testID="earn-withdraw-orders-scroll"
           maxHeight={WITHDRAW_ORDERS_MAX_HEIGHT}
           // The form's own body scrolls around it
