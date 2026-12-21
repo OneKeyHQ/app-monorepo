@@ -351,3 +351,24 @@ it.each([false, true])(
     expect(confirm.hasAttribute('disabled')).toBe(false);
   },
 );
+
+it('keeps grouped clipboard amounts out of the simple limit price', () => {
+  showSimpleOrderTypeDialog(
+    {
+      value: { type: 'limit', price: '87' },
+      side: 'long',
+      coin: 'BTC',
+      szDecimals: 2,
+      onConfirm: jest.fn(),
+    },
+    intl,
+  );
+  render(<>{content}</>);
+  const input = screen.getByRole<HTMLInputElement>('textbox');
+  for (const value of ['5,125', '1.234,56', '1,234.56', '5.125。']) {
+    fireEvent.change(input, { target: { value } });
+    expect(input.value).toBe('87');
+  }
+  fireEvent.change(input, { target: { value: '5.125' } });
+  expect(input.value).toBe('5.125');
+});

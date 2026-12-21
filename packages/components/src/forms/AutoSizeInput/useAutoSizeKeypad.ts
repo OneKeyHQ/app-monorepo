@@ -2,9 +2,12 @@ import { useLayoutEffect } from 'react';
 
 import { callback as nitroCallback } from 'react-native-nitro-modules';
 
-import { type IAmountKeypadKey, isAmountKeypadKey } from './amountEditor';
-
-import type { IAmountEditor } from './useAmountEditor';
+import {
+  type IAmountKeypadKey,
+  isAmountDecimalKey,
+  isAmountKeypadKey,
+} from './amountEditor';
+import { type IAmountEditor, useAmountEditSession } from './useAmountEditor';
 
 const wrapCallback = nitroCallback;
 
@@ -19,13 +22,16 @@ function forwardKeypadInput(
   paste: boolean,
   emit: (input: IAutoSizeExternalInput) => void,
 ) {
+  if (isAmountDecimalKey(text)) {
+    emit({ type: 'key', key: '.' });
+    return;
+  }
   if (paste) {
     emit({ type: 'paste', text });
     return;
   }
-  const key = text === ',' ? '.' : text;
-  if (!key) emit({ type: 'key', key: 'backspace' });
-  else if (isAmountKeypadKey(key)) emit({ type: 'key', key });
+  if (!text) emit({ type: 'key', key: 'backspace' });
+  else if (isAmountKeypadKey(text)) emit({ type: 'key', key: text });
 }
 
 // The native field owns its live selection. Send a new caret only when
@@ -34,15 +40,18 @@ export function useAutoSizeKeypad({
   value,
   editor,
   animation,
+  enabled,
   onExternalInput,
 }: {
   value: string;
   editor?: IAmountEditor;
+  enabled: boolean;
   animation?: 'typing' | 'instant';
   onExternalInput?: (input: IAutoSizeExternalInput) => void;
 }) {
   const input = editor && onExternalInput;
   const reset = input ? editor?.reset : undefined;
+  const canEdit = useAmountEditSession(enabled && Boolean(input), reset);
   useLayoutEffect(() => reset, [reset]);
   return {
     keypadState:
@@ -56,14 +65,14 @@ export function useAutoSizeKeypad({
         : undefined,
     onKeypadSelection:
       input && editor
-        ? wrapCallback((text: string, start: number, end: number) =>
-            editor.onSelection({ value: text, start, end }),
-          )
+        ? wrapCallback((text: string, start: number, end: number) => {
+            if (canEdit()) editor.onSelection({ value: text, start, end });
+          })
         : undefined,
     onKeypadInput: input
-      ? wrapCallback((text: string, paste: boolean) =>
-          forwardKeypadInput(text, paste, input),
-        )
+      ? wrapCallback((text: string, paste: boolean) => {
+          if (canEdit()) forwardKeypadInput(text, paste, input);
+        })
       : undefined,
   };
 }

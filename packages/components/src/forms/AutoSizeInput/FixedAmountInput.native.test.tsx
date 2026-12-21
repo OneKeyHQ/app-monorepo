@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 import { useState } from 'react';
 
-import { act, render } from '@testing-library/react';
+import { act, render, renderHook } from '@testing-library/react';
 
 import { useAmountEditor } from './useAmountEditor';
 
@@ -28,7 +28,9 @@ jest.mock('../../primitives/Haptics', () => ({
     },
   },
 }));
-jest.mock('../../primitives/Stack', () => ({ Stack: 'div' }));
+jest.mock('../../primitives/Stack', () => ({
+  Stack: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
+}));
 jest.mock('../../primitives/SizeableText', () => ({ SizableText: 'span' }));
 jest.mock('../../hooks/useStyle', () => ({
   useMedia: () => ({ md: true }),
@@ -139,4 +141,76 @@ it('lets a full-precision Max delete one digit at a time before starting over', 
   expect(mockField.keypadState).toMatchObject({ value: '12.345', caret: 6 });
   act(() => mockField.onKeypadInput?.('8', false));
   expect(mockField.keypadState).toMatchObject({ value: '8', caret: 1 });
+});
+
+it('expires queued input and selection on lock and unmount, but not on accepted echoes', () => {
+  const change = jest.fn();
+  const { result: editor, rerender } = renderHook(
+    (value: string) => useAmountEditor(value),
+    { initialProps: '123' },
+  );
+  const field = (value: string, editable = true) => (
+    <AutoSizeInput
+      value={value}
+      editable={editable}
+      editor={editor.current}
+      onChangeText={change}
+      fontSize={28}
+      autoSize={false}
+    />
+  );
+  const view = render(field('123'));
+  const send = mockField.onKeypadInput;
+  act(() => send?.('4', false));
+  rerender('1234');
+  view.rerender(field('1234'));
+  act(() => send?.('5', false));
+  expect(change.mock.calls).toEqual([['1234'], ['12345']]);
+  rerender('12345');
+  view.rerender(field('12345'));
+  const select = mockField.onKeypadSelection;
+  view.rerender(field('12345', false));
+  act(() => send?.('9', false));
+  view.rerender(field('12345'));
+  act(() => {
+    send?.('8', true);
+    select?.('12345', 0, 5);
+  });
+  expect(change).toHaveBeenCalledTimes(2);
+  const next = mockField.onKeypadInput;
+  act(() => next?.('6', false));
+  expect(change).toHaveBeenLastCalledWith('123456');
+  view.unmount();
+  act(() => {
+    next?.('7', false);
+    next?.('8', true);
+  });
+  expect(change).toHaveBeenCalledTimes(3);
+});
+
+it('uses the same paste grammar with the native system keyboard', () => {
+  const change = jest.fn();
+  render(
+    <AutoSizeInput value="86" onChangeText={change} fontSize={28} editable />,
+  );
+  for (const text of [
+    '5.125。',
+    '5,125',
+    '1,234.56',
+    '1.234,56',
+    '-5',
+    '1.2.3',
+    '5 USDC ≈ $5',
+    '',
+  ]) {
+    const changeText = mockField.onChangeText;
+    act(() => changeText?.(text));
+  }
+  expect(change.mock.calls).toEqual([
+    ['5.125'],
+    ['5.125'],
+    ['1234.56'],
+    ['1234.56'],
+    [''],
+  ]);
 });

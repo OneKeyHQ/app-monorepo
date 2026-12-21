@@ -145,6 +145,8 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeFieldProps>(
     const keypad = useAutoSizeKeypad({
       value,
       editor,
+      // External keypads own their lock (editable=false hides the system keyboard).
+      enabled: Boolean(onExternalInput || editable),
       animation: editor || editable === false ? inputAnimation : undefined,
       onExternalInput: onExternalInput ?? (editor ? handleInput : undefined),
     });

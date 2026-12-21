@@ -25,6 +25,7 @@ import type {
   IStackProps,
   IXStackProps,
 } from '@onekeyhq/components';
+import { parseEditedAmount } from '@onekeyhq/components/src/forms/AutoSizeInput/amountEditor';
 import { getSharedInputStyles } from '@onekeyhq/components/src/forms/Input/sharedStyles';
 import type { IFormFieldProps } from '@onekeyhq/components/src/forms/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -176,10 +177,8 @@ export function AmountInput({
 
   const handleChangeText = useCallback(
     (text: string) => {
-      // Keep compatibility with Chinese keyboard input
-      // Replace the Chinese full-width period with the standard period
-      const sanitizedText = text.replace('。', '.');
-      onChange?.(sanitizedText);
+      const amount = parseEditedAmount(text);
+      if (amount !== undefined) onChange?.(amount);
     },
     [onChange],
   );
@@ -233,6 +232,7 @@ export function AmountInput({
         autoComplete="off"
         textContentType="none"
         keyboardType="decimal-pad"
+        preserveDecimalSeparators
         height="$11"
         fontSize={getFontSize('$heading3xl')}
         fontWeight="600"
@@ -244,7 +244,7 @@ export function AmountInput({
           borderWidth: 0,
         }}
         value={value}
-        onChangeText={platformEnv.isNative ? onChange : handleChangeText}
+        onChangeText={handleChangeText}
         // maybe should replace with ref.current.setNativeProps({ selection })
         {...inputProps}
         {...(platformEnv.isNativeAndroid &&

@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react';
 
 import { fireEvent, render } from '@testing-library/react';
 
+import { sanitizeAmountInputText } from './amountInputTextUtils';
 import { useWebAmountEditing } from './useWebAmountEditing';
 
 jest.mock('@onekeyhq/shared/src/locale/appLocale', () => ({
@@ -27,8 +28,9 @@ function Field({
     maxDecimals: round ? undefined : 2,
     trimExcessZeros: true,
     onChangeText(next) {
-      if (refuse) return false;
-      setValue(round ? next.replace(/(\.\d\d)\d+$/, '$1') : next);
+      const sanitized = sanitizeAmountInputText(next);
+      if (refuse || sanitized === undefined) return false;
+      setValue(round ? sanitized.replace(/(\.\d\d)\d+$/, '$1') : sanitized);
       return true;
     },
   });
@@ -148,9 +150,9 @@ it('tracks consecutive normalized pastes and supports Ctrl+Y across both', () =>
   const view = render(<Field initial="5" />);
   const input = view.getByRole('textbox') as HTMLInputElement;
   input.select();
-  paste(input, '1,000');
+  paste(input, '1000 USDC');
   input.select();
-  paste(input, '2,000');
+  paste(input, '2000 USDC');
   shortcut(input, 'z');
   expect(read(input)).toEqual(['1000', 0, 4]);
   shortcut(input, 'z');
@@ -167,7 +169,7 @@ it('keeps browser typing on both sides of a replacement and clears redo on a new
   insert(input, '5');
   expect(shortcut(input, 'z')).toBe(true);
   input.select();
-  paste(input, '1,000');
+  paste(input, '1000 USDC');
   insert(input, '7');
   insert(input, '5');
   shortcut(input, 'z');
@@ -223,7 +225,7 @@ it('retains the original edit across browser undo, redo and a formatted paste', 
   browserHistory(input, 'historyUndo', '');
   browserHistory(input, 'historyRedo', '5');
   input.select();
-  paste(input, '1,000');
+  paste(input, '1000 USDC');
   shortcut(input, 'z');
   expect(read(input)).toEqual(['5', 0, 1]);
   shortcut(input, 'z');
@@ -242,7 +244,7 @@ it('keeps earlier edits when a formatted paste replaces browser redo', () => {
   insert(input, '4');
   browserHistory(input, 'historyUndo', '5');
   input.select();
-  paste(input, '1,000');
+  paste(input, '1000 USDC');
   shortcut(input, 'z');
   shortcut(input, 'z');
   expect(read(input)).toEqual(['', 0, 0]);
@@ -259,7 +261,7 @@ it('tracks an input-only browser undo that splits a typing group', () => {
   insert(input, '6');
   fireEvent.input(input, { inputType: 'historyUndo', target: { value: '5' } });
   input.select();
-  paste(input, '1,000');
+  paste(input, '1000 USDC');
   shortcut(input, 'z');
   expect(read(input)).toEqual(['5', 0, 1]);
   shortcut(input, 'z');
@@ -288,7 +290,7 @@ it('preserves a correction undone and redone by the browser as one step after pa
   browserHistory(input, 'historyRedo', '124');
 
   input.select();
-  paste(input, '1,000');
+  paste(input, '1000 USDC');
   shortcut(input, 'z');
   expect(read(input)).toEqual(['124', 0, 3]);
   shortcut(input, 'z');
@@ -332,15 +334,16 @@ it.each([
   },
 );
 
-it('still validates comma grouping in English amounts', () => {
+it('interprets one comma as decimal before applying precision', () => {
   const view = render(<Field initial="" />);
   const input = view.getByRole('textbox') as HTMLInputElement;
   paste(input, '1,5');
-  expect(read(input)).toEqual(['', 0, 0]);
+  expect(read(input)).toEqual(['1.5', 3, 3]);
+  input.select();
   paste(input, ',5,000');
-  expect(read(input)).toEqual(['', 0, 0]);
+  expect(read(input)).toEqual(['1.5', 0, 3]);
   paste(input, '1,234');
-  expect(read(input)).toEqual(['1234', 4, 4]);
+  expect(read(input)).toEqual(['1.5', 0, 3]);
 });
 
 it('keeps zero-prefixed comma fractions subject to the field precision', () => {
@@ -381,38 +384,44 @@ it('keeps undo and redo while locking the same draft', () => {
   expect(read(input)).toEqual(['1000000', 7, 7]);
 });
 
-it('keeps one composition step after a normalized paste', () => {
-  const view = render(<Field initial="5" />);
-  const input = view.getByRole('textbox') as HTMLInputElement;
-  input.select();
-  paste(input, '1,000,000');
-  fireEvent.compositionStart(input);
-  for (const data of ['6', '7']) {
-    const event = new InputEvent('beforeinput', {
-      data,
-      inputType: 'insertCompositionText',
-      isComposing: true,
-      cancelable: false,
-      bubbles: true,
-    });
-    expect(fireEvent(input, event)).toBe(true);
-    fireEvent.input(input, {
-      data,
-      isComposing: true,
-      inputType: 'insertCompositionText',
-      target: { value: `1000000${data}` },
-    });
-  }
-  fireEvent.compositionEnd(input, { data: '7' });
-  expect(input.value).toBe('10000007');
-  shortcut(input, 'z');
-  expect(read(input)).toEqual(['1000000', 7, 7]);
-  shortcut(input, 'z');
-  expect(read(input)).toEqual(['5', 0, 1]);
-  shortcut(input, 'y');
-  shortcut(input, 'y');
-  expect(read(input)).toEqual(['10000007', 8, 8]);
-});
+it.each([
+  ['7', '10000007'],
+  ['7,5', '10000007.5'],
+])(
+  'keeps one composition step through %s after a normalized paste',
+  (final, expected) => {
+    const view = render(<Field initial="5" />);
+    const input = view.getByRole('textbox') as HTMLInputElement;
+    input.select();
+    paste(input, '1,000,000');
+    fireEvent.compositionStart(input);
+    for (const data of ['6', final]) {
+      const event = new InputEvent('beforeinput', {
+        data,
+        inputType: 'insertCompositionText',
+        isComposing: true,
+        cancelable: false,
+        bubbles: true,
+      });
+      expect(fireEvent(input, event)).toBe(true);
+      fireEvent.input(input, {
+        data,
+        isComposing: true,
+        inputType: 'insertCompositionText',
+        target: { value: `1000000${data}` },
+      });
+    }
+    fireEvent.compositionEnd(input, { data: final });
+    expect(input.value).toBe(expected);
+    shortcut(input, 'z');
+    expect(read(input)).toEqual(['1000000', 7, 7]);
+    shortcut(input, 'z');
+    expect(read(input)).toEqual(['5', 0, 1]);
+    shortcut(input, 'y');
+    shortcut(input, 'y');
+    expect(read(input)).toEqual([expected, expected.length, expected.length]);
+  },
+);
 
 it('keeps earlier edits when a browser edit cannot be cancelled', () => {
   const view = render(<Field initial="5" />);
@@ -433,3 +442,39 @@ it('keeps earlier edits when a browser edit cannot be cancelled', () => {
   shortcut(input, 'z');
   expect(input.value).toBe('5');
 });
+
+it.each([false, true])(
+  'collapses a selection after rounding to the current value (render %s)',
+  async (renderAgain) => {
+    const view = render(<Field initial="1234.56" round />);
+    const input = view.getByRole('textbox') as HTMLInputElement;
+    input.select();
+    expect(paste(input, '1,234.569')).toBe(false);
+    if (renderAgain) view.rerender(<Field initial="1234.56" round />);
+    await Promise.resolve();
+    expect(read(input)).toEqual(['1234.56', 7, 7]);
+    shortcut(input, 'z');
+    expect(read(input)).toEqual(['1234.56', 7, 7]);
+  },
+);
+
+it('keeps an explicitly refused rounded edit selected', async () => {
+  const view = render(<Field initial="1234.56" round refuse />);
+  const input = view.getByRole('textbox') as HTMLInputElement;
+  input.select();
+  paste(input, '1,234.569');
+  await Promise.resolve();
+  expect(read(input)).toEqual(['1234.56', 0, 7]);
+});
+
+it.each(['.', ','])(
+  'pastes %s after an integer like the decimal key',
+  (mark) => {
+    const view = render(<Field initial="5" />);
+    const input = view.getByRole('textbox') as HTMLInputElement;
+    input.setSelectionRange(1, 1);
+    if (paste(input, mark))
+      fireEvent.input(input, { target: { value: `5${mark}` } });
+    expect(read(input)).toEqual(['5.', 2, 2]);
+  },
+);

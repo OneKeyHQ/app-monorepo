@@ -4,6 +4,8 @@ import { type ReactNode, createElement } from 'react';
 
 import { act, renderHook } from '@testing-library/react';
 
+import { filterNumericInput } from '../../utils';
+
 import {
   BulkSendAmountKeypadContext,
   createBulkSendAmountKeypadStore,
@@ -201,7 +203,7 @@ it('continues a native paste at its selection before the form echoes the value',
     (value: string) =>
       useBulkSendAmountKeypadField({ id: 'specified', value, onChange }),
     {
-      initialProps: '123',
+      initialProps: '1234',
       wrapper: ({ children }: { children: ReactNode }) =>
         createElement(
           BulkSendAmountKeypadContext.Provider,
@@ -211,7 +213,9 @@ it('continues a native paste at its selection before the form echoes the value',
     },
   );
   act(() => store.focus('specified'));
-  act(() => result.current?.onChangeText('1x23'));
+  act(() => result.current?.onChangeText('5 USDC ≈ $5'));
+  expect(onChange).not.toHaveBeenCalled();
+  act(() => result.current?.onChangeText('1 234'));
   const select = (offset: number) =>
     act(() =>
       result.current?.onSelectionChange({
@@ -224,22 +228,22 @@ it('continues a native paste at its selection before the form echoes the value',
   // Subsequent moves are in the controlled text and must not be remapped.
   select(2);
   expect(result.current?.selection).toEqual({ start: 2, end: 2 });
-  act(() => result.current?.onChangeText('1x23'));
+  act(() => result.current?.onChangeText('1 234'));
   select(2);
   act(() => {
     expect(
       store
         .getActiveField()
-        ?.editor?.applyKey('123', '8', { accept: () => false }),
+        ?.editor?.applyKey('1234', '8', { accept: () => false }),
     ).toEqual({ status: 'rejected' });
-    expect(store.getActiveField()?.editor?.applyKey('123', '9')).toEqual({
+    expect(store.getActiveField()?.editor?.applyKey('1234', '9')).toEqual({
       status: 'accepted',
-      value: '1923',
+      value: '19234',
     });
   });
-  rerender('1923');
+  rerender('19234');
   act(() => {
-    result.current?.onChangeText('14x523');
+    result.current?.onChangeText('14 523');
     result.current?.onSelectionChange({
       nativeEvent: { selection: { start: 4, end: 4 } },
     } as TextInputSelectionChangeEvent);
@@ -256,3 +260,66 @@ it('continues a native paste at its selection before the form echoes the value',
   rerender('0.2');
   expect(result.current?.selection).toEqual({ start: 3, end: 3 });
 });
+
+it.each<[string, string | undefined]>([
+  ['5,125', '5.125'],
+  ['5.125。', '5.125'],
+  ['1.234,56', '1234.56'],
+  ['1,234.56', '1234.56'],
+  ['1.234.567', '1234567'],
+  ['', ''],
+  [',', '0.'],
+  ['.5', '0.5'],
+  ['5.', '5.'],
+  ['5,00', '5.00'],
+  ['1x23', undefined],
+  ['-5', undefined],
+  ['5 USDC ≈ $5', undefined],
+  ['1.2.3', undefined],
+])(
+  'validates the full Bulk Send amount %s before filtering',
+  (text, expected) => {
+    expect(filterNumericInput(text)).toBe(expected);
+  },
+);
+
+it.each([
+  ['1,234.56', 4, 3],
+  ['1.234,56', 6, 5],
+  ['1 234,56', 2, 1],
+  [',50', 2, 3],
+  ['5,125', 2, 2],
+] as const)(
+  'maps the caret inside a pasted %s using the complete number',
+  (text, offset, caret) => {
+    const store = createBulkSendAmountKeypadStore();
+    const onChange = jest.fn();
+    const { result } = renderHook(
+      () =>
+        useBulkSendAmountKeypadField({ id: 'specified', value: '', onChange }),
+      {
+        wrapper: ({ children }: { children: ReactNode }) =>
+          createElement(
+            BulkSendAmountKeypadContext.Provider,
+            { value: store },
+            children,
+          ),
+      },
+    );
+    act(() => {
+      result.current?.onChangeText(text);
+      result.current?.onSelectionChange({
+        nativeEvent: { selection: { start: offset, end: offset } },
+      } as TextInputSelectionChangeEvent);
+    });
+    expect(onChange).toHaveBeenCalledWith(filterNumericInput(text));
+    act(() => store.focus('specified'));
+    const expected = filterNumericInput(text) ?? '';
+    act(() => {
+      expect(store.getActiveField()?.editor?.applyKey('', '9')).toMatchObject({
+        status: 'accepted',
+        value: `${expected.slice(0, caret)}9${expected.slice(caret)}`,
+      });
+    });
+  },
+);

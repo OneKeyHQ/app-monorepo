@@ -82,6 +82,7 @@ export function SpecifiedAmountInput() {
   const handleChange = useCallback(
     (value: string) => {
       const filteredValue = filterNumericInput(value);
+      if (filteredValue === undefined) return;
       setAmountInputValues({
         ...amountInputValues,
         specifiedAmount: filteredValue,
@@ -379,6 +380,7 @@ export function RangeAmountInput() {
   const handleMinChange = useCallback(
     (value: string) => {
       const filtered = filterNumericInput(value);
+      if (filtered === undefined) return;
       setLocalMin(filtered);
       debouncedUpdatePreview({
         rangeMin: filtered,
@@ -391,6 +393,7 @@ export function RangeAmountInput() {
   const handleMaxChange = useCallback(
     (value: string) => {
       const filtered = filterNumericInput(value);
+      if (filtered === undefined) return;
       setLocalMax(filtered);
       debouncedUpdatePreview({
         rangeMin: localMinRef.current,
@@ -449,6 +452,7 @@ export function RangeAmountInput() {
               onChangeText={minKeypadField?.onChangeText ?? handleMinChange}
               placeholder="0"
               keyboardType="decimal-pad"
+              preserveDecimalSeparators
               containerProps={{
                 width: '100%',
                 borderWidth: 0,
@@ -500,6 +504,7 @@ export function RangeAmountInput() {
               onChangeText={maxKeypadField?.onChangeText ?? handleMaxChange}
               placeholder="0"
               keyboardType="decimal-pad"
+              preserveDecimalSeparators
               containerProps={{
                 width: '100%',
                 borderWidth: 0,

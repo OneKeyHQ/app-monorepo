@@ -260,6 +260,7 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
       (text: string) => {
         const sanitizedText = sanitizeAmountInputText(text);
         if (
+          sanitizedText === undefined ||
           exceedsEditPrecision(inputValue, sanitizedText, maxDecimals) ||
           (validator && !validator(sanitizedText)) ||
           onChange?.(sanitizedText) === false

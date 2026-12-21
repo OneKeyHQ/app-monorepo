@@ -151,56 +151,14 @@ export function getAppDecimalSeparator(): string {
   return LOCALE_SEPARATORS[appLocale.intl.locale]?.decimal ?? '.';
 }
 
-// The space-like group separators the app's locales use (and a plain space
-// typed for them)
-const SPACE_GROUP_SEPARATORS = new Set([' ', '\u00A0', '\u202F']);
 // Signs a pasted negative can carry: the hyphen-minus, hyphens and dashes,
 // the minus sign, and the small and full-width hyphen-minus
 const MINUS_SIGN = /[-\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/;
 // Accounting writes a negative in parentheses: (1 234,50 €)
 const PARENTHESIZED_NUMBER = /[(\uFF08][^)\uFF09]*\d[^(\uFF08]*[)\uFF09]/;
 
-const escapeRegExp = (value: string) =>
-  value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-// The number's digits with its groups and decimal separator taken out, if it
-// reads as one number with this group separator
-function readGroupedNumber(
-  numberText: string,
-  {
-    decimalSeparator,
-    groupSeparator,
-    indianGrouping,
-  }: {
-    decimalSeparator: string;
-    groupSeparator: string;
-    indianGrouping: boolean;
-  },
-): string | undefined {
-  const text = SPACE_GROUP_SEPARATORS.has(groupSeparator)
-    ? numberText.replace(/[ \u00A0\u202F]/g, groupSeparator)
-    : numberText;
-  const group = escapeRegExp(groupSeparator);
-  const decimal = escapeRegExp(decimalSeparator);
-  const integerParts = [`\\d{1,3}(?:${group}\\d{3})+`, '\\d+'];
-  // 1,23,456: threes at the end, then twos
-  if (indianGrouping)
-    integerParts.push(`\\d{1,2}(?:${group}\\d{2})*${group}\\d{3}`);
-  const readsAsNumber = new RegExp(
-    `^(?:${integerParts.join('|')})?(?:${decimal}\\d*)?$`,
-  ).test(text);
-  if (!readsAsNumber) return undefined;
-  return text.split(groupSeparator).join('').replace(decimalSeparator, '.');
-}
-
-// Reads pasted text as one amount in the app's number format, or returns
-// undefined. Exactly one number is taken, so "1,5" in English can't become
-// 15 and "0.5 SOL (≈ $33)" can't merge into 0.533. A negative is refused in
-// any form rather than read as positive: a minus sign or dash anywhere in
-// the text (-₹1,234, $-5, 5-) or the number in parentheses. Groups are the
-// app language's own (a space in French, Indian grouping in Hindi) or the
-// other of "." and "," from the decimal separator, in threes; extra
-// decimals are dropped (rounded down).
+// Whole-field paste shares the fragment grammar below. Only a completed
+// amount may discard insignificant zeros or round down to the asset limit.
 export function parseAmountText(
   text: string,
   {
@@ -225,7 +183,7 @@ function extractAmountFragment(text: string) {
   if (MINUS_SIGN.test(text) || PARENTHESIZED_NUMBER.test(text))
     return undefined;
   // Ignore standalone punctuation in labels (e.g. "Env. 5.125 USDC。").
-  // Keep everything between digit-bearing tokens so readGroupedNumber
+  // Keep everything between digit-bearing tokens so the parser
   // can validate space grouping and reject multiple amounts.
   const tokens = Array.from(text.matchAll(/[\d.,。，]+/g)).filter(([part]) =>
     /\d/.test(part),
@@ -251,62 +209,66 @@ function extractAmountFragment(text: string) {
   return numberText;
 }
 
+// Clipboard text has no source locale. Treat a single point or comma as
+// decimal even with three following digits: stripping it could turn a 5.125
+// payment into 5125. A grouped integer should be copied without separators.
+// Only remove separators after validating the entire grouping pattern.
 function readAmountDigits(
   text: string,
-  { decimalSeparator, keypad }: { decimalSeparator?: string; keypad?: boolean },
+  { decimalSeparator }: { decimalSeparator?: string } = {},
 ) {
-  // An explicit decimal separator brings only its counterpart as the group
+  const fragment = extractAmountFragment(text);
+  if (!fragment) return undefined;
+  if (/^\d*(?:[.,。，]\d*)?$/.test(fragment))
+    return fragment.replace(/[。，,]/, '.');
+
   const locale =
     decimalSeparator === undefined
       ? LOCALE_SEPARATORS[appLocale.intl.locale]
       : undefined;
-  const decimal = decimalSeparator ?? getAppDecimalSeparator();
-  const counterpart = decimal === ',' ? '.' : ',';
-  const localeGroup = locale?.grouping ?? counterpart;
-  const numberText = extractAmountFragment(text);
-  if (!numberText) return undefined;
-  // An empty or zero integer part cannot start a thousands group.
-  // Preserve the fragment until it is joined to the surrounding digits.
-  if (/^0*,\d+$/.test(numberText)) return numberText.replace(',', '.');
-  if (/^0+,\d/.test(numberText)) return undefined;
-  const normalized = numberText.replace(/[。，]/g, '.');
-  const fullWidth = normalized !== numberText;
-  const comma = numberText.indexOf(',');
-  // A full-width decimal is explicit on both paste paths. In comma locales
-  // one comma is ambiguous, but multiple validated groups cannot be decimals.
-  if (fullWidth || (keypad && comma < 0 && numberText.includes('.'))) {
-    if (decimal === ',' && comma >= 0 && comma === numberText.lastIndexOf(','))
-      return undefined;
-    const digits = readGroupedNumber(normalized, {
-      decimalSeparator: '.',
-      groupSeparator: ',',
-      indianGrouping: false,
-    });
-    // Only ordinary dots may also be locale grouping (e.g. 1.234.567).
-    if (digits !== undefined || fullWidth) return digits;
-  }
-  const digits =
-    readGroupedNumber(numberText, {
-      decimalSeparator: decimal,
-      groupSeparator: localeGroup,
-      indianGrouping: Boolean(locale?.indianGrouping),
-    }) ??
-    (localeGroup === counterpart
-      ? undefined
-      : readGroupedNumber(numberText, {
-          decimalSeparator: decimal,
-          groupSeparator: counterpart,
-          indianGrouping: false,
-        }));
-  return digits;
+  const normalized = fragment.replace(/[\u00a0\u202f]/g, ' ');
+  // Space grouping, including French narrow no-break spaces.
+  if (/^[1-9]\d{0,2}(?: \d{3})+(?:[.,]\d+)?$/.test(normalized))
+    return normalized.replace(/ /g, '').replace(',', '.');
+
+  // Full-width punctuation is a decimal key only. Keep the existing
+  // ambiguity guard for e.g. "1,234。89" in comma-decimal languages.
+  const number = fragment.replace(/[。，]/g, '.');
+  if (
+    number !== fragment &&
+    (decimalSeparator ?? locale?.decimal) === ',' &&
+    fragment.indexOf(',') === fragment.lastIndexOf(',')
+  )
+    return undefined;
+  if (
+    /^[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?$/.test(number) ||
+    (locale?.indianGrouping &&
+      /^[1-9]\d?(?:,\d{2})+,\d{3}(?:\.\d+)?$/.test(number))
+  )
+    return number.replace(/,/g, '');
+  if (/^[1-9]\d{0,2}(?:\.\d{3})+(?:,\d+)?$/.test(fragment))
+    return fragment.replace(/\./g, '').replace(',', '.');
+  return undefined;
 }
 
-// These keypads display ungrouped dot decimals in every language.
-// A copied 5.125 must never be read as 5125 in a comma-decimal locale.
+// Preserve leading dots and zeros until the edited range is joined to
+// the surrounding digits. A bare decimal key is not a whole payment.
 export function parseKeypadAmount(text: string) {
-  // Paste edits a fragment. Keep its leading dot and all zeros until the
-  // fragment has been joined to the unselected digits on both sides.
-  return readAmountDigits(text, { keypad: true });
+  return readAmountDigits(text);
+}
+
+export function isAmountDecimalKey(text: string) {
+  return /^[.,。，]$/.test(text);
+}
+
+// System keyboards and Bulk Send deliver a complete TextInput value. A
+// deletion is valid, while undefined must leave the controlled value alone.
+// Validate before removing any characters, including signs and extra dots.
+export function parseEditedAmount(text: string): string | undefined {
+  if (!text || /^\d+(?:\.\d*)?$/.test(text)) return text;
+  if (isAmountDecimalKey(text)) return '0.';
+  const digits = readAmountDigits(text);
+  return digits?.startsWith('.') ? `0${digits}` : digits;
 }
 
 export type IAmountEditOptions = {
@@ -328,8 +290,8 @@ export function editAmount(
   edit: IAmountEdit,
   { maxDecimals, trimExcessZeros }: IAmountEditOptions = {},
 ): IAmountEditResult {
-  if ('key' in edit) {
-    const { key } = edit;
+  if ('key' in edit || isAmountDecimalKey(edit.paste)) {
+    const key = 'key' in edit ? edit.key : '.';
     const result = applyAmountKey(text, key, { maxDecimals, selection });
     if (result.status !== 'accepted') return result;
     const resetAmount =

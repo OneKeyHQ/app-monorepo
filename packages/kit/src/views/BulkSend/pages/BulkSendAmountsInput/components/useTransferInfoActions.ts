@@ -136,6 +136,7 @@ export function useTransferInfoActions({
   const handleAmountChange = useCallback(
     (index: number, value: string) => {
       const filteredValue = filterNumericInput(value);
+      if (filteredValue === undefined) return;
       const newTransfersInfo = [...transfersInfo];
       newTransfersInfo[index] = {
         ...newTransfersInfo[index],

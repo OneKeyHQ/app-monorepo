@@ -25,6 +25,11 @@ function snapshot(input: HTMLInputElement): ISnapshot {
   };
 }
 
+function reconcileCaret(input: HTMLInputElement, step: IStep) {
+  const caret = Math.min(step.after.end, input.value.length);
+  input.setSelectionRange(caret, caret);
+}
+
 function select(input: HTMLInputElement, target: ISnapshot) {
   input.setSelectionRange(target.start, target.end);
 }
@@ -113,7 +118,11 @@ export function useWebAmountEditing({
       // A no-op (e.g. rounding back to the same amount) may not render.
       // Never attribute a later Max or asset switch to that edit.
       queueMicrotask(() => {
-        if (history.pending === step) history.pending = undefined;
+        if (history.pending !== step) return;
+        history.pending = undefined;
+        const input = container.current?.querySelector('input');
+        if (input && input.value === step.before.value && !input.readOnly)
+          reconcileCaret(input, step);
       });
       return true;
     },
@@ -158,10 +167,16 @@ export function useWebAmountEditing({
         const caret = Math.min(step.after.end, value.length);
         step.after = { value, start: caret, end: caret };
         history.managed = true;
-        step.group = undefined;
+        // Normalization ends a typing run. An IME session still represents
+        // one edit even if a later update turns a comma into a point.
+        if (typeof step.group !== 'symbol') step.group = undefined;
       }
       record(history, step);
       if (history.managed) select(input, step.after);
+    } else if (step) {
+      // An accepted, rounded replacement still consumes the selection.
+      // It does not add an undo step or invalidate redo.
+      if (editable) reconcileCaret(input, step);
     } else if (restoring?.value === value) {
       select(input, restoring);
     } else {

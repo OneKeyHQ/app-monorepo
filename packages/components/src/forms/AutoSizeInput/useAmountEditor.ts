@@ -27,6 +27,26 @@ type IEditState = {
   mapOffset?: (offset: number) => number;
 };
 
+// Invalidate queued callbacks on a lock, unmount or change of editing
+// context. Value echoes belong to the same session, including batched keys.
+export function useAmountEditSession(
+  enabled: boolean,
+  scope: string | (() => void) | undefined,
+) {
+  const session = useMemo(() => ({ enabled, scope }), [enabled, scope]);
+  const active = useRef<typeof session | null>(null);
+  useLayoutEffect(() => {
+    active.current = session;
+    return () => {
+      active.current = null;
+    };
+  }, [session]);
+  return useCallback(
+    () => session.enabled && active.current === session,
+    [session],
+  );
+}
+
 export function useAmountEditor(value: string, controlSelection = false) {
   const fieldRef = useRef<{ focus: () => void; blur: () => void } | null>(null);
   const blur = useCallback(() => fieldRef.current?.blur(), []);

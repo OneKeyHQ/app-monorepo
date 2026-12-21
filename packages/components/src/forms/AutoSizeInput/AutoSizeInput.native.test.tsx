@@ -327,3 +327,12 @@ it('keeps queued Send keys after clearing the range and echoing the empty edit',
     expect(queued(() => '', '9')).toEqual({ status: 'accepted', value: '9' });
   });
 });
+
+it.each(['.', ',', '。', '，'])(
+  'routes a pasted %s to the decimal key even on a whole-field keypad',
+  (text) => {
+    const input = mountEditor('12');
+    act(() => mockNativeProps.onKeypadInput?.(text, true));
+    expect(input).toHaveBeenCalledWith({ type: 'key', key: '.' });
+  },
+);

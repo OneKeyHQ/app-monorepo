@@ -151,6 +151,7 @@ function TransferListItemBase({
   const handleAmountChange = useCallback(
     (text: string) => {
       const filteredText = filterNumericInput(text);
+      if (filteredText === undefined) return;
       if (onAmountChangeByIndex && indices?.length === 1) {
         onAmountChangeByIndex(indices[0], filteredText);
       }
@@ -207,6 +208,7 @@ function TransferListItemBase({
             onChangeText={amountKeypadField?.onChangeText ?? handleAmountChange}
             placeholder="0"
             keyboardType="decimal-pad"
+            preserveDecimalSeparators
             addOns={inputAddOns}
             textAlign="right"
             containerProps={{

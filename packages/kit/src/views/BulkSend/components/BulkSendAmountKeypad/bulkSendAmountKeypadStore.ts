@@ -158,6 +158,22 @@ export type IBulkSendAmountKeypadScopeProps = {
   tokenSymbol?: string;
 };
 
+// Map the original range through the *completed* edit. Parsing a prefix
+// such as "1,23" on its own would invent a decimal in "1,234.56".
+function filteredOffset(raw: string, amount: string, offset: number) {
+  const prefix = raw.slice(0, offset);
+  const digits = prefix.replace(/\D/g, '').length;
+  const point = amount.indexOf('.');
+  if (point < 0) return digits;
+  const padded =
+    amount.startsWith('0.') &&
+    amount.length > raw.replace(/\D/g, '').length + 1;
+  const whole = padded ? 0 : point;
+  const pastPoint =
+    digits > whole || (digits === whole && /[.,。，]$/.test(prefix));
+  return pastPoint ? digits + (padded ? 2 : 1) : digits;
+}
+
 // An amount on the in-app keys: the props its input takes, or none (the system keyboard, on the web and desktop).
 export function useBulkSendAmountKeypadField({
   id,
@@ -195,11 +211,12 @@ export function useBulkSendAmountKeypadField({
     ...inputProps,
     onChangeText: (text: string) => {
       const filtered = filterNumericInput(text);
+      if (filtered === undefined) return;
       editor.onNativeChange(
         filtered,
         filtered === text
           ? undefined
-          : (offset) => filterNumericInput(text.slice(0, offset)).length,
+          : (offset) => filteredOffset(text, filtered, offset),
       );
       onChange(filtered);
     },

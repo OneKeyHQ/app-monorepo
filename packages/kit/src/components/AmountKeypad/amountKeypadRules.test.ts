@@ -164,8 +164,7 @@ describe('parseAmountText', () => {
   });
 
   it('refuses text that does not read as exactly one number', () => {
-    // A comma that is not a group of three is not a decimal point in English
-    expect(parseAmountText('1,5', { decimalSeparator: '.' })).toBeUndefined();
+    expect(parseAmountText('1,5', { decimalSeparator: '.' })).toBe('1.5');
     expect(
       parseAmountText('0.5 SOL (≈ $33)', { decimalSeparator: '.' }),
     ).toBeUndefined();
@@ -211,7 +210,7 @@ describe('parseAmountText', () => {
       expect(parseAmountText('1,23,456.78')).toBe('123456.78');
       expect(parseAmountText('₹1,23,456.78')).toBe('123456.78');
       expect(parseAmountText('1,234,567')).toBe('1234567');
-      expect(parseAmountText('1,5')).toBeUndefined();
+      expect(parseAmountText('1,5')).toBe('1.5');
       expect(parseAmountText('-₹1,23,456.78')).toBeUndefined();
     } finally {
       appLocale.intl.locale = locale;
@@ -278,14 +277,14 @@ describe('getAmountKeypadRowHeight', () => {
   });
 });
 
-it('distinguishes a zero fraction from a grouped integer in English', () => {
+it('preserves a single comma as a fraction even after an English label', () => {
   const { locale } = appLocale.intl;
   try {
     appLocale.intl.locale = 'en-US';
     expect(parseKeypadAmount('0,125 USDC')).toBe('0.125');
     expect(parseKeypadAmount(',125')).toBe('.125');
-    expect(parseKeypadAmount('1,234')).toBe('1234');
-    expect(parseKeypadAmount('金额，1,234')).toBe('1234');
+    expect(parseKeypadAmount('1,234')).toBe('1.234');
+    expect(parseKeypadAmount('金额，1,234')).toBe('1.234');
     expect(parseAmountText('0,125')).toBe('0.125');
   } finally {
     appLocale.intl.locale = locale;
@@ -321,7 +320,7 @@ it('reads an ungrouped keypad decimal in German without multiplying it by 1000',
     expect(parseKeypadAmount('1.23.456')).toBeUndefined();
     expect(parseKeypadAmount('-1.234.567')).toBeUndefined();
     expect(parseKeypadAmount('-5.125')).toBeUndefined();
-    expect(parseAmountText('5.125')).toBe('5125');
+    expect(parseAmountText('5.125')).toBe('5.125');
   } finally {
     appLocale.intl.locale = locale;
   }

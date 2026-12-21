@@ -1,8 +1,11 @@
-import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import { useCallback } from 'react';
 
 import { Haptics } from '@onekeyhq/components';
 import type { IAutoSizeExternalInput } from '@onekeyhq/components/src/forms/AutoSizeInput/AutoSizeInput.types';
-import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
+import {
+  useAmountEditSession,
+  useAmountEditor,
+} from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import type { IAmountKeypadKey } from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -13,24 +16,12 @@ export function usePerpsAmountKeypad(
   accept: (next: string) => boolean,
   enabled: boolean,
   maxDecimals: number,
+  scope: string,
 ) {
   const editor = useAmountEditor(value);
   const { applyKey, applyPaste } = editor;
 
-  // Native callbacks may arrive after submission starts or the form reopens.
-  // Keep the editor and its selection, but expire the previous callbacks.
-  const session = useMemo(() => ({ enabled }), [enabled]);
-  const activeSession = useRef<typeof session | null>(null);
-  useLayoutEffect(() => {
-    activeSession.current = session;
-    return () => {
-      activeSession.current = null;
-    };
-  }, [session]);
-  const canEdit = useCallback(
-    () => session.enabled && activeSession.current === session,
-    [session],
-  );
+  const canEdit = useAmountEditSession(enabled, scope);
 
   const onKeyPress = useCallback(
     (key: IAmountKeypadKey) => {

@@ -10,6 +10,8 @@ type ISelectionEvent = {
 
 let mockIsAndroid = true;
 let mockInputProps: {
+  preserveDecimalSeparators?: boolean;
+  onChangeText?: (text: string) => void;
   selection?: { start: number; end: number };
   onSelectionChange?: (event: ISelectionEvent) => void;
   onFocus?: (event: unknown) => void;
@@ -181,4 +183,27 @@ describe('AmountInput caret under the in-app keypad on Android', () => {
     rerender(<AmountInput value="215" onChange={jest.fn()} />);
     expect(mockInputProps.selection).toEqual(caretAt(1));
   });
+});
+
+it('parses unmodified amounts for fields using the system keyboard', () => {
+  const onChange = jest.fn();
+  render(<AmountInput value="12" onChange={onChange} />);
+  expect(mockInputProps.preserveDecimalSeparators).toBe(true);
+  for (const text of [
+    '1,234.56',
+    '1.234,56',
+    '5,125',
+    '5.125。',
+    '-1',
+    '1.2.3',
+    '',
+  ])
+    mockInputProps.onChangeText?.(text);
+  expect(onChange.mock.calls).toEqual([
+    ['1234.56'],
+    ['1234.56'],
+    ['5.125'],
+    ['5.125'],
+    [''],
+  ]);
 });

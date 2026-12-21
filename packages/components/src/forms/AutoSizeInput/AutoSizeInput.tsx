@@ -427,6 +427,7 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeFieldProps>(
         accessibilityLabel={accessibilityLabel}
         autoFocus={autoFocus}
         ref={inputRef}
+        preserveDecimalSeparators
         keyboardType={keyboardType ?? 'decimal-pad'}
         editable={editable}
         fontSize={effectiveFontSize}

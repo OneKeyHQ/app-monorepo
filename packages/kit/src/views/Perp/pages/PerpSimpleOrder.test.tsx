@@ -1106,7 +1106,7 @@ it('clears and types before a Perps form echoes the cleared amount', () => {
   >('../hooks/usePerpsAmountKeypad');
   const accept = jest.fn(() => true);
   const { result } = renderHook(() =>
-    usePerpsAmountKeypad('123', accept, true, 2),
+    usePerpsAmountKeypad('123', accept, true, 2, 'ETH:usd'),
   );
   act(() => {
     result.current.inputProps.editor?.onSelection({
@@ -1126,7 +1126,8 @@ it('keeps the native editor attached while the order is locked', () => {
   >('../hooks/usePerpsAmountKeypad');
   const accept = jest.fn(() => true);
   const { result, rerender } = renderHook(
-    (enabled: boolean) => usePerpsAmountKeypad('123', accept, enabled, 2),
+    (enabled: boolean) =>
+      usePerpsAmountKeypad('123', accept, enabled, 2, 'ETH:usd'),
     { initialProps: true },
   );
   act(() =>
@@ -2199,4 +2200,29 @@ it('updates the ticket and its open confirmation when the first positions arrive
   await act(async () => publish(accountA));
   expect(ticketPreview()).toMatch(/\d/);
   expect(confirmPreview()).toMatch(/\d/);
+});
+
+it('expires empty Perps callbacks across unit and asset changes even if the same unit returns', () => {
+  const { usePerpsAmountKeypad } = jest.requireActual<
+    typeof import('../hooks/usePerpsAmountKeypad')
+  >('../hooks/usePerpsAmountKeypad');
+  const accept = jest.fn(() => true);
+  const { result, rerender } = renderHook(
+    (scope: string) => usePerpsAmountKeypad('', accept, true, 2, scope),
+    { initialProps: 'ETH:usd' },
+  );
+  for (const scope of ['ETH:token', 'BTC:token', 'ETH:usd']) {
+    const old = result.current;
+    rerender(scope);
+    act(() => {
+      old.inputProps.onExternalInput?.({ type: 'key', key: '5' });
+      old.inputProps.onExternalInput?.({ type: 'paste', text: '9' });
+      old.keyProps.onKeyPress('1');
+    });
+  }
+  expect(accept).not.toHaveBeenCalled();
+  act(() =>
+    result.current.inputProps.onExternalInput?.({ type: 'key', key: '5' }),
+  );
+  expect(accept).toHaveBeenCalledWith('5');
 });

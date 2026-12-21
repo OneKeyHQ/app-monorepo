@@ -355,6 +355,7 @@ function AmountCard() {
     (value: string) => {
       if (!tokenInfo) return;
       const filteredValue = filterNumericInput(value);
+      if (filteredValue === undefined) return;
       const newValues = {
         ...amountInputValues,
         specifiedAmount: filteredValue,
@@ -510,6 +511,7 @@ function AmountCard() {
   const handleRangeMinChange = useCallback(
     (value: string) => {
       const filtered = filterNumericInput(value);
+      if (filtered === undefined) return;
       setLocalRangeMin(filtered);
       debouncedRangeUpdate({
         rangeMin: filtered,
@@ -522,6 +524,7 @@ function AmountCard() {
   const handleRangeMaxChange = useCallback(
     (value: string) => {
       const filtered = filterNumericInput(value);
+      if (filtered === undefined) return;
       setLocalRangeMax(filtered);
       debouncedRangeUpdate({
         rangeMin: localRangeMinRef.current,
@@ -675,6 +678,7 @@ function AmountCard() {
                   onChangeText={handleRangeMinChange}
                   placeholder="0"
                   keyboardType="decimal-pad"
+                  preserveDecimalSeparators
                   containerProps={{
                     flex: 1,
                     borderWidth: 0,
@@ -734,6 +738,7 @@ function AmountCard() {
                   onChangeText={handleRangeMaxChange}
                   placeholder="0"
                   keyboardType="decimal-pad"
+                  preserveDecimalSeparators
                   containerProps={{
                     flex: 1,
                     borderWidth: 0,
@@ -1148,6 +1153,7 @@ function TransferInfoListSection() {
                       onChangeText={(value) => handleAmountChange(index, value)}
                       placeholder="0"
                       keyboardType="decimal-pad"
+                      preserveDecimalSeparators
                       textAlign="right"
                       size="small"
                       error={hasAmountError}

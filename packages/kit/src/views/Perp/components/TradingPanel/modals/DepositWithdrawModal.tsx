@@ -1252,6 +1252,9 @@ function DepositWithdrawContent({
     acceptKeypadAmount,
     Boolean(shouldUseNativeAmountKeypad && canEditAmount),
     inputDecimals,
+    selectedAction === 'deposit'
+      ? `deposit:${currentDepositTokenIdentity ?? ''}:${depositInputUnit}`
+      : selectedAction,
   );
   const handleAmountBlur = useCallback(() => {
     if (amount && !amountBN.isNaN() && amountBN.gt(0)) {
