@@ -499,14 +499,22 @@ export function StockSimpleChartContent({
   });
   const marketSession = stockDetail?.marketStatus?.session;
   const nowSeconds = Math.floor(Date.now() / 1000);
+  const rawActiveSessionWindow = getStockSimpleChartActiveSessionWindow({
+    nowSeconds,
+    session: displayedSession,
+    tradingHours,
+  });
+  const activeSessionWindowStart = rawActiveSessionWindow?.start;
+  const activeSessionWindowEnd = rawActiveSessionWindow?.end;
   const activeSessionWindow = useMemo(
     () =>
-      getStockSimpleChartActiveSessionWindow({
-        nowSeconds,
-        session: displayedSession,
-        tradingHours,
-      }),
-    [displayedSession, nowSeconds, tradingHours],
+      activeSessionWindowEnd === undefined
+        ? undefined
+        : {
+            start: activeSessionWindowStart,
+            end: activeSessionWindowEnd,
+          },
+    [activeSessionWindowEnd, activeSessionWindowStart],
   );
   const isSessionRunning =
     requestPriceMode === 'share' &&
@@ -563,6 +571,7 @@ export function StockSimpleChartContent({
   // live tail back. Today's run of a session the market is in is live on its
   // own buckets, so its last point keeps pulsing through those gaps.
   const pulseLastPoint =
+    active &&
     (shouldMergeLivePrice || isSessionLive) &&
     resolveStockSimpleChartPulseLastPoint({
       stockDetail,
