@@ -7,8 +7,8 @@
     "initialScriptRawBytes": 15728640,
     "initialScriptGzipBytes": 3984589,
     "initialScriptBrotliBytes": 3145728,
-    "_allScriptRawBytes_note": "Raised from 123 MiB for the @mysten/sui@3.0.1 gRPC-Web migration (#15090). release/v6.8.0 measured 122.81 MiB before this PR, and switching Sui lazy chunks from JSON-RPC to gRPC-Web/Protobuf plus legacy receipt compatibility adds ~245 KiB to 123.05 MiB (129023753 bytes) with zero startup/initial-script growth. 124 MiB leaves ~0.95 MiB of headroom (x is already at 125 MiB).",
-    "allScriptRawBytes": 130023424,
+    "_allScriptRawBytes_note": "Raised from 124 MiB for the @onekeyfe/zcash-{runtime,keys}@0.1.2 NU8/V7 upgrade (#15311). Upgrading the lazy Zcash WASM worker assets to official zcash_client_sqlite 0.24.0 + NU8/V7 crates brings allScriptRawBytes from 123.05 MiB to 126.09 MiB (132219190 bytes) with zero startup/initial-script growth. 127 MiB leaves ~0.91 MiB of headroom.",
+    "allScriptRawBytes": 133169152,
     "largestModuleBytes": 665600,
     "forbiddenSources": ["@sentry/", "@sentry-internal/"]
   },
