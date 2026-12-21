@@ -27,6 +27,8 @@ import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
 
 import { settingsAtom } from '../states/jotai/atoms';
 import { globalJotaiStorageReadyHandler } from '../states/jotai/jotaiStorage';
+import { vaultFactory } from '../vaults/factory';
+import EvmVault from '../vaults/impls/evm/Vault';
 
 import ServiceSwap from './ServiceSwap';
 import {
@@ -377,18 +379,34 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     }
   });
 
+  const attempt = {
+    uuid: 'wrap-id',
+    accountId: 'hd-1--evm--1',
+    networkId: 'evm--1',
+  };
+  const signedWrap = {
+    rawTx: '0x1234',
+    txid: '0x56570de287d73cd1cb6092bb8fdee6173974955fdef345ae579ee9f475ea7432',
+  };
+  function wrapService() {
+    const fixture = createService();
+    jest.spyOn(vaultFactory, 'getVault').mockResolvedValue(
+      new EvmVault({
+        accountId: attempt.accountId,
+        networkId: attempt.networkId,
+        backgroundApi: fixture.service.backgroundApi,
+      }),
+    );
+    return fixture;
+  }
+
   it('recovers even an unacknowledged wrap hash and refuses unrelated or unreadable records', async () => {
-    const { service, getBroadcastRecord } = createService();
-    const attempt = {
-      uuid: 'wrap-id',
-      accountId: 'hd-1--evm--1',
-      networkId: 'evm--1',
-    };
+    const { service, getBroadcastRecord } = wrapService();
     const read = () => service.getTwapWrapAttemptTxId(attempt);
     await expect(read()).resolves.toBeUndefined();
     const record = {
       ...attempt,
-      signedTx: { txid: CREATE_TX_ID },
+      signedTx: signedWrap,
       isBroadcast: false,
     };
     getBroadcastRecord
@@ -396,8 +414,13 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       .mockResolvedValueOnce({ ...record, accountId: 'hd-2--evm--1' })
       .mockResolvedValueOnce({ ...record, networkId: 'evm--8453' })
       .mockResolvedValueOnce({ ...record, signedTx: {} })
+      .mockResolvedValueOnce({
+        ...record,
+        signedTx: { ...signedWrap, txid: CREATE_TX_ID },
+      })
       .mockRejectedValueOnce(new Error('Unavailable'));
-    await expect(read()).resolves.toBe(CREATE_TX_ID);
+    await expect(read()).resolves.toBe(signedWrap.txid);
+    await expect(read()).rejects.toThrow();
     await expect(read()).rejects.toThrow();
     await expect(read()).rejects.toThrow();
     await expect(read()).rejects.toThrow();
@@ -405,21 +428,41 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
   });
 
   it('only accepts a mined wrap receipt matching the submitted transaction', async () => {
-    const { service, proxyRPCCall } = createService();
+    const { service, getBroadcastRecord, proxyRPCCall } = wrapService();
+    const record = { ...attempt, signedTx: signedWrap, isBroadcast: true };
     const read = () =>
       service.fetchTwapWrapReceipt({
-        networkId: 'evm--1',
-        txId: CREATE_TX_ID,
+        ...attempt,
+        txId: signedWrap.txid,
         userAddress: USER_ADDRESS,
       });
     const receipt = {
-      transactionHash: CREATE_TX_ID,
+      transactionHash: signedWrap.txid,
       from: USER_ADDRESS,
       to: WETH,
       blockHash: SINGLE_ORDER_HASH,
       blockNumber: '0x12',
       status: '0x0',
     };
+    // A matching sender and wrapper alone cannot authorize a second deposit.
+    proxyRPCCall.mockResolvedValue([receipt]);
+    await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+    getBroadcastRecord.mockResolvedValue({
+      ...record,
+      signedTx: { ...signedWrap, rawTx: '0x5678' },
+    });
+    await expect(read()).rejects.toThrow();
+    getBroadcastRecord.mockResolvedValue(record);
+    proxyRPCCall.mockResolvedValueOnce([
+      { ...receipt, transactionHash: CANCEL_TX_ID },
+    ]);
+    await expect(
+      service.fetchTwapWrapReceipt({
+        ...attempt,
+        userAddress: USER_ADDRESS,
+        txId: CANCEL_TX_ID,
+      }),
+    ).resolves.toBe(ESwapTxHistoryStatus.PENDING);
     for (const invalid of [
       null,
       {},
@@ -444,7 +487,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
         networkId: 'evm--1',
         request: expect.objectContaining({
           method: 'eth_getTransactionReceipt',
-          params: [CREATE_TX_ID],
+          params: [signedWrap.txid],
         }),
       }),
     );

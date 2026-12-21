@@ -17,6 +17,7 @@ import { Toast } from '@onekeyhq/components';
 import type { IEncodedTx, IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { IWrappedInfo } from '@onekeyhq/kit-bg/src/vaults/types';
+import { createSwapReviewSigningFailure } from '@onekeyhq/shared/src/errors/swapReviewQuoteExpired';
 import { withBroadcastTxContext } from '@onekeyhq/shared/src/errors/utils/broadcastTxErrorUtils';
 import enMessages from '@onekeyhq/shared/src/locale/json/en_US.json';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
@@ -329,7 +330,13 @@ describe('native TWAP wrap', () => {
   const txId = `0x${'1'.repeat(64)}`;
   const secondId = `0x${'2'.repeat(64)}`;
   const createTxId = `0x${'3'.repeat(64)}`;
-  const receipt = { networkId: eth.networkId, userAddress, txId };
+  const receipt = {
+    networkId: eth.networkId,
+    accountId: 'hd-1--evm--1',
+    uuid: expect.any(String),
+    userAddress,
+    txId,
+  };
   const sentTransactions = () =>
     mockSend.mock.calls.map(([{ unsignedTx }]) => unsignedTx.encodedTx);
   const sentUuids = () =>
@@ -480,9 +487,32 @@ describe('native TWAP wrap', () => {
     await finishPendingWrap();
     expect(mockSend).toHaveBeenNthCalledWith(
       1,
-      expect.objectContaining({ preserveBroadcastTxIdOnError: true }),
+      expect.objectContaining({
+        preserveBroadcastTxIdOnError: true,
+        isTwapWrap: true,
+      }),
     );
   });
+
+  it.each(['Retry', 'Create TWAP order'])(
+    'lets %s sign again after an internal device fails before broadcast',
+    async (action) => {
+      mockSend
+        .mockReset()
+        .mockRejectedValueOnce(
+          createSwapReviewSigningFailure(new Error('Device disconnected')),
+        )
+        .mockResolvedValueOnce(txId)
+        .mockResolvedValueOnce(createTxId);
+      await submit();
+      expect(mockReceipt).not.toHaveBeenCalled();
+      mockReceipt.mockResolvedValue(ESwapTxHistoryStatus.SUCCESS);
+      await submit(action);
+      expect(sentTransactions()).toMatchObject([wrap, wrap, built.tx]);
+      expect(mockAttempt).not.toHaveBeenCalled();
+      expect(mockCreated).toHaveBeenCalledWith({ createTxId });
+    },
+  );
 
   it('recovers a signed wrap without a broadcast acknowledgement after a bridge error', async () => {
     mockSend
@@ -516,6 +546,14 @@ describe('native TWAP wrap', () => {
     });
     expect(mockSend).toHaveBeenCalledTimes(2);
     expect(mockCreated).not.toHaveBeenCalled();
+  });
+
+  it('does not treat cancellation text in a lost internal response as proof of no submission', async () => {
+    mockSend.mockReset().mockRejectedValueOnce(new Error('User cancelled'));
+    await submit();
+    await submit();
+    expect(sentTransactions()).toMatchObject([wrap]);
+    expect(mockAttempt).toHaveBeenCalled();
   });
 
   it('keeps checking for a lost response even if the broadcast record is unavailable', async () => {
@@ -561,6 +599,7 @@ describe('native TWAP wrap', () => {
       expect(retry).not.toBe(first);
       expect(mockReceipt).toHaveBeenLastCalledWith({
         ...receipt,
+        uuid: retry,
         txId: secondId,
       });
       expect(mockCreated).toHaveBeenCalledWith({ createTxId });

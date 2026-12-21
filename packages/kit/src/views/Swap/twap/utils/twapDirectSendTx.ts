@@ -7,8 +7,10 @@ import type {
   IWrappedInfo,
 } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyError } from '@onekeyhq/shared/src/errors';
+import { isSwapReviewSigningFailureBeforeBroadcast } from '@onekeyhq/shared/src/errors/swapReviewQuoteExpired';
 import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import { getBroadcastTxContext } from '@onekeyhq/shared/src/errors/utils/broadcastTxErrorUtils';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
 import type { IFeeInfoUnit } from '@onekeyhq/shared/types/fee';
 import { ESendPreCheckTimingEnum } from '@onekeyhq/shared/types/send';
@@ -183,13 +185,19 @@ export async function sendTwapDirectTransaction({
       accountId,
       unsignedTx: updatedUnsignedTx,
       signOnly: false,
-      ...(wrapAttempt && { preserveBroadcastTxIdOnError: true }),
+      ...(wrapAttempt && {
+        isTwapWrap: true,
+        preserveBroadcastTxIdOnError: true,
+      }),
       stageFeeInfo,
     })
     .catch((error: unknown) => {
       if (wrapAttempt) {
         const context = getBroadcastTxContext(error, networkId);
-        if (context || !isTwapUserCancelledError(error)) {
+        const rejectedBeforeSend = accountUtils.isExternalAccount({ accountId })
+          ? isTwapUserCancelledError(error)
+          : isSwapReviewSigningFailureBeforeBroadcast(error);
+        if (context || !rejectedBeforeSend) {
           wrapAttempt.onSubmission(context?.txId);
         }
       }

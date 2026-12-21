@@ -2,7 +2,6 @@ import { useCallback } from 'react';
 
 import BigNumber from 'bignumber.js';
 
-import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { ESwapDirection } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/useTradeType';
 import type { IToken } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/types';
 import { buildSwapRecipientAddressSettingsUpdate } from '@onekeyhq/kit/src/views/Swap/utils/incognitoSettings';
@@ -26,6 +25,7 @@ import {
 } from '@onekeyhq/kit/src/views/Swap/utils/swapProPositionsCacheUtils';
 import { isStockQuoteInputAmountMatched } from '@onekeyhq/kit/src/views/Swap/utils/swapStockTradeControl';
 import { useSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import appGlobals from '@onekeyhq/shared/src/appGlobals';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { dangerAllNetworkRepresent } from '@onekeyhq/shared/src/config/presetNetworks';
 import { CONTEXT_ATOM_COLD_START_CACHE_KEYS } from '@onekeyhq/shared/src/consts/jotaiConsts';
@@ -261,7 +261,9 @@ export const {
 } = contextAtom<{
   // Funding owns both recipient controls; other Swap surfaces use global settings.
   enabled?: boolean;
-  selectionId?: string;
+  // An explicit Reset opts this extension window out of the shared switch
+  // until it selects another recipient. An untouched window still inherits it.
+  selectionId?: string | null;
   showCustomRecipient?: boolean;
   networkId: string | undefined;
   address: string | undefined;
@@ -271,7 +273,9 @@ export const {
 export function useSwapToAnotherAccountSwitch() {
   const [recipient, setRecipient] = useSwapToAnotherAccountAddressAtom();
   const [settings, setSettings] = useSettingsAtom();
-  const enabled = recipient.enabled ?? settings.swapToAnotherAccountSwitchOn;
+  const enabled =
+    recipient.enabled ??
+    (recipient.selectionId !== null && settings.swapToAnotherAccountSwitchOn);
   const isScoped = recipient.enabled !== undefined;
   const setEnabled = useCallback(
     (value: boolean) => {
@@ -284,7 +288,9 @@ export function useSwapToAnotherAccountSwitch() {
         const selectionId = value ? generateUUID() : recipient.selectionId;
         if (!selectionId) return;
         if (value) setRecipient((prev) => ({ ...prev, selectionId }));
-        const service = backgroundApiProxy.serviceSwap;
+        // Resolve the UI proxy on interaction. Importing it here would
+        // initialize the background API for every consumer of the Swap atoms.
+        const service = appGlobals.$backgroundApiProxy.serviceSwap;
         const update = value
           ? service.selectSwapRecipient(selectionId)
           : service.clearSwapRecipientSelection(selectionId);
@@ -300,7 +306,17 @@ export function useSwapToAnotherAccountSwitch() {
     },
     [isScoped, recipient.selectionId, setRecipient, setSettings],
   );
-  return [enabled, setEnabled] as const;
+  const resetRecipient = useCallback(() => {
+    setEnabled(false);
+    setRecipient((prev) => ({
+      ...prev,
+      ...(platformEnv.isExtensionUi && !isScoped ? { selectionId: null } : {}),
+      address: undefined,
+      networkId: undefined,
+      accountInfo: undefined,
+    }));
+  }, [isScoped, setEnabled, setRecipient]);
+  return [enabled, setEnabled, resetRecipient] as const;
 }
 
 export function useSwapRecipientAddressSetting() {

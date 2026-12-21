@@ -761,6 +761,8 @@ function TwapReviewDialogContent({
           lastBroadcastNonce = wrapRes.nonce ?? lastBroadcastNonce;
           const state = await pollTransactionStatus(() =>
             backgroundApiProxy.serviceSwap.fetchTwapWrapReceipt({
+              uuid: wrapAttemptId,
+              accountId: snapshot.accountId,
               networkId,
               userAddress: snapshot.userAddress,
               txId: wrapRes.txid,

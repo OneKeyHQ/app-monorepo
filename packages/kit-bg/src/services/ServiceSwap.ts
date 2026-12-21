@@ -6896,15 +6896,29 @@ export default class ServiceSwap extends ServiceBase {
     ) {
       throw new OneKeyLocalError('TWAP wrap attempt cannot be verified');
     }
+    const vault = await vaultFactory.getVault({ networkId, accountId });
+    if (
+      !(await vault
+        .verifyTxId({ txid: txId, signedTx: record.signedTx })
+        .catch(() => false))
+    ) {
+      throw new OneKeyLocalError(
+        'TWAP wrap hash does not match the signed transaction',
+      );
+    }
     return txId;
   }
 
   @backgroundMethod()
   async fetchTwapWrapReceipt({
+    uuid,
+    accountId,
     networkId,
     txId,
     userAddress,
   }: {
+    uuid: string;
+    accountId: string;
     networkId: string;
     txId: string;
     userAddress: string;
@@ -6918,12 +6932,22 @@ export default class ServiceSwap extends ServiceBase {
       'eth_getTransactionReceipt',
       [txId],
     );
-    return readTwapWrapReceipt(
+    const status = readTwapWrapReceipt(
       receipt,
       txId,
       userAddress,
       wrapper.contractAddress,
     );
+    if (status !== ESwapTxHistoryStatus.FAILED) return status;
+    // Only a revert of the original signed deposit can authorize another.
+    const original = await this.getTwapWrapAttemptTxId({
+      uuid,
+      networkId,
+      accountId,
+    });
+    return original?.toLowerCase() === txId.toLowerCase()
+      ? status
+      : ESwapTxHistoryStatus.PENDING;
   }
 
   private async readTwapRpc(

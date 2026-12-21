@@ -10,6 +10,8 @@ import { createStore } from 'jotai';
 import type { ISignedTxPro, IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import { globalJotaiStorageReadyHandler } from '@onekeyhq/kit-bg/src/states/jotai/jotaiStorage';
 import type { IBuildUnsignedTxParams } from '@onekeyhq/kit-bg/src/vaults/types';
+import appGlobals from '@onekeyhq/shared/src/appGlobals';
+import { presetNetworksMap } from '@onekeyhq/shared/src/config/presetNetworks';
 import { XMR_NOT_SYNCED_ERROR_CODE } from '@onekeyhq/shared/src/config/xmr';
 import {
   OneKeyInternalError,
@@ -22,6 +24,7 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { ESwapEventAPIStatus } from '@onekeyhq/shared/src/logger/scopes/swap/scenes/swapEstimateFee';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { getSwapErrorMessage } from '@onekeyhq/shared/src/utils/sensitiveErrorMessageUtils';
+import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 import type {
   IFetchBuildTxResponse,
@@ -33,6 +36,7 @@ import type {
 } from '@onekeyhq/shared/types/swap/types';
 import {
   EProtocolOfExchange,
+  ESwapDirectionType,
   ESwapNetworkFeeLevel,
   ESwapQuoteKind,
   ESwapQuoteSource,
@@ -43,6 +47,12 @@ import {
 } from '@onekeyhq/shared/types/swap/types';
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
+import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
+import {
+  AccountSelectorJotaiProvider,
+  activeAccountsAtom,
+  defaultActiveAccountInfo,
+} from '../../../states/jotai/contexts/accountSelector';
 import {
   ProviderJotaiContextSwap,
   buildSwapInputAmountDraft,
@@ -51,6 +61,7 @@ import {
   swapQuoteActionLockAtom,
   swapQuoteListAtom,
   swapRecentTokenPairSelectionAtom,
+  swapSelectToTokenAtom,
   swapStepNetFeeLevelAtom,
   swapStepsAtom,
   swapToAnotherAccountAddressAtom,
@@ -598,16 +609,19 @@ describe('useSwapBuildTx confirmed execution ownership', () => {
 
     describe('extension recipient ownership', () => {
       const previous = platformEnv.isExtensionUi;
+      const previousProxy = appGlobals.$backgroundApiProxy;
       beforeEach(() => {
         platformEnv.isExtensionUi = true;
+        appGlobals.$backgroundApiProxy = backgroundApiProxy;
         mockSelectSwapRecipient.mockClear();
         mockClearSwapRecipientSelection.mockClear();
       });
       afterEach(() => {
         platformEnv.isExtensionUi = previous;
+        appGlobals.$backgroundApiProxy = previousProxy;
       });
 
-      function selectRecipient(store: ReturnType<typeof createStore>) {
+      function renderRecipientSwitch(store: ReturnType<typeof createStore>) {
         const { result } = renderHook(useSwapToAnotherAccountSwitch, {
           wrapper: ({ children }) => (
             <ProviderJotaiContextSwap store={store}>
@@ -615,6 +629,11 @@ describe('useSwapBuildTx confirmed execution ownership', () => {
             </ProviderJotaiContextSwap>
           ),
         });
+        return result;
+      }
+
+      function selectRecipient(store: ReturnType<typeof createStore>) {
+        const result = renderRecipientSwitch(store);
         act(() => {
           result.current[1](true);
           store.set(swapToAnotherAccountAddressAtom(), (prev) => ({
@@ -624,13 +643,124 @@ describe('useSwapBuildTx confirmed execution ownership', () => {
         });
         return {
           id: store.get(swapToAnotherAccountAddressAtom()).selectionId,
-          reset: () => result.current[1](false),
+          resetAutomatically: () => result.current[1](false),
+          enabled: () => result.current[0],
         };
       }
 
+      it.each([true, false])(
+        'resets to the sender after another window selects the same address (local ID: %s)',
+        (hasId) => {
+          const { useSwapAddressInfo } =
+            jest.requireActual<typeof import('./useSwapAccount')>(
+              './useSwapAccount',
+            );
+          const { store } = reviewTwap();
+          const senderAddress = '0x0000000000000000000000000000000000000002';
+          store.set(swapSelectToTokenAtom(), mockSelectedQuote.toTokenInfo);
+          store.set(activeAccountsAtom(), {
+            0: {
+              ...defaultActiveAccountInfo(),
+              ready: true,
+              network: presetNetworksMap.eth,
+              account: {
+                id: 'sender',
+                addressDetail: { address: senderAddress },
+              } as INetworkAccount,
+            },
+          });
+          const localId = hasId ? selectRecipient(store).id : undefined;
+          const otherWindow = selectRecipient(createStore());
+          const { result } = renderHook(
+            () => ({
+              recipient: useSwapAddressInfo(ESwapDirectionType.TO),
+              reset: useSwapToAnotherAccountSwitch()[2],
+            }),
+            {
+              wrapper: ({ children }) => (
+                <AccountSelectorJotaiProvider store={store}>
+                  <ProviderJotaiContextSwap store={store}>
+                    {children}
+                  </ProviderJotaiContextSwap>
+                </AccountSelectorJotaiProvider>
+              ),
+            },
+          );
+          expect(result.current.recipient.address).toBe(recipient.address);
+          act(result.current.reset);
+          expect(mockClearSwapRecipientSelection.mock.calls).toEqual(
+            hasId ? [[localId]] : [],
+          );
+          expect(mockRecipientSettings.swapToAnotherAccountSwitchOn).toBe(true);
+          expect(otherWindow.enabled()).toBe(true);
+          expect(result.current.recipient.address).toBe(senderAddress);
+          expect(result.current.recipient.usesCustomRecipient).toBe(false);
+          const replacement = selectRecipient(store);
+          expect(replacement.id).toBeTruthy();
+          expect(replacement.id).not.toBe(localId);
+          expect(replacement.id).not.toBe(otherWindow.id);
+          expect(result.current.recipient.address).toBe(recipient.address);
+        },
+      );
+
+      it('resets the owning window before the background acknowledges the clear', async () => {
+        const { store } = reviewTwap();
+        const pending = deferred<void>();
+        mockClearSwapRecipientSelection.mockReturnValueOnce(pending.promise);
+        const owner = selectRecipient(store);
+        const result = renderRecipientSwitch(store);
+        act(result.current[2]);
+        expect(mockClearSwapRecipientSelection).toHaveBeenCalledWith(owner.id);
+        expect(result.current[0]).toBe(false);
+        const replacement = selectRecipient(store);
+        await act(async () => {
+          pending.resolve();
+          await pending.promise;
+        });
+        expect(result.current[0]).toBe(true);
+        expect(store.get(swapToAnotherAccountAddressAtom()).selectionId).toBe(
+          replacement.id,
+        );
+      });
+
+      it('keeps Funding controls local across Reset and re-selection', () => {
+        const store = createStore();
+        store.set(swapToAnotherAccountAddressAtom(), {
+          ...recipient,
+          enabled: true,
+          showCustomRecipient: true,
+        });
+        const result = renderRecipientSwitch(store);
+        act(result.current[2]);
+        expect(store.get(swapToAnotherAccountAddressAtom())).toEqual({
+          enabled: false,
+          showCustomRecipient: true,
+          address: undefined,
+          accountInfo: undefined,
+          networkId: undefined,
+        });
+        selectRecipient(store);
+        expect(result.current[0]).toBe(true);
+        expect(mockSelectSwapRecipient).not.toHaveBeenCalled();
+        expect(mockClearSwapRecipientSelection).not.toHaveBeenCalled();
+        expect(mockRecipientSettings.swapToAnotherAccountSwitchOn).toBe(false);
+      });
+
+      it('keeps ordinary single-runtime Reset on the shared settings path', () => {
+        platformEnv.isExtensionUi = false;
+        const { store } = reviewTwap();
+        const result = renderRecipientSwitch(store);
+        act(result.current[2]);
+        expect(mockRecipientSettings.swapToAnotherAccountSwitchOn).toBe(false);
+        expect(
+          store.get(swapToAnotherAccountAddressAtom()).address,
+        ).toBeUndefined();
+        expect(mockClearSwapRecipientSelection).not.toHaveBeenCalled();
+      });
+
       it('clears only the submitted selection when another window picks the same address', () => {
         const { result, store } = reviewTwap();
-        const { id: submitted, reset } = selectRecipient(store);
+        const { id: submitted, resetAutomatically } = selectRecipient(store);
         const { consumeInput } = result.current.captureTwapReviewInput(
           recipient.address,
         );
@@ -648,7 +778,7 @@ describe('useSwapBuildTx confirmed execution ownership', () => {
         ]);
         // Refocusing with a different target account can reset the switch
         // again after TWAP has consumed the local address.
-        act(reset);
+        act(resetAutomatically);
         expect(mockClearSwapRecipientSelection).toHaveBeenLastCalledWith(
           submitted,
         );
