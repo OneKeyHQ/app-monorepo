@@ -166,7 +166,9 @@ run_eas_build() {
   local status=0
   if node "$EAS_CLI" "${cmd_args[@]}" > "$output_file"; then
     cat "$output_file"
-    record_eas_build "$build_profile" "$auto_submit" "$output_file"
+    if ! record_eas_build "$build_profile" "$auto_submit" "$output_file"; then
+      echo "::warning::Failed to record EAS build metadata for profile=${build_profile}" >&2
+    fi
   else
     status=$?
     cat "$output_file"

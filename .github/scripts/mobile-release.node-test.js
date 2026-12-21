@@ -309,6 +309,26 @@ test('records per-invocation EAS build IDs and marks only production-store witho
   assert.equal(qaRecords[0].eligibleForOfficialOtaBase, false);
 });
 
+test('warns instead of aborting Android store release when recording EAS build metadata fails', (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onekey-eas-rec-err-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  // Point EAS_BUILD_RECORD_PATH to an existing directory so writeFileSync fails with EISDIR
+  const { result, calls } = runRelease(t, 'android', {
+    IS_WORKFLOW_RUN: 'true',
+    WORKFLOW_BUILD_NUMBER: '2026110901',
+    BUILD_APP_VERSION: '6.9.0',
+    WORKFLOW_GITHUB_SHA: 'a'.repeat(40),
+    EMIT_EAS_JSON: 'true',
+    EAS_BUILD_RECORD_PATH: tmpDir,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /::warning::Failed to record EAS build metadata/);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].args.includes('--profile=production'), true);
+  assert.equal(calls[1].args.includes('--profile=production-store'), true);
+  assert.equal(calls[1].args.includes('--auto-submit'), true);
+});
+
 for (const platform of ['ios', 'android']) {
   test(`${platform} installs tools before exposing Expo/signing secrets`, () => {
     const workflow = YAML.parse(
