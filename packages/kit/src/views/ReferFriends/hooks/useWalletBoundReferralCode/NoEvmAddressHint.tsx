@@ -11,9 +11,10 @@ import { shouldContinueLedgerAutoCreateForCoreAppsCheckResult } from '@onekeyhq/
 import { ensureLedgerCoreAppsReady } from '@onekeyhq/kit/src/provider/Container/ThirdPartyHardwareUiStateContainer/LedgerInstallCoreAppsDialog';
 import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
-import { getVendorProfile } from '@onekeyhq/shared/src/hardware/config/vendorProfile';
+import { getLedgerAppNameOfNetwork } from '@onekeyhq/shared/src/hardware/config/ledger';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
+import { EHardwareVendor } from '@onekeyhq/shared/types/device';
 
 type INoEvmAddressHintProps = {
   wallet: IDBWallet;
@@ -24,9 +25,10 @@ function NoEvmAddressHintView({ wallet, onCreated }: INoEvmAddressHintProps) {
   const intl = useIntl();
   const { createAddress } = useAccountSelectorCreateAddress();
   // A Ledger derives an EVM address only with its Ethereum app installed.
-  const needsEthereumApp =
-    getVendorProfile(wallet.associatedDeviceInfo?.vendor)
-      .addAccountDefaultNetworkMode === 'ledgerAppAware';
+  const ledgerAppName =
+    wallet.associatedDeviceInfo?.vendor === EHardwareVendor.ledger
+      ? getLedgerAppNameOfNetwork({ networkId: getNetworkIdsMap().eth })
+      : undefined;
   const isCreatingRef = useRef(false);
   // Closing the dialog or picking another wallet mid-flow drops the rest.
   const isMountedRef = useIsMounted();
@@ -35,10 +37,10 @@ function NoEvmAddressHintView({ wallet, onCreated }: INoEvmAddressHintProps) {
     if (isCreatingRef.current) return;
     isCreatingRef.current = true;
     try {
-      if (needsEthereumApp) {
+      if (ledgerAppName) {
         const ready = await ensureLedgerCoreAppsReady({
           walletId: wallet.id,
-          requiredApps: ['Ethereum'],
+          requiredApps: [ledgerAppName],
           isActive: () => isMountedRef.current,
           title: intl.formatMessage({
             id: ETranslations.referral_ledger_eth_app__title,
@@ -77,14 +79,7 @@ function NoEvmAddressHintView({ wallet, onCreated }: INoEvmAddressHintProps) {
     } finally {
       isCreatingRef.current = false;
     }
-  }, [
-    needsEthereumApp,
-    wallet.id,
-    createAddress,
-    onCreated,
-    intl,
-    isMountedRef,
-  ]);
+  }, [ledgerAppName, wallet.id, createAddress, onCreated, intl, isMountedRef]);
 
   return (
     <XStack gap="$3" alignItems="center" flexWrap="wrap">
@@ -98,7 +93,7 @@ function NoEvmAddressHintView({ wallet, onCreated }: INoEvmAddressHintProps) {
         cursor="pointer"
         onPress={onPress}
       >
-        {needsEthereumApp
+        {ledgerAppName
           ? intl.formatMessage({
               id: ETranslations.referral_ledger_install_eth_app__action,
             })
