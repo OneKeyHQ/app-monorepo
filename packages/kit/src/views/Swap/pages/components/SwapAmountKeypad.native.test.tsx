@@ -94,8 +94,18 @@ jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
   get AMOUNT_KEYPAD_BOTTOM_ROOM() {
     return mockPlatform.isNativeAndroid ? 12 : 0;
   },
-  AmountKeypad: ({ size }: { size: number }) => (
-    <div data-testid="keys" data-row-height={size} />
+  AmountKeypad: ({
+    size,
+    maxDecimals,
+  }: {
+    size: number;
+    maxDecimals?: number;
+  }) => (
+    <div
+      data-testid="keys"
+      data-max-decimals={maxDecimals}
+      data-row-height={size}
+    />
   ),
   AmountKeypadPanel: ({
     showAction,
@@ -162,6 +172,7 @@ test('keeps the quick amounts when iPadOS reports a shortcut bar that is off', (
   );
   expect(screen.getByText('25%')).toBeTruthy();
 
+  expect(screen.getByTestId('keys').dataset.maxDecimals).toBe('6');
   reportKeyboard('keyboardDidChangeFrame', 68.5);
   reportKeyboard('keyboardDidChangeFrame', 360);
   reportKeyboard('keyboardDidHide', 360);

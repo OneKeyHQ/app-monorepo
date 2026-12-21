@@ -31,6 +31,7 @@ import {
   BULK_SEND_KEYPAD_FALL_MS,
   BULK_SEND_KEYPAD_RISE_MS,
   BulkSendAmountKeypadContext,
+  BulkSendPrecisionContext,
   createBulkSendAmountKeypadStore,
   useBulkSendAmountKeypadStore,
 } from './bulkSendAmountKeypadStore';
@@ -138,6 +139,7 @@ function BulkSendAmountKeypadPanel({
                 key={session}
                 testID={BulkSendTestIDs.amountKeypad}
                 value={value}
+                editor={field?.editor}
                 onChange={onChange}
                 maxDecimals={field?.maxDecimals ?? maxDecimals}
                 accessibilityAnnouncement={
@@ -230,7 +232,9 @@ function BulkSendAmountKeypadPhoneScope({
     <BulkSendAmountKeypadContext.Provider value={store}>
       <KeypadMotionContext.Provider value={motion}>
         <View style={FILL} onTouchStart={store.handlePageTouchStart}>
-          {children}
+          <BulkSendPrecisionContext.Provider value={maxDecimals}>
+            {children}
+          </BulkSendPrecisionContext.Provider>
         </View>
         <BulkSendAmountKeypadHost
           store={store}

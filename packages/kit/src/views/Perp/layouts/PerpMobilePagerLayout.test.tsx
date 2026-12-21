@@ -643,14 +643,12 @@ it('reveals the shared order field in only the focused scroller and dismisses on
         showDecimal: true,
         onKeyPress: jest.fn(),
         onClear: jest.fn(),
+        blurInput: blur,
       },
       {
-        currentTarget: {
-          blur,
-          measureInWindow: (
-            callback: (x: number, y: number, w: number, h: number) => void,
-          ) => callback(0, 480, 200, 36),
-        },
+        measureInWindow: (
+          callback: (x: number, y: number, w: number, h: number) => void,
+        ) => callback(0, 480, 200, 36),
       } as unknown as Parameters<ITradingKeypad['focus']>[1],
     );
   mockOffsets.get(ETabName.Positions)?.(-300);
