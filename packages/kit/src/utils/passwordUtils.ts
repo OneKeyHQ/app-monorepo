@@ -28,13 +28,8 @@ export async function runWithPendingNativeLock<T>(
   }
 }
 
-// On dual-thread native cold start, NativeStorageBootstrapRoot hydrates the
-// main-thread Jotai store from MMKV before mounting the app while bg boots in
-// the background. hydrateJotaiFromNativeStorage refuses fast hydration whenever
-// lock-control records are unreadable, invalid, or from a degraded migration, so
-// `isReady` with `localLocked === false` can release the startup gate without
-// blocking on bg boot. Locked, incomplete, or warm/restarted states fall back to
-// bg's canonical RPC.
+// On dual-thread native cold start, reuse hydrated local appIsLocked when unlocked;
+// locked, incomplete, or warm/restarted states fall back to bg's canonical RPC.
 async function isDefinitelyUnlockedOnNativeColdStart(): Promise<boolean> {
   if (
     !platformEnv.isNativeMainThread ||

@@ -372,6 +372,13 @@ export async function resetNativeJotaiStorageAfterMigrationMismatch(): Promise<v
   );
 }
 
+export async function clearNativeLockMigrationFailure(
+  kind: 'password' | 'manualLock',
+) {
+  if ('clearLockMigrationFailure' in onekeyJotaiStorage)
+    await onekeyJotaiStorage.clearLockMigrationFailure(kind);
+}
+
 export function buildJotaiStorageKey(name: IAtomNameKeys) {
   const key = `g_states_v5:${name}`;
   return key;

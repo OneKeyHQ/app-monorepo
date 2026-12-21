@@ -92,6 +92,7 @@ import {
   passwordPersistManualLockStateAtom,
   passwordPromptPromiseTriggerAtom,
 } from '../../states/jotai/atoms/password';
+import { clearNativeLockMigrationFailure } from '../../states/jotai/jotaiStorage';
 import webembedApiProxy from '../../webembeds/instance/webembedApiProxy';
 import ServiceBase from '../ServiceBase';
 import { checkExtUIOpen } from '../utils';
@@ -980,6 +981,7 @@ export default class ServicePassword extends ServiceBase {
           replaceSessionKey: true,
         });
         await this.unLockApp();
+        await clearNativeLockMigrationFailure('password');
         return password;
       } catch (e) {
         await this.rollbackPassword();
@@ -1634,6 +1636,7 @@ export default class ServicePassword extends ServiceBase {
   @backgroundMethod()
   async unLockApp() {
     await this.setAppUnlockStateAtoms();
+    await clearNativeLockMigrationFailure('manualLock');
     await this.setDesktopAppSessionUnlocked(true);
     try {
       await localDb.setHyperLiquidAgentSecretSessionUnlocked(true);
@@ -1693,6 +1696,7 @@ export default class ServicePassword extends ServiceBase {
       await passwordPersistManualLockStateAtom.set(() => ({
         manualLocking: true,
       }));
+      await clearNativeLockMigrationFailure('manualLock');
     }
     await passwordAtom.set((v) => ({ ...v, unLock: false }));
     appEventBus.emit(EAppEventBusNames.LockApp, undefined);
@@ -1712,6 +1716,7 @@ export default class ServicePassword extends ServiceBase {
       appLockDuration: value,
       isAppLockDurationConfigured: true,
     }));
+    await clearNativeLockMigrationFailure('password');
   }
 
   @backgroundMethod()

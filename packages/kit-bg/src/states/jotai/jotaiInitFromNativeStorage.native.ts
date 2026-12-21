@@ -17,37 +17,32 @@ import {
 import type { IJotaiNativeStorageHydration } from './jotaiInitFromNativeStorageTypes';
 
 const JOTAI_MIGRATION_REPORT_KEY = '__mmkv_migration_report_v1__';
-
+const STORE_UNAVAILABLE: IJotaiNativeStorageHydration = {
+  hydrated: false,
+  atomCount: 0,
+  reason: 'store-unavailable',
+};
 const LOCK_CONTROL_KEYS = new Set([
   PASSWORD_CONTROL_STORAGE_KEY,
   MANUAL_LOCK_CONTROL_STORAGE_KEY,
 ]);
-
-function isJsonRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function isValidLockControlValue(name: EAtomNames, value: unknown): boolean {
-  if (!isJsonRecord(value)) return false;
-  return name === EAtomNames.passwordPersistAtom
-    ? typeof value.isPasswordSet === 'boolean' &&
-        typeof value.appLockDuration === 'number' &&
-        Number.isFinite(value.appLockDuration)
-    : typeof value.manualLocking === 'boolean';
-}
-
-function hasInconclusiveLockMigration(report: unknown): boolean {
-  if (!isJsonRecord(report)) return true;
-  if (report.status === 'complete') return false;
-  if (
-    report.enumerationStatus !== 'complete' ||
-    !Array.isArray(report.failures)
-  )
-    return true;
-  return report.failures.some(
-    (entry) => !isJsonRecord(entry) || LOCK_CONTROL_KEYS.has(String(entry.key)),
-  );
-}
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+const isValidLockValue = (name: EAtomNames, v: unknown) =>
+  isRecord(v) &&
+  (name === EAtomNames.passwordPersistAtom
+    ? typeof v.isPasswordSet === 'boolean' &&
+      typeof v.appLockDuration === 'number' &&
+      Number.isFinite(v.appLockDuration)
+    : typeof v.manualLocking === 'boolean');
+const hasInconclusiveLockMigration = (r: unknown) =>
+  !isRecord(r) ||
+  (r.status !== 'complete' &&
+    (r.enumerationStatus !== 'complete' ||
+      !Array.isArray(r.failures) ||
+      r.failures.some(
+        (e) => !isRecord(e) || LOCK_CONTROL_KEYS.has(String(e.key)),
+      )));
 
 /**
  * Hydrate the UI runtime's Jotai store from the persisted states directly.
@@ -97,11 +92,10 @@ export async function hydrateJotaiFromNativeStorage(): Promise<IJotaiNativeStora
     if (
       rawReport !== undefined &&
       hasInconclusiveLockMigration(JSON.parse(rawReport))
-    ) {
-      return { hydrated: false, atomCount: 0, reason: 'store-unavailable' };
-    }
+    )
+      return STORE_UNAVAILABLE;
   } catch {
-    return { hydrated: false, atomCount: 0, reason: 'store-unavailable' };
+    return STORE_UNAVAILABLE;
   }
 
   let cloudSyncEnvironment: 'prod' | 'test' | undefined;
@@ -123,11 +117,9 @@ export async function hydrateJotaiFromNativeStorage(): Promise<IJotaiNativeStora
   const states: Partial<Record<EAtomNames, unknown>> = {};
   let atomCount = 0;
   for (const name of Object.values(EAtomNames)) {
-    const isLockControlAtom =
-      name === EAtomNames.passwordPersistAtom ||
-      name === EAtomNames.passwordPersistManualLockStateAtom;
+    const key = buildJotaiStorageKey(name);
+    const isLock = LOCK_CONTROL_KEYS.has(key);
     try {
-      const key = buildJotaiStorageKey(name);
       if (
         name !== EAtomNames.primeCloudSyncPersistAtom ||
         cloudSyncEnvironment
@@ -139,15 +131,8 @@ export async function hydrateJotaiFromNativeStorage(): Promise<IJotaiNativeStora
         );
         if (raw !== undefined) {
           const parsed: unknown = JSON.parse(raw);
-          if (isLockControlAtom && !isValidLockControlValue(name, parsed)) {
-            return {
-              hydrated: false,
-              atomCount: 0,
-              reason: 'store-unavailable',
-            };
-          }
-          // An atom left with its hardcoded default is exactly what an absent key
-          // means, so a null payload is skipped rather than injected.
+          if (isLock && !isValidLockValue(name, parsed))
+            return STORE_UNAVAILABLE;
           if (parsed !== null) {
             states[name] = parsed;
             atomCount += 1;
@@ -155,10 +140,7 @@ export async function hydrateJotaiFromNativeStorage(): Promise<IJotaiNativeStora
         }
       }
     } catch {
-      if (isLockControlAtom) {
-        return { hydrated: false, atomCount: 0, reason: 'store-unavailable' };
-      }
-      // A single unreadable non-lock atom is a miss, not a failed startup.
+      if (isLock) return STORE_UNAVAILABLE;
     }
   }
   if (atomCount === 0) {

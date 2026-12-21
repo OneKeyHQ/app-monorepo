@@ -487,14 +487,10 @@ export class JotaiStorageNativeMMKV implements AsyncStorage<any> {
         void this.store.delete(key);
       } else {
         const serialized = JSON.stringify(newValue);
-        let existing: string | undefined;
         try {
-          existing = this.mmkv.getString(key);
+          if (this.mmkv.getString(key) === serialized) return;
         } catch {
-          existing = undefined;
-        }
-        if (existing === serialized) {
-          return;
+          // Proceed with write when the comparison read fails.
         }
         void this.store.set(key, serialized);
       }
@@ -892,6 +888,47 @@ export class JotaiStorageNativeMMKV implements AsyncStorage<any> {
     // another manual repair; its legacy source must remain available.
     await this.finishInterruptedReset(true);
     this.migrationPromise = Promise.resolve();
+  }
+
+  async clearLockMigrationFailure(kind: 'password' | 'manualLock') {
+    try {
+      const key =
+        kind === 'password'
+          ? PASSWORD_CONTROL_STORAGE_KEY
+          : MANUAL_LOCK_CONTROL_STORAGE_KEY;
+      if (
+        (await travelModeManager.getRuntimeEnvironment()).persistence.kind !==
+        'real'
+      )
+        return;
+      const raw = this.mmkv.getString(JOTAI_MIGRATION_REPORT_KEY);
+      const val = this.mmkv.getString(key);
+      if (!raw || !val) return;
+      const parsed: unknown = JSON.parse(val);
+      if (
+        typeof parsed !== 'object' ||
+        parsed === null ||
+        Array.isArray(parsed)
+      )
+        return;
+      const report = JSON.parse(raw) as IJotaiMigrationReport;
+      if (
+        report.status === 'complete' ||
+        report.enumerationStatus !== 'complete' ||
+        !Array.isArray(report.failures)
+      )
+        return;
+      const failures = report.failures.filter((f) => f?.key !== key);
+      if (failures.length === report.failures.length) return;
+      this.persistMigrationReport({
+        ...report,
+        failures,
+        status: failures.length ? 'degraded' : 'complete',
+      });
+      await syncNativeStorageMMKV('onekey-jotai-states');
+    } catch {
+      /* keep unreadable report intact */
+    }
   }
 
   async getAllEntries(): Promise<Map<string, any> | null> {

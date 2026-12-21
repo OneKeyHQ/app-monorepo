@@ -1076,4 +1076,117 @@ describe('JotaiStorageNativeMMKV unchanged write skip', () => {
       JSON.stringify({ passwordErrorProtectionTime: 12_345 }),
     );
   });
+
+  it('clears a failed lock-control key from the migration report after verified recovery', async () => {
+    const storage = createStorage();
+    await storage.migrateFromAsyncStorage([PROBE_KEY], PROBE_KEY);
+    const manualLockKey = 'g_states_v5:passwordPersistManualLockStateAtom';
+    const otherKey = 'g_states_v5:settingsPersistAtom';
+    mmkvInstance.set(
+      MIGRATION_REPORT_KEY,
+      JSON.stringify({
+        candidateKeyCount: 2,
+        enumerationAttemptCount: 1,
+        enumerationStatus: 'complete',
+        failures: [
+          { attemptCount: 4, key: manualLockKey, reason: 'read' },
+          { attemptCount: 4, key: otherKey, reason: 'read' },
+        ],
+        migratedKeyCount: 0,
+        snapshotKeyCount: 0,
+        sourceKeyCount: 2,
+        status: 'degraded',
+        version: 1,
+      }),
+    );
+    mockSyncNativeStorageMMKV.mockClear();
+
+    // Still absent in MMKV: must not clear the failure yet.
+    await storage.clearLockMigrationFailure('manualLock');
+    expect(mockSyncNativeStorageMMKV).not.toHaveBeenCalled();
+
+    // Once the lock record is persisted, clearing removes only that key.
+    await storage.setItem(manualLockKey, { manualLocking: false });
+    mockSyncNativeStorageMMKV.mockClear();
+    await storage.clearLockMigrationFailure('manualLock');
+
+    expect(mockSyncNativeStorageMMKV).toHaveBeenCalledTimes(1);
+    expect(
+      JSON.parse(mmkvInstance.getString(MIGRATION_REPORT_KEY) ?? '{}'),
+    ).toMatchObject({
+      status: 'degraded',
+      failures: [{ attemptCount: 4, key: otherKey, reason: 'read' }],
+    });
+  });
+
+  it('marks the migration report complete when the last failed lock key is cleared', async () => {
+    const storage = createStorage();
+    await storage.migrateFromAsyncStorage([PROBE_KEY], PROBE_KEY);
+    const passwordKey = 'g_states_v5:passwordPersistAtom';
+    mmkvInstance.set(
+      MIGRATION_REPORT_KEY,
+      JSON.stringify({
+        candidateKeyCount: 1,
+        enumerationAttemptCount: 1,
+        enumerationStatus: 'complete',
+        failures: [{ attemptCount: 4, key: passwordKey, reason: 'read' }],
+        migratedKeyCount: 0,
+        snapshotKeyCount: 0,
+        sourceKeyCount: 1,
+        status: 'degraded',
+        version: 1,
+      }),
+    );
+    await storage.setItem(passwordKey, {
+      isPasswordSet: true,
+      appLockDuration: 0,
+    });
+    mockSyncNativeStorageMMKV.mockClear();
+
+    await storage.clearLockMigrationFailure('password');
+
+    expect(mockSyncNativeStorageMMKV).toHaveBeenCalledTimes(1);
+    expect(
+      JSON.parse(mmkvInstance.getString(MIGRATION_REPORT_KEY) ?? '{}'),
+    ).toMatchObject({
+      status: 'complete',
+      failures: [],
+    });
+  });
+
+  it('keeps the migration report degraded when enumeration failed', async () => {
+    const storage = createStorage();
+    await storage.migrateFromAsyncStorage([PROBE_KEY], PROBE_KEY);
+    const passwordKey = 'g_states_v5:passwordPersistAtom';
+    mmkvInstance.set(
+      MIGRATION_REPORT_KEY,
+      JSON.stringify({
+        candidateKeyCount: 1,
+        enumerationAttemptCount: 4,
+        enumerationStatus: 'failed',
+        failures: [{ attemptCount: 4, key: passwordKey, reason: 'read' }],
+        migratedKeyCount: 0,
+        snapshotKeyCount: 0,
+        sourceKeyCount: 1,
+        status: 'degraded',
+        version: 1,
+      }),
+    );
+    await storage.setItem(passwordKey, {
+      isPasswordSet: true,
+      appLockDuration: 0,
+    });
+    mockSyncNativeStorageMMKV.mockClear();
+
+    await storage.clearLockMigrationFailure('password');
+
+    expect(mockSyncNativeStorageMMKV).not.toHaveBeenCalled();
+    expect(
+      JSON.parse(mmkvInstance.getString(MIGRATION_REPORT_KEY) ?? '{}'),
+    ).toMatchObject({
+      status: 'degraded',
+      enumerationStatus: 'failed',
+      failures: [{ attemptCount: 4, key: passwordKey, reason: 'read' }],
+    });
+  });
 });
