@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 
 import { Haptics } from '@onekeyhq/components';
 import type { IAutoSizeExternalInput } from '@onekeyhq/components/src/forms/AutoSizeInput/AutoSizeInput.types';
@@ -17,22 +17,37 @@ export function usePerpsAmountKeypad(
   const editor = useAmountEditor(value);
   const { applyKey, applyPaste } = editor;
 
+  // Native callbacks may arrive after submission starts or the form reopens.
+  // Keep the editor and its selection, but expire the previous callbacks.
+  const session = useMemo(() => ({ enabled }), [enabled]);
+  const activeSession = useRef<typeof session | null>(null);
+  useLayoutEffect(() => {
+    activeSession.current = session;
+    return () => {
+      activeSession.current = null;
+    };
+  }, [session]);
+  const canEdit = useCallback(
+    () => session.enabled && activeSession.current === session,
+    [session],
+  );
+
   const onKeyPress = useCallback(
     (key: IAmountKeypadKey) => {
-      if (!enabled) return false;
+      if (!canEdit()) return false;
       const result = applyKey(value, key, { accept });
       return result.status !== 'rejected';
     },
-    [accept, applyKey, enabled, value],
+    [accept, applyKey, canEdit, value],
   );
 
   const onClear = useCallback(() => {
-    if (enabled) applyKey(value, 'clear', { accept });
-  }, [accept, applyKey, enabled, value]);
+    if (canEdit()) applyKey(value, 'clear', { accept });
+  }, [accept, applyKey, canEdit, value]);
 
   const onExternalInput = useCallback(
     (input: IAutoSizeExternalInput) => {
-      if (!enabled) return;
+      if (!canEdit()) return;
       if (input.type === 'key') {
         onKeyPress(input.key);
         return;
@@ -44,7 +59,7 @@ export function usePerpsAmountKeypad(
       });
       if (result.status === 'rejected') Haptics.warning();
     },
-    [accept, applyPaste, enabled, maxDecimals, onKeyPress, value],
+    [accept, applyPaste, canEdit, maxDecimals, onKeyPress, value],
   );
 
   return {

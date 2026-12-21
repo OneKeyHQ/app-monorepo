@@ -6,11 +6,12 @@ import type { IAmountEdit, IAmountSelection } from './amountEditor';
 import type { IAutoSizeFieldProps } from './AutoSizeInput.types';
 
 type ISnapshot = IAmountSelection & { value: string };
-type IStep = { before: ISnapshot; after: ISnapshot; group?: string };
+type IStep = { before: ISnapshot; after: ISnapshot; group?: string | symbol };
 type IHistory = {
   past: IStep[];
   future: IStep[];
-  browser?: { before: ISnapshot; group?: string };
+  browser?: Pick<IStep, 'before' | 'group'>;
+  composition?: symbol;
   pending?: IStep;
   managed?: boolean;
   restoring?: ISnapshot;
@@ -74,10 +75,13 @@ function record(history: IHistory, step: IStep) {
     group &&
     previous?.group === group &&
     !history.future.length &&
-    before.start === before.end &&
-    previous.after.end === before.start
+    (typeof group === 'symbol' ||
+      (before.start === before.end && previous.after.end === before.start))
   ) {
     previous.after = step.after;
+    // Cancelling a composition may restore the original text.
+    if (typeof group === 'symbol' && previous.before.value === step.after.value)
+      history.past.pop();
   } else {
     history.past.push(step);
     if (history.past.length > 100) history.past.shift();
@@ -139,7 +143,7 @@ export function useWebAmountEditing({
 
   useLayoutEffect(() => {
     const input = container.current?.querySelector('input');
-    if (!input || !editable) {
+    if (!input) {
       edits.current = { past: [], future: [] };
       return;
     }
@@ -169,6 +173,14 @@ export function useWebAmountEditing({
         history.browser = undefined;
         history.managed = false;
       }
+    }
+
+    // A submission lock only suspends editing. A new controlled value
+    // must still invalidate the previous history while the field is locked.
+    if (!editable) {
+      history.browser = undefined;
+      history.composition = undefined;
+      return;
     }
 
     const edit = (event: Event, action: IAmountEdit, browserValue: string) => {
@@ -238,9 +250,25 @@ export function useWebAmountEditing({
       )
         restore(event, true);
     };
+    const startComposition = () => {
+      history.composition = Symbol('composition');
+      history.browser = { before: snapshot(input), group: history.composition };
+    };
+    const endComposition = () => {
+      history.composition = undefined;
+      history.browser = undefined;
+    };
     const beforeInput = (event: InputEvent) => {
       history.browser = undefined;
-      if (event.isComposing || !event.cancelable) return;
+      if (history.composition || event.isComposing || !event.cancelable) {
+        // Keep the browser in charge of IME updates. Record only changes
+        // accepted by the controlled field, grouped by composition session.
+        history.browser = {
+          before: snapshot(input),
+          group: history.composition,
+        };
+        return;
+      }
       const { inputType } = event;
       if (inputType === 'historyUndo' || inputType === 'historyRedo') {
         restore(event, inputType === 'historyRedo');
@@ -282,11 +310,15 @@ export function useWebAmountEditing({
         if (before) history.browser = { before, group: inputType };
       }
     };
+    input.addEventListener('compositionstart', startComposition);
+    input.addEventListener('compositionend', endComposition);
     input.addEventListener('input', browserInput, true);
     input.addEventListener('paste', paste);
     input.addEventListener('keydown', keydown);
     input.addEventListener('beforeinput', beforeInput);
     return () => {
+      input.removeEventListener('compositionstart', startComposition);
+      input.removeEventListener('compositionend', endComposition);
       input.removeEventListener('input', browserInput, true);
       input.removeEventListener('paste', paste);
       input.removeEventListener('keydown', keydown);

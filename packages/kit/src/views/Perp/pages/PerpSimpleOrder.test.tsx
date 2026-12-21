@@ -1136,13 +1136,23 @@ it('keeps the native editor attached while the order is locked', () => {
       end: 1,
     }),
   );
+  const queued = result.current;
+  const deliver = () => {
+    queued.inputProps.onExternalInput?.({ type: 'key', key: '9' });
+    queued.inputProps.onExternalInput?.({ type: 'paste', text: '8' });
+    queued.keyProps.onKeyPress('1');
+    queued.keyProps.onClear();
+  };
   rerender(false);
+  act(deliver);
   expect(result.current.inputProps?.editor).toBeDefined();
   act(() =>
     result.current.inputProps.onExternalInput?.({ type: 'key', key: '8' }),
   );
   expect(accept).not.toHaveBeenCalled();
   rerender(true);
+  act(deliver);
+  expect(accept).not.toHaveBeenCalled();
   act(() => {
     result.current.keyProps.onKeyPress('9');
   });

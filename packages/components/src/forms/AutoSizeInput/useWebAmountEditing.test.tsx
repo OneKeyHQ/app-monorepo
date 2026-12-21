@@ -362,3 +362,74 @@ it.each(['，1,234', '。1,234', ' ，1,234', '0,125,000'])(
     expect(read(input)).toEqual(['123', 1, 2]);
   },
 );
+
+it('keeps undo and redo while locking the same draft', () => {
+  const view = render(<Field initial="5" />);
+  const input = view.getByRole('textbox') as HTMLInputElement;
+  input.select();
+  paste(input, '1,000,000');
+  const lock = () => {
+    view.rerender(<Field initial="5" locked />);
+    expect(shortcut(input, 'z')).toBe(true);
+    view.rerender(<Field initial="5" />);
+  };
+  lock();
+  shortcut(input, 'z');
+  expect(read(input)).toEqual(['5', 0, 1]);
+  lock();
+  shortcut(input, 'y');
+  expect(read(input)).toEqual(['1000000', 7, 7]);
+});
+
+it('keeps one composition step after a normalized paste', () => {
+  const view = render(<Field initial="5" />);
+  const input = view.getByRole('textbox') as HTMLInputElement;
+  input.select();
+  paste(input, '1,000,000');
+  fireEvent.compositionStart(input);
+  for (const data of ['6', '7']) {
+    const event = new InputEvent('beforeinput', {
+      data,
+      inputType: 'insertCompositionText',
+      isComposing: true,
+      cancelable: false,
+      bubbles: true,
+    });
+    expect(fireEvent(input, event)).toBe(true);
+    fireEvent.input(input, {
+      data,
+      isComposing: true,
+      inputType: 'insertCompositionText',
+      target: { value: `1000000${data}` },
+    });
+  }
+  fireEvent.compositionEnd(input, { data: '7' });
+  expect(input.value).toBe('10000007');
+  shortcut(input, 'z');
+  expect(read(input)).toEqual(['1000000', 7, 7]);
+  shortcut(input, 'z');
+  expect(read(input)).toEqual(['5', 0, 1]);
+  shortcut(input, 'y');
+  shortcut(input, 'y');
+  expect(read(input)).toEqual(['10000007', 8, 8]);
+});
+
+it('keeps earlier edits when a browser edit cannot be cancelled', () => {
+  const view = render(<Field initial="5" />);
+  const input = view.getByRole('textbox') as HTMLInputElement;
+  input.select();
+  paste(input, '1,000,000');
+  fireEvent(
+    input,
+    new InputEvent('beforeinput', {
+      inputType: 'insertReplacementText',
+      bubbles: true,
+      cancelable: false,
+    }),
+  );
+  fireEvent.input(input, { target: { value: '10000007' } });
+  shortcut(input, 'z');
+  expect(input.value).toBe('1000000');
+  shortcut(input, 'z');
+  expect(input.value).toBe('5');
+});
