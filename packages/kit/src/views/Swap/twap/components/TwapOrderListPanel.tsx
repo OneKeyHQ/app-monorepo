@@ -1,35 +1,30 @@
 import { memo, useMemo, useState } from 'react';
 
-import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
-  Badge,
   Heading,
   Notice,
   Progress,
   ScrollView,
   SegmentControl,
-  SizableText,
   Spinner,
-  XStack,
   YStack,
   useMedia,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { ESwapTwapOrderStatus } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 
 import { SwapOrdersEmpty } from '../../components/SwapOrdersEmpty';
 import { SwapOrderTabsPanel } from '../../components/SwapOrderTabsPanel';
 import {
-  formatTwapAtomAmount,
   formatTwapNextPartWarning,
   getTwapDisplayProgress,
-  getTwapOrderStatusBadgeConfig,
   groupTwapOrdersByDay,
   resolveTwapEffectiveOrderState,
 } from '../utils/twapDisplayUtils';
+
+import { TwapOrderSummary } from './TwapOrderSummary';
 
 import type { ISwapRateTab } from '../../components/SwapOrderTabsPanel';
 import type { ITwapNextPartWarning } from '../utils/twapDisplayUtils';
@@ -53,79 +48,28 @@ const TwapOpenOrderCard = memo(function TwapOpenOrderCard({
     () => getTwapDisplayProgress(state, nowMs),
     [state, nowMs],
   );
-  const badgeConfig = getTwapOrderStatusBadgeConfig(state.status);
-
-  const progressPercent = useMemo(() => {
-    if (state.numberOfParts <= 0) return 0;
-    const completed = state.filledParts + progress.skippedParts;
-    return Math.min(100, Math.round((completed / state.numberOfParts) * 100));
-  }, [progress.skippedParts, state.filledParts, state.numberOfParts]);
-
-  const subtitleText = useMemo(() => {
-    const partText = intl.formatMessage(
-      { id: ETranslations.swap_twap_part_progress__desc },
-      {
-        current: progress.currentPartIndex,
-        total: state.numberOfParts,
-      },
-    );
-    const leftFormatted = formatTwapAtomAmount(
-      progress.unsoldSellAmount,
-      order.fromToken.decimals,
-      6,
-    );
-    const leftText = intl.formatMessage(
-      { id: ETranslations.swap_twap_amount_left__desc },
-      { amount: `${leftFormatted} ${order.fromToken.symbol}` },
-    );
-    if (progress.skippedParts > 0) {
-      const skippedText = intl.formatMessage(
-        { id: ETranslations.swap_twap_skipped_count__desc },
-        { count: progress.skippedParts },
-      );
-      return `${partText} · ${skippedText} · ${leftText}`;
-    }
-    return `${partText} · ${leftText}`;
-  }, [
-    intl,
-    order.fromToken.decimals,
-    order.fromToken.symbol,
-    progress.currentPartIndex,
-    progress.skippedParts,
-    progress.unsoldSellAmount,
-    state.numberOfParts,
-  ]);
 
   return (
     <YStack
+      testID="swap-twap-open-order-card"
       px="$4"
       py="$3.5"
       gap="$2.5"
       borderRadius="$3"
-      borderWidth={1}
-      borderColor="$borderSubdued"
-      bg="$bg"
+      bg="$bgSubdued"
       cursor="pointer"
       userSelect="none"
-      hoverStyle={{ bg: '$bgHover' }}
-      pressStyle={{ bg: '$bgActive' }}
+      hoverStyle={{ bg: '$bgStrongHover' }}
+      pressStyle={{ bg: '$bgStrongActive' }}
       onPress={() => onPress(order)}
     >
-      <XStack alignItems="center" justifyContent="space-between" gap="$2">
-        <YStack gap="$0.5" flex={1}>
-          <SizableText size="$bodyMdMedium" color="$text" numberOfLines={1}>
-            {`${order.fromToken.symbol} → ${order.toToken.symbol}`}
-          </SizableText>
-          <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
-            {subtitleText}
-          </SizableText>
-        </YStack>
-        <Badge badgeSize="sm" badgeType={badgeConfig.badgeType}>
-          {intl.formatMessage({ id: badgeConfig.labelKey })}
-        </Badge>
-      </XStack>
+      <TwapOrderSummary order={order} state={state} variant="open" />
 
-      <Progress value={progressPercent} size="small" animated={false} />
+      <Progress
+        value={progress.progressPercent}
+        size="small"
+        animated={false}
+      />
 
       {warning ? (
         <Notice
@@ -148,73 +92,12 @@ const TwapHistoryOrderCard = memo(function TwapHistoryOrderCard({
   order: ISwapTwapLocalOrder;
   onPress: (order: ISwapTwapLocalOrder) => void;
 }) {
-  const intl = useIntl();
   const state = useMemo(() => resolveTwapEffectiveOrderState(order), [order]);
-  const badgeConfig = getTwapOrderStatusBadgeConfig(state.status);
-
-  const soldSummaryText = useMemo(() => {
-    const soldAtoms = new BigNumber(state.executedSellAmount || '0');
-    const soldFormatted = formatTwapAtomAmount(
-      state.executedSellAmount,
-      order.fromToken.decimals,
-      6,
-    );
-    const totalFormatted = formatTwapAtomAmount(
-      state.totalSellAmount,
-      order.fromToken.decimals,
-      6,
-    );
-    const receivedFormatted = formatTwapAtomAmount(
-      state.executedBuyAmount,
-      order.toToken.decimals,
-      6,
-    );
-
-    if (!soldAtoms.isFinite() || soldAtoms.lte(0)) {
-      return intl.formatMessage(
-        { id: ETranslations.swap_twap_history_sold_none__desc },
-        {
-          sold: '0',
-          total: `${totalFormatted} ${order.fromToken.symbol}`,
-        },
-      );
-    }
-    if (state.status === ESwapTwapOrderStatus.FILLED) {
-      return intl.formatMessage(
-        { id: ETranslations.swap_twap_history_sold__desc },
-        {
-          sold: `${soldFormatted} ${order.fromToken.symbol}`,
-          received: `${receivedFormatted} ${order.toToken.symbol}`,
-        },
-      );
-    }
-    return intl.formatMessage(
-      { id: ETranslations.swap_twap_history_sold_partial__desc },
-      {
-        sold: soldFormatted,
-        total: `${totalFormatted} ${order.fromToken.symbol}`,
-        received: `${receivedFormatted} ${order.toToken.symbol}`,
-      },
-    );
-  }, [
-    intl,
-    order.fromToken.decimals,
-    order.fromToken.symbol,
-    order.toToken.decimals,
-    order.toToken.symbol,
-    state.executedBuyAmount,
-    state.executedSellAmount,
-    state.status,
-    state.totalSellAmount,
-  ]);
-
   return (
     <YStack
-      px="$4"
-      py="$3.5"
+      py="$3"
+      $platform-web={{ px: '$3' }}
       borderRadius="$3"
-      borderWidth={1}
-      borderColor="$borderSubdued"
       bg="$bg"
       cursor="pointer"
       userSelect="none"
@@ -222,19 +105,7 @@ const TwapHistoryOrderCard = memo(function TwapHistoryOrderCard({
       pressStyle={{ bg: '$bgActive' }}
       onPress={() => onPress(order)}
     >
-      <XStack alignItems="center" justifyContent="space-between" gap="$2">
-        <YStack gap="$0.5" flex={1}>
-          <SizableText size="$bodyMdMedium" color="$text" numberOfLines={1}>
-            {`${order.fromToken.symbol} → ${order.toToken.symbol}`}
-          </SizableText>
-          <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
-            {soldSummaryText}
-          </SizableText>
-        </YStack>
-        <Badge badgeSize="sm" badgeType={badgeConfig.badgeType}>
-          {intl.formatMessage({ id: badgeConfig.labelKey })}
-        </Badge>
-      </XStack>
+      <TwapOrderSummary order={order} state={state} variant="history" />
     </YStack>
   );
 });
@@ -272,14 +143,18 @@ export const TwapOrderList = memo(function TwapOrderList({
           <Heading size="$headingXs" color="$textSubdued">
             {group.title}
           </Heading>
-          {group.orders.map((order) =>
-            type === 'history' ? (
-              <TwapHistoryOrderCard
-                key={order.id}
-                order={order}
-                onPress={onOrderPress}
-              />
-            ) : (
+          {type === 'history' ? (
+            <YStack>
+              {group.orders.map((order) => (
+                <TwapHistoryOrderCard
+                  key={order.id}
+                  order={order}
+                  onPress={onOrderPress}
+                />
+              ))}
+            </YStack>
+          ) : (
+            group.orders.map((order) => (
               <TwapOpenOrderCard
                 key={order.id}
                 order={order}
@@ -287,7 +162,7 @@ export const TwapOrderList = memo(function TwapOrderList({
                 warning={warningsByOrderId?.[order.id]}
                 onPress={onOrderPress}
               />
-            ),
+            ))
           )}
         </YStack>
       ))}

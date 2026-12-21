@@ -13,6 +13,7 @@ import {
   getSwapTwapDuration,
   getSwapTwapOrderProgress,
   getSwapTwapTopUpAmount,
+  isSwapTwapOrderEnded,
   isSwapTwapProtectionPercentInRange,
   isValidTokenDecimals,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
@@ -106,10 +107,12 @@ function resolveTwapRateRatio({
   return undefined;
 }
 
+type ITwapRounding = 'nearest' | 'floor' | 'cap';
+
 function getTwapRatioText(
   numerator: BigNumber,
   denominator: BigNumber,
-  rounding: 'nearest' | 'floor' | 'cap' = 'nearest',
+  rounding: ITwapRounding = 'nearest',
   minDecimals = 4,
 ): string {
   // Keep four digits past leading zeros without first dividing. At equal
@@ -118,6 +121,15 @@ function getTwapRatioText(
   const leadingZeros =
     gap > 0 && numerator.shiftedBy(gap).gte(denominator) ? gap - 1 : gap;
   const decimals = Math.max(minDecimals, leadingZeros + 4);
+  return roundTwapRatio(numerator, denominator, decimals, rounding);
+}
+
+function roundTwapRatio(
+  numerator: BigNumber,
+  denominator: BigNumber,
+  decimals: number,
+  rounding: ITwapRounding,
+): string {
   const scaled = numerator.shiftedBy(decimals);
   const units = scaled.dividedToIntegerBy(denominator);
   const remainder = scaled.minus(units.times(denominator));
@@ -474,12 +486,10 @@ export function formatTwapPriceBound({
   part,
   fromToken,
   toToken,
-  compact = false,
 }: {
   part?: Pick<ISwapTwapOrderState, 'partSellAmount' | 'minPartLimit'>;
   fromToken: ITwapPriceToken;
   toToken: ITwapPriceToken;
-  compact?: boolean;
 }): string | undefined {
   if (!part) return undefined;
   const pair = getTwapPricePair(
@@ -494,17 +504,45 @@ export function formatTwapPriceBound({
     numerator,
     denominator,
     flipped ? 'floor' : 'cap',
-    compact ? 4 : 6,
+    6,
   );
-  const bound = `${flipped ? '≥' : '≤'} ${price}`;
-  return compact ? bound : `1 ${base} ${bound} ${quote}`;
+  return `1 ${base} ${flipped ? '≥' : '≤'} ${price} ${quote}`;
+}
+
+export function formatTwapSurplusPercent({
+  executedSellAmount,
+  executedBuyAmount,
+  partSellAmount,
+  minPartLimit,
+}: Pick<
+  ISwapTwapOrderState,
+  'executedSellAmount' | 'executedBuyAmount' | 'partSellAmount' | 'minPartLimit'
+>): string | undefined {
+  const sold = getTwapPriceAmount(executedSellAmount, 0);
+  const received = getTwapPriceAmount(executedBuyAmount, 0);
+  const partSell = getTwapPriceAmount(partSellAmount, 0);
+  const partMinBuy = getTwapPriceAmount(minPartLimit, 0);
+  if (!sold || !received || !partSell || !partMinBuy) return undefined;
+
+  // CoW sell surplus is the extra share of the actual proceeds. Scale both
+  // sides by partSell to keep the proportional minimum exact for partial fills.
+  const actual = received.times(partSell);
+  const extra = actual.minus(sold.times(partMinBuy));
+  if (extra.lte(0)) return '0%';
+  if (extra.shiftedBy(4).lt(actual)) {
+    return `<${formatLocalizedNumberString('0.01')}%`;
+  }
+  const percent = roundTwapRatio(extra.shiftedBy(2), actual, 2, 'nearest');
+  return `+${formatLocalizedNumberString(percent)}%`;
 }
 
 export function formatTwapAveragePrice({
   state,
   fromToken,
   toToken,
+  inverted = false,
 }: {
+  inverted?: boolean;
   state: Pick<ISwapTwapOrderState, 'executedSellAmount' | 'executedBuyAmount'>;
   fromToken: ITwapPriceToken;
   toToken: ITwapPriceToken;
@@ -516,7 +554,10 @@ export function formatTwapAveragePrice({
     state.executedBuyAmount,
   );
   if (!pair) return undefined;
-  return `${formatTwapRatio(pair.numerator, pair.denominator)} ${pair.quote}`;
+  const { base, quote, numerator, denominator } = pair;
+  return inverted
+    ? `1 ${quote} = ${formatTwapRatio(denominator, numerator)} ${base}`
+    : `1 ${base} = ${formatTwapRatio(numerator, denominator)} ${quote}`;
 }
 
 const TWAP_DURATION_UNIT_MESSAGE_IDS: Record<
@@ -624,65 +665,17 @@ export function formatTwapPartTimes(unixSeconds: number[]): string[] {
   return unixSeconds.map(isAllToday ? formatTwapTimeHHmm : formatTwapDateTime);
 }
 
-// Only the largest unit: two units overflow the cell on phones in most
-// languages.
-function formatTwapCountdownDuration(intl: IntlShape, seconds: number): string {
-  const minutes = Math.max(1, Math.ceil(seconds / 60));
-  const hours = Math.round(seconds / 3600);
-  let unit: ISwapTwapDurationUnit = 'minute';
-  let count = minutes;
-  if (hours >= 24) {
-    unit = 'day';
-    count = Math.round(seconds / 86_400);
-  } else if (minutes >= 60) {
-    unit = 'hour';
-    count = hours;
-  }
-  const label = intl.formatMessage(
-    { id: TWAP_DURATION_UNIT_MESSAGE_IDS[unit] },
-    { count: intl.formatNumber(count) },
-  );
-  return seconds < 60 ? `<${label}` : label;
-}
-
-// The running part and its countdown share a label, distinct from an open order.
-const TWAP_PART_IN_PROGRESS_LABEL =
-  ETranslations.device_auth_verifying_component_label;
-
-export function formatTwapNextPartCountdown({
-  intl,
-  validFromSeconds,
-  nowMs = Date.now(),
-}: {
-  intl: IntlShape;
-  validFromSeconds?: number;
-  nowMs?: number;
-}): string {
-  if (!validFromSeconds || !Number.isFinite(validFromSeconds)) {
-    return '--';
-  }
-  // A pending part whose window has opened is in progress, not upcoming.
-  if (validFromSeconds * 1000 <= nowMs) {
-    return intl.formatMessage({ id: TWAP_PART_IN_PROGRESS_LABEL });
-  }
-  // Only the time left: each part's row already shows its time.
-  const secondsLeft = Math.floor(validFromSeconds - nowMs / 1000);
-  return intl.formatMessage(
-    { id: ETranslations.swap_twap_next_part_in__desc },
-    { duration: formatTwapCountdownDuration(intl, secondsLeft) },
-  );
-}
-
-export function getTwapOrderStatusBadgeConfig(status: ESwapTwapOrderStatus): {
+type ITwapStatusBadgeConfig = {
   badgeType: IBadgeType;
   labelKey: ETranslations;
-} {
+};
+
+export function getTwapOrderStatusBadgeConfig(
+  status: ESwapTwapOrderStatus,
+): ITwapStatusBadgeConfig | undefined {
   switch (status) {
     case ESwapTwapOrderStatus.FILLED:
-      return {
-        badgeType: 'success',
-        labelKey: ETranslations.Limit_order_status_filled,
-      };
+      return undefined;
     case ESwapTwapOrderStatus.PARTIALLY_FILLED:
       return {
         badgeType: 'warning',
@@ -690,12 +683,12 @@ export function getTwapOrderStatusBadgeConfig(status: ESwapTwapOrderStatus): {
       };
     case ESwapTwapOrderStatus.EXPIRED:
       return {
-        badgeType: 'warning',
+        badgeType: 'default',
         labelKey: ETranslations.Limit_order_status_expired,
       };
     case ESwapTwapOrderStatus.CANCELLED:
       return {
-        badgeType: 'critical',
+        badgeType: 'default',
         labelKey: ETranslations.Limit_order_status_cancelled,
       };
     case ESwapTwapOrderStatus.OPEN:
@@ -752,10 +745,19 @@ export function getTwapDisplayProgress(
   nowMs = Date.now(),
 ) {
   const progress = getSwapTwapOrderProgress(state);
-  if (!state.parts.length) return progress;
+  const { status, filledParts, numberOfParts } = state;
+  // Skipped windows advance a live schedule, but only fills count at the end.
+  const completed =
+    filledParts + (isSwapTwapOrderEnded(status) ? 0 : progress.skippedParts);
+  const progressPercent =
+    numberOfParts > 0
+      ? Math.min(100, Math.round((completed / numberOfParts) * 100))
+      : 0;
+  if (!state.parts.length) return { ...progress, progressPercent };
   const part = getTwapDisplayPart(state, nowMs);
   return {
     ...progress,
+    progressPercent,
     currentPartIndex: part?.index ?? state.numberOfParts,
     nextPartTime: part?.validFrom || undefined,
   };
@@ -780,10 +782,7 @@ export function getNextTwapWindowTime(
 export function getTwapPartStatusBadgeConfig(
   status: ESwapTwapPartStatus,
   hasWarning = false,
-): {
-  badgeType: IBadgeType;
-  labelKey: ETranslations;
-} {
+): ITwapStatusBadgeConfig {
   switch (status) {
     case ESwapTwapPartStatus.FILLED:
       return {
@@ -798,7 +797,7 @@ export function getTwapPartStatusBadgeConfig(
     case ESwapTwapPartStatus.OPEN:
       return {
         badgeType: hasWarning ? 'warning' : 'info',
-        labelKey: TWAP_PART_IN_PROGRESS_LABEL,
+        labelKey: ETranslations.device_auth_verifying_component_label,
       };
     case ESwapTwapPartStatus.CANCELLED:
       return {

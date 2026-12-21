@@ -27,10 +27,7 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const WEEK = 7 * DAY;
 
-// Figma B1: interval is between 5 minutes and 1 year. The selector exposes
-// presets inside that range; the server accepts any value >= 60s.
 export const SWAP_TWAP_INTERVAL_PRESETS_SECONDS = [
-  5 * MINUTE,
   15 * MINUTE,
   HOUR,
   4 * HOUR,

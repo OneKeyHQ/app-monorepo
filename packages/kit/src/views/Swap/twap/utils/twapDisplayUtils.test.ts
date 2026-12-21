@@ -26,12 +26,12 @@ import {
   formatTwapAveragePrice,
   formatTwapCurrentRate,
   formatTwapDuration,
-  formatTwapNextPartCountdown,
   formatTwapNextPartWarning,
   formatTwapNumber,
   formatTwapPartTimes,
   formatTwapPriceBound,
   formatTwapScheduleSummary,
+  formatTwapSurplusPercent,
   getNextTwapWindowTime,
   getTwapDisplayProgress,
   getTwapDurationLabelParts,
@@ -176,10 +176,12 @@ describe('twapDisplayUtils', () => {
       });
 
     it('uses the stablecoin as quote when only the bought token is one', () => {
-      expect(average('WETH', 'USDC', '1', '2000')).toBe('2,000 USDC');
-      expect(average('USDC', 'WBTC', '110500', '1')).toBe('110,500 USDC');
-      expect(average('WETH', 'WBTC', '20', '1')).toBe('20 WETH');
-      expect(average('USDT', 'USDC', '1', '1')).toBe('1 USDT');
+      expect(average('WETH', 'USDC', '1', '2000')).toBe('1 WETH = 2,000 USDC');
+      expect(average('USDC', 'WBTC', '110500', '1')).toBe(
+        '1 WBTC = 110,500 USDC',
+      );
+      expect(average('WETH', 'WBTC', '20', '1')).toBe('1 WBTC = 20 WETH');
+      expect(average('USDT', 'USDC', '1', '1')).toBe('1 USDC = 1 USDT');
       expect(average('WETH', 'USDC', '0', '1')).toBeUndefined();
       expect(average('WETH', 'USDC', '1', '0')).toBeUndefined();
       expect(average('WETH', 'USDC', '1', 'invalid')).toBeUndefined();
@@ -188,13 +190,13 @@ describe('twapDisplayUtils', () => {
     it('rounds actual fills once, keeping small prices and full units', () => {
       const priceOf = (sell: string, buy = '1') =>
         average('XYZ', 'USDC', sell, buy);
-      expect(priceOf('100000')).toBe('0.00001 USDC');
-      expect(priceOf('2500000')).toBe('0.0000004 USDC');
-      expect(priceOf('3')).toBe('0.3333 USDC');
-      expect(priceOf('1000000000', '123456789')).toBe('0.1235 USDC');
-      expect(priceOf('1000000', '1234567891')).toBe('1,234.5679 USDC');
-      expect(priceOf('100000', '123445')).toBe('1.2345 USDC');
-      expect(priceOf('1', '1000000000')).toBe('1,000,000,000 USDC');
+      expect(priceOf('100000')).toBe('1 XYZ = 0.00001 USDC');
+      expect(priceOf('2500000')).toBe('1 XYZ = 0.0000004 USDC');
+      expect(priceOf('3')).toBe('1 XYZ = 0.3333 USDC');
+      expect(priceOf('1000000000', '123456789')).toBe('1 XYZ = 0.1235 USDC');
+      expect(priceOf('1000000', '1234567891')).toBe('1 XYZ = 1,234.5679 USDC');
+      expect(priceOf('100000', '123445')).toBe('1 XYZ = 1.2345 USDC');
+      expect(priceOf('1', '1000000000')).toBe('1 XYZ = 1,000,000,000 USDC');
     });
   });
 
@@ -257,9 +259,6 @@ describe('twapDisplayUtils', () => {
       try {
         appLocale.setLocale('de', messages);
         expect(formatTwapPriceBound(params)).toBe('1 WBTC ≥ 1.234,567891 USDC');
-        expect(formatTwapPriceBound({ ...params, compact: true })).toBe(
-          '≥ 1.234,5678',
-        );
       } finally {
         appLocale.setLocale(locale, messages);
       }
@@ -281,6 +280,59 @@ describe('twapDisplayUtils', () => {
             part: { partSellAmount: '1', minPartLimit: invalid },
           }),
         ).toBeUndefined();
+      }
+    });
+  });
+
+  describe('formatTwapSurplusPercent', () => {
+    const fill = {
+      partSellAmount: '1000000000000000000',
+      minPartLimit: '100000000',
+      executedSellAmount: '1000000000000000000',
+      executedBuyAmount: '105000000',
+    };
+
+    it('uses actual proceeds as the denominator even with different token decimals', () => {
+      expect(formatTwapSurplusPercent(fill)).toBe('+4.76%');
+    });
+
+    it('scales the minimum to total sold volume without rounding each part', () => {
+      expect(
+        formatTwapSurplusPercent({
+          partSellAmount: '3',
+          minPartLimit: '1',
+          executedSellAmount: '8',
+          executedBuyAmount: '4',
+        }),
+      ).toBe('+33.33%');
+    });
+
+    it('rounds only once at the half basis point boundary', () => {
+      const surplus = (minPartLimit: string) =>
+        formatTwapSurplusPercent({
+          ...fill,
+          executedBuyAmount: '100000000000000000000000',
+          minPartLimit,
+        });
+      expect(surplus('99985000000000000000001')).toBe('+0.01%');
+      expect(surplus('99985000000000000000000')).toBe('+0.02%');
+    });
+
+    it('distinguishes a tiny improvement from a fill at or below the limit', () => {
+      const surplus = (executedBuyAmount: string) =>
+        formatTwapSurplusPercent({ ...fill, executedBuyAmount });
+      expect(surplus('100000001')).toBe('<0.01%');
+      expect(surplus('100000000')).toBe('0%');
+      expect(surplus('99999999')).toBe('0%');
+    });
+
+    it('requires positive integer amounts on both sides of both rates', () => {
+      for (const key of Object.keys(fill)) {
+        for (const value of ['0', '-1', '0.5', 'NaN', 'Infinity', '']) {
+          expect(
+            formatTwapSurplusPercent({ ...fill, [key]: value }),
+          ).toBeUndefined();
+        }
       }
     });
   });
@@ -742,8 +794,18 @@ describe('twapDisplayUtils', () => {
 
   it('maps status badges and fallback order state accurately', () => {
     expect(
-      getTwapOrderStatusBadgeConfig(ESwapTwapOrderStatus.CANCELLED).badgeType,
-    ).toBe('critical');
+      getTwapOrderStatusBadgeConfig(ESwapTwapOrderStatus.FILLED),
+    ).toBeUndefined();
+    expect(
+      getTwapOrderStatusBadgeConfig(ESwapTwapOrderStatus.EXPIRED)?.badgeType,
+    ).toBe('default');
+    expect(
+      getTwapOrderStatusBadgeConfig(ESwapTwapOrderStatus.PARTIALLY_FILLED)
+        ?.badgeType,
+    ).toBe('warning');
+    expect(
+      getTwapOrderStatusBadgeConfig(ESwapTwapOrderStatus.CANCELLED)?.badgeType,
+    ).toBe('default');
     expect(
       getTwapPartStatusBadgeConfig(ESwapTwapPartStatus.CANCELLED).badgeType,
     ).toBe('default');
@@ -802,7 +864,22 @@ describe('twapDisplayUtils', () => {
       currentPartIndex: 3,
       nextPartTime: undefined,
       remainingParts: 4,
+      progressPercent: 33,
     });
+    const skipped = {
+      ...fallbackState,
+      filledParts: 2,
+      parts: [
+        { ...fallbackState.parts[0], status: ESwapTwapPartStatus.SKIPPED },
+      ],
+    };
+    expect(getTwapDisplayProgress(skipped).progressPercent).toBe(50);
+    expect(
+      getTwapDisplayProgress({
+        ...skipped,
+        status: ESwapTwapOrderStatus.PARTIALLY_FILLED,
+      }).progressPercent,
+    ).toBe(33);
 
     const cancelling = { ...order, cancelTxId: '0x04' };
     expect(resolveTwapEffectiveOrderState(cancelling).status).toBe(
@@ -857,51 +934,6 @@ describe('twapDisplayUtils', () => {
     ]);
   });
 
-  it('localizes the next part countdown', () => {
-    const en = createIntl({ locale: 'en', messages: enMessages });
-    const zh = createIntl({ locale: 'zh-CN', messages: zhMessages });
-    const fr = createIntl({ locale: 'fr-FR', messages: frMessages });
-    const nowMs = 1_700_000_000_000;
-    const countdown = (intl: typeof en, secondsLeft: number) =>
-      formatTwapNextPartCountdown({
-        intl,
-        validFromSeconds: nowMs / 1000 + secondsLeft,
-        nowMs,
-      });
-    const minute = 60;
-    const hour = 60 * minute;
-
-    expect(countdown(en, 1)).toBe('in <1m');
-    expect(countdown(en, 30)).toBe('in <1m');
-    expect(countdown(en, 38 * minute)).toBe('in 38m');
-    expect(countdown(en, 59 * minute + 30)).toBe('in 1h');
-    expect(countdown(en, 89 * minute + 1)).toBe('in 1h');
-    expect(countdown(en, 2 * hour + 5 * minute)).toBe('in 2h');
-
-    expect(countdown(zh, 30)).toBe('<1 分钟后');
-    expect(countdown(zh, 3 * minute)).toBe('3 分钟后');
-    expect(countdown(zh, 2 * hour + 5 * minute)).toBe('2 小时后');
-
-    expect(countdown(fr, 3 * minute)).toBe('dans 3 min');
-  });
-
-  // No clock time is shown, so days count the time left.
-  it.each([
-    ['in 23 hours', 23 * 3600, 'in 23h'],
-    ['in 25 hours', 25 * 3600, 'in 1d'],
-    ['in 47 hours', 47 * 3600, 'in 2d'],
-    ['in a week', 7 * 86_400, 'in 7d'],
-  ])('shows only the time left: %s', (_, secondsLeft, expected) => {
-    const nowMs = 1_700_000_000_000;
-    expect(
-      formatTwapNextPartCountdown({
-        intl: createIntl({ locale: 'en', messages: enMessages }),
-        validFromSeconds: nowMs / 1000 + secondsLeft,
-        nowMs,
-      }),
-    ).toBe(expected);
-  });
-
   it.each([
     {
       locale: 'en',
@@ -925,16 +957,11 @@ describe('twapDisplayUtils', () => {
     'distinguishes a running part from its open order in $locale',
     ({ locale, messages, running, open }) => {
       const intl = createIntl({ locale, messages });
-      const nowMs = 1_700_000_000_000;
-      const countdown = (validFromSeconds: number) =>
-        formatTwapNextPartCountdown({ intl, validFromSeconds, nowMs });
-      expect(countdown(nowMs / 1000)).toBe(running);
-      expect(countdown(nowMs / 1000 - 30 * 60)).toBe(running);
       const part = getTwapPartStatusBadgeConfig(ESwapTwapPartStatus.OPEN);
       const order = getTwapOrderStatusBadgeConfig(ESwapTwapOrderStatus.OPEN);
       expect(intl.formatMessage({ id: part.labelKey })).toBe(running);
-      expect(order.labelKey).toBe(ETranslations.Limit_order_status_open);
-      expect(intl.formatMessage({ id: order.labelKey })).toBe(open);
+      expect(order?.labelKey).toBe(ETranslations.Limit_order_status_open);
+      expect(intl.formatMessage({ id: order?.labelKey })).toBe(open);
     },
   );
 
@@ -970,11 +997,6 @@ describe('twapDisplayUtils', () => {
     expect(part(ESwapTwapPartStatus.OPEN, nowSeconds - 3600)).toBe(
       ESwapTwapPartStatus.PENDING,
     );
-  });
-
-  it('shows a placeholder when the next part has no time', () => {
-    const en = createIntl({ locale: 'en', messages: enMessages });
-    expect(formatTwapNextPartCountdown({ intl: en })).toBe('--');
   });
 });
 

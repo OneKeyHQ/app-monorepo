@@ -7,17 +7,18 @@ import { useIntl } from 'react-intl';
 import {
   Badge,
   Button,
+  ButtonFrame,
   Divider,
   Icon,
   Notice,
   Page,
+  Popover,
   Progress,
   SizableText,
   Spinner,
   Toast,
   XStack,
   YStack,
-  useMedia,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
@@ -25,6 +26,7 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePrevious } from '@onekeyhq/kit/src/hooks/usePrevious';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { useSwapNetworksAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
+import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -32,7 +34,7 @@ import {
   EModalSwapRoutes,
   type IModalSwapParamList,
 } from '@onekeyhq/shared/src/routes/swap';
-import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import { equalsIgnoreCase } from '@onekeyhq/shared/src/utils/stringUtils';
 import {
   getSwapTwapOrderRetainedAllowance,
@@ -48,6 +50,7 @@ import type {
   ISwapTwapLocalOrder,
   ISwapTwapOrderFunding,
   ISwapTwapOrderPart,
+  ISwapTwapOrderState,
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import {
   ESwapDirectionType,
@@ -58,14 +61,16 @@ import {
   SwapStockIncomingFunds,
   useSwapStockIncomingFunds,
 } from '../../components/SwapStockIncomingFunds';
-import { SwapTxHistoryAvatar } from '../../components/SwapTxHistoryAvatar';
 import { useSwapAddressInfo } from '../../hooks/useSwapAccount';
 import { useSwapDepositEntryPress } from '../../hooks/useSwapDepositEntry';
 import { useSwapStockFundingAccount } from '../../hooks/useSwapStockFundedNetworks';
 import { useSwapStockTopUpSourcePrewarm } from '../../hooks/useSwapStockTopUp';
+import { SwapHistoryFooter } from '../../pages/modal/SwapHistoryFooter';
 import { SwapProviderMirror } from '../../pages/SwapProviderMirror';
 import { buildTwapOrderTradeAgainParams } from '../../utils/swapHistoryTradeAgain';
 import { buildSwapTwapTopUpRequest } from '../../utils/swapStockFundingEntryUtils';
+import { TwapOrderExplorerButton } from '../components/TwapOrderExplorerButton';
+import { TwapOrderSummary } from '../components/TwapOrderSummary';
 import { showTwapCancelDialog } from '../dialogs/TwapCancelDialog';
 import {
   fetchTwapOrderFunding,
@@ -80,11 +85,10 @@ import {
   evaluateTwapNextPartWarning,
   formatTwapAtomAmount,
   formatTwapAveragePrice,
-  formatTwapDateTime,
-  formatTwapNextPartCountdown,
   formatTwapNextPartWarning,
   formatTwapPartTimes,
   formatTwapPriceBound,
+  formatTwapSurplusPercent,
   getNextTwapWindowTime,
   getTwapBalanceAtoms,
   getTwapDisplayProgress,
@@ -106,28 +110,63 @@ function hasCancelEvidence(order: ISwapTwapLocalOrder) {
   );
 }
 
-function TwapStatCell({
-  label,
-  value,
-  flexBasis,
+function TwapAveragePriceCell({
+  order,
+  state,
 }: {
-  label: string;
-  value: string;
-  flexBasis?: number | `${number}%`;
+  order: ISwapTwapLocalOrder;
+  state: ISwapTwapOrderState;
 }) {
+  const intl = useIntl();
+  const [inverted, setInverted] = useState(false);
+  const label = intl.formatMessage({
+    id: ETranslations.swap_twap_avg_price__title,
+  });
+  const value = formatTwapAveragePrice({
+    state,
+    fromToken: order.fromToken,
+    toToken: order.toToken,
+    inverted,
+  });
+
   return (
-    <YStack
-      gap="$0.5"
-      flex={flexBasis ? undefined : 1}
-      flexBasis={flexBasis}
-      minWidth={0}
-    >
+    <YStack gap="$0.5">
       <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
         {label}
       </SizableText>
-      <SizableText size="$bodyMdMedium" color="$text" numberOfLines={1}>
-        {value}
-      </SizableText>
+      {value ? (
+        <ButtonFrame
+          testID="swap-twap-detail-average-direction"
+          focusable
+          bg="$transparent"
+          borderWidth={0}
+          borderRadius="$1"
+          p="$0"
+          gap="$1"
+          alignSelf="flex-start"
+          maxWidth="100%"
+          cursor="pointer"
+          userSelect="none"
+          accessibilityLabel={`${value}. ${intl.formatMessage({ id: ETranslations.global_switch })} ${label}`}
+          onPress={() => setInverted((prev) => !prev)}
+        >
+          <SizableText
+            size="$bodyMdMedium"
+            color="$text"
+            flexShrink={1}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            textAlign="left"
+          >
+            {value}
+          </SizableText>
+          <Icon name="RepeatOutline" size="$4" color="$iconSubdued" />
+        </ButtonFrame>
+      ) : (
+        <SizableText size="$bodyMdMedium" color="$text">
+          –
+        </SizableText>
+      )}
     </YStack>
   );
 }
@@ -148,7 +187,6 @@ function TwapOrderDetailContent({
   canTradeAgain: boolean;
 }) {
   const intl = useIntl();
-  const { gtMd } = useMedia();
   const navigation = useAppNavigation();
   const routeNavigation = useNavigation();
   const isFocused = useRouteIsFocused();
@@ -586,57 +624,10 @@ function TwapOrderDetailContent({
     effectiveState.parts.map((part) => part.validFrom),
   );
   const orderBadge = getTwapOrderStatusBadgeConfig(displayStatus);
-
-  const networkInfo = networkUtils.getLocalNetworkInfo(order.networkId);
-  const networkName = networkInfo?.name ?? order.networkId;
-
-  const soldFormatted = formatTwapAtomAmount(
-    effectiveState.executedSellAmount,
-    order.fromToken.decimals,
-    6,
-  );
-  const totalFormatted = formatTwapAtomAmount(
-    effectiveState.totalSellAmount,
-    order.fromToken.decimals,
-    6,
-  );
-  const receivedFormatted = formatTwapAtomAmount(
-    effectiveState.executedBuyAmount,
-    order.toToken.decimals,
-    6,
-  );
-
-  const avgPrice = formatTwapAveragePrice({
-    state: effectiveState,
-    fromToken: order.fromToken,
-    toToken: order.toToken,
+  const surplus = formatTwapSurplusPercent(effectiveState);
+  const surplusTitle = intl.formatMessage({
+    id: ETranslations.swap_twap_surplus__title,
   });
-
-  const protection = order.priceProtectionPercent
-    ? `${order.priceProtectionPercent}%`
-    : undefined;
-  const priceBound =
-    !isEnded && gtMd
-      ? formatTwapPriceBound({
-          part: effectiveState,
-          fromToken: order.fromToken,
-          toToken: order.toToken,
-          compact: true,
-        })
-      : undefined;
-
-  const progressBarPercent =
-    effectiveState.numberOfParts > 0
-      ? Math.min(
-          100,
-          Math.round(
-            ((effectiveState.filledParts +
-              (isEnded ? 0 : progress.skippedParts)) /
-              effectiveState.numberOfParts) *
-              100,
-          ),
-        )
-      : 0;
 
   const renderNextPartWarning = () => {
     if (isEnded || !nextPartWarning) return null;
@@ -709,29 +700,15 @@ function TwapOrderDetailContent({
     );
   };
 
-  const renderEndedNotice = () => {
-    if (!isEnded || displayStatus === ESwapTwapOrderStatus.FILLED) {
-      return null;
-    }
+  const renderCancelledNotice = () => {
+    if (displayStatus !== ESwapTwapOrderStatus.CANCELLED) return null;
     const unfilledParts = Math.max(
       1,
       effectiveState.numberOfParts - effectiveState.filledParts,
     );
-    let title: string;
-    if (displayStatus === ESwapTwapOrderStatus.CANCELLED) {
-      title = intl.formatMessage({
-        id: ETranslations.limit_toast_order_cancelled,
-      });
-    } else if (effectiveState.filledParts === 0) {
-      title = intl.formatMessage({
-        id: ETranslations.swap_twap_no_parts_filled__title,
-      });
-    } else {
-      title = intl.formatMessage(
-        { id: ETranslations.swap_twap_parts_skipped__title },
-        { count: unfilledParts },
-      );
-    }
+    const title = intl.formatMessage({
+      id: ETranslations.limit_toast_order_cancelled,
+    });
     const description = intl.formatMessage(
       { id: ETranslations.swap_twap_parts_left_stay__desc },
       { count: unfilledParts },
@@ -796,73 +773,23 @@ function TwapOrderDetailContent({
         })}
       />
       <Page.Body px="$5" pt="$2" pb="$5" gap="$5">
-        <XStack
-          alignItems="center"
-          justifyContent="space-between"
-          gap="$3"
-          minHeight={44}
-          py="$1"
-        >
-          <XStack alignItems="center" gap="$8" flex={1}>
-            <SwapTxHistoryAvatar
-              fromUri={
-                effectiveState.fromTokenInfo?.logoURI ||
-                order.fromToken.logoURI ||
-                ''
-              }
-              toUri={
-                effectiveState.toTokenInfo?.logoURI ||
-                order.toToken.logoURI ||
-                ''
-              }
-              fromSymbol={order.fromToken.symbol}
-              toSymbol={order.toToken.symbol}
-            />
-            <YStack flex={1}>
-              <SizableText size="$bodyLgMedium" color="$text" numberOfLines={1}>
-                {`${order.fromToken.symbol} → ${order.toToken.symbol}`}
-              </SizableText>
-              <SizableText
-                size="$bodyMd"
-                color="$textSubdued"
-                numberOfLines={1}
-              >
-                {networkName}
-              </SizableText>
-            </YStack>
-          </XStack>
-
-          <YStack alignItems="flex-end">
-            <SizableText size="$bodyLgMedium" color="$text" numberOfLines={1}>
-              {gtMd
-                ? `${soldFormatted} / ${totalFormatted} ${order.fromToken.symbol}`
-                : `${soldFormatted} / ${totalFormatted}`}
-            </SizableText>
-            <SizableText size="$bodyMd" color="$textSubdued" numberOfLines={1}>
-              {gtMd
-                ? intl.formatMessage({
-                    id: isEnded
-                      ? ETranslations.swap_twap_sold__title
-                      : ETranslations.swap_twap_sold_so_far__title,
-                  })
-                : intl.formatMessage(
-                    {
-                      id: isEnded
-                        ? ETranslations.swap_twap_token_sold__title
-                        : ETranslations.swap_twap_token_sold_so_far__title,
-                    },
-                    { token: order.fromToken.symbol },
-                  )}
-            </SizableText>
-          </YStack>
-        </XStack>
+        <YStack minHeight={44} py="$1" justifyContent="center">
+          <TwapOrderSummary
+            order={order}
+            state={effectiveState}
+            variant="detail"
+            networkAction={
+              <TwapOrderExplorerButton key={order.id} order={order} />
+            }
+          />
+        </YStack>
 
         {renderNextPartWarning()}
-        {renderEndedNotice()}
+        {renderCancelledNotice()}
 
         <YStack px="$4" py="$3.5" gap="$3" bg="$bgSubdued" borderRadius="$3">
           <XStack alignItems="center" justifyContent="space-between" gap="$2">
-            <SizableText size="$bodyMdMedium" color="$text">
+            <SizableText flex={1} size="$bodyMdMedium" color="$text">
               {isEnded
                 ? intl.formatMessage(
                     { id: ETranslations.swap_twap_parts_filled__desc },
@@ -879,56 +806,97 @@ function TwapOrderDetailContent({
                     },
                   )}
             </SizableText>
-            <Badge badgeSize="sm" badgeType={orderBadge.badgeType}>
-              {intl.formatMessage({ id: orderBadge.labelKey })}
-            </Badge>
+            {orderBadge ? (
+              <Badge badgeSize="sm" badgeType={orderBadge.badgeType}>
+                {intl.formatMessage({ id: orderBadge.labelKey })}
+              </Badge>
+            ) : null}
           </XStack>
 
-          <Progress value={progressBarPercent} size="small" animated={false} />
+          <Progress
+            value={progress.progressPercent}
+            size="small"
+            animated={false}
+          />
 
-          <XStack flexWrap={gtMd ? 'nowrap' : 'wrap'} gap="$3">
-            <TwapStatCell
-              label={intl.formatMessage({
-                id: ETranslations.swap_twap_received__title,
-              })}
-              value={`${receivedFormatted} ${order.toToken.symbol}`}
-              flexBasis={gtMd ? undefined : '47%'}
-            />
-            <TwapStatCell
-              label={intl.formatMessage({
-                id: ETranslations.swap_twap_avg_price__title,
-              })}
-              value={avgPrice ?? '–'}
-              flexBasis={gtMd ? undefined : '47%'}
-            />
-            <TwapStatCell
-              label={intl.formatMessage({
-                id: ETranslations.swap_twap_price_protection__title,
-              })}
-              value={
-                priceBound
-                  ? [protection, priceBound].filter(Boolean).join(' · ')
-                  : (protection ?? '–')
-              }
-              flexBasis={gtMd ? undefined : '47%'}
-            />
-            <TwapStatCell
-              label={intl.formatMessage({
-                id: isEnded
-                  ? ETranslations.swap_twap_ended__title
-                  : ETranslations.swap_twap_next_part__title,
-              })}
-              value={
-                isEnded
-                  ? formatTwapDateTime(effectiveState.endTime)
-                  : formatTwapNextPartCountdown({
-                      intl,
-                      validFromSeconds: progress.nextPartTime,
-                      nowMs,
-                    })
-              }
-              flexBasis={gtMd ? undefined : '47%'}
-            />
+          <XStack flexWrap="wrap" columnGap="$5" rowGap="$3">
+            <YStack flexBasis={244} flexGrow={1} minWidth={0} gap="$3">
+              <TwapAveragePriceCell order={order} state={effectiveState} />
+              <YStack gap="$0.5">
+                <SizableText size="$bodySm" color="$textSubdued">
+                  {intl.formatMessage({
+                    id: ETranslations.swap_twap_price_protection__title,
+                  })}
+                </SizableText>
+                <SizableText size="$bodyMdMedium" color="$text">
+                  {formatTwapPriceBound({
+                    part: effectiveState,
+                    fromToken: order.fromToken,
+                    toToken: order.toToken,
+                  }) ?? '–'}
+                </SizableText>
+              </YStack>
+            </YStack>
+            <YStack
+              flexBasis={180}
+              flexGrow={1}
+              minWidth={0}
+              gap="$3"
+              $md={{
+                flexDirection: 'row',
+                flexWrap: 'wrap',
+                justifyContent: 'space-between',
+              }}
+            >
+              <YStack gap="$0.5">
+                <XStack alignItems="center" gap="$1">
+                  <SizableText
+                    size="$bodySm"
+                    color="$textSubdued"
+                    flexShrink={1}
+                  >
+                    {surplusTitle}
+                  </SizableText>
+                  <Popover.Tooltip
+                    title={surplusTitle}
+                    renderContent={
+                      <YStack p="$5">
+                        <SizableText size="$bodyMd">
+                          {intl.formatMessage({
+                            id: ETranslations.swap_twap_surplus__desc,
+                          })}
+                        </SizableText>
+                      </YStack>
+                    }
+                    placement="top"
+                    iconSize="$3.5"
+                    triggerProps={{
+                      testID: 'swap-twap-detail-surplus-info',
+                      accessibilityLabel: surplusTitle,
+                      size: 'small',
+                    }}
+                  />
+                </XStack>
+                <SizableText
+                  size="$bodyMdMedium"
+                  color={surplus && surplus !== '0%' ? '$textSuccess' : '$text'}
+                >
+                  {surplus ?? '–'}
+                </SizableText>
+              </YStack>
+              <YStack gap="$0.5">
+                <SizableText size="$bodySm" color="$textSubdued">
+                  {intl.formatMessage({
+                    id: ETranslations.tx_confirm_order_valid_until__title,
+                  })}
+                </SizableText>
+                <SizableText size="$bodyMdMedium" color="$text">
+                  {effectiveState.endTime > 0
+                    ? formatDate(new Date(effectiveState.endTime * 1000))
+                    : '–'}
+                </SizableText>
+              </YStack>
+            </YStack>
           </XStack>
         </YStack>
 
@@ -990,7 +958,24 @@ function TwapOrderDetailContent({
         </YStack>
       </Page.Body>
 
-      {!isEnded ? (
+      {isEnded ? (
+        <SwapHistoryFooter
+          canTradeAgain={
+            canTradeAgain &&
+            isSwapTwapSupportedNetwork(
+              swapNetworks.find(
+                (network) => network.networkId === order.fromToken.networkId,
+              ),
+            )
+          }
+          hasSupport
+          tradeAgainTestID="swap-twap-detail-trade-again-btn"
+          onTradeAgain={handleTradeAgain}
+          onSupport={() => {
+            void showIntercom();
+          }}
+        />
+      ) : (
         <Page.Footer>
           <YStack px="$5" pt="$3" pb="$5" gap="$2" width="100%">
             <Button
@@ -1009,22 +994,7 @@ function TwapOrderDetailContent({
             </Button>
           </YStack>
         </Page.Footer>
-      ) : null}
-      {isEnded &&
-      canTradeAgain &&
-      isSwapTwapSupportedNetwork(
-        swapNetworks.find(
-          (network) => network.networkId === order.fromToken.networkId,
-        ),
-      ) ? (
-        <Page.Footer
-          onConfirm={handleTradeAgain}
-          onConfirmText={intl.formatMessage({
-            id: ETranslations.swap_button_trade_again,
-          })}
-          confirmButtonProps={{ testID: 'swap-twap-detail-trade-again-btn' }}
-        />
-      ) : null}
+      )}
     </Page>
   );
 }

@@ -1,0 +1,267 @@
+/** @jest-environment jsdom */
+import type { PropsWithChildren } from 'react';
+
+import { fireEvent, render, screen } from '@testing-library/react';
+
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import {
+  ESwapTwapOrderStatus,
+  ESwapTwapPartStatus,
+  type ISwapTwapLocalOrder,
+} from '@onekeyhq/shared/types/swap/twapTypes';
+
+import { resolveTwapEffectiveOrderState } from '../utils/twapDisplayUtils';
+
+import { TwapOrderList } from './TwapOrderListPanel';
+
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+}));
+jest.mock('@onekeyhq/components', () => {
+  const Box = ({
+    children,
+    onPress,
+  }: PropsWithChildren<{ onPress?: () => void }>) =>
+    onPress ? (
+      <button type="button" onClick={onPress}>
+        {children}
+      </button>
+    ) : (
+      <div>{children}</div>
+    );
+  const Text = ({
+    children,
+    color,
+    numberOfLines,
+    adjustsFontSizeToFit,
+    ellipsizeMode,
+  }: PropsWithChildren<{
+    color?: string;
+    numberOfLines?: number;
+    adjustsFontSizeToFit?: boolean;
+    ellipsizeMode?: string;
+  }>) => (
+    <span
+      data-color={color}
+      data-lines={numberOfLines}
+      data-auto-size={adjustsFontSizeToFit}
+      data-ellipsis={ellipsizeMode}
+    >
+      {children}
+    </span>
+  );
+  return {
+    Badge: Object.assign(Box, { Text }),
+    Heading: Box,
+    Notice: ({ title }: { title: string }) => <div>{title}</div>,
+    Progress: ({ value }: { value: number }) => (
+      <progress max={100} value={value} />
+    ),
+    SizableText: Text,
+    XStack: Box,
+    YStack: Box,
+    useMedia: () => ({ gtMd: false }),
+  };
+});
+jest.mock('../../components/SwapOrdersEmpty', () => ({}));
+jest.mock('../../components/SwapOrderTabsPanel', () => ({}));
+jest.mock('../../components/SwapTxHistoryAvatar', () => ({
+  SwapTxHistoryAvatar: ({
+    fromUri,
+    toUri,
+  }: {
+    fromUri: string;
+    toUri: string;
+  }) => <span>{`${fromUri} / ${toUri}`}</span>,
+}));
+
+const order: ISwapTwapLocalOrder = {
+  id: 'order-1',
+  networkId: 'evm--1',
+  userAddress: '0x1234',
+  twapSalt: 'salt',
+  twapStaticInput: 'input',
+  createTxId: '0xcreate',
+  createdAt: 1_700_000_000_000,
+  fromToken: {
+    networkId: 'evm--1',
+    symbol: 'WETH',
+    decimals: 18,
+    contractAddress: '0x01',
+    logoURI: 'local-weth',
+  },
+  toToken: {
+    networkId: 'evm--1',
+    symbol: 'USDC',
+    decimals: 6,
+    contractAddress: '0x02',
+    logoURI: 'local-usdc',
+  },
+  fromTokenAmount: '0.004',
+  numberOfParts: 2,
+  timeBetweenParts: 3600,
+};
+
+describe('TWAP open orders', () => {
+  it('shows the pair, network and status above progress and keeps the funding warning', () => {
+    const base = { ...order, numberOfParts: 3 };
+    const state = resolveTwapEffectiveOrderState(base);
+    state.parts[0].status = ESwapTwapPartStatus.FILLED;
+    state.parts[1].status = ESwapTwapPartStatus.SKIPPED;
+    state.filledParts = 1;
+    const item = { ...base, lastState: state };
+    const onPress = jest.fn();
+    render(
+      <TwapOrderList
+        type="open"
+        orders={[item]}
+        loading={false}
+        warningsByOrderId={{
+          [item.id]: {
+            kind: 'balance',
+            partNumber: 3,
+            deadline: 1_700_007_200,
+            deficitDisplayAmount: '0.001',
+            plannedDisplayAmount: '0.001333',
+            deficit: '1000000000000000',
+          },
+        }}
+        onOrderPress={onPress}
+      />,
+    );
+    const card = screen.getByRole('button');
+    expect(card.textContent).toBe(
+      [
+        'local-weth / local-usdc',
+        'WETH→USDC',
+        'Ethereum',
+        ETranslations.Limit_order_status_open,
+        ETranslations.swap_page_toast_insufficient_balance_title,
+      ].join(''),
+    );
+    expect(screen.getByRole('progressbar').getAttribute('value')).toBe('67');
+    fireEvent.click(screen.getByText('Ethereum'));
+    expect(onPress).toHaveBeenCalledWith(item);
+  });
+});
+
+describe('TWAP order history', () => {
+  it('keeps long pairs, badges and amounts on one line at their original font size', () => {
+    const item = {
+      ...order,
+      fromToken: { ...order.fromToken, symbol: 'WrappedStETH' },
+      toToken: { ...order.toToken, symbol: 'WrappedBitcoin' },
+      lastState: {
+        ...resolveTwapEffectiveOrderState(order),
+        status: ESwapTwapOrderStatus.PARTIALLY_FILLED,
+        executedSellAmount: '12345678000000000000000000',
+        executedBuyAmount: '987654321000000',
+      },
+    };
+    render(
+      <TwapOrderList
+        type="history"
+        orders={[item]}
+        loading={false}
+        onOrderPress={jest.fn()}
+      />,
+    );
+    for (const value of [
+      'WrappedStETH',
+      'WrappedBitcoin',
+      ETranslations.Limit_order_history_status_partially_filled,
+      '+987,654,321',
+      '-12,345,678',
+    ]) {
+      for (const text of screen.getAllByText(value)) {
+        expect(text.getAttribute('data-lines')).toBe('1');
+        expect(text.getAttribute('data-auto-size')).not.toBe('true');
+        expect(text.getAttribute('data-ellipsis') ?? 'tail').toBe('tail');
+      }
+    }
+  });
+
+  it.each([
+    [
+      ESwapTwapOrderStatus.PARTIALLY_FILLED,
+      ETranslations.Limit_order_history_status_partially_filled,
+      '2000000000000000',
+      '3020014',
+      '-0.002',
+      '+3.02',
+    ],
+    [
+      ESwapTwapOrderStatus.PARTIALLY_FILLED,
+      ETranslations.Limit_order_history_status_partially_filled,
+      '-1000000000000000000',
+      '-1000000',
+      '–',
+      '–',
+    ],
+    [
+      ESwapTwapOrderStatus.FILLED,
+      undefined,
+      '4000000000000000',
+      '6040000',
+      '-0.004',
+      '+6.04',
+    ],
+    [
+      ESwapTwapOrderStatus.EXPIRED,
+      ETranslations.Limit_order_status_expired,
+      '0',
+      '0',
+      '0',
+      '0',
+    ],
+    [
+      ESwapTwapOrderStatus.CANCELLED,
+      ETranslations.Limit_order_status_cancelled,
+      '0',
+      '0',
+      '0',
+      '0',
+    ],
+  ] as const)(
+    'shows the pair, network and executed amounts for a %s order',
+    (status, label, executedSellAmount, executedBuyAmount, sold, received) => {
+      const item = {
+        ...order,
+        lastState: {
+          ...resolveTwapEffectiveOrderState(order),
+          fromTokenInfo: {
+            networkId: order.networkId,
+            logoURI: 'indexed-weth',
+          },
+          status,
+          executedSellAmount,
+          executedBuyAmount,
+        },
+      };
+      const onPress = jest.fn();
+      render(
+        <TwapOrderList
+          type="history"
+          orders={[item]}
+          loading={false}
+          onOrderPress={onPress}
+        />,
+      );
+      expect(screen.getByText('indexed-weth / local-usdc')).toBeTruthy();
+      const arrow = screen.getByText('→');
+      expect(arrow.previousElementSibling?.textContent).toBe('WETH');
+      expect(arrow.nextElementSibling?.textContent).toBe('USDC');
+      expect(arrow.parentElement?.nextElementSibling?.textContent).toBe(label);
+      expect(screen.getByText('Ethereum')).toBeTruthy();
+      const [incoming] = screen.getAllByText(received);
+      expect(incoming.nextElementSibling?.textContent).toBe('USDC');
+      expect(incoming.getAttribute('data-color')).toBe(
+        received.startsWith('+') ? '$textSuccess' : '$textSubdued',
+      );
+      const outgoing = screen.getAllByText(sold).at(-1);
+      expect(outgoing?.nextElementSibling?.textContent).toBe('WETH');
+      fireEvent.click(incoming);
+      expect(onPress).toHaveBeenCalledWith(item);
+    },
+  );
+});

@@ -32,6 +32,8 @@ export function createReferenceLineHoverZone({
 }) {
   const above = zone?.side === 'above';
   const rowHeight = layout.fontSize + 3;
+  const inlineFont = `500 12px ${layout.fontFamily}`;
+  let inlineLayout: ReturnType<typeof getReferenceLabelLayout> | null = null;
   let measured:
     | {
         width: number;
@@ -65,9 +67,14 @@ export function createReferenceLineHoverZone({
     )
       return undefined;
     const textHeight = rows.length * rowHeight - 3;
+    const box = inlineLayout?.box;
+    const sharedColumn = box && rows.some(({ x }) => x < box.x + box.width);
     const top = above
-      ? line - ZONE_LABEL_GAP - textHeight
-      : line + ZONE_LABEL_GAP;
+      ? Math.min(line, sharedColumn ? box.y : line) -
+        ZONE_LABEL_GAP -
+        textHeight
+      : Math.max(line, sharedColumn ? box.y + box.height : line) +
+        ZONE_LABEL_GAP;
     const bottom = top + textHeight;
     const label =
       rows.length && top >= 0 && bottom <= height ? { top, bottom } : undefined;
@@ -78,92 +85,101 @@ export function createReferenceLineHoverZone({
     zOrder: () => 'top',
     renderer: () => ({
       draw(target) {
-        if (zone) {
-          target.useMediaCoordinateSpace(
-            ({ context, mediaSize: { width, height } }) => {
-              const right = Math.min(width, getTailX() ?? 0);
-              if (
-                measured?.right !== right ||
-                measured.width !== width ||
-                measured.height !== height
-              ) {
-                context.save();
-                context.font = `500 ${layout.fontSize}px ${layout.fontFamily}`;
-                const rows = getZoneLabelRows(
-                  zone.label,
-                  0,
-                  right,
-                  (text) => context.measureText(text).width,
-                );
-                context.restore();
-                measured = { width, height, right, rows };
-              }
-            },
-          );
-        }
-        if (inlineLabel && getPointerY() === undefined) {
-          const lineY = getLineY();
-          if (lineY === null) return;
-          target.useMediaCoordinateSpace(({ context, mediaSize }) => {
-            context.save();
-            context.font = `500 12px ${layout.fontFamily}`;
-            const label = getReferenceLabelLayout(
-              getPoints(),
-              { x: 0, ...mediaSize },
-              lineY,
-              inlineLabel.text,
-              (value) => context.measureText(value).width,
-            );
-            if (label) {
-              const { box, rows } = label;
-              context.fillStyle = inlineLabel.backgroundColor;
-              context.beginPath();
-              context.roundRect(
-                box.x,
-                box.y,
-                box.width,
-                box.height,
-                box.radius,
+        target.useMediaCoordinateSpace(({ context, mediaSize }) => {
+          const { width, height } = mediaSize;
+          if (zone) {
+            const right = Math.min(width, getTailX() ?? 0);
+            if (
+              measured?.right !== right ||
+              measured.width !== width ||
+              measured.height !== height
+            ) {
+              context.save();
+              context.font = `500 ${layout.fontSize}px ${layout.fontFamily}`;
+              const rows = getZoneLabelRows(
+                zone.label,
+                0,
+                right,
+                (text) => context.measureText(text).width,
               );
-              context.fill();
-              context.fillStyle = inlineLabel.color;
-              context.textAlign = 'left';
-              context.textBaseline = 'middle';
-              rows.forEach(({ text, x, y }) => context.fillText(text, x, y));
+              context.restore();
+              measured = { width, height, right, rows };
+            }
+          }
+          if (inlineLabel && inlineLayout === null) {
+            const lineY = getLineY();
+            if (lineY !== null) {
+              context.save();
+              context.font = inlineFont;
+              inlineLayout = getReferenceLabelLayout(
+                getPoints(),
+                { x: 0, ...mediaSize },
+                lineY,
+                inlineLabel.text,
+                (value) => context.measureText(value).width,
+              );
+              context.restore();
+            }
+          }
+          const placement = getPlacement();
+          if (zone && placement) {
+            const { line, right, rows, label } = placement;
+            const zoneHeight = above ? line : height - line;
+            context.save();
+            context.fillStyle = color;
+            context.globalAlpha = 0.08;
+            context.fillRect(0, above ? 0 : line, right, zoneHeight);
+            if (label) {
+              context.globalAlpha = 1;
+              context.fillStyle = zone.labelColor;
+              context.font = `500 ${layout.fontSize}px ${layout.fontFamily}`;
+              context.textAlign = 'right';
+              context.textBaseline = 'top';
+              rows.forEach(({ text }, index) =>
+                context.fillText(
+                  text,
+                  right - ZONE_LABEL_GAP,
+                  label.top + index * rowHeight,
+                ),
+              );
             }
             context.restore();
-          });
-          return;
-        }
-        const placement = getPlacement();
-        if (!zone || !placement) return;
-        const { line, right, rows, label } = placement;
-        target.useMediaCoordinateSpace(({ context, mediaSize: { height } }) => {
-          const zoneHeight = above ? line : height - line;
-          context.save();
-          context.fillStyle = color;
-          context.globalAlpha = 0.08;
-          context.fillRect(0, above ? 0 : line, right, zoneHeight);
-          if (label) {
-            context.globalAlpha = 1;
-            context.fillStyle = zone.labelColor;
-            context.font = `500 ${layout.fontSize}px ${layout.fontFamily}`;
-            context.textAlign = 'right';
-            context.textBaseline = 'top';
-            rows.forEach(({ text }, index) =>
-              context.fillText(
-                text,
-                right - ZONE_LABEL_GAP,
-                label.top + index * rowHeight,
-              ),
-            );
           }
-          context.restore();
+          if (inlineLabel && inlineLayout) {
+            context.save();
+            context.font = inlineFont;
+            const { box, rows } = inlineLayout;
+            context.fillStyle = inlineLabel.backgroundColor;
+            context.beginPath();
+            context.roundRect(box.x, box.y, box.width, box.height, box.radius);
+            context.fill();
+            context.fillStyle = inlineLabel.color;
+            context.textAlign = 'left';
+            context.textBaseline = 'middle';
+            rows.forEach(({ text, x, y }) => context.fillText(text, x, y));
+            context.restore();
+          }
         });
       },
     }),
   };
   const views = [view];
-  const primitive: ISeriesPrimitive = { paneViews: () => views };
-  return { primitive, getZoneLabel: () => getPlacement()?.label };
+  const primitive: ISeriesPrimitive = {
+    paneViews: () => views,
+    // Cache the label position across cursor moves until the chart updates.
+    updateAllViews() {
+      inlineLayout = null;
+    },
+  };
+  const getZoneLabel = () => {
+    const label = getPlacement()?.label;
+    const box = inlineLayout?.box;
+    if (!box) return label;
+    const bottom = box.y + box.height;
+    return {
+      top: Math.min(box.y, label?.top ?? box.y),
+      bottom: Math.max(bottom, label?.bottom ?? bottom),
+    };
+  };
+  return { primitive, getZoneLabel };
 }

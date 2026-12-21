@@ -1312,8 +1312,8 @@ describe('LightweightChart', () => {
     };
   }
 
-  it('draws the inline label at the line height and yields to the crosshair', async () => {
-    const { chart, series, move } = await renderCrosshairChart([], {
+  it('keeps the inline label visible and clear of the tooltip on both sides of the line', async () => {
+    const { chart, series, move, onHover } = await renderCrosshairChart([], {
       pulseLastPoint: false,
       referenceLine: {
         price: 15,
@@ -1323,6 +1323,7 @@ describe('LightweightChart', () => {
           color: '#666',
           backgroundColor: '#eee',
         },
+        hoverZone: { side: 'below', label: 'No fills', labelColor: '#666' },
       },
     });
     series.priceToCoordinate.mockImplementation((price) => 250 - price * 10);
@@ -1335,28 +1336,50 @@ describe('LightweightChart', () => {
       beginPath: jest.fn(),
       roundRect: jest.fn(),
       fill: jest.fn(),
-      measureText: () => ({ width: 84 }),
+      fillRect: jest.fn(),
+      measureText: (text: string) => ({ width: text.length * 6 }),
       fillText: jest.fn(),
     };
     const scope = { context, mediaSize: { width: 320, height: 240 } };
-    const view = series.attachPrimitive.mock.calls[0][0].paneViews?.()[0];
-    const draw = () =>
+    const primitive = series.attachPrimitive.mock.calls[0][0];
+    const view = primitive.paneViews?.()[0];
+    const draw = (lineY = 100) => {
+      context.fillText.mockClear();
       view?.renderer()?.draw({
         useMediaCoordinateSpace: (renderPane: (args: typeof scope) => void) =>
           renderPane(scope),
       } as unknown as Parameters<IPrimitivePaneRenderer['draw']>[0]);
+      expect(context.fillText).toHaveBeenCalledWith(
+        'Rate protection',
+        expect.any(Number),
+        lineY,
+      );
+    };
     draw();
-    expect(context.fillText).toHaveBeenCalledWith(
-      'Rate protection',
-      expect.any(Number),
-      100,
-    );
-    move({ point: { x: 45, y: 100 }, seriesData: new Map() });
-    draw();
-    expect(context.fillText).toHaveBeenCalledTimes(1);
+    for (const y of [99, 100, 101]) {
+      move({
+        time: 1,
+        point: { x: 45, y },
+        seriesData: new Map([[series, { value: 10 }]]),
+      });
+      draw();
+      expect(context.fillText).toHaveBeenCalledTimes(y > 100 ? 2 : 1);
+      expect(onHover).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          zoneLabel: { top: 91, bottom: y > 100 ? 117 : 109 },
+        }),
+      );
+    }
+    // A resize can leave both labels in the same column.
+    scope.mediaSize.width = 148;
+    series.priceToCoordinate.mockImplementation((price) => 270 - price * 10);
+    primitive.updateAllViews?.();
+    move({ point: { x: 45, y: 140 }, seriesData: new Map() });
+    draw(120);
+    expect(context.fillText).toHaveBeenCalledWith('No fills', 142, 135);
     move({ seriesData: new Map() });
-    draw();
-    expect(context.fillText).toHaveBeenCalledTimes(2);
+    draw(120);
+    expect(context.fillText).toHaveBeenCalledTimes(1);
   });
 
   it.each(['above', 'below'] as const)(
