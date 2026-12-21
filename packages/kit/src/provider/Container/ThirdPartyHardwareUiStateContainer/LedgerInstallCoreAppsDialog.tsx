@@ -158,6 +158,8 @@ function InstallCoreAppsContent({
       <Button
         testID="ledger-install-core-apps-btn"
         variant="primary"
+        // Same size as other dialogs' footer buttons on phones.
+        $md={{ size: 'large' }}
         loading={installing}
         disabled={installing || !hasSelection}
         onPress={onInstall}

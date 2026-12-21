@@ -40,6 +40,7 @@ import {
   AllWalletsBoundEmpty,
   AllWalletsUnavailableEmpty,
 } from './AllWalletsBoundEmpty';
+import { NoEvmAddressHint } from './NoEvmAddressHint';
 import { NoWalletEmpty } from './NoWalletEmpty';
 import { isBindWindowExpiredError } from './referralBindStatusUtils';
 import { useFetchWalletsWithBoundStatus } from './useFetchWalletsWithBoundStatus';
@@ -219,8 +220,11 @@ export function InviteCodeDialog({
   }, [inviteeDiscount, postConfig]);
 
   const getReferralCodeWalletInfo = useGetReferralCodeWalletInfo();
-  const { walletsWithStatus, isLoading: isLoadingWallets } =
-    useFetchWalletsWithBoundStatus();
+  const {
+    walletsWithStatus,
+    isLoading: isLoadingWallets,
+    refreshWalletsWithStatus,
+  } = useFetchWalletsWithBoundStatus();
 
   // The wallet the user picked; until then, the one the dialog opened with.
   const [pickedWalletId, setSelectedWalletId] = useState<string | undefined>(
@@ -372,13 +376,22 @@ export function InviteCodeDialog({
     });
   }, [isSuggestionVisible]);
 
-  const { result: walletInfo } = usePromiseResult(async () => {
+  const { result: fetchedWalletInfo } = usePromiseResult(async () => {
     const r = await getReferralCodeWalletInfo(selectedWallet?.id);
     if (!r) {
       return null;
     }
     return r;
   }, [selectedWallet?.id, getReferralCodeWalletInfo]);
+  // The checked list carries the account its status was read for, so a wallet
+  // that just got its EVM address can sign as soon as it turns bindable.
+  const selectedEntry = walletsWithStatus?.find(
+    (w) => w.wallet.id === selectedWalletId,
+  );
+  const walletInfo =
+    (selectedEntry && 'walletInfo' in selectedEntry
+      ? selectedEntry.walletInfo
+      : undefined) ?? fetchedWalletInfo;
 
   const { navigationToMessageConfirmAsync } = useSignatureConfirm({
     accountId: walletInfo?.accountId ?? '',
@@ -561,19 +574,16 @@ export function InviteCodeDialog({
               </SizableText>
             );
           }
-          if (isSelectedWalletNoAddress) {
-            // The same notice as anywhere else an address is missing; its
-            // empty {path} leaves a stray space, removed here.
+          if (isSelectedWalletNoAddress && selectedWallet) {
             return (
-              <SizableText size="$bodySm" color="$textSubdued" mt="$1">
-                {intl
-                  .formatMessage(
-                    { id: ETranslations.global_private_key_error },
-                    { network: 'EVM', path: '' },
-                  )
-                  .replace(/\s+(?=[.,。])/g, '')
-                  .replace(/\s{2,}/g, ' ')}
-              </SizableText>
+              <NoEvmAddressHint
+                wallet={selectedWallet}
+                // Not gated on focus: a QR wallet's scan page may still be
+                // closing when the address lands.
+                onCreated={() =>
+                  refreshWalletsWithStatus({ alwaysSetState: true })
+                }
+              />
             );
           }
           if (isSelectedWalletStatusUnknown) {

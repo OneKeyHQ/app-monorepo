@@ -14,14 +14,12 @@ import {
   runAfterActionListClose,
 } from '@onekeyhq/components';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
-import { useAccountSelectorCreateAddress } from '@onekeyhq/kit/src/components/AccountSelector/hooks/useAccountSelectorCreateAddress';
 import { useBotWalletDeactivatedStatus } from '@onekeyhq/kit/src/hooks/useBotWalletDeactivatedStatus';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { showBotWalletDisabledToast } from '@onekeyhq/kit/src/utils/botWalletDisabledToast';
 import { useWalletBoundReferralCode } from '@onekeyhq/kit/src/views/ReferFriends/hooks/useWalletBoundReferralCode';
 import type { IReferralBindDisplayStatus } from '@onekeyhq/kit/src/views/ReferFriends/hooks/useWalletBoundReferralCode/referralBindStatusUtils';
 import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
-import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
@@ -37,14 +35,15 @@ interface IWalletBoundReferralCodeButtonProps {
   >['bindWalletInviteCode'];
 }
 
-function buildButtonState({
+export function buildButtonState({
   displayStatus,
 }: {
   displayStatus: IReferralBindDisplayStatus;
 }) {
   return {
     displayStatus,
-    shouldBound: displayStatus === 'bind',
+    // Without an EVM address the dialog still opens and offers to add it.
+    shouldBound: displayStatus === 'bind' || displayStatus === 'noAddress',
   };
 }
 
@@ -85,7 +84,6 @@ function WalletBoundReferralCodeButtonView({
 }: IWalletBoundReferralCodeButtonProps) {
   const intl = useIntl();
   const { getReferralCodeBindDisplayStatus } = useWalletBoundReferralCode();
-  const { createAddress } = useAccountSelectorCreateAddress();
   const isHdOrHwWallet =
     accountUtils.isHdWallet({ walletId: wallet?.id }) ||
     (accountUtils.isHwWallet({ walletId: wallet?.id }) &&
@@ -151,29 +149,12 @@ function WalletBoundReferralCodeButtonView({
       }
       isOpeningRef.current = true;
       try {
-        await runAfterActionListClose(close, async () => {
+        await runAfterActionListClose(close, () => {
           if (isReferralBlocked) {
             showBotWalletDisabledToast('referral');
             return;
           }
-          // Third-party hardware without an EVM address: create it with the
-          // usual create-address flow (the device asks for its Ethereum app),
-          // then bind. Device errors are shown by that flow.
-          if (isNoAddress && wallet) {
-            const created = await createAddress({
-              num: 0,
-              account: {
-                walletId: wallet.id,
-                networkId: getNetworkIdsMap().eth,
-                // No id: creates account #1 (index 0) even if it was removed.
-                indexedAccountId: undefined,
-                deriveType: 'default',
-              },
-            }).catch(() => undefined);
-            if (!created?.accounts.length) {
-              return;
-            }
-          } else if (!shouldBoundReferralCode) {
+          if (!shouldBoundReferralCode) {
             return;
           }
           bindWalletInviteCode({
@@ -191,8 +172,6 @@ function WalletBoundReferralCodeButtonView({
     },
     [
       isReferralBlocked,
-      isNoAddress,
-      createAddress,
       shouldBoundReferralCode,
       wallet,
       bindWalletInviteCode,
@@ -241,9 +220,7 @@ function WalletBoundReferralCodeButtonView({
       // For deactivated bot wallets we keep the item interactive so
       // handlePress can surface the disabled-bot-wallet toast (ActionList.Item
       // suppresses onPress when `disabled` is true).
-      disabled={Boolean(
-        !shouldBoundReferralCode && !isReferralBlocked && !isNoAddress,
-      )}
+      disabled={Boolean(!shouldBoundReferralCode && !isReferralBlocked)}
       extraInteractiveWhenDisabled={Boolean(isNotBindable)}
     />
   );
