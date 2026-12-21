@@ -559,6 +559,7 @@ const mockDrawingTools: ITradingViewNativeMultiChartControlsSlot['drawingTools']
   {
     container: null,
     isCollapsed: false,
+    isToggleOver: false,
     onCollapsedChange: () => {},
     getCollapseGain: () => 0,
   };

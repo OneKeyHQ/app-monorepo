@@ -433,6 +433,16 @@ function getCellRect(
 }
 
 /** Panel rectangles as fractions of the grid, in panel order. */
+/** Whether the panel stands in the bottom left corner of the grid. */
+export function isTradingViewNativeMultiChartCornerPanel(
+  preset: ITradingViewNativeMultiChartPreset,
+  index: number,
+): boolean {
+  const { cells, rows } = PRESET_DEFINITIONS[preset];
+  const item = cells[index];
+  return item?.column === 0 && item.row + item.rowSpan === rows;
+}
+
 export function getTradingViewNativeMultiChartRects(
   preset: ITradingViewNativeMultiChartPreset,
   sizes: ITradingViewNativeMultiChartSizes,
