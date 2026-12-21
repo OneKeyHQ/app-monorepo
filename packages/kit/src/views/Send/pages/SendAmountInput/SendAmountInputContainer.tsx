@@ -3229,7 +3229,6 @@ function SendAmountInputContainer({
   const isHexTxMessage = parsedTxMessage.format === ESendTxMessageFormat.Hex;
   const isInvalidHexTxMessage =
     parsedTxMessage.format === ESendTxMessageFormat.InvalidHex;
-  const txMessageOtherFormat = getSendTxMessageOtherFormat(parsedTxMessage);
 
   const displayTxMessageForm = useMemo(() => {
     if (starknetPrivacyKind || sendMode !== ESendMode.PUBLIC) return false;
@@ -3298,24 +3297,37 @@ function SendAmountInputContainer({
     txMessage,
   ]);
 
-  const txMessageViewActionLabel = useMemo(() => {
-    if (!txMessage) return '';
-    return intl.formatMessage(
-      { id: ETranslations.view_format__action },
-      {
-        format: isHexTxMessage
-          ? 'UTF-8'
-          : intl.formatMessage({ id: ETranslations.raw_data__title }),
-      },
-    );
-  }, [intl, isHexTxMessage, txMessage]);
+  const getTxMessageViewActionLabel = useCallback(
+    (isHex: boolean) =>
+      intl.formatMessage(
+        { id: ETranslations.view_format__action },
+        {
+          format: isHex
+            ? 'UTF-8'
+            : intl.formatMessage({ id: ETranslations.raw_data__title }),
+        },
+      ),
+    [intl],
+  );
+  const txMessageViewActionLabel = txMessage
+    ? getTxMessageViewActionLabel(isHexTxMessage)
+    : '';
 
   const showTxMessageRawData = useCallback(() => {
     if (!txMessage) return;
     void (async () => {
+      // Opening the dialog takes the focus from the input, which commits a
+      // composing message. Show the committed one, read as Preview sends it.
+      await commitTxMessageComposition(() => form.getValues('txMessage'));
       await dismissAmountInputKeyboardBeforeOverlayOpen();
+      const committedTxMessage = parseSendTxMessage({
+        message: form.getValues('txMessage'),
+        isHexOnly: recipientIsContract,
+      });
       Dialog.show({
-        title: txMessageViewActionLabel,
+        title: getTxMessageViewActionLabel(
+          committedTxMessage.format === ESendTxMessageFormat.Hex,
+        ),
         renderContent: (
           <ScrollView maxHeight="$96">
             <SizableText
@@ -3326,7 +3338,7 @@ function SendAmountInputContainer({
                 platformEnv.isNative ? undefined : { wordBreak: 'break-all' }
               }
             >
-              {txMessageOtherFormat}
+              {getSendTxMessageOtherFormat(committedTxMessage)}
             </SizableText>
           </ScrollView>
         ),
@@ -3335,11 +3347,13 @@ function SendAmountInputContainer({
       });
     })();
   }, [
+    commitTxMessageComposition,
     dismissAmountInputKeyboardBeforeOverlayOpen,
+    form,
+    getTxMessageViewActionLabel,
     intl,
+    recipientIsContract,
     txMessage,
-    txMessageOtherFormat,
-    txMessageViewActionLabel,
   ]);
 
   const showTxMessageFaq = useCallback(() => {

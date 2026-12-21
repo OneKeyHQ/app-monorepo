@@ -179,6 +179,14 @@ describe('getSendTxMessageOtherFormat', () => {
     ).toBe('0x363636');
   });
 
+  it('keeps a U+2006 that the user entered in the data it shows', () => {
+    expect(
+      getSendTxMessageOtherFormat(
+        parseSendTxMessage({ message: 'ni\u2006hao' }),
+      ),
+    ).toBe('0x6e69e2808668616f');
+  });
+
   it('decodes raw data that the pinyin keyboard is still composing', () => {
     expect(
       getSendTxMessageOtherFormat(
