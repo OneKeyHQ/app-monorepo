@@ -26,6 +26,9 @@ export const ACCOUNT_TOKEN_SEARCH_REQUEST_PATH =
 const RESTRICTED_NETWORK_LOG_ROUTES = [
   TOKEN_DETAIL_REQUEST_PATH,
   ACCOUNT_TOKEN_SEARCH_REQUEST_PATH,
+  // The address check: "Look up by address" in universal search posts 32-byte
+  // hex, which may be a private key, to it.
+  '/wallet/v1/account/validate-address-batch',
 ];
 
 // The route ends the path or comes before `/`, `?` or `#`.

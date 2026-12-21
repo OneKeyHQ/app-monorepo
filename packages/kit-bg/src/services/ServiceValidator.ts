@@ -157,7 +157,8 @@ class ServiceValidator extends ServiceBase {
   async validateAddressBatch(params: {
     networkIdList: string[];
     accountAddress: string;
-    // For an address that code supplies, never for typed text.
+    // For an address that code supplies or a press asks to look up, never for
+    // text as it is typed.
     allowHex64Address?: boolean;
   }): Promise<{ isValid: boolean; networkIds: string[] }> {
     // Search text that is a wallet credential stays on the device: only the

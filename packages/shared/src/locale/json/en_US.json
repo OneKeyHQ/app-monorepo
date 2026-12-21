@@ -7268,6 +7268,8 @@
   "tx_history_payment_id__title": "Payment ID",
   "tx_history_preimage__title": "Preimage",
   "universal_search_entry_placeholder__title": "Token / stock / address",
+  "universal_search_look_up_by_address__action": "Look up by address",
+  "universal_search_not_searched__desc": "This may be a private key, so it wasn't searched.",
   "update.install_and_restart": "Install and restart",
   "update.new_update_downloaded": "A new update has been downloaded. Would you like to install and restart the app now?",
   "update.all_other_apps_closed": "All other OneKey Apps and web upgrade tools are closed.",

@@ -7268,6 +7268,8 @@
   "tx_history_payment_id__title": "Payment ID",
   "tx_history_preimage__title": "Preimage",
   "universal_search_entry_placeholder__title": "Token / cổ phiếu / địa chỉ",
+  "universal_search_look_up_by_address__action": "Tra cứu theo địa chỉ",
+  "universal_search_not_searched__desc": "Đây có thể là khóa riêng tư nên chưa được tìm kiếm.",
   "update.install_and_restart": "Cài đặt và khởi động lại",
   "update.new_update_downloaded": "Một bản cập nhật mới đã được tải về. Bạn có muốn cài đặt và khởi động lại ứng dụng ngay bây giờ không?",
   "update.all_other_apps_closed": "Tất cả các ứng dụng OneKey khác và công cụ nâng cấp web đều đã được đóng.",

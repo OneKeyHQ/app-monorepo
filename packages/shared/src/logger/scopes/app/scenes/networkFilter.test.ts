@@ -29,6 +29,12 @@ describe('getRestrictedNetworkLogRoute', () => {
     expect(getRestrictedNetworkLogRoute(path)).toBeUndefined();
   });
 
+  it('restricts the batch address check, which can carry 32-byte hex', () => {
+    const route = '/wallet/v1/account/validate-address-batch';
+    expect(getRestrictedNetworkLogRoute(`https://a.test${route}`)).toBe(route);
+    expect(getRestrictedNetworkLogRoute(route.slice(0, -6))).toBeUndefined();
+  });
+
   it('restricts nothing without a path', () => {
     expect(getRestrictedNetworkLogRoute()).toBeUndefined();
   });

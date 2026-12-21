@@ -25,6 +25,7 @@ import {
   SizableText,
   Skeleton,
   Stack,
+  Toast,
   View,
   XStack,
   YStack,
@@ -77,6 +78,7 @@ import type {
 } from '@onekeyhq/shared/src/routes/universalSearch';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { isMarketSearchStockListing } from '@onekeyhq/shared/src/utils/marketSearchStock';
+import { isHex64KeyFormat } from '@onekeyhq/shared/src/utils/privateKeyFormatUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
@@ -112,6 +114,7 @@ import {
   UniversalSearchSettingsItem,
   UniversalSearchV2MarketTokenItem,
 } from '../components/SearchResultItems';
+import { UniversalSearchAddressLookup } from '../components/UniversalSearchAddressLookup';
 import {
   UniversalSearchStockTab,
   UniversalSearchTokenTab,
@@ -1092,6 +1095,50 @@ export function UniversalSearch({
     [handleTextChange],
   );
 
+  // The run whose "Look up by address" row was pressed, and whether its
+  // address check found nothing.
+  const [addressLookup, setAddressLookup] = useState<{
+    run: number;
+    isEmpty?: boolean;
+  }>();
+  // Only a press on the row runs this. The text was withheld as a possible
+  // private key, so nothing here logs it or saves it to recent searches.
+  const handleAddressLookUp = useCallback(async () => {
+    const input = searchInputRef.current;
+    const run = searchRunRef.current;
+    // An answer for text that changed after the press is dropped.
+    const isStale = () =>
+      run !== searchRunRef.current || input !== searchInputRef.current;
+    setAddressLookup({ run });
+    try {
+      const result =
+        await backgroundApiProxy.serviceUniversalSearch.searchUrlAccount({
+          input,
+          networkId: activeAccount?.network?.id,
+          isHex64AddressLookup: true,
+        });
+      if (isStale()) return;
+      setSections(
+        buildSearchResultSections({
+          result: { [EUniversalSearchType.Address]: result },
+          input,
+        }),
+      );
+      setAddressLookup({ run, isEmpty: true });
+    } catch {
+      if (isStale()) return;
+      setAddressLookup(undefined);
+      Toast.error({
+        title: intl.formatMessage({
+          id: ETranslations.token_selector_search_failed__title,
+        }),
+        message: intl.formatMessage({
+          id: ETranslations.token_selector_search_failed__desc,
+        }),
+      });
+    }
+  }, [activeAccount?.network?.id, buildSearchResultSections, intl]);
+
   const filterSections = useMemo(() => {
     if (isInAllTab) {
       const sectionsWithSliceData = displaySections.map((i) => ({
@@ -1642,6 +1689,23 @@ export function UniversalSearch({
       }
 
       case ESearchStatus.done: {
+        // Bare 32-byte hex that matched nothing on the device offers a lookup
+        // by address in place of the empty state, until that finds nothing.
+        const lookupAddress = searchValue.trim();
+        const isAddressLookupRun = addressLookup?.run === searchRun;
+        const emptyComponent =
+          !isTravelMode &&
+          effectiveDeferredTypes.includes(EUniversalSearchType.Address) &&
+          isHex64KeyFormat(lookupAddress) &&
+          !(isAddressLookupRun && addressLookup?.isEmpty) ? (
+            <UniversalSearchAddressLookup
+              address={lookupAddress}
+              isLookingUp={isAddressLookupRun}
+              onLookUp={handleAddressLookUp}
+            />
+          ) : (
+            noResultsComponent
+          );
         let content: ReactNode;
         if (isMarketSearch && isInStocksTab && stockResult.items.length > 0) {
           content = !useMobileListOwner ? (
@@ -1714,7 +1778,7 @@ export function UniversalSearch({
               sections={filterSections}
               renderSectionHeader={renderSectionHeader}
               renderSectionFooter={renderSectionFooter}
-              ListEmptyComponent={noResultsComponent}
+              ListEmptyComponent={emptyComponent}
               renderItem={renderItem}
               keyExtractor={keyExtractor}
               estimatedItemSize="$16"
@@ -1788,6 +1852,11 @@ export function UniversalSearch({
     initialTabName,
     tabTitles,
     customerSupportSection,
+    searchValue,
+    addressLookup,
+    searchRun,
+    effectiveDeferredTypes,
+    handleAddressLookUp,
   ]);
 
   return (

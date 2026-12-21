@@ -178,4 +178,35 @@ describe('universal address search', () => {
     });
     expect(result.items).toMatchObject([{ payload: { network: ETH } }]);
   });
+
+  test('asks every network for the bare 32-byte hex of a "Look up by address" press', async () => {
+    const { service, validateAddressBatch } = makeService({
+      networks: [NEO, TRON],
+    });
+    // secp256k1 private key 1: public, and the shape of an Aptos address.
+    const lookup = {
+      input: `0x${'0'.repeat(63)}1`,
+      isHex64AddressLookup: true,
+    };
+    const result = await service.searchUrlAccount(lookup);
+    expect(validateAddressBatch).toHaveBeenLastCalledWith({
+      networkIdList: [NEO.id, TRON.id],
+      accountAddress: lookup.input,
+      allowHex64Address: true,
+    });
+    expect(result.items).toMatchObject([
+      { payload: { network: NEO } },
+      { payload: { network: TRON } },
+    ]);
+    // Any other text keeps the indexed networks, whatever the caller sets.
+    await service.searchUrlAccount({ ...lookup, input: TRON_ADDRESS });
+    expect(validateAddressBatch).toHaveBeenLastCalledWith({
+      networkIdList: [TRON.id],
+      accountAddress: TRON_ADDRESS,
+      allowHex64Address: false,
+    });
+    // A failed check reaches the caller, which offers the row again.
+    validateAddressBatch.mockRejectedValue(new Error('offline'));
+    await expect(service.searchUrlAccount(lookup)).rejects.toThrow('offline');
+  });
 });

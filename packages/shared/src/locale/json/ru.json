@@ -7268,6 +7268,8 @@
   "tx_history_payment_id__title": "Payment ID",
   "tx_history_preimage__title": "Прообраз",
   "universal_search_entry_placeholder__title": "Токен / акция / адрес",
+  "universal_search_look_up_by_address__action": "Найти по адресу",
+  "universal_search_not_searched__desc": "Это может быть приватный ключ, поэтому поиск не выполнялся.",
   "update.install_and_restart": "Установить и перезагрузить",
   "update.new_update_downloaded": "Было загружено новое обновление. Хотите установить его и перезапустить приложение сейчас?",
   "update.all_other_apps_closed": "Все остальные приложения OneKey и инструменты для веб-обновления закрыты.",

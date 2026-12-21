@@ -26,6 +26,7 @@ import {
   isPerpsUniverseCacheComplete,
 } from '@onekeyhq/shared/src/utils/perpsDexUtils';
 import { matchesTokenSearchAlias } from '@onekeyhq/shared/src/utils/perpsUtils';
+import { isHex64KeyFormat } from '@onekeyhq/shared/src/utils/privateKeyFormatUtils';
 import {
   PROMISE_CONCURRENCY_LIMIT,
   promiseAllSettledEnhanced,
@@ -1165,17 +1166,23 @@ class ServiceUniversalSearch extends ServiceBase {
   async searchUrlAccount({
     input,
     networkId,
+    isHex64AddressLookup,
   }: {
     input: string;
     networkId?: string;
+    // Set by a press on "Look up by address" in universal search, never while
+    // text is typed: bare 32-byte hex is then checked as an address, and on
+    // every network, since no indexed network takes that format.
+    isHex64AddressLookup?: boolean;
   }): Promise<IUniversalSearchSingleResult> {
     const { serviceValidator } = this.backgroundApi;
     const trimmedInput = input.trim();
+    const isLookup = !!isHex64AddressLookup && isHex64KeyFormat(trimmedInput);
 
     // Step 1: Get indexed networks and batch validate
     const networkIdList = await this.getUniversalValidateNetworkIds({
       networkId,
-      indexedOnly: true,
+      indexedOnly: !isLookup,
     });
     if (!networkIdList.length) {
       return { items: [] } as IUniversalSearchSingleResult;
@@ -1183,6 +1190,7 @@ class ServiceUniversalSearch extends ServiceBase {
     const batchValidateResult = await serviceValidator.validateAddressBatch({
       networkIdList,
       accountAddress: trimmedInput,
+      allowHex64Address: isLookup,
     });
 
     if (!batchValidateResult.isValid) {

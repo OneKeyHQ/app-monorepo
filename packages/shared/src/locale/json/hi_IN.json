@@ -7268,6 +7268,8 @@
   "tx_history_payment_id__title": "Payment ID",
   "tx_history_preimage__title": "प्रीइमेज",
   "universal_search_entry_placeholder__title": "टोकन / शेयर / पता",
+  "universal_search_look_up_by_address__action": "एड्रेस से खोजें",
+  "universal_search_not_searched__desc": "यह निजी कुंजी हो सकती है, इसलिए इसे खोजा नहीं गया।",
   "update.install_and_restart": "स्थापित करें और पुनः आरंभ करें",
   "update.new_update_downloaded": "एक नया अपडेट डाउनलोड किया गया है। क्या आप अब ऐप को इंस्टॉल करके पुनः आरंभ करना चाहेंगे?",
   "update.all_other_apps_closed": "अन्य सभी OneKey ऐप्स और वेब अपग्रेड उपकरण बंद हैं।",
