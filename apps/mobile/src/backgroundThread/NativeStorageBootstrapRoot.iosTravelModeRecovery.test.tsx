@@ -4,6 +4,8 @@ import type { ReactNode } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+
 const mockBootstrapNativeStorage = jest.fn<
   Promise<void>,
   [{ force?: boolean }]
@@ -13,9 +15,18 @@ const mockCallNativeStorage = jest.fn<Promise<void>, [unknown]>(
   async () => undefined,
 );
 const mockAppRestart = jest.fn<Promise<void>, [unknown]>(async () => undefined);
-const mockForceDisableTravelModeForRecovery = jest.fn<Promise<boolean>, []>(
-  async () => false,
-);
+const mockClearPendingTravelModeLaunchEpochForRecovery = jest.fn<
+  Promise<boolean>,
+  []
+>(async () => false);
+const mockLegacyForceDisableTravelModeForRecovery = jest.fn<
+  Promise<boolean>,
+  []
+>(async () => {
+  throw new OneKeyLocalError(
+    'Legacy forceDisableTravelModeForRecovery must not be called',
+  );
+});
 const mockInitializeJotaiFromBackground = jest.fn(async () => undefined);
 
 jest.mock('@onekeyhq/shared/src/modules3rdParty/appRestart', () => ({
@@ -32,8 +43,10 @@ jest.mock('@onekeyhq/shared/src/travelMode', () => ({
 }));
 
 jest.mock('@onekeyhq/shared/src/travelMode/nativeLaunchEpoch', () => ({
+  clearPendingTravelModeLaunchEpochForRecovery: () =>
+    mockClearPendingTravelModeLaunchEpochForRecovery(),
   forceDisableTravelModeForRecovery: () =>
-    mockForceDisableTravelModeForRecovery(),
+    mockLegacyForceDisableTravelModeForRecovery(),
 }));
 
 jest.mock(
@@ -112,10 +125,11 @@ const { NativeStorageBootstrapRoot } =
 describe('NativeStorageBootstrapRoot iOS Travel Mode recovery', () => {
   beforeEach(() => {
     mockAppRestart.mockClear();
-    mockForceDisableTravelModeForRecovery.mockClear();
+    mockClearPendingTravelModeLaunchEpochForRecovery.mockClear();
+    mockLegacyForceDisableTravelModeForRecovery.mockClear();
   });
 
-  it('uses iOS pending-epoch reason on retry restart and preserves retry/restart paths', async () => {
+  it('uses safe clearPendingForRecovery and pending-epoch reason on retry restart and preserves retry/restart paths', async () => {
     render(<NativeStorageBootstrapRoot />);
 
     await act(async () => {
@@ -126,30 +140,40 @@ describe('NativeStorageBootstrapRoot iOS Travel Mode recovery', () => {
 
     expect(screen.getByTestId('native-storage-migration-retry')).toBeTruthy();
 
-    // No pending epoch on iOS: bridge resolves false, retries bootstrap without restart.
-    mockForceDisableTravelModeForRecovery.mockResolvedValueOnce(false);
+    // No pending epoch: bridge resolves false, retries bootstrap without restart.
+    mockClearPendingTravelModeLaunchEpochForRecovery.mockResolvedValueOnce(
+      false,
+    );
     fireEvent.click(screen.getByTestId('native-storage-migration-retry'));
     await act(async () => {
       for (let i = 0; i < 6; i += 1) {
         await Promise.resolve();
       }
     });
-    expect(mockForceDisableTravelModeForRecovery).toHaveBeenCalledTimes(1);
+    expect(
+      mockClearPendingTravelModeLaunchEpochForRecovery,
+    ).toHaveBeenCalledTimes(1);
+    expect(mockLegacyForceDisableTravelModeForRecovery).not.toHaveBeenCalled();
     expect(mockAppRestart).not.toHaveBeenCalled();
     expect(mockBootstrapNativeStorage.mock.calls).toEqual([
       [{ force: false }],
       [{ force: true }],
     ]);
 
-    // Pending epoch cleared on iOS: bridge resolves true, restarts with iOS-accurate reason.
-    mockForceDisableTravelModeForRecovery.mockResolvedValueOnce(true);
+    // Pending epoch cleared: bridge resolves true, restarts with pending-epoch-cleared reason.
+    mockClearPendingTravelModeLaunchEpochForRecovery.mockResolvedValueOnce(
+      true,
+    );
     fireEvent.click(screen.getByTestId('native-storage-migration-retry'));
     await act(async () => {
       for (let i = 0; i < 6; i += 1) {
         await Promise.resolve();
       }
     });
-    expect(mockForceDisableTravelModeForRecovery).toHaveBeenCalledTimes(2);
+    expect(
+      mockClearPendingTravelModeLaunchEpochForRecovery,
+    ).toHaveBeenCalledTimes(2);
+    expect(mockLegacyForceDisableTravelModeForRecovery).not.toHaveBeenCalled();
     expect(mockAppRestart).toHaveBeenCalledTimes(1);
     expect(mockAppRestart).toHaveBeenLastCalledWith({
       mode: 'all',
@@ -157,7 +181,7 @@ describe('NativeStorageBootstrapRoot iOS Travel Mode recovery', () => {
     });
 
     // Explicit Restart App still clears pending epoch best-effort before restarting.
-    mockForceDisableTravelModeForRecovery.mockRejectedValueOnce(
+    mockClearPendingTravelModeLaunchEpochForRecovery.mockRejectedValueOnce(
       new Error('Travel Mode pending launch epoch clear failed'),
     );
     fireEvent.click(screen.getByTestId('native-storage-bootstrap-restart-app'));
@@ -166,7 +190,10 @@ describe('NativeStorageBootstrapRoot iOS Travel Mode recovery', () => {
         await Promise.resolve();
       }
     });
-    expect(mockForceDisableTravelModeForRecovery).toHaveBeenCalledTimes(3);
+    expect(
+      mockClearPendingTravelModeLaunchEpochForRecovery,
+    ).toHaveBeenCalledTimes(3);
+    expect(mockLegacyForceDisableTravelModeForRecovery).not.toHaveBeenCalled();
     expect(mockAppRestart).toHaveBeenCalledTimes(2);
     expect(mockAppRestart).toHaveBeenLastCalledWith({
       mode: 'all',

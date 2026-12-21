@@ -1729,9 +1729,15 @@ final class BootRecoveryStateMachine {
   /// stability window without creating a new attempt or marking `.interrupted`.
   func onWillResignActive() {
     let now = monotonicNow()
-    if isForegroundActive,
-       currentRecord.phase == .foregroundBooting,
-       let activeStart = activeSegmentStartMonotonic {
+    if isPendingVerifiedHealthyProofCurrent() {
+      // UI was already verified healthy and was only retrying a failed ledger write.
+      // Reset accumulated hang time before invalidating the proof so subsequent
+      // `onDidEnterBackground()` or `onForegroundActive()` cannot falsely charge a hang,
+      // while preserving the durable phase and failure count until a fresh write succeeds.
+      resetHangBudgetForInvalidatedHealthyProof(now: now, keepActiveSegmentRunning: false)
+    } else if isForegroundActive,
+              currentRecord.phase == .foregroundBooting,
+              let activeStart = activeSegmentStartMonotonic {
       accumulatedActiveHangSeconds += max(0, now - activeStart)
     }
     if isForegroundActive,
@@ -1792,10 +1798,15 @@ final class BootRecoveryStateMachine {
 
   /// Updates whether the active foreground window/root surface is natively visible and laid out.
   func onNativeWindowSurfaceUpdated(hasValidNativeSurface: Bool) {
+    let now = monotonicNow()
+    let hadCurrentHealthyProof = !hasValidNativeSurface && isPendingVerifiedHealthyProofCurrent()
     self.hasNativeWindowSurface = hasValidNativeSurface
     if hasValidNativeSurface {
-      maybeStartStabilityWindow(now: monotonicNow())
+      maybeStartStabilityWindow(now: now)
     } else {
+      if hadCurrentHealthyProof {
+        resetHangBudgetForInvalidatedHealthyProof(now: now, keepActiveSegmentRunning: true)
+      }
       invalidateStabilityWindow()
     }
   }
@@ -1927,9 +1938,19 @@ final class BootRecoveryStateMachine {
       return false
     }
 
+    let hadCurrentHealthyProofForToken =
+      isPendingVerifiedHealthyProofCurrent() &&
+      pendingVerifiedHealthyProof?.verifiedSourceToken == token
+
     revokedMainUIReadyTokens.insert(token)
     let removedSource = activeMainUIReadyTokens.removeValue(forKey: token)
     if pendingVerifiedHealthyProof?.verifiedSourceToken == token {
+      if hadCurrentHealthyProofForToken {
+        resetHangBudgetForInvalidatedHealthyProof(
+          now: monotonicNow(),
+          keepActiveSegmentRunning: true
+        )
+      }
       pendingVerifiedHealthyProof = nil
       log("healthy_persist_proof invalidated: revoked_token token=\(token) gen=\(runtimeGeneration)")
     }
@@ -2009,8 +2030,15 @@ final class BootRecoveryStateMachine {
       return false
     }
 
+    let hadCurrentHealthyProof = !hasNativeWindowSurface && isPendingVerifiedHealthyProofCurrent()
     self.hasNativeWindowSurface = hasNativeWindowSurface
     guard hasNativeWindowSurface else {
+      if hadCurrentHealthyProof {
+        resetHangBudgetForInvalidatedHealthyProof(
+          now: monotonicNow(),
+          keepActiveSegmentRunning: true
+        )
+      }
       invalidateStabilityWindow()
       log("stability_probe_ack rejected: missing_native_surface token=\(token)")
       return false
@@ -2455,6 +2483,20 @@ final class BootRecoveryStateMachine {
     pendingStabilityChallenge = nil
     pendingVerifiedHealthyProof = nil
     navigationHandoffCandidate = nil
+  }
+
+  private func resetHangBudgetForInvalidatedHealthyProof(
+    now: TimeInterval,
+    keepActiveSegmentRunning: Bool
+  ) {
+    accumulatedActiveHangSeconds = 0
+    if keepActiveSegmentRunning,
+       isForegroundActive,
+       currentRecord.phase == .foregroundBooting {
+      activeSegmentStartMonotonic = now
+    } else {
+      activeSegmentStartMonotonic = nil
+    }
   }
 
   private func isPendingVerifiedHealthyProofCurrent() -> Bool {

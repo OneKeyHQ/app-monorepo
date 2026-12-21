@@ -209,11 +209,8 @@ RCT_REMAP_METHOD(prepareRestart,
   }
 }
 
-// Legacy OTA bridge method name preserved for JS compatibility. On iOS, recovery
-// clears only pending launch-epoch metadata and never mutates the persisted
-// Travel Mode control record, verifyString, or alternate app icon.
-RCT_REMAP_METHOD(forceDisableForRecovery,
-                 forceDisableForRecoveryWithResolver:(RCTPromiseResolveBlock)resolve
+RCT_REMAP_METHOD(clearPendingForRecovery,
+                 clearPendingForRecoveryWithResolver:(RCTPromiseResolveBlock)resolve
                  rejecter:(RCTPromiseRejectBlock)reject)
 {
   BOOL didClearPending = NO;
@@ -222,6 +219,16 @@ RCT_REMAP_METHOD(forceDisableForRecovery,
     return;
   }
   resolve(@(didClearPending));
+}
+
+// Legacy OTA bridge method name preserved as a safe alias for compatibility.
+// On iOS, recovery clears only pending launch-epoch metadata and never mutates
+// the persisted Travel Mode control record, verifyString, or alternate app icon.
+RCT_REMAP_METHOD(forceDisableForRecovery,
+                 forceDisableForRecoveryWithResolver:(RCTPromiseResolveBlock)resolve
+                 rejecter:(RCTPromiseRejectBlock)reject)
+{
+  [self clearPendingForRecoveryWithResolver:resolve rejecter:reject];
 }
 
 RCT_REMAP_METHOD(acknowledgeRuntimeLaunch,

@@ -515,13 +515,14 @@ class SceneDelegate: ExpoAppSceneDelegate {
     }
 
     // Record foreground intent BEFORE any potentially synchronous cold-link/subscriber
-    // dispatch or RN surface initialization, ONLY when the scene connection is reliably
-    // foreground (never treating ambiguous unattached/background or ActivePrewarm as foreground).
-    let isPrewarm = ProcessInfo.processInfo.environment["ActivePrewarm"] == "1"
+    // dispatch or RN surface initialization, ONLY when the scene connection already
+    // proves foreground activation (`.foregroundActive` / `.foregroundInactive`), even
+    // if iOS originally prewarmed this process (`ActivePrewarm=1` remains set in process
+    // env after the user opens the app). Keep ambiguous `.unattached` / `.background`
+    // scene connections neutral until `sceneWillEnterForeground` / `sceneDidBecomeActive`.
     let hasProvenForegroundActivation =
-      !isPrewarm &&
-      (windowScene.activationState == .foregroundActive ||
-        windowScene.activationState == .foregroundInactive)
+      windowScene.activationState == .foregroundActive ||
+      windowScene.activationState == .foregroundInactive
     if hasProvenForegroundActivation {
       let resolution = BootRecoveryCoordinator.shared.handleForegroundIntent()
       if case .showRecovery = resolution {

@@ -11,9 +11,10 @@ const mockBootstrapNativeStorage = jest.fn(async () => undefined);
 const mockCompleteRuntimeLaunchAcknowledgement = jest.fn(async () => false);
 const mockHideNativeStorageBootstrapSplash = jest.fn();
 const mockInitializeJotaiFromBackground = jest.fn(async () => undefined);
-const mockForceDisableTravelModeForRecovery = jest.fn<Promise<boolean>, []>(
-  async () => false,
-);
+const mockClearPendingTravelModeLaunchEpochForRecovery = jest.fn<
+  Promise<boolean>,
+  []
+>(async () => false);
 
 jest.mock('@onekeyhq/shared/src/modules3rdParty/appRestart', () => ({
   appRestart: (options: unknown) => mockAppRestart(options),
@@ -29,8 +30,8 @@ jest.mock('@onekeyhq/shared/src/travelMode', () => ({
 }));
 
 jest.mock('@onekeyhq/shared/src/travelMode/nativeLaunchEpoch', () => ({
-  forceDisableTravelModeForRecovery: () =>
-    mockForceDisableTravelModeForRecovery(),
+  clearPendingTravelModeLaunchEpochForRecovery: () =>
+    mockClearPendingTravelModeLaunchEpochForRecovery(),
 }));
 
 jest.mock(
@@ -126,7 +127,7 @@ describe('NativeStorageBootstrapRoot runtime launch recovery', () => {
       screen.queryByTestId('native-storage-bootstrap-restart-app'),
     ).toBeNull();
 
-    mockForceDisableTravelModeForRecovery.mockRejectedValueOnce(
+    mockClearPendingTravelModeLaunchEpochForRecovery.mockRejectedValueOnce(
       new Error('Native recovery storage unavailable'),
     );
     fireEvent.click(screen.getByTestId('travel-mode-runtime-launch-retry'));
@@ -135,13 +136,16 @@ describe('NativeStorageBootstrapRoot runtime launch recovery', () => {
       await Promise.resolve();
     });
 
-    expect(mockForceDisableTravelModeForRecovery).toHaveBeenCalledTimes(1);
+    expect(
+      mockClearPendingTravelModeLaunchEpochForRecovery,
+    ).toHaveBeenCalledTimes(1);
     expect(mockAppRestart).toHaveBeenCalledWith({
       mode: 'all',
       reason: 'travel-mode.runtime-launch.restart',
     });
     expect(
-      mockForceDisableTravelModeForRecovery.mock.invocationCallOrder[0],
+      mockClearPendingTravelModeLaunchEpochForRecovery.mock
+        .invocationCallOrder[0],
     ).toBeLessThan(mockAppRestart.mock.invocationCallOrder[0]);
   });
 });

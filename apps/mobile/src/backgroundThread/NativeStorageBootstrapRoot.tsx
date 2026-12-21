@@ -4,7 +4,6 @@ import type { ComponentType, ReactNode } from 'react';
 import { OverlayView } from '@onekeyfe/react-native-native-overlay';
 import {
   ActivityIndicator,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -15,6 +14,7 @@ import {
 import { registerSwrCacheMutationInvalidation } from '@onekeyhq/kit/src/utils/swrCacheMutationInvalidation';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import BootRecovery from '@onekeyhq/shared/src/modules/BootRecovery';
+import { IOSBootRecoveryMainUIVisibilityProvider } from '@onekeyhq/shared/src/modules/BootRecovery/iosBootRecoveryVisibilityContext';
 import { useIOSBootRecoveryMainUILayout } from '@onekeyhq/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout';
 import {
   EAppRestartMode,
@@ -394,12 +394,12 @@ function startBootstrap(force = false) {
   return bootstrapPromise;
 }
 
-async function forceDisableTravelModeForRecoveryBestEffort() {
+async function clearPendingTravelModeLaunchEpochForRecoveryBestEffort() {
   try {
-    const { forceDisableTravelModeForRecovery } =
+    const { clearPendingTravelModeLaunchEpochForRecovery } =
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       require('@onekeyhq/shared/src/travelMode/nativeLaunchEpoch') as typeof import('@onekeyhq/shared/src/travelMode/nativeLaunchEpoch');
-    return await forceDisableTravelModeForRecovery();
+    return await clearPendingTravelModeLaunchEpochForRecovery();
   } catch {
     // A storage recovery action must continue even if this safeguard fails.
     return false;
@@ -407,15 +407,12 @@ async function forceDisableTravelModeForRecoveryBestEffort() {
 }
 
 async function retryBootstrapAfterFailure() {
-  const didChangeTravelModeRecoveryState =
-    await forceDisableTravelModeForRecoveryBestEffort();
-  if (didChangeTravelModeRecoveryState) {
+  const didClearPendingTravelModeLaunchEpoch =
+    await clearPendingTravelModeLaunchEpochForRecoveryBestEffort();
+  if (didClearPendingTravelModeLaunchEpoch) {
     return restartAfterBootstrapFailure({
       failureStage: bootstrapFailureStage ?? 'storage',
-      reason:
-        Platform?.OS === 'ios'
-          ? 'storage.bootstrap.retry.travel-mode-pending-epoch-cleared'
-          : 'storage.bootstrap.retry.travel-mode-disabled',
+      reason: 'storage.bootstrap.retry.travel-mode-pending-epoch-cleared',
       travelModeRecoveryCompleted: true,
     });
   }
@@ -436,7 +433,7 @@ function restartAfterBootstrapFailure({
   }
   const nextPromise = (async () => {
     if (!travelModeRecoveryCompleted) {
-      await forceDisableTravelModeForRecoveryBestEffort();
+      await clearPendingTravelModeLaunchEpochForRecoveryBestEffort();
     }
     await appRestart({
       mode: EAppRestartMode.All,
@@ -905,17 +902,21 @@ export function NativeStorageBootstrapRoot(props: Record<string, unknown>) {
   return (
     <>
       {App ? (
-        <View
-          // Keep Fabric's stacking context stable when inert/hidden props change.
-          collapsable={false}
-          style={showError ? styles.hiddenApp : styles.app}
-          pointerEvents={showError ? 'none' : 'auto'}
-          accessibilityElementsHidden={showError}
-          importantForAccessibility={showError ? 'no-hide-descendants' : 'auto'}
-          testID="native-storage-retained-app"
-        >
-          <App {...props} />
-        </View>
+        <IOSBootRecoveryMainUIVisibilityProvider visible={!showError}>
+          <View
+            // Keep Fabric's stacking context stable when inert/hidden props change.
+            collapsable={false}
+            style={showError ? styles.hiddenApp : styles.app}
+            pointerEvents={showError ? 'none' : 'auto'}
+            accessibilityElementsHidden={showError}
+            importantForAccessibility={
+              showError ? 'no-hide-descendants' : 'auto'
+            }
+            testID="native-storage-retained-app"
+          >
+            <App {...props} />
+          </View>
+        </IOSBootRecoveryMainUIVisibilityProvider>
       ) : null}
       {showError && App ? (
         <OverlayView

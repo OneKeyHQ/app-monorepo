@@ -228,6 +228,8 @@ struct BootRecoveryStateMachineTests {
     testBoundedNavigationHandoffScenarios()
     testSettledHangReentryWithReadyTokenBoundedGraceAndLateAck()
     testHealthyPersistFailureRetainsEvidenceRetriesAndInvalidatesStaleProof()
+    testPendingHealthyProofResignBackgroundReactivateAndNoProofControls()
+    testPendingHealthyProofInvalidationEdgesFreshHangBudgetAndControls()
     testPlannedRestartDeferredUntilActualHostReplacementAndResponsiveVsHungFailures()
     print("BootRecoveryStateMachineTests: ALL \(checks) checks passed")
   }
@@ -4552,6 +4554,471 @@ struct BootRecoveryStateMachineTests {
       clock.advance(5.0)
       expect(sm.evaluateTimers() == .becameHealthy, "stale-proof: fresh 5s stability succeeds")
       expect(sm.currentRecord.phase == .healthy, "stale-proof: phase is healthy")
+    }
+  }
+
+  // 49b. Pending verified healthy proof after failed ledger write:
+  //      - Resigning active after >25s resets the accumulated hang budget before invalidating
+  //        the proof, so neither resign->background nor resign->reactivate falsely counts a hang,
+  //        while preserving durable phase and failure count until a fresh write succeeds.
+  //      - No waiver when unacknowledged (probe never ACKed) or when proof was revoked/stale.
+  private static func testPendingHealthyProofResignBackgroundReactivateAndNoProofControls() {
+    // A. Valid proof + failed write + >25s active + resign -> background:
+    //    must NOT count foregroundHang; settles as interrupted preserving durable count=1.
+    do {
+      let store = InMemoryPersistence()
+      store.record = BootRecoveryRecord(
+        launchToken: "prev-proof-resign-bg",
+        nativeAppVersion: builtinId.nativeAppVersion,
+        nativeBuildNumber: builtinId.nativeBuildNumber,
+        bundleIdentity: builtinId.bundleIdentity,
+        phase: .foregroundHang,
+        confirmedFailureCount: 1,
+        attemptSettled: true,
+        forcedRecovery: false,
+        lastOutcome: .settledForegroundHang,
+        lastUpdatedAtEpochMs: 1000
+      )
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      let gen = sm.runtimeGeneration
+
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#proofResignBg"
+        ),
+        "proof-resign-bg: layout accepted"
+      )
+      clock.advance(5.0)
+      _ = sm.evaluateTimers()
+      let challenge = sm.pendingStabilityChallenge!
+      store.saveRecordShouldSucceed = false
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: gen,
+          sourceToken: "BasicPage#proofResignBg",
+          challenge: challenge.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "proof-resign-bg: valid ACK accepted while ledger write fails"
+      )
+      expect(sm.currentRecord.phase == .foregroundBooting, "proof-resign-bg: phase preserved on failed write")
+      expect(sm.currentRecord.confirmedFailureCount == 1, "proof-resign-bg: durable count preserved on failed write")
+
+      // Stay active past 25s hang threshold while write still fails, then resign -> background.
+      clock.advance(21.0)
+      sm.onWillResignActive()
+      expect(sm.currentRecord.phase == .foregroundBooting, "proof-resign-bg: resign keeps phase foregroundBooting")
+      expect(sm.currentRecord.confirmedFailureCount == 1, "proof-resign-bg: resign preserves durable count=1")
+
+      store.saveRecordShouldSucceed = true
+      sm.onDidEnterBackground()
+      expect(sm.currentRecord.phase == .interrupted, "proof-resign-bg: background transitions to interrupted, not foregroundHang")
+      expect(sm.currentRecord.confirmedFailureCount == 1, "proof-resign-bg: durable count=1 preserved without false hang")
+      expect(store.record?.phase == .interrupted && store.record?.confirmedFailureCount == 1, "proof-resign-bg: durable ledger records interrupted count=1")
+    }
+
+    // B. Valid proof + failed write + >25s active + resign -> reactivate:
+    //    must NOT immediately count a false hang on reactivate, must still require fresh 5s + ACK,
+    //    and heals cleanly once storage recovers.
+    do {
+      let store = InMemoryPersistence()
+      store.record = BootRecoveryRecord(
+        launchToken: "prev-proof-resign-reactivate",
+        nativeAppVersion: builtinId.nativeAppVersion,
+        nativeBuildNumber: builtinId.nativeBuildNumber,
+        bundleIdentity: builtinId.bundleIdentity,
+        phase: .foregroundHang,
+        confirmedFailureCount: 1,
+        attemptSettled: true,
+        forcedRecovery: false,
+        lastOutcome: .settledForegroundHang,
+        lastUpdatedAtEpochMs: 1000
+      )
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      let gen = sm.runtimeGeneration
+
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#proofResignReactivate"
+        ),
+        "proof-resign-reactivate: layout accepted"
+      )
+      clock.advance(5.0)
+      _ = sm.evaluateTimers()
+      let challenge = sm.pendingStabilityChallenge!
+      store.saveRecordShouldSucceed = false
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: gen,
+          sourceToken: "BasicPage#proofResignReactivate",
+          challenge: challenge.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "proof-resign-reactivate: valid ACK accepted while ledger write fails"
+      )
+
+      clock.advance(21.0)
+      sm.onWillResignActive()
+      expect(sm.currentRecord.phase == .foregroundBooting, "proof-resign-reactivate: phase preserved")
+      expect(sm.currentRecord.confirmedFailureCount == 1, "proof-resign-reactivate: count preserved")
+
+      store.saveRecordShouldSucceed = true
+      clock.advance(1.0)
+      expect(sm.onForegroundActive(hasValidLayoutSurface: true) == .proceedNormal, "proof-resign-reactivate: reactivate proceeds")
+      let evalImmediate = sm.evaluateTimers()
+      if case .pending = evalImmediate {
+        // expected: neither false hang nor immediate reuse of invalidated proof
+      } else {
+        expect(false, "proof-resign-reactivate: expected .pending after reactivate, got \(evalImmediate)")
+      }
+      expect(sm.currentRecord.phase == .foregroundBooting, "proof-resign-reactivate: no false hang on reactivate")
+      expect(sm.currentRecord.confirmedFailureCount == 1, "proof-resign-reactivate: durable count=1 preserved until fresh ACK")
+
+      clock.advance(5.0)
+      _ = sm.evaluateTimers()
+      let freshChallenge = sm.pendingStabilityChallenge
+      expect(freshChallenge != nil, "proof-resign-reactivate: fresh stability challenge issued")
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: gen,
+          sourceToken: "BasicPage#proofResignReactivate",
+          challenge: freshChallenge!.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "proof-resign-reactivate: fresh ACK transitions to healthy"
+      )
+      expect(sm.currentRecord.phase == .healthy && sm.currentRecord.confirmedFailureCount == 0, "proof-resign-reactivate: healthy count=0")
+    }
+
+    // C. No-proof control 1 (unacknowledged stability probe):
+    //    no waiver on resign->background or resign->reactivate once 25s active elapsed.
+    do {
+      // C1: resign -> background
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      expect(
+        sm.onMainUIReady(
+          generation: sm.runtimeGeneration,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#unackedBg"
+        ),
+        "unacked-resign-bg: layout accepted"
+      )
+      clock.advance(5.0)
+      _ = sm.evaluateTimers()
+      expect(sm.pendingStabilityChallenge != nil, "unacked-resign-bg: challenge issued but never ACKed")
+      clock.advance(21.0)
+      sm.onWillResignActive()
+      sm.onDidEnterBackground()
+      expect(sm.currentRecord.phase == .foregroundHang, "unacked-resign-bg: unacknowledged probe still counts hang")
+      expect(sm.currentRecord.confirmedFailureCount == 1, "unacked-resign-bg: count incremented to 1")
+    }
+    do {
+      // C2: resign -> reactivate
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      expect(
+        sm.onMainUIReady(
+          generation: sm.runtimeGeneration,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#unackedReactivate"
+        ),
+        "unacked-resign-reactivate: layout accepted"
+      )
+      clock.advance(5.0)
+      _ = sm.evaluateTimers()
+      expect(sm.pendingStabilityChallenge != nil, "unacked-resign-reactivate: challenge issued but never ACKed")
+      clock.advance(21.0)
+      sm.onWillResignActive()
+      clock.advance(1.0)
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      expect(
+        sm.evaluateTimers() == .foregroundHangDetected(confirmedFailureCount: 1),
+        "unacked-resign-reactivate: unacknowledged probe still counts hang on reactivate"
+      )
+    }
+
+    // D. No-proof control 2 (revoked/stale proof before resign):
+    //    once proof is invalidated by token revocation, no waiver on resign->background or resign->reactivate.
+    do {
+      // D1: revoked proof + resign -> background
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      let gen = sm.runtimeGeneration
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#revokedBg"
+        ),
+        "revoked-resign-bg: layout accepted"
+      )
+      clock.advance(5.0)
+      _ = sm.evaluateTimers()
+      let challenge = sm.pendingStabilityChallenge!
+      store.saveRecordShouldSucceed = false
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: gen,
+          sourceToken: "BasicPage#revokedBg",
+          challenge: challenge.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "revoked-resign-bg: initial ACK accepted"
+      )
+      expect(
+        sm.onMainUIReadyRevoked(generation: gen, sourceToken: "BasicPage#revokedBg"),
+        "revoked-resign-bg: token revoked invalidating proof"
+      )
+      store.saveRecordShouldSucceed = true
+      clock.advance(25.0)
+      sm.onWillResignActive()
+      sm.onDidEnterBackground()
+      expect(sm.currentRecord.phase == .foregroundHang, "revoked-resign-bg: stale/revoked proof does not waive hang")
+      expect(sm.currentRecord.confirmedFailureCount == 1, "revoked-resign-bg: count incremented to 1")
+    }
+    do {
+      // D2: revoked proof + resign -> reactivate
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      let gen = sm.runtimeGeneration
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#revokedReactivate"
+        ),
+        "revoked-resign-reactivate: layout accepted"
+      )
+      clock.advance(5.0)
+      _ = sm.evaluateTimers()
+      let challenge = sm.pendingStabilityChallenge!
+      store.saveRecordShouldSucceed = false
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: gen,
+          sourceToken: "BasicPage#revokedReactivate",
+          challenge: challenge.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "revoked-resign-reactivate: initial ACK accepted"
+      )
+      expect(
+        sm.onMainUIReadyRevoked(generation: gen, sourceToken: "BasicPage#revokedReactivate"),
+        "revoked-resign-reactivate: token revoked invalidating proof"
+      )
+      store.saveRecordShouldSucceed = true
+      clock.advance(25.0)
+      sm.onWillResignActive()
+      clock.advance(1.0)
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      expect(
+        sm.evaluateTimers() == .foregroundHangDetected(confirmedFailureCount: 1),
+        "revoked-resign-reactivate: stale/revoked proof does not waive hang on reactivate"
+      )
+    }
+  }
+
+  // 49c. Healthy-write-retry proof invalidation edges beyond resign-active:
+  //      - onNativeWindowSurfaceUpdated(false), onMainUIReadyRevoked(verified source), and
+  //        onMainUIStabilityProbeAck(..., hasNativeWindowSurface: false) after >25s of valid
+  //        ACK proof during failed persistence begin a fresh 25s hang budget at invalidation time
+  //        instead of immediately charging the prior responsive interval.
+  //      - Arbitrary/stale callbacks or no-proof states never reset the hang budget.
+  private static func testPendingHealthyProofInvalidationEdgesFreshHangBudgetAndControls() {
+    func setupActiveHealthyWriteRetry(token: String) -> (InMemoryPersistence, FakeClock, BootRecoveryStateMachine, Int) {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      let gen = sm.runtimeGeneration
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: token
+        ),
+        "\(token): layout accepted"
+      )
+      clock.advance(5.0)
+      _ = sm.evaluateTimers()
+      let challenge = sm.pendingStabilityChallenge!
+      store.saveRecordShouldSucceed = false
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: gen,
+          sourceToken: token,
+          challenge: challenge.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "\(token): valid ACK accepted while ledger write fails"
+      )
+      // Stay responsive past 25s while persistence keeps failing.
+      clock.advance(25.0)
+      expect(sm.currentRecord.phase == .foregroundBooting, "\(token): still foregroundBooting at t=30s")
+      return (store, clock, sm, gen)
+    }
+
+    // A. onNativeWindowSurfaceUpdated(false) invalidates current proof -> fresh 25s budget;
+    //    subsequent duplicate surface-loss callback does NOT reset the fresh budget.
+    do {
+      let (store, clock, sm, _) = setupActiveHealthyWriteRetry(token: "BasicPage#surfaceLoss")
+      store.saveRecordShouldSucceed = true
+      sm.onNativeWindowSurfaceUpdated(hasValidNativeSurface: false)
+      if case .foregroundHangDetected = sm.evaluateTimers() {
+        expect(false, "surface-loss: does not immediately hang at invalidation")
+      }
+      clock.advance(10.0)
+      // Stale/duplicate surface loss after proof is already gone must NOT reset budget.
+      sm.onNativeWindowSurfaceUpdated(hasValidNativeSurface: false)
+      clock.advance(14.9)
+      expect(
+        sm.currentRecord.phase == .foregroundBooting,
+        "surface-loss: still foregroundBooting at 24.9s after proof ceased"
+      )
+      if case .foregroundHangDetected = sm.evaluateTimers() {
+        expect(false, "surface-loss: must not hang before 25s fresh budget")
+      }
+      clock.advance(0.1)
+      expect(
+        sm.evaluateTimers() == .foregroundHangDetected(confirmedFailureCount: 1),
+        "surface-loss: fresh 25s hang detected without double count"
+      )
+      expect(sm.currentRecord.confirmedFailureCount == 1, "surface-loss: count is exactly 1")
+    }
+
+    // B. onMainUIReadyRevoked(verified source) invalidates current proof -> fresh 25s budget;
+    //    revoking an unrelated/stale token does NOT reset the budget.
+    do {
+      let (store, clock, sm, gen) = setupActiveHealthyWriteRetry(token: "BasicPage#revokedVerified")
+      store.saveRecordShouldSucceed = true
+      expect(
+        sm.onMainUIReadyRevoked(generation: gen, sourceToken: "BasicPage#revokedVerified"),
+        "revoked-verified: verified token revoked"
+      )
+      if case .foregroundHangDetected = sm.evaluateTimers() {
+        expect(false, "revoked-verified: must not immediately hang at revocation")
+      }
+      clock.advance(10.0)
+      // Arbitrary/stale revocation after proof is gone must NOT reset the fresh budget.
+      _ = sm.onMainUIReadyRevoked(generation: gen, sourceToken: "BasicPage#unrelated")
+      clock.advance(14.9)
+      if case .foregroundHangDetected = sm.evaluateTimers() {
+        expect(false, "revoked-verified: must not hang before 25s fresh budget")
+      }
+      clock.advance(0.1)
+      expect(
+        sm.evaluateTimers() == .foregroundHangDetected(confirmedFailureCount: 1),
+        "revoked-verified: fresh 25s hang detected"
+      )
+      expect(sm.currentRecord.confirmedFailureCount == 1, "revoked-verified: count is exactly 1")
+    }
+
+    // C. onMainUIStabilityProbeAck(..., hasNativeWindowSurface: false) invalidates current proof
+    //    -> fresh 25s budget; no-proof invalid surface ACK never resets hang budget.
+    do {
+      let (store, clock, sm, gen) = setupActiveHealthyWriteRetry(token: "BasicPage#ackInvalidSurface")
+      store.saveRecordShouldSucceed = true
+      expect(
+        !sm.onMainUIStabilityProbeAck(
+          generation: gen,
+          sourceToken: "BasicPage#ackInvalidSurface",
+          challenge: "late-challenge",
+          hasNativeWindowSurface: false
+        ),
+        "ack-invalid-surface: rejected due to missing native surface"
+      )
+      if case .foregroundHangDetected = sm.evaluateTimers() {
+        expect(false, "ack-invalid-surface: must not immediately hang at invalidation")
+      }
+      clock.advance(24.9)
+      if case .foregroundHangDetected = sm.evaluateTimers() {
+        expect(false, "ack-invalid-surface: must not hang before 25s fresh budget")
+      }
+      clock.advance(0.1)
+      expect(
+        sm.evaluateTimers() == .foregroundHangDetected(confirmedFailureCount: 1),
+        "ack-invalid-surface: fresh 25s hang detected"
+      )
+      expect(sm.currentRecord.confirmedFailureCount == 1, "ack-invalid-surface: count is exactly 1")
+    }
+
+    // D. No-proof controls: surface loss / invalid-surface ACK without valid proof never reset hang budget.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      let gen = sm.runtimeGeneration
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#noProofControl"
+        ),
+        "no-proof-control: layout accepted"
+      )
+      clock.advance(20.0)
+      sm.onNativeWindowSurfaceUpdated(hasValidNativeSurface: false)
+      _ = sm.onMainUIStabilityProbeAck(
+        generation: gen,
+        sourceToken: "BasicPage#noProofControl",
+        challenge: "never-issued",
+        hasNativeWindowSurface: false
+      )
+      clock.advance(5.0)
+      expect(
+        sm.evaluateTimers() == .foregroundHangDetected(confirmedFailureCount: 1),
+        "no-proof-control: surface loss / invalid-surface ACK without proof preserves original 25s deadline"
+      )
     }
   }
 
