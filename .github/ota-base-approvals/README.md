@@ -41,7 +41,9 @@ containing a merged, PR-reviewed release approval record at:
      matches `approvedBy` in the approval record AND has verified CODEOWNERS
      authority for `.github/ota-base-approvals/v<appVersion>-<platform>.json`
      per [CODEOWNERS](../CODEOWNERS) (via GitHub's `onBehalfOf` team
-     attestation on the PR, direct `@user` ownership, or active GitHub team
+     attestation on the PR, direct `@user` ownership, sole-approver GitHub
+     `require_code_owner_review` branch rule verification via
+     `GET /repos/{repo}/rules/branches/{branch}`, or active GitHub team
      membership — failing closed if authority cannot be proven).
   4. `eas build:view <buildId> --json` matches `platform`, `appVersion`,
      `buildId`, owner-qualified/UUID `project`, `sourceCommit`, and optional

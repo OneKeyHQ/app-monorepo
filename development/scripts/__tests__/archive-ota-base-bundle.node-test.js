@@ -398,10 +398,7 @@ test('workflow separation of privilege: hot-update workflows stay packages:read 
   );
   assert.match(liveArchiveYaml, /verify-mobile-approval/);
   assert.match(liveArchiveYaml, /--require-approval-record/);
-  assert.match(
-    liveArchiveYaml,
-    /if \[\[ "\$PLATFORM" == "desktop" \]\]; then[\s\S]*refs\/heads\/x\|refs\/heads\/release\/\*\|refs\/tags\/v\*[\s\S]*else[\s\S]*refs\/heads\/x\|refs\/heads\/release\/\*\)[\s\S]*never tags or hotfix\/\*/,
-  );
+  assert.doesNotMatch(liveArchiveYaml, /refs\/tags\/v\*/);
   assert.doesNotMatch(liveArchiveYaml, /dry-run will compute packageSha256/);
   assert.doesNotMatch(liveArchiveYaml, /--dry-run/);
   const mobileDryRunYaml = YAML.stringify(
@@ -1373,6 +1370,12 @@ test('verifyMobileApprovalProvenance verifies CODEOWNERS authority, rejects bypa
           },
         });
       }
+      if (endpoint.startsWith(`repos/${repo}/rules/branches/`)) {
+        if (overrides.branchRulesError) {
+          throw new Error(overrides.branchRulesError);
+        }
+        return JSON.stringify(overrides.branchRules || []);
+      }
       if (endpoint.startsWith('orgs/')) {
         if (overrides.teamMembershipError) {
           throw new Error(overrides.teamMembershipError);
@@ -1486,7 +1489,77 @@ test('verifyMobileApprovalProvenance verifies CODEOWNERS authority, rejects bypa
     /reviewDecision "REVIEW_REQUIRED"/,
   );
 
-  // 1d. Fallback to active GitHub team membership works when onBehalfOf was cleared by another reviewer
+  // 1d. Sole-approver CODEOWNER deduction via branch rules (works with standard repo GITHUB_TOKEN without org Members:read)
+  const okSoleApproverBranchRule = verifyMobileApprovalProvenance({
+    repo,
+    ref: 'refs/heads/release/6.9.0',
+    headSha: approvalCommitSha,
+    sourceCommit: sourceCommitSha,
+    approvalRecordPath: approvalPath,
+    approvalRecord: baseApproval,
+    codeownersContent: sampleCodeowners,
+    execFileSyncImpl: makeMockGh({
+      reviews: [
+        {
+          state: 'APPROVED',
+          commit: { oid: prHeadSha },
+          author: { __typename: 'User', login: 'reviewer-alice' },
+          onBehalfOf: { nodes: [] },
+        },
+      ],
+      branchRules: [
+        {
+          type: 'pull_request',
+          parameters: { require_code_owner_review: true },
+        },
+      ],
+    }),
+  });
+  assert.deepEqual(okSoleApproverBranchRule.codeOwnerAuthority, {
+    type: 'branchRuleCodeOwnerDecision',
+    owner: '@OneKeyHQ/big-fe-reviewer',
+  });
+
+  // 1e. Multi-approver PR with non-CODEOWNER named in approvedBy is STILL rejected even when branch rules enforce CODEOWNERS
+  assert.throws(
+    () =>
+      verifyMobileApprovalProvenance({
+        repo,
+        ref: 'refs/heads/release/6.9.0',
+        headSha: approvalCommitSha,
+        sourceCommit: sourceCommitSha,
+        approvalRecordPath: approvalPath,
+        approvalRecord: { ...baseApproval, approvedBy: '@non-owner-dave' },
+        codeownersContent: sampleCodeowners,
+        execFileSyncImpl: makeMockGh({
+          reviews: [
+            {
+              state: 'APPROVED',
+              commit: { oid: prHeadSha },
+              author: { __typename: 'User', login: 'reviewer-alice' },
+              onBehalfOf: {
+                nodes: [{ combinedSlug: 'OneKeyHQ/big-fe-reviewer' }],
+              },
+            },
+            {
+              state: 'APPROVED',
+              commit: { oid: prHeadSha },
+              author: { __typename: 'User', login: 'non-owner-dave' },
+              onBehalfOf: { nodes: [{ combinedSlug: 'OneKeyHQ/big-fe' }] },
+            },
+          ],
+          branchRules: [
+            {
+              type: 'pull_request',
+              parameters: { require_code_owner_review: true },
+            },
+          ],
+        }),
+      }),
+    /lacks verified CODEOWNERS authority/,
+  );
+
+  // 1f. Fallback to active GitHub team membership works when onBehalfOf was cleared and branch rules are absent
   const okTeamMembership = verifyMobileApprovalProvenance({
     repo,
     ref: 'refs/heads/release/6.9.0',
@@ -1658,7 +1731,8 @@ test('verifyMobileApprovalProvenance verifies CODEOWNERS authority, rejects bypa
     /did not independently approve PR #15400/,
   );
 
-  // 7. Workflow YAML rules: desktop allows v* tags while mobile blocks v* tags; dry-run skips superseded buildId record
+  // 7. Workflow YAML rules: live archival requires protected x/release/* branches (never tags) for ALL platforms;
+  // dry-run trims EAS_BUILD_ID and rejects unreadable/invalid/empty-buildId approval records.
   const archiveWf = YAML.parse(
     fs.readFileSync(
       path.join(REPO_ROOT, '.github/workflows/release-ota-base-archive.yml'),
@@ -1667,18 +1741,17 @@ test('verifyMobileApprovalProvenance verifies CODEOWNERS authority, rejects bypa
   );
   const liveSteps = archiveWf.jobs['archive-base'].steps;
   const refGuardStep = liveSteps.find((s) =>
-    /Enforce protected release ref/.test(String(s.name || '')),
+    /Enforce protected release branch/.test(String(s.name || '')),
   );
-  assert.ok(refGuardStep, 'missing protected release ref guard step');
+  assert.ok(refGuardStep, 'missing protected release branch guard step');
+  assert.doesNotMatch(
+    String(refGuardStep.run),
+    /refs\/tags\/v\*/,
+    'live archival with packages:write must never execute from unreviewed v* tags',
+  );
   assert.match(
     String(refGuardStep.run),
-    /refs\/heads\/x\|refs\/heads\/release\/\*\|refs\/tags\/v\*/,
-    'desktop live archival must allow protected v* release tags',
-  );
-  assert.match(
-    String(refGuardStep.run),
-    /Official mobile OTA base archival.*never tags or hotfix\/\*/,
-    'mobile live archival must continue rejecting tags and hotfix/*',
+    /refs\/heads\/x\|refs\/heads\/release\/\*/,
   );
 
   const dryRunSteps = archiveWf.jobs['archive-mobile-dry-run'].steps;
@@ -1688,7 +1761,12 @@ test('verifyMobileApprovalProvenance verifies CODEOWNERS authority, rejects bypa
   assert.ok(dryRunMobileStep, 'missing dry-run mobile step');
   assert.match(
     String(dryRunMobileStep.run),
-    /RECORD_BUILD_ID.*EAS_BUILD_ID/s,
-    'dry-run must only auto-validate checked-in approval record when buildId matches requested EAS_BUILD_ID',
+    /requestedBuildId.*trim\(\)/s,
+    'dry-run must trim pasted EAS_BUILD_ID before comparing against record buildId',
+  );
+  assert.match(
+    String(dryRunMobileStep.run),
+    /missing a valid non-empty buildId/,
+    'dry-run must fail closed when a checked-in approval record is corrupt or missing buildId',
   );
 });

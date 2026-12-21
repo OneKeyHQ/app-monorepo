@@ -1466,6 +1466,47 @@ function verifyMobileApprovalProvenance({
   }
   const teamLookupErrors = [];
   if (!codeOwnerAuthority) {
+    // Check whether the PR base branch enforces require_code_owner_review via
+    // repository rules (readable with standard repo GITHUB_TOKEN contents:read).
+    // When GitHub itself enforces require_code_owner_review AND sets
+    // reviewDecision === 'APPROVED' AND approvalApprovedBy is the SOLE active
+    // approver on prHeadSha, GitHub guarantees approvalApprovedBy satisfied the
+    // CODEOWNERS requirement even if onBehalfOf is absent and GITHUB_TOKEN lacks
+    // organization Members:read scope for team membership lookup.
+    if (activeApprovers.length === 1) {
+      const mergedBaseRef = String(mergedPr?.base?.ref || '').trim();
+      if (mergedBaseRef) {
+        try {
+          const branchRules = ghApiJson(
+            `repos/${expectedRepo}/rules/branches/${encodeURIComponent(mergedBaseRef)}`,
+          );
+          const enforcesCodeOwnerReview =
+            Array.isArray(branchRules) &&
+            branchRules.some(
+              (rule) =>
+                rule?.type === 'pull_request' &&
+                rule?.parameters?.require_code_owner_review === true,
+            );
+          if (enforcesCodeOwnerReview) {
+            codeOwnerAuthority = {
+              type: 'branchRuleCodeOwnerDecision',
+              owner: codeOwners.owners.join(', '),
+            };
+          } else {
+            teamLookupErrors.push(
+              `branch "${mergedBaseRef}" rules do not report require_code_owner_review=true`,
+            );
+          }
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : String(err);
+          teamLookupErrors.push(
+            `branch "${mergedBaseRef}" rules lookup failed: ${detail}`,
+          );
+        }
+      }
+    }
+  }
+  if (!codeOwnerAuthority) {
     for (const teamSlug of codeOwners.teamOwners) {
       const [teamOrg, teamName] = teamSlug.split('/');
       if (teamOrg && teamName) {

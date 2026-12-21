@@ -301,12 +301,31 @@ jobs:
           fi
           APPROVAL_RECORD_PATH=".github/ota-base-approvals/v${APP_VERSION}-${PLATFORM}.json"
           if [ -f "$APPROVAL_RECORD_PATH" ] && [ ! -L "$APPROVAL_RECORD_PATH" ] && git ls-files --error-unmatch "$APPROVAL_RECORD_PATH" >/dev/null 2>&1; then
-            RECORD_BUILD_ID="$(node -e 'const fs=require("node:fs");try{const j=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));process.stdout.write(String(j?.buildId||"").trim());}catch{}' "$APPROVAL_RECORD_PATH")"
-            if [ "$RECORD_BUILD_ID" = "$EAS_BUILD_ID" ]; then
+            DRY_RUN_RECORD_STATE="$(node -e '
+              const fs = require("node:fs");
+              const [recordPath, requestedBuildId] = process.argv.slice(1);
+              let parsed;
+              try {
+                parsed = JSON.parse(fs.readFileSync(recordPath, "utf8"));
+              } catch (err) {
+                console.error(`::error::Checked-in approval record ${recordPath} is unreadable or invalid JSON: ${err instanceof Error ? err.message : String(err)}`);
+                process.exit(1);
+              }
+              const recordBuildId = typeof parsed?.buildId === "string" ? parsed.buildId.trim() : "";
+              if (!recordBuildId) {
+                console.error(`::error::Checked-in approval record ${recordPath} is missing a valid non-empty buildId`);
+                process.exit(1);
+              }
+              const trimmedRequested = String(requestedBuildId || "").trim();
+              process.stdout.write(JSON.stringify({ recordBuildId, matches: recordBuildId === trimmedRequested }));
+            ' "$APPROVAL_RECORD_PATH" "$EAS_BUILD_ID")"
+            RECORD_MATCHES="$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).matches))' "$DRY_RUN_RECORD_STATE")"
+            RECORD_BUILD_ID="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).recordBuildId)' "$DRY_RUN_RECORD_STATE")"
+            if [ "$RECORD_MATCHES" = "true" ]; then
               echo "Validating checked-in mobile release approval record: $APPROVAL_RECORD_PATH"
               ARGS+=(--approval-record-path "$APPROVAL_RECORD_PATH")
             else
-              echo "::notice::Checked-in approval record at ${APPROVAL_RECORD_PATH} targets superseded buildId '${RECORD_BUILD_ID}' (requested '${EAS_BUILD_ID}'); dry-run will compute packageSha256 for the replacement build only. Live publication still requires merging an updated reviewed approval record."
+              echo "::notice::Checked-in approval record at ${APPROVAL_RECORD_PATH} targets superseded buildId '${RECORD_BUILD_ID}' (requested '$(node -p 'process.argv[1].trim()' -- "$EAS_BUILD_ID")'); dry-run will compute packageSha256 for the replacement build only. Live publication still requires merging an updated reviewed approval record."
             fi
           else
             echo "::notice::No checked-in approval record at ${APPROVAL_RECORD_PATH} yet; dry-run will compute packageSha256 only. Live publication requires merging a reviewed approval record at that path."
@@ -330,33 +349,20 @@ jobs:
       pull-requests: read
       packages: write
     steps:
-      - name: Enforce protected release ref for live GHCR archival
+      - name: Enforce protected release branch for live GHCR archival
         env:
           GITHUB_REF: ${{ github.ref }}
-          PLATFORM: ${{ inputs.platform }}
         run: |
           set -euo pipefail
-          if [[ "$PLATFORM" == "desktop" ]]; then
-            case "$GITHUB_REF" in
-              refs/heads/x|refs/heads/release/*|refs/tags/v*)
-                echo "Approved protected release ref for official desktop OTA base archival: $GITHUB_REF"
-                ;;
-              *)
-                echo "::error::Official desktop OTA base archival with GHCR write is only allowed from protected refs x, release/*, or v* tags (never hotfix/*; got $GITHUB_REF)."
-                exit 1
-                ;;
-            esac
-          else
-            case "$GITHUB_REF" in
-              refs/heads/x|refs/heads/release/*)
-                echo "Approved protected release branch for official mobile OTA base archival: $GITHUB_REF"
-                ;;
-              *)
-                echo "::error::Official mobile OTA base archival with GHCR write is only allowed from protected branches x or release/* (never tags or hotfix/*; got $GITHUB_REF)."
-                exit 1
-                ;;
-            esac
-          fi
+          case "$GITHUB_REF" in
+            refs/heads/x|refs/heads/release/*)
+              echo "Approved protected release branch for official OTA base archival: $GITHUB_REF"
+              ;;
+            *)
+              echo "::error::Official OTA base archival with GHCR write is only allowed from protected branches x or release/* (never tags or hotfix/*; got $GITHUB_REF). Dispatch from x or release/* and specify source_commit / desktop_release_run_id."
+              exit 1
+              ;;
+          esac
 
       - name: Validate inputs
         env:
