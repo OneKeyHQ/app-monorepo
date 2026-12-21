@@ -1417,7 +1417,12 @@ describe('LightweightChart', () => {
       expect(context.fillText).toHaveBeenCalledTimes(y > 100 ? 2 : 1);
       expect(onHover).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          zoneLabel: { top: 91, bottom: y > 100 ? 117 : 109 },
+          zoneLabels: [
+            { top: 91, bottom: 109, left: 6, right: 108 },
+            ...(y > 100
+              ? [{ top: 106, bottom: 117, left: 256, right: 304 }]
+              : []),
+          ],
         }),
       );
     }
@@ -1436,7 +1441,10 @@ describe('LightweightChart', () => {
       expect.objectContaining({
         x: 45,
         y: 140,
-        zoneLabel: { top: 111, bottom: 146 },
+        zoneLabels: [
+          { top: 111, bottom: 129, left: 6, right: 108 },
+          { top: 135, bottom: 146, left: 94, right: 142 },
+        ],
       }),
     );
     onHover.mockClear();
@@ -1496,7 +1504,14 @@ describe('LightweightChart', () => {
       );
       expect(onHover).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          zoneLabel: above ? { top: 7, bottom: 59 } : { top: 181, bottom: 233 },
+          zoneLabels: [
+            expect.objectContaining(
+              above ? { top: 41, bottom: 59 } : { top: 181, bottom: 199 },
+            ),
+            expect.objectContaining(
+              above ? { top: 7, bottom: 32 } : { top: 208, bottom: 233 },
+            ),
+          ],
         }),
       );
 
@@ -1511,7 +1526,14 @@ describe('LightweightChart', () => {
       expect(context.fillText).toHaveBeenCalledTimes(4);
       expect(onHover).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          zoneLabel: above ? { top: 7, bottom: 73 } : { top: 167, bottom: 233 },
+          zoneLabels: [
+            expect.objectContaining(
+              above ? { top: 41, bottom: 73 } : { top: 167, bottom: 199 },
+            ),
+            expect.objectContaining(
+              above ? { top: 7, bottom: 32 } : { top: 208, bottom: 233 },
+            ),
+          ],
         }),
       );
 
@@ -1596,7 +1618,9 @@ describe('LightweightChart', () => {
         seriesData: new Map([[series, { value: 10 }]]),
       });
       expect(onHover).toHaveBeenLastCalledWith(
-        expect.objectContaining({ zoneLabel: { top: y, bottom: y + 11 } }),
+        expect.objectContaining({
+          zoneLabels: [{ left: 254.5, right: 302.5, top: y, bottom: y + 11 }],
+        }),
       );
 
       // The time scale can move while the pointer stays in the zone.
@@ -1604,6 +1628,11 @@ describe('LightweightChart', () => {
       const resized = plot();
       expect(resized.fillRect.mock.calls[0][2]).toBe(280);
       expect(resized.fillText.mock.calls[0][1]).toBe(280 - 6);
+      expect(onHover).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          zoneLabels: [{ left: 226, right: 274, top: y, bottom: y + 11 }],
+        }),
+      );
       const moveToEdge = () =>
         move({
           time: 1,
@@ -1616,14 +1645,14 @@ describe('LightweightChart', () => {
       expect(clipped.fillRect).toHaveBeenCalled();
       expect(clipped.fillText).not.toHaveBeenCalled();
       expect(onHover).toHaveBeenLastCalledWith(
-        expect.objectContaining({ zoneLabel: undefined }),
+        expect.objectContaining({ zoneLabels: undefined }),
       );
       series.priceToCoordinate.mockImplementation((price) => 250 - price * 10);
       scale.timeToCoordinate.mockReturnValue(0);
       moveToEdge();
       expectHidden();
       expect(onHover).toHaveBeenLastCalledWith(
-        expect.objectContaining({ zoneLabel: undefined }),
+        expect.objectContaining({ zoneLabels: undefined }),
       );
       scale.timeToCoordinate.mockReturnValue(280);
       hover(100);

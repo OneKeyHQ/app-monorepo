@@ -5,7 +5,7 @@ import {
   overlapsZoneLabel,
 } from './referenceLineLabel';
 
-import type { ILightweightChartReferenceLine } from '../types';
+import type { IChartZoneLabel, ILightweightChartReferenceLine } from '../types';
 import type {
   IPrimitivePaneView,
   ISeriesPrimitive,
@@ -82,7 +82,9 @@ export function createReferenceLineHoverZone({
         ZONE_LABEL_GAP;
     const bottom = top + textHeight;
     const label =
-      rows.length && top >= 0 && bottom <= height ? { top, bottom } : undefined;
+      rows.length && top >= 0 && bottom <= height
+        ? { ...span, top, bottom }
+        : undefined;
     return { line, right, rows, label };
   };
 
@@ -202,15 +204,20 @@ export function createReferenceLineHoverZone({
       layoutDirty = true;
     },
   };
-  const getZoneLabel = () => {
-    const label = getPlacement()?.label;
+  const getZoneLabels = () => {
+    const labels: IChartZoneLabel[] = [];
     const box = inlineLayout?.box;
-    if (!box) return label;
-    const bottom = box.y + box.height;
-    return {
-      top: Math.min(box.y, label?.top ?? box.y),
-      bottom: Math.max(bottom, label?.bottom ?? bottom),
-    };
+    if (box) {
+      labels.push({
+        left: box.x,
+        right: box.x + box.width,
+        top: box.y,
+        bottom: box.y + box.height,
+      });
+    }
+    const warning = getPlacement()?.label;
+    if (warning) labels.push(warning);
+    return labels.length ? labels : undefined;
   };
-  return { primitive, getZoneLabel };
+  return { primitive, getZoneLabels };
 }

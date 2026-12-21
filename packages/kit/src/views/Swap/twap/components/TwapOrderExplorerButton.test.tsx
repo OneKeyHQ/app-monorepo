@@ -4,6 +4,7 @@ import axios, { AxiosError } from 'axios';
 
 import { Toast } from '@onekeyhq/components';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
@@ -228,15 +229,47 @@ describe('TWAP order explorer', () => {
     expect(lookup).toHaveBeenCalledTimes(requests);
   });
 
-  it('ignores partial GraphQL results with errors', async () => {
-    const { data } = cowResponse([cowEvent]);
-    const lookup = jest.spyOn(axios, 'post').mockResolvedValue({
-      data: { ...data, errors: [{ message: 'partial response' }] },
-    });
+  it('recovers after the app interceptor wraps an Axios network failure', async () => {
+    const lookup = jest
+      .spyOn(axios, 'post')
+      .mockRejectedValueOnce({
+        className: EOneKeyErrorClassNames.AxiosNetworkError,
+      })
+      .mockResolvedValue(cowResponse([cowEvent]));
     await renderExplorerOrder();
+    await advance(30_000);
+    expect(explorerButton()).toBeTruthy();
+    await advance(120_000);
+    expect(lookup).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { errors: [{ message: 'partial result' }], items: [cowEvent] },
+    { errors: { message: 'invalid' }, items: [cowEvent] },
+    { errors: { message: 'invalid' }, items: [] },
+  ])(
+    'ignores GraphQL errors without retrying (case %#)',
+    async ({ errors, items }) => {
+      const { data } = cowResponse(items);
+      const lookup = jest.spyOn(axios, 'post').mockResolvedValue({
+        data: { ...data, errors },
+      });
+      await renderExplorerOrder();
+      await advance(120_000);
+      expect(lookup).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('button')).toBeNull();
+    },
+  );
+
+  it('keeps the initial lookup when the order ends in flight, but never retries it', async () => {
+    const pending = Promise.withResolvers<ReturnType<typeof cowResponse>>();
+    const lookup = jest.spyOn(axios, 'post').mockReturnValue(pending.promise);
+    const view = await renderExplorerOrder();
+    view.rerender(button(order, true, true));
+    await act(async () => pending.resolve(cowResponse([cowEvent])));
+    expect(explorerButton()).toBeTruthy();
     await advance(120_000);
     expect(lookup).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole('button')).toBeNull();
   });
 
   it('caps retries even when the index stays empty', async () => {
@@ -262,6 +295,48 @@ describe('TWAP order explorer', () => {
       expect(lookup).toHaveBeenCalledTimes(1);
     },
   );
+
+  it('counts sent requests across blur but preserves a pending retry deadline', async () => {
+    const pending = Promise.withResolvers<ReturnType<typeof cowResponse>>();
+    const lookup = jest
+      .spyOn(axios, 'post')
+      .mockResolvedValueOnce(cowResponse([]))
+      .mockReturnValue(pending.promise);
+    const view = await renderExplorerOrder();
+    const refocus = () => {
+      view.rerender(button(order, false));
+      view.rerender(button());
+    };
+    await advance(10_000);
+    refocus();
+    await advance(20_000);
+    expect(lookup).toHaveBeenCalledTimes(2);
+    refocus();
+    expect(lookup.mock.calls[1][2]?.signal?.aborted).toBe(true);
+    await advance(59_999);
+    expect(lookup).toHaveBeenCalledTimes(2);
+    await advance(1);
+    expect(lookup).toHaveBeenCalledTimes(3);
+    refocus();
+    await advance(120_000);
+    expect(lookup).toHaveBeenCalledTimes(3);
+    await act(async () => pending.resolve(cowResponse([cowEvent])));
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('limits interrupted initial requests and resets for a new order', async () => {
+    const pending = Promise.withResolvers<ReturnType<typeof cowResponse>>();
+    const lookup = jest.spyOn(axios, 'post').mockReturnValue(pending.promise);
+    const view = await renderExplorerOrder();
+    for (let i = 0; i < 4; i += 1) {
+      view.rerender(button(order, false));
+      view.rerender(button());
+      await advance(60_000);
+    }
+    expect(lookup).toHaveBeenCalledTimes(3);
+    view.rerender(button({ ...order, createTxId: cowEvent.hash }));
+    expect(lookup).toHaveBeenCalledTimes(4);
+  });
 
   it('does not overlap lookups or let an old response replace a new transaction', async () => {
     const slow = Promise.withResolvers<ReturnType<typeof cowResponse>>();

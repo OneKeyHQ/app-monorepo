@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import axios from 'axios';
 import { useIntl } from 'react-intl';
@@ -6,6 +6,7 @@ import { useIntl } from 'react-intl';
 import { IconButton } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
+import { isTransientNetworkLikeError } from '@onekeyhq/shared/src/utils/transientNetworkErrorUtils';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 
 const COW_NETWORKS = new Map([
@@ -29,21 +30,12 @@ type ITwapEventQuery = {
   txHash: string;
 };
 
-type ITwapLookup = ITwapEventQuery & {
-  eventId?: string;
-  nextAttempt?: number;
-};
-
 function isTransientError(error: unknown) {
-  if (!axios.isAxiosError(error) || axios.isCancel(error)) return false;
-  const status = error.response?.status;
+  if (axios.isCancel(error)) return false;
+  const status = axios.isAxiosError(error) ? error.response?.status : undefined;
   if (status !== undefined)
-    return status === 408 || status === 429 || status >= 500;
-  return (
-    error.code === 'ERR_NETWORK' ||
-    error.code === 'ECONNABORTED' ||
-    error.code === 'ETIMEDOUT'
-  );
+    return status === 408 || status === 429 || (status >= 500 && status < 600);
+  return isTransientNetworkLikeError(error);
 }
 
 // CoW Explorer identifies the whole schedule by its indexed event ID.
@@ -53,7 +45,7 @@ async function fetchTwapEvent(
   signal: AbortSignal,
 ): Promise<{ eventId: string } | 'retry' | undefined> {
   const { data } = await axios.post<{
-    errors?: unknown[];
+    errors?: unknown;
     data?: {
       programmaticOrders?: {
         items: (ITwapEventQuery & { eventId: string })[];
@@ -75,7 +67,13 @@ async function fetchTwapEvent(
     { timeout: 10_000, signal },
   );
   const items = data?.data?.programmaticOrders?.items;
-  if (!Array.isArray(items) || data.errors?.length) return undefined;
+  const errors = data?.errors;
+  if (
+    !Array.isArray(items) ||
+    (errors !== undefined && (!Array.isArray(errors) || errors.length > 0))
+  ) {
+    return undefined;
+  }
   if (!items.length) return 'retry';
   const match = items[0];
   if (
@@ -91,69 +89,70 @@ async function fetchTwapEvent(
   return { eventId: match.eventId };
 }
 
-export function TwapOrderExplorerButton({
-  order,
+function TwapExplorerLink({
+  chainId,
+  prefix,
+  hash,
+  txHash,
   isFocused,
   isEnded,
-}: {
-  order: Pick<
-    ISwapTwapLocalOrder,
-    'networkId' | 'cowTwapHash' | 'lastState' | 'createTxId'
-  >;
+}: ITwapEventQuery & {
+  prefix: string;
   isFocused: boolean;
   isEnded: boolean;
 }) {
   const intl = useIntl();
-  const network = COW_NETWORKS.get(order.networkId);
-  const hash = normalizeHash(
-    order.cowTwapHash || order.lastState?.singleOrderHash,
-  );
-  const txHash = normalizeHash(order.createTxId);
-  const [lookup, setLookup] = useState<ITwapLookup>();
-  // Hide a previous transaction's link before the new effect runs.
-  const current =
-    lookup &&
-    lookup.chainId === network?.chainId &&
-    lookup.hash === hash &&
-    lookup.txHash === txHash
-      ? lookup
-      : undefined;
-  const attempt = current?.nextAttempt ?? 0;
-  const shouldQuery = isFocused && (!current || (!isEnded && attempt > 0));
+  const [eventId, setEventId] = useState<string>();
+  const [retrying, setRetrying] = useState(false);
+  const progress = useRef({ sent: 0, retryAt: 0, done: false });
+  // An order can end while its initial lookup is still resolving.
+  const shouldQuery = isFocused && (!retrying || !isEnded);
 
   useEffect(() => {
-    if (!shouldQuery || !network || !hash || !txHash) return;
-    const query = { chainId: network.chainId, hash, txHash };
+    const lookup = progress.current;
+    if (lookup.done) return;
+    if (!shouldQuery) {
+      // Refocusing after a cancelled first request also counts as a retry.
+      if (lookup.sent) setRetrying(true);
+      return;
+    }
     const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
     const run = async () => {
-      const result = await fetchTwapEvent(query, controller.signal).catch(
-        (error: unknown) =>
-          isTransientError(error) ? ('retry' as const) : undefined,
+      // A blur can cancel an issued request, but cannot restore its attempt.
+      const delay = RETRY_DELAYS_MS[lookup.sent];
+      lookup.sent += 1;
+      if (delay) lookup.retryAt = Date.now() + delay;
+      else lookup.done = true;
+      const result = await fetchTwapEvent(
+        { chainId, hash, txHash },
+        controller.signal,
+      ).catch((error: unknown) =>
+        isTransientError(error) ? ('retry' as const) : undefined,
       );
       if (controller.signal.aborted) return;
-      if (result === 'retry') {
-        const nextAttempt =
-          attempt < RETRY_DELAYS_MS.length ? attempt + 1 : undefined;
-        setLookup({ ...query, nextAttempt });
+      if (result === 'retry' && delay) {
+        setRetrying(true);
+        lookup.retryAt = Date.now() + delay;
+        timer = setTimeout(() => void run(), delay);
       } else {
-        setLookup({ ...query, ...result });
+        lookup.done = true;
+        if (result && result !== 'retry') setEventId(result.eventId);
       }
     };
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    if (attempt) {
-      timer = setTimeout(() => void run(), RETRY_DELAYS_MS[attempt - 1]);
-    } else {
-      void run();
-    }
+    const remaining = lookup.retryAt - Date.now();
+    if (remaining > 0) timer = setTimeout(() => void run(), remaining);
+    else void run();
     return () => {
       if (timer) clearTimeout(timer);
       controller.abort();
     };
-  }, [network, hash, txHash, shouldQuery, attempt]);
+  }, [chainId, hash, txHash, shouldQuery]);
 
-  if (!network || !current?.eventId) return null;
+  if (!eventId) return null;
 
-  const url = `https://explorer.cow.fi${network.prefix}/twap/${current.eventId}`;
+  const url = `https://explorer.cow.fi${prefix}/twap/${eventId}`;
 
   const title = intl.formatMessage({
     id: ETranslations.global_view_in_blockchain_explorer,
@@ -170,6 +169,38 @@ export function TwapOrderExplorerButton({
       iconSize="$4"
       size="small"
       onPress={() => openUrlExternal(url)}
+    />
+  );
+}
+
+export function TwapOrderExplorerButton({
+  order,
+  isFocused,
+  isEnded,
+}: {
+  order: Pick<
+    ISwapTwapLocalOrder,
+    'networkId' | 'cowTwapHash' | 'lastState' | 'createTxId'
+  >;
+  isFocused: boolean;
+  isEnded: boolean;
+}) {
+  const network = COW_NETWORKS.get(order.networkId);
+  const hash = normalizeHash(
+    order.cowTwapHash || order.lastState?.singleOrderHash,
+  );
+  const txHash = normalizeHash(order.createTxId);
+  if (!network || !hash || !txHash) return null;
+
+  return (
+    <TwapExplorerLink
+      key={`${network.chainId}:${hash}:${txHash}`}
+      chainId={network.chainId}
+      prefix={network.prefix}
+      hash={hash}
+      txHash={txHash}
+      isFocused={isFocused}
+      isEnded={isEnded}
     />
   );
 }

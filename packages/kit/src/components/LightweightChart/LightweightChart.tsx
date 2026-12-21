@@ -2,6 +2,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Ref } from 'react';
 
+import { isEqual } from 'lodash';
+
 import { Stack } from '@onekeyhq/components';
 import type { IElement } from '@onekeyhq/components';
 import { createLazySdkLoader } from '@onekeyhq/shared/src/utils/lazySdkLoader';
@@ -506,14 +508,9 @@ export function LightweightChart({
         // A stationary crosshair can emit before a data or size change is painted.
         const syncHoverLabel = () => {
           if (cancelled || !lastHover) return;
-          const zoneLabel = hoverZone?.getZoneLabel();
-          if (
-            lastHover.zoneLabel?.top === zoneLabel?.top &&
-            lastHover.zoneLabel?.bottom === zoneLabel?.bottom
-          ) {
-            return;
-          }
-          lastHover = { ...lastHover, zoneLabel };
+          const zoneLabels = hoverZone?.getZoneLabels();
+          if (isEqual(lastHover.zoneLabels, zoneLabels)) return;
+          lastHover = { ...lastHover, zoneLabels };
           onHover?.(lastHover);
         };
         let priceLine: IPriceLine | undefined;
@@ -820,7 +817,7 @@ export function LightweightChart({
                       : Number(param.time),
                   price: typeof price === 'number' ? price : Number(price),
                   secondaryPrice,
-                  zoneLabel: hoverZone?.getZoneLabel(),
+                  zoneLabels: hoverZone?.getZoneLabels(),
                   x: param.point.x,
                   y: param.point.y,
                 };
