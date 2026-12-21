@@ -732,9 +732,131 @@ describe('ServiceSend.signAndSendTransaction broadcastDeadline', () => {
       vault.broadcastTransaction.mockImplementation(
         evm.broadcastTransaction.bind(evm),
       );
+      vault.isSignedTxRejectedByBroadcast.mockImplementation(
+        evm.isSignedTxRejectedByBroadcast.bind(evm),
+      );
       Object.assign(vault, { verifyTxId: evm.verifyTxId.bind(evm) });
       return { ...fixture, post, getHeaders };
     }
+
+    test.each([40_016, 40_026, 40_030, 40_031, 40_049])(
+      'can retry after a first Wallet admission refusal (%s)',
+      async (code) => {
+        const { service, post, vault, broadcastRecords } = makeWrapService();
+        post.mockRejectedValueOnce(
+          new OneKeyServerApiError({
+            code,
+            message: 'Node refused transaction',
+          }),
+        );
+        await expect(
+          service.signAndSendTransaction(params),
+        ).rejects.toMatchObject({
+          code,
+          data: { swapReviewSigningFailedBeforeBroadcast: true },
+        });
+        expect(await broadcastRecords.getRecord(uuid)).toBeUndefined();
+        await expect(
+          service.signAndSendTransaction(params),
+        ).resolves.toMatchObject(localTx);
+        expect(vault.signTransaction).toHaveBeenCalledTimes(2);
+        expect(post).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    async function expectUncertainWrap(
+      fixture: ReturnType<typeof makeWrapService>,
+    ) {
+      const { service, broadcastRecords } = fixture;
+      const send = service.signAndSendTransaction(params);
+      await expect(send).rejects.not.toMatchObject({
+        data: { swapReviewSigningFailedBeforeBroadcast: true },
+      });
+      const error = await send.catch((caught: unknown) => caught);
+      expect(getBroadcastTxContext(error, networkId)).toEqual({
+        networkId,
+        txId: localTx.txid,
+      });
+      expect(await broadcastRecords.getRecord(uuid)).toMatchObject({
+        signedTx: localTx,
+        isBroadcast: false,
+        isSettled: false,
+      });
+    }
+
+    test.each([40_024, 40_025, 40_034, 40_048, 40_057, 40_059])(
+      'keeps the signed hash for an ambiguous Wallet verdict (%s)',
+      async (code) => {
+        const fixture = makeWrapService();
+        fixture.post.mockRejectedValueOnce(new OneKeyServerApiError({ code }));
+        await expectUncertainWrap(fixture);
+      },
+    );
+
+    test('keeps the signed hash for an untrusted error shaped like a Wallet refusal', async () => {
+      const fixture = makeWrapService();
+      fixture.post.mockRejectedValueOnce({
+        className: 'OneKeyServerApiError',
+        code: 40_049,
+      });
+      await expectUncertainWrap(fixture);
+    });
+
+    test('ordinary sends keep their original Wallet refusal', async () => {
+      const { service, post, broadcastRecords } = makeWrapService();
+      const rejection = new OneKeyServerApiError({ code: 40_049 });
+      post.mockRejectedValueOnce(rejection);
+      await expect(
+        service.signAndSendTransaction({ ...params, isTwapWrap: false }),
+      ).rejects.toBe(rejection);
+      expect(getBroadcastTxContext(rejection, networkId)).toBeUndefined();
+      expect(await broadcastRecords.getRecord(uuid)).toBeUndefined();
+    });
+
+    test('a Wallet refusal on retry cannot override an earlier timeout', async () => {
+      const fixture = makeWrapService();
+      fixture.vault.checkShouldRetryBroadcastTx.mockResolvedValueOnce(true);
+      fixture.post
+        .mockRejectedValueOnce(new Error('timeout'))
+        .mockRejectedValueOnce(new OneKeyServerApiError({ code: 40_049 }));
+      await expectUncertainWrap(fixture);
+      expect(fixture.post).toHaveBeenCalledTimes(2);
+      expect(fixture.vault.signTransaction).toHaveBeenCalledTimes(1);
+    });
+
+    test.each([
+      'nonce too low',
+      'replacement transaction underpriced',
+      'Wallet reporting failure',
+    ])(
+      'retains the original wrap after custom RPC dispatch (%s)',
+      async (reason) => {
+        const fixture = makeWrapService();
+        // The user can disable their RPC while the request is in flight.
+        fixture.backgroundApi.serviceCustomRpc.getCustomRpcForNetwork.mockResolvedValueOnce(
+          {
+            enabled: true,
+            rpc: 'https://rpc.invalid',
+          },
+        );
+        const rpc = jest.fn();
+        const reporting = reason === 'Wallet reporting failure';
+        if (reporting) {
+          rpc.mockResolvedValueOnce(localTx);
+          fixture.post.mockRejectedValueOnce(
+            new OneKeyServerApiError({ code: 40_049 }),
+          );
+        } else {
+          rpc.mockRejectedValueOnce(new JsonRPCResponseError(reason));
+        }
+        Object.assign(fixture.vault, {
+          broadcastTransactionFromCustomRpc: rpc,
+        });
+        await expectUncertainWrap(fixture);
+        expect(rpc).toHaveBeenCalledTimes(1);
+        expect(fixture.post).toHaveBeenCalledTimes(reporting ? 1 : 0);
+      },
+    );
 
     test.each(['RPC settings', 'request headers'])(
       'rolls back only an undispatched wrap on failure reading %s',
@@ -763,14 +885,8 @@ describe('ServiceSend.signAndSendTransaction broadcastDeadline', () => {
     );
 
     test('keeps the hash when Wallet headers fail after custom RPC dispatch', async () => {
-      const {
-        service,
-        vault,
-        backgroundApi,
-        getHeaders,
-        post,
-        broadcastRecords,
-      } = makeWrapService();
+      const fixture = makeWrapService();
+      const { vault, backgroundApi, getHeaders, post } = fixture;
       backgroundApi.serviceCustomRpc.getCustomRpcForNetwork.mockResolvedValue({
         enabled: true,
         rpc: 'https://rpc.invalid',
@@ -780,17 +896,9 @@ describe('ServiceSend.signAndSendTransaction broadcastDeadline', () => {
       getHeaders.mockRejectedValueOnce(
         new OneKeyLocalError('Storage unavailable'),
       );
-      const send = service.signAndSendTransaction(params);
-      await expect(send).rejects.not.toMatchObject({
-        data: { swapReviewSigningFailedBeforeBroadcast: true },
-      });
+      await expectUncertainWrap(fixture);
       expect(rpc).toHaveBeenCalledTimes(1);
       expect(post).not.toHaveBeenCalled();
-      const error = await send.catch((caught: unknown) => caught);
-      expect(getBroadcastTxContext(error, networkId)?.txId).toBe(localTx.txid);
-      expect(await broadcastRecords.getRecord(uuid)).toMatchObject({
-        signedTx: localTx,
-      });
     });
 
     test('accepts the matching hash and replays it without a second POST', async () => {
@@ -815,8 +923,8 @@ describe('ServiceSend.signAndSendTransaction broadcastDeadline', () => {
     ])(
       'recovers only the signed hash after a default Wallet %s',
       async (failure) => {
-        const { service, post, broadcastRecords, vault, getHeaders } =
-          makeWrapService();
+        const fixture = makeWrapService();
+        const { post, vault, getHeaders } = fixture;
         const retry =
           failure === 'lost response followed by a preflight failure';
         if (retry) {
@@ -830,22 +938,9 @@ describe('ServiceSend.signAndSendTransaction broadcastDeadline', () => {
         } else {
           post.mockRejectedValueOnce(new OneKeyServerApiError('Response lost'));
         }
-        const send = service.signAndSendTransaction(params);
-        await expect(send).rejects.not.toMatchObject({
-          data: { swapReviewSigningFailedBeforeBroadcast: true },
-        });
+        await expectUncertainWrap(fixture);
         expect(post).toHaveBeenCalledTimes(1);
         expect(getHeaders).toHaveBeenCalledTimes(retry ? 2 : 1);
-        const error = await send.catch((caught: unknown) => caught);
-        expect(getBroadcastTxContext(error, networkId)).toEqual({
-          networkId,
-          txId: localTx.txid,
-        });
-        expect(await broadcastRecords.getRecord(uuid)).toMatchObject({
-          signedTx: localTx,
-          isBroadcast: false,
-          isSettled: false,
-        });
       },
     );
 

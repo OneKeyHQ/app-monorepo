@@ -2,16 +2,20 @@ import { Interface, defaultAbiCoder } from '@ethersproject/abi';
 import { AddressZero, HashZero } from '@ethersproject/constants';
 import axios from 'axios';
 
+import { ethers } from '@onekeyhq/core/src/chains/evm/sdkEvm/ethers';
 import {
   OneKeyLocalError,
   OneKeyServerApiError,
 } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { createMemoryStorage } from '@onekeyhq/shared/src/test-utils/mocks/memoryStorage';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import {
   applySwapTwapTerms,
   getSwapTwapTradeAgainPrefill,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
+import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
 import {
   COMPOSABLE_COW_POLLER_ADDRESS,
   COW_VAULT_RELAYER_ADDRESS,
@@ -24,7 +28,9 @@ import type {
   ISwapTwapOrderState,
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
+import { EDecodedTxStatus, EReplaceTxType } from '@onekeyhq/shared/types/tx';
 
+import { SimpleDbEntityLocalHistory } from '../dbs/simple/entity/SimpleDbEntityLocalHistory';
 import { settingsAtom } from '../states/jotai/atoms';
 import { globalJotaiStorageReadyHandler } from '../states/jotai/jotaiStorage';
 import { vaultFactory } from '../vaults/factory';
@@ -261,6 +267,10 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
   const post = jest.spyOn(client, 'post');
   const getDelegationCode = jest.fn().mockResolvedValue('0x');
   const getBroadcastRecord = jest.fn();
+  const historyStorage = createMemoryStorage(null);
+  const localHistory = new SimpleDbEntityLocalHistory();
+  Object.assign(localHistory, { appStorage: historyStorage });
+  const getAccountAddressForApi = jest.fn().mockResolvedValue(USER_ADDRESS);
   const getOrders = jest.fn(
     async ({
       networkId,
@@ -305,7 +315,8 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
     backgroundApi: {
       serviceDApp: { proxyRPCCall },
       serviceAccount: {
-        getAccountAddressForApi: jest.fn().mockResolvedValue(USER_ADDRESS),
+        getAccountAddressForApi,
+        getAccountXpub: jest.fn().mockResolvedValue(''),
         getAccountDeviceSafe: jest.fn().mockResolvedValue(undefined),
       },
       serviceApproval: { getDelegationCode },
@@ -316,6 +327,7 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
       },
       simpleDb: {
         broadcastRecords: { getRecord: getBroadcastRecord },
+        localHistory,
         swapTwapOrders: {
           getOrders,
           getOrder: jest.fn(async (id: string) => ordersById.get(id)),
@@ -340,6 +352,9 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
     ordersById,
     getDelegationCode,
     getBroadcastRecord,
+    localHistory,
+    historyStorage,
+    getAccountAddressForApi,
   };
 }
 
@@ -491,6 +506,283 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
         }),
       }),
     );
+  });
+
+  describe('native wrap speed-ups', () => {
+    const value = '0xde0b6b3a7640000';
+    const data = `0xd0e30db0${defaultAbiCoder.encode(['uint256'], [value]).slice(2)}`;
+    // Synthetic signature bytes and a recovered test address. No wallet or private key.
+    const rawTx = ethers.utils.serializeTransaction(
+      {
+        chainId: 1,
+        nonce: 42,
+        to: WETH,
+        data,
+        value,
+        gasLimit: 60_000,
+        gasPrice: 1,
+      },
+      { r: '0x01', s: '0x02', v: 27 },
+    );
+    const { from, hash } = ethers.utils.parseTransaction(rawTx);
+    if (!from || !hash) throw new OneKeyLocalError('Invalid wrap fixture');
+    const request = { ...attempt, userAddress: from, txId: hash };
+    const hashes = [hash, CREATE_TX_ID, CANCEL_TX_ID];
+    const historyScope = {
+      networkId: attempt.networkId,
+      accountAddress: from,
+      xpub: '',
+    };
+    const ids = hashes.map((txid) =>
+      accountUtils.buildLocalHistoryId({ ...historyScope, txid }),
+    );
+
+    async function speedUp(minedIndex = 2, replacementCount = 2) {
+      const {
+        service,
+        proxyRPCCall,
+        getBroadcastRecord,
+        getAccountAddressForApi,
+        localHistory,
+        historyStorage,
+      } = wrapService();
+      const rows = hashes.map(
+        (txid, index): IAccountHistoryTx => ({
+          id: ids[index],
+          isLocalCreated: true,
+          replacedPrevId: ids[index - 1],
+          replacedType: index ? EReplaceTxType.SpeedUp : undefined,
+          decodedTx: {
+            owner: request.userAddress,
+            signer: request.userAddress,
+            status: EDecodedTxStatus.Pending,
+            actions: [],
+            extraInfo: null,
+            accountId: attempt.accountId,
+            networkId: attempt.networkId,
+            txid,
+            nonce: 42,
+          },
+        }),
+      );
+      getAccountAddressForApi.mockResolvedValue(from);
+      getBroadcastRecord.mockResolvedValue({
+        ...attempt,
+        signedTx: { rawTx, txid: hash },
+        isBroadcast: true,
+      });
+      const save = (row: IAccountHistoryTx) =>
+        localHistory.saveLocalHistoryPendingTxs({
+          ...historyScope,
+          txs: [row],
+        });
+      // ServiceHistory drops the old pending row without persisting it in
+      // confirmed history. Only the newest row and its predecessor ID remain.
+      for (const [index, row] of rows
+        .slice(0, replacementCount + 1)
+        .entries()) {
+        const prev = rows[index - 1];
+        if (prev) {
+          prev.decodedTx.status = EDecodedTxStatus.Dropped;
+          prev.replacedNextId = row.id;
+          await localHistory.batchUpdateLocalHistoryTxs([
+            { ...historyScope, confirmedTxs: [prev] },
+          ]);
+        }
+        await save(row);
+      }
+      const mined = hashes[minedIndex];
+      const block = {
+        from,
+        to: WETH,
+        blockHash: SINGLE_ORDER_HASH,
+        blockNumber: '0x12',
+      };
+      const receipt = { ...block, transactionHash: mined, status: '0x1' };
+      const transaction = {
+        ...block,
+        hash: mined,
+        chainId: '0x1',
+        nonce: '0x2a',
+        input: data,
+        value,
+      };
+      const responses = new Map<string, unknown>([
+        ['eth_getTransactionReceipt', receipt],
+        ['eth_getTransactionByHash', transaction],
+      ]);
+      proxyRPCCall.mockImplementation(
+        async ({
+          request: rpc,
+        }: {
+          request: { method: string; params: unknown[] };
+        }) => {
+          if (!responses.has(rpc.method)) {
+            throw new OneKeyLocalError('Unexpected RPC');
+          }
+          return [rpc.params[0] === mined ? responses.get(rpc.method) : null];
+        },
+      );
+      return {
+        read: () => service.fetchTwapWrapReceipt(request),
+        proxyRPCCall,
+        rows,
+        receipt,
+        transaction,
+        responses,
+        localHistory,
+        historyStorage,
+        save,
+        getBroadcastRecord,
+      };
+    }
+
+    it.each([0, 1, 2])(
+      'accepts the original or the matching speed-up that mined at position %i',
+      async (index) => {
+        const { read, localHistory } = await speedUp(index);
+        await expect(
+          localHistory.getAccountLocalHistoryPendingTxs(historyScope),
+        ).resolves.toMatchObject([{ id: ids[2], replacedPrevId: ids[1] }]);
+        await expect(
+          localHistory.getAccountLocalHistoryConfirmedTxs(historyScope),
+        ).resolves.toEqual([]);
+        await expect(read()).resolves.toBe(ESwapTxHistoryStatus.SUCCESS);
+      },
+    );
+
+    it('checks the mined intermediate wrap even when the newest hash lookup fails', async () => {
+      const { read, proxyRPCCall } = await speedUp(1);
+      proxyRPCCall
+        .mockResolvedValueOnce([null])
+        .mockRejectedValueOnce(new OneKeyLocalError('Receipt unavailable'));
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.SUCCESS);
+    });
+
+    it('recovers a mined intermediate wrap after history refresh removes replacement labels', async () => {
+      const { read, localHistory, rows, transaction } = await speedUp(1);
+      const mined = {
+        id: ids[1],
+        decodedTx: { ...rows[1].decodedTx, status: EDecodedTxStatus.Confirmed },
+      };
+      await localHistory.batchUpdateLocalHistoryTxs([
+        {
+          ...historyScope,
+          confirmedTxs: [rows[2]],
+          confirmedTxsToSave: [mined],
+        },
+      ]);
+      await expect(
+        localHistory.getAccountLocalHistoryPendingTxs(historyScope),
+      ).resolves.toEqual([]);
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.SUCCESS);
+      transaction.value = '0x1';
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+    });
+
+    it('recognizes the first speed-up both before and after local confirmation', async () => {
+      const { read, localHistory, rows } = await speedUp(1, 1);
+      const latest = rows[1];
+      await expect(
+        localHistory.getAccountLocalHistoryPendingTxs(historyScope),
+      ).resolves.toMatchObject([{ id: latest.id, replacedPrevId: ids[0] }]);
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.SUCCESS);
+      latest.decodedTx.status = EDecodedTxStatus.Confirmed;
+      await localHistory.batchUpdateLocalHistoryTxs([
+        {
+          ...historyScope,
+          confirmedTxs: [latest],
+          confirmedTxsToSave: [latest],
+        },
+      ]);
+      await expect(
+        localHistory.getAccountLocalHistoryPendingTxs(historyScope),
+      ).resolves.toEqual([]);
+      await expect(
+        localHistory.getAccountLocalHistoryConfirmedTxs(historyScope),
+      ).resolves.toMatchObject([{ id: latest.id, replacedPrevId: ids[0] }]);
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.SUCCESS);
+    });
+
+    it.each([
+      { hash: CREATE_TX_ID },
+      { from: USER_ADDRESS },
+      { to: DAI },
+      { chainId: '0x2105' },
+      { nonce: '0x2b' },
+      { value: '0xde0b6b3a7640001' },
+      { input: '0xd0e30db0' },
+      { blockHash: TWAP_SALT },
+      { blockNumber: '0x11' },
+    ])('does not accept a different mined transaction (%j)', async (change) => {
+      const { read, transaction } = await speedUp();
+      Object.assign(transaction, change);
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+    });
+
+    it('does not count an explicit cancellation as a wrap', async () => {
+      const { read, rows, save } = await speedUp();
+      await save({ ...rows[2], replacedType: EReplaceTxType.Cancel });
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+    });
+
+    it('recognizes a speed-up mined before a competing cancellation', async () => {
+      const { read, rows, save } = await speedUp(1);
+      await save({ ...rows[2], replacedType: EReplaceTxType.Cancel });
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.SUCCESS);
+    });
+
+    it.each([
+      { networkId: 'evm--8453' },
+      { accountId: 'hd-2--evm--1' },
+      { nonce: 41 },
+    ])(
+      'rejects a replacement from a different history scope (%j)',
+      async (change) => {
+        const { read, rows, save } = await speedUp();
+        await save({
+          ...rows[2],
+          decodedTx: { ...rows[2].decodedTx, ...change },
+        });
+        await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+      },
+    );
+
+    it('does not accept an unbound original hash, absent history or a reverted replacement', async () => {
+      const { read, localHistory, getBroadcastRecord, receipt } =
+        await speedUp();
+      getBroadcastRecord.mockResolvedValueOnce(undefined);
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+      receipt.status = '0x0';
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+      receipt.status = '0x1';
+      await localHistory.clearLocalHistoryPendingTxs();
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+    });
+
+    it('refuses a replacement if the original hash no longer matches its signed bytes', async () => {
+      const { read, getBroadcastRecord, historyStorage } = await speedUp();
+      historyStorage.getItem.mockClear();
+      getBroadcastRecord.mockResolvedValueOnce({
+        ...attempt,
+        signedTx: { rawTx: '0x1234', txid: hash },
+        isBroadcast: true,
+      });
+      await expect(read()).rejects.toThrow('TWAP wrap hash does not match');
+      expect(historyStorage.getItem).not.toHaveBeenCalled();
+    });
+
+    it('can reconcile the same attempt after a transient history failure and missing transaction body', async () => {
+      const { read, historyStorage, responses, transaction } = await speedUp();
+      historyStorage.getItem.mockRejectedValueOnce(
+        new OneKeyLocalError('History unavailable'),
+      );
+      await expect(read()).rejects.toThrow('History unavailable');
+      responses.set('eth_getTransactionByHash', null);
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+      responses.set('eth_getTransactionByHash', transaction);
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.SUCCESS);
+    });
   });
 
   afterEach(() => {

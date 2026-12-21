@@ -56,6 +56,7 @@ import type { IApiAvailabilityTiming } from '@onekeyhq/shared/src/request/availa
 import { withCustomUAHeaders } from '@onekeyhq/shared/src/request/customUA';
 import { getRequestHeaders } from '@onekeyhq/shared/src/request/Interceptor';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import {
   memoizee,
   shareAsyncRead,
@@ -208,6 +209,7 @@ import type {
   ISwapTxHistory,
 } from '@onekeyhq/shared/types/swap/types';
 import type { IFetchTokenDetailItem } from '@onekeyhq/shared/types/token';
+import { EReplaceTxType } from '@onekeyhq/shared/types/tx';
 
 import {
   dustSweepPreferencesAtom,
@@ -266,6 +268,8 @@ import {
   assertUnusedTwapSchedule,
   getTwapDecimalsRead,
   getTwapScheduleRead,
+  matchesTwapWrapSpeedUp,
+  parseTwapWrap,
   readTwapCreateReceipt,
   readTwapDecimals,
   readTwapRevokeEpoch,
@@ -342,6 +346,7 @@ type ITwapListItem = Partial<ISwapTwapOrderState> & {
 };
 
 type ITwapWalletScope = { networkId?: string; userAddress: string };
+type ITwapWrapAttempt = { uuid: string; networkId: string; accountId: string };
 
 type ISwapBuildTxContext = {
   accountId?: string;
@@ -6870,16 +6875,11 @@ export default class ServiceSwap extends ServiceBase {
     );
   }
 
-  @backgroundMethod()
-  async getTwapWrapAttemptTxId({
+  private async getSignedTwapWrap({
     uuid,
     networkId,
     accountId,
-  }: {
-    uuid: string;
-    networkId: string;
-    accountId: string;
-  }) {
+  }: ITwapWrapAttempt) {
     // Native broadcasts can land before the node acknowledges them. Even
     // isBroadcast=false must be reconciled if the original hash is on file.
     const record =
@@ -6906,53 +6906,112 @@ export default class ServiceSwap extends ServiceBase {
         'TWAP wrap hash does not match the signed transaction',
       );
     }
-    return txId;
+    return record.signedTx;
   }
 
   @backgroundMethod()
-  async fetchTwapWrapReceipt({
-    uuid,
-    accountId,
-    networkId,
-    txId,
-    userAddress,
-  }: {
-    uuid: string;
-    accountId: string;
-    networkId: string;
-    txId: string;
-    userAddress: string;
-  }) {
-    const wrapper = resolveVerifiedTwapWrappedToken(networkId);
-    if (typeof txId !== 'string' || !/^0x[0-9a-f]{64}$/i.test(txId)) {
-      return ESwapTxHistoryStatus.PENDING;
-    }
-    const receipt = await this.readTwapRpc(
-      networkId,
-      'eth_getTransactionReceipt',
-      [txId],
-    );
-    const status = readTwapWrapReceipt(
-      receipt,
-      txId,
-      userAddress,
-      wrapper.contractAddress,
-    );
-    if (status !== ESwapTxHistoryStatus.FAILED) return status;
+  async getTwapWrapAttemptTxId(attempt: ITwapWrapAttempt) {
+    return (await this.getSignedTwapWrap(attempt))?.txid;
+  }
+
+  @backgroundMethod()
+  async fetchTwapWrapReceipt(
+    params: ITwapWrapAttempt & { txId: string; userAddress: string },
+  ) {
+    const { networkId, accountId, txId, userAddress } = params;
+    const { contractAddress } = resolveVerifiedTwapWrappedToken(networkId);
+    const { PENDING, SUCCESS, FAILED } = ESwapTxHistoryStatus;
+    if (typeof txId !== 'string' || !/^0x[0-9a-f]{64}$/i.test(txId))
+      return PENDING;
+    const readReceipt = (hash: string) =>
+      this.readTwapRpc(networkId, 'eth_getTransactionReceipt', [hash]);
+    const status = (receipt: unknown, hash: string) =>
+      readTwapWrapReceipt(receipt, hash, userAddress, contractAddress);
+    const receipt = await readReceipt(txId);
+    const verdict = status(receipt, txId);
+    if (receipt !== null && verdict !== FAILED) return verdict;
+
     // Only a revert of the original signed deposit can authorize another.
-    const original = await this.getTwapWrapAttemptTxId({
-      uuid,
-      networkId,
-      accountId,
-    });
-    return original?.toLowerCase() === txId.toLowerCase()
-      ? status
-      : ESwapTxHistoryStatus.PENDING;
+    const original = await this.getSignedTwapWrap(params);
+    if (original?.txid.toLowerCase() !== txId.toLowerCase()) return PENDING;
+    if (verdict === FAILED) return FAILED;
+
+    // Saving a Speed Up drops its predecessor from pending history. Look for
+    // candidates by sender and nonce, then prove the payment on chain.
+    const { serviceAccount, simpleDb } = this.backgroundApi;
+    const [accountAddress, xpub] = await Promise.all([
+      serviceAccount.getAccountAddressForApi({ networkId, accountId }),
+      serviceAccount.getAccountXpub({ networkId, accountId }),
+    ]);
+    if (!isSameAddress(accountAddress, userAddress)) return PENDING;
+    const scope = { networkId, accountAddress, xpub };
+    const { localHistory } = simpleDb;
+    const [pending, confirmed] = await Promise.all([
+      localHistory.getAccountLocalHistoryPendingTxs(scope),
+      localHistory.getAccountLocalHistoryConfirmedTxs(scope),
+    ]);
+    // A history refresh can replace a local speed-up with an unlabelled
+    // confirmed row. Its hash still requires the same on-chain proof.
+    const candidates = [
+      ...pending.filter((row) => row.replacedType || row.replacedPrevId),
+      ...confirmed,
+    ].filter(
+      ({ decodedTx }) =>
+        decodedTx.networkId === networkId && decodedTx.accountId === accountId,
+    );
+    if (!candidates.length) return PENDING;
+    const signed = parseTwapWrap(
+      original.rawTx,
+      networkUtils.getNetworkChainId({ networkId }),
+    );
+    if (!signed) return PENDING;
+    const hashes = new Set<string>();
+    for (const { decodedTx, replacedPrevId, replacedType } of candidates) {
+      if (decodedTx.nonce === signed.nonce && hashes.size < 16) {
+        if (replacedType !== EReplaceTxType.Cancel) hashes.add(decodedTx.txid);
+        // The previous speed-up may mine before a later bump or cancellation.
+        const prev = replacedPrevId?.split('_')[1];
+        if (
+          prev &&
+          accountUtils.buildLocalHistoryId({ ...scope, txid: prev }) ===
+            replacedPrevId
+        )
+          hashes.add(prev);
+      }
+    }
+    let lookupError: unknown;
+    for (const hash of hashes) {
+      if (
+        typeof hash === 'string' &&
+        /^0x[0-9a-f]{64}$/i.test(hash) &&
+        hash.toLowerCase() !== txId.toLowerCase()
+      ) {
+        try {
+          const replacement = await readReceipt(hash);
+          if (status(replacement, hash) === SUCCESS) {
+            const tx = await this.readTwapRpc(
+              networkId,
+              'eth_getTransactionByHash',
+              [hash],
+            );
+            if (matchesTwapWrapSpeedUp(signed, tx, replacement)) return SUCCESS;
+          }
+        } catch (error) {
+          // One failed lookup must not hide a different mined replacement.
+          lookupError = error;
+        }
+      }
+    }
+    if (lookupError) throw lookupError;
+    return PENDING;
   }
 
   private async readTwapRpc(
     networkId: string,
-    method: 'eth_getTransactionReceipt' | 'eth_call',
+    method:
+      | 'eth_getTransactionReceipt'
+      | 'eth_getTransactionByHash'
+      | 'eth_call',
     params: unknown[],
   ): Promise<unknown> {
     const [result] = await this.backgroundApi.serviceDApp.proxyRPCCall<unknown>(

@@ -32,6 +32,7 @@ import {
   NotImplemented,
   OneKeyInternalError,
   OneKeyLocalError,
+  OneKeyServerApiError,
   PendingQueueTooLong,
   ReplaceTxNonceConsumedError,
 } from '@onekeyhq/shared/src/errors';
@@ -146,6 +147,32 @@ import type {
 type IBatchSignedTx = ISignedTxPro & {
   primeInfiniPayment?: IPrimeInfiniBeforeBroadcastAction;
 };
+
+// Ordinary sends can report a serialized server error. A wrap requires the
+// original Wallet response and a stricter admission verdict before retrying.
+function getSendServerErrorCode(error: unknown) {
+  if (
+    error &&
+    typeof error === 'object' &&
+    'className' in error &&
+    error.className === EOneKeyErrorClassNames.OneKeyServerApiError &&
+    'code' in error &&
+    typeof error.code === 'number'
+  ) {
+    return error.code;
+  }
+  return undefined;
+}
+
+// Only admission failures prove the deposit was never accepted. Nonce,
+// replacement and execution errors can refer to an already submitted wrap.
+const TWAP_WRAP_ADMISSION_REFUSALS = new Set([
+  SEND_TX_SERVER_ERROR_CODES.INSUFFICIENT_BALANCE,
+  SEND_TX_SERVER_ERROR_CODES.INTRINSIC_GAS_TOO_LOW,
+  SEND_TX_SERVER_ERROR_CODES.BAD_SIGNATURE,
+  SEND_TX_SERVER_ERROR_CODES.MAX_FEE_BELOW_BASE_FEE,
+  SEND_TX_SERVER_ERROR_CODES.INSUFFICIENT_FUNDS,
+]);
 
 // A tx that batchSignAndSendTransaction broadcast under a sentTxsTrackingId.
 // 'broadcasted' keeps what was actually broadcast until the decode/history
@@ -1442,7 +1469,7 @@ class ServiceSend extends ServiceBase {
     };
 
     let disableBroadcast: boolean | undefined;
-    const failPreparation = (error: unknown): never => {
+    const failBeforeAcceptance = (error: unknown): never => {
       // Once a custom RPC has received the payload, Wallet only reports it.
       if (params.isFreshTwapWrap && !disableBroadcast) {
         throw createSwapReviewSigningFailure(error);
@@ -1451,7 +1478,7 @@ class ServiceSend extends ServiceBase {
     };
     const customRpcInfo = await this.backgroundApi.serviceCustomRpc
       .getCustomRpcForNetwork(networkId)
-      .catch(failPreparation);
+      .catch(failBeforeAcceptance);
     logSolanaTxDiagnostic(signedTx.solanaTxDiagnostic, {
       stage: 'rpcSelected',
       status: 'succeeded',
@@ -1469,7 +1496,7 @@ class ServiceSend extends ServiceBase {
     if (customRpcInfo?.rpc && customRpcInfo?.enabled && !useDefaultRpc) {
       const vault = await vaultFactory
         .getVault({ accountId, networkId })
-        .catch(failPreparation);
+        .catch(failBeforeAcceptance);
       throwIfGasAccountSubmitCancelled();
       disableBroadcast = true;
       const result = await vault.broadcastTransactionFromCustomRpc({
@@ -1497,14 +1524,14 @@ class ServiceSend extends ServiceBase {
       tronResourceRentalInfo?.isResourceRentalEnabled;
 
     const client = await this.getClient(EServiceEndpointEnum.Wallet).catch(
-      failPreparation,
+      failBeforeAcceptance,
     );
     // Wallet-type header plus the OneKey ID login token of the current
     // session: Prime checks the member identity of a Gas Account quote at
     // execute time, so the token must match the one estimate-fee carried.
     const requestHeaders = await this.backgroundApi.serviceGas
       .getGasAccountRequestHeaders({ accountId })
-      .catch(failPreparation);
+      .catch(failBeforeAcceptance);
     const requestStartedAt = Date.now();
     const requestDiagnostic = {
       stage: 'broadcastRequest' as const,
@@ -1569,6 +1596,13 @@ class ServiceSend extends ServiceBase {
             durationMs: Date.now() - requestStartedAt,
             ...getSolanaDiagnosticError(error),
           });
+          if (
+            params.isFreshTwapWrap &&
+            error instanceof OneKeyServerApiError &&
+            TWAP_WRAP_ADMISSION_REFUSALS.has(error.code)
+          ) {
+            failBeforeAcceptance(error);
+          }
           throw error;
         },
       );
@@ -2771,6 +2805,9 @@ class ServiceSend extends ServiceBase {
           });
           return result;
         } catch (error) {
+          // A wrap uses the actual dispatch route above. The generic rejection
+          // check can observe changed RPC settings or a consumed nonce.
+          if (isTwapWrap) throw error;
           // Only the local transport throws this before dispatch. A network
           // error still needs a verdict even if the user cancelled in flight.
           if (
@@ -2785,18 +2822,12 @@ class ServiceSend extends ServiceBase {
             );
           }
           if (preserveBroadcastTxIdOnError) {
-            const serverError = error as
-              | {
-                  className?: string;
-                  code?: number;
-                }
-              | undefined;
             // Provider-side fallback attempts are not exposed; use the reported rejection.
+            const serverCode = getSendServerErrorCode(error);
             const isRejected =
-              (serverError?.className ===
-                EOneKeyErrorClassNames.OneKeyServerApiError &&
-                Object.values(SEND_TX_SERVER_ERROR_CODES).some(
-                  (code) => code === serverError.code,
+              (serverCode !== undefined &&
+                Object.values(SEND_TX_SERVER_ERROR_CODES).includes(
+                  serverCode,
                 )) ||
               (error instanceof JsonRPCResponseError &&
                 this.isReplaceTxNonceAlreadyUsedRpcError(error));
@@ -2946,33 +2977,34 @@ class ServiceSend extends ServiceBase {
               accountId,
             })
           : undefined;
+      const withSignedHash = (error: unknown) =>
+        withBroadcastTxContext(error, { networkId, txId: signedTx.txid });
       const { txid } = await runBroadcast().catch(async (error) => {
-        if (isTwapWrap && isLocallyCreatedSwapReviewSigningFailure(error)) {
-          await undoAttempt?.();
-          throw error;
+        if (isTwapWrap && !isLocallyCreatedSwapReviewSigningFailure(error)) {
+          throw withSignedHash(error);
         }
-        // A node that evaluated and refused the payload never held it, so
-        // the retry may sign at once instead of waiting for a chain verdict.
-        // Only when every attempt was refused: an earlier ambiguous attempt
-        // may have been accepted even if the last one hit an expired
-        // blockhash.
-        if (
+        // Undo just this write for a proven wrap refusal or local cancellation.
+        // A generic rejection may clear a record only if no earlier send can land.
+        const cancelledBeforeSend =
           isGasAccountSubmit &&
           error instanceof GasAccountSubmitCancelledError &&
-          !hasAmbiguousAttemptThisSubmit
-        ) {
+          !hasAmbiguousAttemptThisSubmit;
+        const mayHaveLanded =
+          hasEarlierAmbiguousAttempt || hasAmbiguousAttemptThisSubmit;
+        if (isTwapWrap || cancelledBeforeSend) {
           await undoAttempt?.();
-        } else if (
-          unsignedTx.uuid &&
-          !hasEarlierAmbiguousAttempt &&
-          !hasAmbiguousAttemptThisSubmit &&
-          (((!hasAttemptedBroadcast || isSponsoredReview) &&
-            isLocallyCreatedSwapReviewQuoteExpiredError(error)) ||
+        } else if (unsignedTx.uuid && !mayHaveLanded) {
+          const expiredBeforeSend =
+            (!hasAttemptedBroadcast || isSponsoredReview) &&
+            isLocallyCreatedSwapReviewQuoteExpiredError(error);
+          if (
+            expiredBeforeSend ||
             (await vault.isSignedTxRejectedByBroadcast(error, {
               useDefaultRpc,
-            })))
-        ) {
-          await this.forgetBroadcastAttempt({ unsignedTx });
+            }))
+          ) {
+            await this.forgetBroadcastAttempt({ unsignedTx });
+          }
         }
         if (primeBroadcastDiagnosticContext) {
           defaultLogger.prime.subscription.primeCryptoPaymentFlow({
@@ -2999,10 +3031,7 @@ class ServiceSend extends ServiceBase {
           networkUtils.isEvmNetwork({ networkId }) &&
           /^0x[\da-f]{64}$/i.test(signedTx.txid)
         ) {
-          throw withBroadcastTxContext(error, {
-            networkId,
-            txId: signedTx.txid,
-          });
+          throw withSignedHash(error);
         }
         throw error;
       });
@@ -3013,12 +3042,8 @@ class ServiceSend extends ServiceBase {
         (typeof txid !== 'string' ||
           txid.toLowerCase() !== signedTx.txid.toLowerCase())
       ) {
-        throw withBroadcastTxContext(
+        throw withSignedHash(
           new OneKeyLocalError(ETranslations.swap_review_transaction_failed),
-          {
-            networkId,
-            txId: signedTx.txid,
-          },
         );
       }
       const isBroadcastResultAccepted =
@@ -3965,10 +3990,9 @@ class ServiceSend extends ServiceBase {
   }
 
   isReplaceTxNonceAlreadyUsedServerError(error: unknown): boolean {
-    const e = error as { className?: string; code?: number } | undefined;
     return (
-      e?.className === EOneKeyErrorClassNames.OneKeyServerApiError &&
-      e?.code === SEND_TX_SERVER_ERROR_CODES.NONCE_ALREADY_USED
+      getSendServerErrorCode(error) ===
+      SEND_TX_SERVER_ERROR_CODES.NONCE_ALREADY_USED
     );
   }
 
