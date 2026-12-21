@@ -73,20 +73,24 @@ describe('TWAP order explorer', () => {
     },
   );
 
-  it('reads cowEventId from lastState when top-level cowEventId is absent', () => {
-    render(
-      <TwapOrderExplorerButton
-        order={{
-          networkId: 'evm--42161',
-          lastState: { cowEventId: validEventId } as ISwapTwapOrderState,
-        }}
-      />,
-    );
-    fireEvent.click(explorerButton());
-    expect(openUrlExternal).toHaveBeenCalledWith(
-      `https://explorer.cow.fi/arb1/twap/${validEventId}`,
-    );
-  });
+  it.each([undefined, '', 'invalid'] as const)(
+    'falls back to lastState.cowEventId when top-level cowEventId is %j',
+    (topLevel) => {
+      render(
+        <TwapOrderExplorerButton
+          order={{
+            networkId: 'evm--42161',
+            cowEventId: topLevel,
+            lastState: { cowEventId: validEventId } as ISwapTwapOrderState,
+          }}
+        />,
+      );
+      fireEvent.click(explorerButton());
+      expect(openUrlExternal).toHaveBeenCalledWith(
+        `https://explorer.cow.fi/arb1/twap/${validEventId}`,
+      );
+    },
+  );
 
   it.each<[string, Pick<ISwapTwapLocalOrder, 'networkId' | 'cowEventId'>]>([
     ['missing event ID', { networkId: 'evm--1' }],

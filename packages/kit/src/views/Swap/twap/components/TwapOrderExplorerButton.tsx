@@ -22,9 +22,9 @@ export function TwapOrderExplorerButton({
 }) {
   const intl = useIntl();
   const prefix = COW_EXPLORER_PREFIXES.get(order.networkId);
-  const eventId = normalizeSwapTwapCowEventId(
-    order.cowEventId ?? order.lastState?.cowEventId,
-  );
+  const eventId =
+    normalizeSwapTwapCowEventId(order.cowEventId) ??
+    normalizeSwapTwapCowEventId(order.lastState?.cowEventId);
   if (prefix === undefined || !eventId) return null;
 
   const url = `https://explorer.cow.fi${prefix}/twap/${eventId}`;

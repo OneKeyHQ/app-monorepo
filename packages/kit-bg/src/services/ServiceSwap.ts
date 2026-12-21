@@ -7047,9 +7047,9 @@ export default class ServiceSwap extends ServiceBase {
     const fromToken = withVerifiedTwapToken(listedFrom);
     const toToken = withVerifiedTwapToken(listedTo);
     const createdAt = item.createdAt ? new Date(item.createdAt).getTime() : 0;
-    const cowEventId = normalizeSwapTwapCowEventId(
-      item.cowEventId ?? item.twapState?.cowEventId,
-    );
+    const cowEventId =
+      normalizeSwapTwapCowEventId(item.cowEventId) ??
+      normalizeSwapTwapCowEventId(item.twapState?.cowEventId);
     const twapState: ISwapTwapOrderState = item.twapState
       ? {
           ...item.twapState,

@@ -548,6 +548,32 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     expect(refreshed.cowEventId).toBe(validEventId);
   });
 
+  it.each(['', '../invalid'])(
+    'falls back to twapState.cowEventId when top-level cowEventId is %j',
+    async (badTopLevel) => {
+      const validEventId = '6'.repeat(75);
+      const local = verifiedOrder();
+      const state = local.lastState ?? buildServerState();
+      const { service, post } = createService();
+      post.mockResolvedValueOnce({
+        data: {
+          data: [
+            {
+              ...buildRemoteOrder(local, {
+                ...state,
+                cowEventId: validEventId,
+              }),
+              cowEventId: badTopLevel,
+            },
+          ],
+        },
+      });
+      const [refreshed] = await service.refreshTwapOrders(scope);
+      expect(refreshed.cowEventId).toBe(validEventId);
+      expect(refreshed.lastState?.cowEventId).toBe(validEventId);
+    },
+  );
+
   it('sends the locally derived hash to /swap/v1/cancel-twap-orders and supports silent fee estimation', async () => {
     const order = verifiedOrder();
     const expectedHash = order.cowTwapHash;
