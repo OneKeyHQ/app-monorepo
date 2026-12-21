@@ -55,6 +55,8 @@ describe('prize claim phone numbers', () => {
     ['mixed full-width digits', 'DE', '+49', '030 123４45678'],
     ['mixed Arabic-Indic digits', 'DE', '+49', '030 123٤45678'],
     ['mixed Thai digits', 'DE', '+49', '030 123๔45678'],
+    ['mixed Tamil digits', 'DE', '+49', '030 123௪45678'],
+    ['mixed superscript digit', 'DE', '+49', '030 123⁴45678'],
   ])('rejects %s', (_name, country, dialCode, typed) => {
     expect(
       parsePrizePhone({ country, dialCode, number: typed }),

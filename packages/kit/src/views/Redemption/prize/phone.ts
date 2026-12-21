@@ -17,10 +17,10 @@ const WORD_EXTENSION =
 // A run of pause commas (`,,123`) counts as one marker.
 const SYMBOL_EXTENSION = /^([\s\S]*\d)\s*(#+|,+)\s*\d+\s*$/;
 
-// Digits from other scripts (full-width, Arabic-Indic, Devanagari, Bengali,
-// Thai) would be dropped by the ASCII-only cleanup and change the number.
-const NON_ASCII_DIGIT =
-  /[\uFF10-\uFF19\u0660-\u0669\u06F0-\u06F9\u0966-\u096F\u09E6-\u09EF\u0E50-\u0E59]/;
+// Any numeric character outside ASCII 0-9 (full-width, other scripts,
+// circled or superscript digits) would be dropped by the ASCII-only cleanup
+// and change the number.
+const NON_ASCII_DIGIT = /(?![0-9])\p{N}/u;
 
 function stripExtension(text: string): string {
   const word = WORD_EXTENSION.exec(text);
