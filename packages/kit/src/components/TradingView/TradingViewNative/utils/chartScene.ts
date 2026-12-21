@@ -2283,6 +2283,7 @@ export function buildTradingViewNativeChartScene({
       measureTextWidth: (text) => measureTextWidth(text, 'priceAxis'),
       prepared: compareScene,
       priceAxisFontSize,
+      reservedLabelTops: chartComponentCommandLayers.reservedPriceLabelTops,
       showYAxis,
       tagRects: referenceLineCoverRects,
       visiblePointRange,

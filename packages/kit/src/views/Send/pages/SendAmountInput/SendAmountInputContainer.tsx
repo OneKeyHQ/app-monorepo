@@ -223,6 +223,7 @@ import { showPrivateSendGuideDialog } from './components/PrivateSendGuideDialog'
 import { PrivateSendSwitch } from './components/PrivateSendSwitch';
 import { UnfoldOnMount } from './components/UnfoldOnMount';
 import { useAutoSwitchDeriveType } from './hooks/useAutoSwitchDeriveType';
+import { useSendTxMessageComposition } from './hooks/useSendTxMessageComposition';
 import {
   type ISiblingDeriveBalance,
   useSiblingDeriveBalances,
@@ -236,7 +237,11 @@ import {
   getMaxSendStateAfterModeChange,
 } from './privateSendMaxAmountUtils';
 import { selectPrivateSendQuote } from './privateSendQuoteUtils';
-import { ESendTxMessageFormat, parseSendTxMessage } from './sendTxMessageUtils';
+import {
+  ESendTxMessageFormat,
+  getSendTxMessageOtherFormat,
+  parseSendTxMessage,
+} from './sendTxMessageUtils';
 import { useLocalWalletSendPool } from './useLocalWalletSendPool';
 import {
   useLocalWalletSendPrewarm,
@@ -3206,18 +3211,23 @@ function SendAmountInputContainer({
   const currentUtxoSelectionStrategy = currentSelectedUtxoInfo?.strategy;
 
   // Handle hex data for EVM chains
+  const {
+    isComposing: isTxMessageComposing,
+    inputProps: txMessageCompositionInputProps,
+    commitComposition: commitTxMessageComposition,
+  } = useSendTxMessageComposition();
   const parsedTxMessage = useMemo(
     () =>
       parseSendTxMessage({
         message: txMessage,
         isHexOnly: recipientIsContract,
+        isComposing: isTxMessageComposing,
       }),
-    [recipientIsContract, txMessage],
+    [isTxMessageComposing, recipientIsContract, txMessage],
   );
   const isHexTxMessage = parsedTxMessage.format === ESendTxMessageFormat.Hex;
   const isInvalidHexTxMessage =
     parsedTxMessage.format === ESendTxMessageFormat.InvalidHex;
-  const txMessageLinkedString = parsedTxMessage.hexData;
 
   const displayTxMessageForm = useMemo(() => {
     if (starknetPrivacyKind || sendMode !== ESendMode.PUBLIC) return false;
@@ -3239,6 +3249,7 @@ function SendAmountInputContainer({
       const { format } = parseSendTxMessage({
         message: value,
         isHexOnly: recipientIsContract,
+        isComposing: isTxMessageComposing,
       });
       if (format === ESendTxMessageFormat.InvalidHex) {
         return intl.formatMessage({
@@ -3247,7 +3258,7 @@ function SendAmountInputContainer({
       }
       return true;
     },
-    [displayTxMessageForm, intl, recipientIsContract],
+    [displayTxMessageForm, intl, isTxMessageComposing, recipientIsContract],
   );
 
   // The validator only re-runs on input. Re-check a typed message when the
@@ -3259,6 +3270,12 @@ function SendAmountInputContainer({
     if (!form.getValues('txMessage')) return;
     void form.trigger('txMessage');
   }, [displayTxMessageForm, form]);
+  // Likewise when the input gains or loses focus on iOS: a message that held a
+  // U+2006 is read differently from then on.
+  useEffect(() => {
+    if (!form.getValues('txMessage')) return;
+    void form.trigger('txMessage');
+  }, [form, isTxMessageComposing]);
 
   const txMessageDescription = useMemo(() => {
     if (recipientIsContract) return '';
@@ -3279,34 +3296,37 @@ function SendAmountInputContainer({
     txMessage,
   ]);
 
-  const txMessageViewActionLabel = useMemo(() => {
-    if (!txMessage) return '';
-    return intl.formatMessage(
-      { id: ETranslations.view_format__action },
-      {
-        format: isHexTxMessage
-          ? 'UTF-8'
-          : intl.formatMessage({ id: ETranslations.raw_data__title }),
-      },
-    );
-  }, [intl, isHexTxMessage, txMessage]);
+  const getTxMessageViewActionLabel = useCallback(
+    (isHex: boolean) =>
+      intl.formatMessage(
+        { id: ETranslations.view_format__action },
+        {
+          format: isHex
+            ? 'UTF-8'
+            : intl.formatMessage({ id: ETranslations.raw_data__title }),
+        },
+      ),
+    [intl],
+  );
+  const txMessageViewActionLabel = txMessage
+    ? getTxMessageViewActionLabel(isHexTxMessage)
+    : '';
 
   const showTxMessageRawData = useCallback(() => {
     if (!txMessage) return;
     void (async () => {
+      // Opening the dialog takes the focus from the input, which commits a
+      // composing message. Show the committed one, read as Preview sends it.
+      await commitTxMessageComposition(() => form.getValues('txMessage'));
       await dismissAmountInputKeyboardBeforeOverlayOpen();
-      let content = txMessageLinkedString;
-      if (isHexTxMessage) {
-        try {
-          content = Buffer.from(txMessage.replace(/^0x/i, ''), 'hex').toString(
-            'utf-8',
-          );
-        } catch {
-          content = txMessageLinkedString;
-        }
-      }
+      const committedTxMessage = parseSendTxMessage({
+        message: form.getValues('txMessage'),
+        isHexOnly: recipientIsContract,
+      });
       Dialog.show({
-        title: txMessageViewActionLabel,
+        title: getTxMessageViewActionLabel(
+          committedTxMessage.format === ESendTxMessageFormat.Hex,
+        ),
         renderContent: (
           <ScrollView maxHeight="$96">
             <SizableText
@@ -3317,7 +3337,7 @@ function SendAmountInputContainer({
                 platformEnv.isNative ? undefined : { wordBreak: 'break-all' }
               }
             >
-              {content}
+              {getSendTxMessageOtherFormat(committedTxMessage)}
             </SizableText>
           </ScrollView>
         ),
@@ -3326,12 +3346,13 @@ function SendAmountInputContainer({
       });
     })();
   }, [
+    commitTxMessageComposition,
     dismissAmountInputKeyboardBeforeOverlayOpen,
+    form,
+    getTxMessageViewActionLabel,
     intl,
-    isHexTxMessage,
+    recipientIsContract,
     txMessage,
-    txMessageLinkedString,
-    txMessageViewActionLabel,
   ]);
 
   const showTxMessageFaq = useCallback(() => {
@@ -3642,9 +3663,19 @@ function SendAmountInputContainer({
             realAmount = chainValueUtils.convertBtcToSats(realAmount);
           }
 
-          const txMessageValue = form.getValues('txMessage');
           const shouldUseTxMessage =
             sendMode === ESendMode.PUBLIC && displayTxMessageForm;
+          // The checks above take time, and the message can be typed on
+          // meanwhile: have it commit again, and read it only after that.
+          if (
+            shouldUseTxMessage &&
+            !(await commitTxMessageComposition(() =>
+              form.getValues('txMessage'),
+            ))
+          ) {
+            return;
+          }
+          const txMessageValue = form.getValues('txMessage');
           let hexData = '';
           if (shouldUseTxMessage) {
             // Parse the submitted value against the recipient validated just
@@ -4190,6 +4221,7 @@ function SendAmountInputContainer({
     [
       account,
       amount,
+      commitTxMessageComposition,
       confirmPrivateSendValueDrop,
       currentAccountId,
       currentSelectedUtxoKeys,
@@ -4341,6 +4373,15 @@ function SendAmountInputContainer({
       setIsSubmitting(true);
     }
     try {
+      // Validate and send the message as committed, not as still composing.
+      // A hidden field stays mounted and can stay focused, but its message is
+      // not sent: nothing to commit, or to hold the send back for.
+      if (
+        displayTxMessageForm &&
+        !(await commitTxMessageComposition(() => form.getValues('txMessage')))
+      ) {
+        return;
+      }
       const isValid = await form.trigger();
       if (
         !isValid ||
@@ -4366,6 +4407,8 @@ function SendAmountInputContainer({
       confirmLockRef.current = false;
     }
   }, [
+    commitTxMessageComposition,
+    displayTxMessageForm,
     form,
     mounted,
     privateSendAllowedRegionCheckId,
@@ -6795,7 +6838,10 @@ function SendAmountInputContainer({
               </Button>
             }
           >
-            <TextArea testID={SendTestIDs.hexDataInput}>
+            <TextArea
+              testID={SendTestIDs.hexDataInput}
+              {...txMessageCompositionInputProps}
+            >
               <TextAreaInput
                 placeholder={intl.formatMessage({
                   id: recipientIsContract
