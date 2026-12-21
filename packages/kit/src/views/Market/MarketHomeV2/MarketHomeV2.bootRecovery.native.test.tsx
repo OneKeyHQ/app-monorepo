@@ -27,6 +27,7 @@ const mockState: {
   lastMarketPageOnLayout:
     | ((event: IBootRecoveryLayoutEvent) => void)
     | undefined;
+  lastPageReportIOSBootRecoveryReady: boolean | undefined;
 } = {
   platformOS: 'ios',
   isFocused: true,
@@ -39,6 +40,7 @@ const mockState: {
   appStateListeners: new Set(),
   outerMarketPageOnLayout: undefined,
   lastMarketPageOnLayout: undefined,
+  lastPageReportIOSBootRecoveryReady: undefined,
 };
 
 const mockAddAppStateListener = jest.fn(
@@ -117,9 +119,16 @@ jest.mock(
 jest.mock('@onekeyhq/components', () => ({
   DelayedFreeze: ({ children }: { children?: ReactNode }) => children,
   Page: Object.assign(
-    ({ children }: { children?: ReactNode }) => (
-      <div data-testid="market-page-wrapper">{children}</div>
-    ),
+    ({
+      children,
+      reportIOSBootRecoveryReady,
+    }: {
+      children?: ReactNode;
+      reportIOSBootRecoveryReady?: boolean;
+    }) => {
+      mockState.lastPageReportIOSBootRecoveryReady = reportIOSBootRecoveryReady;
+      return <div data-testid="market-page-wrapper">{children}</div>;
+    },
     {
       Header: () => null,
       Body: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
@@ -314,6 +323,7 @@ describe('MarketHomeV2 iPad tab-layout iOS boot recovery readiness', () => {
     mockState.appStateListeners.clear();
     mockState.outerMarketPageOnLayout = undefined;
     mockState.lastMarketPageOnLayout = undefined;
+    mockState.lastPageReportIOSBootRecoveryReady = undefined;
     mockAddAppStateListener.mockClear();
     mockGetRuntimeEnvironmentSync.mockClear();
   });
@@ -385,7 +395,7 @@ describe('MarketHomeV2 iPad tab-layout iOS boot recovery readiness', () => {
     expect(mockState.appStateListeners.size).toBe(0);
   });
 
-  it('does not attach tab-layout readiness when unfocused, on phone/non-tab-layout, or on Android', async () => {
+  it('does not attach readiness when unfocused or on Android', async () => {
     const iosMod = {
       markMainUIReady: jest.fn(async () => true),
       markMainUIReadyWithToken: jest.fn(async () => true),
@@ -408,24 +418,106 @@ describe('MarketHomeV2 iPad tab-layout iOS boot recovery readiness', () => {
     expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
     unfocused.unmount();
 
-    // Phone / non-tab-layout uses Page (BasicPage) instead.
+    // Android (both tab-layout and phone) does not attach iOS boot recovery.
     mockState.isFocused = true;
-    mockState.lastMarketPageOnLayout = undefined;
-    mockGetRuntimeEnvironmentSync.mockClear();
-    const phone = render(<MarketHomeV2 />);
-    expect(mockState.lastMarketPageOnLayout).toBeUndefined();
-    expect(mockGetRuntimeEnvironmentSync).not.toHaveBeenCalled();
-    expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
-    phone.unmount();
-
-    // Android even with isInTabLayout=true does not attach iOS boot recovery.
     mockState.platformOS = 'android';
     mockState.lastMarketPageOnLayout = undefined;
     mockGetRuntimeEnvironmentSync.mockClear();
-    render(<MarketHomeV2 isInTabLayout />);
+    const androidTab = render(<MarketHomeV2 isInTabLayout />);
     expect(mockState.lastMarketPageOnLayout).toBeUndefined();
     expect(mockGetRuntimeEnvironmentSync).not.toHaveBeenCalled();
     expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
+    androidTab.unmount();
+
+    render(<MarketHomeV2 />);
+    expect(mockState.lastMarketPageOnLayout).toBeUndefined();
+    expect(mockGetRuntimeEnvironmentSync).not.toHaveBeenCalled();
+    expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
+  });
+
+  it('opts outer Page out on iPhone and reports readiness only on mounted actionable search or loaded content', async () => {
+    const iosMod = {
+      markMainUIReady: jest.fn(async () => true),
+      markMainUIReadyWithToken: jest.fn<
+        Promise<boolean>,
+        [number, string, boolean, string]
+      >(async () => true),
+      revokeMainUIReady: jest.fn<Promise<boolean>, [number, string]>(
+        async () => true,
+      ),
+      getRuntimeGeneration: jest.fn(async () => 15),
+    };
+    mockState.nativeModules = { OneKeyBootRecovery: iosMod };
+
+    // Loading with LazyPageContainer unmounted: outer Page opts out, no readiness handler attached.
+    mockState.isBannerPending = true;
+    mockState.lazyContainerMounted = false;
+    const { rerender, unmount, queryByTestId } = render(<MarketHomeV2 />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mockState.lastPageReportIOSBootRecoveryReady).toBe(false);
+    expect(queryByTestId('market-legacy-universal-search-input')).toBeNull();
+    expect(mockState.lastMarketPageOnLayout).toBeUndefined();
+    expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
+
+    // Mounted collapsible search row during loading reports on positive layout.
+    mockState.lazyContainerMounted = true;
+    rerender(<MarketHomeV2 />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(
+      queryByTestId('market-legacy-universal-search-input'),
+    ).not.toBeNull();
+    expect(typeof mockState.lastMarketPageOnLayout).toBe('function');
+    act(() => {
+      mockState.lastMarketPageOnLayout?.({
+        nativeEvent: { layout: { width: 390, height: 44 } },
+      });
+    });
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+    const searchToken = iosMod.markMainUIReadyWithToken.mock.calls[0][3];
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledWith(
+      15,
+      'BasicPage',
+      true,
+      searchToken,
+    );
+
+    // Travel Mode disables search, so loading search row revokes and does not report.
+    mockState.travelModeProfileKind = 'travel-mode';
+    mockState.lastMarketPageOnLayout = undefined;
+    rerender(<MarketHomeV2 />);
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledWith(15, searchToken);
+    expect(mockState.lastMarketPageOnLayout).toBeUndefined();
+
+    // Once loaded content mounts in Travel Mode, positive layout reports ready; blur revokes.
+    mockState.isBannerPending = false;
+    rerender(<MarketHomeV2 />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(typeof mockState.lastMarketPageOnLayout).toBe('function');
+    act(() => {
+      mockState.lastMarketPageOnLayout?.({
+        nativeEvent: { layout: { width: 390, height: 844 } },
+      });
+    });
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(2);
+    const contentToken = iosMod.markMainUIReadyWithToken.mock.calls[1][3];
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenLastCalledWith(
+      15,
+      'BasicPage',
+      true,
+      contentToken,
+    );
+
+    mockState.isFocused = false;
+    rerender(<MarketHomeV2 />);
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledWith(15, contentToken);
+
+    unmount();
   });
 
   it('reports readiness on visible loading search row (collapsible and pinned) and stays unready without mounted actionable search', async () => {

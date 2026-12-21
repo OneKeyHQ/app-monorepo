@@ -32,6 +32,7 @@ export function PageContainer({
   testID,
   backgroundColor,
   directFooter,
+  reportIOSBootRecoveryReady,
 }: IPageProps) {
   const { scrollEnabled, scrollProps, scrollFollowsKeyboard } =
     useContext(PageContext);
@@ -94,6 +95,7 @@ export function PageContainer({
         fullPage={fullPage}
         testID={testID}
         backgroundColor={backgroundColor}
+        reportIOSBootRecoveryReady={reportIOSBootRecoveryReady}
       >
         {scrollEnabled ? (
           <KeyboardAwareScrollView
@@ -125,6 +127,7 @@ export function PageContainer({
       fullPage,
       testID,
       backgroundColor,
+      reportIOSBootRecoveryReady,
       scrollEnabled,
       nativeProps,
       handleScroll,

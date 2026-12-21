@@ -383,15 +383,17 @@ function MarketHomeSearchInput() {
 }
 
 function MarketHomeCollapsibleSearchHeader({
-  isInTabLayout,
+  bootRecoverySource,
+  bootRecoveryEnabled,
   canReport,
 }: {
-  isInTabLayout?: boolean;
+  bootRecoverySource: string;
+  bootRecoveryEnabled: boolean;
   canReport: boolean;
 }) {
   const handleBootRecoveryLayout = useIOSBootRecoveryMainUILayout({
-    source: 'MarketHomeTabLayout',
-    enabled: Boolean(isInTabLayout),
+    source: bootRecoverySource,
+    enabled: bootRecoveryEnabled,
     canReport,
   });
 
@@ -408,28 +410,23 @@ function MarketHomeCollapsibleSearchHeader({
   );
 }
 
-// The top of the mobile layout's collapsible header, so the search row scrolls
-// away together with the banners. Hoisted to keep the memoized layout's props
-// stable.
-const collapsibleSearchHeader = (
-  <MarketHomeCollapsibleSearchHeader isInTabLayout={false} canReport={false} />
-);
-
-function MarketHomeTabLayoutReadiness({
+function MarketHomeReadiness({
+  source,
   canReport,
   children,
 }: {
+  source: string;
   canReport: boolean;
   children: ReactNode;
 }) {
-  const handleTabLayoutBootRecoveryLayout = useIOSBootRecoveryMainUILayout({
-    source: 'MarketHomeTabLayout',
-    enabled: true,
+  const handleBootRecoveryLayout = useIOSBootRecoveryMainUILayout({
+    source,
+    enabled: platformEnv.isNativeIOS,
     canReport,
   });
 
   return (
-    <YStack flex={1} onLayout={handleTabLayoutBootRecoveryLayout}>
+    <YStack flex={1} onLayout={handleBootRecoveryLayout}>
       {children}
     </YStack>
   );
@@ -438,13 +435,13 @@ function MarketHomeTabLayoutReadiness({
 function MarketHomeLayoutContent({
   isLayoutActive,
   searchHeader,
-  isInTabLayout,
-  isTabLayoutMarketListVisible,
+  bootRecoverySource,
+  isMarketHomeVisible,
 }: {
   isLayoutActive: boolean;
   searchHeader?: ReactNode;
-  isInTabLayout?: boolean;
-  isTabLayoutMarketListVisible?: boolean;
+  bootRecoverySource: string;
+  isMarketHomeVisible: boolean;
 }) {
   const { isLoading: isBannerPending } = useMarketBannerState();
   markMarketPerf('market-home-base-layout-render');
@@ -482,12 +479,13 @@ function MarketHomeLayoutContent({
 
   return (
     <LazyPageContainer eager={platformEnv.isWeb}>
-      {isInTabLayout ? (
-        <MarketHomeTabLayoutReadiness
-          canReport={Boolean(isTabLayoutMarketListVisible && !isLoading)}
+      {platformEnv.isNativeIOS ? (
+        <MarketHomeReadiness
+          source={bootRecoverySource}
+          canReport={isMarketHomeVisible}
         >
           {loadedContent}
-        </MarketHomeTabLayoutReadiness>
+        </MarketHomeReadiness>
       ) : (
         loadedContent
       )}
@@ -498,20 +496,20 @@ function MarketHomeLayoutContent({
 function BaseMarketHomeLayout({
   freeze,
   searchHeader,
-  isInTabLayout,
-  isTabLayoutMarketListVisible,
+  bootRecoverySource,
+  isMarketHomeVisible,
 }: {
   freeze: boolean;
   searchHeader?: ReactNode;
-  isInTabLayout?: boolean;
-  isTabLayoutMarketListVisible?: boolean;
+  bootRecoverySource: string;
+  isMarketHomeVisible: boolean;
 }) {
   const content = (
     <MarketHomeLayoutContent
       isLayoutActive={!freeze}
       searchHeader={searchHeader}
-      isInTabLayout={isInTabLayout}
-      isTabLayoutMarketListVisible={isTabLayoutMarketListVisible}
+      bootRecoverySource={bootRecoverySource}
+      isMarketHomeVisible={isMarketHomeVisible}
     />
   );
   if (!platformEnv.isDesktop) {
@@ -566,27 +564,31 @@ function BaseMarketHome({ isInTabLayout }: { isInTabLayout?: boolean }) {
       getFoldableIPhoneHeaderTop(HEADER_SEARCH_BAR_HEIGHT) || searchTop;
   }
 
-  const isTabLayoutMarketListVisible =
-    isFocused && routeName === ETabMarketRoutes.TabMarket;
+  const isMarketHomeVisible =
+    isFocused && (!isInTabLayout || routeName === ETabMarketRoutes.TabMarket);
+  // Report on behalf of the opted-out outer Page on phones, preserving
+  // the native navigation handoff eligibility of BasicPage.
+  const bootRecoverySource = isInTabLayout
+    ? 'MarketHomeTabLayout'
+    : 'BasicPage';
   const isMarketSearchActionable =
-    Boolean(isInTabLayout && platformEnv.isNativeIOS) &&
+    Boolean(platformEnv.isNativeIOS) &&
     travelModeManager.getRuntimeEnvironmentSync().profile.kind !==
       'travel-mode';
   const handlePinnedSearchBootRecoveryLayout = useIOSBootRecoveryMainUILayout({
-    source: 'MarketHomeTabLayout',
-    enabled: Boolean(
-      isInTabLayout && isSearchPinned && isMarketSearchActionable,
-    ),
-    canReport: isTabLayoutMarketListVisible,
+    source: bootRecoverySource,
+    enabled: isSearchPinned && isMarketSearchActionable,
+    canReport: isMarketHomeVisible,
   });
-  const tabLayoutCollapsibleSearchHeader = useMemo(
+  const collapsibleSearchHeader = useMemo(
     () => (
       <MarketHomeCollapsibleSearchHeader
-        isInTabLayout={isInTabLayout && isMarketSearchActionable}
-        canReport={isTabLayoutMarketListVisible}
+        bootRecoverySource={bootRecoverySource}
+        bootRecoveryEnabled={isMarketSearchActionable}
+        canReport={isMarketHomeVisible}
       />
     ),
-    [isInTabLayout, isMarketSearchActionable, isTabLayoutMarketListVisible],
+    [bootRecoverySource, isMarketSearchActionable, isMarketHomeVisible],
   );
 
   const nativeSearchHeader = isSearchPinned ? (
@@ -607,19 +609,16 @@ function BaseMarketHome({ isInTabLayout }: { isInTabLayout?: boolean }) {
     // is the top of the collapsible header below.
     <YStack bg="$bgApp" height={searchTop} width="100%" />
   );
-  const activeCollapsibleSearchHeader = isInTabLayout
-    ? tabLayoutCollapsibleSearchHeader
-    : collapsibleSearchHeader;
   const layout = (
     <BaseMarketHomeLayout
       freeze={!platformEnv.isNative && !isFocused && !isCoveredByModal}
       searchHeader={
         platformEnv.isNative && !isSearchPinned
-          ? activeCollapsibleSearchHeader
+          ? collapsibleSearchHeader
           : undefined
       }
-      isInTabLayout={isInTabLayout}
-      isTabLayoutMarketListVisible={isTabLayoutMarketListVisible}
+      bootRecoverySource={bootRecoverySource}
+      isMarketHomeVisible={isMarketHomeVisible}
     />
   );
 
@@ -633,7 +632,7 @@ function BaseMarketHome({ isInTabLayout }: { isInTabLayout?: boolean }) {
     );
   }
   return (
-    <Page fullPage={platformEnv.isNative}>
+    <Page fullPage={platformEnv.isNative} reportIOSBootRecoveryReady={false}>
       {platformEnv.isNative ? (
         <>
           <Page.Header headerShown={false} />

@@ -7,6 +7,7 @@ import { act, render } from '@testing-library/react';
 import type { IBootRecoveryLayoutEvent } from '@onekeyhq/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout';
 
 import { BasicPage } from './BasicPage.native';
+import { PageContainer } from './PageContainer.native';
 
 const mockState: {
   platformOS: 'ios' | 'android';
@@ -88,6 +89,29 @@ jest.mock('@react-navigation/native', () => ({
 
 jest.mock('@onekeyhq/components/src/shared/tamagui', () => ({
   useThemeName: () => 'dark',
+  usePropsAndStyle: (props: Record<string, unknown>) => [props, {}],
+  useStyle: (style: Record<string, unknown>) => style,
+}));
+
+jest.mock('react-native-keyboard-controller', () => ({
+  KeyboardAwareScrollView: ({ children }: { children?: React.ReactNode }) => (
+    <div>{children}</div>
+  ),
+  useKeyboardState: () => 0,
+}));
+
+jest.mock('../ScrollView', () => ({
+  ScrollViewRefProvider: ({ children }: { children?: React.ReactNode }) => (
+    <>{children}</>
+  ),
+}));
+
+jest.mock('./BasicPage', () =>
+  jest.requireActual<typeof import('./BasicPage.native')>('./BasicPage.native'),
+);
+
+jest.mock('./PageFooter', () => ({
+  BasicPageFooter: () => null,
 }));
 
 jest.mock('../../hocs', () => ({
@@ -391,6 +415,63 @@ describe('BasicPage iOS boot recovery readiness', () => {
     expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
     expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledWith(
       9,
+      'BasicPage',
+      true,
+      expect.stringMatching(/^BasicPage#/),
+    );
+
+    unmount();
+  });
+
+  it('forwards reportIOSBootRecoveryReady from PageContainer.native into BasicPage.native for false and default', async () => {
+    const iosMod = {
+      markMainUIReady: jest.fn(async () => true),
+      markMainUIReadyWithToken: jest.fn<
+        Promise<boolean>,
+        [number, string, boolean, string]
+      >(async () => true),
+      revokeMainUIReady: jest.fn<Promise<boolean>, [number, string]>(
+        async () => true,
+      ),
+      getRuntimeGeneration: jest.fn(async () => 12),
+    };
+    mockState.nativeModules = { OneKeyBootRecovery: iosMod };
+    const navigation = createMockNavigation(true);
+
+    const { rerender, unmount } = render(
+      <NavigationContext.Provider value={navigation as never}>
+        <PageContainer reportIOSBootRecoveryReady={false}>
+          <div>loading shell</div>
+        </PageContainer>
+      </NavigationContext.Provider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mockState.lastStackOnLayout).toBeUndefined();
+    expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
+
+    rerender(
+      <NavigationContext.Provider value={navigation as never}>
+        <PageContainer>
+          <div>actionable screen</div>
+        </PageContainer>
+      </NavigationContext.Provider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(typeof mockState.lastStackOnLayout).toBe('function');
+    act(() => {
+      mockState.lastStackOnLayout?.({
+        nativeEvent: { layout: { width: 390, height: 844 } },
+      });
+    });
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledWith(
+      12,
       'BasicPage',
       true,
       expect.stringMatching(/^BasicPage#/),
