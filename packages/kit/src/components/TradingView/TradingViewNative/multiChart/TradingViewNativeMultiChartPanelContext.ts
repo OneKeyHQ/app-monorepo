@@ -1,5 +1,5 @@
 import { createContext } from 'react';
-import type { ReactNode } from 'react';
+import type { ReactNode, RefObject } from 'react';
 
 import type { useTradingViewNativeIndicatorSettings } from '../useTradingViewNativeSettings';
 
@@ -69,3 +69,8 @@ export interface ITradingViewNativeMultiChartControlsSlot {
 // Set around every split-view panel, the first one included.
 export const TradingViewNativeMultiChartControlsContext =
   createContext<ITradingViewNativeMultiChartControlsSlot | null>(null);
+
+// A control the host lays over the right edge of its charts, on whichever
+// panel is there. A chart measures it as it draws: what it docks there gives way.
+export const TradingViewNativeEdgeControlContext =
+  createContext<RefObject<HTMLElement | null> | null>(null);

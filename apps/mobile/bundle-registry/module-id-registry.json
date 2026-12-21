@@ -27911,6 +27911,7 @@
     "packages/kit/src/views/Send/pages/SendAmountInput/components/UnfoldOnMount.tsx": 8855,
     "packages/kit/src/views/Send/pages/SendAmountInput/hooks/siblingBalanceUtils.ts": 24386,
     "packages/kit/src/views/Send/pages/SendAmountInput/hooks/useAutoSwitchDeriveType.ts": 15200,
+    "packages/kit/src/views/Send/pages/SendAmountInput/hooks/useSendTxMessageComposition.ts": 1018,
     "packages/kit/src/views/Send/pages/SendAmountInput/hooks/useSiblingDeriveBalances.ts": 1136,
     "packages/kit/src/views/Send/pages/SendAmountInput/privateSendAmountLayoutUtils.ts": 1481,
     "packages/kit/src/views/Send/pages/SendAmountInput/privateSendMaxAmountUtils.ts": 13928,
