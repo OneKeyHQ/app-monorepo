@@ -8,7 +8,6 @@ import {
   Badge,
   Icon,
   Notice,
-  SizableText,
   YStack,
   useInPageDialog,
 } from '@onekeyhq/components';
@@ -29,6 +28,8 @@ import { SimpleValue } from './SimpleValue';
 import type { GestureResponderEvent } from 'react-native';
 
 type IPosition = IPerpsAssetPosition['position'];
+
+const LIQUIDATION_WARNING_PERCENT = 30;
 
 function useLiquidationDistance(
   position: IPosition | undefined,
@@ -64,8 +65,9 @@ function useLiquidationDistance(
     return {
       mark,
       liquidation: null,
+      percent: null,
+      showWarning: false,
       isLong,
-      atThreshold: false,
       label: '100%',
     };
   }
@@ -78,7 +80,14 @@ function useLiquidationDistance(
     percent.gt(0) && percent.lt(0.01)
       ? `<${formatLocalizedNumberString('0.01')}%`
       : `${formatLocalizedNumberString(percent.toFixed(2))}%`;
-  return { mark, liquidation, isLong, atThreshold: percent.isZero(), label };
+  return {
+    mark,
+    liquidation,
+    percent,
+    showWarning: percent.lte(LIQUIDATION_WARNING_PERCENT),
+    isLong,
+    label,
+  };
 }
 
 function LiquidationDetails({
@@ -111,7 +120,7 @@ function LiquidationDetails({
   const priceLabel = intl.formatMessage({
     id: ETranslations.perp_position_liq_price,
   });
-  const noticeProps = distance.liquidation
+  const noticeProps = distance.showWarning
     ? ({ type: 'warning' } as const)
     : ({ type: 'success', icon: 'InfoCircleOutline' } as const);
   return (
@@ -134,22 +143,20 @@ function LiquidationDetails({
       />
       <Notice
         {...noticeProps}
-        renderTitle={() => (
-          <SizableText size="$headingMd">
-            {distance.atThreshold
-              ? intl.formatMessage({
-                  id: ETranslations.perp_liquidation_threshold_reached__msg,
-                })
-              : intl.formatMessage(
-                  {
-                    id: distance.isLong
-                      ? ETranslations.perp_liquidation_distance_long__desc
-                      : ETranslations.perp_liquidation_distance_short__desc,
-                  },
-                  { distance: distance.label },
-                )}
-          </SizableText>
-        )}
+        title={
+          distance.percent?.isZero()
+            ? intl.formatMessage({
+                id: ETranslations.perp_liquidation_threshold_reached__msg,
+              })
+            : intl.formatMessage(
+                {
+                  id: distance.isLong
+                    ? ETranslations.perp_liquidation_distance_long__desc
+                    : ETranslations.perp_liquidation_distance_short__desc,
+                },
+                { distance: distance.label },
+              )
+        }
         description={
           cross
             ? intl.formatMessage({
@@ -231,11 +238,15 @@ export function SimpleLiquidationDistance({
       />
     );
   }
+  let badgeLabel = distance.label;
+  if (distance.percent?.gte(100)) {
+    badgeLabel = distance.percent.gt(100) ? '≥100%' : '100%';
+  }
   return (
     <Badge
       testID={testID}
       accessibilityRole="button"
-      accessibilityLabel={`${title}, ${distance.label}`}
+      accessibilityLabel={`${title}, ${badgeLabel}`}
       bg="$transparent"
       borderColor="$borderSubdued"
       borderWidth="$px"
@@ -251,8 +262,12 @@ export function SimpleLiquidationDistance({
         openDetails();
       }}
     >
-      <Icon name="ErrorOutline" size="$3" color="$iconSubdued" />
-      <Badge.Text>{distance.label}</Badge.Text>
+      <Icon
+        name={distance.showWarning ? 'ErrorOutline' : 'InfoCircleOutline'}
+        size="$3"
+        color="$iconSubdued"
+      />
+      <Badge.Text>{badgeLabel}</Badge.Text>
       <Icon name="ChevronRightSmallOutline" size="$3" color="$iconSubdued" />
     </Badge>
   );
