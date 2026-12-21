@@ -68,8 +68,21 @@ function buildEncodedTx(overrides: Partial<IEncodedTxXrp> = {}): IEncodedTxXrp {
   };
 }
 
+// What the vault returns for a payment it built from transfersInfo.
 function buildUnsignedTx(encodedTx: IEncodedTxXrp): IUnsignedTxPro {
-  return { encodedTx, uuid: 'uuid-1' } as IUnsignedTxPro;
+  return {
+    encodedTx,
+    uuid: 'uuid-1',
+    transfersInfo: [{ from: SENDER, to: RECIPIENT, amount: '1.5' }],
+  } as IUnsignedTxPro;
+}
+
+// A payload a caller handed in ready-made, e.g. a swap provider's xrpTxData:
+// it reaches the vault with no transfersInfo.
+function buildCallerSuppliedUnsignedTx(
+  encodedTx: IEncodedTxXrp,
+): IUnsignedTxPro {
+  return { encodedTx, uuid: 'uuid-1', swapInfo: {} } as IUnsignedTxPro;
 }
 
 function buildPendingTx({
@@ -191,6 +204,16 @@ describe('XrpVault.refreshUnsignedTxBeforeSign', () => {
     expect(await vault.refreshUnsignedTxBeforeSign(unsignedTx)).toBe(
       unsignedTx,
     );
+  });
+
+  it('keeps the stale LastLedgerSequence of a payload the caller supplied and asks nothing', async () => {
+    const { vault, sendProxyRequest } = buildVault([VALIDATED_LEDGER_INDEX]);
+    const unsignedTx = buildCallerSuppliedUnsignedTx(buildEncodedTx());
+
+    expect(await vault.refreshUnsignedTxBeforeSign(unsignedTx)).toBe(
+      unsignedTx,
+    );
+    expect(sendProxyRequest).not.toHaveBeenCalled();
   });
 
   it('leaves a tx without LastLedgerSequence untouched and asks nothing', async () => {

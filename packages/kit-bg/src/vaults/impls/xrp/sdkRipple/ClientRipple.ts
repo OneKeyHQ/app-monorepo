@@ -1,18 +1,38 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { JsonRPCRequest } from '@onekeyhq/shared/src/request/JsonRPCRequest';
 
+type IRippleSubmitResult = {
+  engine_result?: string;
+  engine_result_message?: string;
+  // Whether the node applied, queued, relayed or kept the tx. Not sent by
+  // every server.
+  accepted?: boolean;
+  tx_json: {
+    hash: string;
+  };
+};
+
 // rippled answers `submit` with a hash for every well-formed blob; the
-// preliminary engine result is what says whether the node took the tx. tem
-// (malformed), tef (can never apply) and tel (neither applied nor relayed by
-// this node) all mean the tx went nowhere. tefALREADY is the one tef that is
-// not a refusal: the same tx is already in the ledger.
-function isSubmitRefused(engineResult: string | undefined): boolean {
+// preliminary engine result is what says whether the tx can still land. tem
+// (malformed) and tef (can no longer apply) mean it went nowhere. tefALREADY
+// is the one tef that is not a refusal: the same tx is already in the ledger.
+// tel is local to this node: it neither applied nor relayed the tx, but it
+// may keep the tx and retry it by itself, e.g. a fee below its load cost
+// once the load drops. A tel tx the node accepted can therefore still
+// execute, so it is reported as sent and left to getDroppedPendingTxs to
+// settle. `accepted` does not excuse a tef: the node keeps an expired tx
+// like any other.
+function isSubmitRefused({
+  engine_result: engineResult,
+  accepted,
+}: IRippleSubmitResult): boolean {
   if (!engineResult || engineResult === 'tefALREADY') {
     return false;
   }
-  return ['tem', 'tef', 'tel'].some((prefix) =>
-    engineResult.startsWith(prefix),
-  );
+  if (engineResult.startsWith('tel')) {
+    return accepted !== true;
+  }
+  return engineResult.startsWith('tem') || engineResult.startsWith('tef');
 }
 
 export class ClientRipple {
@@ -33,14 +53,10 @@ export class ClientRipple {
   }
 
   async broadcastTransaction(rawTx: string): Promise<string> {
-    const result = await this.rpc.call<{
-      engine_result?: string;
-      engine_result_message?: string;
-      tx_json: {
-        hash: string;
-      };
-    }>('submit', [{ tx_blob: rawTx }]);
-    if (isSubmitRefused(result.engine_result)) {
+    const result = await this.rpc.call<IRippleSubmitResult>('submit', [
+      { tx_blob: rawTx },
+    ]);
+    if (isSubmitRefused(result)) {
       throw new OneKeyLocalError(
         [result.engine_result, result.engine_result_message]
           .filter(Boolean)

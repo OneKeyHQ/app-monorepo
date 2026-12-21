@@ -13,6 +13,7 @@ import {
 } from '@onekeyhq/shared/src/utils/privacyChainHistoryAddressGate';
 import {
   EOnChainHistoryTransferType,
+  EOnChainHistoryTxStatus,
   type IAccountHistoryTx,
   type IOnChainHistoryTx,
   type IOnChainHistoryTxTransfer,
@@ -853,5 +854,39 @@ it.each([
     ).toBeNull();
     expect(result.queryByTestId('history-details-from-pool')).toBeNull();
     expect(result.getAllByText(external)).toHaveLength(1);
+  },
+);
+
+// History marks a pending tx dropped once its vault verified with the chain
+// that it can never land (isFinal), while the detail API keeps answering
+// Pending for a hash it does not know (OK-70011).
+it.each([
+  [
+    'Failed for a drop the vault verified',
+    EOnChainHistoryTxStatus.Pending,
+    true,
+    ETranslations.global_failed,
+  ],
+  [
+    'Confirming for a replaced tx nothing verified',
+    EOnChainHistoryTxStatus.Pending,
+    undefined,
+    ETranslations.global_confirming,
+  ],
+  [
+    'the final answer of the chain over a verified drop',
+    EOnChainHistoryTxStatus.Success,
+    true,
+    ETranslations.global_success,
+  ],
+])(
+  'shows %s on a chain without a local wallet',
+  (_, detailStatus, isFinal, expected) => {
+    mockHistory = history('evm--1', '1');
+    mockHistory.decodedTx.status = EDecodedTxStatus.Dropped;
+    mockHistory.decodedTx.isFinal = isFinal;
+    mockTxDetails = { status: detailStatus };
+    const result = render(<HistoryDetails />);
+    expect(result.getByText(expected)).toBeTruthy();
   },
 );

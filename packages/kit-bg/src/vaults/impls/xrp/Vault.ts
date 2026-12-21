@@ -220,6 +220,14 @@ export default class Vault extends VaultBase {
   override async refreshUnsignedTxBeforeSign(
     unsignedTx: IUnsignedTxPro,
   ): Promise<IUnsignedTxPro> {
+    // Only a payment this vault built from transfersInfo carries a stamp the
+    // vault chose. A payload a caller handed in, e.g. a swap provider's
+    // xrpTxData, arrives without transfersInfo and keeps the cutoff its
+    // builder set: a later one would let the payment execute after the
+    // provider stopped expecting it.
+    if (!unsignedTx.transfersInfo?.length) {
+      return unsignedTx;
+    }
     const encodedTx = unsignedTx.encodedTx as IEncodedTxXrp;
     const lastLedgerSequence = getLastLedgerSequence(encodedTx);
     // A tx without the field never expires.
