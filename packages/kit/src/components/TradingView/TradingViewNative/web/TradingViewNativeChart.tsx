@@ -22,6 +22,8 @@ import {
   TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING as CHART_HORIZONTAL_PADDING,
   TRADING_VIEW_NATIVE_SWITCHING_INTERVAL_OPACITY as SWITCHING_INTERVAL_OPACITY,
   TRADING_VIEW_NATIVE_CROSSHAIR_LONG_PRESS_DURATION,
+  TRADING_VIEW_NATIVE_DRAWING_TOGGLE_BOTTOM_GAP,
+  TRADING_VIEW_NATIVE_DRAWING_TOGGLE_HEIGHT,
   TRADING_VIEW_NATIVE_TIME_AXIS_HEIGHT,
   TRADING_VIEW_NATIVE_WATERMARK_DARK_OPACITY as WATERMARK_DARK_OPACITY,
   TRADING_VIEW_NATIVE_WATERMARK_LIGHT_OPACITY as WATERMARK_LIGHT_OPACITY,
@@ -537,6 +539,13 @@ export const TradingViewNativeChart = memo(
     const [measuredPriceAxisWidth, setMeasuredPriceAxisWidth] = useState(0);
     const [measuredMainChartBottomInset, setMeasuredMainChartBottomInset] =
       useState(timeAxisHeight);
+    // The grid's tools column runs past this chart's panes, down to the time
+    // axis of the bottom panels.
+    const toolbarBottomInset = sharedDrawingTools
+      ? timeAxisHeight
+      : measuredMainChartBottomInset;
+    const isToggleOver =
+      drawingsEnabled && (sharedDrawingTools?.isToggleOver ?? true);
     const timeAxisBottomInset = timeAxisAboveIndicators
       ? Math.max(0, measuredMainChartBottomInset - timeAxisHeight)
       : 0;
@@ -783,6 +792,10 @@ export const TradingViewNativeChart = memo(
         setCompareAxisWidth((current) =>
           current === nextCompareAxisWidth ? current : nextCompareAxisWidth,
         );
+        const toggleBottom =
+          canvas.clientHeight -
+          toolbarBottomInset -
+          TRADING_VIEW_NATIVE_DRAWING_TOGGLE_BOTTOM_GAP;
         const scene = drawTradingViewNativeCanvasChart({
           fonts,
           dateFormatTemplate,
@@ -822,6 +835,12 @@ export const TradingViewNativeChart = memo(
           isMobileLayout,
           lastTradedPrice,
           liquidationMapPointer: liquidationMapPointerRef.current,
+          cornerControl: isToggleOver
+            ? {
+                top: toggleBottom - TRADING_VIEW_NATIVE_DRAWING_TOGGLE_HEIGHT,
+                bottom: toggleBottom,
+              }
+            : undefined,
           mainSeriesLabel: compareMainSeriesLabel,
           pinnedPriceRange:
             referenceLinePriceRange ??
@@ -961,6 +980,14 @@ export const TradingViewNativeChart = memo(
                           : canvasBounds.top + pane.priceY,
                     }
                   : undefined,
+                chart: scene.layout
+                  ? {
+                      left: canvasBounds.left,
+                      right: canvasBounds.right,
+                      top: canvasBounds.top,
+                      bottom: canvasBounds.top + scene.layout.timeAxisY,
+                    }
+                  : undefined,
                 anchor: {
                   x: canvasBounds.left + sceneLiquidationMapHover.anchor.x,
                   y: canvasBounds.top + sceneLiquidationMapHover.anchor.y,
@@ -1022,6 +1049,8 @@ export const TradingViewNativeChart = memo(
         drawingsEnabled,
         drawingText,
         getReferenceLeft,
+        isToggleOver,
+        toolbarBottomInset,
         updateData,
         timeAxisAboveIndicators,
         extendTimeAxisBorderToCanvasEdge,
@@ -2249,11 +2278,7 @@ export const TradingViewNativeChart = memo(
         {drawingsEnabled ? (
           <DrawingToolbar
             controller={drawingController}
-            // The grid's column runs past this chart's panes, down to the
-            // time axis of the bottom panels.
-            mainChartBottomInset={
-              sharedDrawingTools ? timeAxisHeight : measuredMainChartBottomInset
-            }
+            mainChartBottomInset={toolbarBottomInset}
             toolsContainer={sharedDrawingTools?.container}
             toolsRef={drawingToolsRef}
             isCollapsed={

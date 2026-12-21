@@ -141,6 +141,8 @@ export interface ITradingViewNativeReferenceLineComponent {
       priceBadgeBackgroundColor?: string;
       /** Offset from the chart's left edge; numbers are pixels. */
       offset: number | { type: 'chartWidthPercentage'; value: number };
+      /** Pixels at the chart's left edge that are covered, e.g. by a rail. */
+      inset?: number;
       backgroundColor: string;
       color: string;
       quantity?: {
@@ -238,6 +240,8 @@ export interface ITradingViewNativeLiquidationMapHover {
     right: number;
     priceY?: number;
   };
+  /** The whole chart above its time axis, in the same coordinates. */
+  chart?: { top: number; bottom: number; left: number; right: number };
   /** The bucket drawn in the range. */
   bucket?: ITradingViewNativeLiquidationMapBucket;
   /** The chart's latest price, which distances are measured from. */

@@ -40,6 +40,10 @@ import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 import { EAppSyncStorageKeys } from '@onekeyhq/shared/src/storage/syncStorage';
 
 import {
+  TRADING_VIEW_NATIVE_DRAWING_TOGGLE_BOTTOM_GAP,
+  TRADING_VIEW_NATIVE_DRAWING_TOGGLE_HEIGHT,
+} from '../../chartConstants';
+import {
   DrawingAnchorFields,
   DrawingStyleOptions,
 } from '../../drawings/DrawingStyleOptions';
@@ -1003,9 +1007,11 @@ export function DrawingToolbar({
       <Stack
         position="absolute"
         left={collapsed ? 10 : 39}
-        bottom={mainChartBottomInset + 8}
+        bottom={
+          mainChartBottomInset + TRADING_VIEW_NATIVE_DRAWING_TOGGLE_BOTTOM_GAP
+        }
         width={16}
-        height={32}
+        height={TRADING_VIEW_NATIVE_DRAWING_TOGGLE_HEIGHT}
         borderRadius="$full"
         backgroundColor="$bg"
         zIndex={5}

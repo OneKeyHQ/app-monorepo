@@ -218,10 +218,11 @@ function appendTradingLineLabelCommands({
     typeof offset === 'number'
       ? offset
       : ((maxX - CHART_HORIZONTAL_PADDING) * offset.value) / 100;
+  const minLeft = CHART_HORIZONTAL_PADDING + (label.inset ?? 0);
   const left = Math.max(
-    CHART_HORIZONTAL_PADDING,
+    minLeft,
     Math.min(
-      CHART_HORIZONTAL_PADDING + labelOffset,
+      minLeft + labelOffset,
       maxX -
         preferredTitleWidth -
         preferredQuantityWidth -
