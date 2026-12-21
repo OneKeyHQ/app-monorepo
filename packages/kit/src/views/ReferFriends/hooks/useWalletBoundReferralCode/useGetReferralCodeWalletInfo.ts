@@ -11,6 +11,9 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
 import type { IReferralCodeWalletInfo } from './types';
 
+// EVM "Ledger Live" derivation (packages/kit-bg/src/vaults/impls/evm/settings.ts).
+const LEDGER_LIVE_ACCOUNT_ID_SUFFIX = 'LedgerLive';
+
 // ready: the wallet can be checked with the server.
 // unsupported: this wallet can never take a referral code.
 // noAddress: third-party hardware with no first EVM address to sign with
@@ -28,6 +31,28 @@ function isReferralWalletId(walletId: string) {
     accountUtils.isHdWallet({ walletId }) ||
     accountUtils.isHwWallet({ walletId })
   );
+}
+
+// The first EVM address of a third-party wallet: the standard account #1,
+// or Ledger Live account #1, which has the same path and address but is
+// stored under a `--LedgerLive` id.
+async function findThirdPartyFirstEvmAccountId(walletId: string) {
+  const accountIds = [
+    `${walletId}--${FIRST_EVM_ADDRESS_PATH}`,
+    accountUtils.buildHDAccountId({
+      walletId,
+      path: FIRST_EVM_ADDRESS_PATH,
+      idSuffix: LEDGER_LIVE_ACCOUNT_ID_SUFFIX,
+    }),
+  ];
+  for (const accountId of accountIds) {
+    if (
+      await backgroundApiProxy.serviceAccount.getDBAccountSafe({ accountId })
+    ) {
+      return accountId;
+    }
+  }
+  return undefined;
 }
 
 async function readReadyReferralWallet(
@@ -56,12 +81,13 @@ async function readReadyReferralWallet(
   const accountPath = isBtcOnlyWallet
     ? FIRST_BTC_TAPROOT_ADDRESS_PATH
     : FIRST_EVM_ADDRESS_PATH;
-  const accountId = `${walletId}--${accountPath}`;
-  if (
-    isThirdParty &&
-    !(await backgroundApiProxy.serviceAccount.getDBAccountSafe({ accountId }))
-  ) {
-    return { status: 'noAddress' };
+  let accountId = `${walletId}--${accountPath}`;
+  if (isThirdParty) {
+    const evmAccountId = await findThirdPartyFirstEvmAccountId(walletId);
+    if (!evmAccountId) {
+      return { status: 'noAddress' };
+    }
+    accountId = evmAccountId;
   }
   const account = await backgroundApiProxy.serviceAccount.getAccount({
     accountId,

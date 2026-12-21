@@ -2035,6 +2035,32 @@ describe('ServiceReferralCode.getReferralCodeWalletInfo for third-party hardware
     },
   );
 
+  // Ledger Live account #1 has the same path and address under another id.
+  it('falls back to a Ledger Live account #1', async () => {
+    const { service, backgroundApi } = createLookupService({
+      id: 'hw-ledger',
+      associatedDeviceInfo: { vendor: 'ledger' },
+    });
+    const ledgerLiveId = "hw-ledger--m/44'/60'/0'/0/0--LedgerLive";
+    backgroundApi.serviceAccount.getAccount.mockImplementation(
+      async ({ accountId }: { accountId: string }) => {
+        if (accountId !== ledgerLiveId) {
+          return Promise.reject(new OneKeyLocalError('Account not found'));
+        }
+        return { address: '0xledger' };
+      },
+    );
+
+    await expect(
+      service.getReferralCodeWalletInfo({ walletId: 'hw-ledger' }),
+    ).resolves.toEqual({
+      walletId: 'hw-ledger',
+      networkId: 'evm--1',
+      accountId: ledgerLiveId,
+      address: '0xledger',
+    });
+  });
+
   it('returns null for a third-party wallet without an EVM account', async () => {
     const { service, backgroundApi } = createLookupService({
       id: 'hw-ledger',

@@ -115,4 +115,33 @@ describe('ensureLedgerCoreAppsReady install dialog header', () => {
       }),
     );
   });
+
+  // The flow that asked is gone by the time the device answers: no prompt.
+  it('opens no install prompt once the caller is no longer active', async () => {
+    await expect(
+      ensureLedgerCoreAppsReady({
+        connectId: 'ledger-1',
+        requiredApps: ['Ethereum'],
+        isActive: () => false,
+      }),
+    ).resolves.toEqual({ ok: false, reason: 'installNotCompleted' });
+    expect(mockDialogShow).not.toHaveBeenCalled();
+  });
+
+  // Gone while the device stage was making room for the dialog.
+  it('opens no install prompt when the caller leaves during the hand-off', async () => {
+    const isActive = jest
+      .fn<boolean, []>()
+      .mockReturnValueOnce(true)
+      .mockReturnValue(false);
+    await expect(
+      ensureLedgerCoreAppsReady({
+        connectId: 'ledger-1',
+        requiredApps: ['Ethereum'],
+        isActive,
+      }),
+    ).resolves.toEqual({ ok: false, reason: 'installNotCompleted' });
+    expect(isActive).toHaveBeenCalledTimes(2);
+    expect(mockDialogShow).not.toHaveBeenCalled();
+  });
 });

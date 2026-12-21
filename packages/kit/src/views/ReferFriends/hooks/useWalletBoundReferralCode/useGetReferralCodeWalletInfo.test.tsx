@@ -119,6 +119,33 @@ describe('useGetReferralCodeWalletInfo', () => {
     });
   });
 
+  // Ledger Live account #1: same path and address, stored with a suffix.
+  it('signs with a Ledger Live account #1 when that is the one created', async () => {
+    const walletId = 'hw-ledger';
+    const ledgerLiveId = `${walletId}--${FIRST_EVM_ADDRESS_PATH}--LedgerLive`;
+    globalMockBag.__referralWalletLookupBg?.serviceAccount.getWallet.mockResolvedValue(
+      {
+        id: walletId,
+        associatedDeviceInfo: { vendor: EHardwareVendor.ledger },
+      },
+    );
+    globalMockBag.__referralWalletLookupBg?.serviceAccount.getDBAccountSafe.mockImplementation(
+      async ({ accountId }: { accountId: string }) =>
+        accountId === ledgerLiveId ? { id: ledgerLiveId } : undefined,
+    );
+
+    await expect(lookupReferralCodeWallet(walletId)).resolves.toMatchObject({
+      status: 'ready',
+      walletInfo: { walletId, accountId: ledgerLiveId },
+    });
+    expect(
+      globalMockBag.__referralWalletLookupBg?.serviceAccount.getAccount,
+    ).toHaveBeenCalledWith({
+      accountId: ledgerLiveId,
+      networkId: getNetworkIdsMap().eth,
+    });
+  });
+
   it('reports a third-party wallet without an EVM account as noAddress', async () => {
     globalMockBag.__referralWalletLookupBg?.serviceAccount.getWallet.mockResolvedValue(
       {

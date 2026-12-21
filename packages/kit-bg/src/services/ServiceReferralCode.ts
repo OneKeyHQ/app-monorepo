@@ -1523,8 +1523,11 @@ class ServiceReferralCode extends ServiceBase {
     // first EVM address, so the same seed is bound once across vendors.
     // Without one (BTC-only firmware, no Ethereum app) the lookup below
     // returns null and the onboarding invite-code dialog is skipped.
+    const isThirdParty = getVendorProfile(
+      wallet?.associatedDeviceInfo?.vendor,
+    ).isThirdParty;
     const isBtcOnlyWallet =
-      !getVendorProfile(wallet?.associatedDeviceInfo?.vendor).isThirdParty &&
+      !isThirdParty &&
       (await this.backgroundApi.serviceHardware.isBtcOnlyWallet({ walletId }));
 
     if (isBtcOnlyWallet) {
@@ -1544,20 +1547,33 @@ class ServiceReferralCode extends ServiceBase {
       }
     }
 
-    const accountId = `${walletId}--${FIRST_EVM_ADDRESS_PATH}`;
-    try {
-      const networkId = getNetworkIdsMap().eth;
-      const account = await this.backgroundApi.serviceAccount.getAccount({
-        accountId,
-        networkId,
-      });
-      if (!account) {
-        return null;
-      }
-      return { walletId, networkId, accountId, address: account.address };
-    } catch {
-      return null;
+    const networkId = getNetworkIdsMap().eth;
+    const accountIds = [`${walletId}--${FIRST_EVM_ADDRESS_PATH}`];
+    // Ledger Live account #1 has the same path and address, stored under a
+    // `--LedgerLive` id (vaults/impls/evm/settings.ts).
+    if (isThirdParty) {
+      accountIds.push(
+        accountUtils.buildHDAccountId({
+          walletId,
+          path: FIRST_EVM_ADDRESS_PATH,
+          idSuffix: 'LedgerLive',
+        }),
+      );
     }
+    for (const accountId of accountIds) {
+      try {
+        const account = await this.backgroundApi.serviceAccount.getAccount({
+          accountId,
+          networkId,
+        });
+        if (account) {
+          return { walletId, networkId, accountId, address: account.address };
+        }
+      } catch {
+        // Not created under this id; try the next one.
+      }
+    }
+    return null;
   }
 
   @backgroundMethod()

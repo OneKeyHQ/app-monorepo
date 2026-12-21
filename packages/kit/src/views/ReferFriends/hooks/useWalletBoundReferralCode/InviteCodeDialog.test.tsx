@@ -5,7 +5,7 @@
 
 import type { ReactNode } from 'react';
 
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 
 import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
 
@@ -175,10 +175,6 @@ jest.mock('./NoEvmAddressHint', () => ({
   },
 }));
 
-jest.mock('./useGetReferralCodeWalletInfo', () => ({
-  useGetReferralCodeWalletInfo: () => jest.fn(async () => null),
-}));
-
 function createWalletInfo(wallet: IDBWallet): IReferralCodeWalletInfo {
   return {
     wallet,
@@ -306,7 +302,8 @@ describe('InviteCodeDialog', () => {
       expect.objectContaining({
         value: 'hw-ledger',
         description: 'referral_perks_no_evm__title',
-        disabled: true,
+        // Selectable, so its "add the address" line can be reached.
+        disabled: false,
       }),
     ]);
     expect(screen.getByTestId('no-evm-address-hint')).toBeTruthy();
@@ -407,5 +404,164 @@ describe('InviteCodeDialog', () => {
     );
 
     expect(getMockBag().selectProps?.value).toBe(expected);
+  });
+
+  // Perks opens the dialog on the active wallet: one that only needs an
+  // address stays selected, not swapped for another wallet that can bind.
+  it('keeps a preferred wallet that only needs an EVM address', () => {
+    const ledger = createWallet('hw-ledger', 'Ledger');
+    const hd = createWallet('hd-1', 'HD');
+    getMockBag().fetchReturn = {
+      isLoading: false,
+      walletsWithStatus: [
+        {
+          wallet: hd,
+          walletInfo: createWalletInfo(hd),
+          isBound: false,
+          bindable: true,
+          status: 'bindable',
+        },
+        { wallet: ledger, isBound: false, status: 'noAddress' },
+      ],
+    };
+
+    render(
+      <InviteCodeDialog
+        preferredWalletId="hw-ledger"
+        confirmBindReferralCode={jest.fn()}
+      />,
+    );
+
+    expect(getMockBag().selectProps?.value).toBe('hw-ledger');
+    expect(getMockBag().noEvmAddressHintProps?.wallet).toBe(ledger);
+    expect(getMockBag().footerProps?.confirmButtonProps?.disabled).toBe(true);
+  });
+
+  // The wallet the dialog opened with is no longer in the list (e.g. a Bot
+  // Wallet deactivated by sync): nothing may sign in its place.
+  it('does not sign when the selected wallet left the list', async () => {
+    const bot = createWallet('hd-bot', 'Bot');
+    const other = createWallet('hd-other', 'Other');
+    const confirmBindReferralCode = jest.fn(async () => {});
+    getMockBag().fetchReturn = {
+      isLoading: false,
+      walletsWithStatus: [
+        {
+          wallet: other,
+          walletInfo: createWalletInfo(other),
+          isBound: false,
+          bindable: true,
+          status: 'bindable',
+        },
+      ],
+    };
+
+    render(
+      <InviteCodeDialog
+        wallet={bot}
+        confirmBindReferralCode={confirmBindReferralCode}
+      />,
+    );
+
+    expect(getMockBag().footerProps?.confirmButtonProps?.disabled).toBe(true);
+    mockForm.getValues.mockImplementation(((name?: string) =>
+      name ? 'CODE42' : { referralCode: 'CODE42' }) as never);
+    const preventClose = jest.fn();
+    await getMockBag().footerProps?.onConfirm?.({ preventClose });
+    expect(confirmBindReferralCode).not.toHaveBeenCalled();
+    expect(preventClose).toHaveBeenCalled();
+  });
+
+  // Apply signs with the account of the row picked right now.
+  it('signs with the selected bindable row', async () => {
+    const hd = createWallet('hd-1', 'HD');
+    const ledger = createWallet('hw-ledger', 'Ledger');
+    const confirmBindReferralCode = jest.fn(async () => {});
+    getMockBag().fetchReturn = {
+      isLoading: false,
+      walletsWithStatus: [
+        {
+          wallet: hd,
+          walletInfo: createWalletInfo(hd),
+          isBound: false,
+          bindable: true,
+          status: 'bindable',
+        },
+        {
+          wallet: ledger,
+          walletInfo: createWalletInfo(ledger),
+          isBound: false,
+          bindable: true,
+          status: 'bindable',
+        },
+      ],
+    };
+
+    render(
+      <InviteCodeDialog
+        wallet={ledger}
+        confirmBindReferralCode={confirmBindReferralCode}
+      />,
+    );
+
+    mockForm.getValues.mockImplementation(((name?: string) =>
+      name ? 'CODE42' : { referralCode: 'CODE42' }) as never);
+    await getMockBag().footerProps?.onConfirm?.({});
+    expect(confirmBindReferralCode).toHaveBeenCalledWith(
+      expect.objectContaining({ walletInfo: createWalletInfo(ledger) }),
+    );
+  });
+
+  // The address just added turns out to be bound already (same seed bound
+  // elsewhere): the dialog stays on that wallet, not on another that can bind.
+  it('stays on the wallet whose address was just added', async () => {
+    const ledger = createWallet('hw-ledger', 'Ledger');
+    const hd = createWallet('hd-1', 'HD');
+    const hdRow = {
+      wallet: hd,
+      walletInfo: createWalletInfo(hd),
+      isBound: false,
+      bindable: true,
+      status: 'bindable' as const,
+    };
+    getMockBag().fetchReturn = {
+      isLoading: false,
+      walletsWithStatus: [
+        hdRow,
+        { wallet: ledger, isBound: false, status: 'noAddress' },
+      ],
+      refreshWalletsWithStatus: jest.fn(async () => {}),
+    };
+    const { rerender } = render(
+      <InviteCodeDialog
+        preferredWalletId="hw-ledger"
+        confirmBindReferralCode={jest.fn()}
+      />,
+    );
+
+    await act(async () => {
+      await getMockBag().noEvmAddressHintProps?.onCreated();
+    });
+    getMockBag().fetchReturn = {
+      isLoading: false,
+      walletsWithStatus: [
+        hdRow,
+        {
+          wallet: ledger,
+          walletInfo: createWalletInfo(ledger),
+          isBound: true,
+          status: 'bound',
+        },
+      ],
+    };
+    rerender(
+      <InviteCodeDialog
+        preferredWalletId="hw-ledger"
+        confirmBindReferralCode={jest.fn()}
+      />,
+    );
+
+    expect(getMockBag().selectProps?.value).toBe('hw-ledger');
+    expect(getMockBag().footerProps?.confirmButtonProps?.disabled).toBe(true);
   });
 });

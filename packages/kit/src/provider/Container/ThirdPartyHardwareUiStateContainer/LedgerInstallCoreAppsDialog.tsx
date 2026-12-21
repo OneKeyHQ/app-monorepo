@@ -37,6 +37,9 @@ import type {
 type ILedgerInstallCoreAppsDialogCopy = {
   title?: string;
   description?: string;
+  // False once the caller's flow is gone (dialog closed, another wallet
+  // picked): no install prompt opens for it after the device was read.
+  isActive?: () => boolean;
 };
 
 function InstallCoreAppsContent({
@@ -197,6 +200,9 @@ export async function showLedgerInstallCoreAppsDialog(
   // Install button sits (OK-62656): the stage leaves before the sheet
   // rises; the install's progress brings it back.
   await yieldDeviceStageToDialog();
+  if (params.isActive && !params.isActive()) {
+    return { ok: false, reason: 'installNotCompleted' };
+  }
 
   return new Promise<IInstallCoreAppsResult>((resolve) => {
     let settled = false;
@@ -281,12 +287,16 @@ export async function ensureLedgerCoreAppsReady(
   if (hasCoreApp) {
     return { ok: true };
   }
+  if (params.isActive && !params.isActive()) {
+    return { ok: false, reason: 'installNotCompleted' };
+  }
 
   const dialogResult = await showLedgerInstallCoreAppsDialog({
     connectId,
     requiredApps,
     title: params.title,
     description: params.description,
+    isActive: params.isActive,
   });
   return dialogResult;
 }

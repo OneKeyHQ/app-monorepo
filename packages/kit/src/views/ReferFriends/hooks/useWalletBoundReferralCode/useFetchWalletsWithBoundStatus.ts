@@ -103,11 +103,15 @@ export function useFetchWalletsWithBoundStatus() {
     });
 
     // Filter valid wallets (HD and hardware wallets, including Ledger, Trezor
-    // and Keystone; hidden wallets excluded).
+    // and Keystone; hidden wallets excluded). A mocked wallet is the empty
+    // standard parent a hidden-only hardware setup leaves behind: it has no
+    // accounts and cannot create one, like the wallet menu and the
+    // creation-record migration treat it.
     const baseValidWallets = wallets.filter(
       (w) =>
         (accountUtils.isHdWallet({ walletId: w.id }) ||
           accountUtils.isHwWallet({ walletId: w.id })) &&
+        !w.isMocked &&
         !accountUtils.isHwHiddenWallet({ wallet: w }),
     );
 

@@ -109,6 +109,7 @@ describe('NoEvmAddressHint', () => {
       requiredApps: ['Ethereum'],
       title: 'referral_ledger_eth_app__title',
       description: 'referral_ledger_eth_app__desc',
+      isActive: expect.any(Function),
     });
     expect(mockCreateAddress).toHaveBeenCalledWith({
       num: 0,

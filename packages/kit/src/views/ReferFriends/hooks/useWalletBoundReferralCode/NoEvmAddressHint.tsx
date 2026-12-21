@@ -43,6 +43,7 @@ function NoEvmAddressHintView({ wallet, onCreated }: INoEvmAddressHintProps) {
         const ready = await ensureLedgerCoreAppsReady({
           walletId: wallet.id,
           requiredApps: ['Ethereum'],
+          isActive: () => isMountedRef.current,
           title: intl.formatMessage({
             id: ETranslations.referral_ledger_eth_app__title,
           }),

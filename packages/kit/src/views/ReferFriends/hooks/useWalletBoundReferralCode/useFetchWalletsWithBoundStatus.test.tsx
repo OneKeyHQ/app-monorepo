@@ -141,7 +141,7 @@ describe('useFetchWalletsWithBoundStatus', () => {
     );
   });
 
-  it('includes Ledger, Trezor and Keystone but not hidden wallets', async () => {
+  it('includes Ledger, Trezor and Keystone but not hidden or mocked wallets', async () => {
     const wallets = [
       createWallet(),
       {
@@ -168,6 +168,12 @@ describe('useFetchWalletsWithBoundStatus', () => {
         associatedDeviceInfo: { vendor: EHardwareVendor.trezor },
       },
       { id: 'watching' },
+      // The empty standard parent a hidden-only Trezor setup leaves behind.
+      {
+        id: 'hw-trezor-mocked',
+        isMocked: true,
+        associatedDeviceInfo: { vendor: EHardwareVendor.trezor },
+      },
     ];
     globalMockBag.__referralFetchBg?.serviceAccount.getWallets.mockResolvedValue(
       { wallets },

@@ -44,7 +44,6 @@ import { NoEvmAddressHint } from './NoEvmAddressHint';
 import { NoWalletEmpty } from './NoWalletEmpty';
 import { isBindWindowExpiredError } from './referralBindStatusUtils';
 import { useFetchWalletsWithBoundStatus } from './useFetchWalletsWithBoundStatus';
-import { useGetReferralCodeWalletInfo } from './useGetReferralCodeWalletInfo';
 
 import type { IReferralCodeWalletInfo } from './types';
 import type { IWalletReferralBindListStatus } from './useFetchWalletsWithBoundStatus';
@@ -58,10 +57,11 @@ const INVITEE_DISCOUNT_WAIT_MS = 1500;
 // flight when the dialog opens.
 const INSTALL_REFERRAL_CAPTURE_WAIT_MS = 10_000;
 
-// Bound, past the bind window, of unknown status, or without an EVM address:
-// listed but cannot be selected.
-function isUnavailableToBind(status: IWalletReferralBindListStatus) {
-  return status !== 'bindable';
+// Bound, past the bind window or of unknown status: listed but cannot be
+// selected. A wallet without an EVM address stays selectable: the line under
+// the selector offers to add it, and Apply stays off until it can bind.
+function isSelectableToBind(status: IWalletReferralBindListStatus) {
+  return status === 'bindable' || status === 'noAddress';
 }
 
 export function InviteCodeDialog({
@@ -219,7 +219,6 @@ export function InviteCodeDialog({
     }
   }, [inviteeDiscount, postConfig]);
 
-  const getReferralCodeWalletInfo = useGetReferralCodeWalletInfo();
   const {
     walletsWithStatus,
     isLoading: isLoadingWallets,
@@ -231,22 +230,19 @@ export function InviteCodeDialog({
     wallet?.id,
   );
   // Entries with no wallet in hand (the referral page's own prompts) start on
-  // the preferred wallet if it can still bind, otherwise the first that can.
+  // the preferred wallet if it can bind or only needs an address, otherwise
+  // the first that can bind, then the first that only needs an address.
   const selectedWalletId = useMemo(() => {
     if (pickedWalletId || !walletsWithStatus) {
       return pickedWalletId;
     }
-    const bindable = walletsWithStatus.filter(
-      (item) => !isUnavailableToBind(item.status),
-    );
     return (
-      bindable.find((item) => item.wallet.id === preferredWalletId) ??
-      bindable[0] ??
-      // Nothing can bind: show a wallet that only needs an address.
       walletsWithStatus.find(
         (item) =>
-          item.status === 'noAddress' && item.wallet.id === preferredWalletId,
+          item.wallet.id === preferredWalletId &&
+          isSelectableToBind(item.status),
       ) ??
+      walletsWithStatus.find((item) => item.status === 'bindable') ??
       walletsWithStatus.find((item) => item.status === 'noAddress')
     )?.wallet.id;
   }, [pickedWalletId, preferredWalletId, walletsWithStatus]);
@@ -266,7 +262,7 @@ export function InviteCodeDialog({
 
     return walletsWithStatus.map((item) => {
       let description: string | undefined;
-      const isDisabled = isUnavailableToBind(item.status);
+      const isDisabled = !isSelectableToBind(item.status);
       if (item.status === 'bound') {
         description = intl.formatMessage({
           id: ETranslations.referral_wallet_bind_code_finish,
@@ -310,9 +306,7 @@ export function InviteCodeDialog({
   // A wallet without an EVM address keeps the form, which says what it needs.
   const allWalletsUnavailable = useMemo(() => {
     if (!walletsWithStatus || walletsWithStatus.length === 0) return false;
-    return walletsWithStatus.every(
-      (w) => isUnavailableToBind(w.status) && w.status !== 'noAddress',
-    );
+    return walletsWithStatus.every((w) => !isSelectableToBind(w.status));
   }, [walletsWithStatus]);
 
   // Check if the selected wallet is already bound
@@ -345,17 +339,22 @@ export function InviteCodeDialog({
     walletsWithStatus?.find((w) => w.wallet.id === selectedWalletId)?.status ===
     'noAddress';
 
+  // Signs only with the account the selected row was checked for, and only
+  // while that row can bind: a wallet that left the list, or one still being
+  // read, never lends another wallet's account to Apply. A wallet that just
+  // got its EVM address signs as soon as its row turns bindable.
+  const selectedEntry = walletsWithStatus?.find(
+    (w) => w.wallet.id === selectedWalletId,
+  );
+  const walletInfo =
+    selectedEntry?.status === 'bindable' ? selectedEntry.walletInfo : undefined;
+
   const currentCode = form.watch('referralCode');
-  // Only for a wallet that can still bind: a bound, expired or unknown-status
-  // wallet has Apply disabled, and an invite line above it would promise a
+  // Only for a wallet that can bind right now (the row Apply signs with): for
+  // any other, Apply is disabled and an invite line above it would promise a
   // rebate the user cannot take. Waits for the wallet statuses so the hint
   // does not flash before they are known.
-  const isSelectedWalletBindable =
-    isDataReady &&
-    !isSelectedWalletBound &&
-    !isSelectedWalletNotBindable &&
-    !isSelectedWalletStatusUnknown &&
-    !isSelectedWalletNoAddress;
+  const isSelectedWalletBindable = isDataReady && Boolean(walletInfo);
   const isSuggestionVisible =
     isSelectedWalletBindable &&
     isDraftSettled &&
@@ -375,20 +374,6 @@ export function InviteCodeDialog({
       surface: 'bind_dialog',
     });
   }, [isSuggestionVisible]);
-
-  const { result: fetchedWalletInfo } = usePromiseResult(async () => {
-    const r = await getReferralCodeWalletInfo(selectedWallet?.id);
-    if (!r) {
-      return null;
-    }
-    return r;
-  }, [selectedWallet?.id, getReferralCodeWalletInfo]);
-  // The checked list carries the account its status was read for, so a wallet
-  // that just got its EVM address can sign as soon as it turns bindable.
-  const selectedEntry = walletsWithStatus?.find(
-    (w) => w.wallet.id === selectedWalletId,
-  );
-  const walletInfo = selectedEntry?.walletInfo ?? fetchedWalletInfo;
 
   const { navigationToMessageConfirmAsync } = useSignatureConfirm({
     accountId: walletInfo?.accountId ?? '',
@@ -414,7 +399,9 @@ export function InviteCodeDialog({
         const typedCode = form.getValues().referralCode?.trim();
         const referralCode =
           typedCode || (isSuggestionVisible ? suggestedCode : undefined);
-        if (!referralCode) {
+        // No current bindable row (still loading, or the wallet left the
+        // list): nothing to sign with.
+        if (!referralCode || !walletInfo) {
           preventClose?.();
           return;
         }
@@ -574,12 +561,17 @@ export function InviteCodeDialog({
           if (isSelectedWalletNoAddress && selectedWallet) {
             return (
               <NoEvmAddressHint
+                // One per wallet: picking another drops a flow still running.
+                key={selectedWallet.id}
                 wallet={selectedWallet}
                 // Not gated on focus: a QR wallet's scan page may still be
                 // closing when the address lands.
-                onCreated={() =>
-                  refreshWalletsWithStatus({ alwaysSetState: true })
-                }
+                onCreated={() => {
+                  // Stays on this wallet whatever its new status turns out
+                  // to be, instead of moving to another that can bind.
+                  setSelectedWalletId(selectedWallet.id);
+                  return refreshWalletsWithStatus({ alwaysSetState: true });
+                }}
               />
             );
           }
@@ -652,12 +644,9 @@ export function InviteCodeDialog({
           id: ETranslations.referral_apply_referral_code_apply,
         })}
         confirmButtonProps={{
-          disabled:
-            isSelectedWalletBound ||
-            isSelectedWalletNotBindable ||
-            isSelectedWalletStatusUnknown ||
-            isSelectedWalletNoAddress ||
-            !selectedWallet,
+          // Only a selected row that can bind right now, the same row Apply
+          // signs with.
+          disabled: !walletInfo,
         }}
       />
     </YStack>
