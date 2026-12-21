@@ -336,6 +336,15 @@ describe('full-width decimal input in German', () => {
     appLocale.intl.locale = locale;
   });
 
+  it('requires digits on both sides of a comma to disambiguate a label', () => {
+    for (const parse of [parseAmountText, parseKeypadAmount]) {
+      expect(parse('USDC，50, payable today')).toBeUndefined();
+      expect(parse('金额。50,')).toBeUndefined();
+      expect(parse('USDC，50,25')).toBe('50.25');
+      expect(parse('金额，1.234,56')).toBe('1234.56');
+    }
+  });
+
   it('keeps a leading decimal on whole-field Send and Buy paste', () => {
     expect(parseAmountText('，50', { maxDecimals: 2 })).toBe('0.5');
     expect(parseAmountText('。50 USDC')).toBe('0.5');

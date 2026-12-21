@@ -238,9 +238,9 @@ function extractAmountFragment(text: string) {
     /^[。，]/.test(numberText) &&
     /\p{L}$/u.test(text.slice(0, first.index))
   ) {
-    // "Amount，50" could mean 50 or .50. Only strip label punctuation
-    // when a separate comma supplies the number format ("金额，1,234").
-    if (!numberText.includes(',')) return undefined;
+    // "Amount，50" could mean 50 or .50. Only a comma between digits
+    // ("金额，1,234") can disambiguate it. A trailing prose comma cannot.
+    if (!/\d,\d/.test(numberText)) return undefined;
     numberText = numberText.slice(1);
   }
   // A second mark after the fractional digits is punctuation ("5.25。").
