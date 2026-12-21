@@ -1053,8 +1053,145 @@ function createGhApiHelpers(execFileSyncImpl = execFileSync) {
     );
   };
 
-  return { GH_PER_PAGE, MAX_GH_PAGES, fetchAllGhPages, ghApiJson };
+  const ghGraphqlJson = (query, variables = {}) => {
+    const args = ['api', 'graphql', '-f', `query=${query}`];
+    for (const [key, val] of Object.entries(variables)) {
+      if (val !== undefined && val !== null) {
+        if (typeof val === 'number' || typeof val === 'boolean') {
+          args.push('-F', `${key}=${String(val)}`);
+        } else {
+          args.push('-f', `${key}=${String(val)}`);
+        }
+      }
+    }
+    const resp = JSON.parse(
+      execFileSyncImpl('gh', args, {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        maxBuffer: 16 * 1024 * 1024,
+      }),
+    );
+    if (Array.isArray(resp?.errors) && resp.errors.length > 0) {
+      throw new Error(
+        `GitHub GraphQL error: ${resp.errors.map((e) => e?.message || 'unknown').join('; ')}`,
+      );
+    }
+    return resp?.data;
+  };
+
+  return {
+    GH_PER_PAGE,
+    MAX_GH_PAGES,
+    fetchAllGhPages,
+    ghApiJson,
+    ghGraphqlJson,
+  };
 }
+
+function escapeRegExpSegment(text) {
+  return text.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+}
+
+function codeownersPatternToRegex(rawPattern) {
+  const pattern = String(rawPattern || '').trim();
+  if (!pattern) return null;
+  if (pattern === '*') return /^.*$/;
+  const anchored = pattern.startsWith('/');
+  const trailingSlash = pattern.endsWith('/');
+  const body = pattern.replace(/^\/+/, '').replace(/\/+$/, '');
+  if (!body) return /^.*$/;
+  const globRegex = body
+    .split('/')
+    .map((segment) => {
+      if (segment === '**') return '.*';
+      return escapeRegExpSegment(segment)
+        .replace(/\\\*/g, '[^/]*')
+        .replace(/\?/g, '[^/]');
+    })
+    .join('/');
+  const prefix = anchored ? '^' : '(?:^|/)';
+  const suffix = trailingSlash ? '/.+$' : '(?:/.*|$)';
+  return new RegExp(`${prefix}${globRegex}${suffix}`);
+}
+
+function resolveCodeownersForPath(codeownersContent, relPath) {
+  const normalizedPath = String(relPath || '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\/+/, '');
+  if (!normalizedPath) {
+    throw new Error('Cannot resolve CODEOWNERS for empty path');
+  }
+  let matchedPattern = null;
+  let matchedOwners = [];
+  const lines = String(codeownersContent || '').split(/\r?\n/);
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (trimmed && !trimmed.startsWith('#')) {
+      // Strip inline comments (unescaped # preceded by whitespace)
+      const commentIdx = trimmed.search(/\s#/);
+      const effective =
+        commentIdx >= 0 ? trimmed.slice(0, commentIdx).trim() : trimmed;
+      const tokens = effective.split(/\s+/).filter(Boolean);
+      if (tokens.length >= 2) {
+        const [pattern, ...owners] = tokens;
+        const regex = codeownersPatternToRegex(pattern);
+        if (regex && regex.test(normalizedPath)) {
+          matchedPattern = pattern;
+          matchedOwners = owners.filter((o) =>
+            /^@[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)?$/.test(o),
+          );
+        }
+      }
+    }
+  }
+  const userOwners = [];
+  const teamOwners = [];
+  for (const owner of matchedOwners) {
+    const bare = owner.slice(1).toLowerCase();
+    if (bare.includes('/')) {
+      if (!teamOwners.includes(bare)) teamOwners.push(bare);
+    } else if (!userOwners.includes(bare)) {
+      userOwners.push(bare);
+    }
+  }
+  return {
+    matchedPattern,
+    owners: matchedOwners,
+    userOwners,
+    teamOwners,
+  };
+}
+
+function loadCodeownersForPath(codeownersPath, relPath) {
+  const resolved = path.resolve(codeownersPath || '.github/CODEOWNERS');
+  const stat = fs.lstatSync(resolved, { throwIfNoEntry: false });
+  if (!stat || stat.isSymbolicLink() || !stat.isFile()) {
+    throw new Error(
+      `CODEOWNERS file must be a regular non-symlink file: ${codeownersPath}`,
+    );
+  }
+  const content = fs.readFileSync(resolved, 'utf8');
+  return resolveCodeownersForPath(content, relPath);
+}
+
+const PR_REVIEWS_GRAPHQL_QUERY = `
+query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewDecision
+      reviews(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          author { __typename login }
+          state
+          commit { oid }
+          onBehalfOf(first: 50) { nodes { combinedSlug } }
+        }
+      }
+    }
+  }
+}`.trim();
 
 function verifyMobileApprovalProvenance({
   repo,
@@ -1063,6 +1200,8 @@ function verifyMobileApprovalProvenance({
   sourceCommit,
   approvalRecordPath,
   approvalRecord = null,
+  codeownersPath = '.github/CODEOWNERS',
+  codeownersContent = '',
   execFileSyncImpl = execFileSync,
 }) {
   const expectedRepo = String(repo || '').trim();
@@ -1101,7 +1240,20 @@ function verifyMobileApprovalProvenance({
     throw new Error('Mobile release approval record is missing approvedBy');
   }
 
-  const { fetchAllGhPages, ghApiJson } = createGhApiHelpers(execFileSyncImpl);
+  const { MAX_GH_PAGES, fetchAllGhPages, ghApiJson, ghGraphqlJson } =
+    createGhApiHelpers(execFileSyncImpl);
+
+  const codeOwners = codeownersContent
+    ? resolveCodeownersForPath(codeownersContent, normalizedApprovalRelPath)
+    : loadCodeownersForPath(codeownersPath, normalizedApprovalRelPath);
+  if (
+    codeOwners.userOwners.length === 0 &&
+    codeOwners.teamOwners.length === 0
+  ) {
+    throw new Error(
+      `No CODEOWNERS rule matched ${normalizedApprovalRelPath}; refusing live mobile OTA base publication without code-owner authority`,
+    );
+  }
 
   const branchInfo = ghApiJson(
     `repos/${expectedRepo}/branches/${encodeURIComponent(headBranch)}`,
@@ -1197,33 +1349,90 @@ function verifyMobileApprovalProvenance({
     mergedPr?.head?.sha || '',
     `PR #${mergedPr.number} head sha`,
   );
-  const prReviews = fetchAllGhPages(
-    `repos/${expectedRepo}/pulls/${mergedPr.number}/reviews`,
-  );
+  const [repoOwner, repoName] = expectedRepo.split('/');
+  const allReviews = [];
+  let reviewDecision = null;
+  let cursor = null;
+  for (let page = 1; page <= MAX_GH_PAGES; page += 1) {
+    const gqlData = ghGraphqlJson(PR_REVIEWS_GRAPHQL_QUERY, {
+      owner: repoOwner,
+      name: repoName,
+      number: mergedPr.number,
+      ...(cursor ? { after: cursor } : {}),
+    });
+    const prNode = gqlData?.repository?.pullRequest;
+    if (!prNode) {
+      throw new Error(
+        `Unable to read GraphQL review state for PR #${mergedPr.number}`,
+      );
+    }
+    if (reviewDecision === null) {
+      reviewDecision = prNode.reviewDecision
+        ? String(prNode.reviewDecision).trim().toUpperCase()
+        : '';
+    }
+    const reviewConn = prNode.reviews;
+    const nodes = Array.isArray(reviewConn?.nodes) ? reviewConn.nodes : [];
+    allReviews.push(...nodes);
+    if (!reviewConn?.pageInfo?.hasNextPage) {
+      break;
+    }
+    cursor = reviewConn.pageInfo.endCursor;
+    if (!cursor) {
+      break;
+    }
+    if (page === MAX_GH_PAGES) {
+      throw new Error(
+        `GitHub GraphQL review pagination exceeded ${MAX_GH_PAGES} pages for PR #${mergedPr.number}`,
+      );
+    }
+  }
+  if (reviewDecision !== 'APPROVED') {
+    throw new Error(
+      `Merged PR #${mergedPr.number} for ${normalizedApprovalRelPath} has reviewDecision "${reviewDecision || 'NONE'}" (expected "APPROVED"; branch-protection bypass or unresolved changes are rejected)`,
+    );
+  }
+
   const latestByReviewer = new Map();
-  for (const review of prReviews) {
-    const login = String(review?.user?.login || '')
+  const reviewerOnBehalfOfTeams = new Map();
+  for (const review of allReviews) {
+    const login = String(review?.author?.login || '')
       .trim()
       .toLowerCase();
-    const userType = String(review?.user?.type || '').trim();
+    const authorType = String(review?.author?.__typename || '').trim();
     const state = String(review?.state || '')
       .trim()
       .toUpperCase();
-    if (
-      login &&
-      login !== prAuthorLower &&
-      userType === 'User' &&
-      (state === 'APPROVED' ||
+    if (login && login !== prAuthorLower && authorType === 'User') {
+      const onBehalfNodes = Array.isArray(review?.onBehalfOf?.nodes)
+        ? review.onBehalfOf.nodes
+        : [];
+      if (onBehalfNodes.length > 0) {
+        let teamSet = reviewerOnBehalfOfTeams.get(login);
+        if (!teamSet) {
+          teamSet = new Set();
+          reviewerOnBehalfOfTeams.set(login, teamSet);
+        }
+        for (const teamNode of onBehalfNodes) {
+          const slug = String(teamNode?.combinedSlug || '')
+            .trim()
+            .toLowerCase();
+          if (slug) teamSet.add(slug);
+        }
+      }
+      if (
+        state === 'APPROVED' ||
         state === 'CHANGES_REQUESTED' ||
-        state === 'DISMISSED')
-    ) {
-      latestByReviewer.set(login, {
-        login,
-        state,
-        commitId: String(review?.commit_id || '')
-          .trim()
-          .toLowerCase(),
-      });
+        state === 'DISMISSED'
+      ) {
+        latestByReviewer.set(login, {
+          login,
+          state,
+          commitId: String(review?.commit?.oid || '')
+            .trim()
+            .toLowerCase(),
+        });
+      }
     }
   }
   const activeApprovers = [...latestByReviewer.values()]
@@ -1240,6 +1449,52 @@ function verifyMobileApprovalProvenance({
     );
   }
 
+  let codeOwnerAuthority = null;
+  if (codeOwners.userOwners.includes(approvalApprovedBy)) {
+    codeOwnerAuthority = { type: 'user', owner: `@${approvalApprovedBy}` };
+  }
+  if (!codeOwnerAuthority) {
+    const attestedTeams = reviewerOnBehalfOfTeams.get(approvalApprovedBy);
+    if (attestedTeams) {
+      const matchedTeam = codeOwners.teamOwners.find((t) =>
+        attestedTeams.has(t),
+      );
+      if (matchedTeam) {
+        codeOwnerAuthority = { type: 'onBehalfOf', owner: `@${matchedTeam}` };
+      }
+    }
+  }
+  if (!codeOwnerAuthority) {
+    for (const teamSlug of codeOwners.teamOwners) {
+      const [teamOrg, teamName] = teamSlug.split('/');
+      if (teamOrg && teamName) {
+        try {
+          const membership = ghApiJson(
+            `orgs/${encodeURIComponent(teamOrg)}/teams/${encodeURIComponent(teamName)}/memberships/${encodeURIComponent(approvalApprovedBy)}`,
+          );
+          if (
+            String(membership?.state || '')
+              .trim()
+              .toLowerCase() === 'active'
+          ) {
+            codeOwnerAuthority = {
+              type: 'teamMembership',
+              owner: `@${teamSlug}`,
+            };
+            break;
+          }
+        } catch {
+          // Fail closed below if neither onBehalfOf nor team membership succeeds.
+        }
+      }
+    }
+  }
+  if (!codeOwnerAuthority) {
+    throw new Error(
+      `Approver "${rawApproval.approvedBy}" on PR #${mergedPr.number} lacks verified CODEOWNERS authority for ${normalizedApprovalRelPath} (required owners: [${codeOwners.owners.join(', ')}])`,
+    );
+  }
+
   return {
     repo: expectedRepo,
     ref: normalizedRef,
@@ -1251,6 +1506,8 @@ function verifyMobileApprovalProvenance({
     pullRequestNumber: mergedPr.number,
     pullRequestBaseRef: mergedPr.base.ref,
     approvers: activeApprovers,
+    requiredCodeOwners: codeOwners.owners,
+    codeOwnerAuthority,
   };
 }
 
@@ -1722,6 +1979,7 @@ module.exports = {
   loadMobileReleaseApprovalRecord,
   mapAndroidAabEntryToMetadataKey,
   mapIosEntryToMetadataKey,
+  resolveCodeownersForPath,
   validateEasBuildRecord,
   validateMobileReleaseApprovalRecord,
   verifyDesktopReleaseRun,

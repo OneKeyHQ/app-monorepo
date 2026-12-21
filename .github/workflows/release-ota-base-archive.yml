@@ -301,8 +301,13 @@ jobs:
           fi
           APPROVAL_RECORD_PATH=".github/ota-base-approvals/v${APP_VERSION}-${PLATFORM}.json"
           if [ -f "$APPROVAL_RECORD_PATH" ] && [ ! -L "$APPROVAL_RECORD_PATH" ] && git ls-files --error-unmatch "$APPROVAL_RECORD_PATH" >/dev/null 2>&1; then
-            echo "Validating checked-in mobile release approval record: $APPROVAL_RECORD_PATH"
-            ARGS+=(--approval-record-path "$APPROVAL_RECORD_PATH")
+            RECORD_BUILD_ID="$(node -e 'const fs=require("node:fs");try{const j=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));process.stdout.write(String(j?.buildId||"").trim());}catch{}' "$APPROVAL_RECORD_PATH")"
+            if [ "$RECORD_BUILD_ID" = "$EAS_BUILD_ID" ]; then
+              echo "Validating checked-in mobile release approval record: $APPROVAL_RECORD_PATH"
+              ARGS+=(--approval-record-path "$APPROVAL_RECORD_PATH")
+            else
+              echo "::notice::Checked-in approval record at ${APPROVAL_RECORD_PATH} targets superseded buildId '${RECORD_BUILD_ID}' (requested '${EAS_BUILD_ID}'); dry-run will compute packageSha256 for the replacement build only. Live publication still requires merging an updated reviewed approval record."
+            fi
           else
             echo "::notice::No checked-in approval record at ${APPROVAL_RECORD_PATH} yet; dry-run will compute packageSha256 only. Live publication requires merging a reviewed approval record at that path."
           fi
@@ -325,20 +330,33 @@ jobs:
       pull-requests: read
       packages: write
     steps:
-      - name: Enforce protected release branch for live GHCR archival
+      - name: Enforce protected release ref for live GHCR archival
         env:
           GITHUB_REF: ${{ github.ref }}
+          PLATFORM: ${{ inputs.platform }}
         run: |
           set -euo pipefail
-          case "$GITHUB_REF" in
-            refs/heads/x|refs/heads/release/*)
-              echo "Approved protected release branch for official OTA base archival: $GITHUB_REF"
-              ;;
-            *)
-              echo "::error::Official OTA base archival with GHCR write is only allowed from protected branches x or release/* (never tags or hotfix/*; got $GITHUB_REF)."
-              exit 1
-              ;;
-          esac
+          if [[ "$PLATFORM" == "desktop" ]]; then
+            case "$GITHUB_REF" in
+              refs/heads/x|refs/heads/release/*|refs/tags/v*)
+                echo "Approved protected release ref for official desktop OTA base archival: $GITHUB_REF"
+                ;;
+              *)
+                echo "::error::Official desktop OTA base archival with GHCR write is only allowed from protected refs x, release/*, or v* tags (never hotfix/*; got $GITHUB_REF)."
+                exit 1
+                ;;
+            esac
+          else
+            case "$GITHUB_REF" in
+              refs/heads/x|refs/heads/release/*)
+                echo "Approved protected release branch for official mobile OTA base archival: $GITHUB_REF"
+                ;;
+              *)
+                echo "::error::Official mobile OTA base archival with GHCR write is only allowed from protected branches x or release/* (never tags or hotfix/*; got $GITHUB_REF)."
+                exit 1
+                ;;
+            esac
+          fi
 
       - name: Validate inputs
         env:

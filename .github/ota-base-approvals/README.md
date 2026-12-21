@@ -35,9 +35,14 @@ containing a merged, PR-reviewed release approval record at:
   2. The commit that last modified `.github/ota-base-approvals/v<appVersion>-<platform>.json`
      landed via a merged PR (`merge_commit_sha`) targeting that protected
      branch (`x` or `release/*`) and actually modified the approval file.
-  3. That merged PR has a non-stale `APPROVED` review on its final head commit
-     from an independent human reviewer (`user.type == "User"`, not the PR
-     author) whose login matches `approvedBy` in the approval record.
+  3. That merged PR has `reviewDecision == "APPROVED"` and a non-stale
+     `APPROVED` review on its final head commit from an independent human
+     reviewer (`author.__typename == "User"`, not the PR author) whose login
+     matches `approvedBy` in the approval record AND has verified CODEOWNERS
+     authority for `.github/ota-base-approvals/v<appVersion>-<platform>.json`
+     per [CODEOWNERS](../CODEOWNERS) (via GitHub's `onBehalfOf` team
+     attestation on the PR, direct `@user` ownership, or active GitHub team
+     membership — failing closed if authority cannot be proven).
   4. `eas build:view <buildId> --json` matches `platform`, `appVersion`,
      `buildId`, owner-qualified/UUID `project`, `sourceCommit`, and optional
      `buildNumber` with `status=FINISHED`, `buildProfile=production-store`,
@@ -50,6 +55,10 @@ containing a merged, PR-reviewed release approval record at:
 1. Run `release-ota-base-archive.yml` on `x` or `release/*` with `dry_run: true`
    for the target `platform`, `app_version`, `source_commit`, and
    `eas_build_id`. Record the verified `packageSha256` printed in the summary.
+   (If a superseded approval record for an earlier `buildId` already exists on
+   the branch, dry-run automatically runs hash-only for the replacement
+   `eas_build_id` without requiring the old record to be deleted first; live
+   publication still requires merging an updated reviewed approval record.)
 2. Once the store build has passed release approval, open a PR targeting `x` or
    `release/*` adding `.github/ota-base-approvals/v<appVersion>-<platform>.json`
    with `approvedBy` set to the reviewing approver's GitHub handle, obtain

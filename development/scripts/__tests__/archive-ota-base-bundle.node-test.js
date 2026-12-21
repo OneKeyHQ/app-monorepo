@@ -12,6 +12,7 @@ const {
   archiveDesktopBase,
   archiveMobileBase,
   computeDesktopRendererPackageSha256,
+  resolveCodeownersForPath,
   validateEasBuildRecord,
   verifyDesktopReleaseRun,
   verifyMobileApprovalProvenance,
@@ -397,7 +398,10 @@ test('workflow separation of privilege: hot-update workflows stay packages:read 
   );
   assert.match(liveArchiveYaml, /verify-mobile-approval/);
   assert.match(liveArchiveYaml, /--require-approval-record/);
-  assert.doesNotMatch(liveArchiveYaml, /refs\/tags\/v\*/);
+  assert.match(
+    liveArchiveYaml,
+    /if \[\[ "\$PLATFORM" == "desktop" \]\]; then[\s\S]*refs\/heads\/x\|refs\/heads\/release\/\*\|refs\/tags\/v\*[\s\S]*else[\s\S]*refs\/heads\/x\|refs\/heads\/release\/\*\)[\s\S]*never tags or hotfix\/\*/,
+  );
   assert.doesNotMatch(liveArchiveYaml, /dry-run will compute packageSha256/);
   assert.doesNotMatch(liveArchiveYaml, /--dry-run/);
   const mobileDryRunYaml = YAML.stringify(
@@ -1304,7 +1308,7 @@ test('archiveMobileBase rejects live publication without a matching release appr
     );
   }));
 
-test('verifyMobileApprovalProvenance rejects v* tags, hotfix/*, direct unreviewed pushes, self/stale/dismissed reviews, and passes on merged PR with independent human approval', () => {
+test('verifyMobileApprovalProvenance verifies CODEOWNERS authority, rejects bypass/non-codeowner/tag/hotfix/self/stale/dismissed reviews, and enforces workflow ref/dry-run rules', () => {
   const repo = 'OneKeyHQ/app-monorepo';
   const approvalPath = '.github/ota-base-approvals/v6.9.0-ios.json';
   const branchHeadSha = '4'.repeat(40);
@@ -1323,6 +1327,17 @@ test('verifyMobileApprovalProvenance rejects v* tags, hotfix/*, direct unreviewe
     approvedAt: '2026-12-21T00:00:00Z',
     storeReleaseRef: 'appstoreconnect://releases/6.9.0',
   };
+  const sampleCodeowners = [
+    '* @OneKeyHQ/big-fe',
+    '/.github/ @OneKeyHQ/big-fe-reviewer',
+  ].join('\n');
+
+  // Verify CODEOWNERS last-match-wins resolution on real repo CODEOWNERS too
+  const resolvedOwners = resolveCodeownersForPath(
+    sampleCodeowners,
+    approvalPath,
+  );
+  assert.deepEqual(resolvedOwners.teamOwners, ['onekeyhq/big-fe-reviewer']);
 
   const makeMockGh =
     (overrides = {}) =>
@@ -1330,6 +1345,43 @@ test('verifyMobileApprovalProvenance rejects v* tags, hotfix/*, direct unreviewe
       assert.equal(cmd, 'gh');
       assert.equal(args[0], 'api');
       const endpoint = args[1];
+      if (endpoint === 'graphql') {
+        const defaultNodes = [
+          {
+            state: 'APPROVED',
+            commit: { oid: prHeadSha },
+            author: { __typename: 'User', login: 'reviewer-alice' },
+            onBehalfOf: {
+              nodes: [{ combinedSlug: 'OneKeyHQ/big-fe-reviewer' }],
+            },
+          },
+        ];
+        return JSON.stringify({
+          data: {
+            repository: {
+              pullRequest: {
+                reviewDecision:
+                  overrides.reviewDecision !== undefined
+                    ? overrides.reviewDecision
+                    : 'APPROVED',
+                reviews: {
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                  nodes: overrides.reviews || defaultNodes,
+                },
+              },
+            },
+          },
+        });
+      }
+      if (endpoint.startsWith('orgs/')) {
+        if (overrides.teamMembershipError) {
+          throw new Error(overrides.teamMembershipError);
+        }
+        if (overrides.teamMembership) {
+          return JSON.stringify(overrides.teamMembership);
+        }
+        throw new Error('403 Forbidden: org team membership unavailable');
+      }
       if (endpoint.startsWith(`repos/${repo}/branches/`)) {
         return JSON.stringify({
           protected: true,
@@ -1372,21 +1424,10 @@ test('verifyMobileApprovalProvenance rejects v* tags, hotfix/*, direct unreviewe
           overrides.files || [{ filename: approvalPath, status: 'added' }],
         );
       }
-      if (endpoint.includes('/pulls/15400/reviews')) {
-        return JSON.stringify(
-          overrides.reviews || [
-            {
-              state: 'APPROVED',
-              commit_id: prHeadSha,
-              user: { login: 'reviewer-alice', type: 'User' },
-            },
-          ],
-        );
-      }
       throw new Error(`Unexpected gh api endpoint: ${endpoint}`);
     };
 
-  // 1. Valid merged PR with independent human approval on protected branch succeeds
+  // 1. Valid merged PR with CODEOWNER onBehalfOf approval succeeds
   const ok = verifyMobileApprovalProvenance({
     repo,
     ref: 'refs/heads/release/6.9.0',
@@ -1394,10 +1435,82 @@ test('verifyMobileApprovalProvenance rejects v* tags, hotfix/*, direct unreviewe
     sourceCommit: sourceCommitSha,
     approvalRecordPath: approvalPath,
     approvalRecord: baseApproval,
+    codeownersContent: sampleCodeowners,
     execFileSyncImpl: makeMockGh(),
   });
   assert.equal(ok.pullRequestNumber, 15_400);
   assert.deepEqual(ok.approvers, ['reviewer-alice']);
+  assert.deepEqual(ok.codeOwnerAuthority, {
+    type: 'onBehalfOf',
+    owner: '@onekeyhq/big-fe-reviewer',
+  });
+
+  // 1b. Non-CODEOWNER human approver (e.g. merged via bypass, only @OneKeyHQ/big-fe) is REJECTED fail-closed
+  assert.throws(
+    () =>
+      verifyMobileApprovalProvenance({
+        repo,
+        ref: 'refs/heads/release/6.9.0',
+        headSha: approvalCommitSha,
+        sourceCommit: sourceCommitSha,
+        approvalRecordPath: approvalPath,
+        approvalRecord: baseApproval,
+        codeownersContent: sampleCodeowners,
+        execFileSyncImpl: makeMockGh({
+          reviews: [
+            {
+              state: 'APPROVED',
+              commit: { oid: prHeadSha },
+              author: { __typename: 'User', login: 'reviewer-alice' },
+              onBehalfOf: { nodes: [{ combinedSlug: 'OneKeyHQ/big-fe' }] },
+            },
+          ],
+        }),
+      }),
+    /lacks verified CODEOWNERS authority/,
+  );
+
+  // 1c. reviewDecision !== APPROVED (e.g. REVIEW_REQUIRED merged via admin bypass) is REJECTED
+  assert.throws(
+    () =>
+      verifyMobileApprovalProvenance({
+        repo,
+        ref: 'refs/heads/release/6.9.0',
+        headSha: approvalCommitSha,
+        sourceCommit: sourceCommitSha,
+        approvalRecordPath: approvalPath,
+        approvalRecord: baseApproval,
+        codeownersContent: sampleCodeowners,
+        execFileSyncImpl: makeMockGh({ reviewDecision: 'REVIEW_REQUIRED' }),
+      }),
+    /reviewDecision "REVIEW_REQUIRED"/,
+  );
+
+  // 1d. Fallback to active GitHub team membership works when onBehalfOf was cleared by another reviewer
+  const okTeamMembership = verifyMobileApprovalProvenance({
+    repo,
+    ref: 'refs/heads/release/6.9.0',
+    headSha: approvalCommitSha,
+    sourceCommit: sourceCommitSha,
+    approvalRecordPath: approvalPath,
+    approvalRecord: baseApproval,
+    codeownersContent: sampleCodeowners,
+    execFileSyncImpl: makeMockGh({
+      reviews: [
+        {
+          state: 'APPROVED',
+          commit: { oid: prHeadSha },
+          author: { __typename: 'User', login: 'reviewer-alice' },
+          onBehalfOf: { nodes: [] },
+        },
+      ],
+      teamMembership: { state: 'active' },
+    }),
+  });
+  assert.deepEqual(okTeamMembership.codeOwnerAuthority, {
+    type: 'teamMembership',
+    owner: '@onekeyhq/big-fe-reviewer',
+  });
 
   // 2. Tag ref (refs/tags/v6.9.0) is rejected before any GitHub API call
   assert.throws(
@@ -1409,6 +1522,7 @@ test('verifyMobileApprovalProvenance rejects v* tags, hotfix/*, direct unreviewe
         sourceCommit: sourceCommitSha,
         approvalRecordPath: approvalPath,
         approvalRecord: baseApproval,
+        codeownersContent: sampleCodeowners,
         execFileSyncImpl: () => {
           throw new Error('should not call gh');
         },
@@ -1426,6 +1540,7 @@ test('verifyMobileApprovalProvenance rejects v* tags, hotfix/*, direct unreviewe
         sourceCommit: sourceCommitSha,
         approvalRecordPath: approvalPath,
         approvalRecord: baseApproval,
+        codeownersContent: sampleCodeowners,
         execFileSyncImpl: () => {
           throw new Error('should not call gh');
         },
@@ -1443,6 +1558,7 @@ test('verifyMobileApprovalProvenance rejects v* tags, hotfix/*, direct unreviewe
         sourceCommit: sourceCommitSha,
         approvalRecordPath: approvalPath,
         approvalRecord: baseApproval,
+        codeownersContent: sampleCodeowners,
         execFileSyncImpl: makeMockGh({ pulls: [] }),
       }),
     /was not merged via a pull request/,
@@ -1455,8 +1571,11 @@ test('verifyMobileApprovalProvenance rejects v* tags, hotfix/*, direct unreviewe
       [
         {
           state: 'APPROVED',
-          commit_id: prHeadSha,
-          user: { login: 'author-bob', type: 'User' },
+          commit: { oid: prHeadSha },
+          author: { __typename: 'User', login: 'author-bob' },
+          onBehalfOf: {
+            nodes: [{ combinedSlug: 'OneKeyHQ/big-fe-reviewer' }],
+          },
         },
       ],
     ],
@@ -1465,8 +1584,11 @@ test('verifyMobileApprovalProvenance rejects v* tags, hotfix/*, direct unreviewe
       [
         {
           state: 'APPROVED',
-          commit_id: prHeadSha,
-          user: { login: 'reviewer-alice', type: 'Bot' },
+          commit: { oid: prHeadSha },
+          author: { __typename: 'Bot', login: 'reviewer-alice' },
+          onBehalfOf: {
+            nodes: [{ combinedSlug: 'OneKeyHQ/big-fe-reviewer' }],
+          },
         },
       ],
     ],
@@ -1475,8 +1597,11 @@ test('verifyMobileApprovalProvenance rejects v* tags, hotfix/*, direct unreviewe
       [
         {
           state: 'APPROVED',
-          commit_id: '9'.repeat(40),
-          user: { login: 'reviewer-alice', type: 'User' },
+          commit: { oid: '9'.repeat(40) },
+          author: { __typename: 'User', login: 'reviewer-alice' },
+          onBehalfOf: {
+            nodes: [{ combinedSlug: 'OneKeyHQ/big-fe-reviewer' }],
+          },
         },
       ],
     ],
@@ -1485,13 +1610,17 @@ test('verifyMobileApprovalProvenance rejects v* tags, hotfix/*, direct unreviewe
       [
         {
           state: 'APPROVED',
-          commit_id: prHeadSha,
-          user: { login: 'reviewer-alice', type: 'User' },
+          commit: { oid: prHeadSha },
+          author: { __typename: 'User', login: 'reviewer-alice' },
+          onBehalfOf: {
+            nodes: [{ combinedSlug: 'OneKeyHQ/big-fe-reviewer' }],
+          },
         },
         {
           state: 'DISMISSED',
-          commit_id: prHeadSha,
-          user: { login: 'reviewer-alice', type: 'User' },
+          commit: { oid: prHeadSha },
+          author: { __typename: 'User', login: 'reviewer-alice' },
+          onBehalfOf: { nodes: [] },
         },
       ],
     ],
@@ -1505,6 +1634,7 @@ test('verifyMobileApprovalProvenance rejects v* tags, hotfix/*, direct unreviewe
           sourceCommit: sourceCommitSha,
           approvalRecordPath: approvalPath,
           approvalRecord: baseApproval,
+          codeownersContent: sampleCodeowners,
           execFileSyncImpl: makeMockGh({ reviews }),
         }),
       /lacks a current non-stale APPROVED review/,
@@ -1522,8 +1652,43 @@ test('verifyMobileApprovalProvenance rejects v* tags, hotfix/*, direct unreviewe
         sourceCommit: sourceCommitSha,
         approvalRecordPath: approvalPath,
         approvalRecord: { ...baseApproval, approvedBy: '@someone-else' },
+        codeownersContent: sampleCodeowners,
         execFileSyncImpl: makeMockGh(),
       }),
     /did not independently approve PR #15400/,
+  );
+
+  // 7. Workflow YAML rules: desktop allows v* tags while mobile blocks v* tags; dry-run skips superseded buildId record
+  const archiveWf = YAML.parse(
+    fs.readFileSync(
+      path.join(REPO_ROOT, '.github/workflows/release-ota-base-archive.yml'),
+      'utf8',
+    ),
+  );
+  const liveSteps = archiveWf.jobs['archive-base'].steps;
+  const refGuardStep = liveSteps.find((s) =>
+    /Enforce protected release ref/.test(String(s.name || '')),
+  );
+  assert.ok(refGuardStep, 'missing protected release ref guard step');
+  assert.match(
+    String(refGuardStep.run),
+    /refs\/heads\/x\|refs\/heads\/release\/\*\|refs\/tags\/v\*/,
+    'desktop live archival must allow protected v* release tags',
+  );
+  assert.match(
+    String(refGuardStep.run),
+    /Official mobile OTA base archival.*never tags or hotfix\/\*/,
+    'mobile live archival must continue rejecting tags and hotfix/*',
+  );
+
+  const dryRunSteps = archiveWf.jobs['archive-mobile-dry-run'].steps;
+  const dryRunMobileStep = dryRunSteps.find((s) =>
+    /Dry-run verify mobile official OTA base/.test(String(s.name || '')),
+  );
+  assert.ok(dryRunMobileStep, 'missing dry-run mobile step');
+  assert.match(
+    String(dryRunMobileStep.run),
+    /RECORD_BUILD_ID.*EAS_BUILD_ID/s,
+    'dry-run must only auto-validate checked-in approval record when buildId matches requested EAS_BUILD_ID',
   );
 });
