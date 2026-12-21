@@ -788,13 +788,47 @@ function verifyDesktopReleaseRun({
     throw new Error(`Invalid GitHub repository: "${repo}"`);
   }
 
-  const ghApiJson = (endpoint) =>
-    JSON.parse(
-      execFileSyncImpl('gh', ['api', endpoint], {
+  const ghApiJson = (endpoint, { jq = '' } = {}) => {
+    const args = ['api', endpoint];
+    if (jq) {
+      args.push('--jq', jq);
+    }
+    return JSON.parse(
+      execFileSyncImpl('gh', args, {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
+        maxBuffer: 16 * 1024 * 1024,
       }),
     );
+  };
+
+  const MAX_GH_PAGES = 50;
+  const GH_PER_PAGE = 100;
+  const fetchAllGhPages = (baseEndpoint, arrayKey) => {
+    const items = [];
+    const sep = baseEndpoint.includes('?') ? '&' : '?';
+    for (let page = 1; page <= MAX_GH_PAGES; page += 1) {
+      const resp = ghApiJson(
+        `${baseEndpoint}${sep}per_page=${GH_PER_PAGE}&page=${page}`,
+      );
+      const rawItems = arrayKey ? resp?.[arrayKey] : resp;
+      const pageItems = Array.isArray(rawItems) ? rawItems : [];
+      items.push(...pageItems);
+      const totalCount =
+        arrayKey && typeof resp?.total_count === 'number'
+          ? resp.total_count
+          : null;
+      if (
+        pageItems.length < GH_PER_PAGE ||
+        (totalCount !== null && items.length >= totalCount)
+      ) {
+        return items;
+      }
+    }
+    throw new Error(
+      `GitHub API pagination exceeded ${MAX_GH_PAGES} pages for ${baseEndpoint}`,
+    );
+  };
 
   const run = ghApiJson(
     `repos/${expectedRepo}/actions/runs/${normalizedRunId}`,
@@ -848,6 +882,7 @@ function verifyDesktopReleaseRun({
   if (runHeadSha !== branchHeadSha) {
     const branchCompare = ghApiJson(
       `repos/${expectedRepo}/compare/${runHeadSha}...${branchHeadSha}`,
+      { jq: '{status: .status}' },
     );
     const branchCompareStatus = String(branchCompare?.status || '');
     if (
@@ -862,6 +897,7 @@ function verifyDesktopReleaseRun({
   if (runHeadSha !== validCommit) {
     const compare = ghApiJson(
       `repos/${expectedRepo}/compare/${validCommit}...${runHeadSha}`,
+      { jq: '{status: .status}' },
     );
     const compareStatus = String(compare?.status || '');
     if (compareStatus !== 'ahead' && compareStatus !== 'identical') {
@@ -871,10 +907,10 @@ function verifyDesktopReleaseRun({
     }
   }
 
-  const jobsResp = ghApiJson(
-    `repos/${expectedRepo}/actions/runs/${normalizedRunId}/jobs?filter=all&per_page=100`,
+  const allJobs = fetchAllGhPages(
+    `repos/${expectedRepo}/actions/runs/${normalizedRunId}/jobs?filter=all`,
+    'jobs',
   );
-  const allJobs = Array.isArray(jobsResp?.jobs) ? jobsResp.jobs : [];
   const latestJobByName = new Map();
   for (const job of allJobs) {
     if (typeof job?.name === 'string' && job.name) {
@@ -918,38 +954,47 @@ function verifyDesktopReleaseRun({
         `https://github.com/${expectedRepo}/actions/runs/${normalizedRunId}/job/${job.id}`,
     ),
   );
-  const deployments = ghApiJson(
-    `repos/${expectedRepo}/deployments?sha=${runHeadSha}&environment=windows-release-signing&per_page=100`,
-  );
-  const candidateDeployments = Array.isArray(deployments)
-    ? deployments.filter(
-        (d) =>
-          d?.environment === 'windows-release-signing' &&
-          String(d?.sha || '')
-            .trim()
-            .toLowerCase() === runHeadSha &&
-          String(d?.ref || '').trim() === headBranch &&
-          d?.creator?.login === 'github-actions[bot]' &&
-          Number.isSafeInteger(d?.id) &&
-          d.id > 0,
-      )
-    : [];
   let approvedDeploymentId = 0;
-  for (const dep of candidateDeployments) {
-    const statuses = ghApiJson(
-      `repos/${expectedRepo}/deployments/${dep.id}/statuses?per_page=20`,
+  for (let depPage = 1; depPage <= MAX_GH_PAGES; depPage += 1) {
+    const deployments = ghApiJson(
+      `repos/${expectedRepo}/deployments?sha=${runHeadSha}&environment=windows-release-signing&per_page=${GH_PER_PAGE}&page=${depPage}`,
     );
-    const hasBoundSuccess =
-      Array.isArray(statuses) &&
-      statuses.some(
-        (st) =>
-          st?.state === 'success' &&
-          st?.environment === 'windows-release-signing' &&
-          st?.creator?.login === 'github-actions[bot]' &&
-          expectedSigningJobUrls.has(String(st?.log_url || '').trim()),
-      );
-    if (hasBoundSuccess) {
-      approvedDeploymentId = dep.id;
+    const pageDeployments = Array.isArray(deployments) ? deployments : [];
+    const candidateDeployments = pageDeployments.filter(
+      (d) =>
+        d?.environment === 'windows-release-signing' &&
+        String(d?.sha || '')
+          .trim()
+          .toLowerCase() === runHeadSha &&
+        String(d?.ref || '').trim() === headBranch &&
+        d?.creator?.login === 'github-actions[bot]' &&
+        Number.isSafeInteger(d?.id) &&
+        d.id > 0,
+    );
+    for (const dep of candidateDeployments) {
+      let hasBoundSuccess = false;
+      for (let statusPage = 1; statusPage <= MAX_GH_PAGES; statusPage += 1) {
+        const statuses = ghApiJson(
+          `repos/${expectedRepo}/deployments/${dep.id}/statuses?per_page=${GH_PER_PAGE}&page=${statusPage}`,
+        );
+        const pageStatuses = Array.isArray(statuses) ? statuses : [];
+        hasBoundSuccess = pageStatuses.some(
+          (st) =>
+            st?.state === 'success' &&
+            st?.environment === 'windows-release-signing' &&
+            st?.creator?.login === 'github-actions[bot]' &&
+            expectedSigningJobUrls.has(String(st?.log_url || '').trim()),
+        );
+        if (hasBoundSuccess || pageStatuses.length < GH_PER_PAGE) {
+          break;
+        }
+      }
+      if (hasBoundSuccess) {
+        approvedDeploymentId = dep.id;
+        break;
+      }
+    }
+    if (approvedDeploymentId || pageDeployments.length < GH_PER_PAGE) {
       break;
     }
   }
@@ -959,12 +1004,10 @@ function verifyDesktopReleaseRun({
     );
   }
 
-  const artifactsResp = ghApiJson(
-    `repos/${expectedRepo}/actions/runs/${normalizedRunId}/artifacts?per_page=100`,
+  const artifacts = fetchAllGhPages(
+    `repos/${expectedRepo}/actions/runs/${normalizedRunId}/artifacts`,
+    'artifacts',
   );
-  const artifacts = Array.isArray(artifactsResp?.artifacts)
-    ? artifactsResp.artifacts
-    : [];
   const expectedRunNum = Number(normalizedRunId);
   const findVerifiedArtifact = (expectedName) => {
     const matches = artifacts.filter(

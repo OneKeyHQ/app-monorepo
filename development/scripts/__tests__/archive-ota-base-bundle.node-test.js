@@ -839,3 +839,199 @@ test('archiveDesktopBase verifies rendererPackageSha256 digest binding and rejec
       /not an approved protected release branch ref/,
     );
   }));
+
+test('verifyDesktopReleaseRun projects compare status via --jq and paginates jobs, deployments, statuses, and artifacts across pages', () => {
+  const repo = 'OneKeyHQ/app-monorepo';
+  const branchTipSha = '3'.repeat(40);
+  const runHeadSha = '2'.repeat(40);
+  const sourceCommitSha = '1'.repeat(40);
+  const rendererDigest = `sha256:${'c'.repeat(64)}`;
+  const provDigest = `sha256:${'d'.repeat(64)}`;
+
+  const compareJqCalls = [];
+  const requestedEndpoints = [];
+
+  const mockGh = (cmd, args) => {
+    assert.equal(cmd, 'gh');
+    assert.equal(args[0], 'api');
+    const endpoint = args[1];
+    requestedEndpoints.push(endpoint);
+    const pageNum = Number(
+      new URL(`https://api.github.com/${endpoint}`).searchParams.get('page') ||
+        '1',
+    );
+
+    if (endpoint === `repos/${repo}/actions/runs/9002`) {
+      return JSON.stringify({
+        id: 9002,
+        path: '.github/workflows/release-desktop-all.yml',
+        conclusion: 'success',
+        head_branch: 'release/6.9.0',
+        head_sha: runHeadSha,
+        head_repository: { full_name: repo },
+      });
+    }
+    if (endpoint.startsWith(`repos/${repo}/branches/`)) {
+      return JSON.stringify({
+        protected: true,
+        commit: { sha: branchTipSha },
+      });
+    }
+    if (endpoint.startsWith(`repos/${repo}/compare/`)) {
+      const jqIndex = args.indexOf('--jq');
+      assert.ok(jqIndex > 1, `compare call must pass --jq: ${args.join(' ')}`);
+      assert.equal(args[jqIndex + 1], '{status: .status}');
+      compareJqCalls.push(endpoint);
+      return JSON.stringify({ status: 'ahead' });
+    }
+    if (endpoint.includes('/actions/runs/9002/jobs?')) {
+      assert.match(endpoint, /filter=all/);
+      if (pageNum === 1) {
+        const failedJobs = Array.from({ length: 100 }, (_, i) => ({
+          id: 7000 + i,
+          name: 'package-win (24.x)',
+          run_attempt: i + 1,
+          status: 'completed',
+          conclusion: 'failure',
+        }));
+        return JSON.stringify({ total_count: 102, jobs: failedJobs });
+      }
+      if (pageNum === 2) {
+        return JSON.stringify({
+          total_count: 102,
+          jobs: [
+            {
+              id: 7101,
+              name: 'renderer / build-renderer (24.x)',
+              run_attempt: 1,
+              status: 'completed',
+              conclusion: 'success',
+            },
+            {
+              id: 7102,
+              name: 'package-win (24.x)',
+              run_attempt: 101,
+              status: 'completed',
+              conclusion: 'success',
+            },
+          ],
+        });
+      }
+      throw new Error(`Unexpected jobs page requested: ${endpoint}`);
+    }
+    if (endpoint.startsWith(`repos/${repo}/deployments?`)) {
+      if (pageNum === 1) {
+        // 100 non-matching deployments (wrong branch ref)
+        return JSON.stringify(
+          Array.from({ length: 100 }, (_, i) => ({
+            id: 8000 + i,
+            sha: runHeadSha,
+            ref: 'other-branch',
+            environment: 'windows-release-signing',
+            creator: { login: 'github-actions[bot]' },
+          })),
+        );
+      }
+      if (pageNum === 2) {
+        // Page 2 has the matching deployment followed by 99 more (should stop early without page 3)
+        return JSON.stringify([
+          {
+            id: 8902,
+            sha: runHeadSha,
+            ref: 'release/6.9.0',
+            environment: 'windows-release-signing',
+            creator: { login: 'github-actions[bot]' },
+          },
+          ...Array.from({ length: 99 }, (_, i) => ({
+            id: 8903 + i,
+            sha: runHeadSha,
+            ref: 'other-branch',
+            environment: 'windows-release-signing',
+            creator: { login: 'github-actions[bot]' },
+          })),
+        ]);
+      }
+      throw new Error(`Unexpected deployments page requested: ${endpoint}`);
+    }
+    if (endpoint.includes('/deployments/8902/statuses?')) {
+      if (pageNum === 1) {
+        return JSON.stringify(
+          Array.from({ length: 100 }, () => ({
+            state: 'in_progress',
+            environment: 'windows-release-signing',
+            creator: { login: 'github-actions[bot]' },
+            log_url: `https://github.com/${repo}/actions/runs/9002/job/7102`,
+          })),
+        );
+      }
+      if (pageNum === 2) {
+        return JSON.stringify([
+          {
+            state: 'success',
+            environment: 'windows-release-signing',
+            creator: { login: 'github-actions[bot]' },
+            log_url: `https://github.com/${repo}/actions/runs/9002/job/7102`,
+          },
+        ]);
+      }
+      throw new Error(`Unexpected statuses page requested: ${endpoint}`);
+    }
+    if (endpoint.includes('/actions/runs/9002/artifacts?')) {
+      if (pageNum === 1) {
+        return JSON.stringify({
+          total_count: 102,
+          artifacts: Array.from({ length: 100 }, (_, i) => ({
+            id: 9000 + i,
+            name: `unrelated-artifact-${i}`,
+            expired: false,
+            workflow_run: { id: 9002 },
+          })),
+        });
+      }
+      if (pageNum === 2) {
+        return JSON.stringify({
+          total_count: 102,
+          artifacts: [
+            {
+              id: 511,
+              name: `desktop-renderer-${sourceCommitSha}`,
+              expired: false,
+              digest: rendererDigest,
+              workflow_run: { id: 9002 },
+            },
+            {
+              id: 512,
+              name: `desktop-renderer-provenance-${sourceCommitSha}`,
+              expired: false,
+              digest: provDigest,
+              workflow_run: { id: 9002 },
+            },
+          ],
+        });
+      }
+      throw new Error(`Unexpected artifacts page requested: ${endpoint}`);
+    }
+    throw new Error(`Unexpected gh api endpoint: ${endpoint}`);
+  };
+
+  const result = verifyDesktopReleaseRun({
+    runId: '9002',
+    sourceCommit: sourceCommitSha,
+    repo,
+    execFileSyncImpl: mockGh,
+  });
+
+  assert.deepEqual(compareJqCalls, [
+    `repos/${repo}/compare/${runHeadSha}...${branchTipSha}`,
+    `repos/${repo}/compare/${sourceCommitSha}...${runHeadSha}`,
+  ]);
+  assert.equal(result.approvedDeploymentId, 8902);
+  assert.equal(result.rendererArtifactId, 511);
+  assert.equal(result.provenanceArtifactId, 512);
+  assert.ok(
+    !requestedEndpoints.some(
+      (e) => e.includes('deployments?') && e.includes('page=3'),
+    ),
+    'deployments pagination must stop early once approval is found',
+  );
+});
