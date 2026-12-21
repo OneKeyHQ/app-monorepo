@@ -388,6 +388,14 @@ describe('ServiceDiscovery dApp search', () => {
     expect(getClient).not.toHaveBeenCalled();
   });
 
+  it('does not send a SLIP-39 share (official test vector 1)', async () => {
+    const share =
+      'duckling enlarge academic academic agency result length solution fridge kidney coal piece deal husband erode duke ajar critical decision keyboard';
+    const getClient = jest.fn();
+    await expect(searchDApp(share, getClient)).resolves.toEqual([]);
+    expect(getClient).not.toHaveBeenCalled();
+  });
+
   it.each(['uniswap', 'localhost:3000', 'http://localhost:3000/swap?a=b'])(
     'sends an ordinary keyword: %s',
     async (keyword) => {

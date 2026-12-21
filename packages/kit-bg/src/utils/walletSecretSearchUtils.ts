@@ -13,6 +13,8 @@ import {
 } from '@onekeyhq/shared/src/utils/privateKeyFormatUtils';
 import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 
+import { SLIP39_WORD_LIST } from './slip39WordList';
+
 // cspell:ignore yprv zprv tprv uprv vprv Ltpv Mtpv dgpv Ltub nsec npub suiprivkey Digi
 
 // Every BIP39 phrase length, longest first.
@@ -484,6 +486,80 @@ function addTonPhraseCandidates(run: string[], candidates: string[][]) {
   }
 }
 
+// A SLIP-39 share (Shamir backup) is 20 words or more of the SLIP-39 list, ten
+// bits a word: 20 words for a 128-bit secret, 33 for a 256-bit one. The last
+// three are an RS1024 checksum of the others, computed after a customization
+// string that the extendable flag selects, a bit of the second word. A share
+// is read up to the length of a 512-bit secret.
+const SLIP39_MIN_WORDS = 20;
+const SLIP39_MAX_WORDS = 59;
+const SLIP39_EXTENDABLE_FLAG = 0x10;
+// Seven words are not the share value, which is whole bytes padded to whole
+// words with at most 8 bits.
+const isSlip39ShareLength = (wordCount: number) =>
+  wordCount >= SLIP39_MIN_WORDS && ((wordCount - 7) * 10) % 16 <= 8;
+const RS1024_GENERATOR = [
+  0xe0_e0_40, 0x1_c1_c0_80, 0x3_83_81_00, 0x7_07_02_00, 0xe_0e_00_09,
+  0x1c_0c_24_12, 0x38_08_6c_24, 0x30_90_fc_48, 0x21_b1_f8_90, 0x3_f3_f1_20,
+];
+function rs1024Step(checksum: number, value: number): number {
+  const top = checksum >> 20;
+  let next = ((checksum & 0xf_ff_ff) << 10) ^ value;
+  for (let bit = 0; bit < RS1024_GENERATOR.length; bit += 1) {
+    if ((top >> bit) & 1) {
+      next ^= RS1024_GENERATOR[bit];
+    }
+  }
+  return next;
+}
+// The checksum after a customization string, where the words of a share go on.
+const rs1024After = (customization: string) =>
+  Array.from(customization).reduce(
+    (checksum, character) => rs1024Step(checksum, character.charCodeAt(0)),
+    1,
+  );
+const RS1024_AFTER_SHAMIR = rs1024After('shamir');
+const RS1024_AFTER_SHAMIR_EXTENDABLE = rs1024After('shamir_extendable');
+
+// The place of each word on the SLIP-39 list, built on first use.
+let slip39WordIndexes: Map<string, number> | undefined;
+function getSlip39WordIndex(word: string): number | undefined {
+  slip39WordIndexes ??= new Map(
+    SLIP39_WORD_LIST.split(' ').map((listWord, index) => [listWord, index]),
+  );
+  return slip39WordIndexes.get(word);
+}
+
+// Every share is list words only, so a word off the list ends a run, and each
+// place in a run is read once as the start of a share of every length: one
+// step a word. A share with a wrong or missing word fails the checksum.
+function containsSlip39Share(words: string[]): boolean {
+  let run: number[] = [];
+  for (let index = 0; index <= words.length; index += 1) {
+    const listIndex =
+      index < words.length ? getSlip39WordIndex(words[index]) : undefined;
+    if (listIndex !== undefined) {
+      run.push(listIndex);
+    } else {
+      for (let start = 0; start + SLIP39_MIN_WORDS <= run.length; start += 1) {
+        let checksum =
+          run[start + 1] & SLIP39_EXTENDABLE_FLAG
+            ? RS1024_AFTER_SHAMIR_EXTENDABLE
+            : RS1024_AFTER_SHAMIR;
+        const end = Math.min(run.length, start + SLIP39_MAX_WORDS);
+        for (let last = start; last < end; last += 1) {
+          checksum = rs1024Step(checksum, run[last]);
+          if (checksum === 1 && isSlip39ShareLength(last - start + 1)) {
+            return true;
+          }
+        }
+      }
+      run = [];
+    }
+  }
+  return false;
+}
+
 function hasMnemonicInRun(run: string[]): boolean {
   for (
     let start = 0;
@@ -510,6 +586,9 @@ function hasMnemonicInRun(run: string[]): boolean {
 // no check of a window.
 function containsMnemonic(input: string): boolean {
   const words = input.toLowerCase().match(/[a-z]+/g) ?? [];
+  if (containsSlip39Share(words)) {
+    return true;
+  }
   const tonPhraseCandidates: string[][] = [];
   let runStart = 0;
   for (let index = 0; index <= words.length; index += 1) {
@@ -536,7 +615,7 @@ function containsMnemonic(input: string): boolean {
  * (BIP39, or the 24 words of a TON wallet), or a private key in a format
  * `checkPrivateKey` knows or in one of the export formats above (extended
  * private keys, WIF, Solana, NEAR, Aptos AIP-80, Nostr, Sui, XRP, Stellar,
- * Filecoin, Algorand).
+ * Filecoin, Algorand). A SLIP-39 share counts as a recovery phrase.
  * A search request must not carry such text to a server, and the text must
  * never be logged.
  *

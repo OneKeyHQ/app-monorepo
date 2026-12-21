@@ -4,6 +4,7 @@ import bs58 from 'bs58';
 
 import { tonValidateMnemonicFn } from '@onekeyhq/core/src/secret/ton-mnemonic';
 
+import { SLIP39_WORD_LIST } from './slip39WordList';
 import {
   isTonRecoveryPhraseWords,
   isWalletSecretSearchInput,
@@ -1455,5 +1456,135 @@ describe('isWalletSecretSearchInput', () => {
     ])('keeps searching %s', (input) => {
       expect(isWalletSecretSearchInput(input)).toBe(false);
     });
+  });
+
+  // Official SLIP-39 test vectors (trezor/python-shamir-mnemonic vectors.json):
+  // 1 and 20, 42 and 44 with the extendable flag, 39 and 40.
+  describe('SLIP-39 shares', () => {
+    const SHARE_20 =
+      'duckling enlarge academic academic agency result length solution fridge kidney coal piece deal husband erode duke ajar critical decision keyboard';
+    const SHARE_33 =
+      'theory painting academic academic armed sweater year military elder discuss acne wildlife boring employer fused large satoshi bundle carbon diagnose anatomy hamster leaves tracks paces beyond phantom capital marvel lips brave detect luck';
+    const SHARE_20_EXTENDABLE =
+      'testify swimming academic academic column loyalty smear include exotic bedroom exotic wrist lobe cover grief golden smart junior estimate learn';
+    const SHARE_33_EXTENDABLE =
+      'impulse calcium academic academic alcohol sugar lyrics pajamas column facility finance tension extend space birthday rainbow swimming purple syndrome facility trial warn duration snapshot shadow hormone rhyme public spine counter easy hawk album';
+    const WORDS_19 =
+      'junk necklace academic academic acne isolate join hesitate lunar roster dough calcium chemical ladybug amount mobile glasses verify cylinder';
+    const WORDS_21 =
+      'fraction necklace academic academic award teammate mouse regular testify coding building member verdict purchase blind camera duration email prepare spirit quarter';
+    const wordsOf = (share: string) => share.split(' ');
+    const without = (share: string, index: number) =>
+      wordsOf(share).toSpliced(index, 1).join(' ');
+
+    it.each([
+      ['20-word', SHARE_20],
+      ['33-word', SHARE_33],
+      ['20-word extendable', SHARE_20_EXTENDABLE],
+      ['33-word extendable', SHARE_33_EXTENDABLE],
+    ])('withholds a %s share however it is written', (_, share) => {
+      const labels = ['', 'Share 1 of 3: ', 'shamir backup=', '"', '1. '];
+      const separators = [' ', '\n', ', ', '\u3000', '\u200b', '\u00ad', '-'];
+      const inputs = [
+        ...labels.flatMap((label) =>
+          separators.map(
+            (separator) => `${label}${wordsOf(share).join(separator)}`,
+          ),
+        ),
+        share.toUpperCase(),
+        toFullWidth(share),
+        share.replace('academic', 'aca\u200ddemic'),
+        wordsOf(share)
+          .map((word, index) => `${index + 1}) ${word}`)
+          .join('\n'),
+        // Words of the list around it, and other shares, one with a wrong word.
+        `secret phrase ${share} group member`,
+        `${SHARE_33}\n${share}`,
+        `1: ${without(share, 0)} acid\n2: ${share}`,
+        `localhost/${share}`,
+      ];
+      expect(
+        inputs.filter((input) => !isWalletSecretSearchInput(input)),
+      ).toEqual([]);
+    });
+
+    it.each([
+      // Vectors 2 and 21.
+      ['a wrong last word', SHARE_20.replace(/keyboard$/, 'kidney')],
+      ['a wrong last word of 33', SHARE_33.replace(/luck$/, 'lunar')],
+      ['a wrong word', SHARE_20.replace('agency', 'agree')],
+      ['a word off the list', SHARE_33.replace('satoshi', 'onekey')],
+      ['two words swapped', SHARE_20.replace('coal piece', 'piece coal')],
+      ['its first word missing', without(SHARE_20, 0)],
+      ['a word missing', without(SHARE_33_EXTENDABLE, 16)],
+      ['its last word missing', without(SHARE_20_EXTENDABLE, 19)],
+      ['19 words', WORDS_19],
+      ['a length the standard rules out', WORDS_21],
+      // List words that are no share.
+      ['one word 40 times', Array(40).fill('academic').join(' ')],
+      ['half of another', `${SHARE_33.slice(0, 109)} ${SHARE_20.slice(64)}`],
+      ['its words in another order', wordsOf(SHARE_33).toSorted().join(' ')],
+    ])('searches a share with %s', (_, input) => {
+      expect(isWalletSecretSearchInput(input)).toBe(false);
+      expect(isWalletSecretSearchInput(`backup:\n${input}`)).toBe(false);
+    });
+
+    // Shares of every length, built from filler words with the checksum the
+    // standard defines (rs1024_create_checksum), computed apart from the check.
+    const LIST = SLIP39_WORD_LIST.split(' ');
+    const GENERATOR = [
+      0xe0_e0_40, 0x1_c1_c0_80, 0x3_83_81_00, 0x7_07_02_00, 0xe_0e_00_09,
+      0x1c_0c_24_12, 0x38_08_6c_24, 0x30_90_fc_48, 0x21_b1_f8_90, 0x3_f3_f1_20,
+    ];
+    const polymod = (values: number[]) =>
+      values.reduce((checksum, value) => {
+        const top = checksum >> 20;
+        return GENERATOR.reduce(
+          (next, term, bit) => ((top >> bit) & 1 ? next ^ term : next),
+          ((checksum & 0xf_ff_ff) << 10) ^ value,
+        );
+      }, 1);
+    const withChecksum = (data: number[], extendable: boolean) => {
+      const customization = Array.from(
+        extendable ? 'shamir_extendable' : 'shamir',
+        (character) => character.charCodeAt(0),
+      );
+      const checksum = polymod([...customization, ...data, 0, 0, 0]) ^ 1;
+      return [...data, checksum >> 20, (checksum >> 10) & 1023, checksum & 1023]
+        .map((index) => LIST[index])
+        .join(' ');
+    };
+    const dataOf = (share: string) =>
+      wordsOf(share)
+        .slice(0, -3)
+        .map((word) => LIST.indexOf(word));
+
+    it.each([false, true])(
+      'reads every length of a 128 to 512-bit secret, extendable: %s',
+      (extendable) => {
+        const vector = extendable ? SHARE_33_EXTENDABLE : SHARE_20;
+        expect(withChecksum(dataOf(vector), extendable)).toBe(vector);
+        // The flag selects the customization string: the other one is no share.
+        expect(
+          isWalletSecretSearchInput(withChecksum(dataOf(vector), !extendable)),
+        ).toBe(false);
+        const lengths = Array.from({ length: 50 }, (_, index) => index + 15);
+        const fillerShare = (length: number) =>
+          withChecksum(
+            Array.from({ length: length - 3 }, (_, index) =>
+              index === 1 ? Number(extendable) * 16 : (index * 37) % 1024,
+            ),
+            extendable,
+          );
+        expect(
+          lengths.filter((length) =>
+            isWalletSecretSearchInput(fillerShare(length)),
+          ),
+        ).toEqual([
+          20, 22, 23, 25, 27, 28, 30, 31, 33, 35, 36, 38, 39, 41, 43, 44, 46,
+          47, 49, 51, 52, 54, 55, 57, 59,
+        ]);
+      },
+    );
   });
 });
