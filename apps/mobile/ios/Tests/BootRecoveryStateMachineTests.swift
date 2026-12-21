@@ -16,6 +16,7 @@ private final class InMemoryPersistence: BootRecoveryPersistence {
   var writeRecoveryActionShouldSucceed: Bool = true
   var saveCount: Int = 0
   var mirrorWriteCount: Int = 0
+  var operationLog: [String] = []
 
   func loadRecord() -> BootRecoveryRecord? {
     record
@@ -23,6 +24,7 @@ private final class InMemoryPersistence: BootRecoveryPersistence {
 
   func saveRecord(_ record: BootRecoveryRecord) -> Bool {
     saveCount += 1
+    operationLog.append("saveRecord:\(record.phase.rawValue):\(record.lastOutcome.rawValue)")
     guard saveRecordShouldSucceed else { return false }
     self.record = record
     return true
@@ -45,12 +47,14 @@ private final class InMemoryPersistence: BootRecoveryPersistence {
   }
 
   func writeRecoveryAction(_ action: String) -> Bool {
+    operationLog.append("writeRecoveryAction:\(action)")
     guard writeRecoveryActionShouldSucceed else { return false }
     recoveryAction = action
     return true
   }
 
   func clearRecoveryAction() {
+    operationLog.append("clearRecoveryAction")
     recoveryAction = nil
   }
 }
@@ -117,6 +121,7 @@ struct BootRecoveryStateMachineTests {
     ota: MockOtaAdapter = MockOtaAdapter(),
     clock: FakeClock = FakeClock(),
     config: BootRecoveryConfig = .default,
+    clearPendingTravelModeLaunchEpoch: @escaping () -> Bool = { true },
     logs: UnsafeMutablePointer<[String]>? = nil
   ) -> BootRecoveryStateMachine {
     BootRecoveryStateMachine(
@@ -126,6 +131,7 @@ struct BootRecoveryStateMachineTests {
       nowEpochMs: { clock.epochMs },
       monotonicNow: { clock.monotonic },
       makeLaunchToken: { clock.nextToken() },
+      clearPendingTravelModeLaunchEpoch: clearPendingTravelModeLaunchEpoch,
       log: { line in logs?.pointee.append(line) }
     )
   }
@@ -165,6 +171,7 @@ struct BootRecoveryStateMachineTests {
     try testAtomicFileStoreBackupExclusionAndFailedPersistBlocksLegacyMirrorSync()
     testLiveHostLateCallbacksNeverPolluteRecoveryShownOrAwaitingRestartLedger()
     testSlowFirstLayoutReadyAtThresholdResumesStabilityAfterBackgroundForeground()
+    testRecoveryUserActionClearsPendingLaunchEpochFirstWithFailurePreservationAndRetry()
     print("BootRecoveryStateMachineTests: ALL \(checks) checks passed")
   }
 
@@ -1590,6 +1597,218 @@ struct BootRecoveryStateMachineTests {
         sm.onForegroundIntent() == .showRecovery(reason: "foreground_hang_threshold_reached"),
         "without current-generation UI readiness, returning to foreground promotes to recoveryShown"
       )
+    }
+  }
+
+  // 34. P1 Travel Mode privacy & recovery ordering:
+  // `onRecoveryUserAction` clears stale pending Travel Mode launch epoch metadata FIRST
+  // (never touching Travel Mode control/verifier) before writing recoveryAction or resetting
+  // the ledger; failure preserves recovery state and ledger so user can retry idempotently.
+  private static func testRecoveryUserActionClearsPendingLaunchEpochFirstWithFailurePreservationAndRetry() {
+    // Subcase A & B: Both `.tryAgain` (Not Now) and `.autoRepair` (Quick Fix) from live
+    // foreground-hang threshold `showRecovery` clear pending epoch BEFORE writing action/ledger,
+    // and next cold launch boots normally and reaches healthy.
+    for (action, expectedOutcome) in [
+      (BootRecoveryUserAction.tryAgain, BootRecoveryLastOutcome.userTryAgain),
+      (BootRecoveryUserAction.autoRepair, BootRecoveryLastOutcome.userAutoRepair),
+    ] {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      store.record = BootRecoveryRecord(
+        launchToken: "prev-hang-threshold",
+        nativeAppVersion: builtinId.nativeAppVersion,
+        nativeBuildNumber: builtinId.nativeBuildNumber,
+        bundleIdentity: builtinId.bundleIdentity,
+        phase: .interrupted,
+        confirmedFailureCount: 1,
+        attemptSettled: true,
+        forcedRecovery: false,
+        lastOutcome: .settledInterrupted,
+        lastUpdatedAtEpochMs: clock.epochMs
+      )
+      var clearCalls = 0
+      let sm = makeMachine(
+        persistence: store,
+        clock: clock,
+        clearPendingTravelModeLaunchEpoch: {
+          clearCalls += 1
+          store.operationLog.append("clearPendingTravelModeLaunchEpoch")
+          return true
+        }
+      )
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted(identity: builtinId)
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      clock.advance(25.0)
+      expect(
+        sm.evaluateTimers() == .foregroundHangDetected(confirmedFailureCount: 2),
+        "\(action.rawValue): hang reaches threshold"
+      )
+      sm.onDidEnterBackground()
+      expect(
+        sm.onForegroundIntent() == .showRecovery(reason: "foreground_hang_threshold_reached"),
+        "\(action.rawValue): return to hung process shows recovery"
+      )
+      store.operationLog.removeAll()
+
+      expect(sm.onRecoveryUserAction(action), "\(action.rawValue): action succeeds")
+      expect(clearCalls == 1, "\(action.rawValue): pending epoch cleanup called once")
+      expect(
+        store.operationLog == [
+          "clearPendingTravelModeLaunchEpoch",
+          "writeRecoveryAction:\(action.rawValue)",
+          "saveRecord:interrupted:\(expectedOutcome.rawValue)",
+        ],
+        "\(action.rawValue): pending epoch cleared BEFORE writeRecoveryAction and saveRecord"
+      )
+      expect(store.recoveryAction == action.rawValue, "\(action.rawValue): recoveryAction persisted")
+      expect(sm.currentRecord.confirmedFailureCount == 0, "\(action.rawValue): failure count reset")
+      expect(sm.currentRecord.lastOutcome == expectedOutcome, "\(action.rawValue): outcome recorded")
+      expect(sm.recoveryCompletedAwaitingRestart, "\(action.rawValue): awaits restart")
+
+      // Next cold launch boots cleanly without latching recovery and reaches healthy.
+      let relaunchSm = makeMachine(persistence: store, clock: clock)
+      let relaunch = relaunchSm.onProcessLaunch(
+        identity: builtinId,
+        crashEvidence: .noNativeCrash,
+        isHarnessMode: false
+      )
+      expect(!relaunch.shouldLatchRecoveryGate, "\(action.rawValue): relaunch does not latch recovery")
+      expect(relaunch.record.confirmedFailureCount == 0, "\(action.rawValue): relaunch count is 0")
+      relaunchSm.onHostStarted(identity: builtinId)
+      expect(relaunchSm.onForegroundActive(hasValidLayoutSurface: true) == .proceedNormal, "\(action.rawValue): relaunch foreground proceeds")
+      expect(
+        relaunchSm.onMainUIReady(generation: relaunchSm.runtimeGeneration, hasJSLayout: true, hasNativeWindowSurface: true, source: "NavigationContainer"),
+        "\(action.rawValue): relaunch UI ready accepted"
+      )
+      clock.advance(5.0)
+      expect(relaunchSm.evaluateTimers() == .becameHealthy, "\(action.rawValue): relaunch becomes healthy")
+    }
+
+    // Subcase C: If clearing pending launch epoch fails, preserve recovery state & ledger,
+    // log fixed message, return false, and succeed cleanly on user retry.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      store.record = BootRecoveryRecord(
+        launchToken: "prev-latched-epoch-fail",
+        nativeAppVersion: builtinId.nativeAppVersion,
+        nativeBuildNumber: builtinId.nativeBuildNumber,
+        bundleIdentity: builtinId.bundleIdentity,
+        phase: .interrupted,
+        confirmedFailureCount: 2,
+        attemptSettled: true,
+        forcedRecovery: false,
+        lastOutcome: .settledForegroundAbnormalExit,
+        lastUpdatedAtEpochMs: clock.epochMs
+      )
+      var shouldSucceedClear = false
+      var clearCalls = 0
+      var logs: [String] = []
+      let sm = makeMachine(
+        persistence: store,
+        clock: clock,
+        clearPendingTravelModeLaunchEpoch: {
+          clearCalls += 1
+          store.operationLog.append("clearPendingTravelModeLaunchEpoch:\(shouldSucceedClear)")
+          return shouldSucceedClear
+        },
+        logs: &logs
+      )
+      let launch = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      expect(launch.shouldLatchRecoveryGate, "epoch-fail: recovery gate latched")
+      expect(sm.onForegroundIntent() == .showRecovery(reason: "threshold_reached"), "epoch-fail: recovery shown")
+      let recordBefore = store.record
+      let savesBefore = store.saveCount
+      store.operationLog.removeAll()
+
+      expect(!sm.onRecoveryUserAction(.autoRepair), "epoch-fail: returns false when epoch cleanup fails")
+      expect(clearCalls == 1, "epoch-fail: attempted epoch cleanup")
+      expect(store.operationLog == ["clearPendingTravelModeLaunchEpoch:false"], "epoch-fail: no writeRecoveryAction or saveRecord executed")
+      expect(store.recoveryAction == nil, "epoch-fail: recoveryAction not written")
+      expect(store.record == recordBefore, "epoch-fail: persisted ledger untouched")
+      expect(store.saveCount == savesBefore, "epoch-fail: no ledger save performed")
+      expect(sm.currentRecord.phase == .recoveryShown, "epoch-fail: phase remains recoveryShown")
+      expect(sm.currentRecord.confirmedFailureCount == 2, "epoch-fail: failure count preserved")
+      expect(!sm.recoveryCompletedAwaitingRestart, "epoch-fail: not awaiting restart")
+      expect(sm.shouldHoldRecoveryWindow, "epoch-fail: recovery window still held")
+      expect(
+        logs.contains("recovery_user_action failed: clear_pending_travel_mode_epoch_failed action=auto_repair"),
+        "epoch-fail: logs fixed non-sensitive failure line"
+      )
+
+      // Retry succeeds once pending epoch cleanup succeeds.
+      shouldSucceedClear = true
+      store.operationLog.removeAll()
+      expect(sm.onRecoveryUserAction(.autoRepair), "epoch-fail retry: succeeds")
+      expect(clearCalls == 2, "epoch-fail retry: epoch cleanup called again")
+      expect(
+        store.operationLog == [
+          "clearPendingTravelModeLaunchEpoch:true",
+          "writeRecoveryAction:auto_repair",
+          "saveRecord:interrupted:userAutoRepair",
+        ],
+        "epoch-fail retry: strict order preserved on retry"
+      )
+      expect(sm.recoveryCompletedAwaitingRestart, "epoch-fail retry: now awaiting restart")
+    }
+
+    // Subcase D: If saveRecord fails after pending epoch cleanup succeeded, rollback preserves
+    // recovery state and a subsequent retry is idempotent and commits cleanly.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      store.record = BootRecoveryRecord(
+        launchToken: "prev-save-fail-retry",
+        nativeAppVersion: builtinId.nativeAppVersion,
+        nativeBuildNumber: builtinId.nativeBuildNumber,
+        bundleIdentity: builtinId.bundleIdentity,
+        phase: .interrupted,
+        confirmedFailureCount: 2,
+        attemptSettled: true,
+        forcedRecovery: false,
+        lastOutcome: .settledForegroundAbnormalExit,
+        lastUpdatedAtEpochMs: clock.epochMs
+      )
+      var pendingEpochCleared = false
+      var clearCalls = 0
+      let sm = makeMachine(
+        persistence: store,
+        clock: clock,
+        clearPendingTravelModeLaunchEpoch: {
+          clearCalls += 1
+          pendingEpochCleared = true
+          store.operationLog.append("clearPendingTravelModeLaunchEpoch")
+          return true
+        }
+      )
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      expect(sm.onForegroundIntent() == .showRecovery(reason: "threshold_reached"), "save-fail: recovery shown")
+
+      store.saveRecordShouldSucceed = false
+      store.operationLog.removeAll()
+      expect(!sm.onRecoveryUserAction(.tryAgain), "save-fail: returns false when saveRecord fails")
+      expect(pendingEpochCleared && clearCalls == 1, "save-fail: epoch cleanup ran first")
+      expect(store.recoveryAction == nil, "save-fail: recoveryAction rolled back")
+      expect(sm.currentRecord.phase == .recoveryShown, "save-fail: phase rolled back to recoveryShown")
+      expect(!sm.recoveryCompletedAwaitingRestart, "save-fail: awaiting restart rolled back")
+
+      // Retry after storage recovers: idempotent epoch cleanup + commit succeeds.
+      store.saveRecordShouldSucceed = true
+      store.operationLog.removeAll()
+      expect(sm.onRecoveryUserAction(.tryAgain), "save-fail retry: succeeds idempotently")
+      expect(clearCalls == 2, "save-fail retry: idempotent epoch cleanup runs again")
+      expect(
+        store.operationLog == [
+          "clearPendingTravelModeLaunchEpoch",
+          "writeRecoveryAction:try_again",
+          "saveRecord:interrupted:userTryAgain",
+        ],
+        "save-fail retry: strict order preserved"
+      )
+      expect(store.recoveryAction == "try_again", "save-fail retry: recoveryAction persisted")
+      expect(sm.currentRecord.confirmedFailureCount == 0, "save-fail retry: count reset to 0")
+      expect(sm.recoveryCompletedAwaitingRestart, "save-fail retry: awaiting restart")
     }
   }
 }

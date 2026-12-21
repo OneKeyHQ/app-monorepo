@@ -329,6 +329,7 @@ function startBootstrap(force = false) {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       AppComponent = (require('../../App') as typeof import('../../App'))
         .default;
+      const bootRecoveryCheckpointStartedAt = Date.now();
       try {
         const BootRecovery =
           // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -337,7 +338,10 @@ function startBootstrap(force = false) {
           ).default;
         BootRecovery.markBackgroundRuntimeReady('main_storage_bootstrap');
       } catch {
-        // Best-effort iOS BootRecovery main-core checkpoint after App require succeeds.
+        logBootstrapStage(
+          'boot recovery main checkpoint failed',
+          bootRecoveryCheckpointStartedAt,
+        );
       }
       if (typeof globalThis.nativePerformanceNow === 'function') {
         globalThis.$$onekeyAppWillMountFromPerformanceNow =

@@ -427,7 +427,6 @@ final class RecoveryViewController: UIViewController {
   @objc private func tryAgainTapped() {
     setRecoveryButtonsEnabled(false)
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-      _ = OneKeyForceDisableTravelModeForRecovery()
       let persisted = BootRecoveryCoordinator.shared.performRecoveryUserAction(.tryAgain)
 
       DispatchQueue.main.async {
@@ -449,7 +448,6 @@ final class RecoveryViewController: UIViewController {
     setRecoveryButtonsEnabled(false)
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       var errors: [String] = []
-      _ = OneKeyForceDisableTravelModeForRecovery()
       RecoveryNitroModuleBridge.clearUpdateBundleData()
 
       let fm = FileManager.default

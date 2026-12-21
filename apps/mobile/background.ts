@@ -196,13 +196,16 @@ async function initializeBackgroundRuntime() {
     return;
   }
   await getBackgroundApiProxy();
+  const bootRecoveryCheckpointStart = Date.now();
   try {
     const BootRecovery = (
       require('@onekeyhq/shared/src/modules/BootRecovery') as typeof import('@onekeyhq/shared/src/modules/BootRecovery')
     ).default;
     BootRecovery.markBackgroundRuntimeReady('background_entry');
   } catch {
-    /* best-effort iOS BootRecovery background-ready signal */
+    bgEntryLog(
+      `boot recovery background checkpoint failed in ${Date.now() - bootRecoveryCheckpointStart}ms (+${Date.now() - bgEntryStart}ms)`,
+    );
   }
   if (process.env.ONEKEY_MOBILE_LOCKDOWN_E2E) {
     if (!__DEV__) {

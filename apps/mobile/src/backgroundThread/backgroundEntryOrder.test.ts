@@ -52,13 +52,24 @@ jest.mock('@onekeyhq/shared/src/modules3rdParty/sentry', () => ({
   }),
 }));
 
+const mockNativeLoggerWrite = jest.fn();
+const mockMarkBackgroundRuntimeReady = jest.fn<void, [string]>();
+
 jest.mock(
   '@onekeyhq/shared/src/modules3rdParty/react-native-file-logger',
   () => ({
     LogLevel: { Info: 'info' },
-    NativeLogger: { write: jest.fn() },
+    NativeLogger: { write: mockNativeLoggerWrite },
   }),
 );
+
+jest.mock('@onekeyhq/shared/src/modules/BootRecovery', () => ({
+  __esModule: true,
+  default: {
+    markBackgroundRuntimeReady: (source: string) =>
+      mockMarkBackgroundRuntimeReady(source),
+  },
+}));
 
 jest.mock('react-native', () => ({
   AppRegistry: { registerComponent: jest.fn() },
@@ -182,5 +193,41 @@ describe('background entry initialization order', () => {
       operation: expect.any(Function),
     });
     expect(mockCallBackgroundMethod).not.toHaveBeenCalled();
+  });
+
+  it('logs fixed non-sensitive text via bgEntryLog and stays best-effort if BootRecovery checkpoint throws', async () => {
+    const { OneKeyLocalError } =
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      require('@onekeyhq/shared/src/errors') as typeof import('@onekeyhq/shared/src/errors');
+    mockNativeLoggerWrite.mockClear();
+    mockMarkBackgroundRuntimeReady.mockImplementationOnce(() => {
+      throw new OneKeyLocalError('sensitive-mnemonic-must-not-appear');
+    });
+
+    jest.isolateModules(() => {
+      require('../../background');
+    });
+    for (let index = 0; index < 10; index += 1) {
+      await Promise.resolve();
+    }
+
+    const logMessages = mockNativeLoggerWrite.mock.calls.map((call) =>
+      String(call[1]),
+    );
+    expect(
+      logMessages.some((msg) =>
+        /^\[BackgroundEntry\] boot recovery background checkpoint failed in \d+ms \(\+\d+ms\)$/.test(
+          msg,
+        ),
+      ),
+    ).toBe(true);
+    expect(logMessages.some((msg) => msg.includes('sensitive-mnemonic'))).toBe(
+      false,
+    );
+    expect(
+      logMessages.some((msg) =>
+        msg.startsWith('[BackgroundEntry] entry JS initialized in '),
+      ),
+    ).toBe(true);
   });
 });

@@ -71,20 +71,6 @@ private enum NitroModuleBridge {
     guard cls.responds(to: selector) else { return nil }
     return cls.perform(selector)?.takeUnretainedValue() as? String
   }
-
-  static func currentBundleVersion() -> String? {
-    guard let cls = NSClassFromString("ReactNativeBundleUpdate.BundleUpdateStore") as? NSObject.Type else { return nil }
-    let selector = NSSelectorFromString("currentBundleVersion")
-    guard cls.responds(to: selector) else { return nil }
-    return cls.perform(selector)?.takeUnretainedValue() as? String
-  }
-
-  static func clearUpdateBundleData() {
-    guard let cls = NSClassFromString("ReactNativeBundleUpdate.BundleUpdateStore") as? NSObject.Type else { return }
-    let selector = NSSelectorFromString("clearUpdateBundleData")
-    guard cls.responds(to: selector) else { return }
-    cls.perform(selector)
-  }
 }
 
 private enum BackgroundThreadBridge {

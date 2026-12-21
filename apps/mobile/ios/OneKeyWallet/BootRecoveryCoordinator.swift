@@ -179,6 +179,9 @@ final class BootRecoveryCoordinator {
       config: config,
       persistence: persistence,
       otaAdapter: otaAdapter,
+      clearPendingTravelModeLaunchEpoch: {
+        OneKeyClearTravelModePendingLaunchEpochForRecovery()
+      },
       log: { BootRecoveryBridge.logInfo($0) }
     )
   }

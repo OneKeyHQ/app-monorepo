@@ -138,6 +138,24 @@ static BOOL OneKeyForceDisableTravelModeControl(BOOL *didChange)
 @property(nonatomic, strong) dispatch_queue_t launchEpochQueue;
 @end
 
+static BOOL OneKeyClearTravelModePendingLaunchEpochLocked(void)
+{
+  NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+  [defaults removeObjectForKey:OneKeyTravelModePendingEpochKey];
+  [defaults removeObjectForKey:OneKeyTravelModePendingProfileKey];
+  [defaults removeObjectForKey:OneKeyTravelModePendingDeadlineKey];
+  [defaults removeObjectForKey:OneKeyTravelModeMainAckEpochKey];
+  [defaults removeObjectForKey:OneKeyTravelModeBackgroundAckEpochKey];
+  if (![defaults synchronize]) {
+    return NO;
+  }
+  return [defaults objectForKey:OneKeyTravelModePendingEpochKey] == nil &&
+         [defaults objectForKey:OneKeyTravelModePendingProfileKey] == nil &&
+         [defaults objectForKey:OneKeyTravelModePendingDeadlineKey] == nil &&
+         [defaults objectForKey:OneKeyTravelModeMainAckEpochKey] == nil &&
+         [defaults objectForKey:OneKeyTravelModeBackgroundAckEpochKey] == nil;
+}
+
 static BOOL OneKeyForceDisableTravelModeForRecoveryWithChange(BOOL *didChange)
 {
   if (didChange != NULL) {
@@ -149,16 +167,7 @@ static BOOL OneKeyForceDisableTravelModeForRecoveryWithChange(BOOL *didChange)
       if (!OneKeyForceDisableTravelModeControl(&controlChanged)) {
         return NO;
       }
-      NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-      [defaults removeObjectForKey:OneKeyTravelModePendingEpochKey];
-      [defaults removeObjectForKey:OneKeyTravelModePendingProfileKey];
-      [defaults removeObjectForKey:OneKeyTravelModePendingDeadlineKey];
-      [defaults removeObjectForKey:OneKeyTravelModeMainAckEpochKey];
-      [defaults removeObjectForKey:OneKeyTravelModeBackgroundAckEpochKey];
-      if (![defaults synchronize]) {
-        return NO;
-      }
-      if ([defaults objectForKey:OneKeyTravelModePendingEpochKey] != nil) {
+      if (!OneKeyClearTravelModePendingLaunchEpochLocked()) {
         return NO;
       }
       if (didChange != NULL) {
@@ -175,9 +184,24 @@ static BOOL OneKeyForceDisableTravelModeForRecoveryWithChange(BOOL *didChange)
   }
 }
 
-BOOL OneKeyForceDisableTravelModeForRecovery(void)
+BOOL OneKeyClearTravelModePendingLaunchEpochForRecovery(void)
 {
-  return OneKeyForceDisableTravelModeForRecoveryWithChange(NULL);
+  @try {
+    @synchronized (OneKeyTravelModeLaunchEpoch.class) {
+      NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+      if ([defaults objectForKey:OneKeyTravelModePendingEpochKey] == nil &&
+          [defaults objectForKey:OneKeyTravelModePendingProfileKey] == nil &&
+          [defaults objectForKey:OneKeyTravelModePendingDeadlineKey] == nil &&
+          [defaults objectForKey:OneKeyTravelModeMainAckEpochKey] == nil &&
+          [defaults objectForKey:OneKeyTravelModeBackgroundAckEpochKey] == nil) {
+        return YES;
+      }
+      return OneKeyClearTravelModePendingLaunchEpochLocked();
+    }
+  } @catch (NSException *exception) {
+    (void)exception;
+    return NO;
+  }
 }
 
 @implementation OneKeyTravelModeLaunchEpoch

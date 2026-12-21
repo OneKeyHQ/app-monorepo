@@ -11,7 +11,7 @@
 #endif
 
 BOOL OneKeyIsTravelModeMaskingData(void);
-BOOL OneKeyForceDisableTravelModeForRecovery(void);
+BOOL OneKeyClearTravelModePendingLaunchEpochForRecovery(void);
 void OneKeyConfigureNativeSentryCrashDiagnostics(id options);
 void OneKeyFlushNativeCrashDiagnostics(NSTimeInterval timeout);
 NSInteger OneKeySentryLastRunCrashState(void);

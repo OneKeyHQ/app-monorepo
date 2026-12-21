@@ -404,6 +404,7 @@ final class BootRecoveryStateMachine {
   private let nowEpochMs: () -> Int64
   private let monotonicNow: () -> TimeInterval
   private let makeLaunchToken: () -> String
+  private let clearPendingTravelModeLaunchEpoch: () -> Bool
   private let log: (String) -> Void
 
   private(set) var currentRecord: BootRecoveryRecord
@@ -448,6 +449,7 @@ final class BootRecoveryStateMachine {
     nowEpochMs: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000.0) },
     monotonicNow: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
     makeLaunchToken: @escaping () -> String = { UUID().uuidString },
+    clearPendingTravelModeLaunchEpoch: @escaping () -> Bool = { true },
     log: @escaping (String) -> Void = { _ in }
   ) {
     self.config = config
@@ -456,6 +458,7 @@ final class BootRecoveryStateMachine {
     self.nowEpochMs = nowEpochMs
     self.monotonicNow = monotonicNow
     self.makeLaunchToken = makeLaunchToken
+    self.clearPendingTravelModeLaunchEpoch = clearPendingTravelModeLaunchEpoch
     self.log = log
     let emptyIdentity = BootRecoveryIdentity(
       nativeAppVersion: "",
@@ -1369,8 +1372,10 @@ final class BootRecoveryStateMachine {
   }
 
   /// Explicit RecoveryViewController action (`try_again` or `auto_repair`).
-  /// Persists the recovery action FIRST and then resets the state record so a partial
-  /// failure can never cause the next launch to boot normally without running the action.
+  /// Clears stale pending Travel Mode launch metadata FIRST (never touching the persisted
+  /// Travel Mode control record or verifier), then persists the recovery action and resets
+  /// the state record so a partial failure or power loss can never leave a stale deadline
+  /// behind a cleared ledger.
   @discardableResult
   func onRecoveryUserAction(_ action: BootRecoveryUserAction) -> Bool {
     let previousRecord = currentRecord
@@ -1378,6 +1383,11 @@ final class BootRecoveryStateMachine {
     let previousResolved = recoveryGateResolved
     let previousAwaitingRestart = recoveryCompletedAwaitingRestart
     let previousForcedInProcess = forcedRecoveryRequestedInCurrentProcess
+
+    guard clearPendingTravelModeLaunchEpoch() else {
+      log("recovery_user_action failed: clear_pending_travel_mode_epoch_failed action=\(action.rawValue)")
+      return false
+    }
 
     guard persistence.writeRecoveryAction(action.rawValue) else {
       log("recovery_user_action failed: write_action_failed action=\(action.rawValue)")
