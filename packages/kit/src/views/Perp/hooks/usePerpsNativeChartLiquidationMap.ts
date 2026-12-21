@@ -438,6 +438,8 @@ export function usePerpsNativeChartLiquidationMap(
               offset: WHAT_IF_LABEL_OFFSET,
               variant: 'order' as const,
             },
+            // The price the trader set must read next to a compared symbol.
+            reservesPriceLabel: true,
             style: 'dashed' as const,
             title: whatIfLabel ?? '',
           },
