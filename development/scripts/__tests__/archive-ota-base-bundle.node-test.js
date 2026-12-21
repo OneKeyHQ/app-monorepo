@@ -191,6 +191,28 @@ test('archiveMobileBase extracts iOS IPA and Android AAB safely while excluding 
       'base/res/VT.gif': 'aapt-shortened-ignored',
     });
 
+    const aabSha256 = crypto
+      .createHash('sha256')
+      .update(fs.readFileSync(aabPath))
+      .digest('hex');
+    const aabApprovalPath = path.join(tmpDir, 'v6.9.0-android.json');
+    fs.writeFileSync(
+      aabApprovalPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        platform: 'android',
+        appVersion: '6.9.0',
+        buildId: 'eas-android-store-001',
+        project: '@onekeyhq/onekey-wallet',
+        sourceCommit: VALID_COMMIT,
+        buildNumber: '2026122001',
+        packageSha256: aabSha256,
+        approvedBy: '@release-manager',
+        approvedAt: '2026-12-21T00:00:00Z',
+        storeReleaseRef: 'play-console://releases/6.9.0',
+      }),
+    );
+
     let pushedMetadata;
     const androidPush = archiveMobileBase({
       platform: 'android',
@@ -199,6 +221,7 @@ test('archiveMobileBase extracts iOS IPA and Android AAB safely while excluding 
       sourceCommit: VALID_COMMIT,
       buildNumber: '2026122001',
       artifactPath: aabPath,
+      approvalRecordPath: aabApprovalPath,
       easBuildRecord: makeEasRecord({
         id: 'eas-android-store-001',
         platform: 'ANDROID',
@@ -356,6 +379,30 @@ test('workflow separation of privilege: hot-update workflows stay packages:read 
     YAML.stringify(archiveWf.jobs['reject-unprotected-ref']),
     /secrets\./u,
   );
+  const liveArchiveYaml = YAML.stringify(archiveWf.jobs['archive-base']);
+  assert.match(
+    liveArchiveYaml,
+    /\.github\/ota-base-approvals\/v\$\{APP_VERSION\}-\$\{PLATFORM\}\.json/,
+  );
+  assert.match(liveArchiveYaml, /git ls-files --error-unmatch/);
+  assert.equal(
+    (liveArchiveYaml.match(/--approval-record-path/g) || []).length,
+    1,
+    'live mobile archival step must pass --approval-record-path exactly once',
+  );
+  assert.match(liveArchiveYaml, /--require-approval-record/);
+  assert.doesNotMatch(liveArchiveYaml, /dry-run will compute packageSha256/);
+  assert.doesNotMatch(liveArchiveYaml, /--dry-run/);
+  assert.match(
+    liveArchiveYaml,
+    /compare\/\$\{SOURCE_COMMIT\}\.\.\.\$\{GITHUB_SHA\}/,
+  );
+  const mobileDryRunYaml = YAML.stringify(
+    archiveWf.jobs['archive-mobile-dry-run'],
+  );
+  assert.match(mobileDryRunYaml, /--dry-run/);
+  assert.match(mobileDryRunYaml, /--approval-record-path/);
+  assert.doesNotMatch(mobileDryRunYaml, /--require-approval-record/);
   assert.match(
     String(
       archiveWf.on.workflow_dispatch.inputs.expected_eas_project.description,
@@ -1035,3 +1082,179 @@ test('verifyDesktopReleaseRun projects compare status via --jq and paginates job
     'deployments pagination must stop early once approval is found',
   );
 });
+
+test('archiveMobileBase rejects live publication without a matching release approval record binding buildId, project, sourceCommit, and packageSha256', () =>
+  withTempDir((tmpDir) => {
+    const ipaPath = createZipFromFiles(
+      tmpDir,
+      path.join(tmpDir, 'OneKey.ipa'),
+      {
+        'Payload/OneKeyWallet.app/main.jsbundle': 'ios-main-hbc',
+        'Payload/OneKeyWallet.app/common.bundle': 'ios-common',
+        'Payload/OneKeyWallet.app/background.bundle': 'ios-bg',
+      },
+    );
+    const actualSha = crypto
+      .createHash('sha256')
+      .update(fs.readFileSync(ipaPath))
+      .digest('hex');
+    const validApproval = {
+      schemaVersion: 1,
+      platform: 'ios',
+      appVersion: '6.9.0',
+      buildId: 'eas-build-store-001',
+      project: '@onekeyhq/onekey-wallet',
+      sourceCommit: VALID_COMMIT,
+      buildNumber: '2026122001',
+      packageSha256: actualSha,
+      approvedBy: '@release-manager',
+      approvedAt: '2026-12-21T00:00:00Z',
+      storeReleaseRef: 'appstoreconnect://releases/6.9.0',
+    };
+
+    let registryPushCalled = false;
+    const mockExec = (cmd, args, opts) => {
+      if (cmd === 'unzip') return execFileSync(cmd, args, opts);
+      if (cmd === 'oras' && args[0] === 'pull') {
+        const err = new Error('not found');
+        err.stderr = 'manifest unknown';
+        throw err;
+      }
+      if (cmd === 'oras' && args[0] === 'push') {
+        registryPushCalled = true;
+        return `Digest: sha256:${'e'.repeat(64)}\n`;
+      }
+      throw new Error(`Unexpected command: ${cmd} ${args.join(' ')}`);
+    };
+
+    // 1. Live archival without approval record fails closed before touching EAS/GHCR
+    assert.throws(
+      () =>
+        archiveMobileBase({
+          platform: 'ios',
+          appVersion: '6.9.0',
+          buildId: 'eas-build-store-001',
+          sourceCommit: VALID_COMMIT,
+          buildNumber: '2026122001',
+          artifactPath: ipaPath,
+          easBuildRecord: makeEasRecord(),
+          execFileSyncImpl: mockExec,
+        }),
+      /requires a verified release approval record/,
+    );
+    assert.equal(registryPushCalled, false);
+
+    // 2. Wrong buildId rejected
+    assert.throws(
+      () =>
+        archiveMobileBase({
+          platform: 'ios',
+          appVersion: '6.9.0',
+          buildId: 'eas-build-store-001',
+          sourceCommit: VALID_COMMIT,
+          artifactPath: ipaPath,
+          approvalRecord: { ...validApproval, buildId: 'eas-other-build' },
+          easBuildRecord: makeEasRecord(),
+          execFileSyncImpl: mockExec,
+        }),
+      /approval buildId mismatch/,
+    );
+
+    // 3. Bare project slug or wrong project rejected
+    assert.throws(
+      () =>
+        archiveMobileBase({
+          platform: 'ios',
+          appVersion: '6.9.0',
+          buildId: 'eas-build-store-001',
+          sourceCommit: VALID_COMMIT,
+          artifactPath: ipaPath,
+          approvalRecord: { ...validApproval, project: 'onekey-wallet' },
+          easBuildRecord: makeEasRecord(),
+          execFileSyncImpl: mockExec,
+        }),
+      /must be owner-qualified/,
+    );
+    assert.throws(
+      () =>
+        archiveMobileBase({
+          platform: 'ios',
+          appVersion: '6.9.0',
+          buildId: 'eas-build-store-001',
+          sourceCommit: VALID_COMMIT,
+          artifactPath: ipaPath,
+          approvalRecord: { ...validApproval, project: '@evil/onekey-wallet' },
+          easBuildRecord: makeEasRecord(),
+          execFileSyncImpl: mockExec,
+        }),
+      /approval project mismatch/,
+    );
+
+    // 4. Wrong sourceCommit rejected
+    assert.throws(
+      () =>
+        archiveMobileBase({
+          platform: 'ios',
+          appVersion: '6.9.0',
+          buildId: 'eas-build-store-001',
+          sourceCommit: VALID_COMMIT,
+          artifactPath: ipaPath,
+          approvalRecord: { ...validApproval, sourceCommit: 'f'.repeat(40) },
+          easBuildRecord: makeEasRecord(),
+          execFileSyncImpl: mockExec,
+        }),
+      /approval sourceCommit mismatch/,
+    );
+
+    // 5. Wrong packageSha256 (artifact digest tamper) rejected BEFORE registry push
+    assert.throws(
+      () =>
+        archiveMobileBase({
+          platform: 'ios',
+          appVersion: '6.9.0',
+          buildId: 'eas-build-store-001',
+          sourceCommit: VALID_COMMIT,
+          artifactPath: ipaPath,
+          approvalRecord: { ...validApproval, packageSha256: '0'.repeat(64) },
+          easBuildRecord: makeEasRecord(),
+          execFileSyncImpl: mockExec,
+        }),
+      /Mobile artifact digest mismatch/,
+    );
+    assert.equal(registryPushCalled, false);
+
+    // 6. Symlinked approval file rejected
+    const realFile = path.join(tmpDir, 'real-approval.json');
+    const linkFile = path.join(tmpDir, 'link-approval.json');
+    fs.writeFileSync(realFile, JSON.stringify(validApproval));
+    fs.symlinkSync(realFile, linkFile);
+    assert.throws(
+      () =>
+        archiveMobileBase({
+          platform: 'ios',
+          appVersion: '6.9.0',
+          buildId: 'eas-build-store-001',
+          sourceCommit: VALID_COMMIT,
+          artifactPath: ipaPath,
+          approvalRecordPath: linkFile,
+          easBuildRecord: makeEasRecord(),
+          execFileSyncImpl: mockExec,
+        }),
+      /regular non-symlink file/,
+    );
+
+    // 7. Matching checked-in approval record succeeds and publishes
+    const res = archiveMobileBase({
+      platform: 'ios',
+      appVersion: '6.9.0',
+      buildId: 'eas-build-store-001',
+      sourceCommit: VALID_COMMIT,
+      buildNumber: '2026122001',
+      artifactPath: ipaPath,
+      approvalRecordPath: realFile,
+      easBuildRecord: makeEasRecord(),
+      execFileSyncImpl: mockExec,
+    });
+    assert.equal(res.pushed, true);
+    assert.equal(registryPushCalled, true);
+  }));

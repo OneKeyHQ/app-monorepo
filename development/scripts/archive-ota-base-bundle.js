@@ -617,6 +617,173 @@ function finalizeArchive({
   }
 }
 
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
+
+function isQualifiedOrUuidEasProject(projectId) {
+  const trimmed = String(projectId || '').trim();
+  return (
+    QUALIFIED_EAS_PROJECT_RE.test(trimmed) || EAS_PROJECT_UUID_RE.test(trimmed)
+  );
+}
+
+function loadMobileReleaseApprovalRecord(approvalRecordPath) {
+  const resolved = path.resolve(String(approvalRecordPath || '').trim());
+  if (!approvalRecordPath || !fs.existsSync(resolved)) {
+    throw new Error(
+      `Mobile release approval record not found: ${approvalRecordPath || '(empty)'}`,
+    );
+  }
+  const st = fs.lstatSync(resolved);
+  if (st.isSymbolicLink() || !st.isFile()) {
+    throw new Error(
+      `Mobile release approval record must be a regular non-symlink file: ${approvalRecordPath}`,
+    );
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(resolved, 'utf8'));
+  } catch (error) {
+    throw new Error(
+      `Failed to parse mobile release approval record ${approvalRecordPath}: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
+  return parsed;
+}
+
+function validateMobileReleaseApprovalRecord(
+  approval,
+  {
+    platform,
+    appVersion,
+    buildId,
+    sourceCommit,
+    buildNumber = '',
+    expectedProject = '',
+  },
+) {
+  if (!approval || typeof approval !== 'object' || Array.isArray(approval)) {
+    throw new Error('Mobile release approval record must be a JSON object');
+  }
+  if (approval.schemaVersion !== 1) {
+    throw new Error(
+      `Mobile release approval record schemaVersion must be 1 (got ${String(approval.schemaVersion)})`,
+    );
+  }
+  if (platform !== 'ios' && platform !== 'android') {
+    throw new Error(`Unsupported mobile platform: ${String(platform)}`);
+  }
+  const validVersion = assertSupportedVersion(appVersion);
+  const validCommit = assertCommitSha(sourceCommit);
+  const trimmedBuildId = String(buildId || '').trim();
+  if (!trimmedBuildId) {
+    throw new Error('EAS buildId is required');
+  }
+
+  const recPlatform = String(approval.platform || '')
+    .trim()
+    .toLowerCase();
+  if (recPlatform !== platform) {
+    throw new Error(
+      `Mobile release approval platform mismatch: expected "${platform}", got "${recPlatform}"`,
+    );
+  }
+  const recVersion = String(approval.appVersion || '')
+    .trim()
+    .replace(/^v/, '');
+  if (recVersion !== validVersion) {
+    throw new Error(
+      `Mobile release approval appVersion mismatch: expected "${validVersion}", got "${recVersion}"`,
+    );
+  }
+  const recBuildId = String(approval.buildId || '').trim();
+  if (!recBuildId || recBuildId !== trimmedBuildId) {
+    throw new Error(
+      `Mobile release approval buildId mismatch: expected "${trimmedBuildId}", got "${recBuildId}"`,
+    );
+  }
+  const recProject = String(approval.project || '').trim();
+  if (!isQualifiedOrUuidEasProject(recProject)) {
+    throw new Error(
+      `Mobile release approval project "${recProject}" must be owner-qualified (@owner/slug) or a project UUID`,
+    );
+  }
+  const allowedProjects = expectedProject
+    ? [String(expectedProject).trim()]
+    : DEFAULT_TRUSTED_EAS_PROJECTS;
+  const allowedLower = new Set(allowedProjects.map((p) => p.toLowerCase()));
+  if (
+    allowedProjects.length > 0 &&
+    !allowedLower.has(recProject.toLowerCase())
+  ) {
+    throw new Error(
+      `Mobile release approval project mismatch: expected one of [${allowedProjects.join(', ')}], got "${recProject}"`,
+    );
+  }
+  const recCommit = String(approval.sourceCommit || '')
+    .trim()
+    .toLowerCase();
+  if (!COMMIT_SHA_RE.test(recCommit) || recCommit !== validCommit) {
+    throw new Error(
+      `Mobile release approval sourceCommit mismatch: expected "${validCommit}", got "${recCommit}"`,
+    );
+  }
+  const recPackageSha256 = String(approval.packageSha256 || '')
+    .trim()
+    .toLowerCase();
+  if (!SHA256_HEX_RE.test(recPackageSha256)) {
+    throw new Error(
+      `Mobile release approval packageSha256 is invalid: "${String(approval.packageSha256 || '')}"`,
+    );
+  }
+  const recBuildNumber = String(approval.buildNumber || '').trim();
+  if (
+    buildNumber &&
+    recBuildNumber &&
+    recBuildNumber !== String(buildNumber).trim()
+  ) {
+    throw new Error(
+      `Mobile release approval buildNumber mismatch: expected "${String(buildNumber).trim()}", got "${recBuildNumber}"`,
+    );
+  }
+  const approvedBy = String(approval.approvedBy || '').trim();
+  if (!approvedBy) {
+    throw new Error('Mobile release approval record is missing approvedBy');
+  }
+  const approvedAt = String(approval.approvedAt || '').trim();
+  if (
+    !approvedAt ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(
+      approvedAt,
+    ) ||
+    Number.isNaN(Date.parse(approvedAt))
+  ) {
+    throw new Error(
+      `Mobile release approval record has invalid ISO-8601 approvedAt: "${approvedAt}"`,
+    );
+  }
+  const storeReleaseRef = String(approval.storeReleaseRef || '').trim();
+  if (!storeReleaseRef) {
+    throw new Error(
+      'Mobile release approval record is missing storeReleaseRef',
+    );
+  }
+
+  return {
+    schemaVersion: 1,
+    platform: recPlatform,
+    appVersion: recVersion,
+    buildId: recBuildId,
+    project: recProject,
+    sourceCommit: recCommit,
+    packageSha256: recPackageSha256,
+    buildNumber: recBuildNumber,
+    approvedBy,
+    approvedAt,
+    storeReleaseRef,
+  };
+}
+
 function archiveMobileBase({
   platform,
   appVersion,
@@ -626,6 +793,9 @@ function archiveMobileBase({
   expectedProject = '',
   artifactPath = '',
   aapt2DumpPath = '',
+  approvalRecordPath = '',
+  approvalRecord = null,
+  requireApprovalRecord,
   easBuildRecord,
   easCliPath,
   registry = OCI_REGISTRY,
@@ -633,6 +803,28 @@ function archiveMobileBase({
   dryRun = false,
   execFileSyncImpl = execFileSync,
 }) {
+  const mustVerifyApproval =
+    requireApprovalRecord !== undefined
+      ? Boolean(requireApprovalRecord)
+      : !dryRun;
+  let verifiedApproval = null;
+  if (approvalRecord || approvalRecordPath) {
+    const rawApproval =
+      approvalRecord || loadMobileReleaseApprovalRecord(approvalRecordPath);
+    verifiedApproval = validateMobileReleaseApprovalRecord(rawApproval, {
+      platform,
+      appVersion,
+      buildId,
+      sourceCommit,
+      buildNumber,
+      expectedProject,
+    });
+  } else if (mustVerifyApproval) {
+    throw new Error(
+      'Live mobile OTA base archival requires a verified release approval record (--approval-record-path) binding EAS buildId, project, sourceCommit, and packageSha256',
+    );
+  }
+
   const record =
     easBuildRecord ||
     fetchEasBuildRecord({ buildId, easCliPath, execFileSyncImpl });
@@ -641,8 +833,10 @@ function archiveMobileBase({
     appVersion,
     buildId,
     sourceCommit,
-    buildNumber,
-    expectedProject,
+    buildNumber: verifiedApproval?.buildNumber || buildNumber,
+    expectedProject: verifiedApproval
+      ? verifiedApproval.project
+      : expectedProject,
     allowLocalArtifactOnly: Boolean(artifactPath),
   });
   const tmpDir = fs.mkdtempSync(
@@ -674,6 +868,11 @@ function archiveMobileBase({
       );
     }
     const packageSha256 = hashFile(resolvedArtifact, 'sha256');
+    if (verifiedApproval && packageSha256 !== verifiedApproval.packageSha256) {
+      throw new Error(
+        `Mobile artifact digest mismatch: release approval record requires packageSha256=${verifiedApproval.packageSha256}, actual artifact has ${packageSha256}`,
+      );
+    }
     const bundleStageDir = path.join(tmpDir, 'base-bundle');
     fs.mkdirSync(bundleStageDir, { recursive: true });
     const metadata = extractMobileBaseMetadataFromArchive({
@@ -1207,6 +1406,7 @@ function runCli(argv = process.argv.slice(2)) {
     '--expected-project': 'expectedProject',
     '--artifact-path': 'artifactPath',
     '--aapt2-dump-path': 'aapt2DumpPath',
+    '--approval-record-path': 'approvalRecordPath',
     '--renderer-dir': 'rendererDir',
     '--provenance-path': 'provenancePath',
     '--allow-skip-gpg': 'allowSkipGpg',
@@ -1220,6 +1420,8 @@ function runCli(argv = process.argv.slice(2)) {
     const arg = argv[i];
     if (arg === '--dry-run') {
       options.dryRun = true;
+    } else if (arg === '--require-approval-record') {
+      options.requireApprovalRecord = true;
     } else if (arg === '--require-protected-provenance') {
       options.requireProtectedProvenance = true;
     } else {
@@ -1265,8 +1467,10 @@ module.exports = {
   buildDesktopBaseMetadataFromDir,
   computeDesktopRendererPackageSha256,
   extractMobileBaseMetadataFromArchive,
+  loadMobileReleaseApprovalRecord,
   mapAndroidAabEntryToMetadataKey,
   mapIosEntryToMetadataKey,
   validateEasBuildRecord,
+  validateMobileReleaseApprovalRecord,
   verifyDesktopReleaseRun,
 };

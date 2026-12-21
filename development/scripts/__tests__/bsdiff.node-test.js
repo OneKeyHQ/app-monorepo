@@ -516,6 +516,21 @@ test('End-to-End CI pipeline: whitelisted OCI base archival -> verified pull -> 
       buildId: 'eas-ios-1',
       sourceCommit: commitSha,
       artifactPath: ipaPath,
+      approvalRecord: {
+        schemaVersion: 1,
+        platform: 'ios',
+        appVersion: '6.9.0',
+        buildId: 'eas-ios-1',
+        project: '@onekeyhq/OneKey-Wallet',
+        sourceCommit: commitSha,
+        packageSha256: crypto
+          .createHash('sha256')
+          .update(fs.readFileSync(ipaPath))
+          .digest('hex'),
+        approvedBy: '@release-manager',
+        approvedAt: '2026-12-21T00:00:00Z',
+        storeReleaseRef: 'appstoreconnect://releases/6.9.0',
+      },
       easBuildRecord: {
         id: 'eas-ios-1',
         status: 'FINISHED',
@@ -556,6 +571,21 @@ test('End-to-End CI pipeline: whitelisted OCI base archival -> verified pull -> 
       buildId: 'eas-android-1',
       sourceCommit: commitSha,
       artifactPath: aabPath,
+      approvalRecord: {
+        schemaVersion: 1,
+        platform: 'android',
+        appVersion: '6.9.0',
+        buildId: 'eas-android-1',
+        project: '@onekeyhq/OneKey-Wallet',
+        sourceCommit: commitSha,
+        packageSha256: crypto
+          .createHash('sha256')
+          .update(fs.readFileSync(aabPath))
+          .digest('hex'),
+        approvedBy: '@release-manager',
+        approvedAt: '2026-12-21T00:00:00Z',
+        storeReleaseRef: 'play-console://releases/6.9.0',
+      },
       easBuildRecord: {
         id: 'eas-android-1',
         status: 'FINISHED',
