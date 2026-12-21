@@ -8,12 +8,12 @@ import type { IPrizePhoneValue } from '@onekeyhq/shared/src/referralCode/prizeCl
 import type { PhoneNumber } from 'libphonenumber-js/min';
 
 // A trailing extension after the number: `ext. 9`, `extension 9`, `x9`,
-// `;ext=9` (punctuation such as `, ext. 9` or `(ext. 9)` around it), or `#9` /
-// `,9`. The number must come first, so a label such as `Tel/Fax 030…` is not
-// read as one, and `#` or `,` only counts when it does not already separate
-// digit groups earlier (`030,1234,5678`).
+// `;ext=9`, `ext: 9` (punctuation such as `, ext. 9` or `(ext. 9)` around
+// it), or `#9` / `,9`. The number must come first, so a label such as
+// `Tel/Fax 030…` is not read as one, and `#` or `,` only counts when it does
+// not already separate digit groups earlier (`030,1234,5678`).
 const WORD_EXTENSION =
-  /^([\s\S]*\d)[\s,;/(-]*(?:ext(?:ension)?\.?(?:\s*=)?|x)\s*\d+(?:\s*\))?\s*$/i;
+  /^([\s\S]*\d)[\s,;/(-]*(?:ext(?:ension)?\.?(?:\s*[=:])?|x)\s*\d+(?:\s*\))?\s*$/i;
 // A run of pause commas (`,,123`) counts as one marker.
 const SYMBOL_EXTENSION = /^([\s\S]*\d)\s*(#+|,+)\s*\d+\s*$/;
 
