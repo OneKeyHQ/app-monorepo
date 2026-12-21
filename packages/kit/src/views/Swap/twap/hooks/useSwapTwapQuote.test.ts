@@ -16,6 +16,8 @@ import {
 } from '@onekeyhq/shared/types/swap/types';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
+import { buildSwapMaxAmountSnapshot } from '../../utils/swapAmountUtils';
+
 import { useSwapTwapQuote } from './useSwapTwapQuote';
 
 const mockFetchTwapQuote = jest.fn<
@@ -85,6 +87,9 @@ let mockToTokenAmount = { value: '', isInput: false };
 const mockUserAddress = '0x99f0000000000000000000000000000000000001';
 let mockRecipient = mockUserAddress;
 let mockAccountId = 'acc-1';
+let mockAddressReady = true;
+let mockMaxSnapshot: ReturnType<typeof buildSwapMaxAmountSnapshot>;
+const mockSetFromTokenAmount = jest.fn();
 
 const mockSetNumberOfParts = jest.fn((next: number) => {
   mockNumberOfParts = next;
@@ -119,7 +124,14 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
   useSwapTypeSwitchAtom: () => [ESwapTabSwitchType.TWAP],
   useSwapSelectFromTokenAtom: () => [mockFromToken],
   useSwapSelectToTokenAtom: () => [mockToToken],
-  useSwapFromTokenAmountAtom: () => [{ value: mockFromAmount, isInput: true }],
+  useSwapFromTokenAmountAtom: () => [
+    {
+      value: mockFromAmount,
+      isInput: true,
+      maxAmountSnapshot: mockMaxSnapshot,
+    },
+    mockSetFromTokenAmount,
+  ],
   useSwapToTokenAmountAtom: () => [mockToTokenAmount, mockSetToTokenAmount],
   useSwapSelectedFromTokenBalanceAtom: () => ['13.5049'],
   useSwapSelectedTokenBalanceMetaAtom: () => [
@@ -155,7 +167,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
 jest.mock('../../hooks/useSwapAccount', () => ({
   useSwapAddressInfo: (type: ESwapDirectionType) => ({
     address: type === ESwapDirectionType.TO ? mockRecipient : mockUserAddress,
-    isAddressInfoReady: true,
+    isAddressInfoReady: mockAddressReady,
     isImportedSourceAccountUnresolved: false,
     activeAccount: {
       account: { id: mockAccountId },
@@ -247,6 +259,8 @@ describe('useSwapTwapQuote', () => {
     mockToTokenAmount = { value: '', isInput: false };
     mockRecipient = mockUserAddress;
     mockAccountId = 'acc-1';
+    mockAddressReady = true;
+    mockMaxSnapshot = undefined;
   });
 
   afterEach(() => {
@@ -662,6 +676,37 @@ describe('useSwapTwapQuote', () => {
     expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
     expect(result.current.quote?.toAmount).toBe('0.002128');
   });
+
+  it.each(['acc-1', 'acc-2'])(
+    'waits for the account before reusing a restored Max input with %s',
+    async (accountId) => {
+      mockMaxSnapshot = buildSwapMaxAmountSnapshot({
+        token: mockFromToken,
+        rawAmount: mockFromAmount,
+        accountId: mockAccountId,
+        accountAddress: mockUserAddress,
+      });
+      mockAddressReady = false;
+      const { result, rerender } = renderHook(() => useSwapTwapQuote());
+      await flushQuoteDebounce();
+      expect(mockFetchTwapQuote).not.toHaveBeenCalled();
+      expect(mockSetFromTokenAmount).not.toHaveBeenCalled();
+
+      mockAddressReady = true;
+      mockAccountId = accountId;
+      rerender();
+      await flushQuoteDebounce();
+      if (accountId === 'acc-1') {
+        expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
+        expect(mockSetFromTokenAmount).not.toHaveBeenCalled();
+        expect(result.current.fromAmount).toBe('3');
+      } else {
+        expect(mockFetchTwapQuote).not.toHaveBeenCalled();
+        expect(mockSetFromTokenAmount).toHaveBeenCalledTimes(1);
+        expect(result.current.fromAmount).toBe('');
+      }
+    },
+  );
 
   it('asks again for another account on the same address', async () => {
     mockFetchTwapQuote.mockImplementation(async (params) =>

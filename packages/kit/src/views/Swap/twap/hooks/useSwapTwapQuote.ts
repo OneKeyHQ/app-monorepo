@@ -39,6 +39,7 @@ import {
 } from '@onekeyhq/shared/types/swap/types';
 
 import { useSwapAddressInfo } from '../../hooks/useSwapAccount';
+import { isSwapMaxAmountCurrent } from '../../utils/swapAmountUtils';
 import {
   buildSwapBalanceAccountIdentity,
   resolveVerifiedSwapBalance,
@@ -102,13 +103,43 @@ export function useSwapTwapQuote({
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
   const [fromToken] = useSwapSelectFromTokenAtom();
   const [toToken] = useSwapSelectToTokenAtom();
-  const [fromTokenAmount] = useSwapFromTokenAmountAtom();
+  const [fromTokenAmount, setFromTokenAmount] = useSwapFromTokenAmountAtom();
   const [, setToTokenAmount] = useSwapToTokenAmountAtom();
   const [fromTokenBalance] = useSwapSelectedFromTokenBalanceAtom();
   const [tokenBalanceMeta] = useSwapSelectedTokenBalanceMetaAtom();
 
   const fromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
   const toAddressInfo = useSwapAddressInfo(ESwapDirectionType.TO);
+
+  const isTwapActive = swapTypeSwitch === ESwapTabSwitchType.TWAP;
+  // Max belongs to the account that filled it. A restored pair may resolve
+  // its account after the draft has already reached the form.
+  const maxSnapshot = fromTokenAmount.maxAmountSnapshot;
+  const canUseInput =
+    !maxSnapshot ||
+    (fromAddressInfo.isAddressInfoReady &&
+      isSwapMaxAmountCurrent({
+        snapshot: maxSnapshot,
+        displayAmount: fromTokenAmount.value,
+        token: fromToken,
+        accountId: fromAddressInfo.accountInfo?.account?.id,
+        accountAddress: fromAddressInfo.address,
+      }));
+  const fromAmount = canUseInput ? fromTokenAmount.value : '';
+  useEffect(() => {
+    if (!isTwapActive || canUseInput || !fromAddressInfo.isAddressInfoReady) {
+      return;
+    }
+    setFromTokenAmount((current) =>
+      current === fromTokenAmount ? { value: '', isInput: true } : current,
+    );
+  }, [
+    canUseInput,
+    fromAddressInfo.isAddressInfoReady,
+    fromTokenAmount,
+    isTwapActive,
+    setFromTokenAmount,
+  ]);
 
   const [intervalSeconds, setIntervalSeconds] =
     useSwapTwapIntervalSecondsAtom();
@@ -160,7 +191,7 @@ export function useSwapTwapQuote({
   // A change here moves the price, so only the server can answer it.
   const contextKey = [
     pairKey,
-    fromTokenAmount.value,
+    fromAmount,
     numberOfParts,
     fromAddressInfo.address?.toLowerCase() ?? '',
     fromAddressInfo.accountInfo?.account?.id ?? '',
@@ -222,19 +253,12 @@ export function useSwapTwapQuote({
     // Multiply before dividing: the ratio of a tiny amount to the quoted one
     // can round to 0.
     const estimate = new BigNumber(quotedTo)
-      .multipliedBy(fromTokenAmount.value)
+      .multipliedBy(fromAmount)
       .dividedBy(quoteState?.fromAmount ?? '');
     return estimate.isFinite() && estimate.gte(0)
       ? estimate.toFixed()
       : undefined;
-  }, [
-    displayQuote?.toAmount,
-    fromTokenAmount.value,
-    quote,
-    quoteState?.fromAmount,
-  ]);
-
-  const isTwapActive = swapTypeSwitch === ESwapTabSwitchType.TWAP;
+  }, [displayQuote?.toAmount, fromAmount, quote, quoteState?.fromAmount]);
 
   useEffect(() => {
     if (priceProtectionPercent !== storedProtectionPercent) {
@@ -289,7 +313,7 @@ export function useSwapTwapQuote({
   const baseFormError = useMemo(
     () =>
       validateSwapTwapForm({
-        fromAmount: fromTokenAmount.value,
+        fromAmount,
         balance: fromAddressInfo.address ? verifiedBalance : undefined,
         numberOfParts,
         intervalSeconds,
@@ -298,7 +322,7 @@ export function useSwapTwapQuote({
       }),
     [
       fromAddressInfo.address,
-      fromTokenAmount.value,
+      fromAmount,
       intervalSeconds,
       numberOfParts,
       priceProtectionConfirmed,
@@ -325,7 +349,7 @@ export function useSwapTwapQuote({
   }, [baseFormError, isServerPartTooSmall]);
 
   const canFetchQuote = useMemo(() => {
-    const amount = new BigNumber(fromTokenAmount.value);
+    const amount = new BigNumber(fromAmount);
     if (
       !isTwapActive ||
       !fromToken ||
@@ -346,7 +370,7 @@ export function useSwapTwapQuote({
     return true;
   }, [
     fromToken,
-    fromTokenAmount.value,
+    fromAmount,
     intervalSeconds,
     isTwapActive,
     numberOfParts,
@@ -391,7 +415,7 @@ export function useSwapTwapQuote({
     canFetchQuote,
     contextKey,
     fromAddress: fromAddressInfo.address,
-    fromAmount: fromTokenAmount.value,
+    fromAmount,
     fromToken,
     intervalSeconds,
     numberOfParts,
@@ -655,7 +679,7 @@ export function useSwapTwapQuote({
   return {
     fromToken,
     toToken,
-    fromAmount: fromTokenAmount.value,
+    fromAmount,
     verifiedBalance,
     intervalSeconds,
     setIntervalSeconds,

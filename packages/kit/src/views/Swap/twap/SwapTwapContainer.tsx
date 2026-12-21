@@ -347,6 +347,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   const formControls = (
     <YStack gap="$3">
       <SwapQuoteInput
+        fromAmount={fromAmount}
         autoFocusFromInput={autoFocusFromInput}
         onSelectToken={onSelectToken}
         selectLoading={fetchLoading}
