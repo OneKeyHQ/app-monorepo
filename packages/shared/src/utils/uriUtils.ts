@@ -970,17 +970,26 @@ function stripWebSearchQuery(url: string): string {
  * page the browser opens rather than the text it was given. Input that is not
  * a URL opens a web search; its query, and a title that repeats it, never
  * reach telemetry (the text can be a recovery phrase or a private key).
+ *
+ * `hostnameOnly` is for a typed address: its path can hold a token, and the
+ * title of its row repeats it.
  */
 function sanitizeWebsiteEntryForTelemetry({
   url,
   title,
+  hostnameOnly,
 }: {
   url: string;
   title: string;
+  hostnameOnly?: boolean;
 }): { dappDomain: string; dappName: string } {
   // The browser opens what `validateUrl` returns. A localhost URL is opened
   // (or blocked) as itself, never searched, so it is allowed here.
   const destination = validateUrl(url, { allowLocalhostUrl: true }) || url;
+  if (hostnameOnly) {
+    const hostname = getHostNameFromUrl({ url: destination });
+    return { dappDomain: hostname, dappName: hostname };
+  }
   const dappDomain = sanitizeUrlForTelemetry(destination);
   if (isGoogleSearchResultsUrl(destination)) {
     return { dappDomain, dappName: dappDomain };

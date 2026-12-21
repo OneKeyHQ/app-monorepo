@@ -21,10 +21,7 @@ import type {
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import { TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RAIL_WIDTH } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/utils/liquidationMapScene';
 import { usePerpsCustomSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import {
-  getDevSettingsPerpsLiquidationMapEnabled,
-  useDevSettingsPersistAtom,
-} from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
+import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IMarketTokenKLineDataPoint } from '@onekeyhq/shared/types/marketV2';
 import { TRADING_VIEW_NATIVE_THEME_COLORS } from '@onekeyhq/shared/types/tradingViewNative';
@@ -83,8 +80,7 @@ export function usePerpLiquidationMapColors() {
  * components that draw it and its what-if line, and what
  * `PerpLiquidationMapCard` needs to describe the range under the pointer.
  * Its section of the chart settings (`PerpLiquidationMapSettings`) switches
- * and sets it up; only the developer setting `enablePerpsLiquidationMap`
- * offers it. It reads the live map from OneKey's utility backend.
+ * and sets it up. It reads the live map from OneKey's utility backend.
  *
  * Defaults to the active trade instrument; a split-view panel passes its own.
  * A hidden chart (`isVisible` false) keeps its map without refreshing it.
@@ -106,10 +102,7 @@ export function usePerpsNativeChartLiquidationMap(
   const guideColor = theme.text.val;
   const activeInstrument = useActivePerpsChartInstrument();
   const { coin, mode } = target ?? activeInstrument;
-  const isOffered =
-    getDevSettingsPerpsLiquidationMapEnabled(devSettings) &&
-    mode === 'perp' &&
-    !!coin;
+  const isOffered = mode === 'perp' && !!coin;
   const isEnabled = isOffered && showLiquidationMap;
   const { endpoint } = getPerpOiSource(devSettings);
   const live = usePerpLiquidationMapLiveData({
