@@ -8,6 +8,7 @@ import {
   formatAmountInput,
   getAppDecimalSeparator,
   isAmountKeypadKey,
+  isTypedDecimal,
 } from './amountEditor';
 
 import type { IAmountEdit, IAmountSelection } from './amountEditor';
@@ -378,7 +379,7 @@ export function useWebAmountEditing({
       } else if (inputType === 'insertText' && event.data?.length === 1) {
         // The keyboard region can differ from the app locale. A single
         // typed mark is a decimal key. Pasted text keeps the locale grammar.
-        const key = event.data === ',' ? '.' : event.data;
+        const key = isTypedDecimal(event.data) ? '.' : event.data;
         edit(
           event,
           isAmountKeypadKey(key) ? { key } : { paste: key },
@@ -389,34 +390,41 @@ export function useWebAmountEditing({
     // Menu commands can emit input without beforeinput. Observe the
     // browser's committed action before React Native Web calls handleText.
     const browserInput = ({ inputType, data, isComposing }: InputEvent) => {
-      // Some keyboards omit beforeinput or deliver it as non-cancelable.
-      // Only replace the character just typed. Leave IME and paste intact.
       if (
         inputType === 'insertText' &&
         !history.composition &&
         !isComposing &&
-        (data === '.' || data === ',') &&
-        acceptsAmountText(data, keyboardType)
+        data?.length === 1
       ) {
         const end = input.selectionEnd;
         if (!end || input.value[end - 1] !== data) return;
-        const decimal = getAppDecimalSeparator();
-        if (end === 1) {
-          // Without beforeinput the unchanged suffix tells us which prefix
-          // was replaced. Keep its range for rejection and undo.
-          const suffix = input.value.slice(1);
-          if (!history.browser && value.endsWith(suffix)) {
-            history.browser = {
-              before: { value, start: 0, end: value.length - suffix.length },
-            };
+        // When beforeinput is missing, recover the replaced range from the
+        // unchanged prefix and suffix before normalizing the typed character.
+        if (!history.browser) {
+          const start = end - 1;
+          const replacedEnd = value.length - (input.value.length - end);
+          if (
+            start <= replacedEnd &&
+            value.startsWith(input.value.slice(0, start)) &&
+            value.endsWith(input.value.slice(end))
+          ) {
+            history.browser = { before: { value, start, end: replacedEnd } };
           }
-          // Snapshot the complete prefix before React reads the caret.
-          input.setRangeText(`0${decimal}`, 0, 1);
-          input.setSelectionRange(2, 2);
-          if (history.browser) history.managed = true;
-        } else if (data !== decimal) {
-          input.setRangeText(decimal, end - 1, end, 'end');
         }
+        if (isTypedDecimal(data) && acceptsAmountText(data, keyboardType)) {
+          const decimal = getAppDecimalSeparator();
+          if (end === 1) {
+            input.setRangeText(`0${decimal}`, 0, 1);
+            input.setSelectionRange(2, 2);
+            if (history.browser && input.value !== value)
+              history.managed = true;
+          } else if (data !== decimal) {
+            input.setRangeText(decimal, end - 1, end, 'end');
+          }
+        }
+        // React skips onChange for identical replacements. The old selection
+        // belongs to this event and must never be restored by the next one.
+        if (input.value === value) history.browser = undefined;
       }
       if (inputType === 'historyUndo' || inputType === 'historyRedo') {
         const before =

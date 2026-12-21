@@ -5,7 +5,7 @@ import { fireEvent, render } from '@testing-library/react';
 
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 
-import { formatAmountInput } from './amountEditor';
+import { exceedsEditPrecision, formatAmountInput } from './amountEditor';
 import { sanitizeAmountInputText } from './amountInputTextUtils';
 import { useWebAmountEditing } from './useWebAmountEditing';
 
@@ -42,7 +42,12 @@ function Field({
     commitIdenticalPaste,
     onChangeText(next) {
       const sanitized = sanitizeAmountInputText(next);
-      if (refuse || sanitized === undefined) return false;
+      if (
+        refuse ||
+        sanitized === undefined ||
+        (!round && exceedsEditPrecision(value, sanitized, maxDecimals))
+      )
+        return false;
       onCommit?.(sanitized);
       setValue(round ? sanitized.replace(/(\.\d\d)\d+$/, '$1') : sanitized);
       return true;
@@ -748,5 +753,38 @@ it.each([
     expect(read(input)).toEqual(['0.12', 2, 2]);
     insert(input, '5');
     expect(input.value).toBe('0.512');
+  },
+);
+
+it.each([
+  ['en-US', '.', false],
+  ['de', '.', false],
+  ['en-US', ',', true],
+  ['de', ',', true],
+] as const)(
+  'consumes an identical decimal replacement in %s (%s, beforeinput=%s)',
+  (locale, mark, before) => {
+    const previous = appLocale.intl.locale;
+    try {
+      appLocale.intl.locale = locale;
+      const input = render(<Field initial="0.12" />).getByRole(
+        'textbox',
+      ) as HTMLInputElement;
+      const original = input.value;
+      input.setSelectionRange(0, 2);
+      for (const data of [mark, '5', '7']) {
+        const event = { inputType: 'insertText', data, bubbles: true };
+        if (before && data === mark)
+          fireEvent(input, new InputEvent('beforeinput', event));
+        const caret = (input.selectionStart ?? 0) + data.length;
+        input.setRangeText(data);
+        // jsdom places the caret at the end of the field, unlike Chrome.
+        input.setSelectionRange(caret, caret);
+        fireEvent.input(input, event);
+        expect(read(input)).toEqual([original, 2, 2]);
+      }
+    } finally {
+      appLocale.intl.locale = previous;
+    }
   },
 );

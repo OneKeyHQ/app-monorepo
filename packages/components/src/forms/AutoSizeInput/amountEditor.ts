@@ -65,22 +65,41 @@ export function keyStartsNewAmount(
   );
 }
 
-// System text events carry the whole value. A full-precision Max can exceed
-// the typing limit, but users must still be able to delete a digit or range.
+function isContiguousDeletion(previous: string, next: string) {
+  if (next.length >= previous.length) return false;
+  let start = 0;
+  while (start < next.length && previous[start] === next[start]) start += 1;
+  return previous.endsWith(next.slice(start));
+}
+
+function trimLeadingZeros(text: string) {
+  return text.replace(/^0+(?=\d)/, '');
+}
+
+// Native system edits only carry the resulting text. Compare the displayed
+// strings before stripping grouping marks so a paste like "0,02" cannot
+// look like deleting the first digit of "1002".
+export function normalizeSystemDeletion(previous: string, text: string) {
+  return /^0\d/.test(text) &&
+    isContiguousDeletion(formatAmountInput(previous), text)
+    ? trimLeadingZeros(text)
+    : text;
+}
+
+// A full-precision Max can exceed the typing limit, but users must still
+// be able to delete a digit or range.
 export function exceedsEditPrecision(
   previous: string,
   next: string,
   maxDecimals: number | undefined,
 ): boolean {
-  if (!keyStartsNewAmount(next, maxDecimals)) return false;
-  if (
-    next.length >= previous.length ||
-    !keyStartsNewAmount(previous, maxDecimals)
-  )
-    return true;
-  let start = 0;
-  while (start < next.length && previous[start] === next[start]) start += 1;
-  return !previous.endsWith(next.slice(start));
+  return (
+    keyStartsNewAmount(next, maxDecimals) &&
+    !(
+      keyStartsNewAmount(previous, maxDecimals) &&
+      isContiguousDeletion(previous, next)
+    )
+  );
 }
 
 // The in-app keypad emits logical keys. Only the field and key labels
@@ -124,7 +143,7 @@ export function applyAmountKey(
   }
   if (after) {
     // Deleting the point or the first digit can expose leading zeros.
-    next = next.replace(/^0+(?=\d)/, '');
+    next = trimLeadingZeros(next);
     if (next.startsWith('.')) next = `0${next}`;
   }
   if (next === value) {
@@ -181,6 +200,12 @@ export function parseKeypadAmount(text: string): string | undefined {
 // Empty text is a deletion. Decimal fields retain their locale rules.
 export function acceptsAmountText(text: string, keyboardType?: string) {
   return keyboardType !== 'number-pad' || !/\D/.test(text);
+}
+
+// A physical keyboard may use a different region from the app. Only
+// explicit key events get this mapping. Paste keeps its locale grammar.
+export function isTypedDecimal(text: string) {
+  return text === '.' || text === ',';
 }
 
 export function isAmountDecimalKey(text: string) {

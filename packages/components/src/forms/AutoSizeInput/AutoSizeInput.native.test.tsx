@@ -227,6 +227,7 @@ it('accepts hardware keys and paste on an unanimated buy amount', () => {
   });
   expect(input.mock.calls).toEqual([
     [{ type: 'key', key: '.' }],
+    [{ type: 'key', key: '.' }],
     [{ type: 'paste', text: '5.67' }],
   ]);
 });
@@ -398,7 +399,7 @@ it.each([
   ['en-US', '.'],
   ['de', ','],
 ] as const)(
-  'routes only the local decimal to the keypad in %s',
+  'routes only the local decimal to the keypad when pasting in %s',
   (locale, mark) => {
     const original = appLocale.intl.locale;
     try {

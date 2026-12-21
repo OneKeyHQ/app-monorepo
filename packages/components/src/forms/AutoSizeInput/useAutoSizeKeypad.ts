@@ -9,6 +9,7 @@ import {
   getAppDecimalSeparator,
   isAmountDecimalKey,
   isAmountKeypadKey,
+  isTypedDecimal,
 } from './amountEditor';
 import { type IAmountEditor, useAmountEditSession } from './useAmountEditor';
 
@@ -25,7 +26,7 @@ function forwardKeypadInput(
   paste: boolean,
   emit: (input: IAutoSizeExternalInput) => void,
 ) {
-  if (isAmountDecimalKey(text)) {
+  if (paste ? isAmountDecimalKey(text) : isTypedDecimal(text)) {
     emit({ type: 'key', key: '.' });
     return;
   }
@@ -34,8 +35,7 @@ function forwardKeypadInput(
     return;
   }
   if (!text) emit({ type: 'key', key: 'backspace' });
-  else if (text !== '.' && isAmountKeypadKey(text))
-    emit({ type: 'key', key: text });
+  else if (isAmountKeypadKey(text)) emit({ type: 'key', key: text });
 }
 
 // The native field owns its live selection. Send a new caret only when

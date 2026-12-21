@@ -77,8 +77,9 @@ measurement for scrolling. Dismissal blurs the editor's native field.
   joined value. Buy accepts `1.2300` as `1.23` but rejects `1.239` at two
   decimals. Only redundant trailing zeros may be removed. Do not round an
   edit with the standalone `parseAmountText` helper or use floating point.
-- On Web, `inputMode` requests a decimal keyboard. Its region can differ from
-  the app locale. Typing either `.` or `,` enters the local decimal mark.
+- On Web and on a hardware keyboard attached to a native keypad field,
+  typing either `.` or `,` enters the local decimal mark. The keyboard
+  region can differ from the app locale.
   For example, typing `5.12` in German displays `5,12` and sends `5.12` to
   the form. Pasting `5.12` still gives `512` under the locale rule above.
   Native keypad fields receive the original paste
@@ -87,6 +88,11 @@ measurement for scrolling. Dismissal blurs the editor's native field.
   Keep instrument precision, significant digits, price validation and
   trigger checks separate. Signed return percentages and integer fields
   retain their own rules.
+- Native system-keyboard fields receive the entire new text without an
+  edit type. Normalize exposed zeros only if removing one contiguous range
+  from the previous display gives that exact text. For example, deleting
+  the first digit of `102` gives `2`. The SDK cannot distinguish an identical
+  replacement paste of `02` over `102` from that deletion.
 - Native selection offsets stay valid because the rendered decimal replaces
   one character. Expire queued edits on context changes. Clear localized
   browser undo history when the locale changes. Ordinary controlled echoes

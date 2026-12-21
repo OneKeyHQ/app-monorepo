@@ -25,6 +25,7 @@ import {
   acceptsAmountText,
   exceedsEditPrecision,
   formatAmountInput,
+  normalizeSystemDeletion,
 } from './amountEditor';
 import {
   estimateTextWidthPx,
@@ -252,7 +253,11 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
     const handleLocalizedText = useCallback(
       (text: string) => {
         const sanitizedText = acceptsAmountText(text, keyboardType)
-          ? sanitizeAmountInputText(text)
+          ? sanitizeAmountInputText(
+              platformEnv.isNative
+                ? normalizeSystemDeletion(inputValue, text)
+                : text,
+            )
           : undefined;
         const accepted =
           sanitizedText !== undefined && acceptAmount(sanitizedText);
@@ -272,7 +277,7 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
         }
         return accepted;
       },
-      [acceptAmount, clearForceWriteBackTimer, keyboardType],
+      [acceptAmount, clearForceWriteBackTimer, inputValue, keyboardType],
     );
 
     const focusKeypad = useCallback<

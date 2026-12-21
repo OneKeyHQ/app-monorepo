@@ -410,6 +410,7 @@ it('rejects raw separators before external keypad dispatch and expires edits on 
     for (const text of ['1,5', '1.0', '1,000', ',', '.'])
       mockField.onKeypadInput?.(text, true);
     mockField.onKeypadInput?.('.', false);
+    mockField.onKeypadInput?.(',', false);
   });
   expect(input).not.toHaveBeenCalled();
   act(() => {
@@ -423,4 +424,59 @@ it('rejects raw separators before external keypad dispatch and expires edits on 
   view.rerender(field('decimal-pad'));
   act(() => mockField.onKeypadInput?.('1.5', true));
   expect(input).toHaveBeenLastCalledWith({ type: 'paste', text: '1.5' });
+});
+
+it.each([
+  ['de', '5.12', '5,12'],
+  ['en-US', '5,12', '5.12'],
+] as const)(
+  'distinguishes hardware keys from paste in %s',
+  (locale, typed, display) => {
+    const previous = appLocale.intl.locale;
+    try {
+      appLocale.intl.locale = locale;
+      render(<Field initial="" />);
+      for (const key of typed) {
+        const send = mockField.onKeypadInput;
+        act(() => send?.(key, false));
+      }
+      expect(mockField.keypadState?.value).toBe(display);
+      act(() => mockField.onKeypadSelection?.(display, 0, display.length));
+      act(() => mockField.onKeypadInput?.(typed, true));
+      expect(mockField.keypadState?.value).toBe('512');
+    } finally {
+      appLocale.intl.locale = previous;
+    }
+  },
+);
+
+it.each([
+  ['en-US', '102', '02', '2'],
+  ['en-US', '12000', '000', '0'],
+  ['de', '1002.5', '002,5', '2.5'],
+  ['de', '0.05', '005', '5'],
+] as const)(
+  'normalizes a system deletion from %s %s to %s',
+  (locale, value, text, expected) => {
+    const previous = appLocale.intl.locale;
+    try {
+      appLocale.intl.locale = locale;
+      const change = jest.fn();
+      render(<AutoSizeInput value={value} onChangeText={change} />);
+      act(() => mockField.onChangeText?.(text));
+      expect(change.mock.calls).toEqual([[expected]]);
+    } finally {
+      appLocale.intl.locale = previous;
+    }
+  },
+);
+
+it('keeps new leading zeros invalid even when removing grouping would mimic a deletion', () => {
+  const change = jest.fn();
+  render(<AutoSizeInput value="1002" onChangeText={change} />);
+  for (const text of ['03', '0,02', '00002', '00.2']) {
+    const send = mockField.onChangeText;
+    act(() => send?.(text));
+  }
+  expect(change).not.toHaveBeenCalled();
 });
