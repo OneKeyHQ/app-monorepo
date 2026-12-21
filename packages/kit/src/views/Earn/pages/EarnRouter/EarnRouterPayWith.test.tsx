@@ -638,11 +638,11 @@ it('starts Pay with on a token Swap can bridge, never on a chain Swap does not l
     }),
   );
   await waitFor(() =>
-    expect(result.current.defaultToken?.networkId).toBe(networkId),
+    expect(result.current.heldTokens.map((item) => item.networkId)).toEqual([
+      networkId,
+    ]),
   );
-  expect(result.current.heldTokens.map((item) => item.networkId)).toEqual([
-    networkId,
-  ]);
+  expect(result.current.defaultToken).toBeUndefined();
 });
 
 it('lists every network in Pay with, for a protocol that deposits itself too', async () => {

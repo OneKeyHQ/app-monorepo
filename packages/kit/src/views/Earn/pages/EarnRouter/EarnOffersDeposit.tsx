@@ -36,7 +36,6 @@ import {
   ETabEarnRoutes,
 } from '@onekeyhq/shared/src/routes';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
-import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import type { IEarnUtmParams } from '@onekeyhq/shared/types/staking';
 
@@ -1003,56 +1002,16 @@ function EarnOffersDepositContent({
       pickedClass,
     ],
   );
-  // The networks the wallet holds a token on, the most valuable first, as
-  // Pay with orders its list: every one, also those where Earn offers nothing
-  // for the token (ETH on Base), since Pay with starts there and bridges
-  const heldNetworkIdsBySymbol = networkAssets?.heldNetworkIdsBySymbol;
-  const heldNetworksOf = useCallback(
-    (paySymbol: string) =>
-      heldNetworkIdsBySymbol?.get(paySymbol.toLowerCase()) ?? [],
-    [heldNetworkIdsBySymbol],
-  );
-  // What a card's form pays with, as its Pay with picks for it: the token
-  // picked there; else the card's own token (comparing a kind, the kind's
-  // largest holding) on the card's network where it is held and pays there,
-  // else where the wallet holds most of it (pickDefaultPayTokenAcrossNetworks:
-  // no bridge before a deposit, #312). Nothing of it held: the form's own
-  // choice, the same for every card
   const payPlaceOf = useCallback(
     (
-      offer: IEarnDesktopHoldOffer,
-    ): { symbol: string; networkId?: string } | undefined => {
-      if (payToken?.isPicked) {
-        return payToken;
-      }
-      const offerSymbol = getOfferSymbol(offer, tokenSymbol);
-      const paySymbol = pickedClass
-        ? (classPaySymbol ?? payToken?.symbol)
-        : offerSymbol;
-      if (!paySymbol) {
-        return undefined;
-      }
-      const held = heldNetworksOf(paySymbol);
-      if (!held.length) {
-        return payToken;
-      }
-      const offerNetworkId = getOfferNetworkId(offer);
-      // Another token pays there through a swap, which only an EVM
-      // network's receipt proves
-      const paysOnCardNetwork =
-        held.includes(offerNetworkId) &&
-        (paySymbol.toLowerCase() === offerSymbol.toLowerCase() ||
-          networkUtils.isEvmNetwork({ networkId: offerNetworkId }));
-      return {
-        symbol: paySymbol,
-        networkId: paysOnCardNetwork ? offerNetworkId : held[0],
-      };
-    },
-    [classPaySymbol, heldNetworksOf, payToken, pickedClass, tokenSymbol],
+      _offer: IEarnDesktopHoldOffer,
+    ): { symbol: string; networkId?: string } | undefined =>
+      payToken?.isPicked ? payToken : undefined,
+    [payToken],
   );
-  // What comes before a card's deposit: a bridge where Pay with's token is
-  // on another network than the card's (a swap on the way if it's another
-  // token too), a swap where it's another token on the card's network
+  // Only USD.AI on Arbitrum runs an in-form USDC conversion; all other offers
+  // deposit their own token (or protocol-native zap input) directly without an
+  // embedded swap/bridge step.
   const payRouteOf = useCallback(
     (offer: IEarnDesktopHoldOffer): 'swap' | 'bridge' | undefined => {
       const place = payPlaceOf(offer);
@@ -1069,13 +1028,9 @@ function EarnOffersDepositContent({
           ? 'swap'
           : undefined;
       }
-      if (place.networkId !== getOfferNetworkId(offer)) {
-        return 'bridge';
-      }
-      const offerSymbol = getOfferSymbol(offer, tokenSymbol).toLowerCase();
-      return place.symbol.toLowerCase() === offerSymbol ? undefined : 'swap';
+      return undefined;
     },
-    [payPlaceOf, tokenSymbol],
+    [payPlaceOf],
   );
 
   // A pick in the title keeps the card it was on where the new list has

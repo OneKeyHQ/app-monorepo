@@ -454,13 +454,30 @@ const SwapMainLoad = ({
     openerSwapInitParams,
     toAddressInfo.address,
   );
+  const shouldAutoCloseOnBroadcast =
+    pageType === EPageType.modal &&
+    Boolean(swapInitParams?.closeModalAfterSwapBroadcast);
+  const directOnSwapBroadcast = swapInitParams?.onSwapBroadcast;
   const onSwapBroadcast = useCallback(
     async (isReviewCurrent?: () => boolean) => {
-      // Not the top-up this dialog was opened for: leave it and its opener be.
-      if (!isStockTopUpOnTarget) return;
-      await closeSwapModalOnBroadcast(isReviewCurrent);
+      if (shouldAutoCloseOnBroadcast) {
+        // Not the top-up this dialog was opened for: leave it and its opener be.
+        if (!isStockTopUpOnTarget) return;
+        await closeSwapModalOnBroadcast(isReviewCurrent);
+        return;
+      }
+      try {
+        await directOnSwapBroadcast?.();
+      } catch {
+        // A caller acknowledgment cannot undo the broadcast or block cleanup.
+      }
     },
-    [closeSwapModalOnBroadcast, isStockTopUpOnTarget],
+    [
+      closeSwapModalOnBroadcast,
+      directOnSwapBroadcast,
+      isStockTopUpOnTarget,
+      shouldAutoCloseOnBroadcast,
+    ],
   );
   const reviewAnalyticsRef = useRef<ISwapReviewAnalytics | undefined>(
     undefined,

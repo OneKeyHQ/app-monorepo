@@ -1403,36 +1403,28 @@ type ILoanPayCandidate = {
 };
 
 /**
- * Where Pay with starts for a market's collateral: the wallet's largest
- * holding of it on the market's network (its wrapped twin counts), else its
- * largest holding there, which a swap turns into it. With nothing held
- * there, the same order on every network: a bridge, which the window can't
- * run yet (LOANS-01). Holdings of equal value keep the list's order
+ * Default collateral holding for a market: only matches the market's own
+ * collateral asset on `marketNetworkId` (when given). Switching to any other
+ * token opens the standalone SwapModal instead of an embedded swap/bridge.
  */
 export function pickLoanPayToken<T extends ILoanPayCandidate>(
   tokens: T[],
   collateralSymbol: string,
   marketNetworkId?: string,
 ): T | undefined {
+  if (!collateralSymbol) {
+    return undefined;
+  }
   const byValue = (a: T, b: T) =>
     new BigNumber(b.fiatValueUsd).comparedTo(a.fiatValueUsd) ?? 0;
-  // One asset's amounts compare where no value is known
   const byAmount = (a: T, b: T) =>
     new BigNumber(b.amount).comparedTo(a.amount) ?? 0;
-  const pickAmong = (candidates: T[]) => {
-    const same = collateralSymbol
-      ? candidates
-          .filter((item) =>
-            isSameLoanAsset(item.token.symbol, collateralSymbol),
-          )
-          .toSorted((a, b) => byValue(a, b) || byAmount(a, b))
-      : [];
-    return same[0] ?? candidates.toSorted(byValue)[0];
-  };
-  const onMarketNetwork = marketNetworkId
-    ? pickAmong(tokens.filter((item) => item.networkId === marketNetworkId))
-    : undefined;
-  return onMarketNetwork ?? pickAmong(tokens);
+  const scoped = marketNetworkId
+    ? tokens.filter((item) => item.networkId === marketNetworkId)
+    : tokens;
+  return scoped
+    .filter((item) => isSameLoanAsset(item.token.symbol, collateralSymbol))
+    .toSorted((a, b) => byValue(a, b) || byAmount(a, b))[0];
 }
 
 // ---------- What a press runs ----------
