@@ -414,6 +414,43 @@ describe('usePerpLiquidationMapLiveData', () => {
     await settle();
   });
 
+  it('clears retained map when endpoint or coin changes while hidden without fetching', async () => {
+    const { result, rerender } = renderLive();
+    await settle();
+    expect(result.current.status).toBe('ready');
+    expect(mockFetchData).toHaveBeenCalledTimes(1);
+
+    const nextEndpoint = 'https://other-utility.onekey-test.test';
+    rerender({ ...PROPS, isVisible: false, endpoint: nextEndpoint });
+    expect(result.current).toEqual({ status: 'idle' });
+    await advance(60 * 60_000);
+    expect(mockFetchData).toHaveBeenCalledTimes(1);
+    expect(jest.getTimerCount()).toBe(0);
+
+    rerender({ ...PROPS, endpoint: nextEndpoint });
+    expect(mockFetchData).toHaveBeenCalledTimes(2);
+    await settle();
+    expect(result.current.status).toBe('ready');
+    expect(result.current.coin).toBe('BTC');
+
+    rerender({
+      ...PROPS,
+      isVisible: false,
+      endpoint: nextEndpoint,
+      coin: 'ETH',
+    });
+    expect(result.current).toEqual({ status: 'idle' });
+    await advance(60 * 60_000);
+    expect(mockFetchData).toHaveBeenCalledTimes(2);
+    expect(jest.getTimerCount()).toBe(0);
+
+    rerender({ ...PROPS, endpoint: nextEndpoint, coin: 'ETH' });
+    expect(mockFetchData).toHaveBeenCalledTimes(3);
+    await settle();
+    expect(result.current.status).toBe('ready');
+    expect(result.current.coin).toBe('ETH');
+  });
+
   it('starts once its chart is shown when mounted hidden', async () => {
     const { result, rerender } = renderLive({ isVisible: false });
     await advance(60 * 60_000);

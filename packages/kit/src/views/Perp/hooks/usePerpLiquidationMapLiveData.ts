@@ -163,9 +163,22 @@ export function usePerpLiquidationMapLiveData({
       setState({ data: IDLE });
       return undefined;
     }
-    // A hidden chart keeps its map, asks for nothing and sets no timer. Shown
-    // again, the read below is sent only if its snapshot is due to be replaced.
-    if (!isVisible) return undefined;
+    // A hidden chart keeps its current map only while its coin and endpoint
+    // stay the same; otherwise clear stale data without starting a request or
+    // timer. Shown again, the read below runs only if needed.
+    if (!isVisible) {
+      setState((current) => {
+        if (
+          current.endpoint === endpoint &&
+          current.data.coin === coin &&
+          current.data.status === 'ready'
+        ) {
+          return current;
+        }
+        return current.data === IDLE ? current : { data: IDLE };
+      });
+      return undefined;
+    }
     let isStopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let failures = 0;

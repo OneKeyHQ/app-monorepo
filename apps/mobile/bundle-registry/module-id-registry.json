@@ -29909,6 +29909,7 @@
     "packages/shared/types/hardwareUi.ts": 2870,
     "packages/shared/types/history.ts": 22460,
     "packages/shared/types/hyperliquid/index.ts": 1322,
+    "packages/shared/types/hyperliquid/liquidationMap.ts": 22398,
     "packages/shared/types/hyperliquid/perp.constants.ts": 13405,
     "packages/shared/types/hyperliquid/sdk.ts": 10735,
     "packages/shared/types/hyperliquid/types.ts": 15988,
