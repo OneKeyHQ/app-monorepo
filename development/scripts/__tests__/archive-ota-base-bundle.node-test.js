@@ -1261,6 +1261,47 @@ test('archiveMobileBase rejects live publication without a matching release appr
     });
     assert.equal(res.pushed, true);
     assert.equal(registryPushCalled, true);
+
+    // 8. Cross-form project identifiers (@owner/slug in approval + UUID in expectedProject, or vice versa)
+    // succeed when the same EAS build record owns both, and fail when the UUID belongs to a different project.
+    const projectUuid = '640c3c38-d160-48c3-b4a3-40d4fc8aeb08';
+    const easWithUuid = makeEasRecord({
+      project: {
+        id: projectUuid,
+        slug: 'onekey-wallet',
+        fullName: '@onekeyhq/onekey-wallet',
+      },
+    });
+    const crossFormOk = archiveMobileBase({
+      platform: 'ios',
+      appVersion: '6.9.0',
+      buildId: 'eas-build-store-001',
+      sourceCommit: VALID_COMMIT,
+      buildNumber: '2026122001',
+      expectedProject: projectUuid,
+      artifactPath: ipaPath,
+      approvalRecord: validApproval, // @onekeyhq/onekey-wallet
+      easBuildRecord: easWithUuid,
+      dryRun: true,
+    });
+    assert.equal(crossFormOk.dryRun, true);
+
+    assert.throws(
+      () =>
+        archiveMobileBase({
+          platform: 'ios',
+          appVersion: '6.9.0',
+          buildId: 'eas-build-store-001',
+          sourceCommit: VALID_COMMIT,
+          buildNumber: '2026122001',
+          expectedProject: '11111111-1111-1111-1111-111111111111',
+          artifactPath: ipaPath,
+          approvalRecord: validApproval,
+          easBuildRecord: easWithUuid,
+          dryRun: true,
+        }),
+      /EAS build eas-build-store-001 project mismatch/,
+    );
   }));
 
 test('verifyMobileApprovalProvenance rejects v* tags, hotfix/*, direct unreviewed pushes, self/stale/dismissed reviews, and passes on merged PR with independent human approval', () => {

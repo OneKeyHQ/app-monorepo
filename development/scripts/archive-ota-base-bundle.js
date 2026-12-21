@@ -114,6 +114,7 @@ function validateEasBuildRecord(
     sourceCommit,
     buildNumber = '',
     expectedProject = '',
+    requiredProjects = [],
     allowLocalArtifactOnly = false,
   },
 ) {
@@ -182,16 +183,24 @@ function validateEasBuildRecord(
     );
   }
 
-  const trimmedExpectedProject =
-    typeof expectedProject === 'string' ? expectedProject.trim() : '';
-  if (
-    trimmedExpectedProject &&
-    !QUALIFIED_EAS_PROJECT_RE.test(trimmedExpectedProject) &&
-    !EAS_PROJECT_UUID_RE.test(trimmedExpectedProject)
-  ) {
-    throw new Error(
-      `Invalid --expected-project "${trimmedExpectedProject}": must be an owner-qualified fullName (@owner/slug) or Expo project UUID (bare slugs are rejected)`,
-    );
+  const normalizedRequired = [
+    ...(Array.isArray(requiredProjects) ? requiredProjects : []),
+    ...(typeof expectedProject === 'string' && expectedProject.trim()
+      ? [expectedProject]
+      : []),
+  ]
+    .map((p) => String(p || '').trim())
+    .filter((p) => p.length > 0);
+  const uniqueRequired = [...new Set(normalizedRequired)];
+  for (const reqProj of uniqueRequired) {
+    if (
+      !QUALIFIED_EAS_PROJECT_RE.test(reqProj) &&
+      !EAS_PROJECT_UUID_RE.test(reqProj)
+    ) {
+      throw new Error(
+        `Invalid --expected-project "${reqProj}": must be an owner-qualified fullName (@owner/slug) or Expo project UUID (bare slugs are rejected)`,
+      );
+    }
   }
   const projectCandidates = [
     record.project?.fullName,
@@ -200,17 +209,24 @@ function validateEasBuildRecord(
   ]
     .filter((v) => typeof v === 'string' && v.trim().length > 0)
     .map((v) => v.trim());
-  const allowedProjects = trimmedExpectedProject
-    ? [trimmedExpectedProject]
-    : DEFAULT_TRUSTED_EAS_PROJECTS;
-  const allowedLower = new Set(allowedProjects.map((p) => p.toLowerCase()));
-  if (
-    allowedProjects.length > 0 &&
-    !projectCandidates.some((c) => allowedLower.has(c.toLowerCase()))
-  ) {
-    throw new Error(
-      `EAS build ${actualId} project mismatch: expected one of [${allowedProjects.join(', ')}], got [${projectCandidates.join(', ')}]`,
+  const candidateLower = new Set(projectCandidates.map((c) => c.toLowerCase()));
+  if (uniqueRequired.length > 0) {
+    for (const reqProj of uniqueRequired) {
+      if (!candidateLower.has(reqProj.toLowerCase())) {
+        throw new Error(
+          `EAS build ${actualId} project mismatch: expected "${reqProj}", got [${projectCandidates.join(', ')}]`,
+        );
+      }
+    }
+  } else if (DEFAULT_TRUSTED_EAS_PROJECTS.length > 0) {
+    const allowedLower = new Set(
+      DEFAULT_TRUSTED_EAS_PROJECTS.map((p) => p.toLowerCase()),
     );
+    if (!projectCandidates.some((c) => allowedLower.has(c.toLowerCase()))) {
+      throw new Error(
+        `EAS build ${actualId} project mismatch: expected one of [${DEFAULT_TRUSTED_EAS_PROJECTS.join(', ')}], got [${projectCandidates.join(', ')}]`,
+      );
+    }
   }
 
   const buildUrl = String(record.artifacts?.buildUrl || '').trim();
@@ -710,17 +726,34 @@ function validateMobileReleaseApprovalRecord(
       `Mobile release approval project "${recProject}" must be owner-qualified (@owner/slug) or a project UUID`,
     );
   }
-  const allowedProjects = expectedProject
-    ? [String(expectedProject).trim()]
-    : DEFAULT_TRUSTED_EAS_PROJECTS;
-  const allowedLower = new Set(allowedProjects.map((p) => p.toLowerCase()));
-  if (
-    allowedProjects.length > 0 &&
-    !allowedLower.has(recProject.toLowerCase())
-  ) {
-    throw new Error(
-      `Mobile release approval project mismatch: expected one of [${allowedProjects.join(', ')}], got "${recProject}"`,
+  const trimmedExpectedProject = String(expectedProject || '').trim();
+  if (trimmedExpectedProject) {
+    if (!isQualifiedOrUuidEasProject(trimmedExpectedProject)) {
+      throw new Error(
+        `Invalid --expected-project "${trimmedExpectedProject}": must be an owner-qualified fullName (@owner/slug) or Expo project UUID (bare slugs are rejected)`,
+      );
+    }
+    const recIsUuid = EAS_PROJECT_UUID_RE.test(recProject);
+    const expectedIsUuid = EAS_PROJECT_UUID_RE.test(trimmedExpectedProject);
+    // Same-form identifiers must match directly; cross-form (@owner/slug vs UUID)
+    // identifiers are cross-verified against the same EAS build record.
+    if (
+      recIsUuid === expectedIsUuid &&
+      recProject.toLowerCase() !== trimmedExpectedProject.toLowerCase()
+    ) {
+      throw new Error(
+        `Mobile release approval project mismatch: expected "${trimmedExpectedProject}", got "${recProject}"`,
+      );
+    }
+  } else if (DEFAULT_TRUSTED_EAS_PROJECTS.length > 0) {
+    const allowedLower = new Set(
+      DEFAULT_TRUSTED_EAS_PROJECTS.map((p) => p.toLowerCase()),
     );
+    if (!allowedLower.has(recProject.toLowerCase())) {
+      throw new Error(
+        `Mobile release approval project mismatch: expected one of [${DEFAULT_TRUSTED_EAS_PROJECTS.join(', ')}], got "${recProject}"`,
+      );
+    }
   }
   const recCommit = String(approval.sourceCommit || '')
     .trim()
@@ -830,15 +863,19 @@ function archiveMobileBase({
   const record =
     easBuildRecord ||
     fetchEasBuildRecord({ buildId, easCliPath, execFileSyncImpl });
+  const requiredProjects = [
+    ...(verifiedApproval ? [verifiedApproval.project] : []),
+    ...(typeof expectedProject === 'string' && expectedProject.trim()
+      ? [expectedProject.trim()]
+      : []),
+  ];
   const verified = validateEasBuildRecord(record, {
     platform,
     appVersion,
     buildId,
     sourceCommit,
     buildNumber: verifiedApproval?.buildNumber || buildNumber,
-    expectedProject: verifiedApproval
-      ? verifiedApproval.project
-      : expectedProject,
+    requiredProjects,
     allowLocalArtifactOnly: Boolean(artifactPath),
   });
   const tmpDir = fs.mkdtempSync(
