@@ -177,12 +177,16 @@ function findWhatIfLine(
   );
 }
 
-function reportPrice(result: IRenderedMap, price: number) {
+function reportPrice(
+  result: IRenderedMap,
+  price: number,
+  source: 'history' | 'realtime' = 'realtime',
+) {
   act(() => {
     result.current.onPriceUpdate?.({
       price,
       receivedAt: Date.now(),
-      source: 'realtime',
+      source,
       timestamp: Date.now(),
     });
   });
@@ -727,6 +731,17 @@ describe('usePerpsNativeChartLiquidationMap', () => {
       expect(whatIfTitle(result)).toContain('→ $90K shorts liquidated · 9 pos');
     },
   );
+
+  it('leaves out a close the chart loaded from history while the map was off', async () => {
+    const { result, setMapOn } = await renderCrossing(CROSSINGS[1]);
+    setMapOn(false);
+    // A date range far back: the last candle there closed above all three
+    // short ranges. Then the live price again.
+    reportPrice(result, 50_410, 'history');
+    reportPrice(result, 50_000);
+    setMapOn(true);
+    expect(whatIfTitle(result)).toContain('→ $90K shorts liquidated · 9 pos');
+  });
 
   it('keeps its map, and what the price went through, while its chart is hidden', async () => {
     mockSettings = { whatIf: true };

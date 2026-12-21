@@ -188,6 +188,7 @@ export function usePerpsNativeChartLiquidationMap(
   const handlePriceUpdate = useCallback(
     ({
       price,
+      source: priceSource,
     }: Pick<ITradingViewNativePriceUpdateData, 'price'> &
       Partial<ITradingViewNativePriceUpdateData>) => {
       if (!Number.isFinite(price) || price <= 0) return;
@@ -227,7 +228,9 @@ export function usePerpsNativeChartLiquidationMap(
           });
           return range === base ? current : range;
         });
-      } else if (unseen?.coin === coin) {
+      } else if (unseen?.coin === coin && priceSource === 'realtime') {
+        // Only a price of the live feed: the close the chart loads with a date
+        // range far back is an old one, from before the snapshot.
         unseen.prices = [
           Math.min(price, ...unseen.prices),
           Math.max(price, ...unseen.prices),
