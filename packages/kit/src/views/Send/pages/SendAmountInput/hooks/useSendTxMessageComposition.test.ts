@@ -18,7 +18,9 @@ const env = platformEnv as { isNativeIOS: boolean };
 const mockDismissKeyboard = jest.mocked(dismissKeyboard);
 
 function renderFocusedInput() {
-  const hook = renderHook(() => useSendTxMessageComposition());
+  const hook = renderHook(() =>
+    useSendTxMessageComposition({ isMessageUsed: true }),
+  );
   act(() => hook.result.current.inputProps?.onFocus());
   return hook;
 }
@@ -35,7 +37,9 @@ describe('useSendTxMessageComposition', () => {
   });
 
   it('takes the message as composing only while its input is focused', () => {
-    const { result } = renderHook(() => useSendTxMessageComposition());
+    const { result } = renderHook(() =>
+      useSendTxMessageComposition({ isMessageUsed: true }),
+    );
     expect(result.current.isComposing).toBe(false);
 
     act(() => result.current.inputProps?.onFocus());
@@ -47,7 +51,9 @@ describe('useSendTxMessageComposition', () => {
 
   it('never takes the message as composing off iOS', async () => {
     env.isNativeIOS = false;
-    const { result } = renderHook(() => useSendTxMessageComposition());
+    const { result } = renderHook(() =>
+      useSendTxMessageComposition({ isMessageUsed: true }),
+    );
     expect(result.current.inputProps).toBeUndefined();
 
     // A U+2006 here was pasted, and is sent as it is.
@@ -118,6 +124,25 @@ describe('useSendTxMessageComposition', () => {
 
     await expect(committed).resolves.toBe(true);
     expect(message).toBe('0x666');
+  });
+
+  it('lets a send through while the message field is hidden', async () => {
+    // Private Send hides the field, which stays mounted and can stay focused.
+    const { result, rerender } = renderHook(
+      (props: { isMessageUsed: boolean }) => useSendTxMessageComposition(props),
+      { initialProps: { isMessageUsed: true } },
+    );
+    act(() => result.current.inputProps?.onFocus());
+    rerender({ isMessageUsed: false });
+
+    // No commit removes a pasted U+2006, and this message is not sent.
+    const committed = result.current.commitComposition(
+      () => '0x70a0\u20068231',
+    );
+    await jest.advanceTimersByTimeAsync(1000);
+
+    await expect(committed).resolves.toBe(true);
+    expect(mockDismissKeyboard).not.toHaveBeenCalled();
   });
 
   it('leaves the keyboard up when nothing is left to commit', async () => {

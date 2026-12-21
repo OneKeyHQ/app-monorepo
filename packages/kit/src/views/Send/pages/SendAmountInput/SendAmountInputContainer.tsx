@@ -3211,12 +3211,24 @@ function SendAmountInputContainer({
   const currentSelectedUtxoKeys = currentSelectedUtxoInfo?.keys;
   const currentUtxoSelectionStrategy = currentSelectedUtxoInfo?.strategy;
 
+  const displayTxMessageForm = useMemo(() => {
+    if (starknetPrivacyKind || sendMode !== ESendMode.PUBLIC) return false;
+    if (!tokenInfo?.isNative) return false;
+    return settings.isCustomTxMessageEnabled && !!vaultSettings?.withTxMessage;
+  }, [
+    starknetPrivacyKind,
+    sendMode,
+    settings.isCustomTxMessageEnabled,
+    tokenInfo?.isNative,
+    vaultSettings?.withTxMessage,
+  ]);
+
   // Handle hex data for EVM chains
   const {
     isComposing: isTxMessageComposing,
     inputProps: txMessageCompositionInputProps,
     commitComposition: commitTxMessageComposition,
-  } = useSendTxMessageComposition();
+  } = useSendTxMessageComposition({ isMessageUsed: displayTxMessageForm });
   const parsedTxMessage = useMemo(
     () =>
       parseSendTxMessage({
@@ -3229,18 +3241,6 @@ function SendAmountInputContainer({
   const isHexTxMessage = parsedTxMessage.format === ESendTxMessageFormat.Hex;
   const isInvalidHexTxMessage =
     parsedTxMessage.format === ESendTxMessageFormat.InvalidHex;
-
-  const displayTxMessageForm = useMemo(() => {
-    if (starknetPrivacyKind || sendMode !== ESendMode.PUBLIC) return false;
-    if (!tokenInfo?.isNative) return false;
-    return settings.isCustomTxMessageEnabled && !!vaultSettings?.withTxMessage;
-  }, [
-    starknetPrivacyKind,
-    sendMode,
-    settings.isCustomTxMessageEnabled,
-    tokenInfo?.isNative,
-    vaultSettings?.withTxMessage,
-  ]);
 
   const validateTxMessage = useCallback(
     (value: string) => {

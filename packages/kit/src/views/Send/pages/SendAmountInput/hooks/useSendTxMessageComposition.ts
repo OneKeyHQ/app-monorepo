@@ -15,9 +15,16 @@ const COMMIT_POLL_MS = 16;
 // loses focus, and React Native reports it no differently from committed text.
 // So the message may still be composing only while its input is focused on
 // iOS; anywhere else it is what the user entered.
-export function useSendTxMessageComposition() {
+export function useSendTxMessageComposition({
+  isMessageUsed,
+}: {
+  // False while the field is hidden: its message is not sent then.
+  isMessageUsed: boolean;
+}) {
   const [isComposing, setIsComposing] = useState(false);
   const isComposingRef = useRef(false);
+  const isMessageUsedRef = useRef(isMessageUsed);
+  isMessageUsedRef.current = isMessageUsed;
 
   const inputProps = useMemo(() => {
     if (!platformEnv.isNativeIOS) return undefined;
@@ -37,6 +44,9 @@ export function useSendTxMessageComposition() {
   // Resolves false when the message did not commit to what it read as while
   // composing; the input is blurred by then and shows what it does hold.
   const commitComposition = useCallback(async (getMessage: () => string) => {
+    // A hidden field stays mounted and can stay focused. Its message is not
+    // sent, so there is nothing to commit or to hold the send back for.
+    if (!isMessageUsedRef.current) return true;
     if (!isComposingRef.current) return true;
     const committedText = getSendTxMessageCommittedText(getMessage());
     if (getMessage() === committedText) return true;
