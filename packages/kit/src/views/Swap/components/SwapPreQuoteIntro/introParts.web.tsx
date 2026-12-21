@@ -61,9 +61,8 @@ function useAwayFromSwap(onLeave: () => void) {
   return away;
 }
 
-// The cards whose demo has played since the app started. A card is gone while
-// another tab inside the trade page is open, so it cannot remember this itself.
-const playedCards = new Set<string>();
+// Remember playback across remounts when switching tabs within Trade.
+let hasPlayed = false;
 
 // The demo's runs and the features under it. The demo plays by itself the
 // first time its card opens (`playsFirst`), and on each return from another of
@@ -79,10 +78,10 @@ const playedCards = new Set<string>();
 // moment, and for a while after it is left. Then a run it stopped starts again
 // from its start, while after a run has ended the demo goes back to its last
 // moment.
-export function useIntroRuns(card: 'swap' | 'twap', playsFirst: boolean) {
+export function useIntroRuns(playsFirst: boolean) {
   const reduced = usePrefersReducedMotion();
   // Read as the card mounts; later runs go through `replay`.
-  const [autoPlay] = useState(() => playsFirst && !playedCards.has(card));
+  const [autoPlay] = useState(() => playsFirst && !hasPlayed);
   const [{ replay, entering }, setRun] = useState({
     replay: 0,
     entering: true,
@@ -154,11 +153,13 @@ export function useIntroRuns(card: 'swap' | 'twap', playsFirst: boolean) {
     // anyone sees it, as the app opens on another tab inside the trade page or
     // loads the trade page ahead of time.
     const timer = setTimeout(
-      () => playedCards.add(card),
+      () => {
+        hasPlayed = true;
+      },
       entering ? ENTER_PAUSE_MS : 0,
     );
     return () => clearTimeout(timer);
-  }, [card, entering, held, playing]);
+  }, [entering, held, playing]);
   return {
     autoPlay,
     replay,
@@ -183,40 +184,6 @@ export interface IIntroFeature {
   // A full sentence that says what the title means. It takes the title's place,
   // so it has to make sense without it.
   desc: string;
-}
-
-// In the order the TWAP demo tells them.
-export function useTwapFeatures(): IIntroFeature[] {
-  const intl = useIntl();
-  return [
-    {
-      icon: 'SplitSolid',
-      title: intl.formatMessage({
-        id: ETranslations.swap_twap_intro_feature_split__title,
-      }),
-      desc: intl.formatMessage({
-        id: ETranslations.swap_twap_intro_feature_split__desc,
-      }),
-    },
-    {
-      icon: 'ClockTimeHistorySolid',
-      title: intl.formatMessage({
-        id: ETranslations.swap_twap_intro_feature_schedule__title,
-      }),
-      desc: intl.formatMessage({
-        id: ETranslations.swap_twap_intro_feature_schedule__desc,
-      }),
-    },
-    {
-      icon: 'ShieldCheckDoneSolid',
-      title: intl.formatMessage({
-        id: ETranslations.swap_twap_price_protection__title,
-      }),
-      desc: intl.formatMessage({
-        id: ETranslations.swap_twap_intro_feature_protection__desc,
-      }),
-    },
-  ];
 }
 
 // In the order the Swap demo tells them.

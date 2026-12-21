@@ -87,6 +87,7 @@ const mockSetSelectedPanelId = jest.fn<void, [string]>();
 let mockPendingActiveSource: ITradingViewNativeSource | undefined;
 const mockReferenceLineAction = jest.fn();
 const mockPriceSelect = jest.fn();
+const mockLiquidationMapHook = jest.fn<void, [{ coin: string }, boolean?]>();
 const mockLiquidationMapPriceUpdate = jest.fn();
 const mockLiquidationMapHover = jest.fn();
 const mockLiquidationMapCard = jest.fn();
@@ -468,14 +469,19 @@ jest.mock('./PerpLiquidationMapCard', () => ({
 }));
 
 jest.mock('../hooks/usePerpsNativeChartLiquidationMap', () => ({
-  usePerpsNativeChartLiquidationMap: () => ({
-    card: mockLiquidationMapCardProps,
-    chartComponents: [mockLiquidationMap],
-    onLiquidationMapHover: mockLiquidationMapHover,
-    onPriceUpdate: mockLiquidationMapPriceUpdate,
-    onWhatIfLineAction: mockWhatIfLineAction,
-    whatIfLineId: mockWhatIfLineId,
-  }),
+  usePerpsNativeChartLiquidationMap: (
+    ...args: Parameters<typeof mockLiquidationMapHook>
+  ) => {
+    mockLiquidationMapHook(...args);
+    return {
+      card: mockLiquidationMapCardProps,
+      chartComponents: [mockLiquidationMap],
+      onLiquidationMapHover: mockLiquidationMapHover,
+      onPriceUpdate: mockLiquidationMapPriceUpdate,
+      onWhatIfLineAction: mockWhatIfLineAction,
+      whatIfLineId: mockWhatIfLineId,
+    };
+  },
 }));
 
 jest.mock('../hooks/usePerpsChartOrderMenu', () => ({
@@ -1324,6 +1330,19 @@ describe('split view', () => {
     );
   });
 
+  it('refreshes the liquidation map of a panel only while the chart is on screen', () => {
+    const shownTo = (coin: string) =>
+      mockLiquidationMapHook.mock.calls.findLast(
+        ([instrument]) => instrument.coin === coin,
+      )?.[1];
+    const view = render(<PerpCandles isVisible={false} />);
+    // Behind another workspace view.
+    expect(['BTC', 'ETH'].map(shownTo)).toEqual([false, false]);
+
+    view.rerender(<PerpCandles isVisible />);
+    expect(['BTC', 'ETH'].map(shownTo)).toEqual([true, true]);
+  });
+
   it('aligns the trigger distance with its label when the column wraps and moves back', () => {
     const { PerpLiquidationMapCard } = jest.requireActual<
       typeof import('./PerpLiquidationMapCard')
@@ -1389,21 +1408,34 @@ describe('split view', () => {
     }
   });
 
-  it('leaves the liquidation map out of the native layout chart', () => {
-    const nativePlatform = jest.replaceProperty(platformEnv, 'isNative', true);
-    try {
-      renderTradingViewCandles();
-      const chart = getChartProps('BTC');
-      expect(chart).toBeDefined();
-      expect(chart?.chartComponents).not.toContain(mockLiquidationMap);
-      expect(chart?.onPriceUpdate).toBeUndefined();
-      expect(chart?.nativeChartSettingsExtraSections).toBeUndefined();
-      expect(chart?.onLiquidationMapHover).toBeUndefined();
-      expect(mockLiquidationMapCard).not.toHaveBeenCalled();
-    } finally {
-      nativePlatform.restore();
-    }
-  });
+  it.each([
+    { layout: 'phone app', gtMd: false, isNative: true },
+    { layout: 'tablet app', gtMd: true, isNative: true },
+    // Mobile web, or a small web, extension or desktop window.
+    { layout: 'mobile', gtMd: false, isNative: false },
+  ] as const)(
+    'leaves the liquidation map out of every other layout ($layout)',
+    ({ gtMd, isNative }) => {
+      const nativePlatform = jest.replaceProperty(
+        platformEnv,
+        'isNative',
+        isNative,
+      );
+      mockGtMd = gtMd;
+      try {
+        renderTradingViewCandles();
+        const chart = getChartProps('BTC');
+        expect(chart).toBeDefined();
+        expect(chart?.chartComponents).not.toContain(mockLiquidationMap);
+        expect(chart?.onPriceUpdate).toBeUndefined();
+        expect(chart?.nativeChartSettingsExtraSections).toBeUndefined();
+        expect(chart?.onLiquidationMapHover).toBeUndefined();
+        expect(mockLiquidationMapCard).not.toHaveBeenCalled();
+      } finally {
+        nativePlatform.restore();
+      }
+    },
+  );
 
   describe('a panel of the floating window', () => {
     function renderPanel(isInFloatingWindow: boolean) {

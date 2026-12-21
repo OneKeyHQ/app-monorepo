@@ -149,6 +149,11 @@ import {
   swapTokenFetchingAtom,
   swapTokenListRequestsAtom,
   swapTokenMapAtom,
+  swapTwapPriceProtectionConfirmedAtom,
+  swapTwapPriceProtectionEditedAtom,
+  swapTwapPriceProtectionPercentAtom,
+  swapTwapProtectionDraftAtom,
+  swapTwapProtectionRateAtom,
   swapTypeSwitchAtom,
   useSwapAllNetworkTokenListMapAtom,
   useSwapBalanceDisplayCacheAtom,
@@ -1806,6 +1811,44 @@ describe('useSwapActions', () => {
       },
     );
   });
+
+  it.each([true, false])(
+    'clears draft, locked rate and confirmation on TWAP prefill (edited: %s)',
+    (edited) => {
+      const { store, Wrapper } = createWrapperWithStore((current) => {
+        current.set(swapTwapProtectionDraftAtom(), {
+          field: 'rate',
+          pairKey: 'pair',
+          text: '1200',
+          toIsBase: false,
+        });
+        current.set(swapTwapProtectionRateAtom(), {
+          pairKey: 'pair',
+          rate: '1200',
+          toIsBase: false,
+        });
+        current.set(swapTwapPriceProtectionConfirmedAtom(), {
+          orderKey: 'order',
+          maxPercent: 40,
+        });
+        current.set(swapTwapPriceProtectionEditedAtom(), !edited);
+      });
+      const { result } = renderHook(() => useSwapActions().current, {
+        wrapper: Wrapper,
+      });
+      act(() => {
+        result.current.applyTwapProtectionPrefill({
+          priceProtectionPercent: 10,
+          priceProtectionEdited: edited,
+        });
+      });
+      expect(store.get(swapTwapProtectionDraftAtom())).toBeUndefined();
+      expect(store.get(swapTwapProtectionRateAtom())).toBeUndefined();
+      expect(store.get(swapTwapPriceProtectionConfirmedAtom())).toBeUndefined();
+      expect(store.get(swapTwapPriceProtectionEditedAtom())).toBe(edited);
+      expect(store.get(swapTwapPriceProtectionPercentAtom())).toBe(10);
+    },
+  );
 
   it('quotes the raw amount while keeping the user-entered amount in the request scope', async () => {
     const scaledToken = { ...ethToken, balanceMultiplier: '2' };
@@ -13391,6 +13434,57 @@ describe('TWAP tab transitions', () => {
       );
     });
     expect(store.get(swapSelectFromTokenAtom())).toEqual(ethToken);
+    expect(store.get(swapSelectToTokenAtom())).toEqual(uniToken);
+  });
+});
+
+describe('TWAP form tokens', () => {
+  const daiToken: ISwapToken = {
+    ...uniToken,
+    contractAddress: '0xdai',
+    symbol: 'DAI',
+  };
+  const setupTwap = () => {
+    const { store, Wrapper } = createWrapperWithStore((currentStore) => {
+      currentStore.set(swapTypeSwitchAtom(), ESwapTabSwitchType.TWAP);
+      currentStore.set(swapSelectFromTokenAtom(), ethToken);
+      currentStore.set(swapSelectToTokenAtom(), uniToken);
+    });
+    const { result } = renderHook(() => useSwapActions().current, {
+      wrapper: Wrapper,
+    });
+    return { store, result };
+  };
+
+  it.each([
+    { token: bnbToken, network: 'a network Swap lists without TWAP' },
+    { token: btcToken, network: 'a network missing from the Swap list' },
+  ])(
+    'keeps the pair when asked to sell a token on $network',
+    async ({ token }) => {
+      const { store, result } = setupTwap();
+      await act(async () => {
+        await result.current.selectFromToken(token);
+      });
+      expect(store.get(swapSelectFromTokenAtom())).toEqual(ethToken);
+      expect(store.get(swapSelectToTokenAtom())).toEqual(uniToken);
+    },
+  );
+
+  it.each([
+    { source: 'an empty list', networks: [] },
+    { source: 'a cache without TWAP flags', networks: [evmSwapNetwork] },
+    {
+      source: 'a supported network',
+      networks: [{ ...evmSwapNetwork, supportTwap: true }],
+    },
+  ])('accepts a sell token with $source', async ({ networks }) => {
+    const { store, result } = setupTwap();
+    await act(async () => {
+      store.set(swapNetworks(), networks);
+      await result.current.selectFromToken(daiToken);
+    });
+    expect(store.get(swapSelectFromTokenAtom())).toEqual(daiToken);
     expect(store.get(swapSelectToTokenAtom())).toEqual(uniToken);
   });
 });

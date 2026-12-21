@@ -1,17 +1,11 @@
 import { memo, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
-import { YStack } from '@onekeyhq/components';
-import type { IYStackProps } from '@onekeyhq/components';
-
-import { SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE } from '../../utils/swapDesktopCardShadow';
-
 import { usePrefersReducedMotion } from './introParts.web';
 import { useStageSize } from './introStage.web';
 import { SwapFlowIntro } from './SwapFlowIntro.web';
-import { TwapChartIntro } from './TwapChartIntro.web';
 
-import type { ISwapPreQuoteIntroProps, ITwapPreQuoteIntroProps } from './types';
+import type { ISwapPreQuoteIntroProps } from './types';
 
 // The quotes come in from above and push the intro down and out, in one quick
 // move over the same distance. The intro is all but gone before the quotes
@@ -41,8 +35,6 @@ const LEAVING_STYLE = {
   inset: 0,
 } as const;
 
-type IFindPanel = (layer: HTMLElement) => Element | null;
-
 // Moves the intro out as the quotes come in, and back in as they go.
 function useIntroPush({
   host,
@@ -50,7 +42,6 @@ function useIntroPush({
   comesBack,
   leaving,
   onLeft,
-  findPanel,
 }: {
   // The element that moves, and its height.
   host: HTMLElement | null;
@@ -58,7 +49,6 @@ function useIntroPush({
   comesBack: boolean;
   leaving: boolean;
   onLeft: () => void;
-  findPanel: IFindPanel;
 }) {
   const reduced = usePrefersReducedMotion();
   // The push out, forwards as the intro leaves and backwards as it comes back.
@@ -105,7 +95,7 @@ function useIntroPush({
       return;
     }
     const layer = host?.parentElement;
-    const panel = layer ? findPanel(layer) : null;
+    const panel = layer?.parentElement;
     if (!host || !(panel instanceof HTMLElement) || reduced) {
       onLeft();
       return;
@@ -137,7 +127,7 @@ function useIntroPush({
       // intro in full.
       onLeft();
     }
-  }, [findPanel, host, leaving, onLeft, pushOut, reduced]);
+  }, [host, leaving, onLeft, pushOut, reduced]);
   // After the effect above, which would take it for a push out to turn around.
   useLayoutEffect(() => {
     if (host && comesBack && !reduced) {
@@ -150,19 +140,17 @@ function PushedLayer({
   autoPlay,
   leaving,
   onLeft,
-  findPanel,
   children,
 }: {
   autoPlay: boolean;
   leaving: boolean;
   onLeft: () => void;
-  findPanel: IFindPanel;
   children: ReactNode;
 }) {
   const { host, setHost, height } = useStageSize();
   // Read as the card mounts: it takes over from quotes when it does not play.
   const [comesBack] = useState(!autoPlay);
-  useIntroPush({ host, height, comesBack, leaving, onLeft, findPanel });
+  useIntroPush({ host, height, comesBack, leaving, onLeft });
   return (
     <div style={leaving ? LEAVING_STYLE : FILL_STYLE} inert={leaving}>
       <div
@@ -201,54 +189,13 @@ export function usePushedIntro(shown: boolean) {
 
 // The Swap & Bridge provider panel before there is a quote; the panel draws
 // the frame around it, the one the form has.
-const findProviderPanel: IFindPanel = (layer) => layer.parentElement;
-
 export const SwapPreQuoteIntro = memo(function SwapPreQuoteIntro({
   shown,
 }: ISwapPreQuoteIntroProps) {
   const { mounted, ...push } = usePushedIntro(shown);
   return mounted ? (
-    <PushedLayer {...push} findPanel={findProviderPanel}>
+    <PushedLayer {...push}>
       <SwapFlowIntro autoPlay={push.autoPlay} />
     </PushedLayer>
-  ) : null;
-});
-
-// The right column of the desktop TWAP tab before there is an amount, when
-// there are no orders to list. It has a frame of its own, the one the form
-// has; the schedule that takes its place comes right before it, in its own.
-const findSchedule: IFindPanel = (layer) =>
-  layer.parentElement?.previousElementSibling ?? null;
-const TWAP_FRAME: IYStackProps = {
-  borderColor: '$borderSubdued',
-  '$platform-web': SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,
-};
-// Leaves the schedule's frame to be seen, and keeps the room of its own border.
-const TWAP_FRAME_LEAVING: IYStackProps = {
-  position: 'absolute',
-  top: 0,
-  right: 0,
-  bottom: 0,
-  left: 0,
-  borderColor: '$transparent',
-  pointerEvents: 'none',
-};
-
-export const TwapPreQuoteIntro = memo(function TwapPreQuoteIntro({
-  shown,
-  ...order
-}: ITwapPreQuoteIntroProps) {
-  const { mounted, ...push } = usePushedIntro(shown);
-  return mounted ? (
-    <YStack
-      testID="swap-twap-intro-panel"
-      borderRadius="$6"
-      borderWidth={1}
-      {...(push.leaving ? TWAP_FRAME_LEAVING : TWAP_FRAME)}
-    >
-      <PushedLayer {...push} findPanel={findSchedule}>
-        <TwapChartIntro autoPlay={push.autoPlay} {...order} />
-      </PushedLayer>
-    </YStack>
   ) : null;
 });

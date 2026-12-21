@@ -7,6 +7,7 @@ import enMessages from '@onekeyhq/shared/src/locale/json/en_US.json';
 import frMessages from '@onekeyhq/shared/src/locale/json/fr_FR.json';
 import zhMessages from '@onekeyhq/shared/src/locale/json/zh_CN.json';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
+import { applySwapTwapTerms } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import {
   ESwapTwapOrderStatus,
   ESwapTwapPartStatus,
@@ -14,18 +15,19 @@ import {
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import type {
   ISwapTwapLocalOrder,
+  ISwapTwapOrderState,
   ISwapTwapQuoteResult,
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import {
-  buildTwapSchedulePreviewRows,
   evaluateTwapNextPartWarning,
   formatTwapAtomAmount,
   formatTwapAveragePrice,
   formatTwapCurrentRate,
   formatTwapDuration,
   formatTwapNextPartCountdown,
+  formatTwapNextPartWarning,
   formatTwapNumber,
   formatTwapPartTimes,
   formatTwapPriceBound,
@@ -37,7 +39,9 @@ import {
   getTwapPartDisplayStatus,
   getTwapPartStatusBadgeConfig,
   groupTwapOrdersByDay,
+  resolveTwapChartProtection,
   resolveTwapEffectiveOrderState,
+  resolveTwapRateTarget,
 } from './twapDisplayUtils';
 
 const usdcToken: ISwapToken = {
@@ -281,85 +285,7 @@ describe('twapDisplayUtils', () => {
     });
   });
 
-  it('prefers server cowTwap schedule and cowSwapQuoteToAmount over frontend division when quote is present', () => {
-    const serverQuote: ISwapTwapQuoteResult = {
-      provider: SWAP_TWAP_PROVIDER,
-      fromTokenInfo: usdcToken,
-      toTokenInfo: wbtcToken,
-      fromAmount: '10',
-      toAmount: '0.00009000',
-      quoteResultCtx: {
-        cowSwapQuoteToAmount: '9000',
-        cowTwap: {
-          numberOfParts: 3,
-          timeBetweenParts: 3600,
-          // Server floors 10_000_000 / 3 = 3_333_333 atoms (3.333333 USDC).
-          partSellAmount: '3333333',
-          minPartLimit: '2850',
-          totalSellAmount: '9999999',
-          appDataHash: '0xhash',
-          fullAppData: '{}',
-        },
-      },
-      raw: {},
-    };
-
-    const rows = buildTwapSchedulePreviewRows({
-      fromToken: usdcToken,
-      toToken: wbtcToken,
-      // Deliberately pass mismatched local amount/price so test proves server fields win.
-      fromAmount: '999',
-      toAmount: '9.99',
-      quote: serverQuote,
-      numberOfParts: 3,
-      intervalSeconds: 3600,
-    });
-
-    expect(rows).toHaveLength(3);
-    expect(rows[0]).toEqual({
-      partNumber: 1,
-      offsetSeconds: undefined,
-      sellAmountText: '3.3333 USDC',
-      buyEstimateText: '0.00003 WBTC',
-    });
-    expect(rows[2]?.offsetSeconds).toBe(2 * 3600);
-  });
-
-  it('falls back to frontend division and token price only when server quote has no cowTwap', () => {
-    const rows = buildTwapSchedulePreviewRows({
-      fromToken: usdcToken,
-      toToken: wbtcToken,
-      fromAmount: '120000',
-      toAmount: '1.0812',
-      numberOfParts: 6,
-      intervalSeconds: 3600,
-    });
-    expect(rows).toHaveLength(6);
-    expect(rows[0]).toEqual({
-      partNumber: 1,
-      offsetSeconds: undefined,
-      sellAmountText: '20,000 USDC',
-      buyEstimateText: '0.1802 WBTC',
-    });
-    expect(rows[5]?.offsetSeconds).toBe(5 * 3600);
-  });
-
-  it('preserves tiny per-part amounts when previewing an instant rate', () => {
-    const rows = buildTwapSchedulePreviewRows({
-      fromToken: { ...wbtcToken, decimals: 24 },
-      toToken: { ...usdcToken, decimals: 24 },
-      fromAmount: '1e-21',
-      instantRate: '3',
-      numberOfParts: 2,
-      intervalSeconds: 3600,
-    });
-    expect(rows[0]).toMatchObject({
-      sellAmountText: '0.0000000000000000000005 WBTC',
-      buyEstimateText: '0.0000000000000000000015 USDC',
-    });
-  });
-
-  describe('funding warnings for cached OPEN parts', () => {
+  describe('TWAP order funding warnings', () => {
     const baseOrder = {
       id: 'order-1',
       networkId: 'evm--1',
@@ -429,13 +355,228 @@ describe('twapDisplayUtils', () => {
         retainedAllowance: '12000',
       });
 
-    it('warns about the running OPEN part, not its pending successor', () => {
+    const state: ISwapTwapOrderState = {
+      ...lastState,
+      numberOfParts: 3,
+      filledParts: 1,
+      totalSellAmount: '15000000',
+      executedSellAmount: '5000000',
+      partSellAmount: '5000000',
+      endTime: lastState.t0 + 3 * lastState.timeBetweenParts,
+      parts: [1, 2, 3].map((index) => ({
+        ...openPart,
+        index,
+        validFrom: lastState.t0 + (index - 1) * lastState.timeBetweenParts,
+        validTo: lastState.t0 + index * lastState.timeBetweenParts,
+        status:
+          index === 1
+            ? ESwapTwapPartStatus.FILLED
+            : ESwapTwapPartStatus.PENDING,
+        sellAmount: '5000000',
+        executedSellAmount: index === 1 ? '5000000' : '0',
+      })),
+    };
+    const [filled, current, future] = state.parts;
+    const funding = (
+      walletBalance?: string,
+      allowance = '10',
+      snapshot = state,
+    ) =>
+      evaluateTwapNextPartWarning({
+        order: {
+          ...baseOrder,
+          numberOfParts: 3,
+          // The indexed plan takes precedence over the cached input.
+          fromTokenAmount: '16',
+          lastState: snapshot,
+        },
+        nowMs: current.validFrom * 1000,
+        walletBalance,
+        allowance,
+        retainedAllowance: '0',
+      });
+
+    it('shows the original plan and the full shortfall at the first uncovered part', () => {
+      const warning = funding('5');
+      expect(
+        warning &&
+          formatTwapNextPartWarning({
+            intl: createIntl({ locale: 'zh-CN', messages: zhMessages }),
+            warning,
+            tokenSymbol: 'USDC',
+          }),
+      ).toEqual({
+        title: 'USDC 余额不足',
+        description: '原计划卖出 15 USDC，需再补充 5 USDC，确保订单顺利执行。',
+      });
+      expect(warning).toMatchObject({
+        kind: 'balance',
+        partNumber: 3,
+        deadline: future.validFrom,
+        plannedDisplayAmount: '15 USDC',
+        deficit: '5',
+        deficitDisplayAmount: '5 USDC',
+      });
+      expect(funding('0')).toMatchObject({
+        kind: 'balance',
+        partNumber: 2,
+        deadline: current.validTo,
+        plannedDisplayAmount: '15 USDC',
+        deficit: '10',
+        deficitDisplayAmount: '10 USDC',
+      });
+      expect(funding('10')).toBeUndefined();
+    });
+
+    it('prioritizes the current balance, then current approval, before later funding', () => {
+      expect(funding('0', '0')).toMatchObject({
+        kind: 'balance',
+        partNumber: 2,
+      });
+      expect(funding('5', '0')).toMatchObject({
+        kind: 'allowance',
+        partNumber: 2,
+        deadline: current.validTo,
+        unsoldAmount: '10',
+        deficitDisplayAmount: '10 USDC',
+      });
+    });
+
+    it.each([
+      ESwapTwapPartStatus.SKIPPED,
+      ESwapTwapPartStatus.CANCELLED,
+      ESwapTwapPartStatus.FILLED,
+    ])('excludes a %s part even if its window has not closed', (status) => {
+      expect(
+        funding('0', '10', {
+          ...state,
+          parts: [filled, { ...current, status }, future],
+        }),
+      ).toMatchObject({
+        partNumber: 3,
+        deficit: '5',
+        plannedDisplayAmount: '15 USDC',
+      });
+    });
+
+    it('excludes a pending part as soon as its window closes', () => {
+      expect(
+        funding('0', '15', {
+          ...state,
+          filledParts: 0,
+          executedSellAmount: '0',
+          parts: [
+            {
+              ...filled,
+              status: ESwapTwapPartStatus.PENDING,
+              executedSellAmount: '0',
+            },
+            current,
+            future,
+          ],
+        }),
+      ).toMatchObject({ partNumber: 2, deficit: '10' });
+    });
+
+    it('subtracts partial fills and preserves every decimal in the displayed and prefilled deficit', () => {
+      expect(
+        funding('4', '10', {
+          ...state,
+          executedSellAmount: '6000001',
+          parts: [
+            filled,
+            { ...current, executedSellAmount: '1000001' },
+            future,
+          ],
+        }),
+      ).toMatchObject({
+        partNumber: 3,
+        deficit: '4.999999',
+        deficitDisplayAmount: '4.999999 USDC',
+      });
+    });
+
+    it('checks approval only for the unfilled amount of the first executable part', () => {
+      const partial = {
+        ...state,
+        executedSellAmount: '9000000',
+        parts: [filled, { ...current, executedSellAmount: '4000000' }, future],
+      };
+      expect(funding('1', '1', partial)).toMatchObject({
+        kind: 'balance',
+        partNumber: 3,
+        deficit: '5',
+      });
+      expect(funding('1', '0.999999', partial)).toMatchObject({
+        kind: 'allowance',
+        partNumber: 2,
+        unsoldAmount: '6',
+      });
+    });
+
+    it('never rounds the displayed plan below the full shortfall', () => {
+      const warning = funding('0', '12', {
+        ...state,
+        totalSellAmount: '10000002',
+        executedSellAmount: '0',
+        partSellAmount: '5000001',
+        parts: [current, future].map((part) => ({
+          ...part,
+          sellAmount: '5000001',
+        })),
+      });
+      expect(warning).toMatchObject({
+        plannedDisplayAmount: '10.000002 USDC',
+        deficitDisplayAmount: '10.000002 USDC',
+      });
+    });
+
+    it('caps the shortfall at the unsold order amount even when less than one part remains', () => {
+      const lastAtom = { ...state, executedSellAmount: '14999999' };
+      expect(funding('0.000001', '0.000001', lastAtom)).toBeUndefined();
+      expect(funding('0', '10', lastAtom)).toMatchObject({
+        deficit: '0.000001',
+        deficitDisplayAmount: '0.000001 USDC',
+      });
+    });
+
+    it.each([undefined, '', 'NaN', '-1', 'Infinity'])(
+      'does not assume a wallet balance of %s is zero',
+      (balance) => {
+        expect(funding(balance)).toBeUndefined();
+      },
+    );
+
+    it('avoids a speculative amount when funding data is unavailable or invalid', () => {
+      expect(funding('0', '10', { ...state, parts: [] })).toBeUndefined();
+      expect(
+        evaluateTwapNextPartWarning({
+          order: { ...baseOrder, fromToken: { ...usdcToken, decimals: 1.5 } },
+          walletBalance: '0',
+          retainedAllowance: '0',
+          nowMs: openPart.validFrom * 1000,
+        }),
+      ).toBeUndefined();
+      expect(
+        funding('0', '10', { ...state, totalSellAmount: 'NaN' }),
+      ).toBeUndefined();
+      expect(
+        funding('0', '10', {
+          ...state,
+          parts: [filled, current, { ...future, executedSellAmount: '-1' }],
+        }),
+      ).toBeUndefined();
+    });
+
+    it('keeps the running OPEN part deadline when multiple parts need funding', () => {
       const nowMs = 1_700_012_000_000;
       expect(warningAt(nowMs)).toMatchObject({
         kind: 'balance',
         partNumber: 4,
         deadline: 1_700_014_400,
-        deficitDisplayAmount: '11,760 USDC',
+        plannedDisplayAmount: '120,000 USDC',
+        deficit: '31760',
+        deficitDisplayAmount: '31,760 USDC',
       });
       expect(
         evaluateTwapNextPartWarning({
@@ -457,7 +598,7 @@ describe('twapDisplayUtils', () => {
         evaluateTwapNextPartWarning({
           order: baseOrder,
           nowMs,
-          walletBalance: '25000',
+          walletBalance: '40000',
           allowance: '20000',
           retainedAllowance: '12000',
         }),
@@ -834,5 +975,311 @@ describe('twapDisplayUtils', () => {
   it('shows a placeholder when the next part has no time', () => {
     const en = createIntl({ locale: 'en', messages: enMessages });
     expect(formatTwapNextPartCountdown({ intl: en })).toBe('--');
+  });
+});
+
+describe('resolveTwapRateTarget', () => {
+  const pair = {
+    fromToken: { ...wbtcToken, price: '100000' },
+    toToken: usdcToken,
+    toIsBase: false,
+  };
+
+  it('maps a floor and its reciprocal cap to the same protection', () => {
+    expect(resolveTwapRateTarget({ ...pair, rate: '80000' })).toEqual({
+      priceProtectionPercent: 20,
+    });
+    expect(
+      resolveTwapRateTarget({
+        ...pair,
+        fromAmount: '0.00',
+        toIsBase: true,
+        rate: '0.0000125',
+      }),
+    ).toEqual({ priceProtectionPercent: 20 });
+  });
+
+  it('uses the entered rate for both Review and build instead of converting the rounded percent back to a price', () => {
+    const weth = {
+      ...wbtcToken,
+      symbol: 'WETH',
+      decimals: 18,
+      price: '1561.5985',
+    };
+    const input = { ...pair, fromToken: weth, rate: '1500' };
+    expect(resolveTwapRateTarget(input)).toEqual({
+      priceProtectionPercent: 3.95,
+    });
+    const cowTwap = {
+      numberOfParts: 2,
+      timeBetweenParts: 3600,
+      partSellAmount: '1000000000000000000',
+      minPartLimit: '1483518575',
+      totalSellAmount: '2000000000000000000',
+      appDataHash: '0xhash',
+      fullAppData: '{}',
+    };
+    const quote: ISwapTwapQuoteResult = {
+      provider: SWAP_TWAP_PROVIDER,
+      fromTokenInfo: weth,
+      toTokenInfo: usdcToken,
+      toAmount: '3123.197',
+      quoteResultCtx: { cowTwap },
+      raw: { quoteResultCtx: { cowTwap } },
+    };
+    const order = { ...input, fromAmount: '2', quote };
+    const target = resolveTwapRateTarget(order);
+    expect(target).toEqual({
+      priceProtectionPercent: 3.95,
+      minPartLimit: '1500000000',
+    });
+    const adjusted =
+      target &&
+      applySwapTwapTerms({
+        quote,
+        quotedPercent: 5,
+        intervalSeconds: 3600,
+        ...target,
+      });
+    expect(adjusted?.raw).toMatchObject({
+      quoteResultCtx: { cowTwap: { minPartLimit: '1500000000' } },
+    });
+    expect(
+      resolveTwapChartProtection({
+        ...order,
+        quote: adjusted,
+        priceProtectionPercent: 3.95,
+      })?.price,
+    ).toBe(1500);
+    expect(
+      formatTwapPriceBound({
+        ...order,
+        part: adjusted?.quoteResultCtx?.cowTwap,
+      }),
+    ).toBe('1 WETH ≥ 1,500 USDC');
+  });
+
+  it.each([
+    ['99990', 0.01],
+    ['99900', 0.1],
+    ['50000', 50],
+    ['95000.0000000000000000001', 5],
+    ['94999.9999999999999999999', 5.01],
+    ['49999.9999999999999999999', 50.01],
+    ['10', 99.99],
+    ['9.9999999999999999999', undefined],
+    ['99900.0000000000000000001', 0.1],
+    ['99990.0000000000000000001', undefined],
+    ['105000', undefined],
+    ['0', undefined],
+    ['', undefined],
+    ['.', undefined],
+    ['0xffff', undefined],
+  ] as const)(
+    'checks the exact threshold %s before rounding',
+    (rate, percent) => {
+      expect(
+        resolveTwapRateTarget({ ...pair, rate })?.priceProtectionPercent,
+      ).toBe(percent);
+    },
+  );
+
+  it('requires a price before entry and a valid quote after entry', () => {
+    const input = { ...pair, rate: '95000' };
+    expect(
+      resolveTwapRateTarget({
+        ...input,
+        fromToken: { ...wbtcToken, price: undefined },
+      }),
+    ).toBeUndefined();
+    expect(
+      resolveTwapRateTarget({ ...input, fromAmount: '1' }),
+    ).toBeUndefined();
+  });
+});
+
+describe('resolveTwapChartProtection', () => {
+  const pair = {
+    fromToken: usdcToken,
+    toToken: wbtcToken,
+    priceProtectionPercent: 5,
+    toIsBase: true,
+  };
+
+  it('estimates the same minimum buy rate in either direction before entry', () => {
+    const cap = resolveTwapChartProtection({ ...pair, fromAmount: '' });
+    expect(cap?.estimated).toBe(true);
+    expect(cap?.price).toBeCloseTo(110_500 / 0.95, 8);
+    const floor = resolveTwapChartProtection({
+      ...pair,
+      fromAmount: '0.00',
+      toIsBase: false,
+    });
+    expect(floor?.estimated).toBe(true);
+    expect(floor?.price).toBeCloseTo(0.95 / 110_500, 14);
+  });
+
+  it('uses a sell floor and buy cap for the same stablecoin quote currency', () => {
+    expect(
+      resolveTwapChartProtection({
+        ...pair,
+        fromToken: wbtcToken,
+        toToken: usdcToken,
+        toIsBase: false,
+      }),
+    ).toEqual({ price: 104_975, estimated: true });
+  });
+
+  const cowTwap = {
+    numberOfParts: 2,
+    timeBetweenParts: 3600,
+    partSellAmount: '10000000000',
+    minPartLimit: '8000000',
+    totalSellAmount: '20000000000',
+    appDataHash: '0xhash',
+    fullAppData: '{}',
+  };
+  const quote: ISwapTwapQuoteResult = {
+    provider: SWAP_TWAP_PROVIDER,
+    fromTokenInfo: usdcToken,
+    toTokenInfo: wbtcToken,
+    toAmount: '0.16842105',
+    quoteResultCtx: { cowTwap },
+    raw: {},
+  };
+  const order = { ...pair, fromAmount: '20000', quote };
+
+  it('rounds a wrapped sell amount up to the nearest buy atom for both directions', () => {
+    const current = {
+      ...quote,
+      toAmount: '0.2',
+      instantRate: '0.000005',
+      shouldWrappedToken: usdcToken,
+      raw: { quoteResultCtx: { cowTwap } },
+    };
+    const input = {
+      ...order,
+      fromToken: { ...usdcToken, isNative: true, decimals: 18 },
+      fromAmount: '20000.000001',
+      quote: current,
+    };
+    expect(resolveTwapRateTarget({ ...input, rate: '125000' })).toEqual({
+      priceProtectionPercent: 20,
+      minPartLimit: '8000000',
+    });
+    const cap = resolveTwapRateTarget({ ...input, rate: '124999.99' });
+    const floor = resolveTwapRateTarget({
+      ...input,
+      toIsBase: false,
+      rate: '0.00000800000001',
+    });
+    expect(cap).toEqual({
+      priceProtectionPercent: 20,
+      minPartLimit: '8000001',
+    });
+    expect(floor).toEqual(cap);
+    const updated =
+      cap &&
+      applySwapTwapTerms({
+        quote: current,
+        quotedPercent: 20,
+        intervalSeconds: 3600,
+        ...cap,
+      });
+    const result = { ...input, quote: updated };
+    expect(resolveTwapChartProtection(result)?.price).toBeLessThanOrEqual(
+      124_999.99,
+    );
+    expect(
+      resolveTwapChartProtection({ ...result, toIsBase: false })?.price,
+    ).toBeGreaterThanOrEqual(0.000_008_000_000_01);
+    expect(
+      resolveTwapRateTarget({
+        ...input,
+        rate: '124999.999999999999999999999999999999999',
+      }),
+    ).toEqual({ priceProtectionPercent: 20, minPartLimit: '8000001' });
+  });
+
+  it('plots the Review cap of 10000 USDC per 0.08 WBTC and its reciprocal', () => {
+    expect(resolveTwapChartProtection(order)).toMatchObject({
+      price: 125_000,
+      estimated: false,
+    });
+    expect(
+      resolveTwapChartProtection({ ...order, toIsBase: false }),
+    ).toMatchObject({
+      price: 0.000_008,
+      estimated: false,
+    });
+  });
+
+  it('matches Review rounding for the buy cap and rounds the inverse floor down', () => {
+    const part = {
+      ...cowTwap,
+      partSellAmount: '7000000',
+      minPartLimit: '300000000',
+    };
+    const input = {
+      ...order,
+      quote: { ...quote, quoteResultCtx: { cowTwap: part } },
+    };
+    const cap = resolveTwapChartProtection(input);
+    expect(cap?.priceText).toBe('2.333334');
+    expect(formatTwapPriceBound({ ...pair, part })).toBe(
+      '1 WBTC ≤ 2.333334 USDC',
+    );
+    const floor = resolveTwapChartProtection({ ...input, toIsBase: false });
+    expect(floor?.priceText).toBe('0.428571');
+  });
+
+  it('uses the wrapped sell decimals when the native token is wrapped', () => {
+    expect(
+      resolveTwapChartProtection({
+        ...order,
+        fromToken: { ...usdcToken, isNative: true, decimals: 18 },
+        quote: { ...quote, shouldWrappedToken: usdcToken },
+      }),
+    ).toMatchObject({ price: 125_000, estimated: false });
+  });
+
+  it.each([
+    undefined,
+    { ...quote, toAmount: undefined },
+    { ...quote, errorMessage: 'part_amount_too_small' },
+    { ...quote, quoteResultCtx: undefined },
+    {
+      ...quote,
+      quoteResultCtx: { cowTwap: { ...cowTwap, minPartLimit: '0' } },
+    },
+    {
+      ...quote,
+      quoteResultCtx: { cowTwap: { ...cowTwap, partSellAmount: '0' } },
+    },
+  ])(
+    'hides the line instead of estimating for an unquoted amount (%#)',
+    (invalid) => {
+      expect(
+        resolveTwapChartProtection({ ...order, quote: invalid }),
+      ).toBeUndefined();
+      expect(
+        resolveTwapRateTarget({
+          ...order,
+          quote: invalid,
+          rate: '125000',
+        }),
+      ).toBeUndefined();
+    },
+  );
+
+  it.each([
+    { fromToken: { ...usdcToken, price: undefined } },
+    { toToken: { ...wbtcToken, price: '0' } },
+    { priceProtectionPercent: Number.NaN },
+    { priceProtectionPercent: 0.009 },
+    { priceProtectionPercent: 100 },
+    { fromAmount: '-1' },
+  ])('hides invalid estimates (%#)', (invalid) => {
+    expect(resolveTwapChartProtection({ ...pair, ...invalid })).toBeUndefined();
   });
 });

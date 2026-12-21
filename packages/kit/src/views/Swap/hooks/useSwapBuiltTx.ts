@@ -142,6 +142,8 @@ import {
   swapTwapIntervalSecondsAtom,
   swapTwapNumberOfPartsAtom,
   swapTwapPriceProtectionPercentAtom,
+  swapTwapProtectionDraftAtom,
+  swapTwapProtectionRateAtom,
   swapTypeSwitchAtom,
   useSwapBuildTxFetchingAtom,
   useSwapContextData,
@@ -764,10 +766,13 @@ export function useSwapBuildTx({
       const identity = inputIdentityRef.current;
       const input = store?.get(swapFromTokenAmountAtom());
       const recipient = store?.get(swapToAnotherAccountAddressAtom());
+      const protectionDraft = store?.get(swapTwapProtectionDraftAtom());
       const readSchedule = () => [
         store?.get(swapTwapIntervalSecondsAtom()),
         store?.get(swapTwapNumberOfPartsAtom()),
-        store?.get(swapTwapPriceProtectionPercentAtom()),
+        // A fixed rate can outlive a quote and its derived percentage.
+        store?.get(swapTwapProtectionRateAtom()) ??
+          store?.get(swapTwapPriceProtectionPercentAtom()),
       ];
       const schedule = readSchedule();
       const consumeInput = () => {
@@ -790,7 +795,9 @@ export function useSwapBuildTx({
           review.consumeOnReturn = consumeInput;
           return;
         }
+        const edit = store.get(swapTwapProtectionDraftAtom());
         if (
+          (edit && !edit.displayOnly && edit !== protectionDraft) ||
           !isEqual(identity, current) ||
           store.get(swapFromTokenAmountAtom()) !== input ||
           !isEqual(schedule, readSchedule())

@@ -76,7 +76,12 @@ const mockGet = jest.fn<Promise<ISwapTwapLocalOrder[]>, [IQuery]>();
 const mockRefresh = jest.fn<Promise<ISwapTwapLocalOrder[]>, [IQuery]>();
 const mockBalances = jest.fn<
   Promise<
-    { networkId: string; contractAddress: string; balanceParsed: string }[]
+    {
+      networkId: string;
+      contractAddress: string;
+      balanceParsed: string;
+      price?: string;
+    }[]
   >,
   []
 >();
@@ -143,14 +148,26 @@ describe('TWAP order list reconciliation', () => {
   });
 
   it('shares list funding only for an open order in the same wallet, network, token and spender', async () => {
-    mockBalances.mockResolvedValue([{ ...open.fromToken, balanceParsed: '0' }]);
+    mockBalances.mockResolvedValue([
+      { ...open.fromToken, balanceParsed: '0', price: '1.01' },
+    ]);
     mockRefresh.mockResolvedValue([open]);
     const { result } = renderHook(() => useSwapTwapOrders());
     await waitFor(() =>
       expect(result.current.warningsByOrderId[open.id]?.kind).toBe('balance'),
     );
     const { getOrderFunding } = result.current;
-    expect(getOrderFunding(open)?.balance).toBe('0');
+    expect(getOrderFunding(open)).toMatchObject({
+      balance: '0',
+      balanceDecimals: 6,
+      price: '1.01',
+    });
+    expect(
+      getOrderFunding({
+        ...open,
+        fromToken: { ...open.fromToken, decimals: 3 },
+      }),
+    ).toBeUndefined();
     expect(getOrderFunding({ ...open, userAddress: '0xdef' })).toBeUndefined();
     expect(getOrderFunding({ ...open, networkId: 'evm--10' })).toBeUndefined();
     expect(
@@ -458,14 +475,14 @@ describe('TWAP order list reconciliation', () => {
     mockRefresh.mockResolvedValueOnce([other]);
     mockAddress = '0xdef';
     rerender();
-    expect(result.current.hasOrders).toBe(false);
+    expect(result.current.openOrders).toEqual([]);
     expect(result.current.historyOrders).toEqual([]);
     await waitFor(() => expect(result.current.openOrders).toEqual([other]));
     await act(async () => old.resolve([open]));
     expect(result.current.openOrders).toEqual([other]);
     mockAddress = undefined;
     rerender();
-    expect(result.current.hasOrders).toBe(false);
+    expect(result.current.historyOrders).toEqual([]);
     expect(result.current.openOrders).toEqual([]);
   });
 

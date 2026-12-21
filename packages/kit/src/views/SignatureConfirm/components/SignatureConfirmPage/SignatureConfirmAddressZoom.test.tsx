@@ -5,11 +5,13 @@ import type { ReactNode } from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { EHostSecurityLevel } from '@onekeyhq/shared/types/discovery';
 
 import {
   SignatureConfirmAccountValue,
   SignatureConfirmAddressValue,
 } from './SignatureConfirmAddressZoom';
+import { WarnedAddressesProvider } from './SignatureConfirmValues';
 
 const mockAddress = '0xCD824b5C22F7501c645aa5abb5424576Dc568619';
 const mockCopyText = jest.fn<void, [string]>();
@@ -135,7 +137,13 @@ jest.mock('./SignatureConfirmRow', () => ({
 }));
 jest.mock('./SignatureConfirmValues', () => ({
   ...jest.requireActual<Record<string, unknown>>('./SignatureConfirmValues'),
-  AddressText: ({ address }: { address: string }) => <span>{address}</span>,
+  AddressText: ({
+    address,
+    isFlagged,
+  }: {
+    address: string;
+    isFlagged?: boolean;
+  }) => <span data-flagged={isFlagged}>{address}</span>,
   FromValue: () => <span>Wallet 1 / Account #1</span>,
 }));
 
@@ -166,7 +174,7 @@ describe('SignatureConfirmAddressValue', () => {
     expect(mockClosePopover).toHaveBeenCalledTimes(1);
   });
 
-  it('writes the address in groups of four, four a line, its compared ends darker', () => {
+  it('writes the address in groups of four, four a line, its compared ends green', () => {
     render(<SignatureConfirmAddressValue label="To" address={ADDRESS} />);
     const zoom = openZoom(`To: ${ADDRESS}`);
     const groups = Array.from(
@@ -186,11 +194,51 @@ describe('SignatureConfirmAddressValue', () => {
       '5686',
       '19',
     ]);
-    const darker = Array.from(
+    const ends = Array.from(
+      zoom.querySelectorAll(
+        '[data-color="$textSubdued"] [data-color="$textInteractive"]',
+      ),
+      (node) => node.textContent,
+    );
+    expect(ends).toEqual(['0xCD', '824b', '5686', '19']);
+  });
+
+  it('keeps the ends of an address a warning comes with plain, on its row and opened large', () => {
+    render(
+      <SignatureConfirmAddressValue label="To" address={ADDRESS} isFlagged />,
+    );
+    expect(screen.getByText(ADDRESS).dataset.flagged).toBe('true');
+    const zoom = openZoom(`To: ${ADDRESS}`);
+    const ends = Array.from(
       zoom.querySelectorAll('[data-color="$textSubdued"] [data-color="$text"]'),
       (node) => node.textContent,
     );
-    expect(darker).toEqual(['0xCD', '824b', '5686', '19']);
+    expect(ends).toEqual(['0xCD', '824b', '5686', '19']);
+    expect(zoom.querySelector('[data-color="$textInteractive"]')).toBeNull();
+  });
+
+  it('keeps them plain for an address Prime’s check warns about too', () => {
+    render(
+      <WarnedAddressesProvider
+        result={{
+          level: EHostSecurityLevel.High,
+          detail: {
+            code: 'malicious',
+            features: [
+              {
+                code: 'known_drainer',
+                level: EHostSecurityLevel.High,
+                address: ADDRESS.toLowerCase(),
+              },
+            ],
+          },
+        }}
+      >
+        <SignatureConfirmAddressValue label="To" address={ADDRESS} />
+      </WarnedAddressesProvider>,
+    );
+    const zoom = openZoom(`To: ${ADDRESS}`);
+    expect(zoom.querySelector('[data-color="$textInteractive"]')).toBeNull();
   });
 
   it('shows it in the explorer only when the address can be looked up', () => {

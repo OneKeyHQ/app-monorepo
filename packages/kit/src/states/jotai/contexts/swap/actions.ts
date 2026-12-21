@@ -84,6 +84,7 @@ import { buildSwapSelectedTokensColdStartAccountKey } from '@onekeyhq/shared/src
 import { getSwapDefaultCounterpartToken } from '@onekeyhq/shared/src/utils/swapEntryUtils';
 import {
   canNetworkEnterSwap,
+  canSelectTwapNetwork,
   getVisibleSwapTabSwitchType,
   isSwapProModeActive,
   isSwapTwapSupportedNetwork,
@@ -226,6 +227,11 @@ import {
   swapTokenListRequestsAtom,
   swapTokenMapAtom,
   swapTokenMultiplierLookupFailureAtom,
+  swapTwapPriceProtectionConfirmedAtom,
+  swapTwapPriceProtectionEditedAtom,
+  swapTwapPriceProtectionPercentAtom,
+  swapTwapProtectionDraftAtom,
+  swapTwapProtectionRateAtom,
   swapTypeSwitchAtom,
   swapWarningRequestIdAtom,
 } from './atoms';
@@ -1244,11 +1250,17 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       skipCleanManualSelectQuoteProviders?: boolean,
       skipCheckEqualToken?: boolean,
     ) => {
+      const swapTypeSwitchValue = get(swapTypeSwitchAtom());
+      if (
+        swapTypeSwitchValue === ESwapTabSwitchType.TWAP &&
+        !canSelectTwapNetwork(get(swapNetworks()), token.networkId)
+      ) {
+        return;
+      }
       this.advanceSwapTabPrefillEditRevision.call(set);
       // Any token pick ends a "Recent trades" attribution; selectRecentTokenPair
       // records a new one after its own picks.
       this.endRecentTokenPairAttribution.call(set);
-      const swapTypeSwitchValue = get(swapTypeSwitchAtom());
       if (isSwapOrBridgeQuoteType(swapTypeSwitchValue)) {
         set(swapProUserSelectedTokenAtom(), undefined);
       }
@@ -1412,6 +1424,23 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       set(swapToTokenAmountAtom(), isFromInput ? emptyAmount : input);
       set(swapManualSelectQuoteProvidersAtom(), providerIntent);
       void this.syncNetworksSort.call(set, fromToken.networkId);
+    },
+  );
+
+  applyTwapProtectionPrefill = contextAtomMethod(
+    (
+      _get,
+      set,
+      prefill: {
+        priceProtectionEdited: boolean;
+        priceProtectionPercent: number;
+      },
+    ) => {
+      set(swapTwapProtectionDraftAtom(), undefined);
+      set(swapTwapProtectionRateAtom(), undefined);
+      set(swapTwapPriceProtectionConfirmedAtom(), undefined);
+      set(swapTwapPriceProtectionEditedAtom(), prefill.priceProtectionEdited);
+      set(swapTwapPriceProtectionPercentAtom(), prefill.priceProtectionPercent);
     },
   );
 
@@ -6240,6 +6269,7 @@ export const useSwapActions = () => {
   const advanceSwapTabPrefillEditRevision =
     actions.advanceSwapTabPrefillEditRevision.use();
   const restoreApprovedSwapDraft = actions.restoreApprovedSwapDraft.use();
+  const applyTwapProtectionPrefill = actions.applyTwapProtectionPrefill.use();
   const setSwapUserInputAmount = actions.setSwapUserInputAmount.use();
   const beginStockRecentTokenPairPick =
     actions.beginStockRecentTokenPairPick.use();
@@ -6314,6 +6344,7 @@ export const useSwapActions = () => {
     applySwapTabPrefill,
     advanceSwapTabPrefillEditRevision,
     restoreApprovedSwapDraft,
+    applyTwapProtectionPrefill,
     setSwapUserInputAmount,
     beginStockRecentTokenPairPick,
     markRecentTokenPairSelection,

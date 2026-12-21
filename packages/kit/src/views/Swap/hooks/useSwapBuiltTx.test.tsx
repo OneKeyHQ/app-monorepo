@@ -58,8 +58,11 @@ import {
   swapTwapIntervalSecondsAtom,
   swapTwapNumberOfPartsAtom,
   swapTwapPriceProtectionPercentAtom,
+  swapTwapProtectionDraftAtom,
+  swapTwapProtectionRateAtom,
   swapTypeSwitchAtom,
 } from '../../../states/jotai/contexts/swap';
+import { getTwapPairKey } from '../twap/utils/twapDisplayUtils';
 import { buildSwapReviewState } from '../utils/buildSwapReviewState';
 import { createSwapReviewAnalytics } from '../utils/swapReviewAnalytics';
 
@@ -600,6 +603,40 @@ describe('useSwapBuildTx confirmed execution ownership', () => {
       }
     });
 
+    function reviewWithFixedRate() {
+      const { result, store } = reviewTwap();
+      const target = {
+        pairKey: getTwapPairKey(fromToken, mockSelectedQuote.toTokenInfo),
+        rate: '1500',
+        toIsBase: false,
+      };
+      act(() => store.set(swapTwapProtectionRateAtom(), target));
+      const { consumeInput } = result.current.captureTwapReviewInput(
+        recipient.address,
+      );
+      return { store, target, consumeInput };
+    }
+
+    it('preserves a different fixed rate with the same rounded percentage', () => {
+      const { store, target, consumeInput } = reviewWithFixedRate();
+      act(() => {
+        store.set(swapTwapProtectionRateAtom(), { ...target, rate: '1500.01' });
+      });
+      act(consumeInput);
+      expect(store.get(swapFromTokenAmountAtom()).value).toBe('1');
+      expect(store.get(swapToAnotherAccountAddressAtom())).toBe(recipient);
+    });
+
+    it('clears a submitted fixed rate order even if a refreshed quote changes its percentage', () => {
+      const { store, consumeInput } = reviewWithFixedRate();
+      act(() => store.set(swapTwapPriceProtectionPercentAtom(), (v) => v + 1));
+      act(consumeInput);
+      expect(store.get(swapFromTokenAmountAtom()).value).toBe('');
+      expect(
+        store.get(swapToAnotherAccountAddressAtom()).address,
+      ).toBeUndefined();
+    });
+
     type IReview = ReturnType<typeof reviewTwap>;
     it.each<[string, (review: IReview) => void]>([
       [
@@ -650,6 +687,17 @@ describe('useSwapBuildTx confirmed execution ownership', () => {
         'changing the part count',
         ({ store }) => {
           store.set(swapTwapNumberOfPartsAtom(), (v) => v + 1);
+        },
+      ],
+      [
+        'starting a new protection rate edit',
+        ({ store }) => {
+          store.set(swapTwapProtectionDraftAtom(), {
+            pairKey: getTwapPairKey(fromToken, mockSelectedQuote.toTokenInfo),
+            field: 'rate',
+            text: '',
+            toIsBase: false,
+          });
         },
       ],
       [
