@@ -3,45 +3,58 @@
 Live publication of official iOS and Android OTA base bundles to GHCR
 (`ghcr.io/onekeyhq/ota-base-bundle:v<appVersion>-<platform>`) via
 [release-ota-base-archive.yml](../workflows/release-ota-base-archive.yml)
-is **rejected fail-closed** unless a committed release approval record exists
-on the checked-out protected release ref (`x`, `release/*`, or `v*` tag) at:
+is **rejected fail-closed** unless dispatched from a protected release branch
+(`refs/heads/x` or `refs/heads/release/*` — **never `v*` tags or `hotfix/*`**)
+containing a merged, PR-reviewed release approval record at:
 
 ```text
 .github/ota-base-approvals/v<appVersion>-<platform>.json
 ```
 
-## Trust Boundary
+## Trust Boundary & Enforced Controls
 
-- This mechanism verifies a **repository-reviewed approval record** committed
-  to the protected release ref — it does **not** directly poll App Store
-  Connect or Google Play Console APIs.
-- [CODEOWNERS](../CODEOWNERS) assigns `/.github/` to `@OneKeyHQ/big-fe-reviewer`.
-  Enforcing reviewer approval before merge relies on the repository's branch
-  and tag protection rules requiring CODEOWNERS review (and the `release-ready`
-  merge gate on `release/*`) on protected release refs.
-- Before pushing to GHCR, `release-ota-base-archive.yml` and
-  `development/scripts/archive-ota-base-bundle.js` verify:
-  1. The approval file is a git-tracked, unmodified, non-symlink file on the
-     checked-out protected release ref.
-  2. `sourceCommit` is an ancestor of (or identical to) the protected ref HEAD.
-  3. `eas build:view <buildId> --json` matches the approval record's `platform`,
-     `appVersion`, `buildId`, owner-qualified/UUID `project`, `sourceCommit`,
-     and optional `buildNumber`, with `status=FINISHED`,
-     `buildProfile=production-store`, and `ONEKEY_ALLOW_SKIP_GPG_VERIFICATION`
-     disabled.
-  4. The SHA-256 of the downloaded `.ipa` / `.aab` artifact strictly equals
+- This mechanism verifies a **PR-reviewed repository approval record** merged
+  onto a protected release branch (`x` or `release/*`) — it does **not**
+  directly poll App Store Connect or Google Play Console APIs.
+- `refs/tags/v*` is **explicitly rejected** for live mobile archival because
+  tag creation rules (`Auto-imported tag create protections`) do not bind
+  tagged commits to branch PR/CODEOWNERS review history.
+- Active GitHub branch protection rules on `x` and `release/*` enforce
+  `requiresCodeOwnerReviews: true` (matching `/.github/ @OneKeyHQ/big-fe-reviewer`
+  in [CODEOWNERS](../CODEOWNERS)), `dismissesStaleReviews: true`,
+  `requiresCommitSignatures: true`, `restrictsPushes: true`, and
+  `release-ready-merge-gate` on `release/*`.
+- Because `github.ref_protected` and `CODEOWNERS` alone do not prove an
+  individual commit was reviewed (for example if an admin bypasses branch
+  protection), `release-ota-base-archive.yml` runs
+  `archive-ota-base-bundle.js verify-mobile-approval` before logging in to GHCR
+  and directly verifies via the GitHub API:
+  1. `ref` is `refs/heads/x` or `refs/heads/release/*` and the branch is
+     protected on GitHub, with both the checked-out commit and `sourceCommit`
+     in that branch's history.
+  2. The commit that last modified `.github/ota-base-approvals/v<appVersion>-<platform>.json`
+     landed via a merged PR (`merge_commit_sha`) targeting that protected
+     branch (`x` or `release/*`) and actually modified the approval file.
+  3. That merged PR has a non-stale `APPROVED` review on its final head commit
+     from an independent human reviewer (`user.type == "User"`, not the PR
+     author) whose login matches `approvedBy` in the approval record.
+  4. `eas build:view <buildId> --json` matches `platform`, `appVersion`,
+     `buildId`, owner-qualified/UUID `project`, `sourceCommit`, and optional
+     `buildNumber` with `status=FINISHED`, `buildProfile=production-store`,
+     and `ONEKEY_ALLOW_SKIP_GPG_VERIFICATION` disabled.
+  5. The SHA-256 of the downloaded `.ipa` / `.aab` binary strictly equals
      `packageSha256` in the approval record before any GHCR upload occurs.
 
 ## Publication Flow
 
-1. Run `release-ota-base-archive.yml` on a protected ref with `dry_run: true`
+1. Run `release-ota-base-archive.yml` on `x` or `release/*` with `dry_run: true`
    for the target `platform`, `app_version`, `source_commit`, and
    `eas_build_id`. Record the verified `packageSha256` printed in the summary.
-2. Once the store build has passed release approval, open a PR adding
-   `.github/ota-base-approvals/v<appVersion>-<platform>.json` and merge it onto
-   the protected release ref under the repository's required code-owner review
-   rules.
-3. Dispatch `release-ota-base-archive.yml` on that protected ref with
+2. Once the store build has passed release approval, open a PR targeting `x` or
+   `release/*` adding `.github/ota-base-approvals/v<appVersion>-<platform>.json`
+   with `approvedBy` set to the reviewing approver's GitHub handle, obtain
+   `@OneKeyHQ/big-fe-reviewer` approval on the final PR head, and merge.
+3. Dispatch `release-ota-base-archive.yml` on that protected branch with
    `dry_run: false`.
 
 ## Record Schema (`schemaVersion: 1`)

@@ -89,7 +89,7 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
-          echo "::error::Refusing OTA base archival (platform=${PLATFORM}, dry_run=${DRY_RUN}) on unprotected ref '${GITHUB_REF}'. Dispatch from a protected release ref (x, release/*, or v* tag)."
+          echo "::error::Refusing OTA base archival (platform=${PLATFORM}, dry_run=${DRY_RUN}) on unprotected ref '${GITHUB_REF}'. Dispatch from a protected release branch (x or release/*)."
           exit 1
 
   archive-base-dry-run:
@@ -217,17 +217,17 @@ jobs:
       actions: read
       packages: read
     steps:
-      - name: Enforce protected release ref for mobile dry-run
+      - name: Enforce protected release branch for mobile dry-run
         env:
           GITHUB_REF: ${{ github.ref }}
         run: |
           set -euo pipefail
           case "$GITHUB_REF" in
-            refs/heads/x|refs/heads/release/*|refs/tags/v*)
-              echo "Approved protected release ref for mobile OTA base dry-run: $GITHUB_REF"
+            refs/heads/x|refs/heads/release/*)
+              echo "Approved protected release branch for mobile OTA base dry-run: $GITHUB_REF"
               ;;
             *)
-              echo "::error::Mobile OTA base dry-run with EXPO_TOKEN is only allowed from protected x, release/*, or v* tags (got $GITHUB_REF)."
+              echo "::error::Mobile OTA base dry-run with EXPO_TOKEN is only allowed from protected branches x or release/* (never tags; got $GITHUB_REF)."
               exit 1
               ;;
           esac
@@ -322,19 +322,20 @@ jobs:
       contents: read
       actions: read
       deployments: read
+      pull-requests: read
       packages: write
     steps:
-      - name: Enforce protected release ref for live GHCR archival
+      - name: Enforce protected release branch for live GHCR archival
         env:
           GITHUB_REF: ${{ github.ref }}
         run: |
           set -euo pipefail
           case "$GITHUB_REF" in
-            refs/heads/x|refs/heads/release/*|refs/tags/v*)
-              echo "Approved protected release ref for official OTA base archival: $GITHUB_REF"
+            refs/heads/x|refs/heads/release/*)
+              echo "Approved protected release branch for official OTA base archival: $GITHUB_REF"
               ;;
             *)
-              echo "::error::Official OTA base archival with GHCR write is only allowed from protected x, release/*, or v* tags (got $GITHUB_REF)."
+              echo "::error::Official OTA base archival with GHCR write is only allowed from protected branches x or release/* (never tags or hotfix/*; got $GITHUB_REF)."
               exit 1
               ;;
           esac
@@ -406,25 +407,23 @@ jobs:
           set -euo pipefail
           APPROVAL_RECORD_PATH=".github/ota-base-approvals/v${APP_VERSION}-${PLATFORM}.json"
           if [ ! -f "$APPROVAL_RECORD_PATH" ] || [ -L "$APPROVAL_RECORD_PATH" ]; then
-            echo "::error::Live mobile OTA base publication rejected: missing reviewed release approval record at ${APPROVAL_RECORD_PATH} on protected ref ${GITHUB_REF}. Run dry_run=true first, then merge a @OneKeyHQ/big-fe-reviewer approved PR adding ${APPROVAL_RECORD_PATH} binding buildId, project, sourceCommit, and packageSha256."
+            echo "::error::Live mobile OTA base publication rejected: missing reviewed release approval record at ${APPROVAL_RECORD_PATH} on protected branch ${GITHUB_REF}. Run dry_run=true first, then merge a PR reviewed by @OneKeyHQ/big-fe-reviewer adding ${APPROVAL_RECORD_PATH} binding buildId, project, sourceCommit, and packageSha256."
             exit 1
           fi
           if ! git ls-files --error-unmatch "$APPROVAL_RECORD_PATH" >/dev/null 2>&1; then
-            echo "::error::Live mobile OTA base publication rejected: ${APPROVAL_RECORD_PATH} is not tracked in git on protected ref ${GITHUB_REF}."
+            echo "::error::Live mobile OTA base publication rejected: ${APPROVAL_RECORD_PATH} is not tracked in git on protected branch ${GITHUB_REF}."
             exit 1
           fi
           if [ -n "$(git status --porcelain -- "$APPROVAL_RECORD_PATH")" ]; then
             echo "::error::Live mobile OTA base publication rejected: ${APPROVAL_RECORD_PATH} has uncommitted modifications."
             exit 1
           fi
-          if [ "${SOURCE_COMMIT,,}" != "${GITHUB_SHA,,}" ]; then
-            COMPARE_STATUS="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${SOURCE_COMMIT}...${GITHUB_SHA}" --jq '.status')"
-            if [ "$COMPARE_STATUS" != "ahead" ] && [ "$COMPARE_STATUS" != "identical" ]; then
-              echo "::error::Live mobile OTA base publication rejected: source_commit ${SOURCE_COMMIT} is not an ancestor of protected ref HEAD ${GITHUB_SHA} (compare status: ${COMPARE_STATUS})."
-              exit 1
-            fi
-          fi
-          echo "Verified tracked mobile release approval record: ${APPROVAL_RECORD_PATH}"
+          node development/scripts/archive-ota-base-bundle.js verify-mobile-approval \
+            --repo "$GITHUB_REPOSITORY" \
+            --ref "$GITHUB_REF" \
+            --head-sha "$GITHUB_SHA" \
+            --source-commit "$SOURCE_COMMIT" \
+            --approval-record-path "$APPROVAL_RECORD_PATH"
 
       - name: Log in to GHCR
         env:

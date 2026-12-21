@@ -14,6 +14,7 @@ const {
   computeDesktopRendererPackageSha256,
   validateEasBuildRecord,
   verifyDesktopReleaseRun,
+  verifyMobileApprovalProvenance,
 } = require('../archive-ota-base-bundle');
 
 const REPO_ROOT = path.resolve(__dirname, '../../..');
@@ -379,6 +380,10 @@ test('workflow separation of privilege: hot-update workflows stay packages:read 
     YAML.stringify(archiveWf.jobs['reject-unprotected-ref']),
     /secrets\./u,
   );
+  assert.equal(
+    archiveWf.jobs['archive-base'].permissions['pull-requests'],
+    'read',
+  );
   const liveArchiveYaml = YAML.stringify(archiveWf.jobs['archive-base']);
   assert.match(
     liveArchiveYaml,
@@ -387,22 +392,21 @@ test('workflow separation of privilege: hot-update workflows stay packages:read 
   assert.match(liveArchiveYaml, /git ls-files --error-unmatch/);
   assert.equal(
     (liveArchiveYaml.match(/--approval-record-path/g) || []).length,
-    1,
-    'live mobile archival step must pass --approval-record-path exactly once',
+    2,
+    'live mobile archival must pass --approval-record-path once to verify-mobile-approval and once to mobile archive',
   );
+  assert.match(liveArchiveYaml, /verify-mobile-approval/);
   assert.match(liveArchiveYaml, /--require-approval-record/);
+  assert.doesNotMatch(liveArchiveYaml, /refs\/tags\/v\*/);
   assert.doesNotMatch(liveArchiveYaml, /dry-run will compute packageSha256/);
   assert.doesNotMatch(liveArchiveYaml, /--dry-run/);
-  assert.match(
-    liveArchiveYaml,
-    /compare\/\$\{SOURCE_COMMIT\}\.\.\.\$\{GITHUB_SHA\}/,
-  );
   const mobileDryRunYaml = YAML.stringify(
     archiveWf.jobs['archive-mobile-dry-run'],
   );
   assert.match(mobileDryRunYaml, /--dry-run/);
   assert.match(mobileDryRunYaml, /--approval-record-path/);
   assert.doesNotMatch(mobileDryRunYaml, /--require-approval-record/);
+  assert.doesNotMatch(mobileDryRunYaml, /refs\/tags\/v\*/);
   assert.match(
     String(
       archiveWf.on.workflow_dispatch.inputs.expected_eas_project.description,
@@ -1258,3 +1262,227 @@ test('archiveMobileBase rejects live publication without a matching release appr
     assert.equal(res.pushed, true);
     assert.equal(registryPushCalled, true);
   }));
+
+test('verifyMobileApprovalProvenance rejects v* tags, hotfix/*, direct unreviewed pushes, self/stale/dismissed reviews, and passes on merged PR with independent human approval', () => {
+  const repo = 'OneKeyHQ/app-monorepo';
+  const approvalPath = '.github/ota-base-approvals/v6.9.0-ios.json';
+  const branchHeadSha = '4'.repeat(40);
+  const approvalCommitSha = '3'.repeat(40);
+  const prHeadSha = '2'.repeat(40);
+  const sourceCommitSha = '1'.repeat(40);
+  const baseApproval = {
+    schemaVersion: 1,
+    platform: 'ios',
+    appVersion: '6.9.0',
+    buildId: 'eas-ios-001',
+    project: '@onekeyhq/onekey-wallet',
+    sourceCommit: sourceCommitSha,
+    packageSha256: 'a'.repeat(64),
+    approvedBy: '@reviewer-alice',
+    approvedAt: '2026-12-21T00:00:00Z',
+    storeReleaseRef: 'appstoreconnect://releases/6.9.0',
+  };
+
+  const makeMockGh =
+    (overrides = {}) =>
+    (cmd, args) => {
+      assert.equal(cmd, 'gh');
+      assert.equal(args[0], 'api');
+      const endpoint = args[1];
+      if (endpoint.startsWith(`repos/${repo}/branches/`)) {
+        return JSON.stringify({
+          protected: true,
+          commit: { sha: branchHeadSha },
+          ...overrides.branch,
+        });
+      }
+      if (endpoint.startsWith(`repos/${repo}/compare/`)) {
+        const jqIdx = args.indexOf('--jq');
+        assert.ok(jqIdx > 1 && args[jqIdx + 1] === '{status: .status}');
+        return JSON.stringify({
+          status: 'ahead',
+          ...overrides.compare,
+        });
+      }
+      if (endpoint.startsWith(`repos/${repo}/commits?`)) {
+        return JSON.stringify(
+          overrides.commits || [{ sha: approvalCommitSha }],
+        );
+      }
+      if (endpoint.includes(`/commits/${approvalCommitSha}/pulls`)) {
+        return JSON.stringify(
+          overrides.pulls || [
+            {
+              number: 15_400,
+              merged_at: '2026-12-21T01:00:00Z',
+              merge_commit_sha: approvalCommitSha,
+              user: { login: 'author-bob', type: 'User' },
+              head: { sha: prHeadSha },
+              base: {
+                ref: 'release/6.9.0',
+                repo: { full_name: repo },
+              },
+            },
+          ],
+        );
+      }
+      if (endpoint.includes('/pulls/15400/files')) {
+        return JSON.stringify(
+          overrides.files || [{ filename: approvalPath, status: 'added' }],
+        );
+      }
+      if (endpoint.includes('/pulls/15400/reviews')) {
+        return JSON.stringify(
+          overrides.reviews || [
+            {
+              state: 'APPROVED',
+              commit_id: prHeadSha,
+              user: { login: 'reviewer-alice', type: 'User' },
+            },
+          ],
+        );
+      }
+      throw new Error(`Unexpected gh api endpoint: ${endpoint}`);
+    };
+
+  // 1. Valid merged PR with independent human approval on protected branch succeeds
+  const ok = verifyMobileApprovalProvenance({
+    repo,
+    ref: 'refs/heads/release/6.9.0',
+    headSha: approvalCommitSha,
+    sourceCommit: sourceCommitSha,
+    approvalRecordPath: approvalPath,
+    approvalRecord: baseApproval,
+    execFileSyncImpl: makeMockGh(),
+  });
+  assert.equal(ok.pullRequestNumber, 15_400);
+  assert.deepEqual(ok.approvers, ['reviewer-alice']);
+
+  // 2. Tag ref (refs/tags/v6.9.0) is rejected before any GitHub API call
+  assert.throws(
+    () =>
+      verifyMobileApprovalProvenance({
+        repo,
+        ref: 'refs/tags/v6.9.0',
+        headSha: approvalCommitSha,
+        sourceCommit: sourceCommitSha,
+        approvalRecordPath: approvalPath,
+        approvalRecord: baseApproval,
+        execFileSyncImpl: () => {
+          throw new Error('should not call gh');
+        },
+      }),
+    /never tags or hotfix\/\*/,
+  );
+
+  // 3. hotfix/* branch (lacks CODEOWNERS review enforcement) is rejected
+  assert.throws(
+    () =>
+      verifyMobileApprovalProvenance({
+        repo,
+        ref: 'refs/heads/hotfix/6.9.1',
+        headSha: approvalCommitSha,
+        sourceCommit: sourceCommitSha,
+        approvalRecordPath: approvalPath,
+        approvalRecord: baseApproval,
+        execFileSyncImpl: () => {
+          throw new Error('should not call gh');
+        },
+      }),
+    /never tags or hotfix\/\*/,
+  );
+
+  // 4. Direct push bypassing PR merge (no merged PR matching approvalCommitSha) is rejected
+  assert.throws(
+    () =>
+      verifyMobileApprovalProvenance({
+        repo,
+        ref: 'refs/heads/release/6.9.0',
+        headSha: approvalCommitSha,
+        sourceCommit: sourceCommitSha,
+        approvalRecordPath: approvalPath,
+        approvalRecord: baseApproval,
+        execFileSyncImpl: makeMockGh({ pulls: [] }),
+      }),
+    /was not merged via a pull request/,
+  );
+
+  // 5. Self-approval or bot approval or stale review or dismissed review is rejected
+  for (const [label, reviews] of [
+    [
+      'self-approval',
+      [
+        {
+          state: 'APPROVED',
+          commit_id: prHeadSha,
+          user: { login: 'author-bob', type: 'User' },
+        },
+      ],
+    ],
+    [
+      'bot-approval',
+      [
+        {
+          state: 'APPROVED',
+          commit_id: prHeadSha,
+          user: { login: 'reviewer-alice', type: 'Bot' },
+        },
+      ],
+    ],
+    [
+      'stale-commit',
+      [
+        {
+          state: 'APPROVED',
+          commit_id: '9'.repeat(40),
+          user: { login: 'reviewer-alice', type: 'User' },
+        },
+      ],
+    ],
+    [
+      'dismissed-later',
+      [
+        {
+          state: 'APPROVED',
+          commit_id: prHeadSha,
+          user: { login: 'reviewer-alice', type: 'User' },
+        },
+        {
+          state: 'DISMISSED',
+          commit_id: prHeadSha,
+          user: { login: 'reviewer-alice', type: 'User' },
+        },
+      ],
+    ],
+  ]) {
+    assert.throws(
+      () =>
+        verifyMobileApprovalProvenance({
+          repo,
+          ref: 'refs/heads/release/6.9.0',
+          headSha: approvalCommitSha,
+          sourceCommit: sourceCommitSha,
+          approvalRecordPath: approvalPath,
+          approvalRecord: baseApproval,
+          execFileSyncImpl: makeMockGh({ reviews }),
+        }),
+      /lacks a current non-stale APPROVED review/,
+      `expected failure for ${label}`,
+    );
+  }
+
+  // 6. approvedBy mismatch against actual PR approvers is rejected
+  assert.throws(
+    () =>
+      verifyMobileApprovalProvenance({
+        repo,
+        ref: 'refs/heads/release/6.9.0',
+        headSha: approvalCommitSha,
+        sourceCommit: sourceCommitSha,
+        approvalRecordPath: approvalPath,
+        approvalRecord: { ...baseApproval, approvedBy: '@someone-else' },
+        execFileSyncImpl: makeMockGh(),
+      }),
+    /did not independently approve PR #15400/,
+  );
+});

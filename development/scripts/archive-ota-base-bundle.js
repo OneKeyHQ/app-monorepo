@@ -53,6 +53,8 @@ const COMMIT_SHA_RE = /^[0-9a-f]{40}$/i;
 const APPROVED_DESKTOP_RELEASE_BRANCH_RE = /^(?:x|release\/.+|hotfix\/.+)$/;
 const APPROVED_DESKTOP_RELEASE_REF_RE =
   /^refs\/heads\/(?:x|release\/.+|hotfix\/.+)$/;
+const APPROVED_MOBILE_APPROVAL_BRANCH_RE = /^(?:x|release\/.+)$/;
+const APPROVED_MOBILE_APPROVAL_REF_RE = /^refs\/heads\/(?:x|release\/.+)$/;
 const QUALIFIED_EAS_PROJECT_RE = /^@[^/\s]+\/[^/\s]+$/;
 const EAS_PROJECT_UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -971,22 +973,7 @@ function computeDesktopRendererPackageSha256(rendererDir) {
   return computeDesktopMetadataPackageSha256(metadata);
 }
 
-function verifyDesktopReleaseRun({
-  runId,
-  sourceCommit,
-  repo,
-  execFileSyncImpl = execFileSync,
-}) {
-  const normalizedRunId = String(runId || '').trim();
-  if (!/^\d+$/.test(normalizedRunId)) {
-    throw new Error(`Invalid desktop release run ID: "${runId}"`);
-  }
-  const validCommit = assertCommitSha(sourceCommit);
-  const expectedRepo = String(repo || '').trim();
-  if (!/^[^/\s]+\/[^/\s]+$/.test(expectedRepo)) {
-    throw new Error(`Invalid GitHub repository: "${repo}"`);
-  }
-
+function createGhApiHelpers(execFileSyncImpl = execFileSync) {
   const ghApiJson = (endpoint, { jq = '' } = {}) => {
     const args = ['api', endpoint];
     if (jq) {
@@ -1028,6 +1015,226 @@ function verifyDesktopReleaseRun({
       `GitHub API pagination exceeded ${MAX_GH_PAGES} pages for ${baseEndpoint}`,
     );
   };
+
+  return { GH_PER_PAGE, MAX_GH_PAGES, fetchAllGhPages, ghApiJson };
+}
+
+function verifyMobileApprovalProvenance({
+  repo,
+  ref,
+  headSha,
+  sourceCommit,
+  approvalRecordPath,
+  approvalRecord = null,
+  execFileSyncImpl = execFileSync,
+}) {
+  const expectedRepo = String(repo || '').trim();
+  if (!/^[^/\s]+\/[^/\s]+$/.test(expectedRepo)) {
+    throw new Error(`Invalid GitHub repository: "${repo}"`);
+  }
+  const normalizedRef = String(ref || '').trim();
+  if (!APPROVED_MOBILE_APPROVAL_REF_RE.test(normalizedRef)) {
+    throw new Error(
+      `Mobile OTA base archival ref "${normalizedRef}" is rejected; only protected branches refs/heads/x or refs/heads/release/* (never tags or hotfix/*) are allowed`,
+    );
+  }
+  const headBranch = normalizedRef.slice('refs/heads/'.length);
+  const validHeadSha = assertCommitSha(headSha, 'headSha');
+  const validSourceCommit = assertCommitSha(sourceCommit, 'sourceCommit');
+  const normalizedApprovalRelPath = String(approvalRecordPath || '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\.\//, '');
+  if (
+    !/^\.github\/ota-base-approvals\/v\d+\.\d+\.\d+-(?:ios|android)\.json$/.test(
+      normalizedApprovalRelPath,
+    )
+  ) {
+    throw new Error(
+      `Invalid mobile approval record path "${approvalRecordPath}": must match .github/ota-base-approvals/vX.Y.Z-<ios|android>.json`,
+    );
+  }
+  const rawApproval =
+    approvalRecord || loadMobileReleaseApprovalRecord(approvalRecordPath);
+  const approvalApprovedBy = String(rawApproval?.approvedBy || '')
+    .trim()
+    .replace(/^@/, '')
+    .toLowerCase();
+  if (!approvalApprovedBy) {
+    throw new Error('Mobile release approval record is missing approvedBy');
+  }
+
+  const { fetchAllGhPages, ghApiJson } = createGhApiHelpers(execFileSyncImpl);
+
+  const branchInfo = ghApiJson(
+    `repos/${expectedRepo}/branches/${encodeURIComponent(headBranch)}`,
+  );
+  if (branchInfo?.protected !== true) {
+    throw new Error(
+      `Mobile OTA base archival branch "${headBranch}" is not protected`,
+    );
+  }
+  const branchHeadSha = assertCommitSha(
+    branchInfo?.commit?.sha || '',
+    `protected branch "${headBranch}" tip commit`,
+  );
+  if (validHeadSha !== branchHeadSha) {
+    const headCompare = ghApiJson(
+      `repos/${expectedRepo}/compare/${validHeadSha}...${branchHeadSha}`,
+      { jq: '{status: .status}' },
+    );
+    const headCompareStatus = String(headCompare?.status || '');
+    if (headCompareStatus !== 'ahead' && headCompareStatus !== 'identical') {
+      throw new Error(
+        `Checked-out commit ${validHeadSha} is not on protected branch "${headBranch}" tip ${branchHeadSha} (compare status: ${headCompareStatus})`,
+      );
+    }
+  }
+  if (validSourceCommit !== branchHeadSha) {
+    const sourceCompare = ghApiJson(
+      `repos/${expectedRepo}/compare/${validSourceCommit}...${branchHeadSha}`,
+      { jq: '{status: .status}' },
+    );
+    const sourceCompareStatus = String(sourceCompare?.status || '');
+    if (
+      sourceCompareStatus !== 'ahead' &&
+      sourceCompareStatus !== 'identical'
+    ) {
+      throw new Error(
+        `EAS sourceCommit ${validSourceCommit} is not on protected branch "${headBranch}" tip ${branchHeadSha} (compare status: ${sourceCompareStatus})`,
+      );
+    }
+  }
+
+  const commits = ghApiJson(
+    `repos/${expectedRepo}/commits?sha=${validHeadSha}&path=${encodeURIComponent(normalizedApprovalRelPath)}&per_page=1`,
+  );
+  const approvalCommitSha = String(
+    Array.isArray(commits) ? commits[0]?.sha || '' : '',
+  )
+    .trim()
+    .toLowerCase();
+  if (!COMMIT_SHA_RE.test(approvalCommitSha)) {
+    throw new Error(
+      `Unable to resolve git commit history for ${normalizedApprovalRelPath} at ${validHeadSha}`,
+    );
+  }
+
+  const associatedPrs = fetchAllGhPages(
+    `repos/${expectedRepo}/commits/${approvalCommitSha}/pulls`,
+  );
+  const mergedPr = associatedPrs.find((pr) => {
+    const baseRef = String(pr?.base?.ref || '').trim();
+    return (
+      pr?.base?.repo?.full_name === expectedRepo &&
+      Boolean(pr?.merged_at) &&
+      String(pr?.merge_commit_sha || '')
+        .trim()
+        .toLowerCase() === approvalCommitSha &&
+      APPROVED_MOBILE_APPROVAL_BRANCH_RE.test(baseRef) &&
+      (baseRef === headBranch || baseRef === 'x')
+    );
+  });
+  if (!mergedPr || !Number.isSafeInteger(mergedPr.number)) {
+    throw new Error(
+      `Approval commit ${approvalCommitSha} for ${normalizedApprovalRelPath} was not merged via a pull request targeting protected branch "${headBranch}" or "x"`,
+    );
+  }
+
+  const prFiles = fetchAllGhPages(
+    `repos/${expectedRepo}/pulls/${mergedPr.number}/files`,
+  );
+  const touchedApproval = prFiles.some(
+    (f) => f?.filename === normalizedApprovalRelPath && f?.status !== 'removed',
+  );
+  if (!touchedApproval) {
+    throw new Error(
+      `Merged PR #${mergedPr.number} does not modify ${normalizedApprovalRelPath}`,
+    );
+  }
+
+  const prAuthorLower = String(mergedPr?.user?.login || '')
+    .trim()
+    .toLowerCase();
+  const prHeadSha = assertCommitSha(
+    mergedPr?.head?.sha || '',
+    `PR #${mergedPr.number} head sha`,
+  );
+  const prReviews = fetchAllGhPages(
+    `repos/${expectedRepo}/pulls/${mergedPr.number}/reviews`,
+  );
+  const latestByReviewer = new Map();
+  for (const review of prReviews) {
+    const login = String(review?.user?.login || '')
+      .trim()
+      .toLowerCase();
+    const userType = String(review?.user?.type || '').trim();
+    const state = String(review?.state || '')
+      .trim()
+      .toUpperCase();
+    if (
+      login &&
+      login !== prAuthorLower &&
+      userType === 'User' &&
+      (state === 'APPROVED' ||
+        state === 'CHANGES_REQUESTED' ||
+        state === 'DISMISSED')
+    ) {
+      latestByReviewer.set(login, {
+        login,
+        state,
+        commitId: String(review?.commit_id || '')
+          .trim()
+          .toLowerCase(),
+      });
+    }
+  }
+  const activeApprovers = [...latestByReviewer.values()]
+    .filter((r) => r.state === 'APPROVED' && r.commitId === prHeadSha)
+    .map((r) => r.login);
+  if (activeApprovers.length === 0) {
+    throw new Error(
+      `Merged PR #${mergedPr.number} for ${normalizedApprovalRelPath} lacks a current non-stale APPROVED review from an independent human reviewer on PR head ${prHeadSha}`,
+    );
+  }
+  if (!activeApprovers.includes(approvalApprovedBy)) {
+    throw new Error(
+      `Approval record approvedBy "${rawApproval.approvedBy}" did not independently approve PR #${mergedPr.number} head ${prHeadSha} (active approvers: [${activeApprovers.join(', ')}])`,
+    );
+  }
+
+  return {
+    repo: expectedRepo,
+    ref: normalizedRef,
+    headBranch,
+    headSha: validHeadSha,
+    sourceCommit: validSourceCommit,
+    approvalRecordPath: normalizedApprovalRelPath,
+    approvalCommitSha,
+    pullRequestNumber: mergedPr.number,
+    pullRequestBaseRef: mergedPr.base.ref,
+    approvers: activeApprovers,
+  };
+}
+
+function verifyDesktopReleaseRun({
+  runId,
+  sourceCommit,
+  repo,
+  execFileSyncImpl = execFileSync,
+}) {
+  const normalizedRunId = String(runId || '').trim();
+  if (!/^\d+$/.test(normalizedRunId)) {
+    throw new Error(`Invalid desktop release run ID: "${runId}"`);
+  }
+  const validCommit = assertCommitSha(sourceCommit);
+  const expectedRepo = String(repo || '').trim();
+  if (!/^[^/\s]+\/[^/\s]+$/.test(expectedRepo)) {
+    throw new Error(`Invalid GitHub repository: "${repo}"`);
+  }
+
+  const { GH_PER_PAGE, MAX_GH_PAGES, fetchAllGhPages, ghApiJson } =
+    createGhApiHelpers(execFileSyncImpl);
 
   const run = ghApiJson(
     `repos/${expectedRepo}/actions/runs/${normalizedRunId}`,
@@ -1414,6 +1621,8 @@ function runCli(argv = process.argv.slice(2)) {
     '--repository': 'repository',
     '--run-id': 'runId',
     '--repo': 'repo',
+    '--ref': 'ref',
+    '--head-sha': 'headSha',
   };
   const options = {};
   for (let i = 1; i < argv.length; i += 1) {
@@ -1444,8 +1653,14 @@ function runCli(argv = process.argv.slice(2)) {
     console.log(JSON.stringify(verifyDesktopReleaseRun(options), null, 2));
     return 0;
   }
+  if (command === 'verify-mobile-approval') {
+    console.log(
+      JSON.stringify(verifyMobileApprovalProvenance(options), null, 2),
+    );
+    return 0;
+  }
   console.log(
-    'Usage: node development/scripts/archive-ota-base-bundle.js <mobile|desktop|verify-desktop-run> [options]',
+    'Usage: node development/scripts/archive-ota-base-bundle.js <mobile|desktop|verify-desktop-run|verify-mobile-approval> [options]',
   );
   return 0;
 }
@@ -1473,4 +1688,5 @@ module.exports = {
   validateEasBuildRecord,
   validateMobileReleaseApprovalRecord,
   verifyDesktopReleaseRun,
+  verifyMobileApprovalProvenance,
 };
