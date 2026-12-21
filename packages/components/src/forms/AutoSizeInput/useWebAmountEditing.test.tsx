@@ -16,6 +16,7 @@ jest.mock('@onekeyhq/shared/src/locale/appLocale', () => ({
 function Field({
   initial,
   keyboardType,
+  maxDecimals = 2,
   locked = false,
   refuse = false,
   round = false,
@@ -24,6 +25,7 @@ function Field({
 }: {
   initial: string;
   keyboardType?: 'number-pad' | 'decimal-pad';
+  maxDecimals?: number;
   locked?: boolean;
   refuse?: boolean;
   round?: boolean;
@@ -35,7 +37,7 @@ function Field({
     value: formatAmountInput(value),
     editable: !locked,
     keyboardType,
-    maxDecimals: round ? undefined : 2,
+    maxDecimals: round ? undefined : maxDecimals,
     trimExcessZeros: true,
     commitIdenticalPaste,
     onChangeText(next) {
@@ -719,5 +721,32 @@ it.each(['en-US', 'de'])(
     } finally {
       appLocale.intl.locale = previous;
     }
+  },
+);
+
+it.each([
+  { data: ',', before: true },
+  { data: ',', before: false },
+  { data: '.', before: true },
+  { data: '.', before: false },
+])(
+  'places the caret after a leading $data when beforeinput is not cancelable or missing ($before)',
+  ({ data, before }) => {
+    const input = render(<Field initial="12" maxDecimals={3} />).getByRole(
+      'textbox',
+    ) as HTMLInputElement;
+    input.setSelectionRange(0, 0);
+    const event = { inputType: 'insertText', data, bubbles: true };
+    if (before) fireEvent(input, new InputEvent('beforeinput', event));
+    input.setRangeText(data, 0, 0);
+    input.setSelectionRange(1, 1);
+    fireEvent.input(input, event);
+    expect(read(input)).toEqual(['0.12', 2, 2]);
+    shortcut(input, 'z');
+    expect(read(input)).toEqual(['12', 0, 0]);
+    shortcut(input, 'y');
+    expect(read(input)).toEqual(['0.12', 2, 2]);
+    insert(input, '5');
+    expect(input.value).toBe('0.512');
   },
 );

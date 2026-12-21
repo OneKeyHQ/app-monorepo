@@ -396,11 +396,27 @@ export function useWebAmountEditing({
         !history.composition &&
         !isComposing &&
         (data === '.' || data === ',') &&
-        data !== getAppDecimalSeparator()
+        acceptsAmountText(data, keyboardType)
       ) {
         const end = input.selectionEnd;
-        if (end && input.value[end - 1] === data)
-          input.setRangeText(getAppDecimalSeparator(), end - 1, end, 'end');
+        if (!end || input.value[end - 1] !== data) return;
+        const decimal = getAppDecimalSeparator();
+        if (end === 1) {
+          // Without beforeinput the unchanged suffix tells us which prefix
+          // was replaced. Keep its range for rejection and undo.
+          const suffix = input.value.slice(1);
+          if (!history.browser && value.endsWith(suffix)) {
+            history.browser = {
+              before: { value, start: 0, end: value.length - suffix.length },
+            };
+          }
+          // Snapshot the complete prefix before React reads the caret.
+          input.setRangeText(`0${decimal}`, 0, 1);
+          input.setSelectionRange(2, 2);
+          if (history.browser) history.managed = true;
+        } else if (data !== decimal) {
+          input.setRangeText(decimal, end - 1, end, 'end');
+        }
       }
       if (inputType === 'historyUndo' || inputType === 'historyRedo') {
         const before =
