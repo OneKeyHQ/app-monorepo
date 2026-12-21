@@ -7,6 +7,21 @@ on:
         description: 'PR number to build (optional, builds from PR head ref)'
         required: false
         type: string
+      desktop_base_manifest_digest:
+        description: 'Optional immutable OCI digest (sha256:<64-hex>) for Desktop OTA base manifest'
+        required: false
+        type: string
+        default: ''
+      ios_base_manifest_digest:
+        description: 'Optional immutable OCI digest (sha256:<64-hex>) for iOS OTA base manifest'
+        required: false
+        type: string
+        default: ''
+      android_base_manifest_digest:
+        description: 'Optional immutable OCI digest (sha256:<64-hex>) for Android OTA base manifest'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -486,6 +501,7 @@ jobs:
       branch: ${{ needs.prepare-params.outputs.branch }}
       commit: ${{ needs.prepare-params.outputs.commit }}
       checkout_ref: ${{ needs.prepare-params.outputs.commit }}
+      base_manifest_digest: ${{ inputs.desktop_base_manifest_digest || '' }}
     secrets:
       PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
       PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
@@ -521,6 +537,7 @@ jobs:
       branch: ${{ needs.prepare-params.outputs.branch }}
       commit: ${{ needs.prepare-params.outputs.commit }}
       checkout_ref: ${{ needs.prepare-params.outputs.commit }}
+      base_manifest_digest: ${{ inputs.ios_base_manifest_digest || '' }}
     secrets:
       PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
       PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
@@ -555,6 +572,7 @@ jobs:
       branch: ${{ needs.prepare-params.outputs.branch }}
       commit: ${{ needs.prepare-params.outputs.commit }}
       checkout_ref: ${{ needs.prepare-params.outputs.commit }}
+      base_manifest_digest: ${{ inputs.android_base_manifest_digest || '' }}
     secrets:
       PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
       PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}

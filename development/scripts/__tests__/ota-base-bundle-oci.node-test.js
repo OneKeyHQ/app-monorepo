@@ -90,15 +90,72 @@ test('getOciTag and getOciReference format tags and references properly', () => 
   );
 });
 
-test('checkOrPullBaseManifest returns found=true when base-metadata.json is pulled', () =>
+function createBaseBundleTarFixture(tmpDir, platform, files) {
+  const stage = fs.mkdtempSync(path.join(tmpDir, 'tar-stage-'));
+  const hashAlg = platform === 'desktop' ? 'sha512' : 'sha256';
+  const metadata = {};
+  for (const [rel, content] of Object.entries(files)) {
+    const buf = Buffer.isBuffer(content)
+      ? content
+      : Buffer.from(content, 'utf8');
+    metadata[rel] = crypto.createHash(hashAlg).update(buf).digest('hex');
+    const dest =
+      platform === 'desktop'
+        ? path.join(stage, 'build', rel)
+        : path.join(stage, rel);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, buf);
+  }
+  const metadataBytes = Buffer.from(JSON.stringify(metadata, null, 2), 'utf8');
+  fs.writeFileSync(path.join(stage, 'metadata.json'), metadataBytes);
+  const archivePath = path.join(
+    tmpDir,
+    `base-bundle-${platform}-${Math.random().toString(16).slice(2)}.tar.gz`,
+  );
+  execFileSync('tar', ['-czf', archivePath, '-C', stage, '.'], {
+    env: { ...process.env, COPYFILE_DISABLE: '1' },
+  });
+  fs.rmSync(stage, { recursive: true, force: true });
+  return {
+    metadataBytes,
+    metadataSha256: crypto
+      .createHash('sha256')
+      .update(metadataBytes)
+      .digest('hex'),
+    archivePath,
+    archiveSha256: crypto
+      .createHash('sha256')
+      .update(fs.readFileSync(archivePath))
+      .digest('hex'),
+  };
+}
+
+test('checkOrPullBaseManifest returns found=true and extracts base-bundle when base-metadata.json, base-release.json, and base-bundle.tar.gz verify', () =>
   withTempDir((tmpDir) => {
     const outputDir = path.join(tmpDir, 'pull-out');
+    const fixture = createBaseBundleTarFixture(tmpDir, 'ios', {
+      'main.jsbundle.hbc': 'hermes-base-v680',
+    });
     const calls = [];
     const execFileSyncImpl = (cmd, args) => {
       calls.push({ cmd, args });
       fs.writeFileSync(
         path.join(outputDir, 'base-metadata.json'),
-        JSON.stringify({ 'main.jsbundle.hbc': 'abc' }),
+        fixture.metadataBytes,
+      );
+      fs.writeFileSync(
+        path.join(outputDir, 'base-release.json'),
+        JSON.stringify({
+          schemaVersion: 1,
+          appVersion: '6.8.0',
+          platform: 'ios',
+          metadataSha256: fixture.metadataSha256,
+          baseBundleSha256: fixture.archiveSha256,
+        }),
+      );
+      fs.copyFileSync(
+        fixture.archivePath,
+        path.join(outputDir, 'base-bundle.tar.gz'),
       );
       return '';
     };
@@ -118,11 +175,22 @@ test('checkOrPullBaseManifest returns found=true when base-metadata.json is pull
       path.resolve(outputDir),
       'ghcr.io/onekeyhq/ota-base-bundle:v6.8.0-ios',
     ]);
-    assert.deepEqual(result, {
-      found: true,
-      metadataPath: path.join(path.resolve(outputDir), 'base-metadata.json'),
-      reference: 'ghcr.io/onekeyhq/ota-base-bundle:v6.8.0-ios',
-    });
+    assert.equal(result.found, true);
+    assert.equal(
+      result.metadataPath,
+      path.join(path.resolve(outputDir), 'base-metadata.json'),
+    );
+    assert.equal(
+      result.baseBundleDir,
+      path.join(path.resolve(outputDir), 'base-bundle'),
+    );
+    assert.equal(
+      fs.readFileSync(
+        path.join(result.baseBundleDir, 'main.jsbundle.hbc'),
+        'utf8',
+      ),
+      'hermes-base-v680',
+    );
   }));
 
 test('checkOrPullBaseManifest returns found=false on manifest unknown / not found', () =>
@@ -162,10 +230,33 @@ test('checkOrPullBaseManifest returns found=false when pulled base-metadata.json
         return '';
       },
     });
-    assert.deepEqual(result, {
-      found: false,
-      reference: 'ghcr.io/onekeyhq/ota-base-bundle:v6.8.0-android',
-    });
+    assert.equal(result.found, false);
+    assert.equal(result.invalid, true);
+    assert.equal(
+      result.reference,
+      'ghcr.io/onekeyhq/ota-base-bundle:v6.8.0-android',
+    );
+    assert.match(result.reason, /missing or has empty base-metadata\.json/);
+  }));
+
+test('isManifestNotFoundError does not misclassify bare 404 in temp paths or digests', () =>
+  withTempDir((tmpDir) => {
+    const outputDir = path.join(tmpDir, 'pull-404-path');
+    assert.throws(
+      () =>
+        checkOrPullBaseManifest({
+          appVersion: '6.8.0',
+          platform: 'ios',
+          outputDir,
+          execFileSyncImpl: () => {
+            const err = new Error('Command failed');
+            err.stderr =
+              'Error: permission denied opening /tmp/run-404-abc/out';
+            throw err;
+          },
+        }),
+      /Failed to pull OTA base manifest/,
+    );
   }));
 
 test('checkOrPullBaseManifest throws on non-404 errors like authentication failures', () =>
@@ -187,19 +278,19 @@ test('checkOrPullBaseManifest throws on non-404 errors like authentication failu
     );
   }));
 
-test('pushBaseManifest stages base-metadata.json and base-release.json, invokes oras push, and cleans up temp dir', () =>
+test('pushBaseManifest stages base-metadata.json, base-release.json, and base-bundle.tar.gz, invokes oras push, and cleans up temp dir', () =>
   withTempDir((tmpDir) => {
+    const fixture = createBaseBundleTarFixture(tmpDir, 'desktop', {
+      'index.html': '<html>v680</html>',
+    });
     const metadataPath = path.join(tmpDir, 'metadata.json');
-    const metadataBytes = Buffer.from(
-      JSON.stringify({ 'index.html': 'sha512hash' }, null, 2),
-      'utf8',
-    );
-    fs.writeFileSync(metadataPath, metadataBytes);
+    fs.writeFileSync(metadataPath, fixture.metadataBytes);
 
     let capturedCwd;
     let capturedArgs;
     let stagedMetadata;
     let stagedRelease;
+    let stagedArchiveExists = false;
 
     const execFileSyncImpl = (cmd, args, opts) => {
       assert.equal(cmd, 'oras');
@@ -211,6 +302,9 @@ test('pushBaseManifest stages base-metadata.json and base-release.json, invokes 
       stagedRelease = JSON.parse(
         fs.readFileSync(path.join(opts.cwd, 'base-release.json'), 'utf8'),
       );
+      stagedArchiveExists = fs.existsSync(
+        path.join(opts.cwd, 'base-bundle.tar.gz'),
+      );
       return '';
     };
 
@@ -218,29 +312,28 @@ test('pushBaseManifest stages base-metadata.json and base-release.json, invokes 
       appVersion: '6.8.0',
       platform: 'desktop',
       metadataPath,
+      baseBundleArchivePath: fixture.archivePath,
       sourceCommit: '0123456789abcdef',
       createdAt: '2026-11-18T12:00:00.000Z',
       execFileSyncImpl,
     });
-
-    const expectedSha = crypto
-      .createHash('sha256')
-      .update(metadataBytes)
-      .digest('hex');
 
     assert.equal(result.pushed, true);
     assert.equal(
       result.reference,
       'ghcr.io/onekeyhq/ota-base-bundle:v6.8.0-desktop',
     );
-    assert.equal(result.metadataSha256, expectedSha);
-    assert.equal(stagedMetadata.equals(metadataBytes), true);
+    assert.equal(result.metadataSha256, fixture.metadataSha256);
+    assert.equal(result.baseBundleSha256, fixture.archiveSha256);
+    assert.equal(stagedMetadata.equals(fixture.metadataBytes), true);
+    assert.equal(stagedArchiveExists, true);
     assert.deepEqual(stagedRelease, {
       schemaVersion: 1,
       appVersion: '6.8.0',
       platform: 'desktop',
       sourceCommit: '0123456789abcdef',
-      metadataSha256: expectedSha,
+      metadataSha256: fixture.metadataSha256,
+      baseBundleSha256: fixture.archiveSha256,
       createdAt: '2026-11-18T12:00:00.000Z',
     });
 
@@ -258,6 +351,9 @@ test('pushBaseManifest stages base-metadata.json and base-release.json, invokes 
       capturedArgs.some((arg) => arg.startsWith('base-metadata.json:')),
     );
     assert.ok(capturedArgs.some((arg) => arg.startsWith('base-release.json:')));
+    assert.ok(
+      capturedArgs.some((arg) => arg.startsWith('base-bundle.tar.gz:')),
+    );
     assert.equal(
       fs.existsSync(capturedCwd),
       false,
@@ -267,6 +363,8 @@ test('pushBaseManifest stages base-metadata.json and base-release.json, invokes 
 
 test('pushBaseManifest rejects invalid or empty metadata files', () =>
   withTempDir((tmpDir) => {
+    const dummyArchive = path.join(tmpDir, 'dummy.tar.gz');
+    fs.writeFileSync(dummyArchive, 'non-empty');
     const emptyFile = path.join(tmpDir, 'empty.json');
     fs.writeFileSync(emptyFile, '');
     assert.throws(
@@ -275,6 +373,7 @@ test('pushBaseManifest rejects invalid or empty metadata files', () =>
           appVersion: '6.8.0',
           platform: 'ios',
           metadataPath: emptyFile,
+          baseBundleArchivePath: dummyArchive,
           execFileSyncImpl: () => '',
         }),
       /empty/,
@@ -288,6 +387,7 @@ test('pushBaseManifest rejects invalid or empty metadata files', () =>
           appVersion: '6.8.0',
           platform: 'ios',
           metadataPath: badJsonFile,
+          baseBundleArchivePath: dummyArchive,
           execFileSyncImpl: () => '',
         }),
       /Invalid metadata JSON/,
@@ -361,15 +461,13 @@ test('CLI subcommands work end-to-end', () => {
   );
 });
 
-test('checkOrPullBaseManifest validates base-release.json integrity and rejects mismatched or corrupted pulls', () =>
+test('checkOrPullBaseManifest validates base-release.json and base-bundle.tar.gz integrity and rejects mismatched or corrupted pulls', () =>
   withTempDir((tmpDir) => {
-    const validMetadata = JSON.stringify({
-      'main.jsbundle.hbc': 'a'.repeat(64),
+    const fixture = createBaseBundleTarFixture(tmpDir, 'ios', {
+      'main.jsbundle.hbc': 'hermes-690-ios',
     });
-    const validSha = crypto
-      .createHash('sha256')
-      .update(validMetadata)
-      .digest('hex');
+    const validMetadata = fixture.metadataBytes;
+    const validSha = fixture.metadataSha256;
 
     const okDir = path.join(tmpDir, 'ok');
     const ok = checkOrPullBaseManifest({
@@ -391,15 +489,54 @@ test('checkOrPullBaseManifest validates base-release.json integrity and rejects 
             appVersion: '6.9.0',
             platform: 'ios',
             metadataSha256: validSha,
+            baseBundleSha256: fixture.archiveSha256,
             buildId: 'eas-123',
           }),
+        );
+        fs.copyFileSync(
+          fixture.archivePath,
+          path.join(okDir, 'base-bundle.tar.gz'),
         );
         return '';
       },
     });
     assert.equal(ok.found, true);
     assert.equal(ok.metadataSha256, validSha);
+    assert.equal(ok.baseBundleSha256, fixture.archiveSha256);
     assert.equal(ok.baseRelease.buildId, 'eas-123');
+
+    // Missing or tampered base-bundle.tar.gz fails closed
+    const badTarDir = path.join(tmpDir, 'bad-tar');
+    const badTar = checkOrPullBaseManifest({
+      appVersion: '6.9.0',
+      platform: 'ios',
+      outputDir: badTarDir,
+      execFileSyncImpl: () => {
+        fs.writeFileSync(
+          path.join(badTarDir, 'base-metadata.json'),
+          validMetadata,
+        );
+        fs.writeFileSync(
+          path.join(badTarDir, 'base-release.json'),
+          JSON.stringify({
+            schemaVersion: 1,
+            appVersion: '6.9.0',
+            platform: 'ios',
+            metadataSha256: validSha,
+            baseBundleSha256: fixture.archiveSha256,
+          }),
+        );
+        fs.writeFileSync(
+          path.join(badTarDir, 'base-bundle.tar.gz'),
+          'tampered-bytes',
+        );
+        return '';
+      },
+    });
+    assert.equal(badTar.found, false);
+    assert.equal(badTar.invalid, true);
+    assert.match(badTar.reason, /base-bundle\.tar\.gz sha256 mismatch/);
+    assert.equal(fs.existsSync(path.join(badTarDir, 'base-bundle')), false);
 
     // Mismatched metadataSha256 invalidates and removes base-metadata.json
     const badShaDir = path.join(tmpDir, 'bad-sha');
@@ -419,6 +556,7 @@ test('checkOrPullBaseManifest validates base-release.json integrity and rejects 
             appVersion: '6.9.0',
             platform: 'ios',
             metadataSha256: '0'.repeat(64),
+            baseBundleSha256: fixture.archiveSha256,
           }),
         );
         return '';
@@ -450,6 +588,7 @@ test('checkOrPullBaseManifest validates base-release.json integrity and rejects 
             appVersion: '6.9.0',
             platform: 'ios',
             metadataSha256: validSha,
+            baseBundleSha256: fixture.archiveSha256,
           }),
         );
         return '';
@@ -462,22 +601,21 @@ test('checkOrPullBaseManifest validates base-release.json integrity and rejects 
 
 test('pushBaseManifest enforces idempotency and fails closed on conflicting remote digest', () =>
   withTempDir((tmpDir) => {
+    const fixture = createBaseBundleTarFixture(tmpDir, 'desktop', {
+      'index.html': '<html>v1</html>',
+    });
     const metadataPath = path.join(tmpDir, 'metadata.json');
-    const metadataBytes = Buffer.from(
-      JSON.stringify({ 'index.html': 'a'.repeat(128) }),
-      'utf8',
-    );
-    fs.writeFileSync(metadataPath, metadataBytes);
-    const metadataSha = crypto
-      .createHash('sha256')
-      .update(metadataBytes)
-      .digest('hex');
+    fs.writeFileSync(metadataPath, fixture.metadataBytes);
+    const otherFixture = createBaseBundleTarFixture(tmpDir, 'desktop', {
+      'index.html': '<html>v2</html>',
+    });
 
     // Case 1: Remote does not exist → pushes with provenance and parses digest
     const pushResult = pushBaseManifest({
       appVersion: '6.9.0',
       platform: 'desktop',
       metadataPath,
+      baseBundleArchivePath: fixture.archivePath,
       sourceCommit: '1'.repeat(40),
       buildId: 'run-42',
       buildNumber: '2026122001',
@@ -500,11 +638,12 @@ test('pushBaseManifest enforces idempotency and fails closed on conflicting remo
     assert.equal(pushResult.baseRelease.profile, 'desktop-release');
     assert.equal(pushResult.baseRelease.packageSha256, '2'.repeat(64));
 
-    // Case 2: Remote has identical metadataSha256 and buildId → idempotent skip
+    // Case 2: Remote has identical metadataSha256, baseBundleSha256, and buildId → idempotent skip
     const idempotentResult = pushBaseManifest({
       appVersion: '6.9.0',
       platform: 'desktop',
       metadataPath,
+      baseBundleArchivePath: fixture.archivePath,
       buildId: 'run-42',
       checkConflict: true,
       execFileSyncImpl: (_cmd, args) => {
@@ -512,7 +651,7 @@ test('pushBaseManifest enforces idempotency and fails closed on conflicting remo
         const outDir = args[2];
         fs.writeFileSync(
           path.join(outDir, 'base-metadata.json'),
-          metadataBytes,
+          fixture.metadataBytes,
         );
         fs.writeFileSync(
           path.join(outDir, 'base-release.json'),
@@ -520,9 +659,14 @@ test('pushBaseManifest enforces idempotency and fails closed on conflicting remo
             schemaVersion: 1,
             appVersion: '6.9.0',
             platform: 'desktop',
-            metadataSha256: metadataSha,
+            metadataSha256: fixture.metadataSha256,
+            baseBundleSha256: fixture.archiveSha256,
             buildId: 'run-42',
           }),
+        );
+        fs.copyFileSync(
+          fixture.archivePath,
+          path.join(outDir, 'base-bundle.tar.gz'),
         );
         return '';
       },
@@ -538,21 +682,15 @@ test('pushBaseManifest enforces idempotency and fails closed on conflicting remo
           appVersion: '6.9.0',
           platform: 'desktop',
           metadataPath,
+          baseBundleArchivePath: fixture.archivePath,
           buildId: 'run-99',
           checkConflict: true,
           execFileSyncImpl: (_cmd, args) => {
             assert.equal(args[0], 'pull');
             const outDir = args[2];
-            const otherBytes = Buffer.from(
-              JSON.stringify({ 'index.html': 'b'.repeat(128) }),
-            );
-            const otherSha = crypto
-              .createHash('sha256')
-              .update(otherBytes)
-              .digest('hex');
             fs.writeFileSync(
               path.join(outDir, 'base-metadata.json'),
-              otherBytes,
+              otherFixture.metadataBytes,
             );
             fs.writeFileSync(
               path.join(outDir, 'base-release.json'),
@@ -560,9 +698,14 @@ test('pushBaseManifest enforces idempotency and fails closed on conflicting remo
                 schemaVersion: 1,
                 appVersion: '6.9.0',
                 platform: 'desktop',
-                metadataSha256: otherSha,
+                metadataSha256: otherFixture.metadataSha256,
+                baseBundleSha256: otherFixture.archiveSha256,
                 buildId: 'run-42',
               }),
+            );
+            fs.copyFileSync(
+              otherFixture.archivePath,
+              path.join(outDir, 'base-bundle.tar.gz'),
             );
             return '';
           },

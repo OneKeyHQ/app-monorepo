@@ -8,8 +8,6 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const semver = require('semver');
-
 const OCI_REGISTRY = 'ghcr.io';
 const OCI_REPOSITORY = 'onekeyhq/ota-base-bundle';
 const OCI_ARTIFACT_TYPE = 'application/vnd.onekey.ota-base-bundle.v1';
@@ -17,6 +15,21 @@ const MIN_BASE_VERSION = '6.8.0';
 const SUPPORTED_PLATFORMS = Object.freeze(['desktop', 'ios', 'android']);
 const SHA256_DIGEST_RE = /^sha256:[0-9a-f]{64}$/i;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
+const STABLE_SEMVER_RE = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+
+function parseStableSemver(value) {
+  if (typeof value !== 'string') return null;
+  const match = value.trim().match(STABLE_SEMVER_RE);
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+function compareSemverTuple(a, b) {
+  for (let i = 0; i < 3; i += 1) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return 0;
+}
 
 function assertValidPlatform(platform) {
   if (typeof platform !== 'string' || !SUPPORTED_PLATFORMS.includes(platform)) {
@@ -32,18 +45,18 @@ function assertValidAppVersion(appVersion) {
     throw new Error('appVersion must be a non-empty string');
   }
   const trimmed = appVersion.trim();
-  if (!semver.valid(trimmed)) {
+  if (!parseStableSemver(trimmed)) {
     throw new Error(`Invalid semver appVersion: "${appVersion}"`);
   }
   return trimmed.replace(/^v/, '');
 }
 
 function isIncrementalSupported(appVersion) {
-  if (typeof appVersion !== 'string') {
-    return false;
-  }
-  const parsed = semver.valid(appVersion.trim());
-  return Boolean(parsed && semver.gte(parsed, MIN_BASE_VERSION));
+  const parsed = parseStableSemver(appVersion);
+  const minTuple = parseStableSemver(MIN_BASE_VERSION);
+  return Boolean(
+    parsed && minTuple && compareSemverTuple(parsed, minTuple) >= 0,
+  );
 }
 
 function getOciTag({ appVersion, platform }) {
@@ -118,20 +131,165 @@ function formatExecError(error) {
 }
 
 function isManifestNotFoundError(error) {
-  const combined = formatExecError(error);
-  return /manifest unknown|not found|name unknown|404/i.test(combined);
+  const streamParts = [];
+  if (error?.stderr) streamParts.push(String(error.stderr).trim());
+  if (error?.stdout) streamParts.push(String(error.stdout).trim());
+  const registryOutput =
+    streamParts.filter(Boolean).join('\n') ||
+    (error?.message ? String(error.message).trim() : '');
+  return /manifest unknown|name unknown|reference not found|\b404\s+not\s+found\b|status(?:\s+code)?[:=\s]+404\b/i.test(
+    registryOutput,
+  );
+}
+
+const MAX_BASE_BUNDLE_ARCHIVE_BYTES = 512 * 1024 * 1024;
+const MAX_BASE_BUNDLE_TAR_ENTRIES = 8192;
+
+function sha256File(filePath) {
+  return crypto
+    .createHash('sha256')
+    .update(fs.readFileSync(filePath))
+    .digest('hex');
+}
+
+function validateAndExtractBaseBundleTar({
+  archivePath,
+  extractDir,
+  validPlatform,
+  parsedMetadata,
+}) {
+  const stat = fs.lstatSync(archivePath, { throwIfNoEntry: false });
+  if (
+    !stat?.isFile() ||
+    stat.size <= 0 ||
+    stat.size > MAX_BASE_BUNDLE_ARCHIVE_BYTES
+  ) {
+    return { valid: false, reason: 'Invalid or oversized base-bundle.tar.gz' };
+  }
+  let listing = '';
+  try {
+    listing = String(
+      execFileSync('tar', ['-tvzf', archivePath], {
+        encoding: 'utf8',
+        maxBuffer: 32 * 1024 * 1024,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }) || '',
+    );
+  } catch (error) {
+    return {
+      valid: false,
+      reason: `Failed to inspect base-bundle.tar.gz: ${formatExecError(error)}`,
+    };
+  }
+  const lines = listing
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length === 0 || lines.length > MAX_BASE_BUNDLE_TAR_ENTRIES) {
+    return {
+      valid: false,
+      reason: `Invalid base-bundle.tar.gz entry count (${lines.length})`,
+    };
+  }
+  for (const line of lines) {
+    const modeChar = line[0];
+    if (modeChar !== '-' && modeChar !== 'd') {
+      return {
+        valid: false,
+        reason: `Refusing non-regular entry in base-bundle.tar.gz: ${line}`,
+      };
+    }
+    const nameMatch =
+      line.match(/^(?:\S+\s+){8}(.+)$/) || line.match(/^(?:\S+\s+){5}(.+)$/);
+    const rawEntryPath = nameMatch ? nameMatch[1].trim() : '';
+    const cleaned = rawEntryPath.replace(/^\.\//, '');
+    if (
+      cleaned.startsWith('/') ||
+      cleaned.includes('\\') ||
+      cleaned.includes('\0') ||
+      cleaned.split('/').includes('..')
+    ) {
+      return {
+        valid: false,
+        reason: `Unsafe entry path in base-bundle.tar.gz: ${rawEntryPath}`,
+      };
+    }
+  }
+
+  fs.rmSync(extractDir, { recursive: true, force: true });
+  fs.mkdirSync(extractDir, { recursive: true });
+  try {
+    execFileSync('tar', ['-xzf', archivePath, '-C', extractDir], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (error) {
+    fs.rmSync(extractDir, { recursive: true, force: true });
+    return {
+      valid: false,
+      reason: `Failed to extract base-bundle.tar.gz: ${formatExecError(error)}`,
+    };
+  }
+
+  const hashAlg = validPlatform === 'desktop' ? 'sha512' : 'sha256';
+  const reservedKeys = new Set([
+    'requiresBackgroundBundle',
+    'backgroundProtocolVersion',
+    'requiresCommonBundle',
+    'bundleFormat',
+    'storageSchemaVersion',
+  ]);
+  const contentRoot =
+    validPlatform === 'desktop' ? path.join(extractDir, 'build') : extractDir;
+  const resolvedRoot = path.resolve(contentRoot);
+
+  for (const [key, expectedHash] of Object.entries(parsedMetadata)) {
+    if (!reservedKeys.has(key)) {
+      const filePath = path.resolve(resolvedRoot, key);
+      if (!filePath.startsWith(`${resolvedRoot}${path.sep}`)) {
+        fs.rmSync(extractDir, { recursive: true, force: true });
+        return { valid: false, reason: `Unsafe metadata key: ${key}` };
+      }
+      const fstat = fs.lstatSync(filePath, { throwIfNoEntry: false });
+      if (!fstat?.isFile()) {
+        fs.rmSync(extractDir, { recursive: true, force: true });
+        return {
+          valid: false,
+          reason: `base-bundle.tar.gz missing metadata file: ${key}`,
+        };
+      }
+      const actualHash = crypto
+        .createHash(hashAlg)
+        .update(fs.readFileSync(filePath))
+        .digest('hex');
+      if (actualHash !== String(expectedHash).toLowerCase()) {
+        fs.rmSync(extractDir, { recursive: true, force: true });
+        return {
+          valid: false,
+          reason: `base-bundle.tar.gz hash mismatch for ${key}`,
+        };
+      }
+    }
+  }
+
+  return { valid: true, baseBundleDir: extractDir };
 }
 
 function validatePulledBaseFiles({
   resolvedOutputDir,
   validVersion,
   validPlatform,
-  requireReleaseRecord = false,
+  execFileSyncImpl = execFileSync,
 }) {
   const metadataPath = path.join(resolvedOutputDir, 'base-metadata.json');
   const releasePath = path.join(resolvedOutputDir, 'base-release.json');
+  const archivePath = path.join(resolvedOutputDir, 'base-bundle.tar.gz');
+  const assetIndexPath = path.join(resolvedOutputDir, 'base-asset-index.json');
+  const baseBundleDir = path.join(resolvedOutputDir, 'base-bundle');
   const invalidate = (reason) => {
     fs.rmSync(metadataPath, { force: true });
+    fs.rmSync(archivePath, { force: true });
+    fs.rmSync(baseBundleDir, { recursive: true, force: true });
     return { valid: false, reason };
   };
 
@@ -140,7 +298,9 @@ function validatePulledBaseFiles({
     !fs.statSync(metadataPath).isFile() ||
     fs.statSync(metadataPath).size === 0
   ) {
-    return { valid: false, missing: true };
+    return invalidate(
+      'Pulled OTA base manifest is missing or has empty base-metadata.json',
+    );
   }
 
   const metadataBytes = fs.readFileSync(metadataPath);
@@ -164,15 +324,10 @@ function validatePulledBaseFiles({
     .update(metadataBytes)
     .digest('hex');
 
-  const hasReleaseRecord =
-    fs.existsSync(releasePath) && fs.statSync(releasePath).isFile();
-  if (!hasReleaseRecord) {
-    if (requireReleaseRecord) {
-      return invalidate(
-        'Missing base-release.json provenance record in pulled OTA base manifest',
-      );
-    }
-    return { valid: true, metadataPath, metadataSha256 };
+  if (!fs.existsSync(releasePath) || !fs.statSync(releasePath).isFile()) {
+    return invalidate(
+      'Missing base-release.json provenance record in pulled OTA base manifest',
+    );
   }
 
   let baseRelease;
@@ -207,8 +362,65 @@ function validatePulledBaseFiles({
       `base-release.json metadataSha256 mismatch: expected ${metadataSha256}, got ${String(baseRelease.metadataSha256 || '')}`,
     );
   }
+  if (
+    typeof baseRelease.baseBundleSha256 !== 'string' ||
+    !SHA256_HEX_RE.test(baseRelease.baseBundleSha256)
+  ) {
+    return invalidate(
+      'base-release.json missing valid baseBundleSha256 for whitelisted base bundle archive',
+    );
+  }
+  if (
+    !fs.existsSync(archivePath) ||
+    !fs.statSync(archivePath).isFile() ||
+    fs.statSync(archivePath).size === 0
+  ) {
+    return invalidate('Pulled OTA base manifest is missing base-bundle.tar.gz');
+  }
+  const actualArchiveSha256 = sha256File(archivePath);
+  if (actualArchiveSha256 !== baseRelease.baseBundleSha256.toLowerCase()) {
+    return invalidate(
+      `base-bundle.tar.gz sha256 mismatch: expected ${baseRelease.baseBundleSha256}, got ${actualArchiveSha256}`,
+    );
+  }
 
-  return { valid: true, metadataPath, metadataSha256, baseRelease };
+  const hasAssetIndex =
+    fs.existsSync(assetIndexPath) &&
+    fs.statSync(assetIndexPath).isFile() &&
+    fs.statSync(assetIndexPath).size > 0;
+  if (baseRelease.assetIndexSha256) {
+    if (
+      !hasAssetIndex ||
+      sha256File(assetIndexPath) !==
+        String(baseRelease.assetIndexSha256).toLowerCase()
+    ) {
+      return invalidate(
+        'base-asset-index.json missing or sha256 mismatch against base-release.json',
+      );
+    }
+  }
+
+  const extracted = validateAndExtractBaseBundleTar({
+    archivePath,
+    extractDir: baseBundleDir,
+    validPlatform,
+    parsedMetadata,
+    execFileSyncImpl,
+  });
+  if (!extracted.valid) {
+    return invalidate(extracted.reason);
+  }
+
+  return {
+    valid: true,
+    metadataPath,
+    metadataSha256,
+    baseBundleArchivePath: archivePath,
+    baseBundleSha256: actualArchiveSha256,
+    baseBundleDir: extracted.baseBundleDir,
+    baseRelease,
+    ...(hasAssetIndex ? { assetIndexPath } : {}),
+  };
 }
 
 function checkOrPullBaseManifest({
@@ -218,7 +430,7 @@ function checkOrPullBaseManifest({
   registry = OCI_REGISTRY,
   repository = OCI_REPOSITORY,
   expectedDigest = '',
-  requireReleaseRecord = false,
+  requireReleaseRecord: _requireReleaseRecord = true,
   execFileSyncImpl = execFileSync,
 }) {
   if (typeof outputDir !== 'string' || outputDir.trim().length === 0) {
@@ -261,19 +473,21 @@ function checkOrPullBaseManifest({
     resolvedOutputDir,
     validVersion,
     validPlatform,
-    requireReleaseRecord,
+    execFileSyncImpl,
   });
   if (validation.valid) {
     return {
       found: true,
       metadataPath: validation.metadataPath,
+      baseBundleDir: validation.baseBundleDir,
+      baseBundleArchivePath: validation.baseBundleArchivePath,
+      baseBundleSha256: validation.baseBundleSha256,
       reference,
-      ...(validation.baseRelease
-        ? {
-            metadataSha256: validation.metadataSha256,
-            baseRelease: validation.baseRelease,
-          }
+      ...(validation.assetIndexPath
+        ? { assetIndexPath: validation.assetIndexPath }
         : {}),
+      metadataSha256: validation.metadataSha256,
+      baseRelease: validation.baseRelease,
     };
   }
   if (validation.reason) {
@@ -292,6 +506,8 @@ function pushBaseManifest({
   appVersion,
   platform,
   metadataPath,
+  baseBundleArchivePath,
+  assetIndexPath = '',
   sourceCommit = '',
   buildId = '',
   buildNumber = '',
@@ -310,6 +526,21 @@ function pushBaseManifest({
   }
   if (!fs.existsSync(metadataPath) || !fs.statSync(metadataPath).isFile()) {
     throw new Error(`metadataPath file not found: ${metadataPath}`);
+  }
+  if (
+    typeof baseBundleArchivePath !== 'string' ||
+    baseBundleArchivePath.trim().length === 0
+  ) {
+    throw new Error('baseBundleArchivePath must be a non-empty string');
+  }
+  if (
+    !fs.existsSync(baseBundleArchivePath) ||
+    !fs.statSync(baseBundleArchivePath).isFile() ||
+    fs.statSync(baseBundleArchivePath).size === 0
+  ) {
+    throw new Error(
+      `baseBundleArchivePath file not found or empty: ${baseBundleArchivePath}`,
+    );
   }
 
   const metadataBytes = fs.readFileSync(metadataPath);
@@ -341,6 +572,17 @@ function pushBaseManifest({
     .createHash('sha256')
     .update(metadataBytes)
     .digest('hex');
+  const baseBundleSha256 = sha256File(baseBundleArchivePath);
+  let assetIndexSha256 = '';
+  if (assetIndexPath) {
+    if (
+      !fs.existsSync(assetIndexPath) ||
+      !fs.statSync(assetIndexPath).isFile()
+    ) {
+      throw new Error(`assetIndexPath file not found: ${assetIndexPath}`);
+    }
+    assetIndexSha256 = sha256File(assetIndexPath);
+  }
 
   const trimmedBuildId = buildId ? String(buildId).trim() : '';
   const trimmedBuildNumber = buildNumber ? String(buildNumber).trim() : '';
@@ -362,6 +604,8 @@ function pushBaseManifest({
     platform: validPlatform,
     sourceCommit: sourceCommit ? String(sourceCommit).trim() : '',
     metadataSha256,
+    baseBundleSha256,
+    ...(assetIndexSha256 ? { assetIndexSha256 } : {}),
     createdAt: createdAt || new Date().toISOString(),
     ...(trimmedBuildId ? { buildId: trimmedBuildId } : {}),
     ...(trimmedBuildNumber ? { buildNumber: trimmedBuildNumber } : {}),
@@ -391,15 +635,15 @@ function pushBaseManifest({
       }
       if (existing.found) {
         const existingSha256 =
-          existing.metadataSha256 ||
-          crypto
-            .createHash('sha256')
-            .update(fs.readFileSync(existing.metadataPath))
-            .digest('hex');
+          existing.metadataSha256 || sha256File(existing.metadataPath);
+        const existingArchiveSha256 = existing.baseBundleSha256 || '';
         const existingBuildId = existing.baseRelease?.buildId || '';
-        if (existingSha256 !== metadataSha256) {
+        if (
+          existingSha256 !== metadataSha256 ||
+          existingArchiveSha256 !== baseBundleSha256
+        ) {
           throw new Error(
-            `Conflict: existing OTA base manifest at ${reference} has metadataSha256=${existingSha256}, refusing to overwrite with ${metadataSha256}`,
+            `Conflict: existing OTA base manifest at ${reference} has metadataSha256=${existingSha256} baseBundleSha256=${existingArchiveSha256}, refusing to overwrite`,
           );
         }
         if (
@@ -417,6 +661,7 @@ function pushBaseManifest({
           idempotent: true,
           reference,
           metadataSha256,
+          baseBundleSha256,
           baseRelease: existing.baseRelease || baseRelease,
         };
       }
@@ -436,6 +681,16 @@ function pushBaseManifest({
       path.join(stagingDir, 'base-release.json'),
       JSON.stringify(baseRelease, null, 2),
     );
+    fs.copyFileSync(
+      baseBundleArchivePath,
+      path.join(stagingDir, 'base-bundle.tar.gz'),
+    );
+    if (assetIndexPath) {
+      fs.copyFileSync(
+        assetIndexPath,
+        path.join(stagingDir, 'base-asset-index.json'),
+      );
+    }
 
     const args = [
       'push',
@@ -447,6 +702,8 @@ function pushBaseManifest({
       `org.opencontainers.image.description=OneKey OTA base bundle metadata for ${validPlatform} ${validVersion}`,
       '--annotation',
       `org.onekey.ota.metadata_sha256=${metadataSha256}`,
+      '--annotation',
+      `org.onekey.ota.base_bundle_sha256=${baseBundleSha256}`,
     ];
     if (baseRelease.sourceCommit) {
       args.push(
@@ -470,7 +727,13 @@ function pushBaseManifest({
       reference,
       'base-metadata.json:application/vnd.onekey.ota-base-bundle.metadata.v1+json',
       'base-release.json:application/vnd.onekey.ota-base-bundle.release.v1+json',
+      'base-bundle.tar.gz:application/vnd.onekey.ota-base-bundle.archive.v1+gzip',
     );
+    if (assetIndexPath) {
+      args.push(
+        'base-asset-index.json:application/vnd.onekey.ota-base-bundle.asset-index.v1+json',
+      );
+    }
 
     try {
       pushOutput =
@@ -495,6 +758,7 @@ function pushBaseManifest({
     reference,
     ...(digest ? { digest } : {}),
     metadataSha256,
+    baseBundleSha256,
     baseRelease,
   };
 }
@@ -510,6 +774,8 @@ function parseCliArgs(argv) {
     '--platform': 'platform',
     '--output-dir': 'outputDir',
     '--metadata-path': 'metadataPath',
+    '--base-bundle-archive-path': 'baseBundleArchivePath',
+    '--asset-index-path': 'assetIndexPath',
     '--source-commit': 'sourceCommit',
     '--build-id': 'buildId',
     '--build-number': 'buildNumber',

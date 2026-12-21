@@ -330,6 +330,21 @@ jobs:
           echo "build_number=$BUILD_NUMBER" >> $GITHUB_OUTPUT
           echo "build_bundle_version=$BUILD_BUNDLE_VERSION" >> $GITHUB_OUTPUT
           echo "build_app_version=$BUILD_APP_VERSION" >> $GITHUB_OUTPUT
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const prov = {
+            schemaVersion: 1,
+            appVersion: process.env.BUILD_APP_VERSION || '',
+            buildNumber: process.env.BUILD_NUMBER || '',
+            buildBundleVersion: process.env.BUILD_BUNDLE_VERSION || '',
+            sourceCommit: process.env.WORKFLOW_GITHUB_SHA || process.env.GITHUB_SHA || '',
+            allowSkipGpg: process.env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION === 'true',
+          };
+          fs.writeFileSync(
+            `${process.env.RUNNER_TEMP}/desktop-renderer-provenance.json`,
+            JSON.stringify(prov, null, 2) + '\n',
+          );
+          NODE
 
       - name: Upload Renderer Artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -337,7 +352,14 @@ jobs:
           name: desktop-renderer-${{ env.WORKFLOW_GITHUB_SHA }}
           path: |
             ./apps/desktop/app/build/
-          retention-days: 1
+          retention-days: 30
+
+      - name: Upload Renderer Provenance Artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-renderer-provenance-${{ env.WORKFLOW_GITHUB_SHA }}
+          path: ${{ runner.temp }}/desktop-renderer-provenance.json
+          retention-days: 30
 
       - name: Unmount dependency image
         if: always() && steps.dependencies.outcome != 'skipped'

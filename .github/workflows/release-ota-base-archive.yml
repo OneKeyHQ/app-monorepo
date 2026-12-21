@@ -1,17 +1,21 @@
 name: release-ota-base-archive
 
 # Protected, manually-dispatched archival workflow that publishes official OTA
-# base manifests (`base-metadata.json` + `base-release.json`) to GHCR:
+# base manifests (`base-metadata.json` + `base-release.json` + optional
+# `base-asset-index.json`) to GHCR:
 #   ghcr.io/onekeyhq/ota-base-bundle:v<appVersion>-<platform>
 #
 # Separation of privilege:
-#   - ONLY this workflow holds `packages: write` for GHCR OTA base manifests.
+#   - ONLY the live `archive-base` job (restricted to protected release refs)
+#     holds `packages: write` and accesses `EXPO_TOKEN`.
+#   - `archive-base-dry-run` runs with read-only permissions and zero secrets.
 #   - Daily / QA / hot-update workflows (`release-native-bundle.yml`,
 #     `release-desktop-bundle.yml`) remain strictly read-only (`packages: read`).
 #   - Mobile archives strictly require an explicitly approved `production-store`
 #     EAS build ID (verified via `eas build:view <ID> --json`, never "latest").
-#   - Desktop archives strictly read the verified `desktop-renderer-<sha>`
-#     artifact from an approved `release-desktop-all.yml` run.
+#   - Desktop archives strictly read the verified `desktop-renderer-<sha>` and
+#     `desktop-renderer-provenance-<sha>` artifacts from an approved
+#     `release-desktop-all.yml` run.
 #   - Pushes fail closed if an existing GHCR tag already holds a different
 #     `metadataSha256` or `buildId` (idempotent when identical).
 
@@ -45,7 +49,7 @@ on:
         type: string
         default: ''
       expected_eas_project:
-        description: 'Optional EAS project slug or fullName to verify against eas build:view'
+        description: 'Optional EAS project slug or fullName to verify against eas build:view (defaults to apps/mobile/app.json)'
         required: false
         type: string
         default: ''
@@ -60,11 +64,122 @@ on:
         type: boolean
         default: false
 
+concurrency:
+  group: ota-base-archive-${{ inputs.platform }}-${{ inputs.app_version }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
 jobs:
+  archive-base-dry-run:
+    if: ${{ inputs.dry_run }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+    steps:
+      - name: Validate inputs
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          DESKTOP_RELEASE_RUN_ID: ${{ inputs.desktop_release_run_id }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$SOURCE_COMMIT" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::source_commit must be a 40-char hex SHA"
+            exit 1
+          fi
+          if [[ -n "$BUILD_NUMBER" && ! "$BUILD_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "::error::build_number must be numeric"
+            exit 1
+          fi
+          if [[ "$PLATFORM" == "ios" || "$PLATFORM" == "android" ]]; then
+            echo "::error::Mobile dry-run requires EXPO_TOKEN and must run via the protected live archival workflow on a protected release ref."
+            exit 1
+          elif [[ "$PLATFORM" == "desktop" ]]; then
+            if [[ ! "$DESKTOP_RELEASE_RUN_ID" =~ ^[0-9]+$ ]]; then
+              echo "::error::desktop_release_run_id must be a numeric workflow run ID for desktop base archival"
+              exit 1
+            fi
+          fi
+
+      - name: Checkout Source Code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24.x
+          package-manager-cache: false
+
+      - name: Verify and download approved desktop release renderer artifact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DESKTOP_RELEASE_RUN_ID: ${{ inputs.desktop_release_run_id }}
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
+        run: |
+          set -euo pipefail
+          RUN_JSON="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${DESKTOP_RELEASE_RUN_ID}")"
+          node - "$RUN_JSON" "$SOURCE_COMMIT" "$GITHUB_REPOSITORY" <<'NODE'
+          const [raw, expectedCommit, expectedRepo] = process.argv.slice(2);
+          const run = JSON.parse(raw);
+          if (run.head_repository?.full_name !== expectedRepo) {
+            throw new Error(`Run ${run.id} belongs to fork/other repo ${run.head_repository?.full_name}, expected ${expectedRepo}`);
+          }
+          if (run.path !== '.github/workflows/release-desktop-all.yml') {
+            throw new Error(`Run ${run.id} belongs to ${run.path}, expected .github/workflows/release-desktop-all.yml`);
+          }
+          if (run.conclusion !== 'success') {
+            throw new Error(`Run ${run.id} conclusion is ${run.conclusion}, expected success`);
+          }
+          NODE
+          OUT_DIR="${RUNNER_TEMP}/desktop-renderer-archive"
+          PROV_DIR="${RUNNER_TEMP}/desktop-renderer-provenance"
+          rm -rf "$OUT_DIR" "$PROV_DIR"
+          mkdir -p "$OUT_DIR" "$PROV_DIR"
+          gh run download "$DESKTOP_RELEASE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "desktop-renderer-${SOURCE_COMMIT}" --dir "$OUT_DIR"
+          gh run download "$DESKTOP_RELEASE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "desktop-renderer-provenance-${SOURCE_COMMIT}" --dir "$PROV_DIR"
+
+      - name: Dry-run verify desktop official OTA base
+        env:
+          APP_VERSION: ${{ inputs.app_version }}
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          DESKTOP_RELEASE_RUN_ID: ${{ inputs.desktop_release_run_id }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="${RUNNER_TEMP}/desktop-renderer-archive"
+          PROV_PATH="${RUNNER_TEMP}/desktop-renderer-provenance/desktop-renderer-provenance.json"
+          RENDERER_DIR="$OUT_DIR"
+          if [ -d "$OUT_DIR/apps/desktop/app/build" ]; then
+            RENDERER_DIR="$OUT_DIR/apps/desktop/app/build"
+          fi
+          ARGS=(
+            desktop
+            --app-version "$APP_VERSION"
+            --renderer-dir "$RENDERER_DIR"
+            --provenance-path "$PROV_PATH"
+            --build-id "gh-run-${DESKTOP_RELEASE_RUN_ID}"
+            --source-commit "$SOURCE_COMMIT"
+            --dry-run
+          )
+          if [ -n "$BUILD_NUMBER" ]; then
+            ARGS+=(--build-number "$BUILD_NUMBER")
+          fi
+          RESULT="$(node development/scripts/archive-ota-base-bundle.js "${ARGS[@]}")"
+          echo "$RESULT"
+          {
+            echo "### Official OTA Base Archival Dry-Run (desktop $APP_VERSION)"
+            echo '```json'
+            echo "$RESULT"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   archive-base:
+    if: ${{ !inputs.dry_run && github.ref_protected }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -73,20 +188,15 @@ jobs:
     steps:
       - name: Enforce protected release ref for live GHCR archival
         env:
-          DRY_RUN: ${{ inputs.dry_run }}
           GITHUB_REF: ${{ github.ref }}
         run: |
           set -euo pipefail
-          if [ "$DRY_RUN" = "true" ]; then
-            echo "Dry-run mode enabled: skipping protected-ref write guard."
-            exit 0
-          fi
           case "$GITHUB_REF" in
             refs/heads/x|refs/heads/release/*|refs/tags/v*)
-              echo "Approved release ref for official OTA base archival: $GITHUB_REF"
+              echo "Approved protected release ref for official OTA base archival: $GITHUB_REF"
               ;;
             *)
-              echo "::error::Official OTA base archival with GHCR write is only allowed from x, release/*, or v* tags (got $GITHUB_REF). Use dry_run=true on non-release branches."
+              echo "::error::Official OTA base archival with GHCR write is only allowed from protected x, release/*, or v* tags (got $GITHUB_REF)."
               exit 1
               ;;
           esac
@@ -94,7 +204,6 @@ jobs:
       - name: Validate inputs
         env:
           PLATFORM: ${{ inputs.platform }}
-          APP_VERSION: ${{ inputs.app_version }}
           SOURCE_COMMIT: ${{ inputs.source_commit }}
           BUILD_NUMBER: ${{ inputs.build_number }}
           EAS_BUILD_ID: ${{ inputs.eas_build_id }}
@@ -144,7 +253,6 @@ jobs:
         run: node ../../../.yarn/releases/yarn-4.18.1.cjs install --immutable
 
       - name: Log in to GHCR
-        if: ${{ !inputs.dry_run }}
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -161,7 +269,6 @@ jobs:
           BUILD_NUMBER: ${{ inputs.build_number }}
           EAS_BUILD_ID: ${{ inputs.eas_build_id }}
           EXPECTED_EAS_PROJECT: ${{ inputs.expected_eas_project }}
-          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
           if [ -z "$EXPO_TOKEN" ]; then
@@ -180,9 +287,6 @@ jobs:
           fi
           if [ -n "$EXPECTED_EAS_PROJECT" ]; then
             ARGS+=(--expected-project "$EXPECTED_EAS_PROJECT")
-          fi
-          if [ "$DRY_RUN" = "true" ]; then
-            ARGS+=(--dry-run)
           fi
           RESULT="$(node development/scripts/archive-ota-base-bundle.js "${ARGS[@]}")"
           echo "$RESULT"
@@ -214,16 +318,13 @@ jobs:
           if (run.conclusion !== 'success') {
             throw new Error(`Run ${run.id} conclusion is ${run.conclusion}, expected success`);
           }
-          const commit = String(run.head_sha || '').toLowerCase();
-          if (commit !== expectedCommit.toLowerCase()) {
-            console.log(`Note: run head_sha=${commit}; verifying artifact desktop-renderer-${expectedCommit.toLowerCase()} exists on run ${run.id}`);
-          }
           NODE
-          ARTIFACT_NAME="desktop-renderer-${SOURCE_COMMIT}"
           OUT_DIR="${RUNNER_TEMP}/desktop-renderer-archive"
-          rm -rf "$OUT_DIR"
-          mkdir -p "$OUT_DIR"
-          gh run download "$DESKTOP_RELEASE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$ARTIFACT_NAME" --dir "$OUT_DIR"
+          PROV_DIR="${RUNNER_TEMP}/desktop-renderer-provenance"
+          rm -rf "$OUT_DIR" "$PROV_DIR"
+          mkdir -p "$OUT_DIR" "$PROV_DIR"
+          gh run download "$DESKTOP_RELEASE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "desktop-renderer-${SOURCE_COMMIT}" --dir "$OUT_DIR"
+          gh run download "$DESKTOP_RELEASE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "desktop-renderer-provenance-${SOURCE_COMMIT}" --dir "$PROV_DIR"
 
       - name: Archive desktop official OTA base from verified release renderer
         if: ${{ inputs.platform == 'desktop' }}
@@ -232,10 +333,10 @@ jobs:
           SOURCE_COMMIT: ${{ inputs.source_commit }}
           BUILD_NUMBER: ${{ inputs.build_number }}
           DESKTOP_RELEASE_RUN_ID: ${{ inputs.desktop_release_run_id }}
-          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
           OUT_DIR="${RUNNER_TEMP}/desktop-renderer-archive"
+          PROV_PATH="${RUNNER_TEMP}/desktop-renderer-provenance/desktop-renderer-provenance.json"
           RENDERER_DIR="$OUT_DIR"
           if [ -d "$OUT_DIR/apps/desktop/app/build" ]; then
             RENDERER_DIR="$OUT_DIR/apps/desktop/app/build"
@@ -244,14 +345,12 @@ jobs:
             desktop
             --app-version "$APP_VERSION"
             --renderer-dir "$RENDERER_DIR"
+            --provenance-path "$PROV_PATH"
             --build-id "gh-run-${DESKTOP_RELEASE_RUN_ID}"
             --source-commit "$SOURCE_COMMIT"
           )
           if [ -n "$BUILD_NUMBER" ]; then
             ARGS+=(--build-number "$BUILD_NUMBER")
-          fi
-          if [ "$DRY_RUN" = "true" ]; then
-            ARGS+=(--dry-run)
           fi
           RESULT="$(node development/scripts/archive-ota-base-bundle.js "${ARGS[@]}")"
           echo "$RESULT"

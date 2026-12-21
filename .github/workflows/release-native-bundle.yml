@@ -10,6 +10,12 @@ on:
     types:
       - completed
   workflow_dispatch:
+    inputs:
+      base_manifest_digest:
+        description: 'Optional immutable OCI digest (sha256:<64-hex>) to pin the GHCR OTA base manifest pull'
+        required: false
+        type: string
+        default: ''
   workflow_call:
     inputs:
       build_number:
@@ -569,8 +575,8 @@ jobs:
           fi
           echo "$PULL_RESULT"
 
-          if [ ! -s "$BASE_DIR/base-metadata.json" ]; then
-            echo "::warning::No valid published base manifest found in GHCR for ${PLATFORM} ${BUILD_APP_VERSION}; skipping diff bundle and continuing with full-only archive."
+          if [ ! -s "$BASE_DIR/base-metadata.json" ] || [ ! -d "$BASE_DIR/base-bundle" ]; then
+            echo "::warning::No valid published base bundle found in GHCR for ${PLATFORM} ${BUILD_APP_VERSION}; skipping diff bundle and continuing with full-only archive."
             exit 0
           fi
 
@@ -580,18 +586,24 @@ jobs:
           DIFF_MANIFEST_INFO_PATH="apps/mobile/out-dir-bundle-zip/${PLATFORM}.diff-manifest.json.info"
           DIFF_MANIFEST_PATH="${TARGET_DIST_DIR}/diff-manifest.json"
 
-          if ! node development/scripts/generate-ota-diff-bundle.js \
-            --app-type "$PLATFORM" \
-            --app-version "$BUILD_APP_VERSION" \
-            --base-app-version "$BUILD_APP_VERSION" \
-            --build-number "$BUILD_NUMBER" \
-            --bundle-version "$BUILD_BUNDLE_VERSION" \
-            --base-metadata-path "$BASE_DIR/base-metadata.json" \
-            --target-bundle-dir "$TARGET_DIST_DIR" \
-            --output-zip-path "$DIFF_ZIP_PATH" \
-            --output-diff-zip-info-path "$DIFF_ZIP_INFO_PATH" \
-            --output-diff-manifest-info-path "$DIFF_MANIFEST_INFO_PATH" \
-            --output-diff-manifest-path "$DIFF_MANIFEST_PATH"; then
+          DIFF_GEN_ARGS=(
+            --app-type "$PLATFORM"
+            --app-version "$BUILD_APP_VERSION"
+            --base-app-version "$BUILD_APP_VERSION"
+            --build-number "$BUILD_NUMBER"
+            --bundle-version "$BUILD_BUNDLE_VERSION"
+            --base-metadata-path "$BASE_DIR/base-metadata.json"
+            --base-bundle-dir "$BASE_DIR/base-bundle"
+            --target-bundle-dir "$TARGET_DIST_DIR"
+            --output-zip-path "$DIFF_ZIP_PATH"
+            --output-diff-zip-info-path "$DIFF_ZIP_INFO_PATH"
+            --output-diff-manifest-info-path "$DIFF_MANIFEST_INFO_PATH"
+            --output-diff-manifest-path "$DIFF_MANIFEST_PATH"
+          )
+          if [ -s "$BASE_DIR/base-asset-index.json" ]; then
+            DIFF_GEN_ARGS+=(--base-asset-index-path "$BASE_DIR/base-asset-index.json")
+          fi
+          if ! node development/scripts/generate-ota-diff-bundle.js "${DIFF_GEN_ARGS[@]}"; then
             echo "::warning::Optional diff bundle generation failed for ${PLATFORM} ${BUILD_APP_VERSION}; cleaning partial diff outputs and continuing with full-only archive."
             rm -f "$DIFF_ZIP_PATH" "$DIFF_ZIP_INFO_PATH" "$DIFF_MANIFEST_INFO_PATH" "$DIFF_MANIFEST_PATH"
           fi

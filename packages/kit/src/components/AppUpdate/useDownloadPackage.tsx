@@ -55,7 +55,11 @@ import {
   getUpdateAttemptId,
   rotateUpdateAttemptId,
 } from './updateAnalytics';
-import { retainDownloadMutexUntil, withDownloadMutex } from './updateMutex';
+import {
+  retainDownloadMutexUntil,
+  scheduleAfterPendingNativeOperation,
+  withDownloadMutex,
+} from './updateMutex';
 import { DownloadGaveUpError, runDownloadWithRetry } from './updateRetry';
 import { isShowToastError } from './updateStrategy';
 
@@ -248,10 +252,11 @@ function getDiffFallbackTargetKey(
   bundleVersion?: string,
   sha256?: string,
   diffSha256?: string,
+  diffSignature?: string,
 ): string {
   return `${latestVersion ?? ''}:${bundleVersion ?? ''}:${sha256 ?? ''}:${
     diffSha256 ?? ''
-  }`;
+  }:${diffSignature ?? ''}`;
 }
 
 export function resetDiffFallbackTargetsForTest() {
@@ -285,6 +290,7 @@ async function markDiffFallbackIfPackageMissing({
       params?.bundleVersion ?? appUpdateInfo?.jsBundleVersion,
       params?.sha256 ?? appUpdateInfo?.jsBundle?.sha256,
       params?.diffSha256 ?? appUpdateInfo?.jsBundle?.diffSha256,
+      params?.diffSignature ?? appUpdateInfo?.jsBundle?.diffSignature,
     );
     diffFallbackTargets.add(targetKey);
     defaultLogger.app.appUpdate.log(
@@ -727,11 +733,15 @@ export const useDownloadPackage = () => {
     (
       step: 'download' | 'downloadASC' | 'verifyASC' | 'verifyPackage',
       showToastOnBlocked = false,
+      onSettled?: () => void,
     ) =>
       () => {
         defaultLogger.app.appUpdate.log(
-          `${step}: blocked by unsettled prior native update operation after bounded wait; preserving resume artifacts (restart app to recover)`,
+          `${step}: blocked by unsettled prior native update operation after bounded wait; preserving resume artifacts`,
         );
+        if (onSettled) {
+          scheduleAfterPendingNativeOperation(onSettled);
+        }
         if (showToastOnBlocked) {
           Toast.error({
             title: intl.formatMessage({
@@ -916,7 +926,13 @@ export const useDownloadPackage = () => {
   const verifyASC = useCallback(
     () =>
       withDownloadMutex(() => verifyASCInternal(), {
-        onPendingTimeout: createPendingMutexTimeoutHandler('verifyASC'),
+        onPendingTimeout: createPendingMutexTimeoutHandler(
+          'verifyASC',
+          false,
+          () => {
+            void verifyASCInternal();
+          },
+        ),
       }),
     [createPendingMutexTimeoutHandler, verifyASCInternal],
   );
@@ -1107,6 +1123,7 @@ export const useDownloadPackage = () => {
               asOptionalString(jsBundleVersion),
               asOptionalString(jsBundle?.sha256),
               asOptionalString(jsBundle?.diffSha256),
+              asOptionalString(jsBundle?.diffSignature),
             );
             const allowDiff =
               isJsBundle && !diffFallbackTargets.has(diffTargetKey);

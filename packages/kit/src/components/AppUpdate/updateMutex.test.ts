@@ -17,6 +17,7 @@ import {
   getInFlightDownloadPackage,
   hasPendingNativeOperation,
   retainDownloadMutexUntil,
+  scheduleAfterPendingNativeOperation,
   withDownloadMutex,
 } from './updateMutex';
 
@@ -223,5 +224,22 @@ describe('retainDownloadMutexUntil bounded recovery', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  test('scheduleAfterPendingNativeOperation runs callback once pending native operation settles', async () => {
+    let resolveNative!: () => void;
+    retainDownloadMutexUntil(
+      new Promise<void>((resolve) => {
+        resolveNative = resolve;
+      }),
+    );
+    const onSettled = jest.fn();
+    scheduleAfterPendingNativeOperation(onSettled);
+    expect(onSettled).not.toHaveBeenCalled();
+
+    resolveNative();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onSettled).toHaveBeenCalledTimes(1);
   });
 });

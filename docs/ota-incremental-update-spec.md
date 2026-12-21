@@ -9,8 +9,8 @@ Each hot-update release produces two archives:
 1. **Full Bundle (`<platform>-bundle.zip`)**: Contains the complete bundle files and the full `metadata.json`.
 2. **Diff Bundle (`<platform>-diff-bundle.zip`)**: Contains:
    - `metadata.json`: The **exact same complete target `metadata.json`** shipped in the full bundle.
-   - `diff-manifest.json`: The incremental diff manifest describing which files in `metadata.json` are packaged inside the diff archive (`changedFiles`) and which files must be reconstructed from local storage (`reusedFiles`).
-   - All files listed in `diff-manifest.json#changedFiles`.
+   - `diff-manifest.json`: The single unified incremental diff manifest (`schemaVersion = 1`, `patchAlgorithm = "bsdiff-zlib-1"`) partitioning `metadata.json` into `changedFiles`, `reusedFiles` (with optional `reuseSources` built-in path hints), and `patchedFiles` (per-file `BSDIFFZ1` binary patches stored under `.patches/`).
+   - All files listed in `diff-manifest.json#changedFiles` plus all `.patches/*.bsdiff` patch files listed in `diff-manifest.json#patchedFiles` (stored uncompressed in the zip since `BSDIFFZ1` streams are already zlib-9 compressed).
 
 ---
 
@@ -96,15 +96,16 @@ The GPG cleartext signature (`signature`) signs a JSON `.info` payload over the 
 ### 3.1 File Format & Schema
 
 - **File Name**: `diff-manifest.json` (placed at the root of `<platform>-diff-bundle.zip` alongside the complete target `metadata.json`; deleted after local reconstruction completes).
-- **Schema (`schemaVersion = 1`)**:
+- **Schema (`schemaVersion = 1`, `patchAlgorithm = "bsdiff-zlib-1"`)**:
   ```json
   {
     "schemaVersion": 1,
+    "patchAlgorithm": "bsdiff-zlib-1",
     "appType": "electron | ios | android",
-    "appVersion": "6.8.0",
-    "baseAppVersion": "6.8.0",
-    "baseMetadataSha256": "<64-hex sha256 of 6.8.0 base-metadata.json>",
-    "targetBundleVersion": "7701200",
+    "appVersion": "6.9.0",
+    "baseAppVersion": "6.9.0",
+    "baseMetadataSha256": "<64-hex sha256 of base-metadata.json>",
+    "targetBundleVersion": "30382002",
     "targetMetadataSha256": "<64-hex sha256 of target metadata.json>",
     "hashAlgorithm": "sha512 | sha256",
     "changedFiles": {
@@ -112,6 +113,22 @@ The GPG cleartext signature (`signature`) signs a JSON `.info` payload over the 
     },
     "reusedFiles": {
       "<relPath>": "<expectedFileHash>"
+    },
+    "reuseSources": {
+      "<relPath>": ["res/VT.mp4"]
+    },
+    "patchedFiles": {
+      "<relPath>": {
+        "hash": "<expectedFileHash>",
+        "basePath": "<logicalBasePath>",
+        "baseSha256": "<64-hex sha256 of base file>",
+        "baseSize": 1234567,
+        "baseSourcePaths": ["assets/index.android.bundle"],
+        "patchPath": ".patches/p0000.bsdiff",
+        "patchSha256": "<64-hex sha256 of patch file>",
+        "patchSize": 45678,
+        "targetSize": 1234999
+      }
     },
     "deletedFiles": ["<relPath>"]
   }

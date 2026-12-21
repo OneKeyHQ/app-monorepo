@@ -45,6 +45,7 @@ export interface IWithDownloadMutexOptions {
 
 let inFlightDownloadPackage: Promise<void> | null = null;
 let pendingNativeOperation: Promise<void> | null = null;
+let pendingSettlementCallback: (() => void) | null = null;
 
 function waitForPromiseWithTimeout(
   promise: Promise<void>,
@@ -87,8 +88,26 @@ export function retainDownloadMutexUntil(pending: Promise<unknown>): void {
   void tracked.finally(() => {
     if (pendingNativeOperation === tracked) {
       pendingNativeOperation = null;
+      const callback = pendingSettlementCallback;
+      pendingSettlementCallback = null;
+      callback?.();
     }
   });
+}
+
+/**
+ * Registers a single coalesced callback to run once the currently retained
+ * native operation settles. Used so an automatic resume that timed out waiting
+ * for a stalled native bridge call can re-check state and resume cleanly once
+ * the native call actually finishes.
+ */
+export function scheduleAfterPendingNativeOperation(
+  callback: () => void,
+): void {
+  if (!pendingNativeOperation) {
+    return;
+  }
+  pendingSettlementCallback = callback;
 }
 
 /**
@@ -160,4 +179,5 @@ export function withDownloadMutex(
 export function __resetDownloadMutexForTests() {
   inFlightDownloadPackage = null;
   pendingNativeOperation = null;
+  pendingSettlementCallback = null;
 }

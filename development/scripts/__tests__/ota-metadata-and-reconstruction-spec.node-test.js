@@ -147,6 +147,7 @@ test('Spec 2 (DiffManifestSpec): enforces 1-to-1 partition invariant against ful
 
   const validDiffManifest = {
     schemaVersion: 1,
+    patchAlgorithm: 'bsdiff-zlib-1',
     appType: 'ios',
     appVersion: '6.8.0',
     baseAppVersion: '6.8.0',
@@ -160,6 +161,7 @@ test('Spec 2 (DiffManifestSpec): enforces 1-to-1 partition invariant against ful
     reusedFiles: {
       'common.bundle': fileAHash,
     },
+    patchedFiles: {},
     deletedFiles: ['segments/old.seg.hbc'],
   };
 
@@ -234,14 +236,14 @@ test('Spec 2 (DiffManifestSpec): enforces 1-to-1 partition invariant against ful
     /Overlapping file path/,
   );
 
-  // 5. Rejects when deletedFiles overlaps changedFiles or reusedFiles
+  // 5. Rejects when deletedFiles overlaps changedFiles, reusedFiles, or patchedFiles
   assert.throws(
     () =>
       validateDiffManifestSpec({
         ...validDiffManifest,
         deletedFiles: ['common.bundle'],
       }),
-    /overlaps changedFiles or reusedFiles/,
+    /overlaps active bundle files/,
   );
 });
 

@@ -19,7 +19,27 @@ import type {
 
 const BUILD_BUNDLE_UPDATE = process.env.BUILD_BUNDLE_UPDATE === 'true';
 
-function copyRecursiveSync(src: string, dest: string): void {
+// Installer-only icon assets excluded from app.asar by electron-builder-files.config.js.
+// Omitted only from OTA bundle output (FileHashMetadataPlugin) while preserving
+// runtime icons (512x512.png, favicon/**) and leaving installer packaging untouched.
+const OTA_EXCLUDED_INSTALLER_ICONS = new Set([
+  'static/images/icons/512x512.icns',
+  'static/images/icons/512x512@2x.png',
+  'static/images/icons/background.tiff',
+  'static/images/icons/dmg.icns',
+  'static/images/icons/icon.icns',
+  'static/images/icons/installerIcon.ico',
+  'static/images/icons/installerSidebar.bmp',
+]);
+
+function copyRecursiveSync(
+  src: string,
+  dest: string,
+  shouldSkip?: (srcPath: string) => boolean,
+): void {
+  if (shouldSkip?.(src)) {
+    return;
+  }
   const exists = fs.existsSync(src);
   const stats = exists && fs.statSync(src);
   const isDirectory = exists && stats && stats.isDirectory();
@@ -29,6 +49,7 @@ function copyRecursiveSync(src: string, dest: string): void {
       copyRecursiveSync(
         path.join(src, childItemName),
         path.join(dest, childItemName),
+        shouldSkip,
       );
     });
   } else {
@@ -60,6 +81,15 @@ class FileHashMetadataPlugin implements RspackPluginInstance {
           copyRecursiveSync(
             path.join(srcStaticPath, 'images'),
             path.join(destStaticPath, 'images'),
+            (candidateSrc) => {
+              const relFromStatic = path
+                .relative(srcStaticPath, candidateSrc)
+                .split(path.sep)
+                .join('/');
+              return OTA_EXCLUDED_INSTALLER_ICONS.has(
+                `static/${relFromStatic}`,
+              );
+            },
           );
         }
 
@@ -79,7 +109,10 @@ class FileHashMetadataPlugin implements RspackPluginInstance {
             relativePath.endsWith('.LICENSE.txt') ||
             relativePath.endsWith('.js.map') ||
             relativePath.endsWith('.css.map') ||
-            relativePath === 'metadata.json'
+            relativePath === 'metadata.json' ||
+            OTA_EXCLUDED_INSTALLER_ICONS.has(relativePath) ||
+            relativePath === 'static/bin' ||
+            relativePath.startsWith('static/bin/')
           );
         };
 

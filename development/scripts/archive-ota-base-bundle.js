@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* eslint-disable onekey/no-raw-error */
-/* cspell:ignore eascli */
+/* cspell:ignore eascli aapt */
 
 const { execFileSync } = require('child_process');
 const crypto = require('crypto');
@@ -8,9 +8,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { stableStringify } = require('fast-safe-stringify');
-
 const {
+  deterministicStringify,
+  extractAndroidStaticAssetIndex,
   isBuiltinNonPreservedFile,
   sha256Buffer,
   validateFullMetadataSpec,
@@ -22,6 +22,29 @@ const {
   isIncrementalSupported,
   pushBaseManifest,
 } = require('./ota-base-bundle-oci');
+
+function loadDefaultTrustedEasProjectIdentifiers() {
+  try {
+    const appJsonPath = path.resolve(__dirname, '../../apps/mobile/app.json');
+    if (!fs.existsSync(appJsonPath)) return [];
+    const parsed = JSON.parse(fs.readFileSync(appJsonPath, 'utf8'));
+    const expo = parsed?.expo || {};
+    const projectId = String(expo?.extra?.eas?.projectId || '').trim();
+    const slug = String(expo?.slug || '').trim();
+    const owner = String(expo?.owner || '').trim();
+    const ids = [];
+    if (projectId) ids.push(projectId);
+    if (owner && slug) ids.push(`@${owner}/${slug}`);
+    if (slug) ids.push(slug);
+    return ids;
+  } catch {
+    return [];
+  }
+}
+
+const DEFAULT_TRUSTED_EAS_PROJECTS = Object.freeze(
+  loadDefaultTrustedEasProjectIdentifiers(),
+);
 
 const OFFICIAL_MOBILE_PROFILE = 'production-store';
 const OFFICIAL_DESKTOP_PROFILE = 'desktop-release';
@@ -158,9 +181,16 @@ function validateEasBuildRecord(
   ]
     .filter((v) => typeof v === 'string' && v.trim().length > 0)
     .map((v) => v.trim());
-  if (expectedProject && !projectCandidates.includes(expectedProject.trim())) {
+  const allowedProjects = expectedProject
+    ? [expectedProject.trim()]
+    : DEFAULT_TRUSTED_EAS_PROJECTS;
+  const allowedLower = new Set(allowedProjects.map((p) => p.toLowerCase()));
+  if (
+    allowedProjects.length > 0 &&
+    !projectCandidates.some((c) => allowedLower.has(c.toLowerCase()))
+  ) {
     throw new Error(
-      `EAS build ${actualId} project mismatch: expected "${expectedProject.trim()}", got [${projectCandidates.join(', ')}]`,
+      `EAS build ${actualId} project mismatch: expected one of [${allowedProjects.join(', ')}], got [${projectCandidates.join(', ')}]`,
     );
   }
 
@@ -202,8 +232,14 @@ function mapIosEntryToMetadataKey(entryName, appRootPrefix) {
 }
 
 function mapAndroidAabEntryToMetadataKey(entryName) {
-  if (!entryName.startsWith('base/assets/')) return null;
-  const rel = entryName.slice('base/assets/'.length);
+  let rel = '';
+  if (entryName.startsWith('base/assets/')) {
+    rel = entryName.slice('base/assets/'.length);
+  } else if (entryName.startsWith('assets/')) {
+    rel = entryName.slice('assets/'.length);
+  } else {
+    return null;
+  }
   if (!rel || rel.includes('..') || rel.startsWith('/')) return null;
   if (rel === 'index.android.bundle' || rel === 'main.jsbundle.hbc') {
     return 'main.jsbundle.hbc';
@@ -217,9 +253,42 @@ function mapAndroidAabEntryToMetadataKey(entryName) {
   return null;
 }
 
+function packWhitelistedBaseBundleTar(bundleStageDir, archiveOutPath) {
+  const entries = [];
+  const walk = (dir, rel) => {
+    for (const entry of fs
+      .readdirSync(dir, { withFileTypes: true })
+      .toSorted((a, b) => (a.name < b.name ? -1 : Number(a.name > b.name)))) {
+      if (entry.isSymbolicLink()) {
+        throw new Error(
+          `Refusing symlink in base bundle staging: ${entry.name}`,
+        );
+      }
+      const nextRel = rel ? `${rel}/${entry.name}` : entry.name;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full, nextRel);
+      } else if (entry.isFile()) {
+        entries.push(nextRel);
+      }
+    }
+  };
+  walk(bundleStageDir, '');
+  execFileSync(
+    'tar',
+    ['-czf', archiveOutPath, '-C', bundleStageDir, ...entries],
+    {
+      env: { ...process.env, COPYFILE_DISABLE: '1', TZ: 'UTC' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
+  return archiveOutPath;
+}
+
 function extractMobileBaseMetadataFromArchive({
   platform,
   archivePath,
+  stageBundleDir = '',
   execFileSyncImpl = execFileSync,
 }) {
   if (!fs.existsSync(archivePath) || !fs.statSync(archivePath).isFile()) {
@@ -257,6 +326,11 @@ function extractMobileBaseMetadataFromArchive({
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       metadata[key] = sha256Buffer(bytes);
+      if (stageBundleDir) {
+        const destPath = path.join(stageBundleDir, key);
+        fs.mkdirSync(path.dirname(destPath), { recursive: true });
+        fs.writeFileSync(destPath, bytes);
+      }
     }
   }
   if (!metadata['main.jsbundle.hbc']) {
@@ -269,7 +343,7 @@ function extractMobileBaseMetadataFromArchive({
   return sorted;
 }
 
-function buildDesktopBaseMetadataFromDir(rendererDir) {
+function buildDesktopBaseMetadataFromDir(rendererDir, stageBundleDir = '') {
   const resolvedDir = path.resolve(rendererDir);
   if (!fs.existsSync(resolvedDir) || !fs.statSync(resolvedDir).isDirectory()) {
     throw new Error(`Desktop renderer directory not found: ${resolvedDir}`);
@@ -294,6 +368,11 @@ function buildDesktopBaseMetadataFromDir(rendererDir) {
         !isBuiltinNonPreservedFile('electron', relPath)
       ) {
         metadata[relPath] = hashFile(fullPath, 'sha512');
+        if (stageBundleDir) {
+          const destPath = path.join(stageBundleDir, 'build', relPath);
+          fs.mkdirSync(path.dirname(destPath), { recursive: true });
+          fs.copyFileSync(fullPath, destPath);
+        }
       }
     }
   };
@@ -336,32 +415,61 @@ function fetchEasBuildRecord({
 
 function finalizeArchive({
   metadata,
+  bundleStageDir,
+  assetIndex = null,
   dryRun,
   registry,
   repository,
   execFileSyncImpl,
   ...provenance
 }) {
-  const metadataJson = stableStringify(metadata, undefined, 2);
+  const metadataJson = deterministicStringify(metadata, 2);
   const metadataSha256 = sha256Buffer(Buffer.from(metadataJson, 'utf8'));
   const fileCount = Object.keys(metadata).length;
-  if (dryRun) {
-    return {
-      dryRun: true,
-      pushed: false,
-      ...provenance,
-      metadataSha256,
-      fileCount,
-    };
-  }
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ota-archive-push-'));
   try {
     const metadataPath = path.join(tmpDir, 'base-metadata.json');
     fs.writeFileSync(metadataPath, metadataJson, 'utf8');
+    fs.writeFileSync(
+      path.join(bundleStageDir, 'metadata.json'),
+      metadataJson,
+      'utf8',
+    );
+    const baseBundleArchivePath = packWhitelistedBaseBundleTar(
+      bundleStageDir,
+      path.join(tmpDir, 'base-bundle.tar.gz'),
+    );
+    const baseBundleSha256 = hashFile(baseBundleArchivePath, 'sha256');
+    if (dryRun) {
+      return {
+        dryRun: true,
+        pushed: false,
+        ...provenance,
+        metadataSha256,
+        baseBundleSha256,
+        fileCount,
+        ...(assetIndex
+          ? {
+              indexedAssetsCount: Object.keys(assetIndex.bySha256 || {}).length,
+            }
+          : {}),
+      };
+    }
+    let assetIndexPath = '';
+    if (assetIndex) {
+      assetIndexPath = path.join(tmpDir, 'base-asset-index.json');
+      fs.writeFileSync(
+        assetIndexPath,
+        deterministicStringify(assetIndex, 2),
+        'utf8',
+      );
+    }
     return {
       ...pushBaseManifest({
         ...provenance,
         metadataPath,
+        baseBundleArchivePath,
+        assetIndexPath,
         checkConflict: true,
         registry,
         repository,
@@ -382,6 +490,7 @@ function archiveMobileBase({
   buildNumber = '',
   expectedProject = '',
   artifactPath = '',
+  aapt2DumpPath = '',
   easBuildRecord,
   easCliPath,
   registry = OCI_REGISTRY,
@@ -418,6 +527,10 @@ function archiveMobileBase({
           '--silent',
           '--show-error',
           '--location',
+          '--proto',
+          '=https',
+          '--proto-redir',
+          '=https',
           '--output',
           resolvedArtifact,
           verified.buildUrl,
@@ -426,13 +539,54 @@ function archiveMobileBase({
       );
     }
     const packageSha256 = hashFile(resolvedArtifact, 'sha256');
+    const bundleStageDir = path.join(tmpDir, 'base-bundle');
+    fs.mkdirSync(bundleStageDir, { recursive: true });
     const metadata = extractMobileBaseMetadataFromArchive({
       platform,
       archivePath: resolvedArtifact,
+      stageBundleDir: bundleStageDir,
       execFileSyncImpl,
     });
+    let assetIndex = null;
+    if (platform === 'android') {
+      const aapt2DumpText =
+        aapt2DumpPath && fs.existsSync(aapt2DumpPath)
+          ? fs.readFileSync(aapt2DumpPath, 'utf8')
+          : '';
+      assetIndex = extractAndroidStaticAssetIndex({
+        archivePath: resolvedArtifact,
+        aapt2DumpText,
+        execFileSyncImpl,
+      });
+      // Stage ONLY whitelisted splitSafe PNGs for changed-PNG BSDiff (never DEX/native/manifests).
+      const stagedPngPaths = new Set();
+      for (const entry of Object.values(assetIndex.byLogicalPath || {})) {
+        if (
+          entry.splitSafe &&
+          entry.archiveEntry &&
+          entry.physicalPath?.toLowerCase().endsWith('.png') &&
+          !stagedPngPaths.has(entry.physicalPath)
+        ) {
+          stagedPngPaths.add(entry.physicalPath);
+          const pngBytes = execFileSyncImpl(
+            'unzip',
+            ['-p', resolvedArtifact, entry.archiveEntry],
+            { maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] },
+          );
+          const pngDest = path.join(
+            bundleStageDir,
+            '.android-res',
+            entry.physicalPath,
+          );
+          fs.mkdirSync(path.dirname(pngDest), { recursive: true });
+          fs.writeFileSync(pngDest, pngBytes);
+        }
+      }
+    }
     return finalizeArchive({
       metadata,
+      bundleStageDir,
+      assetIndex,
       dryRun,
       registry,
       repository,
@@ -454,6 +608,7 @@ function archiveMobileBase({
 function archiveDesktopBase({
   appVersion,
   rendererDir,
+  provenancePath = '',
   sourceCommit,
   buildId,
   buildNumber = '',
@@ -473,29 +628,81 @@ function archiveDesktopBase({
   const trimmedBuildId = typeof buildId === 'string' ? buildId.trim() : '';
   if (!trimmedBuildId)
     throw new Error('Desktop base archival requires buildId');
-  const metadata = buildDesktopBaseMetadataFromDir(rendererDir);
-  const packageSha256 = sha256Buffer(
-    Buffer.from(
-      Object.entries(metadata)
-        .map(([k, v]) => `${k}:${v}\n`)
-        .join(''),
-      'utf8',
-    ),
+  if (provenancePath) {
+    if (
+      !fs.existsSync(provenancePath) ||
+      !fs.statSync(provenancePath).isFile()
+    ) {
+      throw new Error(`Desktop provenance file not found: ${provenancePath}`);
+    }
+    const prov = JSON.parse(fs.readFileSync(provenancePath, 'utf8'));
+    if (
+      prov?.allowSkipGpg === true ||
+      String(prov?.allowSkipGpg || '').toLowerCase() === 'true'
+    ) {
+      throw new Error(
+        'Refusing desktop build: provenance records allowSkipGpg=true',
+      );
+    }
+    const provVersion = String(prov?.appVersion || '')
+      .trim()
+      .replace(/^v/, '');
+    if (provVersion !== validVersion) {
+      throw new Error(
+        `Desktop provenance appVersion mismatch: expected "${validVersion}", got "${provVersion}"`,
+      );
+    }
+    const provCommit = String(prov?.sourceCommit || '')
+      .trim()
+      .toLowerCase();
+    if (provCommit !== validCommit) {
+      throw new Error(
+        `Desktop provenance sourceCommit mismatch: expected "${validCommit}", got "${provCommit}"`,
+      );
+    }
+    if (
+      buildNumber &&
+      String(prov?.buildNumber || '').trim() !== String(buildNumber).trim()
+    ) {
+      throw new Error(
+        `Desktop provenance buildNumber mismatch: expected "${String(buildNumber).trim()}", got "${String(prov?.buildNumber || '').trim()}"`,
+      );
+    }
+  }
+  const bundleStageDir = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'ota-archive-desktop-stage-'),
   );
-  return finalizeArchive({
-    metadata,
-    dryRun,
-    registry,
-    repository,
-    execFileSyncImpl,
-    appVersion: validVersion,
-    platform: 'desktop',
-    sourceCommit: validCommit,
-    buildId: trimmedBuildId,
-    buildNumber: String(buildNumber || '').trim(),
-    profile: OFFICIAL_DESKTOP_PROFILE,
-    packageSha256,
-  });
+  try {
+    const metadata = buildDesktopBaseMetadataFromDir(
+      rendererDir,
+      bundleStageDir,
+    );
+    const packageSha256 = sha256Buffer(
+      Buffer.from(
+        Object.entries(metadata)
+          .map(([k, v]) => `${k}:${v}\n`)
+          .join(''),
+        'utf8',
+      ),
+    );
+    return finalizeArchive({
+      metadata,
+      bundleStageDir,
+      dryRun,
+      registry,
+      repository,
+      execFileSyncImpl,
+      appVersion: validVersion,
+      platform: 'desktop',
+      sourceCommit: validCommit,
+      buildId: trimmedBuildId,
+      buildNumber: String(buildNumber || '').trim(),
+      profile: OFFICIAL_DESKTOP_PROFILE,
+      packageSha256,
+    });
+  } finally {
+    fs.rmSync(bundleStageDir, { recursive: true, force: true });
+  }
 }
 
 function runCli(argv = process.argv.slice(2)) {
@@ -508,7 +715,9 @@ function runCli(argv = process.argv.slice(2)) {
     '--source-commit': 'sourceCommit',
     '--expected-project': 'expectedProject',
     '--artifact-path': 'artifactPath',
+    '--aapt2-dump-path': 'aapt2DumpPath',
     '--renderer-dir': 'rendererDir',
+    '--provenance-path': 'provenancePath',
     '--allow-skip-gpg': 'allowSkipGpg',
     '--registry': 'registry',
     '--repository': 'repository',
