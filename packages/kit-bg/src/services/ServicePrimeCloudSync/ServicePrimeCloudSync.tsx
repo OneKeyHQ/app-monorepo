@@ -121,11 +121,14 @@ import {
   isSupportedCloudSyncDataType,
 } from './cloudSyncCheckUtils';
 import {
+  extractSafeAccountSnapshotMetadata,
   extractSafeCloudSyncErrorInfo,
   extractSafeReconciliationContractFields,
+  logCloudSyncAccountSnapshotUnsupported,
   logCloudSyncApplyTiming,
   logCloudSyncCheckFailed,
   logCloudSyncCheckSummary,
+  logCloudSyncLegacyCleanup,
   logCloudSyncReconciliationException,
   logCloudSyncReconciliationFinished,
   summarizeCloudSyncCheckResponse,
@@ -4429,6 +4432,8 @@ class ServicePrimeCloudSync extends ServiceBase {
     const { items: poolItems } = await this.getAllLocalSyncItems();
     if (!isCurrent()) return;
     const removedKeySet = new Set<string>();
+    let obsoletePoolCount = 0;
+    let removePoolFailed = false;
     if (typeof db.removeCloudSyncPoolItems === 'function') {
       const knownAccountSyncKeys = await this.collectKnownLocalAccountSyncKeys(
         db,
@@ -4467,6 +4472,7 @@ class ServicePrimeCloudSync extends ServiceBase {
           }
         }
       }
+      obsoletePoolCount = obsoleteKeys.length;
       if (obsoleteKeys.length && isCurrent()) {
         let removed = false;
         const removeObsolete = async () => {
@@ -4474,6 +4480,7 @@ class ServicePrimeCloudSync extends ServiceBase {
             await db.removeCloudSyncPoolItems({ keys: obsoleteKeys });
             removed = true;
           } catch (error) {
+            removePoolFailed = true;
             errorUtils.autoPrintErrorIgnore(error);
           }
         };
@@ -4490,36 +4497,118 @@ class ServicePrimeCloudSync extends ServiceBase {
       }
     }
     if (!activePwdHash || !isCurrent()) return;
+    const legacyScatteredPrefix = `${EPrimeCloudSyncDataType.Account} >> ${PUBLIC_ACCOUNT_SNAPSHOT_PREFIX}`;
     const storedIssues = await simpleDb.cloudSyncAccountIssues
       ?.getRawData?.()
       .catch(() => null);
-    if (
-      !isCurrent() ||
-      !storedIssues ||
-      storedIssues.spaceId !== activePwdHash ||
-      !storedIssues.issues
-    ) {
-      return;
-    }
-    const remainingAccountIds = new Set<string>();
+    const storedIssueSpaceMatches = Boolean(
+      storedIssues && storedIssues.spaceId === activePwdHash,
+    );
+    const activeIssues =
+      storedIssueSpaceMatches && storedIssues?.issues
+        ? storedIssues.issues
+        : undefined;
+    const storedIssueEntries = activeIssues ? Object.entries(activeIssues) : [];
+    const storedNeedsUpdateBefore = storedIssueEntries.filter(
+      ([, issue]) => issue === 'needsUpdate',
+    ).length;
+    const currentAtomConfig = await primeCloudSyncPersistAtom
+      .get()
+      .catch(() => undefined);
+    const atomNeedsUpdateBefore =
+      currentAtomConfig?.publicAccountSnapshotStatus?.needsUpdate ?? 0;
+    let prunedOrphanIssueCount = 0;
+    let prunedNeedsUpdateCount = 0;
+    let atomRefreshed = false;
+    const remainingAccountById = new Map<string, IDBCloudSyncItem>();
     for (const row of poolItems) {
       if (
         row.dataType === EPrimeCloudSyncDataType.Account &&
         (!row.pwdHash || row.pwdHash === activePwdHash) &&
         !removedKeySet.has(row.id)
       ) {
-        remainingAccountIds.add(row.id);
+        remainingAccountById.set(row.id, row);
       }
     }
-    const staleIssueIds = Object.keys(storedIssues.issues).filter(
-      (id) => !remainingAccountIds.has(id),
+    const staleIssueEntries = activeIssues
+      ? storedIssueEntries.filter(([id]) => !remainingAccountById.has(id))
+      : [];
+    prunedOrphanIssueCount = staleIssueEntries.length;
+    prunedNeedsUpdateCount = staleIssueEntries.filter(
+      ([, issue]) => issue === 'needsUpdate',
+    ).length;
+    const remainingNeedsUpdateAfter = Math.max(
+      0,
+      storedNeedsUpdateBefore - prunedNeedsUpdateCount,
     );
-    if (staleIssueIds.length && isCurrent()) {
+    if (staleIssueEntries.length && isCurrent()) {
       await this.publishPublicAccountSnapshotStatus({
         syncCredential,
-        updates: staleIssueIds.map((id) => ({ id })),
+        updates: staleIssueEntries.map(([id]) => ({ id })),
       });
+    } else if (
+      atomNeedsUpdateBefore > 0 &&
+      remainingNeedsUpdateAfter === 0 &&
+      isCurrent()
+    ) {
+      await this.publishPublicAccountSnapshotStatus({
+        syncCredential,
+        updates: [],
+      });
+      atomRefreshed = true;
     }
+
+    let remainingNeedsUpdateLocalSceneUpdatedCount = 0;
+    let remainingNeedsUpdatePendingDeletionCount = 0;
+    let remainingNeedsUpdateEmptyRawKeyCount = 0;
+    let remainingNeedsUpdateV4RawKeyCount = 0;
+    let remainingNeedsUpdateLegacyRawKeyCount = 0;
+    if (remainingNeedsUpdateAfter > 0 && activeIssues) {
+      for (const [id, issue] of storedIssueEntries) {
+        if (issue !== 'needsUpdate') continue;
+        const row = remainingAccountById.get(id);
+        if (!row) continue;
+        if (row.localSceneUpdated) {
+          remainingNeedsUpdateLocalSceneUpdatedCount += 1;
+        }
+        if (row.pendingPublicAccountDeletionAt) {
+          remainingNeedsUpdatePendingDeletionCount += 1;
+        }
+        if (!row.rawKey) {
+          remainingNeedsUpdateEmptyRawKeyCount += 1;
+        } else if (
+          row.rawKey.startsWith(WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX)
+        ) {
+          remainingNeedsUpdateV4RawKeyCount += 1;
+        } else if (row.rawKey.startsWith(legacyScatteredPrefix)) {
+          remainingNeedsUpdateLegacyRawKeyCount += 1;
+        }
+      }
+    }
+
+    logCloudSyncLegacyCleanup({
+      localPoolTotalCount: poolItems.length,
+      obsoletePoolCount,
+      removedObsoletePoolCount: removedKeySet.size,
+      removePoolFailed,
+      storedIssueSpaceMatches,
+      storedIssueCountBefore: storedIssueEntries.length,
+      storedNeedsUpdateBefore,
+      atomNeedsUpdateBefore,
+      ...(atomRefreshed ? { atomRefreshed } : {}),
+      prunedOrphanIssueCount,
+      prunedNeedsUpdateCount,
+      remainingNeedsUpdateAfter,
+      ...(remainingNeedsUpdateAfter > 0
+        ? {
+            remainingNeedsUpdateLocalSceneUpdatedCount,
+            remainingNeedsUpdatePendingDeletionCount,
+            remainingNeedsUpdateEmptyRawKeyCount,
+            remainingNeedsUpdateV4RawKeyCount,
+            remainingNeedsUpdateLegacyRawKeyCount,
+          }
+        : {}),
+    });
   }
 
   /**
@@ -5647,6 +5736,18 @@ class ServicePrimeCloudSync extends ServiceBase {
           networkRequests,
         });
       const reconciliationFinishedAt = Date.now();
+      const partialReasons: string[] = [];
+      if (state.status === 'partial') {
+        if (hasPendingAccountWork) partialReasons.push('pendingAccountWork');
+        if (unknownTie) partialReasons.push('unknownTie');
+        if (Boolean(onManualResult) && reportOriginalPartial) {
+          partialReasons.push('deferredWalletName');
+        }
+        if (unresolvedCrossSpaceKeys.size > 0) {
+          partialReasons.push('crossSpaceConflict');
+        }
+      }
+      const accountIssuesSummary = currentConfig.publicAccountSnapshotStatus;
       logCloudSyncReconciliationFinished({
         status: state.status,
         reason: state.reason ?? result.reason,
@@ -5668,6 +5769,15 @@ class ServicePrimeCloudSync extends ServiceBase {
         foreignLiveProbeCount: liveProbes.length,
         boundedCheckUnsupported: this.boundedCheckUnsupported,
         manualSync: Boolean(onManualResult),
+        ...(accountIssuesSummary
+          ? {
+              accountIssueNeedsUpdateCount: accountIssuesSummary.needsUpdate,
+              accountIssuePendingCount: accountIssuesSummary.pending,
+              accountIssueConflictCount: accountIssuesSummary.conflicts,
+              accountIssueRejectedCount: accountIssuesSummary.rejected,
+            }
+          : {}),
+        ...(partialReasons.length ? { partialReasons } : {}),
         ...(transportFailure ? { transportFailure } : {}),
         ...(state.unfinished &&
         state.nextRetryAt !== undefined &&
@@ -7588,6 +7698,15 @@ class ServicePrimeCloudSync extends ServiceBase {
             );
             issueUpdates.push({ id: item.id });
           } catch (error) {
+            if (error instanceof PublicAccountSnapshotUnsupportedError) {
+              logCloudSyncAccountSnapshotUnsupported({
+                source: 'pendingDeletion',
+                isDeleted: Boolean(item.isDeleted),
+                serverUploaded: Boolean(item.serverUploaded),
+                localSceneUpdated: Boolean(item.localSceneUpdated),
+                hasRawKey: Boolean(item.rawKey),
+              });
+            }
             issueUpdates.push({
               id: item.id,
               issue:
@@ -7720,6 +7839,22 @@ class ServicePrimeCloudSync extends ServiceBase {
         }
       } catch (error) {
         if (error instanceof PublicAccountSnapshotUnsupportedError) {
+          let rawDataJsonForDiagnostic: unknown;
+          try {
+            rawDataJsonForDiagnostic = item.rawData
+              ? JSON.parse(item.rawData)
+              : undefined;
+          } catch {
+            rawDataJsonForDiagnostic = undefined;
+          }
+          logCloudSyncAccountSnapshotUnsupported({
+            source: 'fillingMissingData',
+            ...extractSafeAccountSnapshotMetadata(rawDataJsonForDiagnostic),
+            isDeleted: Boolean(item.isDeleted),
+            serverUploaded: Boolean(item.serverUploaded),
+            localSceneUpdated: Boolean(item.localSceneUpdated),
+            hasRawKey: Boolean(item.rawKey),
+          });
           issueUpdates.push({ id: item.id, issue: 'needsUpdate' });
           continue;
         }

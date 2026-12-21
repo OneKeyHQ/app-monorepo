@@ -1,9 +1,11 @@
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type {
+  ICloudSyncAccountSnapshotUnsupportedLog,
   ICloudSyncApplyTimingLog,
   ICloudSyncCheckFailedLog,
   ICloudSyncCheckSummaryLog,
   ICloudSyncCheckTypeStats,
+  ICloudSyncLegacyCleanupLog,
   ICloudSyncReconciliationExceptionLog,
   ICloudSyncReconciliationFinishedLog,
 } from '@onekeyhq/shared/src/logger/scopes/cloudSync/scenes/reconciliation';
@@ -16,6 +18,8 @@ import { isSupportedCloudSyncDataType } from './cloudSyncCheckUtils';
 
 const SAFE_ERROR_NAME_REGEX = /^[A-Za-z0-9_]{1,64}$/;
 const SAFE_ERROR_CODE_REGEX = /^[A-Z0-9_]{1,40}$/;
+const SAFE_SNAPSHOT_TOKEN_REGEX = /^[A-Za-z0-9_-]{1,64}$/;
+const SAFE_IMPL_REGEX = /^[A-Za-z0-9_-]{1,32}$/;
 
 // Match client upper bounds in runCloudSyncReconciliation so untrusted server
 // metadata cannot inject arbitrary strings or out-of-range values into logs.
@@ -41,7 +45,9 @@ type IDiagnosticEventName =
   | 'checkFailed'
   | 'applyTiming'
   | 'reconciliationFinished'
-  | 'reconciliationException';
+  | 'reconciliationException'
+  | 'legacyCleanup'
+  | 'accountSnapshotUnsupported';
 
 const budgetByEvent = new Map<IDiagnosticEventName, IBudgetBucket>();
 
@@ -367,6 +373,116 @@ export function logCloudSyncReconciliationException(
     const budget = consumeDiagnosticBudget('reconciliationException');
     if (!budget.allowed) return;
     defaultLogger.cloudSync.reconciliation.reconciliationException({
+      ...params,
+      ...(budget.suppressedCount !== undefined
+        ? { suppressedCount: budget.suppressedCount }
+        : {}),
+    });
+  } catch {
+    // Diagnostics must never interrupt cloud sync.
+  }
+}
+
+export function logCloudSyncLegacyCleanup(params: ICloudSyncLegacyCleanupLog) {
+  try {
+    if (
+      params.obsoletePoolCount === 0 &&
+      params.prunedOrphanIssueCount === 0 &&
+      params.storedNeedsUpdateBefore === 0 &&
+      (params.atomNeedsUpdateBefore ?? 0) === 0
+    ) {
+      return;
+    }
+    const budget = consumeDiagnosticBudget('legacyCleanup');
+    if (!budget.allowed) return;
+    defaultLogger.cloudSync.reconciliation.legacyCleanup({
+      ...params,
+      ...(budget.suppressedCount !== undefined
+        ? { suppressedCount: budget.suppressedCount }
+        : {}),
+    });
+  } catch {
+    // Diagnostics must never interrupt cloud sync.
+  }
+}
+
+export function extractSafeAccountSnapshotMetadata(rawDataJson: unknown): {
+  snapshotSchema?: string;
+  snapshotVersion?: number;
+  capabilityCount?: number;
+  firstCapability?: string;
+  walletKind?: string;
+  accountImpl?: string;
+} {
+  try {
+    const record = rawDataJson as
+      | { payload?: { publicAccountSnapshot?: unknown } }
+      | undefined;
+    const snap = record?.payload?.publicAccountSnapshot;
+    if (!snap || typeof snap !== 'object' || Array.isArray(snap)) {
+      return {};
+    }
+    const s = snap as Record<string, unknown>;
+    const result: {
+      snapshotSchema?: string;
+      snapshotVersion?: number;
+      capabilityCount?: number;
+      firstCapability?: string;
+      walletKind?: string;
+      accountImpl?: string;
+    } = {};
+    if (typeof s.schema === 'string') {
+      result.snapshotSchema = SAFE_SNAPSHOT_TOKEN_REGEX.test(s.schema)
+        ? s.schema
+        : 'unknown';
+    }
+    if (typeof s.version === 'number' && Number.isSafeInteger(s.version)) {
+      result.snapshotVersion = s.version;
+    }
+    if (Array.isArray(s.capabilities)) {
+      result.capabilityCount = s.capabilities.length;
+      const first = s.capabilities[0];
+      if (typeof first === 'string') {
+        result.firstCapability = SAFE_SNAPSHOT_TOKEN_REGEX.test(first)
+          ? first
+          : 'unknown';
+      }
+    }
+    const wallet = s.wallet as Record<string, unknown> | undefined;
+    if (
+      wallet &&
+      typeof wallet === 'object' &&
+      typeof wallet.kind === 'string'
+    ) {
+      result.walletKind =
+        wallet.kind === 'hd' ||
+        wallet.kind === 'hardware' ||
+        wallet.kind === 'qr'
+          ? wallet.kind
+          : 'other';
+    }
+    const account = s.account as Record<string, unknown> | undefined;
+    if (
+      account &&
+      typeof account === 'object' &&
+      typeof account.impl === 'string' &&
+      SAFE_IMPL_REGEX.test(account.impl)
+    ) {
+      result.accountImpl = account.impl;
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+export function logCloudSyncAccountSnapshotUnsupported(
+  params: ICloudSyncAccountSnapshotUnsupportedLog,
+) {
+  try {
+    const budget = consumeDiagnosticBudget('accountSnapshotUnsupported');
+    if (!budget.allowed) return;
+    defaultLogger.cloudSync.reconciliation.accountSnapshotUnsupported({
       ...params,
       ...(budget.suppressedCount !== undefined
         ? { suppressedCount: budget.suppressedCount }

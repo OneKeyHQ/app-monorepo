@@ -4,6 +4,7 @@ import type { ICloudSyncCredential } from '@onekeyhq/shared/types/prime/primeClo
 import type { ICloudPublicAccountSnapshot } from '@onekeyhq/shared/types/prime/publicAccountSnapshot';
 
 import simpleDb from '../../dbs/simple/simpleDb';
+import { primeCloudSyncPersistAtom } from '../../states/jotai/atoms/prime';
 
 import { CloudSyncFlowManagerAccount } from './CloudSyncFlowManager/CloudSyncFlowManagerAccount';
 import cloudSyncItemBuilder from './cloudSyncItemBuilder';
@@ -817,6 +818,18 @@ describe('wallet-accounts-v4 integration', () => {
       isDeleted: false,
     } as unknown as IDBCloudSyncItem;
 
+    const atomSpy = jest
+      .spyOn(primeCloudSyncPersistAtom, 'get')
+      .mockResolvedValue({
+        publicAccountSnapshotStatus: {
+          needsUpdate: 2,
+          pending: 1,
+          conflicts: 0,
+          rejected: 0,
+          added: 0,
+          unchanged: 0,
+        },
+      } as never);
     const getIssuesSpy = jest
       .spyOn(simpleDb, 'cloudSyncAccountIssues', 'get')
       .mockReturnValue({
@@ -879,6 +892,7 @@ describe('wallet-accounts-v4 integration', () => {
         publishPublicAccountSnapshotStatus.mock.calls[0]?.[0]?.updates;
       expect(updatesArg).toHaveLength(2);
     } finally {
+      atomSpy.mockRestore();
       getIssuesSpy.mockRestore();
     }
   });
@@ -898,6 +912,18 @@ describe('wallet-accounts-v4 integration', () => {
       isDeleted: false,
     } as unknown as IDBCloudSyncItem;
 
+    const atomSpy = jest
+      .spyOn(primeCloudSyncPersistAtom, 'get')
+      .mockResolvedValue({
+        publicAccountSnapshotStatus: {
+          needsUpdate: 2,
+          pending: 0,
+          conflicts: 0,
+          rejected: 0,
+          added: 0,
+          unchanged: 0,
+        },
+      } as never);
     const getIssuesSpy = jest
       .spyOn(simpleDb, 'cloudSyncAccountIssues', 'get')
       .mockReturnValue({
@@ -950,6 +976,66 @@ describe('wallet-accounts-v4 integration', () => {
         updates: [{ id: 'orphan-from-previous-run' }],
       });
     } finally {
+      atomSpy.mockRestore();
+      getIssuesSpy.mockRestore();
+    }
+  });
+
+  it('resyncs stale atom needsUpdate status when simpleDb issues are empty or from another space', async () => {
+    const atomSpy = jest
+      .spyOn(primeCloudSyncPersistAtom, 'get')
+      .mockResolvedValue({
+        publicAccountSnapshotStatus: {
+          needsUpdate: 1,
+          pending: 0,
+          conflicts: 0,
+          rejected: 0,
+          added: 0,
+          unchanged: 0,
+        },
+      } as never);
+    const getIssuesSpy = jest
+      .spyOn(simpleDb, 'cloudSyncAccountIssues', 'get')
+      .mockReturnValue({
+        getRawData: jest.fn(async () => null),
+      } as unknown as typeof simpleDb.cloudSyncAccountIssues);
+    const publishPublicAccountSnapshotStatus = jest.fn(
+      async (_params: {
+        syncCredential: ICloudSyncCredential;
+        updates: { id: string; issue?: string }[];
+      }) => undefined,
+    );
+    const fakeService = {
+      backgroundApi: {
+        localDb: {
+          removeCloudSyncPoolItems: jest.fn(async () => undefined),
+        },
+      },
+      getAllLocalSyncItems: jest.fn(async () => ({ items: [] })),
+      collectKnownLocalAccountSyncKeys: jest.fn(async () => undefined),
+      publishPublicAccountSnapshotStatus,
+    };
+
+    try {
+      await (
+        ServicePrimeCloudSync.prototype as unknown as {
+          cleanupLegacyScatteredLocalPoolItems: (params: {
+            syncCredential: ICloudSyncCredential;
+            isCurrent: () => boolean;
+          }) => Promise<void>;
+        }
+      ).cleanupLegacyScatteredLocalPoolItems.call(fakeService, {
+        syncCredential: TEST_CREDENTIAL,
+        isCurrent: () => true,
+      });
+
+      expect(publishPublicAccountSnapshotStatus).toHaveBeenCalledTimes(1);
+      expect(publishPublicAccountSnapshotStatus).toHaveBeenCalledWith({
+        syncCredential: TEST_CREDENTIAL,
+        updates: [],
+      });
+    } finally {
+      atomSpy.mockRestore();
       getIssuesSpy.mockRestore();
     }
   });

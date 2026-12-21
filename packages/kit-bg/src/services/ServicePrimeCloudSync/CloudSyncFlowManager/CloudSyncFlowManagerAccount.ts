@@ -23,6 +23,10 @@ import type {
 import { ELocalDBStoreNames } from '../../../dbs/local/localDBStoreNames';
 import { EIndexedDBBucketNames } from '../../../dbs/local/types';
 import { logHardwareCloudSyncDiagnostic } from '../../ServiceKeylessCloudSync/hardwareCloudSyncLog';
+import {
+  extractSafeAccountSnapshotMetadata,
+  logCloudSyncAccountSnapshotUnsupported,
+} from '../cloudSyncDiagnosticLog';
 import cloudSyncItemBuilder from '../cloudSyncItemBuilder';
 import { isPublicAccountCreationContext } from '../publicAccountCreationContext';
 import {
@@ -1291,6 +1295,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
         })
       )
         return;
+      let rawDataJsonForDiagnostic: unknown;
       try {
         const { decrypted } = await this.readItemForScene({
           item,
@@ -1298,6 +1303,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
           isCurrent,
           localOnly,
         });
+        rawDataJsonForDiagnostic = decrypted.rawDataJson;
         const payload = decrypted.rawDataJson?.payload;
         if (
           !decrypted.dbItem ||
@@ -1373,6 +1379,14 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
         if (error instanceof PublicAccountSnapshotUnsupportedError) {
           needsUpdate += 1;
           issues.set(item.id, 'needsUpdate');
+          logCloudSyncAccountSnapshotUnsupported({
+            source: 'syncToScene',
+            ...extractSafeAccountSnapshotMetadata(rawDataJsonForDiagnostic),
+            isDeleted: Boolean(item.isDeleted),
+            serverUploaded: Boolean(item.serverUploaded),
+            localSceneUpdated: Boolean(item.localSceneUpdated),
+            hasRawKey: Boolean(item.rawKey),
+          });
         } else {
           rejected += 1;
           issues.set(item.id, 'rejected');

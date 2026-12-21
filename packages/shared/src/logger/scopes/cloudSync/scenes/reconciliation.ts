@@ -78,8 +78,49 @@ export type ICloudSyncReconciliationFinishedLog = {
   foreignLiveProbeCount: number;
   boundedCheckUnsupported: boolean;
   manualSync: boolean;
+  accountIssueNeedsUpdateCount?: number;
+  accountIssuePendingCount?: number;
+  accountIssueConflictCount?: number;
+  accountIssueRejectedCount?: number;
+  partialReasons?: string[];
   transportFailure?: string;
   nextRetryDelayMs?: number;
+  suppressedCount?: number;
+};
+
+export type ICloudSyncLegacyCleanupLog = {
+  localPoolTotalCount: number;
+  obsoletePoolCount: number;
+  removedObsoletePoolCount: number;
+  removePoolFailed: boolean;
+  storedIssueSpaceMatches: boolean;
+  storedIssueCountBefore: number;
+  storedNeedsUpdateBefore: number;
+  atomNeedsUpdateBefore?: number;
+  atomRefreshed?: boolean;
+  prunedOrphanIssueCount: number;
+  prunedNeedsUpdateCount: number;
+  remainingNeedsUpdateAfter?: number;
+  remainingNeedsUpdateLocalSceneUpdatedCount?: number;
+  remainingNeedsUpdatePendingDeletionCount?: number;
+  remainingNeedsUpdateEmptyRawKeyCount?: number;
+  remainingNeedsUpdateV4RawKeyCount?: number;
+  remainingNeedsUpdateLegacyRawKeyCount?: number;
+  suppressedCount?: number;
+};
+
+export type ICloudSyncAccountSnapshotUnsupportedLog = {
+  source: 'syncToScene' | 'fillingMissingData' | 'pendingDeletion';
+  snapshotSchema?: string;
+  snapshotVersion?: number;
+  capabilityCount?: number;
+  firstCapability?: string;
+  walletKind?: string;
+  accountImpl?: string;
+  isDeleted: boolean;
+  serverUploaded: boolean;
+  localSceneUpdated: boolean;
+  hasRawKey: boolean;
   suppressedCount?: number;
 };
 
@@ -117,6 +158,18 @@ export class ReconciliationScene extends BaseScene {
 
   @LogToLocal({ level: 'error' })
   public reconciliationException(params: ICloudSyncReconciliationExceptionLog) {
+    return params;
+  }
+
+  @LogToLocal({ level: 'info' })
+  public legacyCleanup(params: ICloudSyncLegacyCleanupLog) {
+    return params;
+  }
+
+  @LogToLocal({ level: 'warn' })
+  public accountSnapshotUnsupported(
+    params: ICloudSyncAccountSnapshotUnsupportedLog,
+  ) {
     return params;
   }
 }
