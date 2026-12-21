@@ -223,6 +223,7 @@ import { showPrivateSendGuideDialog } from './components/PrivateSendGuideDialog'
 import { PrivateSendSwitch } from './components/PrivateSendSwitch';
 import { UnfoldOnMount } from './components/UnfoldOnMount';
 import { useAutoSwitchDeriveType } from './hooks/useAutoSwitchDeriveType';
+import { useSendTxMessageComposition } from './hooks/useSendTxMessageComposition';
 import {
   type ISiblingDeriveBalance,
   useSiblingDeriveBalances,
@@ -3211,13 +3212,19 @@ function SendAmountInputContainer({
   const currentUtxoSelectionStrategy = currentSelectedUtxoInfo?.strategy;
 
   // Handle hex data for EVM chains
+  const {
+    isComposing: isTxMessageComposing,
+    inputProps: txMessageCompositionInputProps,
+    commitComposition: commitTxMessageComposition,
+  } = useSendTxMessageComposition();
   const parsedTxMessage = useMemo(
     () =>
       parseSendTxMessage({
         message: txMessage,
         isHexOnly: recipientIsContract,
+        isComposing: isTxMessageComposing,
       }),
-    [recipientIsContract, txMessage],
+    [isTxMessageComposing, recipientIsContract, txMessage],
   );
   const isHexTxMessage = parsedTxMessage.format === ESendTxMessageFormat.Hex;
   const isInvalidHexTxMessage =
@@ -3244,6 +3251,7 @@ function SendAmountInputContainer({
       const { format } = parseSendTxMessage({
         message: value,
         isHexOnly: recipientIsContract,
+        isComposing: isTxMessageComposing,
       });
       if (format === ESendTxMessageFormat.InvalidHex) {
         return intl.formatMessage({
@@ -3252,7 +3260,7 @@ function SendAmountInputContainer({
       }
       return true;
     },
-    [displayTxMessageForm, intl, recipientIsContract],
+    [displayTxMessageForm, intl, isTxMessageComposing, recipientIsContract],
   );
 
   // The validator only re-runs on input. Re-check a typed message when the
@@ -3264,6 +3272,12 @@ function SendAmountInputContainer({
     if (!form.getValues('txMessage')) return;
     void form.trigger('txMessage');
   }, [displayTxMessageForm, form]);
+  // Likewise when the input gains or loses focus on iOS: a message that held a
+  // U+2006 is read differently from then on.
+  useEffect(() => {
+    if (!form.getValues('txMessage')) return;
+    void form.trigger('txMessage');
+  }, [form, isTxMessageComposing]);
 
   const txMessageDescription = useMemo(() => {
     if (recipientIsContract) return '';
@@ -4335,6 +4349,11 @@ function SendAmountInputContainer({
       setIsSubmitting(true);
     }
     try {
+      // Validate and send the message as committed, not as still composing.
+      const isTxMessageCommitted = await commitTxMessageComposition(() =>
+        form.getValues('txMessage'),
+      );
+      if (!isTxMessageCommitted) return;
       const isValid = await form.trigger();
       if (
         !isValid ||
@@ -4360,6 +4379,7 @@ function SendAmountInputContainer({
       confirmLockRef.current = false;
     }
   }, [
+    commitTxMessageComposition,
     form,
     mounted,
     privateSendAllowedRegionCheckId,
@@ -6795,7 +6815,10 @@ function SendAmountInputContainer({
               </Button>
             }
           >
-            <TextArea testID={SendTestIDs.hexDataInput}>
+            <TextArea
+              testID={SendTestIDs.hexDataInput}
+              {...txMessageCompositionInputProps}
+            >
               <TextAreaInput
                 placeholder={intl.formatMessage({
                   id: recipientIsContract
