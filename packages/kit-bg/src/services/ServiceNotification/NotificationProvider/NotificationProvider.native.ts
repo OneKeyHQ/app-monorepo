@@ -45,8 +45,17 @@ import type {
   NotificationPermissionsStatus,
 } from 'expo-notifications';
 
-const IOS_NOTIFICATION_SOURCE_NOT_AUTHORIZED =
-  'Failed to schedule notification, Error Domain=UNErrorDomain Code=2003 "Repository could not save notification. Source is not authorized."';
+const ERR_NOTIFICATIONS_FAILED_TO_SCHEDULE =
+  'ERR_NOTIFICATIONS_FAILED_TO_SCHEDULE';
+
+function isScheduleFailedError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    error.code === ERR_NOTIFICATIONS_FAILED_TO_SCHEDULE
+  );
+}
 
 export default class NotificationProvider extends NotificationProviderBase {
   constructor(params: INotificationProviderBaseParams) {
@@ -236,14 +245,15 @@ export default class NotificationProvider extends NotificationProviderBase {
       });
     } catch (error) {
       // The system can revoke authorization between the check and scheduling.
-      if (
-        platformEnv.isNativeIOS &&
-        error instanceof Error &&
-        'code' in error &&
-        error.code === 'ERR_NOTIFICATIONS_FAILED_TO_SCHEDULE' &&
-        error.message.startsWith(IOS_NOTIFICATION_SOURCE_NOT_AUTHORIZED)
-      ) {
-        return { notificationId: undefined };
+      if (platformEnv.isNativeIOS && isScheduleFailedError(error)) {
+        try {
+          const { permission } = await this.getPermission();
+          if (permission === ENotificationPermission.denied) {
+            return { notificationId: undefined };
+          }
+        } catch {
+          // Preserve the original scheduling error if permission recheck fails.
+        }
       }
       throw error;
     }

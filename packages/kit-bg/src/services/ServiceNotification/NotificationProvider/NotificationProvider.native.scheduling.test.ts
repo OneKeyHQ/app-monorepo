@@ -53,6 +53,13 @@ const mockSchedule = jest.mocked(scheduleNotificationAsync);
 const notAuthorized =
   'Failed to schedule notification, Error Domain=UNErrorDomain Code=2003 "Repository could not save notification. Source is not authorized."';
 
+function createScheduleError(
+  message: string,
+  code = 'ERR_NOTIFICATIONS_FAILED_TO_SCHEDULE',
+) {
+  return Object.assign(new Error(message), { code });
+}
+
 function mockIosPermission(
   iosStatus: IosAuthorizationStatus,
   status: PermissionStatus,
@@ -130,42 +137,98 @@ describe('native local notification scheduling', () => {
     expect(mockSchedule).toHaveBeenCalledTimes(1);
   });
 
-  it('skips the known iOS rejection if authorization changes during scheduling', async () => {
+  it.each([
+    '通知をスケジュールできませんでした',
+    'Die Mitteilung konnte nicht geplant werden.',
+    notAuthorized,
+  ])(
+    'suppresses iOS schedule failure when rechecked permission is denied: %s',
+    async (message) => {
+      mockIosPermission(
+        IosAuthorizationStatus.AUTHORIZED,
+        PermissionStatus.GRANTED,
+      );
+      mockIosPermission(IosAuthorizationStatus.DENIED, PermissionStatus.DENIED);
+      mockSchedule.mockRejectedValueOnce(createScheduleError(message));
+      await expect(
+        provider.showNotification({ ...notification }),
+      ).resolves.toEqual({ notificationId: undefined });
+      expect(mockGetPermissions).toHaveBeenCalledTimes(2);
+      expect(mockSchedule).toHaveBeenCalledTimes(1);
+      expect(requestPermissionsAsync).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    [
+      'still authorized with previously matched English message',
+      notAuthorized,
+      IosAuthorizationStatus.AUTHORIZED,
+      PermissionStatus.GRANTED,
+    ],
+    [
+      'undetermined',
+      'Failed to build notification request',
+      IosAuthorizationStatus.NOT_DETERMINED,
+      PermissionStatus.UNDETERMINED,
+    ],
+  ])(
+    'rethrows iOS schedule failure when rechecked permission is not denied: %s',
+    async (_label, message, recheckIos, recheckStatus) => {
+      const error = createScheduleError(message);
+      mockIosPermission(
+        IosAuthorizationStatus.AUTHORIZED,
+        PermissionStatus.GRANTED,
+      );
+      mockIosPermission(recheckIos, recheckStatus);
+      mockSchedule.mockRejectedValueOnce(error);
+      await expect(provider.showNotification({ ...notification })).rejects.toBe(
+        error,
+      );
+      expect(mockGetPermissions).toHaveBeenCalledTimes(2);
+      expect(mockSchedule).toHaveBeenCalledTimes(1);
+      expect(requestPermissionsAsync).not.toHaveBeenCalled();
+    },
+  );
+
+  it('preserves the original error when iOS permission recheck fails', async () => {
+    const scheduleError = createScheduleError(notAuthorized);
     mockIosPermission(
       IosAuthorizationStatus.AUTHORIZED,
       PermissionStatus.GRANTED,
     );
-    mockSchedule.mockRejectedValueOnce(
-      Object.assign(new Error(notAuthorized), {
-        code: 'ERR_NOTIFICATIONS_FAILED_TO_SCHEDULE',
-      }),
+    mockGetPermissions.mockRejectedValueOnce(
+      new Error('Permission lookup failed'),
     );
-    await expect(
-      provider.showNotification({ ...notification }),
-    ).resolves.toEqual({ notificationId: undefined });
+    mockSchedule.mockRejectedValueOnce(scheduleError);
+    await expect(provider.showNotification({ ...notification })).rejects.toBe(
+      scheduleError,
+    );
+    expect(mockGetPermissions).toHaveBeenCalledTimes(2);
+    expect(requestPermissionsAsync).not.toHaveBeenCalled();
   });
 
   it.each([
-    new Error(notAuthorized),
-    Object.assign(new Error('Failed to build notification request'), {
-      code: 'ERR_NOTIFICATIONS_FAILED_TO_SCHEDULE',
-    }),
-    Object.assign(
-      new Error(
-        'Failed to schedule notification, Error Domain=UNErrorDomain Code=2003 "Repository could not save notification."',
-      ),
-      { code: 'ERR_NOTIFICATIONS_FAILED_TO_SCHEDULE' },
-    ),
-  ])('preserves other scheduling errors: %s', async (error) => {
-    mockIosPermission(
-      IosAuthorizationStatus.AUTHORIZED,
-      PermissionStatus.GRANTED,
-    );
-    mockSchedule.mockRejectedValueOnce(error);
-    await expect(provider.showNotification({ ...notification })).rejects.toBe(
-      error,
-    );
-  });
+    ['missing error code', new Error(notAuthorized)],
+    [
+      'unrelated error code',
+      createScheduleError(notAuthorized, 'ERR_NOTIFICATIONS_OTHER'),
+    ],
+  ])(
+    'rethrows without rechecking permission for other scheduling errors: %s',
+    async (_label, error) => {
+      mockIosPermission(
+        IosAuthorizationStatus.AUTHORIZED,
+        PermissionStatus.GRANTED,
+      );
+      mockSchedule.mockRejectedValueOnce(error);
+      await expect(provider.showNotification({ ...notification })).rejects.toBe(
+        error,
+      );
+      expect(mockGetPermissions).toHaveBeenCalledTimes(1);
+      expect(requestPermissionsAsync).not.toHaveBeenCalled();
+    },
+  );
 
   it('keeps Android scheduling on its existing path', async () => {
     platformEnv.isNativeIOS = false;
@@ -173,6 +236,18 @@ describe('native local notification scheduling', () => {
       provider.showNotification({ ...notification }),
     ).resolves.toEqual({ notificationId: notification.notificationId });
     expect(mockGetPermissions).not.toHaveBeenCalled();
+    expect(mockSchedule).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves Android scheduling errors without checking permissions', async () => {
+    platformEnv.isNativeIOS = false;
+    const error = createScheduleError('Android scheduling failed');
+    mockSchedule.mockRejectedValueOnce(error);
+    await expect(provider.showNotification({ ...notification })).rejects.toBe(
+      error,
+    );
+    expect(mockGetPermissions).not.toHaveBeenCalled();
+    expect(requestPermissionsAsync).not.toHaveBeenCalled();
     expect(mockSchedule).toHaveBeenCalledTimes(1);
   });
 });
