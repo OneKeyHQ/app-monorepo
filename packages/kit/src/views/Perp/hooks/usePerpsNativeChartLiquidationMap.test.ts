@@ -18,8 +18,9 @@ import type { IPerpsChartInstrument } from './usePerpsChartInstrument';
 import type { IHydromancerLiquidationMap } from '../utils/perpLiquidationMap';
 
 let mockThemeName: 'light' | 'dark' = 'light';
-let mockDevModeEnabled = true;
-let mockIsMapDevSettingOn: boolean | undefined = true;
+// Off for everyone but developers.
+const DEV_MODE_OFF = { enabled: false };
+let mockDevSettings: { enabled: boolean; settings?: object } = DEV_MODE_OFF;
 let mockShowLiquidationMap: boolean | undefined;
 let mockSettings: IPerpsLiquidationMapSettings | undefined;
 let mockEndpoint = 'https://utility.onekey-test.test';
@@ -27,18 +28,10 @@ let mockLive: IPerpLiquidationMapLiveData = { status: 'idle' };
 const mockLiveParams = jest.fn();
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings', () => ({
-  getDevSettingsPerpsLiquidationMapEnabled: (devSettings: {
-    enabled: boolean;
-    settings?: { enablePerpsLiquidationMap?: boolean };
-  }) =>
-    devSettings.enabled &&
-    devSettings.settings?.enablePerpsLiquidationMap === true,
-  useDevSettingsPersistAtom: () => [
-    {
-      enabled: mockDevModeEnabled,
-      settings: { enablePerpsLiquidationMap: mockIsMapDevSettingOn },
-    },
-  ],
+  ...jest.requireActual<object>(
+    '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings',
+  ),
+  useDevSettingsPersistAtom: () => [mockDevSettings],
 }));
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
@@ -161,25 +154,6 @@ const READY: IPerpLiquidationMapLiveData = {
   map: MAP,
 };
 
-const AWAY_AND_BACK = [
-  {
-    away: 'its developer setting went off',
-    leave: () => {
-      mockIsMapDevSettingOn = false;
-      return BTC;
-    },
-    back: () => {
-      mockIsMapDevSettingOn = true;
-      return BTC;
-    },
-  },
-  {
-    away: 'the chart showed a spot market',
-    leave: () => SPOT,
-    back: () => BTC,
-  },
-];
-
 function renderMap(target?: IPerpsChartInstrument) {
   return renderHook(
     (instrument: IPerpsChartInstrument | undefined) =>
@@ -219,8 +193,7 @@ function reportPrice(result: IRenderedMap, price: number) {
 
 beforeEach(() => {
   mockThemeName = 'light';
-  mockDevModeEnabled = true;
-  mockIsMapDevSettingOn = true;
+  mockDevSettings = DEV_MODE_OFF;
   mockShowLiquidationMap = true;
   mockSettings = undefined;
   mockEndpoint = 'https://utility.onekey-test.test';
@@ -235,33 +208,36 @@ afterEach(() => {
 });
 
 describe('usePerpsNativeChartLiquidationMap', () => {
-  it('draws nothing outside dev mode, even when switched on', () => {
-    mockDevModeEnabled = false;
+  it.each([
+    ['dev mode off', DEV_MODE_OFF],
+    ['dev mode on', { enabled: true, settings: {} }],
+    // What an install saved under the developer setting that offered the map.
+    [
+      'the former developer setting saved as on',
+      { enabled: true, settings: { enablePerpsLiquidationMap: true } },
+    ],
+    [
+      'the former developer setting saved as off',
+      { enabled: true, settings: { enablePerpsLiquidationMap: false } },
+    ],
+  ])('follows only the switch in the chart settings: %s', (_, devSettings) => {
+    mockDevSettings = devSettings;
+    mockShowLiquidationMap = undefined;
     mockLive = READY;
-    const { result } = renderMap(BTC);
-
+    const { result, rerender } = renderMap(BTC);
     expect(mockLiveParams).toHaveBeenLastCalledWith(
       expect.objectContaining({ isEnabled: false }),
     );
-    expect(result.current.onPriceUpdate).toBeUndefined();
     expect(result.current.chartComponents).toEqual([]);
-    expect(result.current.card.groups).toEqual([]);
-  });
 
-  it('draws nothing in dev mode until its developer setting is on', () => {
-    mockIsMapDevSettingOn = undefined;
-    mockSettings = { whatIf: true };
-    mockLive = READY;
-    const { result } = renderMap(BTC);
-
+    mockShowLiquidationMap = true;
+    rerender(BTC);
     expect(mockLiveParams).toHaveBeenLastCalledWith(
-      expect.objectContaining({ isEnabled: false }),
+      expect.objectContaining({ isEnabled: true }),
     );
-    expect(result.current.onPriceUpdate).toBeUndefined();
-    expect(result.current.chartComponents).toEqual([]);
-    expect(result.current.card.groups).toEqual([]);
-    expect(result.current.card.snapshot).toBeUndefined();
-    expect(result.current.whatIfLineId).toBeUndefined();
+    expect(findMap(result.current.chartComponents)?.props.groups).toEqual(
+      getPerpLiquidationMapBucketGroups(MAP),
+    );
   });
 
   it('stays off while showLiquidationMap is off and shows once enabled', () => {
@@ -459,7 +435,7 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     expect(result.current.card.isEnabled).toBe(false);
   });
 
-  it('fades what the price went through since the snapshot and keeps range across offer toggles', () => {
+  it('fades what the price went through since the snapshot and keeps range across a spot market', () => {
     mockLive = READY;
     const { result, rerender } = renderMap(BTC);
     reportPrice(result, MARK);
@@ -469,10 +445,8 @@ describe('usePerpsNativeChartLiquidationMap', () => {
       findMap(result.current.chartComponents)?.props.tradedPriceRange,
     ).toEqual({ low: MARK * 0.99, high: MARK });
 
-    mockIsMapDevSettingOn = false;
     mockLive = { status: 'idle' };
-    rerender(BTC);
-    mockIsMapDevSettingOn = true;
+    rerender(SPOT);
     mockLive = { ...READY };
     rerender(BTC);
     reportPrice(result, MARK * 1.002);
@@ -495,28 +469,25 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     ).toEqual({ low: MARK, high: MARK * 1.003 });
   });
 
-  it.each(AWAY_AND_BACK)(
-    'counts a price that came while its snapshot reloaded after $away',
-    ({ leave, back }) => {
-      mockLive = READY;
-      const { result, rerender } = renderMap(BTC);
-      reportPrice(result, MARK);
-      reportPrice(result, MARK * 0.99);
+  it('counts a price that came while its snapshot reloaded after a spot market', () => {
+    mockLive = READY;
+    const { result, rerender } = renderMap(BTC);
+    reportPrice(result, MARK);
+    reportPrice(result, MARK * 0.99);
 
-      mockLive = { status: 'idle' };
-      rerender(leave());
-      mockLive = { status: 'loading', coin: 'BTC' };
-      rerender(back());
-      reportPrice(result, MARK * 1.01);
-      mockLive = { ...READY };
-      rerender(BTC);
-      reportPrice(result, MARK);
+    mockLive = { status: 'idle' };
+    rerender(SPOT);
+    mockLive = { status: 'loading', coin: 'BTC' };
+    rerender(BTC);
+    reportPrice(result, MARK * 1.01);
+    mockLive = { ...READY };
+    rerender(BTC);
+    reportPrice(result, MARK);
 
-      expect(
-        findMap(result.current.chartComponents)?.props.tradedPriceRange,
-      ).toEqual({ low: MARK * 0.99, high: MARK * 1.01 });
-    },
-  );
+    expect(
+      findMap(result.current.chartComponents)?.props.tradedPriceRange,
+    ).toEqual({ low: MARK * 0.99, high: MARK * 1.01 });
+  });
 
   it('puts a draggable what-if line 1% above the snapshot mark and updates totals on drag and price ticks', async () => {
     mockSettings = { whatIf: true };
