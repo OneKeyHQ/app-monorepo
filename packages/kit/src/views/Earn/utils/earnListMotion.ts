@@ -7,6 +7,7 @@ import { ANIMATE_ONLY_OPACITY_TRANSFORM } from '@onekeyhq/components/src/utils/a
 export const LIST_ROW_STAGGER_MS = 20;
 export const LIST_ROW_ENTER_STYLE = { opacity: 0, y: -4 } as const;
 // The lists open over 250 ms and fold over 200 ms on the app's smooth curve
+export const LIST_OPEN_MS = 250;
 export const LIST_FOLD_MS = 200;
 // The list fading out as it folds
 export const LIST_HIDDEN_STYLE = { opacity: 0 } as const;
@@ -17,7 +18,7 @@ export const getListHeightTransition = (
 ) =>
   reduceMotion
     ? undefined
-    : (['smooth', { duration: isOpen ? 250 : LIST_FOLD_MS }] as [
+    : (['smooth', { duration: isOpen ? LIST_OPEN_MS : LIST_FOLD_MS }] as [
         'smooth',
         { duration: number },
       ]);
