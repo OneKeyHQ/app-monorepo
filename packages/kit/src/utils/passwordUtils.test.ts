@@ -19,6 +19,7 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock', () => ({
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/jotaiStorage', () => ({
   globalJotaiStorageReadyHandler: {
     isReady: false,
+    hasVerifiedLockControls: false,
   },
 }));
 
@@ -78,6 +79,7 @@ describe('whenAppUnlocked', () => {
     platformEnv.isNativeMainThread = false;
     platformEnv.enableNativeBackgroundThread = false;
     globalJotaiStorageReadyHandler.isReady = false;
+    globalJotaiStorageReadyHandler.hasVerifiedLockControls = false;
     delete (globalThis as IGlobalWithTransport)
       .__onekeyNativeBackgroundThreadTransport;
   });
@@ -93,6 +95,7 @@ describe('whenAppUnlocked', () => {
       platformEnv.isNativeMainThread = true;
       platformEnv.enableNativeBackgroundThread = true;
       globalJotaiStorageReadyHandler.isReady = true;
+      globalJotaiStorageReadyHandler.hasVerifiedLockControls = true;
       (
         globalThis as IGlobalWithTransport
       ).__onekeyNativeBackgroundThreadTransport = {
@@ -113,6 +116,7 @@ describe('whenAppUnlocked', () => {
     platformEnv.isNativeMainThread = true;
     platformEnv.enableNativeBackgroundThread = true;
     globalJotaiStorageReadyHandler.isReady = true;
+    globalJotaiStorageReadyHandler.hasVerifiedLockControls = true;
     (
       globalThis as IGlobalWithTransport
     ).__onekeyNativeBackgroundThreadTransport = {
@@ -132,6 +136,7 @@ describe('whenAppUnlocked', () => {
     platformEnv.isNativeMainThread = true;
     platformEnv.enableNativeBackgroundThread = true;
     globalJotaiStorageReadyHandler.isReady = true;
+    globalJotaiStorageReadyHandler.hasVerifiedLockControls = true;
     (
       globalThis as IGlobalWithTransport
     ).__onekeyNativeBackgroundThreadTransport = {
@@ -160,15 +165,18 @@ describe('whenAppUnlocked', () => {
   });
 
   it.each([
-    ['warm start (transport ready)', true, 'ready'],
-    ['broken transport', true, 'remote-broken'],
-    ['unhydrated local Jotai', false, 'starting'],
+    ['warm start (transport ready)', true, true, 'ready'],
+    ['broken transport', true, true, 'remote-broken'],
+    ['unhydrated local Jotai', false, true, 'starting'],
+    ['missing verified lock controls', true, false, 'starting'],
   ])(
     'falls back to bg serviceApp.isAppLocked on %s',
-    async (_, isJotaiReady, transportState) => {
+    async (_, isJotaiReady, hasVerifiedLockControls, transportState) => {
       platformEnv.isNativeMainThread = true;
       platformEnv.enableNativeBackgroundThread = true;
       globalJotaiStorageReadyHandler.isReady = isJotaiReady;
+      globalJotaiStorageReadyHandler.hasVerifiedLockControls =
+        hasVerifiedLockControls;
       (
         globalThis as IGlobalWithTransport
       ).__onekeyNativeBackgroundThreadTransport = {
@@ -188,6 +196,7 @@ describe('whenAppUnlocked', () => {
     platformEnv.isNativeMainThread = true;
     platformEnv.enableNativeBackgroundThread = true;
     globalJotaiStorageReadyHandler.isReady = true;
+    globalJotaiStorageReadyHandler.hasVerifiedLockControls = true;
     (
       globalThis as IGlobalWithTransport
     ).__onekeyNativeBackgroundThreadTransport = {
@@ -236,6 +245,7 @@ describe('whenAppUnlocked', () => {
     platformEnv.isNativeMainThread = true;
     platformEnv.enableNativeBackgroundThread = true;
     globalJotaiStorageReadyHandler.isReady = true;
+    globalJotaiStorageReadyHandler.hasVerifiedLockControls = true;
     (
       globalThis as IGlobalWithTransport
     ).__onekeyNativeBackgroundThreadTransport = {

@@ -578,6 +578,8 @@ export function atomWithStorage<Value>(
 class GlobalJotaiStorageReadyHandler {
   isReady = false;
 
+  hasVerifiedLockControls = false;
+
   resolveReady: (value: boolean | PromiseLike<boolean>) => void = () => {
     // do nothing
     throw new OneKeyLocalError('this is not expected to be called');

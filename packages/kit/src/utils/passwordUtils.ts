@@ -51,9 +51,11 @@ async function isDefinitelyUnlockedOnNativeColdStart(): Promise<boolean> {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { globalJotaiStorageReadyHandler } =
     require('@onekeyhq/kit-bg/src/states/jotai/jotaiStorage') as typeof import('@onekeyhq/kit-bg/src/states/jotai/jotaiStorage');
-  if (!globalJotaiStorageReadyHandler.isReady) {
+  if (
+    !globalJotaiStorageReadyHandler.isReady ||
+    !globalJotaiStorageReadyHandler.hasVerifiedLockControls
+  )
     return false;
-  }
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { appIsLocked } =
     require('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock') as typeof import('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock');

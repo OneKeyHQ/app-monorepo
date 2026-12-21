@@ -5,7 +5,10 @@ import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 
 import { EAtomNames } from './atomNames';
 import { jotaiInitFromUi } from './jotaiInitFromUi';
-import { buildJotaiStorageKey } from './jotaiStorage';
+import {
+  buildJotaiStorageKey,
+  globalJotaiStorageReadyHandler,
+} from './jotaiStorage';
 import {
   MANUAL_LOCK_CONTROL_STORAGE_KEY,
   MMKV_MIGRATION_COMPLETE_KEY,
@@ -62,6 +65,7 @@ const hasInconclusiveLockMigration = (r: unknown) =>
  * store that holds nothing yet.
  */
 export async function hydrateJotaiFromNativeStorage(): Promise<IJotaiNativeStorageHydration> {
+  globalJotaiStorageReadyHandler.hasVerifiedLockControls = false;
   if (!platformEnv.isNativeMainThread) {
     return { hydrated: false, atomCount: 0, reason: 'not-main-runtime' };
   }
@@ -78,9 +82,7 @@ export async function hydrateJotaiFromNativeStorage(): Promise<IJotaiNativeStora
   } catch {
     mmkv = undefined;
   }
-  if (!mmkv) {
-    return { hydrated: false, atomCount: 0, reason: 'store-unavailable' };
-  }
+  if (!mmkv) return STORE_UNAVAILABLE;
 
   // The same marker bg's storage checks before it trusts the file. Without it
   // the values still live in AsyncStorage, which only bg can read.
@@ -116,6 +118,7 @@ export async function hydrateJotaiFromNativeStorage(): Promise<IJotaiNativeStora
   }
   const states: Partial<Record<EAtomNames, unknown>> = {};
   let atomCount = 0;
+  let validLockCount = 0;
   for (const name of Object.values(EAtomNames)) {
     const key = buildJotaiStorageKey(name);
     const isLock = LOCK_CONTROL_KEYS.has(key);
@@ -131,8 +134,10 @@ export async function hydrateJotaiFromNativeStorage(): Promise<IJotaiNativeStora
         );
         if (raw !== undefined) {
           const parsed: unknown = JSON.parse(raw);
-          if (isLock && !isValidLockValue(name, parsed))
-            return STORE_UNAVAILABLE;
+          if (isLock) {
+            if (!isValidLockValue(name, parsed)) return STORE_UNAVAILABLE;
+            validLockCount += 1;
+          }
           if (parsed !== null) {
             states[name] = parsed;
             atomCount += 1;
@@ -147,6 +152,8 @@ export async function hydrateJotaiFromNativeStorage(): Promise<IJotaiNativeStora
     return { hydrated: false, atomCount: 0, reason: 'empty' };
   }
 
+  globalJotaiStorageReadyHandler.hasVerifiedLockControls =
+    validLockCount === LOCK_CONTROL_KEYS.size;
   await jotaiInitFromUi({ states, useSnapshotInjection: true });
   return { hydrated: true, atomCount };
 }

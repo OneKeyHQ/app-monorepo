@@ -58,7 +58,10 @@ async function loadSubject() {
   platform.isNativeBackgroundThread = false;
   const { hydrateJotaiFromNativeStorage } =
     await import('./jotaiInitFromNativeStorage.native');
-  return hydrateJotaiFromNativeStorage;
+  const { globalJotaiStorageReadyHandler } = await import('./jotaiStorage');
+  return Object.assign(hydrateJotaiFromNativeStorage, {
+    readyHandler: globalJotaiStorageReadyHandler,
+  });
 }
 
 describe('hydrateJotaiFromNativeStorage', () => {
@@ -84,6 +87,7 @@ describe('hydrateJotaiFromNativeStorage', () => {
       hydrated: true,
       atomCount: 1,
     });
+    expect(hydrate.readyHandler.hasVerifiedLockControls).toBe(false);
     expect(jotaiInitFromUi).toHaveBeenCalledWith({
       states: { settingsPersistAtom: { theme: 'dark' } },
       useSnapshotInjection: true,
@@ -282,5 +286,21 @@ describe('hydrateJotaiFromNativeStorage', () => {
       hydrated: true,
       atomCount: 2,
     });
+    expect(hydrate.readyHandler.hasVerifiedLockControls).toBe(true);
+  });
+
+  it('keeps hasVerifiedLockControls false when only one lock control key is present', async () => {
+    storedValues.set(MMKV_MIGRATION_COMPLETE_KEY, '1');
+    storedValues.set(
+      'g_states_v5:passwordPersistAtom',
+      JSON.stringify({ isPasswordSet: false, appLockDuration: 0 }),
+    );
+    const hydrate = await loadSubject();
+
+    expect(await hydrate()).toEqual({
+      hydrated: true,
+      atomCount: 1,
+    });
+    expect(hydrate.readyHandler.hasVerifiedLockControls).toBe(false);
   });
 });

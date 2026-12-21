@@ -405,6 +405,7 @@ export class JotaiStorageNativeMMKV implements AsyncStorage<any> {
           error,
         )}`,
       );
+      if (report.status !== 'complete') throw error;
     }
   }
 
@@ -892,24 +893,19 @@ export class JotaiStorageNativeMMKV implements AsyncStorage<any> {
 
   async clearLockMigrationFailure(kind: 'password' | 'manualLock') {
     try {
+      const env = await travelModeManager.getRuntimeEnvironment();
       const key =
         kind === 'password'
           ? PASSWORD_CONTROL_STORAGE_KEY
           : MANUAL_LOCK_CONTROL_STORAGE_KEY;
-      if (
-        (await travelModeManager.getRuntimeEnvironment()).persistence.kind !==
-        'real'
-      )
-        return;
-      const raw = this.mmkv.getString(JOTAI_MIGRATION_REPORT_KEY);
-      const val = this.mmkv.getString(key);
+      const raw =
+        env.persistence.kind === 'real'
+          ? this.mmkv.getString(JOTAI_MIGRATION_REPORT_KEY)
+          : undefined;
+      const val = raw ? this.mmkv.getString(key) : undefined;
       if (!raw || !val) return;
       const parsed: unknown = JSON.parse(val);
-      if (
-        typeof parsed !== 'object' ||
-        parsed === null ||
-        Array.isArray(parsed)
-      )
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
         return;
       const report = JSON.parse(raw) as IJotaiMigrationReport;
       if (
