@@ -588,6 +588,11 @@ export function InviteCodeDialog({
         })()}
       </YStack>
       <YStack gap="$1.5">
+        <SizableText size="$bodyMdMedium">
+          {intl.formatMessage({
+            id: ETranslations.referral_apply_referral_code_code,
+          })}
+        </SizableText>
         <Form form={form}>
           <Form.Field
             name="referralCode"

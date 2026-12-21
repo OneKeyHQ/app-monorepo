@@ -308,6 +308,8 @@ describe('InviteCodeDialog', () => {
     ]);
     expect(screen.getByTestId('no-evm-address-hint')).toBeTruthy();
     expect(getMockBag().noEvmAddressHintProps?.wallet).toBe(ledger);
+    // Each field keeps its label: "Bind to" and "Code".
+    expect(screen.getByText('referral.apply_referral_code_code')).toBeTruthy();
     expect(getMockBag().footerProps?.confirmButtonProps?.disabled).toBe(true);
 
     // Adding the address re-reads the list, so the wallet can bind.
