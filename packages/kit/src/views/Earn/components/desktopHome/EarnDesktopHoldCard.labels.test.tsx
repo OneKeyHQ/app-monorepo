@@ -18,8 +18,8 @@ jest.mock('@onekeyhq/components', () => {
     testID?: string;
   }) => <div data-testid={testID}>{children}</div>;
   return {
-    Accordion: Box,
     Button: Box,
+    HeightTransition: Box,
     Stack: Box,
     XStack: Box,
     YStack: Box,

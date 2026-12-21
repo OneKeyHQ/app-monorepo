@@ -618,6 +618,8 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
         } else if (floatsOverForm) {
           // The form stays on screen under the sheet, and so would its keyboard.
           await dismissKeyboardWithDelay();
+          // Left while the keyboard went away (another stake picked, the page closed): nothing opens.
+          if (isNavigationCurrent && !isNavigationCurrent()) return;
           pushOwnConfirmSheet(navigation, {
             screen: EModalRoutes.SignatureConfirmModal,
             params: {
@@ -631,6 +633,7 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
           // On a phone every other confirmation floats too, over the page it is opened from (an Earn page, a swap), that
           // page's keyboard put away first.
           await dismissKeyboardWithDelay();
+          if (isNavigationCurrent && !isNavigationCurrent()) return;
           navigation.pushConfirmSheet(EModalRoutes.SignatureConfirmModal, {
             screen: target,
             params: confirmParams,
