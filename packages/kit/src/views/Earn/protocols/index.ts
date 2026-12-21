@@ -74,3 +74,16 @@ export function getEarnProtocol(providerName: string): EarnProtocol {
       return new EarnProtocol(providerName);
   }
 }
+
+/**
+ * Whether a protocol's deposit form takes Pay with, which bridges or swaps what
+ * the wallet holds before the deposit. A market's form (Pendle) picks its token
+ * on the market's network itself, so only what is held there pays for it
+ * (OK-68935, until OK-69982 brings Pay with to it)
+ */
+export function takesEarnPayWith(providerName: string) {
+  return (
+    getEarnProtocol(providerName).getStakePresentation().transactionLayout !==
+    'market'
+  );
+}

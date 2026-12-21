@@ -83,6 +83,7 @@ import {
 } from '../../hooks/useEarnLayout';
 import { useEarnSelectorRevision } from '../../hooks/useEarnSelectorRevision';
 import { useVerifiedExternalWalletOwner } from '../../hooks/useVerifiedExternalWalletOwner';
+import { takesEarnPayWith } from '../../protocols';
 import {
   earnPortfolioAccountScope,
   earnPortfolioDataScope,
@@ -1055,6 +1056,17 @@ function EarnOffersDepositContent({
   // token too), a swap where it's another token on the card's network
   const payRouteOf = useCallback(
     (offer: IEarnDesktopHoldOffer): 'swap' | 'bridge' | undefined => {
+      // A market's form (Pendle) pays with its own picker on its network:
+      // nothing comes before it, so no bridge or swap is said (OK-68935)
+      if (
+        !takesEarnPayWith(
+          offer.kind === 'protocol'
+            ? offer.item.provider.name
+            : offer.offer.market.provider,
+        )
+      ) {
+        return undefined;
+      }
       const place = payPlaceOf(offer);
       if (!place?.networkId) {
         return undefined;

@@ -1388,6 +1388,10 @@ it.each([
   ['USDai', 'USDC', 'evm--42161', 'swap', 'bridge'],
   ['USDai', 'USDT', 'evm--42161', null, 'bridge'],
   ['USDai', 'USDC', 'evm--1', null, null],
+  // OK-68935: a market's form (Pendle) takes no Pay with, so nothing comes
+  // before its deposit, wherever the token is paid from
+  ['Pendle', 'USDC', 'evm--56', null, 'bridge'],
+  ['Pendle', 'USDT', 'evm--1', null, 'swap'],
 ] as const)(
   'only labels available desktop funding routes for %s with %s on %s',
   (provider, symbol, networkId, firstRoute, expectedRoute) => {

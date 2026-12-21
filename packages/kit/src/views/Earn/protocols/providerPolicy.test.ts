@@ -1,4 +1,4 @@
-import { getEarnProtocol } from '.';
+import { getEarnProtocol, takesEarnPayWith } from '.';
 
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { IMPL_EVM } from '@onekeyhq/shared/src/engine/engineConsts';
@@ -580,5 +580,11 @@ describe('Earn provider policies', () => {
     expect(
       getEarnProtocol('other').getStakePresentation().transactionLayout,
     ).toBe('standard');
+    // OK-68935: a market's form (Pendle) takes no Pay with, however its
+    // provider is written
+    expect(takesEarnPayWith('Pendle')).toBe(false);
+    expect(takesEarnPayWith('pendle')).toBe(false);
+    expect(takesEarnPayWith('Morpho')).toBe(true);
+    expect(takesEarnPayWith('aave')).toBe(true);
   });
 });

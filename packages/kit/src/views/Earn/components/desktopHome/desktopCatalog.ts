@@ -14,7 +14,9 @@ import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
 import { hasPositiveBorrowBalance } from '../../../Borrow/components/borrowBalance.utils';
+import { takesEarnPayWith } from '../../protocols';
 import { normalizeTaskAccountAddress } from '../../tasks/taskAddress';
+import { getEarnYearlyEstimate } from '../../utils/availableAssetsUtils';
 
 import type {
   IEarnDesktopHoldOffer,
@@ -253,12 +255,76 @@ export function projectCatalog(
     ),
   };
 }
+/**
+ * Whether a held token pays for an offer: held on the offer's network, or
+ * brought there by Pay with first. A market's form (Pendle) takes no Pay with,
+ * so only a balance on its own network pays for it (OK-68935)
+ */
+function canHoldingPayFor(
+  offer: { networkId: string; provider: string },
+  heldNetworkIds: readonly string[],
+) {
+  return (
+    heldNetworkIds.includes(offer.networkId) || takesEarnPayWith(offer.provider)
+  );
+}
+
+// A holding's recommendation moved to an offer it can pay for: that offer's
+// rate, and what the balance earns a year at it
+function recommendOffer(
+  item: IEarnHolding,
+  offer: IEarnHolding['protocols'][number],
+): IEarnHolding {
+  const rate = catalogRateValue(offer.rate) ?? '0';
+  return {
+    ...item,
+    preferredOfferId: offer.offerId,
+    apy: rate,
+    aprInfo: offer.aprInfo ?? {
+      normal: { text: `${new BigNumber(rate).toFixed(2)}%` },
+    },
+    annualEarningsFiatValue:
+      getEarnYearlyEstimate({
+        fiatValue: item.balanceFiatValue,
+        apr: Number(rate),
+      }) ?? '0',
+  };
+}
+
 export function projectHolding(
   item: IEarnHolding,
   currency: string,
-): IEarnDesktopHoldRow {
+): IEarnDesktopHoldRow | undefined {
+  const preferred = item.protocols.find(
+    (o) => o.offerId === item.preferredOfferId,
+  );
+  if (!preferred) throw new OneKeyLocalError('Missing preferred holding offer');
+  // The row recommends an offer the token pays for from where it is held: the
+  // server's, else the best rate that can be paid. Where none can, the token
+  // has no row (OK-68935)
+  const heldNetworkIds = item.networks.map((network) => network.networkId);
+  const recommended = canHoldingPayFor(preferred, heldNetworkIds)
+    ? preferred
+    : item.protocols
+        .filter((o) => !o.disable && canHoldingPayFor(o, heldNetworkIds))
+        .toSorted((a, b) =>
+          compareCatalogValues(
+            catalogRateValue(a.rate),
+            catalogRateValue(b.rate),
+            true,
+          ),
+        )[0];
+  if (!recommended) return undefined;
+  const recommendation =
+    recommended === preferred ? item : recommendOffer(item, recommended);
+  // A recommendation moved leads the offers: the row takes its bonus mark
+  // from the first one
+  const protocols =
+    recommended === preferred
+      ? item.protocols
+      : [recommended, ...item.protocols.filter((o) => o !== recommended)];
   const networks = new Map<string, { name: string; logoURI: string }>();
-  const offers = item.protocols.map((offer) =>
+  const offers = protocols.map((offer) =>
     asDesktopOffer(
       offer,
       item,
@@ -267,27 +333,23 @@ export function projectHolding(
       currency,
     ),
   );
-  const preferred = item.protocols.find(
-    (o) => o.offerId === item.preferredOfferId,
-  );
-  if (!preferred) throw new OneKeyLocalError('Missing preferred holding offer');
   return {
     key: item.assetId,
-    asset: getCatalogAsset(item),
+    asset: getCatalogAsset(recommendation),
     offers,
-    recommendation: { item, currency },
+    recommendation: { item: recommendation, currency },
     amount: item.balance,
     fiatValueUsd: currency.toLowerCase() === 'usd' ? item.balanceFiatValue : '',
-    networkIds: item.networks.map((network) => network.networkId),
+    networkIds: heldNetworkIds,
     token: {
       $key: item.assetId,
-      networkId: preferred.networkId,
-      decimals: preferred.token.decimals,
+      networkId: recommended.networkId,
+      decimals: recommended.token.decimals,
       symbol: item.symbol,
       name: item.symbol,
       logoURI: item.logoURI,
-      address: preferred.token.address,
-      isNative: preferred.token.address === '',
+      address: recommended.token.address,
+      isNative: recommended.token.address === '',
     },
   };
 }

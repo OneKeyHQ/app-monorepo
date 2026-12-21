@@ -1,3 +1,4 @@
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   parseEarnCatalog,
   parseEarnHoldings,
@@ -65,9 +66,15 @@ const holding = {
     },
   ],
 };
-it('preserves the holding estimate and opens the recommended offer, even across networks', () => {
-  const response = parseEarnHoldings({ currency: 'eur', items: [holding] });
+// A holding's row, which a token with an offer it can pay for always has
+function projectHeld(item: unknown, currency = 'eur') {
+  const response = parseEarnHoldings({ currency, items: [item] });
   const row = projectHolding(response.items[0], response.currency);
+  if (!row) throw new OneKeyLocalError('No row for the holding');
+  return row;
+}
+it('preserves the holding estimate and opens the recommended offer, even across networks', () => {
+  const row = projectHeld(holding);
   expect(row.recommendation?.item.annualEarningsFiatValue).toBe('21.123');
   expect(row.recommendation?.currency).toBe('eur');
   expect(row.offers[0].catalogOffer).toMatchObject({
@@ -84,6 +91,104 @@ it('preserves the holding estimate and opens the recommended offer, even across 
       items: [{ ...holding, preferredOfferId: 'entry' }],
     }),
   ).toThrow();
+});
+// OK-68935: USDG held on Arbitrum alone, the server's pick Pendle on
+// Ethereum. A market's form takes no Pay with, so only USDG on Ethereum pays
+// for Pendle there
+const pendle = {
+  ...candidate,
+  offerId: 'pendle',
+  provider: 'pendle',
+  providerName: 'Pendle',
+  symbol: 'USDG',
+  vault: '0xb986',
+  productType: 'fixed',
+  rate: { kind: 'apy', value: '3.16' },
+  aprInfo: { normal: { text: '3.16%' } },
+};
+const aave = (networkId: string, rate: string) => ({
+  ...candidate,
+  offerId: `aave-${networkId}`,
+  provider: 'aave',
+  providerName: 'Aave',
+  symbol: 'USDG',
+  networkId,
+  vault: undefined,
+  rate: { kind: 'apy', value: rate },
+  aprInfo: undefined,
+});
+const usdg = {
+  assetId: 'usdg',
+  category: 'stable',
+  symbol: 'USDG',
+  logoURI: '',
+  networks: [{ networkId: 'evm--42161', logoURI: '' }],
+  balance: '27',
+  balanceFiatValue: '27',
+  annualEarningsFiatValue: '0.8532',
+  apy: '3.16',
+  aprInfo: { normal: { text: '3.16%' } },
+  preferredOfferId: 'pendle',
+  protocols: [pendle, aave('evm--1', '2.5'), aave('evm--42161', '2')],
+};
+it('recommends what USDG on Arbitrum alone pays for, never Pendle on Ethereum', () => {
+  const row = projectHeld(usdg, 'usd');
+  // The best rate Pay with brings USDG to, bridged from Arbitrum
+  expect(getHoldRowTarget(row)).toMatchObject({
+    networkId: 'evm--1',
+    offerKey: 'aave-evm--1',
+  });
+  expect(row.asset.apr).toBe('2.5');
+  // Its rate and what 27 USDG earn a year at it, not Pendle's
+  expect(row.recommendation?.item).toMatchObject({
+    preferredOfferId: 'aave-evm--1',
+    apy: '2.5',
+    aprInfo: { normal: { text: '2.50%' } },
+    annualEarningsFiatValue: '0.675',
+  });
+  // Pendle is still offered, after what the row recommends
+  expect(row.offers.map((offer) => offer.key)).toEqual([
+    'aave-evm--1',
+    'pendle',
+    'aave-evm--42161',
+  ]);
+  expect(row.token.networkId).toBe('evm--1');
+  expect(row.networkIds).toEqual(['evm--42161']);
+});
+it("keeps the server's Pendle where USDG is held on Ethereum too", () => {
+  const row = projectHeld(
+    {
+      ...usdg,
+      networks: [
+        { networkId: 'evm--42161', logoURI: '' },
+        { networkId: 'evm--1', logoURI: '' },
+      ],
+    },
+    'usd',
+  );
+  expect(getHoldRowTarget(row)).toMatchObject({
+    networkId: 'evm--1',
+    offerKey: 'pendle',
+  });
+  expect(row.recommendation?.item.annualEarningsFiatValue).toBe('0.8532');
+  expect(row.offers.map((offer) => offer.key)).toEqual([
+    'pendle',
+    'aave-evm--1',
+    'aave-evm--42161',
+  ]);
+});
+it('lists no row for a token that pays for none of its open offers', () => {
+  const response = parseEarnHoldings({
+    currency: 'usd',
+    items: [
+      {
+        ...usdg,
+        // Aave on Arbitrum is closed: Pendle on Ethereum is all there is
+        protocols: [pendle, { ...aave('evm--42161', '2'), disable: true }],
+      },
+    ],
+  });
+  expect(projectHolding(response.items[0], response.currency)).toBeUndefined();
 });
 it('distinguishes unknown, zero, points and close decimal rates', () => {
   expect(compareCatalogValues('3.100000000000000001', '3.1', true)).toBe(-1);
