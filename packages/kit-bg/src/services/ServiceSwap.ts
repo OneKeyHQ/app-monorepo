@@ -6875,7 +6875,7 @@ export default class ServiceSwap extends ServiceBase {
     );
   }
 
-  private async getSignedTwapWrap({
+  private async getTwapWrapRecord({
     uuid,
     networkId,
     accountId,
@@ -6906,12 +6906,12 @@ export default class ServiceSwap extends ServiceBase {
         'TWAP wrap hash does not match the signed transaction',
       );
     }
-    return record.signedTx;
+    return record;
   }
 
   @backgroundMethod()
   async getTwapWrapAttemptTxId(attempt: ITwapWrapAttempt) {
-    return (await this.getSignedTwapWrap(attempt))?.txid;
+    return (await this.getTwapWrapRecord(attempt))?.signedTx.txid;
   }
 
   @backgroundMethod()
@@ -6920,21 +6920,29 @@ export default class ServiceSwap extends ServiceBase {
   ) {
     const { networkId, accountId, txId, userAddress } = params;
     const { contractAddress } = resolveVerifiedTwapWrappedToken(networkId);
-    const { PENDING, SUCCESS, FAILED } = ESwapTxHistoryStatus;
+    const { PENDING, SUCCESS } = ESwapTxHistoryStatus;
     if (typeof txId !== 'string' || !/^0x[0-9a-f]{64}$/i.test(txId))
       return PENDING;
     const readReceipt = (hash: string) =>
       this.readTwapRpc(networkId, 'eth_getTransactionReceipt', [hash]);
     const status = (receipt: unknown, hash: string) =>
       readTwapWrapReceipt(receipt, hash, userAddress, contractAddress);
-    const receipt = await readReceipt(txId);
-    const verdict = status(receipt, txId);
-    if (receipt !== null && verdict !== FAILED) return verdict;
+    let receipt: unknown;
+    let lookupError: unknown;
+    try {
+      receipt = await readReceipt(txId);
+      if (status(receipt, txId) === SUCCESS) return SUCCESS;
+    } catch (error) {
+      // A dropped hash can fail independently of the mined replacement.
+      lookupError = error;
+    }
 
-    // Only a revert of the original signed deposit can authorize another.
-    const original = await this.getSignedTwapWrap(params);
-    if (original?.txid.toLowerCase() !== txId.toLowerCase()) return PENDING;
-    if (verdict === FAILED) return FAILED;
+    // Wallet also supplies receipts on preset chains. Even a correctly
+    // identified revert has no independent confirmation here. Keep the
+    // original attempt, and look for a mined replacement as usual.
+    const original = await this.getTwapWrapRecord(params);
+    if (original?.signedTx.txid.toLowerCase() !== txId.toLowerCase())
+      return PENDING;
 
     // Saving a Speed Up drops its predecessor from pending history. Look for
     // candidates by sender and nonce, then prove the payment on chain.
@@ -6950,24 +6958,39 @@ export default class ServiceSwap extends ServiceBase {
       localHistory.getAccountLocalHistoryPendingTxs(scope),
       localHistory.getAccountLocalHistoryConfirmedTxs(scope),
     ]);
-    // A history refresh can replace a local speed-up with an unlabelled
-    // confirmed row. Its hash still requires the same on-chain proof.
-    const candidates = [
-      ...pending.filter((row) => row.replacedType || row.replacedPrevId),
-      ...confirmed,
-    ].filter(
-      ({ decodedTx }) =>
-        decodedTx.networkId === networkId && decodedTx.accountId === accountId,
-    );
-    if (!candidates.length) return PENDING;
+    // Include confirmed rows without a Speed Up label after history refresh.
+    // Any competing transaction, including cancellation, precludes a relay.
     const signed = parseTwapWrap(
-      original.rawTx,
+      original.signedTx.rawTx,
       networkUtils.getNetworkChainId({ networkId }),
     );
-    if (!signed) return PENDING;
+    if (
+      !signed ||
+      !isSameAddress(signed.from, userAddress) ||
+      !isSameAddress(signed.to, contractAddress)
+    )
+      return PENDING;
+    const candidates = [...pending, ...confirmed].filter(
+      ({ decodedTx }) =>
+        decodedTx.networkId === networkId &&
+        // Accounts with the same address share history. An incoming transfer
+        // has our account ID but uses the other sender's nonce.
+        (decodedTx.signer
+          ? isSameAddress(decodedTx.signer, userAddress)
+          : decodedTx.accountId === accountId) &&
+        decodedTx.nonce === signed.nonce,
+    );
+    if (
+      receipt === null &&
+      original.isBroadcast === false &&
+      !candidates.length
+    ) {
+      // Only the same signed bytes can be relayed. This is never a revert.
+      return 'unseen' as const;
+    }
     const hashes = new Set<string>();
     for (const { decodedTx, replacedPrevId, replacedType } of candidates) {
-      if (decodedTx.nonce === signed.nonce && hashes.size < 16) {
+      if (hashes.size < 16) {
         if (replacedType !== EReplaceTxType.Cancel) hashes.add(decodedTx.txid);
         // The previous speed-up may mine before a later bump or cancellation.
         const prev = replacedPrevId?.split('_')[1];
@@ -6979,7 +7002,6 @@ export default class ServiceSwap extends ServiceBase {
           hashes.add(prev);
       }
     }
-    let lookupError: unknown;
     for (const hash of hashes) {
       if (
         typeof hash === 'string' &&

@@ -2,6 +2,7 @@
 
 import type { PropsWithChildren, ReactElement } from 'react';
 
+import { toNativeErrorObject } from '@onekeyfe/cross-inpage-provider-errors';
 import {
   act,
   cleanup,
@@ -17,8 +18,10 @@ import { Toast } from '@onekeyhq/components';
 import type { IEncodedTx, IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { IWrappedInfo } from '@onekeyhq/kit-bg/src/vaults/types';
+import { OneKeyServerApiError } from '@onekeyhq/shared/src/errors';
 import { createSwapReviewSigningFailure } from '@onekeyhq/shared/src/errors/swapReviewQuoteExpired';
 import { withBroadcastTxContext } from '@onekeyhq/shared/src/errors/utils/broadcastTxErrorUtils';
+import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import enMessages from '@onekeyhq/shared/src/locale/json/en_US.json';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import {
@@ -109,7 +112,7 @@ const mockRegister = jest.fn<
   []
 >();
 const mockReceipt = jest.fn<
-  Promise<ESwapTxHistoryStatus>,
+  Promise<ESwapTxHistoryStatus | 'unseen'>,
   [{ networkId: string; txId: string; userAddress: string }]
 >();
 const mockTxState = jest.fn(async () => ({
@@ -328,7 +331,6 @@ it('blocks creation after preparation fails and allows it after a successful reo
 
 describe('native TWAP wrap', () => {
   const txId = `0x${'1'.repeat(64)}`;
-  const secondId = `0x${'2'.repeat(64)}`;
   const createTxId = `0x${'3'.repeat(64)}`;
   const receipt = {
     networkId: eth.networkId,
@@ -583,26 +585,192 @@ describe('native TWAP wrap', () => {
   });
 
   it.each(['Retry', 'Create TWAP order'])(
-    'allows %s to rewrap only after a confirmed revert',
+    'only replays a refused wrap with its original hash and UUID on %s',
     async (action) => {
+      mockSend
+        .mockReset()
+        .mockRejectedValueOnce(
+          toNativeErrorObject(
+            toPlainErrorObject(
+              withBroadcastTxContext(
+                new OneKeyServerApiError({ code: 40_049 }),
+                {
+                  networkId: eth.networkId,
+                  txId,
+                  replayTwapWrap: true,
+                },
+              ),
+            ),
+          ),
+        )
+        .mockResolvedValueOnce({ txid: txId, isReplayedPayload: true })
+        .mockResolvedValue(createTxId);
       await submit();
-      mockReceipt.mockResolvedValue(ESwapTxHistoryStatus.FAILED);
-      await submit();
-      expect(mockSend).toHaveBeenCalledTimes(1);
-      expect(mockReceipt).toHaveBeenLastCalledWith(receipt);
-      mockSend.mockResolvedValueOnce(secondId);
-      mockReceipt.mockResolvedValue(ESwapTxHistoryStatus.SUCCESS);
+      mockReceipt
+        .mockResolvedValueOnce('unseen')
+        .mockResolvedValue(ESwapTxHistoryStatus.SUCCESS);
       await submit(action);
-      expect(sentTransactions()).toMatchObject([wrap, wrap, built.tx]);
+      expect(mockSend).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ twapWrapReplayTxId: txId }),
+      );
       const [first, retry] = sentUuids();
       expect(retry).toBeTruthy();
-      expect(retry).not.toBe(first);
-      expect(mockReceipt).toHaveBeenLastCalledWith({
-        ...receipt,
-        uuid: retry,
-        txId: secondId,
-      });
+      expect(retry).toBe(first);
+      expect(sentTransactions()).toMatchObject([wrap, wrap, built.tx]);
       expect(mockCreated).toHaveBeenCalledWith({ createTxId });
     },
   );
+
+  it('keeps the same hash on a single-source revert and skips replay when the original lands', async () => {
+    await submit();
+    mockReceipt.mockResolvedValue(ESwapTxHistoryStatus.FAILED);
+    await submit();
+    await finishPendingWrap();
+  });
+
+  it('does not relay a custom RPC send on a Wallet reporting error', async () => {
+    mockSend
+      .mockReset()
+      .mockRejectedValueOnce(
+        withBroadcastTxContext(new OneKeyServerApiError({ code: 40_049 }), {
+          networkId: eth.networkId,
+          txId,
+        }),
+      )
+      .mockResolvedValue(createTxId);
+    await submit();
+    await submit('Retry');
+    expect(sentTransactions()).toMatchObject([wrap]);
+    await finishPendingWrap();
+  });
+
+  it('reserves the original wrap amount and gas when repricing a refused deposit', async () => {
+    mockSend
+      .mockReset()
+      .mockRejectedValueOnce(
+        withBroadcastTxContext(new OneKeyServerApiError({ code: 40_049 }), {
+          networkId: eth.networkId,
+          txId,
+          replayTwapWrap: true,
+        }),
+      )
+      .mockResolvedValue(createTxId);
+    await submit();
+    mockBalance.mockResolvedValueOnce([{ balanceParsed: '1.00015' }]);
+    const reprice = async (value: string) => {
+      fireEvent.change(screen.getByRole('combobox'), { target: { value } });
+      await waitForElementToBeRemoved(() => screen.queryByRole('progressbar'));
+    };
+    await reprice('2');
+    mockReceipt.mockResolvedValue('unseen');
+    mockBalance.mockResolvedValueOnce([{ balanceParsed: '1.00015' }]);
+    await submit();
+    expect(sentTransactions()).toMatchObject([wrap]);
+    expect(Toast.error).toHaveBeenLastCalledWith(
+      expect.objectContaining({ toastId: 'twap-insufficient-gas-evm--1' }),
+    );
+    // A delayed success must be reachable without a second fee change.
+    await finishPendingWrap();
+  });
+
+  it('can check the original again after a failed receipt read while repricing', async () => {
+    mockSend
+      .mockReset()
+      .mockRejectedValueOnce(
+        withBroadcastTxContext(new OneKeyServerApiError({ code: 40_049 }), {
+          networkId: eth.networkId,
+          txId,
+          replayTwapWrap: true,
+        }),
+      )
+      .mockResolvedValue(createTxId);
+    await submit();
+    mockReceipt.mockRejectedValueOnce(new Error('unavailable'));
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '2' } });
+    await waitForElementToBeRemoved(() => screen.queryByRole('progressbar'));
+    await finishPendingWrap();
+  });
+
+  it('can replay the same bytes again after another explicit refusal', async () => {
+    const refused = () =>
+      withBroadcastTxContext(new OneKeyServerApiError({ code: 40_049 }), {
+        networkId: eth.networkId,
+        txId,
+        replayTwapWrap: true,
+      });
+    mockSend
+      .mockReset()
+      .mockRejectedValueOnce(refused())
+      .mockRejectedValueOnce(refused())
+      .mockResolvedValueOnce({ txid: txId, isReplayedPayload: true })
+      .mockResolvedValue(createTxId);
+    await submit();
+    mockReceipt
+      .mockResolvedValueOnce('unseen')
+      .mockResolvedValueOnce('unseen')
+      .mockResolvedValue(ESwapTxHistoryStatus.SUCCESS);
+    await submit('Retry');
+    await submit('Retry');
+    expect(mockSend).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({ twapWrapReplayTxId: txId }),
+    );
+    expect(mockCreated).toHaveBeenCalledWith({ createTxId });
+  });
+
+  it('consumes the relay permission even if the relay response is lost', async () => {
+    mockSend
+      .mockReset()
+      .mockRejectedValueOnce(
+        withBroadcastTxContext(new OneKeyServerApiError({ code: 40_049 }), {
+          networkId: eth.networkId,
+          txId,
+          replayTwapWrap: true,
+        }),
+      )
+      .mockRejectedValueOnce(new Error('Response lost'))
+      .mockResolvedValue(createTxId);
+    await submit();
+    mockReceipt.mockResolvedValue('unseen');
+    await submit('Retry');
+    await submit('Retry');
+    expect(sentTransactions()).toMatchObject([wrap, wrap]);
+    mockReceipt.mockResolvedValue(ESwapTxHistoryStatus.SUCCESS);
+    await submit();
+    expect(sentTransactions()).toMatchObject([wrap, wrap, built.tx]);
+    expect(mockCreated).toHaveBeenCalledWith({ createTxId });
+  });
+
+  it('holds even the original bytes when a refused wrap has a competing transaction', async () => {
+    mockSend
+      .mockReset()
+      .mockRejectedValueOnce(
+        withBroadcastTxContext(new OneKeyServerApiError({ code: 40_049 }), {
+          networkId: eth.networkId,
+          txId,
+          replayTwapWrap: true,
+        }),
+      )
+      .mockResolvedValue(createTxId);
+    await submit();
+    await submit('Retry');
+    expect(sentTransactions()).toMatchObject([wrap]);
+    await finishPendingWrap();
+  });
+
+  it('checks a refused deposit before replaying it', async () => {
+    mockSend
+      .mockReset()
+      .mockRejectedValueOnce(
+        withBroadcastTxContext(new OneKeyServerApiError({ code: 40_016 }), {
+          networkId: eth.networkId,
+          txId,
+          replayTwapWrap: true,
+        }),
+      )
+      .mockResolvedValue(createTxId);
+    await submit();
+    await finishPendingWrap();
+  });
 });

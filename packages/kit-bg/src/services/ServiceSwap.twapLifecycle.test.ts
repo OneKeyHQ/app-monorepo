@@ -495,7 +495,9 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     proxyRPCCall
       .mockResolvedValueOnce([receipt])
       .mockResolvedValueOnce([{ ...receipt, status: '0x1' }]);
-    await expect(read()).resolves.toBe(ESwapTxHistoryStatus.FAILED);
+    // Wallet may have submitted the signed deposit and then falsely reported
+    // a revert. The hash authenticates the bytes, not the node's verdict.
+    await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
     await expect(read()).resolves.toBe(ESwapTxHistoryStatus.SUCCESS);
     expect(proxyRPCCall).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -625,6 +627,12 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       );
       return {
         read: () => service.fetchTwapWrapReceipt(request),
+        unacknowledged: () =>
+          getBroadcastRecord.mockResolvedValue({
+            ...attempt,
+            signedTx: { rawTx, txid: hash },
+            isBroadcast: false,
+          }),
         proxyRPCCall,
         rows,
         receipt,
@@ -650,6 +658,16 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
         await expect(read()).resolves.toBe(ESwapTxHistoryStatus.SUCCESS);
       },
     );
+
+    it('checks replacements even if the original hash lookup fails or is malformed', async () => {
+      const { read, proxyRPCCall } = await speedUp();
+      proxyRPCCall.mockRejectedValueOnce(
+        new OneKeyLocalError('Original unavailable'),
+      );
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.SUCCESS);
+      proxyRPCCall.mockResolvedValueOnce([{}]);
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.SUCCESS);
+    });
 
     it('checks the mined intermediate wrap even when the newest hash lookup fails', async () => {
       const { read, proxyRPCCall } = await speedUp(1);
@@ -720,6 +738,74 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
     });
 
+    it('distinguishes an absent deposit from a reported revert or competing cancellation before replay', async () => {
+      const {
+        read,
+        unacknowledged,
+        rows,
+        save,
+        proxyRPCCall,
+        receipt,
+        localHistory,
+      } = await speedUp();
+      unacknowledged();
+      await save({ ...rows[2], replacedType: EReplaceTxType.Cancel });
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+      await localHistory.clearLocalHistoryPendingTxs();
+      proxyRPCCall.mockResolvedValueOnce([
+        { ...receipt, transactionHash: hash, status: '0x0' },
+      ]);
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+      proxyRPCCall.mockResolvedValueOnce([{}]);
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+      await expect(read()).resolves.toBe('unseen');
+    });
+
+    it('does not treat an incoming top-up with the same nonce as a competing deposit', async () => {
+      const { read, unacknowledged, rows, localHistory } = await speedUp();
+      unacknowledged();
+      const incoming = {
+        id: ids[1],
+        decodedTx: {
+          ...rows[1].decodedTx,
+          signer: USER_ADDRESS,
+          to: from,
+          status: EDecodedTxStatus.Confirmed,
+        },
+      };
+      await localHistory.batchUpdateLocalHistoryTxs([
+        {
+          ...historyScope,
+          confirmedTxs: [rows[2]],
+          confirmedTxsToSave: [incoming],
+        },
+      ]);
+      await expect(
+        localHistory.getAccountLocalHistoryConfirmedTxs(historyScope),
+      ).resolves.toMatchObject([{ id: ids[1] }]);
+      await expect(read()).resolves.toBe('unseen');
+    });
+
+    it('does not relay over a cancellation recorded for the same address under a different account ID', async () => {
+      const { read, unacknowledged, rows, save } = await speedUp();
+      unacknowledged();
+      await save({
+        ...rows[2],
+        replacedType: EReplaceTxType.Cancel,
+        decodedTx: { ...rows[2].decodedTx, accountId: 'watch-only' },
+      });
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+    });
+
+    it('verifies the same signer when the address cache predates an account reimport', async () => {
+      const { read, rows, save } = await speedUp();
+      await save({
+        ...rows[2],
+        decodedTx: { ...rows[2].decodedTx, accountId: 'watch-only' },
+      });
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.SUCCESS);
+    });
+
     it('does not count an explicit cancellation as a wrap', async () => {
       const { read, rows, save } = await speedUp();
       await save({ ...rows[2], replacedType: EReplaceTxType.Cancel });
@@ -734,7 +820,8 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
 
     it.each([
       { networkId: 'evm--8453' },
-      { accountId: 'hd-2--evm--1' },
+      { accountId: 'hd-2--evm--1', signer: USER_ADDRESS },
+      { accountId: 'hd-2--evm--1', signer: '' },
       { nonce: 41 },
     ])(
       'rejects a replacement from a different history scope (%j)',

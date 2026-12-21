@@ -913,7 +913,7 @@ export interface IBroadcastTransactionParams {
   accountAddress: string;
   signedTx: ISignedTxPro;
   // First dispatch only. A later preflight failure cannot rule out a prior send.
-  isFreshTwapWrap?: boolean;
+  twapWrapDispatch?: 'initial' | 'relay';
   signature?: string;
   rawTxType?: 'json' | 'hex';
   tronResourceRentalInfo?: ITronResourceRentalInfo;
