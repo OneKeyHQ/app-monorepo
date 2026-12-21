@@ -9,6 +9,7 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import {
   getSwapTwapMinPartLimit,
+  isSwapTwapProtectionPercentInRange,
   isValidTokenDecimals,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
@@ -16,8 +17,6 @@ import { wrappedTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constant
 import {
   COMPOSABLE_COW_POLLER_ADDRESS,
   COW_VAULT_RELAYER_ADDRESS,
-  SWAP_TWAP_MAX_PROTECTION_PERCENT,
-  SWAP_TWAP_MIN_PROTECTION_PERCENT,
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import type {
   ISwapCowTwapQuoteCtx,
@@ -592,11 +591,8 @@ export function assertTwapMinPartLimitInRange({
       priceProtectionPercent: percent,
       numberOfParts: cowTwap.numberOfParts,
     });
-  const isOfferedPercent =
-    priceProtectionPercent >= SWAP_TWAP_MIN_PROTECTION_PERCENT &&
-    priceProtectionPercent <= SWAP_TWAP_MAX_PROTECTION_PERCENT;
   if (
-    !isOfferedPercent ||
+    !isSwapTwapProtectionPercentInRange(priceProtectionPercent) ||
     !minPartLimit.gt(0) ||
     !minPartLimit.gte(limitAt(priceProtectionPercent)) ||
     !minPartLimit.lte(limitAt(0))
