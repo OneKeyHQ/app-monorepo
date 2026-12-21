@@ -393,6 +393,7 @@ export function StockDetailProvider({
     return seeded;
   });
   const stockDetailRequestNonceRef = useRef(0);
+  const tokenVariantsRequestNonceRef = useRef(0);
   const lastTokenVariantsFailedRef = useRef(false);
   const [isTokenVariantsLoading, setIsTokenVariantsLoading] = useState(false);
   const handleTokenVariantsLoadingChange = useCallback(
@@ -494,6 +495,8 @@ export function StockDetailProvider({
   const { result: tokenVariantResult, run: retryTokenVariants } =
     usePromiseResult<IStockTokenVariantsRequestResult>(
       async () => {
+        tokenVariantsRequestNonceRef.current += 1;
+        const requestNonce = tokenVariantsRequestNonceRef.current;
         if (!normalizedStockId || !tokenVariantsSwrKey) return { items: [] };
         try {
           const response =
@@ -516,14 +519,20 @@ export function StockDetailProvider({
                 items: response.items,
                 defaultTokenId: response.defaultTokenId,
               };
-          lastTokenVariantsFailedRef.current = false;
-          if (!isUnchanged) {
-            successfulTokenVariants.set(tokenVariantsSwrKey, result);
+          // A newer retry or reconnect can finish before an older poll; only
+          // the latest request owns failure/cache/freshness ref updates.
+          if (requestNonce === tokenVariantsRequestNonceRef.current) {
+            lastTokenVariantsFailedRef.current = false;
+            if (!isUnchanged) {
+              successfulTokenVariants.set(tokenVariantsSwrKey, result);
+            }
+            fetchedTokenVariantsStockIdRef.current = normalizedStockId;
           }
-          fetchedTokenVariantsStockIdRef.current = normalizedStockId;
           return result;
         } catch (_error) {
-          lastTokenVariantsFailedRef.current = true;
+          if (requestNonce === tokenVariantsRequestNonceRef.current) {
+            lastTokenVariantsFailedRef.current = true;
+          }
           const cached = tokenVariantsSwrKey
             ? swrCacheUtils.get<IStockTokenVariantsRequestResult>(
                 tokenVariantsSwrKey,
