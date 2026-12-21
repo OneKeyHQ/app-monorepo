@@ -342,3 +342,23 @@ it('still validates comma grouping in English amounts', () => {
   paste(input, '1,234');
   expect(read(input)).toEqual(['1234', 4, 4]);
 });
+
+it('keeps zero-prefixed comma fractions subject to the field precision', () => {
+  const view = render(<Field initial="" />);
+  const input = view.getByRole('textbox') as HTMLInputElement;
+  paste(input, '0,125');
+  expect(read(input)).toEqual(['', 0, 0]);
+  paste(input, '0,50');
+  expect(read(input)).toEqual(['0.50', 4, 4]);
+});
+
+it.each(['，1,234', '。1,234', ' ，1,234', '0,125,000'])(
+  'keeps the amount and selection on ambiguous paste %s',
+  (text) => {
+    const view = render(<Field initial="123" />);
+    const input = view.getByRole('textbox') as HTMLInputElement;
+    input.setSelectionRange(1, 2);
+    paste(input, text);
+    expect(read(input)).toEqual(['123', 1, 2]);
+  },
+);

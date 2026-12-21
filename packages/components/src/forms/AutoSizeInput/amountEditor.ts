@@ -245,16 +245,23 @@ function readAmountDigits(
   const last = tokens.at(-1);
   if (!first || !last) return undefined;
   let numberText = text.slice(first.index, last.index + last[0].length);
-  if (keypad) {
-    // A comma-formatted number can also have adjacent label punctuation.
-    if (numberText.includes(',')) {
-      numberText = numberText.replace(/^[。，]|[。，]$/g, '');
-      // A leading comma alone can't group digits. Keep the fragment
-      // fractional until it is joined to the digits around the selection.
-      if (/^,\d+$/.test(numberText)) return `.${numberText.slice(1)}`;
+  if (keypad && numberText.includes(',')) {
+    // A leading mark can belong to a label ("金额，1,234"). Without
+    // the label it is a decimal key and must participate in validation.
+    if (/\p{L}$/u.test(text.slice(0, first.index))) {
+      numberText = numberText.replace(/^[。，]/, '');
     }
+    numberText = numberText.replace(/(\d)[。，]+$/, '$1');
+  }
+  // An empty or zero integer part cannot start a thousands group.
+  // Preserve the fragment until it is joined to the surrounding digits.
+  if (/^0*,\d+$/.test(numberText)) return numberText.replace(',', '.');
+  if (decimal !== ',' && /^0+,/.test(numberText)) return undefined;
+  if (keypad) {
     const normalized = numberText.replace(/[。，]/g, '.');
     const fullWidth = normalized !== numberText;
+    if (fullWidth && decimal === ',' && numberText.includes(','))
+      return undefined;
     if (fullWidth || (!numberText.includes(',') && numberText.includes('.'))) {
       const digits = readGroupedNumber(normalized, {
         decimalSeparator: '.',

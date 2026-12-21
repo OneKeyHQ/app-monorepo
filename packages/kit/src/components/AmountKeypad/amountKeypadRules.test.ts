@@ -278,6 +278,20 @@ describe('getAmountKeypadRowHeight', () => {
   });
 });
 
+it('distinguishes a zero fraction from a grouped integer in English', () => {
+  const { locale } = appLocale.intl;
+  try {
+    appLocale.intl.locale = 'en-US';
+    expect(parseKeypadAmount('0,125 USDC')).toBe('0.125');
+    expect(parseKeypadAmount(',125')).toBe('.125');
+    expect(parseKeypadAmount('1,234')).toBe('1234');
+    expect(parseKeypadAmount('金额，1,234')).toBe('1234');
+    expect(parseAmountText('0,125')).toBe('0.125');
+  } finally {
+    appLocale.intl.locale = locale;
+  }
+});
+
 it('reads an ungrouped keypad decimal in German without multiplying it by 1000', () => {
   const { locale } = appLocale.intl;
   try {
@@ -290,10 +304,13 @@ it('reads an ungrouped keypad decimal in German without multiplying it by 1000',
     expect(parseKeypadAmount('-，5')).toBeUndefined();
     expect(parseKeypadAmount('5.125 ETH')).toBe('5.125');
     expect(parseKeypadAmount('5,125')).toBe('5.125');
+    expect(parseKeypadAmount('0,')).toBe('0.');
     expect(parseKeypadAmount('12,345 USDC。')).toBe('12.345');
     expect(parseKeypadAmount('金额， 12,345 USDC')).toBe('12.345');
     expect(parseKeypadAmount('金额，12,345 USDC')).toBe('12.345');
     expect(parseKeypadAmount('12,345。')).toBe('12.345');
+    expect(parseKeypadAmount('12,345。。 USDC')).toBe('12.345');
+    expect(parseKeypadAmount('12,345。6')).toBeUndefined();
     expect(parseKeypadAmount('1.234,56 USDC。')).toBe('1234.56');
     expect(parseKeypadAmount('5。125 USDC。')).toBe('5.125');
     expect(parseKeypadAmount('5.125 USDC, memo')).toBe('5.125');

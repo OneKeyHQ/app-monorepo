@@ -208,3 +208,32 @@ it('ignores a queued selection from before Max replaced the amount', () => {
     });
   });
 });
+
+it.each([false, true])(
+  'ignores input queued before Max and accepts the next live edit (paste: %s)',
+  (paste) => {
+    const { result, rerender } = renderHook(
+      (value: string) => useAmountEditor(value),
+      { initialProps: '123' },
+    );
+    const onChangeText = jest.fn();
+    const field = (value: string) => (
+      <Amount
+        value={value}
+        editor={result.current}
+        editable
+        onChangeText={onChangeText}
+      />
+    );
+    const view = render(field('123'));
+    const queued = mockNativeProps.onKeypadInput;
+    expect(queued).toBeDefined();
+    act(() => mockNativeProps.onKeypadSelection?.('123', 1, 1));
+    rerender('456');
+    view.rerender(field('456'));
+    act(() => queued?.('9', paste));
+    expect(onChangeText).not.toHaveBeenCalled();
+    act(() => mockNativeProps.onKeypadInput?.('8', paste));
+    expect(onChangeText).toHaveBeenCalledWith('4568');
+  },
+);

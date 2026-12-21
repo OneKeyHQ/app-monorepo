@@ -90,7 +90,11 @@ export function useAmountEditor(value: string, controlSelection = false) {
       options?: IEditOptions,
     ): IAmountKeyResult => {
       const selection = latest.current;
-      const text = selection?.value ?? fallback;
+      // A live selection owns the latest edit, even if the overlay lags.
+      // Once Max clears it, ignore callbacks carrying the previous amount.
+      const { committed, pending } = selectionSource.current;
+      const text = selection?.value ?? pending ?? committed;
+      if (!selection && fallback !== text) return { status: 'rejected' };
       const result = editAmount(text, selection, edit, options);
       if (result.status === 'accepted') {
         if (options?.accept && !options.accept(result.value))
