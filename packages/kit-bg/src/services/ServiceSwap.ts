@@ -264,18 +264,6 @@ import {
   resolveVerifiedTwapWrappedToken,
   withVerifiedTwapToken,
 } from './swapTwap/swapTwapContract';
-import {
-  assertUnusedTwapSchedule,
-  getTwapDecimalsRead,
-  getTwapScheduleRead,
-  matchesTwapWrapSpeedUp,
-  parseTwapWrap,
-  readTwapCreateReceipt,
-  readTwapDecimals,
-  readTwapRevokeEpoch,
-  readTwapWrapReceipt,
-  verifyTwapOrder,
-} from './swapTwap/swapTwapProof';
 import { getSwapHistoryStateTxIdParam } from './utils/swapHistoryStateUtils';
 import {
   mergeSwapOrderHash,
@@ -347,6 +335,9 @@ type ITwapListItem = Partial<ISwapTwapOrderState> & {
 
 type ITwapWalletScope = { networkId?: string; userAddress: string };
 type ITwapWrapAttempt = { uuid: string; networkId: string; accountId: string };
+
+// The shared Swap service also starts on non-trading pages.
+const loadTwapProof = () => import('./swapTwap/swapTwapProof');
 
 type ISwapBuildTxContext = {
   accountId?: string;
@@ -6711,6 +6702,8 @@ export default class ServiceSwap extends ServiceBase {
       expectedTimeBetweenParts: expectedInterval,
     });
     if (!isSameAddress(tx.to, COMPOSABLE_COW_ADDRESS)) {
+      const { getTwapScheduleRead, assertUnusedTwapSchedule } =
+        await loadTwapProof();
       const result = await this.readTwapRpc(networkId, 'eth_call', [
         getTwapScheduleRead(userAddress, twapSalt),
         'latest',
@@ -6916,22 +6909,53 @@ export default class ServiceSwap extends ServiceBase {
 
   @backgroundMethod()
   async fetchTwapWrapReceipt(
-    params: ITwapWrapAttempt & { txId: string; userAddress: string },
+    params: ITwapWrapAttempt & {
+      txId: string;
+      userAddress: string;
+      amount: string;
+    },
   ) {
     const { networkId, accountId, txId, userAddress } = params;
-    const { contractAddress } = resolveVerifiedTwapWrappedToken(networkId);
+    const { contractAddress, decimals } =
+      resolveVerifiedTwapWrappedToken(networkId);
     const { PENDING, SUCCESS } = ESwapTxHistoryStatus;
     if (typeof txId !== 'string' || !/^0x[0-9a-f]{64}$/i.test(txId))
       return PENDING;
-    const readReceipt = (hash: string) =>
-      this.readTwapRpc(networkId, 'eth_getTransactionReceipt', [hash]);
-    const status = (receipt: unknown, hash: string) =>
-      readTwapWrapReceipt(receipt, hash, userAddress, contractAddress);
-    let receipt: unknown;
+    const {
+      getTwapWrapPayment,
+      matchesTwapWrap,
+      parseTwapWrap,
+      readTwapWrapReceipt,
+    } = await loadTwapProof();
+    const chainId = networkUtils.getNetworkChainId({ networkId });
+    const payment = getTwapWrapPayment(params.amount, decimals);
+    if (!payment) return PENDING;
+    // Both reads use Wallet. Cross-check the mined transaction against the
+    // review, but never use a reported revert to authorize a fresh deposit.
+    const checkDeposit = async (hash: string, replacementNonce?: number) => {
+      const receipt = await this.readTwapRpc(
+        networkId,
+        'eth_getTransactionReceipt',
+        [hash],
+      );
+      if (receipt === null) return null;
+      if (
+        readTwapWrapReceipt(receipt, hash, userAddress, contractAddress) !==
+        SUCCESS
+      )
+        return PENDING;
+      const tx = await this.readTwapRpc(networkId, 'eth_getTransactionByHash', [
+        hash,
+      ]);
+      return matchesTwapWrap(payment, chainId, tx, receipt, replacementNonce)
+        ? SUCCESS
+        : PENDING;
+    };
+    let originalStatus: ESwapTxHistoryStatus | null | undefined;
     let lookupError: unknown;
     try {
-      receipt = await readReceipt(txId);
-      if (status(receipt, txId) === SUCCESS) return SUCCESS;
+      originalStatus = await checkDeposit(txId);
+      if (originalStatus === SUCCESS) return SUCCESS;
     } catch (error) {
       // A dropped hash can fail independently of the mined replacement.
       lookupError = error;
@@ -6960,10 +6984,7 @@ export default class ServiceSwap extends ServiceBase {
     ]);
     // Include confirmed rows without a Speed Up label after history refresh.
     // Any competing transaction, including cancellation, precludes a relay.
-    const signed = parseTwapWrap(
-      original.signedTx.rawTx,
-      networkUtils.getNetworkChainId({ networkId }),
-    );
+    const signed = parseTwapWrap(original.signedTx.rawTx, chainId, payment);
     if (
       !signed ||
       !isSameAddress(signed.from, userAddress) ||
@@ -6981,7 +7002,7 @@ export default class ServiceSwap extends ServiceBase {
         decodedTx.nonce === signed.nonce,
     );
     if (
-      receipt === null &&
+      originalStatus === null &&
       original.isBroadcast === false &&
       !candidates.length
     ) {
@@ -7009,15 +7030,8 @@ export default class ServiceSwap extends ServiceBase {
         hash.toLowerCase() !== txId.toLowerCase()
       ) {
         try {
-          const replacement = await readReceipt(hash);
-          if (status(replacement, hash) === SUCCESS) {
-            const tx = await this.readTwapRpc(
-              networkId,
-              'eth_getTransactionByHash',
-              [hash],
-            );
-            if (matchesTwapWrapSpeedUp(signed, tx, replacement)) return SUCCESS;
-          }
+          if ((await checkDeposit(hash, signed.nonce)) === SUCCESS)
+            return SUCCESS;
         } catch (error) {
           // One failed lookup must not hide a different mined replacement.
           lookupError = error;
@@ -7049,14 +7063,14 @@ export default class ServiceSwap extends ServiceBase {
   // The Swap service also supplies the precision that amounts are shown with, so
   // an order is signed only with the one the token contract reports.
   private async readTwapTokenDecimals(token: ISwapToken) {
-    return (
-      getKnownTwapDecimals(token) ??
-      readTwapDecimals(
-        await this.readTwapRpc(token.networkId, 'eth_call', [
-          getTwapDecimalsRead(token.contractAddress),
-          'latest',
-        ]),
-      )
+    const known = getKnownTwapDecimals(token);
+    if (known !== undefined) return known;
+    const { getTwapDecimalsRead, readTwapDecimals } = await loadTwapProof();
+    return readTwapDecimals(
+      await this.readTwapRpc(token.networkId, 'eth_call', [
+        getTwapDecimalsRead(token.contractAddress),
+        'latest',
+      ]),
     );
   }
 
@@ -7069,6 +7083,7 @@ export default class ServiceSwap extends ServiceBase {
       'eth_getTransactionReceipt',
       [order.createTxId],
     );
+    const { verifyTwapOrder, readTwapCreateReceipt } = await loadTwapProof();
     return verifyTwapOrder(order, readTwapCreateReceipt(order, receipt));
   }
 
@@ -7086,6 +7101,7 @@ export default class ServiceSwap extends ServiceBase {
     )
       ? getTwapShed(local.userAddress)
       : local.userAddress;
+    const { verifyTwapOrder } = await loadTwapProof();
     return verifyTwapOrder(order, {
       owner,
       twapSalt: local.twapSalt,
@@ -7101,6 +7117,8 @@ export default class ServiceSwap extends ServiceBase {
     try {
       assertVerifiedTwapNetwork(order.networkId);
       const identity = await this.getTwapCancelIdentity(order);
+      const { getTwapScheduleRead, readTwapRevokeEpoch } =
+        await loadTwapProof();
       const cancelHash = identity.hash;
       const authEpoch = isSameAddress(identity.owner, identity.funder)
         ? undefined

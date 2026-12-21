@@ -12,7 +12,11 @@ import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorT
 import { getBroadcastTxContext } from '@onekeyhq/shared/src/errors/utils/broadcastTxErrorUtils';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
-import type { IFeeInfoUnit, IFeesInfoUnit } from '@onekeyhq/shared/types/fee';
+import type {
+  IFeeInfoUnit,
+  IFeesInfoUnit,
+  ISendSelectedFeeInfo,
+} from '@onekeyhq/shared/types/fee';
 import { ESendPreCheckTimingEnum } from '@onekeyhq/shared/types/send';
 
 import { persistBroadcastedSendHistory } from '../../hooks/swapBroadcastSuccess';
@@ -33,6 +37,25 @@ export function selectTwapFee(
     common,
     gas: gas?.[index] ?? gas?.[1] ?? gas?.[0],
     gasEIP1559: gasEIP1559?.[index] ?? gasEIP1559?.[1] ?? gasEIP1559?.[0],
+  };
+}
+
+export function calculateTwapFee(
+  feeInfo: IFeeInfoUnit,
+  txSize?: number,
+): ISendSelectedFeeInfo {
+  const calc = calculateFeeForSend({
+    feeInfo,
+    nativeTokenPrice: feeInfo.common?.nativeTokenPrice ?? 0,
+    txSize,
+  });
+  return {
+    feeInfo,
+    total: calc.total,
+    totalNative: calc.totalNative,
+    totalFiat: calc.totalFiat,
+    totalNativeForDisplay: calc.totalNativeForDisplay,
+    totalFiatForDisplay: calc.totalFiatForDisplay,
   };
 }
 
@@ -58,8 +81,7 @@ export interface ISendTwapDirectTransactionResult {
   nonce?: number;
   replay?: {
     send: () => Promise<ISendTwapDirectTransactionResult>;
-    fee: IFeeInfoUnit;
-    txSize?: number;
+    fee: ISendSelectedFeeInfo;
   };
 }
 
@@ -161,20 +183,10 @@ export async function sendTwapDirectTransaction({
       feeInfo: feeInfoUnit,
     });
 
-  const calc = calculateFeeForSend({
-    feeInfo: feeInfoUnit,
-    nativeTokenPrice: feeResp.common?.nativeTokenPrice ?? 0,
-    txSize: updatedUnsignedTx.txSize ?? unsignedTx.txSize,
-  });
-
-  const stageFeeInfo = {
-    feeInfo: feeInfoUnit,
-    total: calc.total,
-    totalNative: calc.totalNative,
-    totalFiat: calc.totalFiat,
-    totalNativeForDisplay: calc.totalNativeForDisplay,
-    totalFiatForDisplay: calc.totalFiatForDisplay,
-  };
+  const stageFeeInfo = calculateTwapFee(
+    feeInfoUnit,
+    updatedUnsignedTx.txSize ?? unsignedTx.txSize,
+  );
 
   await backgroundApiProxy.serviceSend.precheckUnsignedTxs({
     networkId,
@@ -189,7 +201,7 @@ export async function sendTwapDirectTransaction({
     accountId,
     verifyTxTasks: ['feeInfo'],
     verifyTxFeeInfoParams: {
-      feeAmount: calc.totalNative,
+      feeAmount: stageFeeInfo.totalNative,
       feeTokenSymbol: feeResp.common?.nativeSymbol ?? '',
       doubleConfirm: true,
     },
@@ -232,8 +244,7 @@ export async function sendTwapDirectTransaction({
               ...(context.replayTwapWrap && {
                 replay: {
                   send: () => submit(txId),
-                  fee: feeInfoUnit,
-                  txSize: updatedUnsignedTx.txSize ?? unsignedTx.txSize,
+                  fee: stageFeeInfo,
                 },
               }),
             });

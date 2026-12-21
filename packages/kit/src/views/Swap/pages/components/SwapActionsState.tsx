@@ -521,7 +521,7 @@ const SwapActionsState = ({
     useSwapProviderSupportReceiveAddressAtom();
   const [{ swapIncognitoMode }, setSettings] = useSettingsAtom();
   const [swapEnableRecipientAddress] = useSwapRecipientAddressSetting();
-  const [swapToAnotherAccountSwitchOn, setRecipientEnabled] =
+  const [swapToAnotherAccountSwitchOn, , resetRecipient] =
     useSwapToAnotherAccountSwitch();
   const isPrivacyModeActive =
     swapIncognitoMode && isSwapOrBridgeQuoteType(swapTypeSwitch);
@@ -1058,15 +1058,6 @@ const SwapActionsState = ({
 
   const applyIncognitoModeChange = useCallback(
     (value: boolean) => {
-      const nextSettings = buildSwapIncognitoSettingsUpdate(
-        {
-          swapEnableRecipientAddress,
-          swapIncognitoMode,
-          swapToAnotherAccountSwitchOn,
-        },
-        value,
-      );
-
       setSettings((settings) => {
         if (settings.swapIncognitoMode === value) return settings;
         const update = buildSwapIncognitoSettingsUpdate(settings, value);
@@ -1081,13 +1072,10 @@ const SwapActionsState = ({
       setSwapQuoteEventTotalCount({ count: 0 });
       setSwapQuoteList([]);
 
-      if (
-        swapToAnotherAccountSwitchOn &&
-        !nextSettings.swapToAnotherAccountSwitchOn
-      ) {
-        // Preserving an enabled switch must not claim another window's recipient.
-        setRecipientEnabled(false);
-        return;
+      if (!value && !swapEnableRecipientAddress) {
+        // Drop this window's hidden address even if another window owns the switch.
+        resetRecipient();
+        if (swapToAnotherAccountSwitchOn) return;
       }
 
       void quoteAction(
@@ -1109,14 +1097,13 @@ const SwapActionsState = ({
       quoteAction,
       quoteActionLock.quoteRequestId,
       setSettings,
-      setRecipientEnabled,
+      resetRecipient,
       setSwapManualSelectQuoteProvider,
       setSwapQuoteEventTotalCount,
       setSwapQuoteList,
       swapEnableRecipientAddress,
       swapFromAddressInfo?.accountInfo?.account?.id,
       swapFromAddressInfo?.address,
-      swapIncognitoMode,
       swapToAnotherAccountSwitchOn,
       swapToAddressInfo.address,
     ],

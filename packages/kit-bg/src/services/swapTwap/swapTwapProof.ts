@@ -1,5 +1,5 @@
-import { Interface } from '@ethersproject/abi';
-import { AddressZero, HashZero } from '@ethersproject/constants';
+import { Interface, defaultAbiCoder } from '@ethersproject/abi';
+import { AddressZero, HashZero, MaxUint256 } from '@ethersproject/constants';
 import { parse as parseTransaction } from '@ethersproject/transactions';
 import BigNumber from 'bignumber.js';
 
@@ -115,13 +115,34 @@ export function readTwapWrapReceipt(
   return ESwapTxHistoryStatus.PENDING;
 }
 
-export function parseTwapWrap(rawTx: string, chainId: string) {
+// Match the EVM Vault's deposit selector and ABI-encoded amount, including
+// external wallets for which the app never receives the signed bytes.
+export function getTwapWrapPayment(amount: string, decimals: number) {
+  const value = new BigNumber(amount).shiftedBy(decimals);
+  if (!value.isInteger() || !value.gt(0) || value.gt(MaxUint256.toString()))
+    return undefined;
+  const units = value.toFixed();
+  return {
+    value: units,
+    data: `${EWrapperTokenMethodSelectors.deposit}${defaultAbiCoder
+      .encode(['uint256'], [units])
+      .slice(2)}`,
+  };
+}
+
+type ITwapWrapPayment = NonNullable<ReturnType<typeof getTwapWrapPayment>>;
+
+export function parseTwapWrap(
+  rawTx: string,
+  chainId: string,
+  payment: ITwapWrapPayment,
+) {
   try {
     const signed = parseTransaction(rawTx);
     if (
       String(signed.chainId) === chainId &&
-      signed.value.gt(0) &&
-      signed.data.startsWith(EWrapperTokenMethodSelectors.deposit)
+      signed.value.eq(payment.value) &&
+      signed.data === payment.data
     )
       return signed;
   } catch {
@@ -133,10 +154,12 @@ export function parseTwapWrap(rawTx: string, chainId: string) {
 
 // The history entry is only a hint. Prove that the mined transaction paid
 // exactly the same deposit and belongs to the block of the successful receipt.
-export function matchesTwapWrapSpeedUp(
-  original: ReturnType<typeof parseTransaction>,
+export function matchesTwapWrap(
+  payment: ITwapWrapPayment,
+  chainId: string,
   tx: unknown,
   receipt: unknown,
+  replacementNonce?: number,
 ) {
   if (!isRecord(tx) || !isRecord(receipt)) return false;
   const quantity = (value: unknown, expected: string | number) =>
@@ -150,13 +173,11 @@ export function matchesTwapWrapSpeedUp(
     tx.blockNumber === receipt.blockNumber &&
     isSameAddress(tx.from, receipt.from) &&
     isSameAddress(tx.to, receipt.to) &&
-    isSameAddress(tx.from, original.from) &&
-    isSameAddress(tx.to, original.to) &&
-    quantity(tx.chainId, original.chainId) &&
-    quantity(tx.nonce, original.nonce) &&
-    quantity(tx.value, original.value.toString()) &&
+    quantity(tx.chainId, chainId) &&
+    (replacementNonce === undefined || quantity(tx.nonce, replacementNonce)) &&
+    quantity(tx.value, payment.value) &&
     typeof tx.input === 'string' &&
-    tx.input.toLowerCase() === original.data
+    tx.input.toLowerCase() === payment.data
   );
 }
 

@@ -113,7 +113,7 @@ const mockRegister = jest.fn<
 >();
 const mockReceipt = jest.fn<
   Promise<ESwapTxHistoryStatus | 'unseen'>,
-  [{ networkId: string; txId: string; userAddress: string }]
+  [{ networkId: string; txId: string; userAddress: string; amount: string }]
 >();
 const mockTxState = jest.fn(async () => ({
   state: ESwapTxHistoryStatus.FAILED,
@@ -128,7 +128,7 @@ const mockAttempt = jest.fn<Promise<string | undefined>, []>(
 const mockBuild = jest.fn<void, [IBuildParams]>();
 const mockCreated = jest.fn();
 const mockBalance = jest.fn(async () => [{ balanceParsed: '2' }]);
-const mockEstimate = jest.fn(async () => ({
+const estimate = (gasPrice = '1') => ({
   common: {
     feeDecimals: 9,
     feeSymbol: 'Gwei',
@@ -136,8 +136,9 @@ const mockEstimate = jest.fn(async () => ({
     nativeSymbol: 'ETH',
     nativeTokenPrice: 2000,
   },
-  gas: [{ gasPrice: '1', gasLimit: '120000' }],
-}));
+  gas: [{ gasPrice, gasLimit: '120000' }],
+});
+const mockEstimate = jest.fn(async () => estimate());
 type ISendParams = {
   unsignedTx: IUnsignedTxPro;
   preserveBroadcastTxIdOnError?: boolean;
@@ -337,6 +338,7 @@ describe('native TWAP wrap', () => {
     accountId: 'hd-1--evm--1',
     uuid: expect.any(String),
     userAddress,
+    amount: '1',
     txId,
   };
   const sentTransactions = () =>
@@ -654,6 +656,75 @@ describe('native TWAP wrap', () => {
     await submit();
     await submit('Retry');
     expect(sentTransactions()).toMatchObject([wrap]);
+    await finishPendingWrap();
+  });
+
+  it.each([
+    { price: '0.5', balance: '1.00018', allowed: true },
+    { price: '2', balance: '1.00030', allowed: false },
+  ])(
+    'reserves the signed wrap at $price Gwei plus create gas on retry without repricing',
+    async ({ price, balance, allowed }) => {
+      // Both steps preview at 1 Gwei. Signing estimates the wrap again.
+      mockEstimate.mockResolvedValueOnce(estimate(price));
+      mockSend
+        .mockReset()
+        .mockRejectedValueOnce(
+          withBroadcastTxContext(new OneKeyServerApiError({ code: 40_049 }), {
+            networkId: eth.networkId,
+            txId,
+            replayTwapWrap: true,
+          }),
+        )
+        .mockResolvedValueOnce({ txid: txId, isReplayedPayload: true })
+        .mockResolvedValue(createTxId);
+      await submit();
+      mockBalance.mockResolvedValueOnce([{ balanceParsed: balance }]);
+      mockReceipt.mockResolvedValue('unseen');
+      await submit('Retry');
+      expect(mockSend).toHaveBeenCalledTimes(allowed ? 2 : 1);
+      if (!allowed) {
+        expect(Toast.error).toHaveBeenLastCalledWith(
+          expect.objectContaining({ toastId: 'twap-insufficient-gas-evm--1' }),
+        );
+        await submit();
+      }
+      expect(mockSend).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ twapWrapReplayTxId: txId }),
+      );
+      mockReceipt.mockResolvedValue(ESwapTxHistoryStatus.SUCCESS);
+      await submit();
+      expect(sentTransactions()).toMatchObject([wrap, wrap, built.tx]);
+    },
+  );
+
+  it('still reserves create gas after preview balance and create estimation both fail', async () => {
+    mockEstimate
+      .mockResolvedValueOnce(estimate())
+      .mockRejectedValueOnce(new Error('Create gas unavailable'))
+      .mockResolvedValueOnce(estimate('0.5'));
+    mockBalance.mockRejectedValueOnce(new Error('Balance unavailable'));
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '2' } });
+    await waitForElementToBeRemoved(() => screen.queryByRole('progressbar'));
+    mockSend
+      .mockReset()
+      .mockRejectedValueOnce(
+        withBroadcastTxContext(new OneKeyServerApiError({ code: 40_049 }), {
+          networkId: eth.networkId,
+          txId,
+          replayTwapWrap: true,
+        }),
+      )
+      .mockResolvedValue(createTxId);
+    await submit();
+    mockBalance.mockResolvedValueOnce([{ balanceParsed: '1.00006' }]);
+    mockReceipt.mockResolvedValue('unseen');
+    await submit('Retry');
+    expect(sentTransactions()).toMatchObject([wrap]);
+    expect(Toast.error).toHaveBeenLastCalledWith(
+      expect.objectContaining({ toastId: 'twap-insufficient-gas-evm--1' }),
+    );
     await finishPendingWrap();
   });
 

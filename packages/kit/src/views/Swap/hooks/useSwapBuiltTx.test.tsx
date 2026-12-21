@@ -61,6 +61,7 @@ import {
   swapQuoteActionLockAtom,
   swapQuoteListAtom,
   swapRecentTokenPairSelectionAtom,
+  swapSelectFromTokenAtom,
   swapSelectToTokenAtom,
   swapStepNetFeeLevelAtom,
   swapStepsAtom,
@@ -414,9 +415,11 @@ function renderExecutionReview({
   });
   const onSwapBroadcast = jest.fn<void, [isReviewCurrent?: () => boolean]>();
   const Wrapper = ({ children }: { children?: ReactNode }) => (
-    <ProviderJotaiContextSwap store={store}>
-      {children}
-    </ProviderJotaiContextSwap>
+    <AccountSelectorJotaiProvider store={store}>
+      <ProviderJotaiContextSwap store={store}>
+        {children}
+      </ProviderJotaiContextSwap>
+    </AccountSelectorJotaiProvider>
   );
   const isFocusedRef = { current: true };
   const hook = renderHook(
@@ -610,6 +613,9 @@ describe('useSwapBuildTx confirmed execution ownership', () => {
     describe('extension recipient ownership', () => {
       const previous = platformEnv.isExtensionUi;
       const previousProxy = appGlobals.$backgroundApiProxy;
+      const mockedAccount =
+        jest.requireMock<typeof import('./useSwapAccount')>('./useSwapAccount');
+      let restoreAddressInfo: (() => void) | undefined;
       beforeEach(() => {
         platformEnv.isExtensionUi = true;
         appGlobals.$backgroundApiProxy = backgroundApiProxy;
@@ -617,6 +623,8 @@ describe('useSwapBuildTx confirmed execution ownership', () => {
         mockClearSwapRecipientSelection.mockClear();
       });
       afterEach(() => {
+        restoreAddressInfo?.();
+        restoreAddressInfo = undefined;
         platformEnv.isExtensionUi = previous;
         appGlobals.$backgroundApiProxy = previousProxy;
       });
@@ -700,6 +708,98 @@ describe('useSwapBuildTx confirmed execution ownership', () => {
           expect(replacement.id).not.toBe(localId);
           expect(replacement.id).not.toBe(otherWindow.id);
           expect(result.current.recipient.address).toBe(recipient.address);
+        },
+      );
+
+      it.each(['unchanged', 'toggled', 'off', 'reselected', 'edited'])(
+        'consumes only the submitted local recipient of a regular swap (%s)',
+        async (change) => {
+          const actual =
+            jest.requireActual<typeof import('./useSwapAccount')>(
+              './useSwapAccount',
+            );
+          const addressInfo = jest
+            .spyOn(mockedAccount, 'useSwapAddressInfo')
+            .mockImplementation(actual.useSwapAddressInfo);
+          restoreAddressInfo = () => addressInfo.mockRestore();
+          mockRecipientSettings.swapToAnotherAccountSwitchOn = true;
+          const { result, store, rerender } = renderExecutionReview({
+            reviewQuote: {
+              ...quote,
+              toTokenInfo: { ...toToken, networkId: fromToken.networkId },
+            },
+          });
+          act(() => {
+            store.set(swapFromTokenAmountAtom(), {
+              value: '0.1',
+              isInput: true,
+            });
+            store.set(swapSelectFromTokenAtom(), fromToken);
+            store.set(swapSelectToTokenAtom(), {
+              ...toToken,
+              networkId: fromToken.networkId,
+            });
+            store.set(activeAccountsAtom(), {
+              0: {
+                ...defaultActiveAccountInfo(),
+                ready: true,
+                network: presetNetworksMap.eth,
+                account: {
+                  id: 'hd-repro--0',
+                  addressDetail: {
+                    address: '0x0000000000000000000000000000000000000002',
+                  },
+                } as INetworkAccount,
+              },
+            });
+          });
+          const local = selectRecipient(store);
+          const started = deferred<void>();
+          const sent = deferred<ISignedTxPro>();
+          mockSignAndSendTransaction.mockImplementationOnce(() => {
+            started.resolve();
+            return sent.promise;
+          });
+          let execution: Promise<void> | undefined;
+          await act(async () => {
+            execution = result.current.preSwapStepsStart();
+            await started.promise;
+          });
+          const other = selectRecipient(createStore());
+          if (change === 'toggled' || change === 'off') {
+            mockRecipientSettings.swapToAnotherAccountSwitchOn = false;
+            rerender();
+            if (change === 'toggled') {
+              mockRecipientSettings.swapToAnotherAccountSwitchOn = true;
+              rerender();
+            }
+          }
+          if (change === 'edited') {
+            act(() =>
+              store.set(swapFromTokenAmountAtom(), {
+                value: '0.2',
+                isInput: true,
+              }),
+            );
+          }
+          const replacement =
+            change === 'reselected' ? selectRecipient(store) : undefined;
+          await act(async () => {
+            sent.resolve({ txid: 'swap-tx', rawTx: '', encodedTx: {} });
+            await execution;
+          });
+          expect(mockGenerateSwapHistory).toHaveBeenCalledTimes(1);
+          mockRecipientSettings.swapToAnotherAccountSwitchOn = true;
+          rerender();
+          const keep = change === 'reselected' || change === 'edited';
+          expect(other.enabled()).toBe(true);
+          expect(store.get(swapToAnotherAccountAddressAtom())).toMatchObject({
+            address: keep ? recipient.address : undefined,
+            selectionId: keep ? (replacement ?? local).id : null,
+          });
+          expect(mockClearSwapRecipientSelection.mock.calls).toEqual(
+            keep ? [] : [[local.id]],
+          );
         },
       );
 

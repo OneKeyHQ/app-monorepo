@@ -138,6 +138,7 @@ import {
   type ISwapTokenPair,
   swapFromTokenAmountAtom,
   swapToAnotherAccountAddressAtom,
+  swapToTokenAmountAtom,
   swapTwapIntervalSecondsAtom,
   swapTwapNumberOfPartsAtom,
   swapTwapPriceProtectionPercentAtom,
@@ -568,7 +569,7 @@ export function useSwapBuildTx({
   const [, setSwapQuoteEventTotalCount] = useSwapQuoteEventTotalCountAtom();
   const { store } = useSwapContextData();
   const isMounted = useIsMounted();
-  const [recipientEnabled, setRecipientEnabled] =
+  const [recipientEnabled, setRecipientEnabled, resetRecipient] =
     useSwapToAnotherAccountSwitch();
   const { navigationToMessageConfirm, navigationToTxConfirm } =
     useSignatureConfirm({
@@ -819,6 +820,13 @@ export function useSwapBuildTx({
     [clearAmounts, isMounted, recipientEnabled, store],
   );
 
+  const clearSubmittedRecipient = useCallback(() => {
+    // Selecting the same address again creates a new local draft.
+    if (store?.get(swapToAnotherAccountAddressAtom()) === recipientDraft) {
+      resetRecipient();
+    }
+  }, [recipientDraft, resetRecipient, store]);
+
   const clearQuoteData = useCallback(() => {
     clearAmounts();
     setSwapProFromAmount('');
@@ -826,10 +834,10 @@ export function useSwapBuildTx({
     setSwapQuoteEventTotalCount({
       count: 0,
     });
-    setRecipientEnabled(false);
+    clearSubmittedRecipient();
   }, [
     clearAmounts,
-    setRecipientEnabled,
+    clearSubmittedRecipient,
     setSwapQuoteEventTotalCount,
     setSwapQuoteResultList,
     setSwapProFromAmount,
@@ -5821,6 +5829,11 @@ export function useSwapBuildTx({
       }
       if (!reviewGuard.execution) {
         const inputAtConfirmation = inputIdentityRef.current;
+        const amountAtom =
+          inputAtConfirmation.direction === 'to'
+            ? swapToTokenAmountAtom()
+            : swapFromTokenAmountAtom();
+        const amountAtConfirmation = store?.get(amountAtom);
         const preSwapData = cloneDeep(requestedPreSwapData);
         if (preSwapData.swapBuildResultData) {
           preSwapData.swapBuildResultData.reviewQuoteResult = quoteResultFinal;
@@ -5833,11 +5846,23 @@ export function useSwapBuildTx({
             quoteResult: quoteResultFinal,
           },
           consumeInput: () => {
-            if (
-              session === reviewSessionRef.current &&
-              inputAtConfirmation === inputIdentityRef.current
-            ) {
+            if (session !== reviewSessionRef.current) return;
+            const current = inputIdentityRef.current;
+            if (inputAtConfirmation === current) {
               clearQuoteData();
+            } else if (
+              platformEnv.isExtensionUi &&
+              recipientDraft.address &&
+              recipientDraft.address === toUserAddress &&
+              store?.get(amountAtom) === amountAtConfirmation &&
+              isEqual(
+                { ...current, toAccountId, toUserAddress },
+                inputAtConfirmation,
+              )
+            ) {
+              // A remote switch toggle can change only the resolved TO account.
+              // Keep the new quote, but retire our submitted local recipient.
+              clearSubmittedRecipient();
             }
           },
           isQuoteValid: swapStepsValues?.isQuoteValid,
@@ -6507,6 +6532,9 @@ export function useSwapBuildTx({
     },
     [
       clearQuoteData,
+      clearSubmittedRecipient,
+      recipientDraft.address,
+      store,
       goBackQrCodeModal,
       swapSteps.steps,
       swapSteps.preSwapData,

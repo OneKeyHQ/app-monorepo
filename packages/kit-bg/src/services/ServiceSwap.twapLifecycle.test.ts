@@ -449,6 +449,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       service.fetchTwapWrapReceipt({
         ...attempt,
         txId: signedWrap.txid,
+        amount: '1',
         userAddress: USER_ADDRESS,
       });
     const receipt = {
@@ -475,6 +476,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       service.fetchTwapWrapReceipt({
         ...attempt,
         userAddress: USER_ADDRESS,
+        amount: '1',
         txId: CANCEL_TX_ID,
       }),
     ).resolves.toBe(ESwapTxHistoryStatus.PENDING);
@@ -494,11 +496,12 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     }
     proxyRPCCall
       .mockResolvedValueOnce([receipt])
-      .mockResolvedValueOnce([{ ...receipt, status: '0x1' }]);
+      .mockResolvedValueOnce([{ ...receipt, status: '0x1' }])
+      .mockResolvedValueOnce([null]);
     // Wallet may have submitted the signed deposit and then falsely reported
     // a revert. The hash authenticates the bytes, not the node's verdict.
     await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
-    await expect(read()).resolves.toBe(ESwapTxHistoryStatus.SUCCESS);
+    await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
     expect(proxyRPCCall).toHaveBeenCalledWith(
       expect.objectContaining({
         networkId: 'evm--1',
@@ -528,7 +531,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     );
     const { from, hash } = ethers.utils.parseTransaction(rawTx);
     if (!from || !hash) throw new OneKeyLocalError('Invalid wrap fixture');
-    const request = { ...attempt, userAddress: from, txId: hash };
+    const request = { ...attempt, userAddress: from, txId: hash, amount: '1' };
     const hashes = [hash, CREATE_TX_ID, CANCEL_TX_ID];
     const historyScope = {
       networkId: attempt.networkId,
@@ -644,6 +647,30 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
         getBroadcastRecord,
       };
     }
+
+    it('checks the original transaction body even without a local record', async () => {
+      const { read, transaction, getBroadcastRecord, responses } =
+        await speedUp(0);
+      getBroadcastRecord.mockResolvedValue(undefined);
+      for (const change of [
+        { hash: CANCEL_TX_ID },
+        { from: USER_ADDRESS },
+        { to: USDC },
+        { chainId: '0x2105' },
+        { value: '0x1' },
+        { input: '0xd0e30db0' },
+        { blockHash: TWAP_SALT },
+        { blockNumber: '0x13' },
+      ]) {
+        responses.set('eth_getTransactionByHash', {
+          ...transaction,
+          ...change,
+        });
+        await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+      }
+      responses.set('eth_getTransactionByHash', transaction);
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.SUCCESS);
+    });
 
     it.each([0, 1, 2])(
       'accepts the original or the matching speed-up that mined at position %i',
