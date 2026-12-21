@@ -218,6 +218,7 @@ const NETWORK_TRIGGER_PROPS = {
 const PINNED_HEADER_PROPS = platformEnv.isNative
   ? undefined
   : ({ position: 'sticky', top: 0, zIndex: 1, bg: '$bgApp' } as const);
+const EARN_HEADER_TEST_ID = 'earn-desktop-earn-header';
 
 function TableRate({
   asset,
@@ -1775,10 +1776,9 @@ function BasicTokenRow({
 
 const TokenRow = memo(BasicTokenRow);
 
-// A token's row on the page, by its key. Web and desktop only: the page is
+// An element on the page by its testID. Web and desktop only: the page is
 // the document
-function findTokenRowElement(key: string): HTMLElement | undefined {
-  const testId = `earn-desktop-row-${key}`;
+function findElementByTestId(testId: string): HTMLElement | undefined {
   return (
     globalThis.document?.querySelector<HTMLElement>(
       `[data-testid="${globalThis.CSS?.escape?.(testId) ?? testId}"]`,
@@ -1786,11 +1786,27 @@ function findTokenRowElement(key: string): HTMLElement | undefined {
   );
 }
 
+// A token's row on the page, by its key
+function findTokenRowElement(key: string) {
+  return findElementByTestId(`earn-desktop-row-${key}`);
+}
+
+// Whether any of an element shows in the list: inside the window and every
+// box that clips it (on web, the page's own scroller), below the header the
+// rows pass under once it is pinned
 function isElementOnScreen(element: HTMLElement) {
   const rect = element.getBoundingClientRect();
-  return (
-    rect.height > 0 && rect.bottom > 0 && rect.top < globalThis.innerHeight
-  );
+  const header = findElementByTestId(EARN_HEADER_TEST_ID);
+  let top = Math.max(0, header?.getBoundingClientRect().bottom ?? 0);
+  let bottom = globalThis.innerHeight;
+  for (let node = element.parentElement; node; node = node.parentElement) {
+    if (getComputedStyle(node).overflowY !== 'visible') {
+      const box = node.getBoundingClientRect();
+      top = Math.max(top, box.top);
+      bottom = Math.min(bottom, box.bottom);
+    }
+  }
+  return rect.height > 0 && rect.bottom > top && rect.top < bottom;
 }
 
 function BasicEarnDesktopEarnTab({
@@ -2378,10 +2394,7 @@ function BasicEarnDesktopEarnTab({
         <WalletColumnContext.Provider value={showWalletColumn}>
           <WalletBalancesKnownContext.Provider value={isWalletKnown}>
             <YStack mx="$-5">
-              <YStack
-                testID="earn-desktop-earn-header"
-                {...PINNED_HEADER_PROPS}
-              >
+              <YStack testID={EARN_HEADER_TEST_ID} {...PINNED_HEADER_PROPS}>
                 <ListItem gap={ROW_GAP} minHeight="$8">
                   {/* No label over the tokens: their symbols name them (D100) */}
                   <Stack {...COLUMNS.asset} />

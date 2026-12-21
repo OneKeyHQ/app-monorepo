@@ -192,19 +192,45 @@ const getRows = () => screen.getAllByTestId(/^earn-desktop-row-earn:/);
 const isOpen = (row: HTMLElement) =>
   row.getAttribute('aria-expanded') === 'true';
 
-// Where the page has the rows: on screen, or scrolled above it
-const placeRows = (top: number) =>
-  jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
-    top,
-    bottom: top + 56,
-    height: 56,
-    left: 0,
-    right: 800,
-    width: 800,
-    x: 0,
-    y: top,
-    toJSON: () => ({}),
-  });
+// Where the page has the rows: on screen, or scrolled above it. The list's
+// header sits right above them unless placed, and the page's scroller where
+// one is placed
+type IEdges = readonly [top: number, bottom: number];
+const placeRows = (
+  top: number,
+  spots: { header?: IEdges; scroller?: IEdges } = {},
+) =>
+  jest
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockImplementation(function spot(this: HTMLElement) {
+      let edges: IEdges = [top, top + 56];
+      if (this.dataset.testid === 'earn-desktop-earn-header') {
+        edges = spots.header ?? [top - 48, top];
+      } else if (
+        this.dataset.testid === 'earn-page-scroller' &&
+        spots.scroller
+      ) {
+        edges = spots.scroller;
+      }
+      const [y, bottom] = edges;
+      return {
+        top: y,
+        bottom,
+        height: bottom - y,
+        left: 0,
+        right: 800,
+        width: 800,
+        x: 0,
+        y,
+        toJSON: () => ({}),
+      };
+    });
+// The page's own scroller, as EarnPageContainer's ScrollView is on web
+const PageScroller = ({ children }: { children?: ReactNode }) => (
+  <div data-testid="earn-page-scroller" style={{ overflowY: 'auto' }}>
+    {children}
+  </div>
+);
 
 beforeAll(() => {
   // The list's fade-in, which jsdom has no Web Animations for
@@ -267,6 +293,37 @@ describe('Compare all back on the list', () => {
     const onShowList = jest.fn();
     const view = render(
       <EarnDesktopEarnTab {...props} onShowList={onShowList} />,
+    );
+    const [, usdc] = getRows();
+    fireEvent.click(usdc);
+    view.rerender(
+      <EarnDesktopEarnTab
+        {...props}
+        onShowList={onShowList}
+        categoryRequest={{ category: 'stable', at: 1, keepsPlace: true }}
+      />,
+    );
+    expect(isOpen(usdc)).toBe(false);
+    expect(onShowList).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [
+      'went under the pinned header',
+      0,
+      { header: [0, 56], scroller: [0, 768] },
+    ],
+    [
+      "is past the page's scroller",
+      620,
+      { header: [100, 148], scroller: [100, 600] },
+    ],
+  ] as const)('shows the list when the open row %s', (_case, top, spots) => {
+    placeRows(top, spots);
+    const onShowList = jest.fn();
+    const view = render(
+      <EarnDesktopEarnTab {...props} onShowList={onShowList} />,
+      { wrapper: PageScroller },
     );
     const [, usdc] = getRows();
     fireEvent.click(usdc);
