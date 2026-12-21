@@ -428,10 +428,7 @@ final class RecoveryViewController: UIViewController {
     setRecoveryButtonsEnabled(false)
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       _ = OneKeyForceDisableTravelModeForRecovery()
-      let defaults = UserDefaults.standard
-      defaults.set(0, forKey: BootRecoveryKeys.consecutiveBootFailCount)
-      defaults.set("try_again", forKey: BootRecoveryKeys.recoveryAction)
-      let persisted = defaults.synchronize()
+      let persisted = BootRecoveryCoordinator.shared.performRecoveryUserAction(.tryAgain)
 
       DispatchQueue.main.async {
         guard let self else { return }
@@ -476,10 +473,7 @@ final class RecoveryViewController: UIViewController {
       }
 
       // Bg consumes this intent before reading or publishing MMKV data.
-      let defaults = UserDefaults.standard
-      defaults.set(0, forKey: BootRecoveryKeys.consecutiveBootFailCount)
-      defaults.set("auto_repair", forKey: BootRecoveryKeys.recoveryAction)
-      if !defaults.synchronize() {
+      if !BootRecoveryCoordinator.shared.performRecoveryUserAction(.autoRepair) {
         errors.append("Persist recovery action: failed")
       }
 

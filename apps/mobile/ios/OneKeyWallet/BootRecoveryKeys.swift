@@ -4,4 +4,9 @@ enum BootRecoveryKeys {
   static let consecutiveBootFailCount = "onekey_consecutive_boot_fail_count"
   static let bootFailAppVersion = "onekey_boot_fail_app_version"
   static let recoveryAction = "onekey_recovery_action"
+  static let harnessMode = "onekey_harness_mode"
+  static let failedOtaBundle = "onekey_failed_ota_bundle"
+  static let stateDirectoryName = "OneKeyBootRecovery"
+  static let stateFileName = "state-v2.json"
+  static let fallbackStateDefaultsKey = "onekey_boot_recovery_state_v2"
 }

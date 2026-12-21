@@ -1,5 +1,29 @@
 // Desktop/Web: recovery is handled via desktopApi IPC, not native module
 const BootRecovery = {
+  isIOSLifecycleCoordinatorAvailable(): boolean {
+    return false;
+  },
+  markBackgroundRuntimeReady(_source?: string): void {
+    // iOS native coordinator only
+  },
+  async getRuntimeGeneration(): Promise<number | null> {
+    return null;
+  },
+  async reportMainUIReady(
+    _source: string,
+    _hasLayout: boolean,
+    _generation: number | null | undefined,
+  ): Promise<boolean> {
+    return false;
+  },
+  async preparePlannedRestart(_reason: string): Promise<{
+    usedCoordinator: boolean;
+    confirmedFailureCount?: number;
+    phase?: string;
+    generation?: number;
+  }> {
+    return { usedCoordinator: false };
+  },
   markBootSuccess(): void {
     globalThis.desktopApi?.markBootSuccess?.();
   },

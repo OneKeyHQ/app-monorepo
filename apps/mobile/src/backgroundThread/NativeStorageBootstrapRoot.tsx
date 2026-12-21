@@ -13,6 +13,7 @@ import {
 
 import { registerSwrCacheMutationInvalidation } from '@onekeyhq/kit/src/utils/swrCacheMutationInvalidation';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { useIOSBootRecoveryMainUILayout } from '@onekeyhq/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout';
 import {
   EAppRestartMode,
   appRestart,
@@ -328,6 +329,16 @@ function startBootstrap(force = false) {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       AppComponent = (require('../../App') as typeof import('../../App'))
         .default;
+      try {
+        const BootRecovery =
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          (
+            require('@onekeyhq/shared/src/modules/BootRecovery') as typeof import('@onekeyhq/shared/src/modules/BootRecovery')
+          ).default;
+        BootRecovery.markBackgroundRuntimeReady('main_storage_bootstrap');
+      } catch {
+        // Best-effort iOS BootRecovery main-core checkpoint after App require succeeds.
+      }
       if (typeof globalThis.nativePerformanceNow === 'function') {
         globalThis.$$onekeyAppWillMountFromPerformanceNow =
           // eslint-disable-next-line @typescript-eslint/no-unsafe-call
@@ -754,6 +765,13 @@ export function NativeStorageBootstrapRoot(props: Record<string, unknown>) {
     (!AppComponent || requestedRecoveryTarget) &&
     (bootstrapError || requestedRecoveryTarget),
   );
+  const showInteractiveRecoveryUI = Boolean(
+    showError && (ErrorScreenComponent || errorScreenLoadFailed),
+  );
+  const handleInteractiveRecoveryLayout = useIOSBootRecoveryMainUILayout({
+    source: 'NativeStorageBootstrapErrorScreen',
+    enabled: showInteractiveRecoveryUI,
+  });
   useEffect(() => {
     if (showError && !ErrorScreenComponent && !errorScreenLoadFailed) {
       void loadErrorScreen();
@@ -763,7 +781,7 @@ export function NativeStorageBootstrapRoot(props: Record<string, unknown>) {
   let recoveryContent: ReactNode;
   if (showError) {
     if (ErrorScreenComponent) {
-      recoveryContent = (
+      const errorScreen = (
         <ErrorScreenComponent
           bootstrapErrorMessage={bootstrapError?.message}
           bootstrapErrorTitle={bootstrapErrorTitle}
@@ -785,9 +803,32 @@ export function NativeStorageBootstrapRoot(props: Record<string, unknown>) {
           backRequestRef={backRequestRef}
         />
       );
+      recoveryContent = handleInteractiveRecoveryLayout ? (
+        <View
+          key="storage-recovery-interactive"
+          style={styles.container}
+          collapsable={false}
+          onLayout={handleInteractiveRecoveryLayout}
+        >
+          {errorScreen}
+        </View>
+      ) : (
+        errorScreen
+      );
     } else {
       recoveryContent = (
-        <View style={[styles.container, styles.fallback]}>
+        <View
+          key={
+            errorScreenLoadFailed && handleInteractiveRecoveryLayout
+              ? 'storage-recovery-fallback-error'
+              : undefined
+          }
+          style={[styles.container, styles.fallback]}
+          collapsable={false}
+          onLayout={
+            errorScreenLoadFailed ? handleInteractiveRecoveryLayout : undefined
+          }
+        >
           {errorScreenLoadFailed ? (
             <>
               <Text style={styles.fallbackText}>

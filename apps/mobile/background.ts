@@ -196,6 +196,14 @@ async function initializeBackgroundRuntime() {
     return;
   }
   await getBackgroundApiProxy();
+  try {
+    const BootRecovery = (
+      require('@onekeyhq/shared/src/modules/BootRecovery') as typeof import('@onekeyhq/shared/src/modules/BootRecovery')
+    ).default;
+    BootRecovery.markBackgroundRuntimeReady('background_entry');
+  } catch {
+    /* best-effort iOS BootRecovery background-ready signal */
+  }
   if (process.env.ONEKEY_MOBILE_LOCKDOWN_E2E) {
     if (!__DEV__) {
       const { runMobileLockdownWebEmbedReleaseCheck } =

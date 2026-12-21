@@ -988,8 +988,18 @@ export function Bootstrap() {
   }, []);
 
   // === Boot Recovery: mark boot success after 5s stability window ===
+  // On iOS with the native BootRecovery coordinator, real JS subtree layout
+  // readiness is reported by NavigationContainer (unlocked) and
+  // AppStateLockContainer (locked), and native owns foreground active timing.
+  // Android, Desktop, and older iOS native binaries retain this 5s JS fallback.
   useEffect(() => {
-    if (!platformEnv.isNative && !platformEnv.isDesktop) return;
+    if (!platformEnv.isNative && !platformEnv.isDesktop) return undefined;
+    if (
+      platformEnv.isNativeIOS &&
+      BootRecovery.isIOSLifecycleCoordinatorAvailable()
+    ) {
+      return undefined;
+    }
     const timer = setTimeout(() => {
       try {
         BootRecovery.markBootSuccess();

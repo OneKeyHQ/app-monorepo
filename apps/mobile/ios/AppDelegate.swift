@@ -158,9 +158,10 @@ private func isStartupProfileEnabled() -> Bool {
   return false
 }
 
-private func initializeNativeSentry() {
+@discardableResult
+private func initializeNativeSentry() -> Bool {
   guard Bundle.main.url(forResource: "sentry.options", withExtension: "json") != nil else {
-    return
+    return false
   }
   RNSentrySDK.start { options in
     options.enabled = true
@@ -183,6 +184,7 @@ private func initializeNativeSentry() {
     options.sendDefaultPii = false
     OneKeyConfigureNativeSentryCrashDiagnostics(options)
   }
+  return true
 }
 
 /// Tracks which bundle `bundleURL()` returned as RN's initial bundle, so
@@ -296,7 +298,7 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
     // Must run before MMKV.initialize and boot-recovery UserDefaults writes.
     initializeFirstLaunch()
     let didFinishLaunchingStartAt = CFAbsoluteTimeGetCurrent()
-    initializeNativeSentry()
+    let sentryStarted = initializeNativeSentry()
     NitroModuleBridge.logInfo(
       "StartupTiming",
       "ios.app.did_finish_launching.start: +\(String(format: "%.0f", (didFinishLaunchingStartAt - AppDelegate.appLaunchCFTime) * 1000))ms from launch"
@@ -314,59 +316,19 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
     MMKV.initialize(rootDir: nil)
 
     // === Recovery Check ===
-    let defaults = UserDefaults.standard
-
-    // Version-aware counter reset
-    let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
-    let storedVersion = defaults.string(forKey: BootRecoveryKeys.bootFailAppVersion) ?? ""
-    if !storedVersion.isEmpty && storedVersion != currentVersion {
-      defaults.set(0, forKey: BootRecoveryKeys.consecutiveBootFailCount)
-    }
-    defaults.set(currentVersion, forKey: BootRecoveryKeys.bootFailAppVersion)
-
-    // Increment boot fail count; counter is reset in applicationDidEnterBackground
-    // on graceful exit, so only consecutive crashes accumulate
-    let oldCount = defaults.integer(forKey: BootRecoveryKeys.consecutiveBootFailCount)
-    let newCount = oldCount + 1
-    defaults.set(newCount, forKey: BootRecoveryKeys.consecutiveBootFailCount)
-    defaults.synchronize()
-
-    NitroModuleBridge.logInfo("BootRecovery", "boot_fail_count: \(oldCount) -> \(newCount), shouldShowRecovery: \(newCount >= 3)")
-
-    // Harness tests set this flag via globalSetup so the recovery page
-    // never blocks React Native from starting during test runs.
-    let isHarnessMode = defaults.bool(forKey: "onekey_harness_mode")
-
-    if !isHarnessMode && newCount >= 3 {
-      var rolledBack = false
-      if let activeOtaVersion = NitroModuleBridge.currentBundleVersion(), !activeOtaVersion.isEmpty {
-        let prefix = currentVersion + "-"
-        if activeOtaVersion.hasPrefix(prefix),
-           activeOtaVersion.count > prefix.count,
-           let settings = MMKV(mmapID: "onekey-app-setting"),
-           let data = try? JSONSerialization.data(withJSONObject: [
-             "appVersion": currentVersion,
-             "bundleVersion": String(activeOtaVersion.dropFirst(prefix.count))
-           ]),
-           let failedTarget = String(data: data, encoding: .utf8),
-           settings.set(failedTarget, forKey: "onekey_failed_ota_bundle") {
-          settings.sync()
-          NitroModuleBridge.clearUpdateBundleData()
-          defaults.set(1, forKey: BootRecoveryKeys.consecutiveBootFailCount)
-          defaults.synchronize()
-          rolledBack = true
-          NitroModuleBridge.logInfo(
-            "BootRecovery",
-            "Rolled back active OTA bundle (\(activeOtaVersion)) after \(newCount) consecutive boot failures; continuing normal boot with built-in bundle"
-          )
-        }
-      }
-      if !rolledBack {
-        // The scene owns the recovery window; skip Expo and React Native startup
-        // so the splash screen cannot cover the native recovery interface.
-        needsRecoveryWindow = true
-        return true
-      }
+    // Single native coordinator settles the previous launch phase using Sentry crash
+    // evidence (when available). Confirmed-failing active OTAs are eagerly rolled back
+    // BEFORE creating the RN host (preserving normal Expo launch order, cold links, and
+    // built-in silent-push wakes). For non-OTA recovery, forced recovery, or rollback
+    // failure, latch the gate before RN startup and only display RecoveryVC on foreground.
+    // Note: native crashes prior to this marker (dyld, initializeFirstLaunch, Sentry
+    // startup, URLCache, or MMKV.initialize) remain outside the earliest tracking boundary.
+    let launchResult = BootRecoveryCoordinator.shared.handleProcessLaunch(
+      sentryStarted: sentryStarted
+    )
+    if launchResult.shouldLatchRecoveryGate {
+      needsRecoveryWindow = true
+      return true
     }
 
     let store = NitroModuleBridge.launchOptionsStore()
@@ -388,7 +350,13 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
 
 #if !targetEnvironment(macCatalyst)
     // Silent-push launches need the JS notification bootstrap even without a scene.
-    if application.applicationState == .background {
+    var shouldInitBackgroundHost = application.applicationState == .background
+    #if DEBUG && targetEnvironment(simulator)
+    if BootRecoveryDebugHarness.isBackgroundOnlyLaunch {
+      shouldInitBackgroundHost = true
+    }
+    #endif
+    if shouldInitBackgroundHost {
       factory.rootViewFactory.initializeReactHost(
         launchOptions: launchOptions,
         bundleConfiguration: factory.bundleConfiguration,
@@ -428,17 +396,12 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
     return result
   }
 
-  // Reset crash counter on graceful exit so normal close is not mistaken for a crash.
-  // Skip reset when in recovery mode (count >= 3) so recovery is still offered
-  // if the user force-kills from the app switcher while viewing the recovery screen.
+  // BootRecovery background transitions are handled in a single place by
+  // SceneDelegate.sceneDidEnterBackground (ExpoAppSceneDelegate forwards that
+  // event here as well, so avoiding a second coordinator call prevents duplicates).
   override func applicationDidEnterBackground(_ application: UIApplication) {
     super.applicationDidEnterBackground(application)
     MarketWidgetQuoteReloader.shared.flushForBackground()
-    let count = UserDefaults.standard.integer(forKey: BootRecoveryKeys.consecutiveBootFailCount)
-    if count < 3 {
-      UserDefaults.standard.set(0, forKey: BootRecoveryKeys.consecutiveBootFailCount)
-      UserDefaults.standard.synchronize()
-    }
   }
 
   // The iPadOS menu bar shows once the app runs in a resizable window.
@@ -521,6 +484,8 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
 
 
 class SceneDelegate: ExpoAppSceneDelegate {
+  private var isShowingRecovery = false
+
   override func scene(
     _ scene: UIScene,
     willConnectTo session: UISceneSession,
@@ -531,13 +496,28 @@ class SceneDelegate: ExpoAppSceneDelegate {
       return
     }
 
+#if DEBUG && targetEnvironment(simulator)
+    if BootRecoveryDebugHarness.isBackgroundOnlyLaunch {
+      // Keep the scene disconnected from foreground React Native UI to exercise
+      // the production background-only process wake path.
+      return
+    }
+#endif
+
+    // Reset per-connection state so scene reconnects always attach UI to the new window.
+    isShowingRecovery = false
+
     let window = UIWindow(windowScene: windowScene)
     self.window = window
     appDelegate.window = window
 
-    if appDelegate.needsRecoveryWindow {
-      window.rootViewController = RecoveryViewController()
-      window.makeKeyAndVisible()
+    if appDelegate.needsRecoveryWindow || BootRecoveryCoordinator.shared.shouldHoldRecoveryWindow {
+      // Hold a neutral dark placeholder until real foreground intent presents RecoveryVC,
+      // ensuring background scene connections never display or activate recovery UI
+      // and scene reconnects after live recovery/action never restart React Native.
+      let placeholder = UIViewController()
+      placeholder.view.backgroundColor = UIColor(red: 0x0F/255.0, green: 0x0F/255.0, blue: 0x0F/255.0, alpha: 1.0)
+      window.rootViewController = placeholder
       return
     }
 
@@ -607,16 +587,82 @@ class SceneDelegate: ExpoAppSceneDelegate {
         restorationHandler: { _ in }
       )
     }
+    BootRecoveryCoordinator.shared.handleBeginSceneSurfaceInitialization()
     factory.startReactNative(
       withModuleName: appDelegate.reactNativeFactoryModuleName,
       in: window,
       initialProperties: initialProperties.isEmpty ? nil : initialProperties,
       launchOptions: mergedLaunchOptions
     )
+    BootRecoveryCoordinator.shared.handleEndSceneSurfaceInitialization()
 
     if let shortcutItem = connectionOptions.shortcutItem {
       self.windowScene(windowScene, performActionFor: shortcutItem) { _ in }
     }
+  }
+
+  override func sceneWillEnterForeground(_ scene: UIScene) {
+#if DEBUG && targetEnvironment(simulator)
+    if BootRecoveryDebugHarness.isBackgroundOnlyLaunch {
+      return
+    }
+#endif
+    // Record foreground intent BEFORE forwarding to Expo subscribers so a synchronous
+    // crash in any foreground subscriber is already tracked as a foreground boot attempt.
+    let resolution = BootRecoveryCoordinator.shared.handleForegroundIntent()
+    if case .showRecovery = resolution {
+      presentRecoveryIfNeeded()
+      return
+    }
+    super.sceneWillEnterForeground(scene)
+  }
+
+  override func sceneDidBecomeActive(_ scene: UIScene) {
+#if DEBUG && targetEnvironment(simulator)
+    if BootRecoveryDebugHarness.isBackgroundOnlyLaunch {
+      return
+    }
+#endif
+    let resolution = BootRecoveryCoordinator.shared.handleForegroundActive(window: self.window)
+    if case .showRecovery = resolution {
+      presentRecoveryIfNeeded()
+      return
+    }
+    super.sceneDidBecomeActive(scene)
+  }
+
+  override func sceneWillResignActive(_ scene: UIScene) {
+#if DEBUG && targetEnvironment(simulator)
+    if BootRecoveryDebugHarness.isBackgroundOnlyLaunch {
+      return
+    }
+#endif
+    super.sceneWillResignActive(scene)
+    BootRecoveryCoordinator.shared.handleWillResignActive()
+  }
+
+  override func sceneDidEnterBackground(_ scene: UIScene) {
+#if DEBUG && targetEnvironment(simulator)
+    if BootRecoveryDebugHarness.isBackgroundOnlyLaunch {
+      return
+    }
+#endif
+    super.sceneDidEnterBackground(scene)
+    BootRecoveryCoordinator.shared.handleDidEnterBackground()
+  }
+
+  override func sceneDidDisconnect(_ scene: UIScene) {
+    super.sceneDidDisconnect(scene)
+    isShowingRecovery = false
+  }
+
+  private func presentRecoveryIfNeeded() {
+    guard !isShowingRecovery, let window = self.window else {
+      return
+    }
+    isShowingRecovery = true
+    window.rootViewController = RecoveryViewController()
+    window.makeKeyAndVisible()
   }
 }
 #if targetEnvironment(macCatalyst)
@@ -1268,6 +1314,7 @@ class ReactNativeDelegate: ExpoReactNativeFactoryDelegate {
     NitroModuleBridge.logInfo("StartupTiming", "main_host.did_start: +\(String(format: "%.0f", sinceAppLaunch))ms from launch (ios, common bundle loaded)")
 
     (UIApplication.shared.delegate as? AppDelegate)?.reactHost = host
+    BootRecoveryCoordinator.shared.handleHostStarted()
 
 #if DEBUG
     if initialBundleKind == .devVendorCommon {

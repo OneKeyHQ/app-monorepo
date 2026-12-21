@@ -29,6 +29,7 @@ import {
 import LazyLoad from '@onekeyhq/shared/src/lazyLoad';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { useIOSBootRecoveryMainUILayout } from '@onekeyhq/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout';
 import { debugLandingLog } from '@onekeyhq/shared/src/performance/init';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
@@ -106,6 +107,11 @@ function AppResetStartupGate({ children }: PropsWithChildren) {
   const [operationId, setOperationId] = useState<string | null>();
   const [status, setStatus] = useState<'idle' | 'working' | 'failed'>('idle');
   const [check, setCheck] = useState(0);
+  const isInteractiveGateVisible = Boolean(operationId) || status === 'failed';
+  const handleResetGateLayout = useIOSBootRecoveryMainUILayout({
+    source: 'AppResetStartupGate',
+    enabled: isInteractiveGateVisible,
+  });
 
   useEffect(() => {
     if (!platformEnv.isExtension) return;
@@ -180,6 +186,7 @@ function AppResetStartupGate({ children }: PropsWithChildren) {
         alignItems="center"
         p="$6"
         gap="$4"
+        onLayout={handleResetGateLayout}
       >
         <SizableText size="$headingLg">
           {intl.formatMessage({ id: ETranslations.settings_reset_app })}

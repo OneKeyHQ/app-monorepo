@@ -14,6 +14,7 @@ BOOL OneKeyIsTravelModeMaskingData(void);
 BOOL OneKeyForceDisableTravelModeForRecovery(void);
 void OneKeyConfigureNativeSentryCrashDiagnostics(id options);
 void OneKeyFlushNativeCrashDiagnostics(NSTimeInterval timeout);
+NSInteger OneKeySentryLastRunCrashState(void);
 #if DEBUG
 #import <React/RCTInspectorDevServerHelper.h>
 #endif

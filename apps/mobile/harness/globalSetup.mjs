@@ -6,6 +6,8 @@
 
 import { execFileSync } from 'node:child_process';
 
+const MARKED_IOS_SIMULATORS_ENV = 'ONEKEY_HARNESS_IOS_SIMULATOR_UDIDS';
+
 function setAndroidHarnessFlag() {
   // Create a marker file in the app's data directory.
   // MainApplication.java checks for this file and skips recovery.
@@ -32,6 +34,9 @@ function setAndroidHarnessFlag() {
 function setIOSHarnessFlag() {
   // Write a UserDefaults flag on all booted iOS simulators.
   // AppDelegate.swift checks for this flag and skips recovery.
+  const markedDeviceIds = [];
+  process.env[MARKED_IOS_SIMULATORS_ENV] = JSON.stringify(markedDeviceIds);
+
   const out = execFileSync(
     'xcrun',
     ['simctl', 'list', 'devices', 'booted', '-j'],
@@ -41,7 +46,6 @@ function setIOSHarnessFlag() {
     },
   );
   const { devices } = JSON.parse(out);
-  let flagSet = false;
   for (const runtime of Object.values(devices)) {
     for (const device of runtime) {
       if (device.state === 'Booted') {
@@ -61,10 +65,10 @@ function setIOSHarnessFlag() {
             ],
             { stdio: 'pipe', timeout: 5000 },
           );
+          markedDeviceIds.push(device.udid);
           console.log(
             `[harness-globalSetup] iOS harness_mode flag set on ${device.name} (${device.udid})`,
           );
-          flagSet = true;
         } catch (e) {
           console.log(
             `[harness-globalSetup] iOS flag failed on ${device.name}: ${e.message}`,
@@ -73,7 +77,8 @@ function setIOSHarnessFlag() {
       }
     }
   }
-  return flagSet;
+  process.env[MARKED_IOS_SIMULATORS_ENV] = JSON.stringify(markedDeviceIds);
+  return markedDeviceIds.length > 0;
 }
 
 export default async function globalSetup() {

@@ -1,0 +1,582 @@
+import Foundation
+import MMKV
+import UIKit
+
+#if DEBUG && targetEnvironment(simulator)
+/// Simulator Debug-only test launch argument harness.
+/// Never compiled into Release or physical device builds.
+enum BootRecoveryDebugHarness {
+  private static var args: [String] { ProcessInfo.processInfo.arguments }
+
+  /// Simulates a background-only process wake (e.g. silent push) where production
+  /// AppDelegate/Coordinator/RN Host run without connecting a foreground UI scene.
+  static var isBackgroundOnlyLaunch: Bool {
+    args.contains("--onekey-boot-test-background-only")
+  }
+
+  /// Triggers a real native abort() during early `initializing` (after settlement).
+  static var shouldCrashEarly: Bool {
+    args.contains("--onekey-boot-test-crash-early")
+  }
+
+  /// Triggers a real native abort() shortly after foregroundBooting becomes active.
+  static var shouldCrashInForeground: Bool {
+    args.contains("--onekey-boot-test-crash-foreground")
+  }
+
+  /// Suppresses JS `markMainUIReady` signals to simulate a hung splash/UI screen.
+  static var shouldHoldUIReady: Bool {
+    args.contains("--onekey-boot-test-hold-ui-ready")
+  }
+
+  /// Optional override for foregroundHangTimeoutSeconds (>= 2s) in Simulator Debug.
+  static var customHangTimeoutSeconds: TimeInterval? {
+    let prefix = "--onekey-boot-test-hang-seconds="
+    guard let match = args.first(where: { $0.hasPrefix(prefix) }) else {
+      return nil
+    }
+    let raw = String(match.dropFirst(prefix.count))
+    guard let value = Double(raw), value >= 2.0 else {
+      return nil
+    }
+    return value
+  }
+
+  /// Optional delay (seconds >= 0.5) applied to the first JS `main_ui_ready` signal
+  /// relative to first foregroundActive in Simulator Debug, to verify late-layout
+  /// recovery across the foreground hang timeout boundary.
+  static var customDelayUIReadySeconds: TimeInterval? {
+    let prefix = "--onekey-boot-test-delay-ui-ready-seconds="
+    guard let match = args.first(where: { $0.hasPrefix(prefix) }) else {
+      return nil
+    }
+    let raw = String(match.dropFirst(prefix.count))
+    guard let value = Double(raw), value >= 0.5 else {
+      return nil
+    }
+    return value
+  }
+}
+#endif
+
+private enum BootRecoveryBridge {
+  static func logInfo(_ message: String) {
+    if let cls = NSClassFromString("ReactNativeNativeLogger.OneKeyLog") as? NSObject.Type {
+      let selector = NSSelectorFromString("info::")
+      if cls.responds(to: selector) {
+        _ = cls.perform(selector, with: "BootRecovery", with: message)
+      }
+    }
+    #if DEBUG
+    NSLog("[BootRecovery] %@", message)
+    #endif
+  }
+
+  static func currentBundleVersion() -> String? {
+    guard let cls = NSClassFromString("ReactNativeBundleUpdate.BundleUpdateStore") as? NSObject.Type else {
+      return nil
+    }
+    let selector = NSSelectorFromString("currentBundleVersion")
+    guard cls.responds(to: selector) else { return nil }
+    return cls.perform(selector)?.takeUnretainedValue() as? String
+  }
+
+  @discardableResult
+  static func clearUpdateBundleData() -> Bool {
+    guard let cls = NSClassFromString("ReactNativeBundleUpdate.BundleUpdateStore") as? NSObject.Type else {
+      return false
+    }
+    let selector = NSSelectorFromString("clearUpdateBundleData")
+    guard cls.responds(to: selector) else { return false }
+    _ = cls.perform(selector)
+    let remaining = currentBundleVersion() ?? ""
+    return remaining.isEmpty
+  }
+
+  static func isNativeBackgroundThreadEnabled() -> Bool {
+    #if DEBUG
+    if let envValue = ProcessInfo.processInfo.environment["ENABLE_NATIVE_BACKGROUND_THREAD"]?.lowercased() {
+      return ["1", "true", "yes", "on"].contains(envValue)
+    }
+    #endif
+    if let enabled = Bundle.main.object(forInfoDictionaryKey: "ENABLE_NATIVE_BACKGROUND_THREAD") as? NSNumber {
+      return enabled.boolValue
+    }
+    if let enabled = Bundle.main.object(forInfoDictionaryKey: "ENABLE_NATIVE_BACKGROUND_THREAD") as? String {
+      return ["1", "true", "yes", "on"].contains(enabled.lowercased())
+    }
+    return false
+  }
+}
+
+private final class ProductionOtaRollbackAdapter: BootRecoveryOtaRollbackAdapter {
+  func persistFailedOtaTarget(appVersion: String, bundleVersion: String) -> Bool {
+    guard
+      let settings = MMKV(mmapID: "onekey-app-setting"),
+      let data = try? JSONSerialization.data(withJSONObject: [
+        "appVersion": appVersion,
+        "bundleVersion": bundleVersion,
+      ]),
+      let failedTarget = String(data: data, encoding: .utf8),
+      settings.set(failedTarget, forKey: BootRecoveryKeys.failedOtaBundle)
+    else {
+      return false
+    }
+    settings.sync()
+    let readBack = settings.string(forKey: BootRecoveryKeys.failedOtaBundle)
+    return readBack == failedTarget
+  }
+
+  func clearActiveOtaBundle() -> Bool {
+    BootRecoveryBridge.clearUpdateBundleData()
+  }
+}
+
+/// Single native coordinator owning iOS BootRecovery state, persistence, monotonic timers,
+/// legacy UserDefaults compatibility, and OTA rollback orchestration.
+final class BootRecoveryCoordinator {
+  static let shared = BootRecoveryCoordinator()
+
+  private static let queueSpecificKey = DispatchSpecificKey<UInt8>()
+  private static let queueSpecificValue: UInt8 = 1
+
+  private let queue = DispatchQueue(label: "so.onekey.boot-recovery", qos: .userInitiated)
+  private let stateMachine: BootRecoveryStateMachine
+  private var evaluationTimer: DispatchSourceTimer?
+  private var defaultsObserver: NSObjectProtocol?
+  private var hasLaunched = false
+  private var foregroundCrashScheduled = false
+  #if DEBUG && targetEnvironment(simulator)
+  private var firstForegroundActiveUptime: TimeInterval?
+  #endif
+
+  var shouldHoldRecoveryWindow: Bool {
+    syncOnQueue { stateMachine.shouldHoldRecoveryWindow }
+  }
+
+  private func syncOnQueue<T>(_ block: () -> T) -> T {
+    if DispatchQueue.getSpecific(key: Self.queueSpecificKey) == Self.queueSpecificValue {
+      return block()
+    }
+    return queue.sync(execute: block)
+  }
+
+  private init() {
+    queue.setSpecific(key: Self.queueSpecificKey, value: Self.queueSpecificValue)
+    var config = BootRecoveryConfig.default
+    config.requiresBackgroundRuntimeCheckpoint = BootRecoveryBridge.isNativeBackgroundThreadEnabled()
+    #if DEBUG && targetEnvironment(simulator)
+    if let customHang = BootRecoveryDebugHarness.customHangTimeoutSeconds {
+      config.foregroundHangTimeoutSeconds = customHang
+    }
+    #endif
+    let persistence = BootRecoveryAtomicFileStore(
+      fileURL: BootRecoveryAtomicFileStore.defaultFileURL(),
+      defaults: .standard
+    )
+    let otaAdapter = ProductionOtaRollbackAdapter()
+    self.stateMachine = BootRecoveryStateMachine(
+      config: config,
+      persistence: persistence,
+      otaAdapter: otaAdapter,
+      log: { BootRecoveryBridge.logInfo($0) }
+    )
+  }
+
+  // MARK: - App & Scene Lifecycle
+
+  @discardableResult
+  func handleProcessLaunch(sentryStarted: Bool) -> BootRecoveryLaunchResult {
+    let identity = Self.currentIdentity()
+    let crashEvidence: PreviousCrashEvidence
+    if sentryStarted {
+      switch OneKeySentryLastRunCrashState() {
+      case 1:
+        crashEvidence = .confirmedNativeCrash
+      case 0:
+        crashEvidence = .noNativeCrash
+      default:
+        crashEvidence = .unavailable
+      }
+    } else {
+      crashEvidence = .unavailable
+    }
+    let isHarnessMode = UserDefaults.standard.bool(forKey: BootRecoveryKeys.harnessMode)
+
+    let result: BootRecoveryLaunchResult = syncOnQueue {
+      let launchResult = stateMachine.onProcessLaunch(
+        identity: identity,
+        crashEvidence: crashEvidence,
+        isHarnessMode: isHarnessMode
+      )
+      hasLaunched = true
+      if !isHarnessMode {
+        installLegacyDefaultsObserverLocked()
+      }
+      return launchResult
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    if BootRecoveryDebugHarness.isBackgroundOnlyLaunch {
+      BootRecoveryBridge.logInfo("[DebugHarness] background-only launch active (UI scene suppressed)")
+    }
+    if BootRecoveryDebugHarness.shouldCrashEarly && !result.shouldLatchRecoveryGate {
+      BootRecoveryBridge.logInfo("[DebugHarness] triggering early native abort() during initializing")
+      abort()
+    }
+    #endif
+
+    return result
+  }
+
+  func handleHostStarted() {
+    let identity = Self.currentIdentity()
+    syncOnQueue {
+      stateMachine.onHostStarted(identity: identity)
+      rescheduleTimerLocked()
+    }
+  }
+
+  func handleBackgroundRuntimeReady(source: String) {
+    queue.async { [weak self] in
+      guard let self else { return }
+      self.stateMachine.onBackgroundRuntimeReady(source: source)
+    }
+  }
+
+  func handleBeginSceneSurfaceInitialization() {
+    syncOnQueue {
+      stateMachine.onBeginSceneSurfaceInitialization()
+    }
+  }
+
+  func handleEndSceneSurfaceInitialization() {
+    syncOnQueue {
+      stateMachine.onEndSceneSurfaceInitialization()
+    }
+  }
+
+  @discardableResult
+  func handleForegroundIntent() -> BootRecoveryForegroundResolution {
+    syncOnQueue {
+      let resolution = stateMachine.onForegroundIntent()
+      rescheduleTimerLocked()
+      return resolution
+    }
+  }
+
+  @discardableResult
+  func handleForegroundActive(window: UIWindow?) -> BootRecoveryForegroundResolution {
+    let validLayout = Self.inspectWindowLayoutOnMain(window: window)
+    let resolution: BootRecoveryForegroundResolution = syncOnQueue {
+      let res = stateMachine.onForegroundActive(hasValidLayoutSurface: validLayout)
+      rescheduleTimerLocked()
+      #if DEBUG && targetEnvironment(simulator)
+      if case .proceedNormal = res, firstForegroundActiveUptime == nil {
+        firstForegroundActiveUptime = ProcessInfo.processInfo.systemUptime
+      }
+      #endif
+      return res
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    if case .proceedNormal = resolution,
+       BootRecoveryDebugHarness.shouldCrashInForeground,
+       !foregroundCrashScheduled {
+      foregroundCrashScheduled = true
+      BootRecoveryBridge.logInfo("[DebugHarness] scheduling foreground native abort() in 0.5s")
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+        BootRecoveryBridge.logInfo("[DebugHarness] triggering foreground native abort() now")
+        abort()
+      }
+    }
+    #endif
+
+    return resolution
+  }
+
+  func handleWillResignActive() {
+    queue.async { [weak self] in
+      guard let self else { return }
+      self.stateMachine.onWillResignActive()
+      self.cancelTimerLocked()
+    }
+  }
+
+  func handleDidEnterBackground() {
+    syncOnQueue {
+      stateMachine.onDidEnterBackground()
+      cancelTimerLocked()
+    }
+  }
+
+  // MARK: - JS Bridge & Recovery UI Signals
+
+  func handleMainUIReady(
+    generation: Int,
+    source: String,
+    hasJSLayout: Bool,
+    completion: ((Bool) -> Void)? = nil
+  ) {
+    #if DEBUG && targetEnvironment(simulator)
+    if BootRecoveryDebugHarness.shouldHoldUIReady {
+      BootRecoveryBridge.logInfo("[DebugHarness] holding main_ui_ready signal source=\(source)")
+      completion?(false)
+      return
+    }
+    #endif
+
+    guard generation > 0, hasJSLayout else {
+      completion?(false)
+      return
+    }
+
+    let deliverOnMain = { [weak self] in
+      guard let self else {
+        completion?(false)
+        return
+      }
+      let nativeWindowValid = Self.inspectWindowLayoutOnMain(window: nil)
+      self.queue.async {
+        let accepted = self.stateMachine.onMainUIReady(
+          generation: generation,
+          hasJSLayout: hasJSLayout,
+          hasNativeWindowSurface: nativeWindowValid,
+          source: source
+        )
+        self.rescheduleTimerLocked()
+        completion?(accepted)
+      }
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    if let delaySeconds = BootRecoveryDebugHarness.customDelayUIReadySeconds {
+      let now = ProcessInfo.processInfo.systemUptime
+      let baseUptime = syncOnQueue { firstForegroundActiveUptime } ?? now
+      let remaining = (baseUptime + delaySeconds) - now
+      if remaining > 0.05 {
+        BootRecoveryBridge.logInfo(
+          "[DebugHarness] delaying main_ui_ready by \(String(format: "%.2f", remaining))s source=\(source)"
+        )
+        DispatchQueue.main.asyncAfter(deadline: .now() + remaining, execute: deliverOnMain)
+        return
+      }
+    }
+    #endif
+
+    DispatchQueue.main.async(execute: deliverOnMain)
+  }
+
+  func currentRuntimeGeneration(completion: @escaping (Int) -> Void) {
+    queue.async { [weak self] in
+      guard let self else {
+        completion(0)
+        return
+      }
+      completion(self.stateMachine.runtimeGeneration)
+    }
+  }
+
+  func preparePlannedRestart(reason: String, completion: @escaping ([String: Any]) -> Void) {
+    queue.async { [weak self] in
+      guard let self else {
+        completion([:])
+        return
+      }
+      let newGen = self.stateMachine.onPreparePlannedRestart(reason: reason)
+      self.cancelTimerLocked()
+      completion([
+        "generation": newGen,
+        "confirmedFailureCount": self.stateMachine.currentRecord.confirmedFailureCount,
+        "phase": self.stateMachine.currentRecord.phase.rawValue,
+      ])
+    }
+  }
+
+  func requestForcedRecovery(source: String, completion: (() -> Void)? = nil) {
+    queue.async { [weak self] in
+      guard let self else {
+        completion?()
+        return
+      }
+      self.stateMachine.onRequestForcedRecovery(source: source)
+      completion?()
+    }
+  }
+
+  @discardableResult
+  func performRecoveryUserAction(_ action: BootRecoveryUserAction) -> Bool {
+    syncOnQueue {
+      let ok = stateMachine.onRecoveryUserAction(action)
+      cancelTimerLocked()
+      return ok
+    }
+  }
+
+  func currentStateSnapshot(completion: @escaping ([String: Any]) -> Void) {
+    queue.async { [weak self] in
+      guard let self else {
+        completion([:])
+        return
+      }
+      let rec = self.stateMachine.currentRecord
+      completion([
+        "schemaVersion": rec.schemaVersion,
+        "recordRevision": rec.recordRevision,
+        "launchToken": rec.launchToken,
+        "nativeAppVersion": rec.nativeAppVersion,
+        "nativeBuildNumber": rec.nativeBuildNumber,
+        "bundleIdentity": rec.bundleIdentity,
+        "phase": rec.phase.rawValue,
+        "confirmedFailureCount": rec.confirmedFailureCount,
+        "attemptSettled": rec.attemptSettled,
+        "forcedRecovery": rec.forcedRecovery,
+        "lastOutcome": rec.lastOutcome.rawValue,
+        "runtimeGeneration": self.stateMachine.runtimeGeneration,
+        "isForegroundActive": self.stateMachine.isForegroundActive,
+        "recoveryCompletedAwaitingRestart": self.stateMachine.recoveryCompletedAwaitingRestart,
+      ])
+    }
+  }
+
+  // MARK: - Private helpers
+
+  private static func currentIdentity() -> BootRecoveryIdentity {
+    let info = Bundle.main.infoDictionary
+    let appVersion = info?["CFBundleShortVersionString"] as? String ?? ""
+    let buildNumber = info?["CFBundleVersion"] as? String ?? ""
+    let builtinBundleVersion = info?["BUNDLE_VERSION"] as? String ?? "0"
+    let activeOtaVersion = BootRecoveryBridge.currentBundleVersion()
+    return BootRecoveryIdentity(
+      nativeAppVersion: appVersion,
+      nativeBuildNumber: buildNumber,
+      builtinBundleVersion: builtinBundleVersion,
+      activeOtaVersion: activeOtaVersion
+    )
+  }
+
+  private static func inspectWindowLayoutOnMain(window: UIWindow?) -> Bool {
+    assert(Thread.isMainThread)
+    let targetWindow: UIWindow? = window ?? primaryAppWindowOnMain() ?? activeKeyWindowOnMain()
+    guard
+      let targetWindow,
+      !targetWindow.isHidden,
+      targetWindow.bounds.width > 0,
+      targetWindow.bounds.height > 0,
+      let rootView = targetWindow.rootViewController?.view,
+      rootView.window === targetWindow,
+      rootView.bounds.width > 0,
+      rootView.bounds.height > 0,
+      !rootView.subviews.isEmpty
+    else {
+      return false
+    }
+    return true
+  }
+
+  private static func primaryAppWindowOnMain() -> UIWindow? {
+    guard
+      let appWindow = (UIApplication.shared.delegate as? AppDelegate)?.window,
+      appWindow.windowScene?.activationState == .foregroundActive
+    else {
+      return nil
+    }
+    return appWindow
+  }
+
+  private static func activeKeyWindowOnMain() -> UIWindow? {
+    for scene in UIApplication.shared.connectedScenes {
+      guard let windowScene = scene as? UIWindowScene else { continue }
+      if windowScene.activationState == .foregroundActive {
+        if let key = windowScene.windows.first(where: { $0.isKeyWindow && !$0.isHidden }) {
+          return key
+        }
+        if let visible = windowScene.windows.first(where: { !$0.isHidden }) {
+          return visible
+        }
+      }
+    }
+    return nil
+  }
+
+  private func installLegacyDefaultsObserverLocked() {
+    guard defaultsObserver == nil else { return }
+    defaultsObserver = NotificationCenter.default.addObserver(
+      forName: UserDefaults.didChangeNotification,
+      object: UserDefaults.standard,
+      queue: nil
+    ) { [weak self] _ in
+      self?.handleLegacyDefaultsDidChange()
+    }
+  }
+
+  private func handleLegacyDefaultsDidChange() {
+    queue.async { [weak self] in
+      guard
+        let self,
+        self.hasLaunched,
+        !self.stateMachine.isHarnessMode,
+        !self.stateMachine.recoveryCompletedAwaitingRestart,
+        self.stateMachine.hasSyncedLegacyMirror
+      else {
+        return
+      }
+      let observed = UserDefaults.standard.integer(forKey: BootRecoveryKeys.consecutiveBootFailCount)
+      let expected = self.stateMachine.lastExpectedLegacyMirrorValue
+      guard observed != expected else { return }
+
+      if observed >= self.stateMachine.config.failureThreshold + 1 {
+        // External old-JS DevSettings write (e.g. setConsecutiveBootFailCount(3)).
+        self.stateMachine.onRequestForcedRecovery(source: "legacy_defaults_mirror")
+        return
+      }
+
+      if observed == 0 && expected > 0 {
+        // External old-JS markBootSuccess() write; capture generation before hopping to main
+        // so an intervening host reload cannot let the old write satisfy the new generation.
+        let observedGeneration = self.stateMachine.runtimeGeneration
+        DispatchQueue.main.async { [weak self] in
+          guard let self else { return }
+          let validLayout = Self.inspectWindowLayoutOnMain(window: nil)
+          self.queue.async {
+            _ = self.stateMachine.onLegacyMarkBootSuccessObserved(
+              hasValidLayoutSurface: validLayout,
+              observedGeneration: observedGeneration
+            )
+            self.rescheduleTimerLocked()
+          }
+        }
+      }
+    }
+  }
+
+  private func cancelTimerLocked() {
+    evaluationTimer?.setEventHandler {}
+    evaluationTimer?.cancel()
+    evaluationTimer = nil
+  }
+
+  private func rescheduleTimerLocked() {
+    cancelTimerLocked()
+    var evaluation = stateMachine.evaluateTimers()
+    if case .foregroundHangDetected = evaluation {
+      // Foreground hang settles the attempt once; re-evaluate immediately so an already
+      // started stability window (e.g. slow first layout between 20s-25s) keeps running.
+      evaluation = stateMachine.evaluateTimers()
+    }
+    switch evaluation {
+    case .pending(let delay):
+      let timer = DispatchSource.makeTimerSource(queue: queue)
+      timer.schedule(deadline: .now() + delay, leeway: .milliseconds(100))
+      timer.setEventHandler { [weak self] in
+        guard let self else { return }
+        self.rescheduleTimerLocked()
+      }
+      evaluationTimer = timer
+      timer.resume()
+
+    case .becameHealthy, .foregroundHangDetected, .idle:
+      break
+    }
+  }
+}
