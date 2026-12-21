@@ -195,7 +195,7 @@ it('uses the active range field selection even when the two amounts are equal', 
   });
 });
 
-function renderSpecifiedAmount() {
+function renderSpecifiedAmount(focus = true) {
   const store = createBulkSendAmountKeypadStore();
   const onChange = jest.fn();
   const { result, rerender } = renderHook(
@@ -211,7 +211,7 @@ function renderSpecifiedAmount() {
         ),
     },
   );
-  act(() => store.focus('specified'));
+  if (focus) act(() => store.focus('specified'));
   return { store, onChange, result, rerender };
 }
 
@@ -230,6 +230,43 @@ it('ignores native edits after blur or a transfer of focus to another amount', (
       value: '12345',
     });
   });
+});
+
+it('accepts a paste dispatched with focus only in that first session', () => {
+  const { result, onChange, store } = renderSpecifiedAmount(false);
+  const first = result.current;
+  act(() => {
+    first?.onKeypadFocus(null);
+    first?.onExternalInput({ type: 'paste', text: '5' });
+  });
+  expect(onChange).toHaveBeenCalledWith('12345');
+  act(() => store.dismiss());
+  act(() => result.current?.onKeypadFocus(null));
+  act(() => first?.onExternalInput({ type: 'paste', text: '6' }));
+  expect(onChange).toHaveBeenCalledTimes(1);
+  act(() => store.dismiss());
+});
+
+it('expires native edits when the same amount regains focus', () => {
+  const { store, onChange, result } = renderSpecifiedAmount();
+  const old = result.current?.onExternalInput;
+  act(() => {
+    store.focus('range-max');
+    store.focus('specified');
+    old?.({ type: 'paste', text: '9' });
+    old?.({ type: 'key', key: '8' });
+  });
+  expect(onChange).not.toHaveBeenCalled();
+  const current = result.current?.onExternalInput;
+  act(() => store.focus('specified'));
+  act(() => current?.({ type: 'key', key: '5' }));
+  expect(onChange).toHaveBeenCalledWith('12345');
+  act(() => store.dismiss());
+  act(() => store.focus('specified'));
+  act(() => current?.({ type: 'paste', text: '7' }));
+  expect(onChange).toHaveBeenCalledTimes(1);
+  act(() => result.current?.onExternalInput({ type: 'paste', text: '6' }));
+  expect(onChange).toHaveBeenLastCalledWith('123456');
 });
 
 it('continues a native paste at its selection before the form echoes the value', () => {

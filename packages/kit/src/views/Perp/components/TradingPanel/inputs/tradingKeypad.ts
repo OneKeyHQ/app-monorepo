@@ -3,8 +3,8 @@ import type { RefObject } from 'react';
 
 import type { IAutoSizeExternalInput } from '@onekeyhq/components';
 import {
-  useAmountEditSession,
   useAmountEditor,
+  useFocusedAmountEditSession,
 } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import type { IAmountKeypadKey } from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
 
@@ -43,6 +43,7 @@ export function createTradingKeypad(
     | { scrollBy: (dy: number) => void },
 ) {
   let active: IField | undefined;
+  let session = 0;
   let input: HostInstance | undefined;
   let scrollY = 0;
   let fieldTouch: number | undefined;
@@ -52,7 +53,10 @@ export function createTradingKeypad(
   };
   const listeners = new Set<() => void>();
   const publish = (field?: IField) => {
-    if (field?.id !== active?.id) cancelTap();
+    if (field?.id !== active?.id) {
+      session += 1;
+      cancelTap();
+    }
     active = field;
     listeners.forEach((notify) => notify());
   };
@@ -72,6 +76,7 @@ export function createTradingKeypad(
     },
     getField: () => active,
     getActiveId: () => active?.id,
+    getFieldSession: (id: string) => (active?.id === id ? session : undefined),
     // Measure within the scroll content. A fitted sheet changes its window
     // position when the keys appear, but its content coordinates stay valid.
     revealInDialog(id: string, viewportHeight: number) {
@@ -176,8 +181,7 @@ export function useTradingKeypadField({
   const context = useContext(TradingKeypadContext);
   const keypad = enabled ? context : undefined;
   const editor = useAmountEditor(value, { synchronous: true });
-  const canEdit = useAmountEditSession(Boolean(keypad), id);
-  const active = () => canEdit() && keypad?.getActiveId() === id;
+  const { active, bindFocus } = useFocusedAmountEditSession(id, keypad);
   const options = {
     replaceAll: replaceOnKeyPress,
     maxDecimals: showDecimal ? undefined : 0,
@@ -231,7 +235,10 @@ export function useTradingKeypadField({
     editor,
     onExternalInput,
     onTouchStart: keypad.keepTouch,
-    onKeypadFocus: (host: HostInstance | null) => keypad.focus(field, host),
+    onKeypadFocus: (host: HostInstance | null) => {
+      keypad.focus(field, host);
+      bindFocus();
+    },
     onBlur: () => {
       keypad.blur(id);
       editor.reset();

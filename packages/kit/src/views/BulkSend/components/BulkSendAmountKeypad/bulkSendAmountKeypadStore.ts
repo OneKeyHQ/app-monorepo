@@ -7,8 +7,8 @@ import { useScrollView } from '@onekeyhq/components';
 import type { IAutoSizeExternalInput } from '@onekeyhq/components';
 import {
   type IAmountEditor,
-  useAmountEditSession,
   useAmountEditor,
+  useFocusedAmountEditSession,
 } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 
 import type { GestureResponderEvent, HostInstance } from 'react-native';
@@ -91,6 +91,7 @@ export function createBulkSendAmountKeypadStore() {
       return { ...field, editor: { ...editor, applyKey } };
     },
     getSession: () => session,
+    getFieldSession: (id: string) => (activeId === id ? session : undefined),
     isActive: (id: string) => activeId === id,
     register: (id: string, field: IBulkSendAmountKeypadField) => {
       fields.set(id, field);
@@ -183,7 +184,10 @@ export function useBulkSendAmountKeypadField({
   const maxDecimals = fieldDecimals ?? tokenDecimals;
   const editor = useAmountEditor(value ?? '');
   const isOn = Boolean(store) && !disabled;
-  const canEdit = useAmountEditSession(isOn, id);
+  const { active, bindFocus } = useFocusedAmountEditSession(
+    id,
+    disabled ? undefined : store,
+  );
   // The keys read the amount as it is now
   useLayoutEffect(() => {
     if (!store || !isOn) return;
@@ -202,7 +206,7 @@ export function useBulkSendAmountKeypadField({
     editor,
     maxDecimals,
     onExternalInput: (input: IAutoSizeExternalInput) => {
-      if (!canEdit() || !store.isActive(id)) return;
+      if (!active()) return;
       const options = {
         maxDecimals,
         accept: (next: string) => {
@@ -217,6 +221,7 @@ export function useBulkSendAmountKeypadField({
     onTouchStart: store.keepTouch,
     onKeypadFocus: (node: HostInstance | null) => {
       store.focus(id, { blur: editor.blur });
+      bindFocus();
       const session = store.getSession();
       // Once the keys are up, the amount scrolls clear of the footer over them (a recipient low in the list). The
       // page's scroll view ends where the footer starts; it and the amount are measured alike, inside the page's sheet,

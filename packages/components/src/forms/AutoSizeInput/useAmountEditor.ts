@@ -1,4 +1,11 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 
@@ -53,6 +60,37 @@ export function useAmountEditSession(
       session.locale === appLocale.intl.locale,
     [session],
   );
+}
+
+type IKeypadSessionStore = {
+  subscribe: (listener: () => void) => () => void;
+  getFieldSession: (id: string) => number | undefined;
+};
+
+const noSubscription = () => () => undefined;
+
+// Subscribe only to this field's focus transitions. Check the live session
+// too, since focus can leave and return before React commits another render.
+export function useFocusedAmountEditSession(
+  id: string,
+  store: IKeypadSessionStore | undefined,
+) {
+  const getSession = () => store?.getFieldSession(id);
+  let session = useSyncExternalStore(
+    store?.subscribe ?? noSubscription,
+    getSession,
+    getSession,
+  );
+  const canEdit = useAmountEditSession(Boolean(store), id);
+  return {
+    // Focus and the first hardware edit can arrive in one batch. Bind this
+    // render once, so refocusing cannot revive any of its queued callbacks.
+    bindFocus: () => {
+      session ??= getSession();
+    },
+    active: () =>
+      session !== undefined && session === getSession() && canEdit(),
+  };
 }
 
 export function useAmountEditor(

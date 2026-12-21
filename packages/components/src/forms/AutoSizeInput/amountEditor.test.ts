@@ -42,6 +42,20 @@ describe.each(Object.keys(LOCALE_SEPARATORS))(
     afterEach(() => {
       appLocale.intl.locale = original;
     });
+    it('keeps a local three-place decimal even when it resembles foreign grouping', () => {
+      const paste = `1${d}250`;
+      expect(parseAmountText(paste)).toBe('1.25');
+      for (const value of ['', '86']) {
+        expect(
+          editAmount(value, { start: 0, end: value.length }, { paste }),
+        ).toEqual({
+          status: 'accepted',
+          value: '1.250',
+          caret: 5,
+        });
+      }
+    });
+
     it.each([
       ['5125', '5125'],
       [`5${d}125`, '5.125'],

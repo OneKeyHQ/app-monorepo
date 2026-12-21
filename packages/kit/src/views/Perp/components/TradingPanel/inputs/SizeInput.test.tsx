@@ -400,6 +400,58 @@ describe('Perps professional order keypad', () => {
     expect(onChange).toHaveBeenCalledWith('0');
   });
 
+  it('rejects old keypad and native callbacks after returning to the same field', () => {
+    const keypad = createTradingKeypad({ current: null });
+    const onChange = jest.fn();
+    const view = render(
+      <TradingKeypadContext.Provider value={keypad}>
+        <TradingFormInput
+          isMobile
+          testID="price"
+          label="Price"
+          value="12"
+          onChange={onChange}
+        />
+        <TradingFormInput
+          isMobile
+          testID="size"
+          label="Size"
+          value="12"
+          onChange={onChange}
+        />
+      </TradingKeypadContext.Provider>,
+    );
+    const price = view.getByTestId('price');
+    const focus = { currentTarget: { blur: jest.fn() } };
+    const firstInput: IAutoSizeInputProps['onExternalInput'] =
+      price.props.onExternalInput;
+    fireEvent(price, 'focus', focus);
+    act(() => firstInput?.({ type: 'paste', text: '8' }));
+    expect(onChange).toHaveBeenCalledWith('128');
+    onChange.mockClear();
+    const oldKeys = keypad.getField();
+    const oldInput: IAutoSizeInputProps['onExternalInput'] =
+      price.props.onExternalInput;
+    expect(oldInput).toBeDefined();
+    fireEvent(view.getByTestId('size'), 'focus', focus);
+    fireEvent(price, 'blur');
+    fireEvent(price, 'focus', focus);
+    act(() => {
+      firstInput?.({ type: 'paste', text: '8' });
+      oldInput?.({ type: 'paste', text: '3' });
+      oldInput?.({ type: 'key', key: '4' });
+      oldKeys?.onKeyPress('5');
+      oldKeys?.onClear();
+    });
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent(price, 'externalInput', { type: 'paste', text: '6' });
+    expect(onChange).toHaveBeenCalledWith('126');
+    const current = keypad.getField();
+    fireEvent(price, 'focus', focus);
+    act(() => current?.onKeyPress('7'));
+    expect(onChange).toHaveBeenLastCalledWith('127');
+  });
+
   it('applies consecutive keys before the controlled value rerenders', () => {
     const keypad = createTradingKeypad({ current: null });
     function AmountField() {
