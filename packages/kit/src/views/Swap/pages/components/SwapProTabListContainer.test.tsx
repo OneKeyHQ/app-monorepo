@@ -30,7 +30,7 @@ jest.mock('@onekeyhq/components', () => {
 });
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isNative: true },
+  default: { isNative: true, isNativeIOS: true },
 }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({ defaultLogger: {} }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
@@ -74,7 +74,9 @@ jest.mock('@onekeyhq/kit/src/components/TradingTabs', () => ({
 }));
 jest.mock('./LimitOrderList', () => ({
   __esModule: true,
-  default: ({ type }: { type: string }) => <div>{`limit orders: ${type}`}</div>,
+  default: ({ type, inline }: { type: string; inline?: boolean }) => (
+    <div data-inline={inline}>{`limit orders: ${type}`}</div>
+  ),
 }));
 jest.mock('./SwapMarketHistoryList', () => ({
   __esModule: true,
@@ -132,7 +134,7 @@ describe('SwapProTabListContainer', () => {
       'SwapProOpenOrders',
       'SwapOrderHistory',
     ]);
-    expect(screen.queryByText('limit orders: open')).not.toBeNull();
+    expect(screen.getByText('limit orders: open').dataset.inline).toBe('true');
     expect(screen.queryByText('mixed history')).not.toBeNull();
     expect(screen.queryByText('clear: swap')).not.toBeNull();
 
@@ -157,6 +159,7 @@ describe('SwapProTabListContainer', () => {
       appEventBus.emit(EAppEventBusNames.SwapLimitOrderBuildSuccess, undefined);
     });
     expect(selectedTab()).toBe('SwapProOpenOrders');
+    expect(screen.getByText('limit orders: open').dataset.inline).toBe('true');
 
     mockTab = ESwapTabSwitchType.SWAP;
     view.rerender(list());
