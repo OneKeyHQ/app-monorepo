@@ -72,10 +72,16 @@ async function readIsAppLocked(): Promise<boolean> {
   ) {
     return false;
   }
-  while (pendingNativeLockPromises.size > 0) {
-    await Promise.allSettled(pendingNativeLockPromises);
-  }
-  return backgroundApiProxy.serviceApp.isAppLocked();
+  let rpcGeneration = nativeLockIntentGeneration;
+  let isLocked = false;
+  do {
+    while (pendingNativeLockPromises.size > 0) {
+      await Promise.allSettled(pendingNativeLockPromises);
+    }
+    rpcGeneration = nativeLockIntentGeneration;
+    isLocked = await backgroundApiProxy.serviceApp.isAppLocked();
+  } while (!isLocked && rpcGeneration !== nativeLockIntentGeneration);
+  return isLocked;
 }
 
 export const withPromptPasswordVerify = async <T>({

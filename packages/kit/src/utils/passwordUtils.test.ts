@@ -281,6 +281,51 @@ describe('whenAppUnlocked', () => {
     expect(mockBgIsLocked).toHaveBeenCalledTimes(2);
   });
 
+  it('retries bg serviceApp.isAppLocked after a lock starts while the RPC is in flight', async () => {
+    let resolveFirstRpc!: (value: boolean) => void;
+    mockBgIsLocked
+      .mockReturnValueOnce(
+        new Promise<boolean>((resolve) => {
+          resolveFirstRpc = resolve;
+        }),
+      )
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false);
+
+    let resolved = false;
+    const gate = whenAppUnlocked().then(() => {
+      resolved = true;
+    });
+
+    await Promise.resolve();
+    let finishLock!: () => void;
+    const pendingLock = runWithPendingNativeLock(
+      () =>
+        new Promise<void>((resolve) => {
+          finishLock = resolve;
+        }),
+    );
+    // First RPC observes stale unlocked state while the new lock is still pending.
+    resolveFirstRpc(false);
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(resolved).toBe(false);
+    expect(mockBgIsLocked).toHaveBeenCalledTimes(1);
+
+    finishLock();
+    await pendingLock;
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(resolved).toBe(false);
+    expect(mockBgIsLocked).toHaveBeenCalledTimes(2);
+
+    appEventBus.emit(EAppEventBusNames.UnlockApp, undefined);
+    await gate;
+    expect(resolved).toBe(true);
+    expect(mockBgIsLocked).toHaveBeenCalledTimes(3);
+  });
+
   it('uses bg serviceApp.isAppLocked when dual-thread native mode is disabled', async () => {
     platformEnv.isNativeMainThread = true;
     platformEnv.enableNativeBackgroundThread = false;
