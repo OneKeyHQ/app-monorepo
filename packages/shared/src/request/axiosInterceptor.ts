@@ -427,7 +427,7 @@ axios.interceptors.response.use(
             path: getRequestLogUrl(config.url) as string,
             statusCode: response.status,
             requestId: config.headers[HEADER_REQUEST_ID_KEY],
-            responseCode: response.data.code,
+            responseCode: response.data?.code,
           });
         }
         logNetworkThrottleRequestTiming({
@@ -445,30 +445,45 @@ axios.interceptors.response.use(
       return response;
     }
 
-    const data = response.data as IOneKeyAPIBaseResponse;
+    const rawData: unknown = response.data;
+    const data =
+      rawData && typeof rawData === 'object' && !Array.isArray(rawData)
+        ? (rawData as IOneKeyAPIBaseResponse)
+        : undefined;
 
     logNetworkThrottleRequestTiming({
       config,
       statusCode: response.status,
-      responseCode: data.code,
+      responseCode: data?.code,
     });
 
-    if ((config as any).autoHandleError !== false && data.code !== 0) {
+    const isRejectedStatus =
+      typeof response.status === 'number' &&
+      config.validateStatus !== null &&
+      (typeof config.validateStatus === 'function'
+        ? !config.validateStatus(response.status)
+        : response.status < 200 || response.status >= 300);
+    const isNon2xxWithoutEnvelope = !data && isRejectedStatus;
+
+    if (
+      ((config as any).autoHandleError !== false && data?.code !== 0) ||
+      isNon2xxWithoutEnvelope
+    ) {
       const requestIdKey = HEADER_REQUEST_ID_KEY;
       if (platformEnv.isDev) {
         console.error(requestIdKey, config.headers[requestIdKey]);
       }
 
       let autoToast = !!data?.message;
-      if (data.disableAutoToast) {
+      if (data?.disableAutoToast) {
         autoToast = false;
       }
 
       const serverApiError = new OneKeyServerApiError({
         autoToast,
         disableFallbackMessage: true,
-        message: getServerApiErrorMessage(data),
-        code: data.code,
+        message: getServerApiErrorMessage(data ?? {}),
+        code: data?.code,
         httpStatusCode: response.status,
         data: {
           ...data,
@@ -490,7 +505,7 @@ axios.interceptors.response.use(
         path: getRequestLogUrl(config.url) as string,
         statusCode: response.status,
         requestId: config.headers[HEADER_REQUEST_ID_KEY],
-        responseCode: data.code,
+        responseCode: data?.code,
       });
       (response as IAxiosResponse<any>).$requestId =
         config.headers[HEADER_REQUEST_ID_KEY];
