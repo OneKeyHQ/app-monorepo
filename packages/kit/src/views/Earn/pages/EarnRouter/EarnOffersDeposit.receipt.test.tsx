@@ -27,7 +27,11 @@ import { EARN_GUIDE_VAULT } from '../../components/desktopHome/earnGuide.utils';
 import { useEarnSelectorRevision } from '../../hooks/useEarnSelectorRevision';
 
 import { EarnFormRunningContext } from './earnFormRunning';
-import { EarnOffersDeposit, useWarmOfferForm } from './EarnOffersDeposit';
+import {
+  EarnOfferRow,
+  EarnOffersDeposit,
+  useWarmOfferForm,
+} from './EarnOffersDeposit';
 import { readEarnOffersSheet } from './phone/earnOffersSheetStore';
 
 import type { IEarnDepositDoneInfo } from './EarnDepositDone';
@@ -78,6 +82,8 @@ let mockCarry: {
 } | null = null;
 // What the form's run reports through, as the swap form's does
 let mockBeginRunning: (() => () => void) | undefined;
+// What the protocol row over a form shows of its offer
+let mockOfferRowProps: Record<string, unknown> = {};
 
 const mockOffers = [
   {
@@ -268,7 +274,24 @@ jest.mock('../../../Staking/components/EarnFormFooter', () => ({
   ),
 }));
 jest.mock('../../../Staking/components/UniversalStake', () => ({
-  ProtocolSwitchRow: () => null,
+  // The row by what it is given: the name, then the rate and the TVL
+  ProtocolSwitchRow: ({
+    testID,
+    name,
+    aprElement,
+    tvlText,
+  }: {
+    testID?: string;
+    name?: string;
+    aprElement?: ReactNode;
+    tvlText?: string;
+  }) => (
+    <div data-testid={testID}>
+      {name}
+      {aprElement}
+      {tvlText ? `TVL ${tvlText}` : null}
+    </div>
+  ),
 }));
 jest.mock('../../../Staking/components/UniversalStake/EarnFormSummary', () => ({
   EarnFormCompactContext: createContext(false),
@@ -401,7 +424,7 @@ jest.mock('./earnRouterModalSize', () => ({
   EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH: 500,
 }));
 jest.mock('./EarnRouterOffer', () => ({
-  buildOfferRowProps: () => ({}),
+  buildOfferRowProps: () => mockOfferRowProps,
   getOfferSymbol: (
     offer: (typeof mockOffers)[number] | { offer: { symbol: string } },
   ) => ('item' in offer ? offer.item.symbol : offer.offer.symbol),
@@ -452,6 +475,7 @@ beforeEach(() => {
   mockUseExternalActive = false;
   mockCarry = null;
   mockBeginRunning = undefined;
+  mockOfferRowProps = {};
   mockVisibleOffers = mockOffers;
   platformEnv.isNative = false;
   mockSelectorStore.set(selectedAccountsAtom(), {
@@ -1442,6 +1466,23 @@ it.each([
     ).toBe(expectedRoute);
   },
 );
+
+// OK-69219: a withdrawal's channel by its name alone; the rate and TVL are
+// what picks a deposit
+it('names a channel without its rate and TVL where the rate is not shown', () => {
+  mockOfferRowProps = {
+    name: 'Everstake',
+    aprElement: <span>5.95% APR</span>,
+    tvlText: '$433.40M',
+  };
+  const offer = mockOffers[0] as unknown as IEarnDesktopHoldOffer;
+  const view = render(<EarnOfferRow offer={offer} />);
+  expect(screen.getByTestId('earn-offer-switch').textContent).toBe(
+    'Everstake5.95% APRTVL $433.40M',
+  );
+  view.rerender(<EarnOfferRow offer={offer} showRate={false} />);
+  expect(screen.getByTestId('earn-offer-switch').textContent).toBe('Everstake');
+});
 
 it('drops old receipt callbacks synchronously when selection changes away and back', () => {
   render(
