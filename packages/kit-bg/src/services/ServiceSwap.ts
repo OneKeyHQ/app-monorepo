@@ -109,8 +109,10 @@ import {
   getSwapTwapTopUpAmount,
   isSwapTwapOrderEnded,
   isValidTokenDecimals,
+  normalizeSwapTwapCowEventId,
   parseSwapTwapQuote,
   parseTwapOrderToken,
+  sanitizeSwapTwapLogoUri,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import {
   hasXmrMainnetPrimaryAddressShape,
@@ -7044,25 +7046,50 @@ export default class ServiceSwap extends ServiceBase {
     const fromToken = withVerifiedTwapToken(listedFrom);
     const toToken = withVerifiedTwapToken(listedTo);
     const createdAt = item.createdAt ? new Date(item.createdAt).getTime() : 0;
-    const twapState = item.twapState ?? {
-      singleOrderHash: item.cowTwapHash,
-      active: item.active ?? null,
-      status,
-      numberOfParts,
-      timeBetweenParts,
-      filledParts: item.filledParts ?? 0,
-      totalSellAmount: atoms,
-      executedSellAmount: item.executedSellAmount || '0',
-      executedBuyAmount: item.executedBuyAmount || '0',
-      partSellAmount: item.partSellAmount || '0',
-      minPartLimit: item.minPartLimit || '0',
-      t0: item.t0 ?? 0,
-      endTime: item.endTime ?? 0,
-      sellToken: fromToken.contractAddress,
-      buyToken: toToken.contractAddress,
-      receiver: item.receiver || item.userAddress,
-      parts: item.parts ?? [],
-    };
+    const cowEventId = normalizeSwapTwapCowEventId(
+      item.cowEventId ?? item.twapState?.cowEventId,
+    );
+    const twapState: ISwapTwapOrderState = item.twapState
+      ? {
+          ...item.twapState,
+          cowEventId,
+          fromTokenInfo: item.twapState.fromTokenInfo
+            ? {
+                ...item.twapState.fromTokenInfo,
+                logoURI: sanitizeSwapTwapLogoUri(
+                  item.twapState.fromTokenInfo.logoURI,
+                ),
+              }
+            : undefined,
+          toTokenInfo: item.twapState.toTokenInfo
+            ? {
+                ...item.twapState.toTokenInfo,
+                logoURI: sanitizeSwapTwapLogoUri(
+                  item.twapState.toTokenInfo.logoURI,
+                ),
+              }
+            : undefined,
+        }
+      : {
+          singleOrderHash: item.cowTwapHash,
+          active: item.active ?? null,
+          status,
+          numberOfParts,
+          timeBetweenParts,
+          filledParts: item.filledParts ?? 0,
+          totalSellAmount: atoms,
+          executedSellAmount: item.executedSellAmount || '0',
+          executedBuyAmount: item.executedBuyAmount || '0',
+          partSellAmount: item.partSellAmount || '0',
+          minPartLimit: item.minPartLimit || '0',
+          t0: item.t0 ?? 0,
+          endTime: item.endTime ?? 0,
+          sellToken: fromToken.contractAddress,
+          buyToken: toToken.contractAddress,
+          receiver: item.receiver || item.userAddress,
+          cowEventId,
+          parts: item.parts ?? [],
+        };
     return {
       id: buildSwapTwapOrderId({
         networkId: item.networkId,
@@ -7074,6 +7101,7 @@ export default class ServiceSwap extends ServiceBase {
       twapSalt: item.cowTwapSalt || '',
       twapStaticInput: staticInput || '',
       cowTwapHash: item.cowTwapHash,
+      cowEventId,
       createTxId: item.txId || '',
       createdAt: Number.isFinite(createdAt) ? createdAt : 0,
       fromToken: {
@@ -7092,7 +7120,7 @@ export default class ServiceSwap extends ServiceBase {
       isBroadcasted: true,
       createTxStatus: ESwapTxHistoryStatus.SUCCESS,
       everActiveOnChain: twapState.active === true || twapState.filledParts > 0,
-      providerLogo: item.providerLogo,
+      providerLogo: sanitizeSwapTwapLogoUri(item.providerLogo),
       lastState: twapState,
       lastStateUpdatedAt: Date.now(),
     };
@@ -7234,6 +7262,7 @@ export default class ServiceSwap extends ServiceBase {
                   twapSalt: latest.twapSalt || indexed.twapSalt,
                   twapStaticInput:
                     latest.twapStaticInput || indexed.twapStaticInput,
+                  cowEventId: indexed.cowEventId || latest.cowEventId,
                   createTxId: latest.createTxId || indexed.createTxId,
                   everActiveOnChain:
                     latest.everActiveOnChain || indexed.everActiveOnChain,

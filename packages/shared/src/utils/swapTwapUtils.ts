@@ -580,6 +580,78 @@ export function isValidTokenDecimals(value: unknown): value is number {
   );
 }
 
+const COW_TWAP_EVENT_ID_PATTERN = /^\d{60,78}$/;
+
+export function normalizeSwapTwapCowEventId(
+  value: unknown,
+): string | undefined {
+  return typeof value === 'string' && COW_TWAP_EVENT_ID_PATTERN.test(value)
+    ? value
+    : undefined;
+}
+
+const TRUSTED_TWAP_LOGO_EXACT_HOSTS = new Set([
+  'onekey-asset.com',
+  'onekey.so',
+  'onekey.243096.com',
+  'devs.243096.com',
+]);
+const TRUSTED_TWAP_LOGO_HOST_SUFFIXES = ['.onekey-asset.com', '.onekey.so'];
+const TRUSTED_TWAP_LOGO_MAX_LENGTH = 2048;
+const HOST_LABEL_PATTERN =
+  /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
+
+function hasUnsafeUrlChar(value: string) {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    // Reject ASCII control chars, whitespace, DEL, and backslashes.
+    if (code <= 0x20 || code === 0x7f || code === 0x5c) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Allow TWAP token logos only from OneKey-owned HTTPS asset hosts so order
+ * payloads cannot trigger image requests to arbitrary third-party hosts.
+ */
+export function sanitizeSwapTwapLogoUri(value: unknown): string | undefined {
+  if (
+    typeof value !== 'string' ||
+    !value ||
+    value.length > TRUSTED_TWAP_LOGO_MAX_LENGTH ||
+    hasUnsafeUrlChar(value)
+  ) {
+    return undefined;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return undefined;
+  }
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.username !== '' ||
+    parsed.password !== '' ||
+    parsed.port !== ''
+  ) {
+    return undefined;
+  }
+  const hostname = parsed.hostname.toLowerCase();
+  if (!HOST_LABEL_PATTERN.test(hostname)) {
+    return undefined;
+  }
+  if (
+    !TRUSTED_TWAP_LOGO_EXACT_HOSTS.has(hostname) &&
+    !TRUSTED_TWAP_LOGO_HOST_SUFFIXES.some((suffix) => hostname.endsWith(suffix))
+  ) {
+    return undefined;
+  }
+  return parsed.toString();
+}
+
 /** A listed order's token, or undefined when it cannot be read. */
 export function parseTwapOrderToken(value: unknown): ISwapToken | undefined {
   if (!isRecord(value) || !isValidTokenDecimals(value.decimals)) {
@@ -588,7 +660,11 @@ export function parseTwapOrderToken(value: unknown): ISwapToken | undefined {
   // A native token may come without an address.
   const contractAddress = value.contractAddress ?? '';
   if (typeof contractAddress !== 'string') return undefined;
-  return { ...(value as unknown as ISwapToken), contractAddress };
+  return {
+    ...(value as unknown as ISwapToken),
+    contractAddress,
+    logoURI: sanitizeSwapTwapLogoUri(value.logoURI),
+  };
 }
 
 function parseToken(value: unknown): ISwapToken | undefined {

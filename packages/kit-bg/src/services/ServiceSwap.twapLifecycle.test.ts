@@ -962,6 +962,49 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     expect(order.toToken).toMatchObject({ symbol: 'ETH', isNative: true });
   });
 
+  it('keeps validated cowEventId and strips untrusted logo URLs from remote TWAP orders', async () => {
+    const validEventId = '9'.repeat(75);
+    const trustedLogo = 'https://uni.onekey-asset.com/static/logo/usdc.png';
+    const untrustedLogo = 'https://attacker.example/track.png';
+    const order = verifiedOrder();
+    if (!order.lastState) throw new OneKeyLocalError('missing state');
+    const { service, post } = createService([
+      { ...order, cowEventId: validEventId },
+    ]);
+    const remote = buildRemoteOrder(order, {
+      ...order.lastState,
+      cowEventId: '../bad',
+      fromTokenInfo: {
+        networkId: order.networkId,
+        logoURI: untrustedLogo,
+      },
+      toTokenInfo: {
+        networkId: order.networkId,
+        logoURI: trustedLogo,
+      },
+    });
+    post.mockResolvedValueOnce({
+      data: {
+        data: [
+          {
+            ...remote,
+            fromToken: { ...remote.fromToken, logoURI: untrustedLogo },
+            toToken: { ...remote.toToken, logoURI: trustedLogo },
+            providerLogo: untrustedLogo,
+          },
+        ],
+      },
+    });
+    const [refreshed] = await service.refreshTwapOrders(scope);
+    expect(refreshed.cowEventId).toBe(validEventId);
+    expect(refreshed.lastState?.cowEventId).toBeUndefined();
+    expect(refreshed.fromToken.logoURI).toBeUndefined();
+    expect(refreshed.toToken.logoURI).toBe(trustedLogo);
+    expect(refreshed.lastState?.fromTokenInfo?.logoURI).toBeUndefined();
+    expect(refreshed.lastState?.toTokenInfo?.logoURI).toBe(trustedLogo);
+    expect(refreshed.providerLogo).toBeUndefined();
+  });
+
   it('replaces a stored order whose token cannot be read', async () => {
     const order = verifiedOrder();
     if (!order.lastState) throw new OneKeyLocalError('missing state');

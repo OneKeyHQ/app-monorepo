@@ -4,6 +4,7 @@ import { useIntl } from 'react-intl';
 
 import { Badge, SizableText, XStack, YStack } from '@onekeyhq/components';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import { sanitizeSwapTwapLogoUri } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type {
   ISwapTwapLocalOrder,
   ISwapTwapOrderState,
@@ -101,9 +102,15 @@ export function TwapOrderSummary({
       >
         <SwapTxHistoryAvatar
           fromUri={
-            state.fromTokenInfo?.logoURI || order.fromToken.logoURI || ''
+            sanitizeSwapTwapLogoUri(state.fromTokenInfo?.logoURI) ||
+            sanitizeSwapTwapLogoUri(order.fromToken.logoURI) ||
+            ''
           }
-          toUri={state.toTokenInfo?.logoURI || order.toToken.logoURI || ''}
+          toUri={
+            sanitizeSwapTwapLogoUri(state.toTokenInfo?.logoURI) ||
+            sanitizeSwapTwapLogoUri(order.toToken.logoURI) ||
+            ''
+          }
           fromSymbol={order.fromToken.symbol}
           toSymbol={order.toToken.symbol}
         />

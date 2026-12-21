@@ -75,6 +75,11 @@ jest.mock('../../components/SwapTxHistoryAvatar', () => ({
   }) => <span>{`${fromUri} / ${toUri}`}</span>,
 }));
 
+const LOCAL_WETH_LOGO = 'https://uni.onekey-asset.com/static/token/weth.png';
+const LOCAL_USDC_LOGO = 'https://uni.onekey-asset.com/static/token/usdc.png';
+const INDEXED_WETH_LOGO =
+  'https://common.onekey-asset.com/token/evm-1/weth.png';
+
 const order: ISwapTwapLocalOrder = {
   id: 'order-1',
   networkId: 'evm--1',
@@ -88,14 +93,14 @@ const order: ISwapTwapLocalOrder = {
     symbol: 'WETH',
     decimals: 18,
     contractAddress: '0x01',
-    logoURI: 'local-weth',
+    logoURI: LOCAL_WETH_LOGO,
   },
   toToken: {
     networkId: 'evm--1',
     symbol: 'USDC',
     decimals: 6,
     contractAddress: '0x02',
-    logoURI: 'local-usdc',
+    logoURI: LOCAL_USDC_LOGO,
   },
   fromTokenAmount: '0.004',
   numberOfParts: 2,
@@ -132,7 +137,7 @@ describe('TWAP open orders', () => {
     const card = screen.getByRole('button');
     expect(card.textContent).toBe(
       [
-        'local-weth / local-usdc',
+        `${LOCAL_WETH_LOGO} / ${LOCAL_USDC_LOGO}`,
         'WETH→USDC',
         'Ethereum',
         ETranslations.Limit_order_status_open,
@@ -142,6 +147,40 @@ describe('TWAP open orders', () => {
     expect(screen.getByRole('progressbar').getAttribute('value')).toBe('67');
     fireEvent.click(screen.getByText('Ethereum'));
     expect(onPress).toHaveBeenCalledWith(item);
+  });
+
+  it('drops untrusted external token logo URLs in order rows', () => {
+    const item = {
+      ...order,
+      toToken: {
+        ...order.toToken,
+        logoURI: 'https://evil.example/track-to.png',
+      },
+      lastState: {
+        ...resolveTwapEffectiveOrderState(order),
+        fromTokenInfo: {
+          networkId: order.networkId,
+          logoURI: 'https://evil.example/track-from.png',
+        },
+        toTokenInfo: {
+          networkId: order.networkId,
+          logoURI: 'http://uni.onekey-asset.com/insecure.png',
+        },
+      },
+    };
+    render(
+      <TwapOrderList
+        type="open"
+        orders={[item]}
+        loading={false}
+        onOrderPress={jest.fn()}
+      />,
+    );
+    expect(
+      screen.getByText(`${LOCAL_WETH_LOGO} / `, {
+        normalizer: (text) => text,
+      }),
+    ).toBeTruthy();
   });
 });
 
@@ -231,7 +270,7 @@ describe('TWAP order history', () => {
           ...resolveTwapEffectiveOrderState(order),
           fromTokenInfo: {
             networkId: order.networkId,
-            logoURI: 'indexed-weth',
+            logoURI: INDEXED_WETH_LOGO,
           },
           status,
           executedSellAmount,
@@ -247,7 +286,9 @@ describe('TWAP order history', () => {
           onOrderPress={onPress}
         />,
       );
-      expect(screen.getByText('indexed-weth / local-usdc')).toBeTruthy();
+      expect(
+        screen.getByText(`${INDEXED_WETH_LOGO} / ${LOCAL_USDC_LOGO}`),
+      ).toBeTruthy();
       const arrow = screen.getByText('→');
       expect(arrow.previousElementSibling?.textContent).toBe('WETH');
       expect(arrow.nextElementSibling?.textContent).toBe('USDC');

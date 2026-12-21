@@ -18,7 +18,10 @@ import {
   getSwapTwapRetainedAllowance,
   getSwapTwapTradeAgainPrefill,
   isSwapTwapOrderEnded,
+  normalizeSwapTwapCowEventId,
   parseSwapTwapQuote,
+  parseTwapOrderToken,
+  sanitizeSwapTwapLogoUri,
   shouldListSwapTwapOrder,
   validateSwapTwapForm,
 } from './swapTwapUtils';
@@ -785,5 +788,72 @@ describe('swapTwapUtils', () => {
         everActiveOnChain: true,
       }),
     ).toBe(true);
+  });
+
+  test('normalizes CoW TWAP event IDs strictly', () => {
+    const valid = '1'.repeat(75);
+    expect(normalizeSwapTwapCowEventId(valid)).toBe(valid);
+    expect(normalizeSwapTwapCowEventId('1'.repeat(60))).toBe('1'.repeat(60));
+    expect(normalizeSwapTwapCowEventId('1'.repeat(78))).toBe('1'.repeat(78));
+    for (const invalid of [
+      undefined,
+      null,
+      123,
+      '',
+      '1'.repeat(59),
+      '1'.repeat(79),
+      '../orders/1',
+      `1${'0'.repeat(65)}a`,
+      ` ${'1'.repeat(70)}`,
+    ]) {
+      expect(normalizeSwapTwapCowEventId(invalid)).toBeUndefined();
+    }
+  });
+
+  test('allows only OneKey HTTPS asset hosts for TWAP token logos', () => {
+    for (const valid of [
+      'https://uni.onekey-asset.com/static/logo/eth.png',
+      'https://common.onekey-asset.com/token/evm-1/0x0.png',
+      'https://onekey-asset.com/icon.png',
+      'https://app-assets.onekey.so/token/usdc.png',
+      'https://onekey.so/logo.png',
+      'https://onekey.243096.com/logo.png',
+      'https://devs.243096.com/logo.png',
+    ]) {
+      expect(sanitizeSwapTwapLogoUri(valid)).toBe(valid);
+    }
+
+    for (const invalid of [
+      undefined,
+      null,
+      123,
+      '',
+      'local-weth',
+      'http://uni.onekey-asset.com/eth.png',
+      'data:image/png;base64,AAAA',
+      ['javascript', 'alert(1)'].join(':'),
+      'file:///etc/passwd',
+      'https://evil.example/track.png',
+      'https://evilonekey-asset.com/icon.png',
+      'https://uni.onekey-asset.com.evil.com/icon.png',
+      'https://uni.onekey-asset.com:8443/icon.png',
+      'https://user:pass@uni.onekey-asset.com/icon.png',
+      'https://uni.onekey-asset.com@evil.example/icon.png',
+      'https://evil.com\\uni.onekey-asset.com/icon.png',
+      'https://uni.onekey-asset.com%2fevil.com/icon.png',
+      'https://uni.onekey-asset.com/icon.png\n',
+      `https://uni.onekey-asset.com/${'a'.repeat(2100)}.png`,
+    ]) {
+      expect(sanitizeSwapTwapLogoUri(invalid)).toBeUndefined();
+    }
+
+    const parsed = parseTwapOrderToken({
+      networkId: 'evm--1',
+      contractAddress: '0x01',
+      symbol: 'WETH',
+      decimals: 18,
+      logoURI: 'https://evil.example/track.png',
+    });
+    expect(parsed?.logoURI).toBeUndefined();
   });
 });

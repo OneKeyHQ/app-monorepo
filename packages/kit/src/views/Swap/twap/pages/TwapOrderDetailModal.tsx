@@ -702,14 +702,7 @@ function TwapOrderDetailContent({
             order={order}
             state={effectiveState}
             variant="detail"
-            networkAction={
-              <TwapOrderExplorerButton
-                key={order.id}
-                order={order}
-                isFocused={isFocused}
-                isEnded={isEnded}
-              />
-            }
+            networkAction={<TwapOrderExplorerButton order={order} />}
           />
         </YStack>
 

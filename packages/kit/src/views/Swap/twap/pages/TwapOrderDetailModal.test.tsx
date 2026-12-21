@@ -476,9 +476,6 @@ describe('TWAP order details', () => {
     hash: `0x${'b'.repeat(64)}`,
     txHash: `0x${'a'.repeat(64)}`,
   };
-  const cowResponse = (items: (typeof cowEvent)[]) => ({
-    data: { data: { programmaticOrders: { items } } },
-  });
   const explorerButton = () =>
     screen.getByRole('button', {
       name: ETranslations.global_view_in_blockchain_explorer,
@@ -487,14 +484,13 @@ describe('TWAP order details', () => {
   it.each([ESwapTwapOrderStatus.OPEN, ESwapTwapOrderStatus.PARTIALLY_FILLED])(
     'shows executed amounts in the header and a reversible average below progress for %s orders',
     async (status) => {
-      const lookup = jest
-        .spyOn(axios, 'post')
-        .mockResolvedValueOnce(cowResponse([cowEvent]));
+      const lookup = jest.spyOn(axios, 'post');
       const isOpen = status === ESwapTwapOrderStatus.OPEN;
       const order = {
         ...mockOrder,
         createTxId: cowEvent.txHash,
         cowTwapHash: cowEvent.hash,
+        cowEventId: cowEvent.eventId,
         fromToken: { ...mockOrder.fromToken, symbol: 'WETH', decimals: 18 },
         fromTokenAmount: '0.004',
         numberOfParts: 2,
@@ -611,28 +607,18 @@ describe('TWAP order details', () => {
 
       expect(openUrlExternal).not.toHaveBeenCalled();
       fireEvent.click(explorerButton());
-      expect(lookup).toHaveBeenCalledTimes(1);
-      expect(lookup).toHaveBeenCalledWith(
-        'https://programmatic-orders.cow.fi/',
-        expect.objectContaining({
-          variables: {
-            chainId: 1,
-            hash: cowEvent.hash,
-            txHash: cowEvent.txHash,
-          },
-        }),
-        expect.anything(),
-      );
+      expect(lookup).not.toHaveBeenCalled();
       expect(openUrlExternal).toHaveBeenCalledWith(
         `https://explorer.cow.fi/twap/${cowEvent.eventId}`,
       );
     },
   );
 
-  async function renderExplorerOrder() {
+  async function renderExplorerOrder(cowEventId?: string) {
     mockSnapshot = {
       ...mockOrder,
       createTxId: cowEvent.txHash,
+      cowEventId,
       lastState: {
         ...confirmedSchedule(mockOrder),
         singleOrderHash: cowEvent.hash,
@@ -644,57 +630,42 @@ describe('TWAP order details', () => {
     });
   }
 
-  it('recovers an unindexed link without restarting on each order poll', async () => {
-    const lookup = jest
-      .spyOn(axios, 'post')
-      .mockResolvedValueOnce(cowResponse([]))
-      .mockResolvedValueOnce(cowResponse([cowEvent]));
+  it('keeps the explorer link hidden without querying CoW until the order service supplies cowEventId', async () => {
+    const lookup = jest.spyOn(axios, 'post');
     await renderExplorerOrder();
-    mockSnapshot = {
-      ...mockSnapshot,
-      everActiveOnChain: true,
-      lastStateUpdatedAt: Date.now(),
-    };
-    await poll();
-    expect(lookup).toHaveBeenCalledTimes(1);
-    expect(Toast.error).not.toHaveBeenCalled();
-    await poll();
-    expect(lookup).toHaveBeenCalledTimes(2);
-    expect(explorerButton()).toBeTruthy();
-    expect(openUrlExternal).not.toHaveBeenCalled();
-  });
-
-  it('reuses the link across polls and hides it while a changed transaction is resolved', async () => {
-    const next = Promise.withResolvers<ReturnType<typeof cowResponse>>();
-    const lookup = jest
-      .spyOn(axios, 'post')
-      .mockResolvedValueOnce(cowResponse([cowEvent]))
-      .mockReturnValueOnce(next.promise);
-    await renderExplorerOrder();
-    await poll();
-    expect(lookup).toHaveBeenCalledTimes(1);
-    expect(explorerButton()).toBeTruthy();
-
-    const updated = {
-      ...cowEvent,
-      txHash: `0x${'c'.repeat(64)}`,
-      eventId: '2'.repeat(75),
-    };
-    mockSnapshot = { ...mockSnapshot, createTxId: updated.txHash };
-    await poll();
-    expect(lookup).toHaveBeenCalledTimes(2);
+    expect(lookup).not.toHaveBeenCalled();
     expect(
       screen.queryByRole('button', {
         name: ETranslations.global_view_in_blockchain_explorer,
       }),
     ).toBeNull();
-    await act(async () => {
-      next.resolve(cowResponse([updated]));
-    });
+
+    mockSnapshot = {
+      ...mockSnapshot,
+      cowEventId: cowEvent.eventId,
+      everActiveOnChain: true,
+      lastStateUpdatedAt: Date.now(),
+    };
+    await poll();
+    expect(lookup).not.toHaveBeenCalled();
+    expect(Toast.error).not.toHaveBeenCalled();
+    expect(explorerButton()).toBeTruthy();
+    expect(openUrlExternal).not.toHaveBeenCalled();
+  });
+
+  it('updates the explorer destination when the refreshed order supplies a new cowEventId', async () => {
+    const lookup = jest.spyOn(axios, 'post');
+    await renderExplorerOrder(cowEvent.eventId);
+    expect(explorerButton()).toBeTruthy();
+
+    const updatedEventId = '2'.repeat(75);
+    mockSnapshot = { ...mockSnapshot, cowEventId: updatedEventId };
+    await poll();
+    expect(lookup).not.toHaveBeenCalled();
     expect(openUrlExternal).not.toHaveBeenCalled();
     fireEvent.click(explorerButton());
     expect(openUrlExternal).toHaveBeenCalledWith(
-      `https://explorer.cow.fi/twap/${updated.eventId}`,
+      `https://explorer.cow.fi/twap/${updatedEventId}`,
     );
   });
 
