@@ -4425,56 +4425,100 @@ class ServicePrimeCloudSync extends ServiceBase {
     withWriteLock?: <T>(fn: () => Promise<T>) => Promise<T>;
   }) {
     const db = this.backgroundApi?.localDb ?? localDb;
-    if (typeof db.removeCloudSyncPoolItems !== 'function') return;
     const activePwdHash = cloudSyncItemBuilder.getPwdHash(syncCredential);
     const { items: poolItems } = await this.getAllLocalSyncItems();
     if (!isCurrent()) return;
-    const knownAccountSyncKeys = await this.collectKnownLocalAccountSyncKeys(
-      db,
-      poolItems,
-    );
-    if (!isCurrent()) return;
-    const legacyScatteredPrefix = `${EPrimeCloudSyncDataType.Account} >> ${PUBLIC_ACCOUNT_SNAPSHOT_PREFIX}`;
-    const obsoleteKeys: string[] = [];
-    for (const row of poolItems) {
-      if (
-        !row.serverUploaded ||
-        row.pendingPublicAccountDeletionAt ||
-        isInactiveHardwareWalletAccount(row, activePwdHash) ||
-        (row.pwdHash && activePwdHash && row.pwdHash !== activePwdHash)
-      ) {
-        continue;
-      }
-      if (
-        row.dataType === EPrimeCloudSyncDataType.QrWallet ||
-        row.dataType === EPrimeCloudSyncDataType.IndexedAccount
-      ) {
-        obsoleteKeys.push(row.id);
-        continue;
-      }
-      if (row.dataType === EPrimeCloudSyncDataType.Account) {
-        const isLegacyRawKey =
-          row.rawKey?.startsWith(legacyScatteredPrefix) &&
-          !row.rawKey.startsWith(WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX);
-        const isUnownedEmptyRawKey =
-          !row.rawKey &&
-          !row.localSceneUpdated &&
-          Boolean(knownAccountSyncKeys) &&
-          !knownAccountSyncKeys?.has(row.id);
-        if (isLegacyRawKey || isUnownedEmptyRawKey) {
+    const removedKeySet = new Set<string>();
+    if (typeof db.removeCloudSyncPoolItems === 'function') {
+      const knownAccountSyncKeys = await this.collectKnownLocalAccountSyncKeys(
+        db,
+        poolItems,
+      );
+      if (!isCurrent()) return;
+      const legacyScatteredPrefix = `${EPrimeCloudSyncDataType.Account} >> ${PUBLIC_ACCOUNT_SNAPSHOT_PREFIX}`;
+      const obsoleteKeys: string[] = [];
+      for (const row of poolItems) {
+        if (
+          !row.serverUploaded ||
+          row.pendingPublicAccountDeletionAt ||
+          isInactiveHardwareWalletAccount(row, activePwdHash) ||
+          (row.pwdHash && activePwdHash && row.pwdHash !== activePwdHash)
+        ) {
+          continue;
+        }
+        if (
+          row.dataType === EPrimeCloudSyncDataType.QrWallet ||
+          row.dataType === EPrimeCloudSyncDataType.IndexedAccount
+        ) {
           obsoleteKeys.push(row.id);
+          continue;
+        }
+        if (row.dataType === EPrimeCloudSyncDataType.Account) {
+          const isLegacyRawKey =
+            row.rawKey?.startsWith(legacyScatteredPrefix) &&
+            !row.rawKey.startsWith(WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX);
+          const isUnownedEmptyRawKey =
+            !row.rawKey &&
+            !row.localSceneUpdated &&
+            Boolean(knownAccountSyncKeys) &&
+            !knownAccountSyncKeys?.has(row.id);
+          if (isLegacyRawKey || isUnownedEmptyRawKey) {
+            obsoleteKeys.push(row.id);
+          }
+        }
+      }
+      if (obsoleteKeys.length && isCurrent()) {
+        let removed = false;
+        const removeObsolete = async () => {
+          try {
+            await db.removeCloudSyncPoolItems({ keys: obsoleteKeys });
+            removed = true;
+          } catch (error) {
+            errorUtils.autoPrintErrorIgnore(error);
+          }
+        };
+        if (withWriteLock) {
+          await withWriteLock(removeObsolete);
+        } else {
+          await removeObsolete();
+        }
+        if (removed) {
+          for (const key of obsoleteKeys) {
+            removedKeySet.add(key);
+          }
         }
       }
     }
-    if (!obsoleteKeys.length || !isCurrent()) return;
-    const removeObsolete = () =>
-      db
-        .removeCloudSyncPoolItems({ keys: obsoleteKeys })
-        .catch((error) => errorUtils.autoPrintErrorIgnore(error));
-    if (withWriteLock) {
-      await withWriteLock(removeObsolete);
-    } else {
-      await removeObsolete();
+    if (!activePwdHash || !isCurrent()) return;
+    const storedIssues = await simpleDb.cloudSyncAccountIssues
+      ?.getRawData?.()
+      .catch(() => null);
+    if (
+      !isCurrent() ||
+      !storedIssues ||
+      storedIssues.spaceId !== activePwdHash ||
+      !storedIssues.issues
+    ) {
+      return;
+    }
+    const remainingAccountIds = new Set<string>();
+    for (const row of poolItems) {
+      if (
+        row.dataType === EPrimeCloudSyncDataType.Account &&
+        (!row.pwdHash || row.pwdHash === activePwdHash) &&
+        !removedKeySet.has(row.id)
+      ) {
+        remainingAccountIds.add(row.id);
+      }
+    }
+    const staleIssueIds = Object.keys(storedIssues.issues).filter(
+      (id) => !remainingAccountIds.has(id),
+    );
+    if (staleIssueIds.length && isCurrent()) {
+      await this.publishPublicAccountSnapshotStatus({
+        syncCredential,
+        updates: staleIssueIds.map((id) => ({ id })),
+      });
     }
   }
 

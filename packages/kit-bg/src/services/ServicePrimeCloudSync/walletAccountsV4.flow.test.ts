@@ -3,6 +3,8 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type { ICloudSyncCredential } from '@onekeyhq/shared/types/prime/primeCloudSyncTypes';
 import type { ICloudPublicAccountSnapshot } from '@onekeyhq/shared/types/prime/publicAccountSnapshot';
 
+import simpleDb from '../../dbs/simple/simpleDb';
+
 import { CloudSyncFlowManagerAccount } from './CloudSyncFlowManager/CloudSyncFlowManagerAccount';
 import cloudSyncItemBuilder from './cloudSyncItemBuilder';
 import { withPublicAccountCreationContext } from './publicAccountCreationContext';
@@ -786,5 +788,169 @@ describe('wallet-accounts-v4 integration', () => {
       fakeService.syncManagers.account.isEligibleWalletForV4Sync,
     ).toHaveBeenCalledTimes(1);
     expect(cleanupSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears needsUpdate issues for removed unowned legacy/v4 items and already-orphaned IDs while preserving live pool issues', async () => {
+    const pwdHash = TEST_CREDENTIAL.keylessCredential?.pwdHash ?? '';
+    const unownedStaleRow = {
+      id: 'unowned-v4-downloaded-by-6-8',
+      dataType: EPrimeCloudSyncDataType.Account,
+      rawKey: '',
+      data: 'cipher-unowned',
+      rawData: '',
+      dataTime: 1000,
+      pwdHash,
+      serverUploaded: true,
+      localSceneUpdated: false,
+      isDeleted: false,
+    } as unknown as IDBCloudSyncItem;
+    const liveOwnedRow = {
+      id: 'live-owned-account-key',
+      dataType: EPrimeCloudSyncDataType.Account,
+      rawKey: 'Account >> public-account:wallet-accounts-v4:hd:abc',
+      data: 'cipher-live',
+      rawData: '',
+      dataTime: 2000,
+      pwdHash,
+      serverUploaded: true,
+      localSceneUpdated: false,
+      isDeleted: false,
+    } as unknown as IDBCloudSyncItem;
+
+    const getIssuesSpy = jest
+      .spyOn(simpleDb, 'cloudSyncAccountIssues', 'get')
+      .mockReturnValue({
+        getRawData: jest.fn(async () => ({
+          spaceId: pwdHash,
+          issues: {
+            [unownedStaleRow.id]: 'needsUpdate',
+            'already-removed-orphan-id': 'needsUpdate',
+            [liveOwnedRow.id]: 'pending',
+          },
+        })),
+      } as unknown as typeof simpleDb.cloudSyncAccountIssues);
+    const removeCloudSyncPoolItems = jest.fn(async () => undefined);
+    const publishPublicAccountSnapshotStatus = jest.fn(
+      async (_params: {
+        syncCredential: ICloudSyncCredential;
+        updates: { id: string; issue?: string }[];
+      }) => undefined,
+    );
+    const fakeService = {
+      backgroundApi: {
+        localDb: {
+          removeCloudSyncPoolItems,
+        },
+      },
+      getAllLocalSyncItems: jest.fn(async () => ({
+        items: [unownedStaleRow, liveOwnedRow],
+      })),
+      collectKnownLocalAccountSyncKeys: jest.fn(
+        async () => new Set<string>([liveOwnedRow.id]),
+      ),
+      publishPublicAccountSnapshotStatus,
+    };
+
+    try {
+      await (
+        ServicePrimeCloudSync.prototype as unknown as {
+          cleanupLegacyScatteredLocalPoolItems: (params: {
+            syncCredential: ICloudSyncCredential;
+            isCurrent: () => boolean;
+          }) => Promise<void>;
+        }
+      ).cleanupLegacyScatteredLocalPoolItems.call(fakeService, {
+        syncCredential: TEST_CREDENTIAL,
+        isCurrent: () => true,
+      });
+
+      expect(removeCloudSyncPoolItems).toHaveBeenCalledWith({
+        keys: [unownedStaleRow.id],
+      });
+      expect(publishPublicAccountSnapshotStatus).toHaveBeenCalledTimes(1);
+      expect(publishPublicAccountSnapshotStatus).toHaveBeenCalledWith({
+        syncCredential: TEST_CREDENTIAL,
+        updates: expect.arrayContaining([
+          { id: unownedStaleRow.id },
+          { id: 'already-removed-orphan-id' },
+        ]),
+      });
+      const updatesArg =
+        publishPublicAccountSnapshotStatus.mock.calls[0]?.[0]?.updates;
+      expect(updatesArg).toHaveLength(2);
+    } finally {
+      getIssuesSpy.mockRestore();
+    }
+  });
+
+  it('retains needsUpdate issue if removeCloudSyncPoolItems fails, while still clearing already-orphaned IDs', async () => {
+    const pwdHash = TEST_CREDENTIAL.keylessCredential?.pwdHash ?? '';
+    const unownedStaleRow = {
+      id: 'unowned-failed-remove',
+      dataType: EPrimeCloudSyncDataType.Account,
+      rawKey: '',
+      data: 'cipher-unowned',
+      rawData: '',
+      dataTime: 1000,
+      pwdHash,
+      serverUploaded: true,
+      localSceneUpdated: false,
+      isDeleted: false,
+    } as unknown as IDBCloudSyncItem;
+
+    const getIssuesSpy = jest
+      .spyOn(simpleDb, 'cloudSyncAccountIssues', 'get')
+      .mockReturnValue({
+        getRawData: jest.fn(async () => ({
+          spaceId: pwdHash,
+          issues: {
+            [unownedStaleRow.id]: 'needsUpdate',
+            'orphan-from-previous-run': 'needsUpdate',
+          },
+        })),
+      } as unknown as typeof simpleDb.cloudSyncAccountIssues);
+    const removeCloudSyncPoolItems = jest.fn(async () => {
+      throw new OneKeyLocalError('db write failed');
+    });
+    const publishPublicAccountSnapshotStatus = jest.fn(
+      async (_params: {
+        syncCredential: ICloudSyncCredential;
+        updates: { id: string; issue?: string }[];
+      }) => undefined,
+    );
+    const fakeService = {
+      backgroundApi: {
+        localDb: {
+          removeCloudSyncPoolItems,
+        },
+      },
+      getAllLocalSyncItems: jest.fn(async () => ({
+        items: [unownedStaleRow],
+      })),
+      collectKnownLocalAccountSyncKeys: jest.fn(async () => new Set<string>()),
+      publishPublicAccountSnapshotStatus,
+    };
+
+    try {
+      await (
+        ServicePrimeCloudSync.prototype as unknown as {
+          cleanupLegacyScatteredLocalPoolItems: (params: {
+            syncCredential: ICloudSyncCredential;
+            isCurrent: () => boolean;
+          }) => Promise<void>;
+        }
+      ).cleanupLegacyScatteredLocalPoolItems.call(fakeService, {
+        syncCredential: TEST_CREDENTIAL,
+        isCurrent: () => true,
+      });
+
+      expect(publishPublicAccountSnapshotStatus).toHaveBeenCalledTimes(1);
+      expect(publishPublicAccountSnapshotStatus).toHaveBeenCalledWith({
+        syncCredential: TEST_CREDENTIAL,
+        updates: [{ id: 'orphan-from-previous-run' }],
+      });
+    } finally {
+      getIssuesSpy.mockRestore();
+    }
   });
 });
