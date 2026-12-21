@@ -33,7 +33,7 @@ export function useAmountInput({
     (text: string) => {
       const value = fillLeadingZero(text);
       if (!validateAmountInputForStaking(value, decimals)) {
-        return;
+        return false;
       }
 
       const valueBN = new BigNumber(value);
@@ -41,7 +41,7 @@ export function useAmountInput({
         if (value === '') {
           setAmountValue('');
         }
-        return;
+        return value === '';
       }
 
       const isOverflowDecimals = Boolean(
@@ -50,10 +50,11 @@ export function useAmountInput({
         countDecimalPlaces(value) > decimals,
       );
       if (isOverflowDecimals) {
-        return;
+        return false;
       }
 
       setAmountValue(value);
+      return true;
     },
     [decimals, setAmountValue],
   );
