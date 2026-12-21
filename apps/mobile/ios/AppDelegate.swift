@@ -71,6 +71,25 @@ private enum NitroModuleBridge {
     guard cls.responds(to: selector) else { return nil }
     return cls.perform(selector)?.takeUnretainedValue() as? String
   }
+
+  // OneKeyRangeDownloaderBackgroundBridge is @objc(OneKeyRangeDownloaderBackgroundBridge)
+  // in ReactNativeRangeDownloader. Reconnecting the background URLSession and invoking the
+  // system completionHandler are owned by the SDK; AppDelegate performs no disk handling,
+  // JS host boot, or protected-data logging here.
+  static func handleRangeDownloaderBackgroundSession(
+    _ identifier: String,
+    completionHandler: @escaping () -> Void
+  ) -> Bool {
+    guard let cls = NSClassFromString("OneKeyRangeDownloaderBackgroundBridge") as? NSObject.Type else {
+      return false
+    }
+    let selector = NSSelectorFromString("handleBackgroundSession:completionHandler:")
+    guard cls.responds(to: selector) else {
+      return false
+    }
+    let completionBlock: @convention(block) () -> Void = completionHandler
+    return (cls.perform(selector, with: identifier, with: completionBlock)?.takeUnretainedValue() as? NSNumber)?.boolValue ?? false
+  }
 }
 
 private enum BackgroundThreadBridge {
@@ -513,16 +532,24 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
   }
 
   // Background URLSession events (concurrent/background downloads).
-  // Posted under a generic name (RangeDownloaderBackgroundEvents) so any number
-  // of channels route through one notification; the
-  // shared range-downloader filters by its own session identifier prefix (and
-  // still recognizes the legacy identifier prefix for in-flight downloads that
-  // span an app update).
+  // Try the direct SDK bridge before the protected-data deferral guard so
+  // cold/pre-unlock background URLSession wakeups are reconnected and completed
+  // by the range-downloader SDK itself (SDK-owned reconnect/callback; no disk
+  // handling, JS host boot, or protected-data logging here).
+  // If the bridge is missing (legacy native SDK) or does not own the session
+  // identifier, fall back to the existing protected-data deferral guard and
+  // RangeDownloaderBackgroundEvents notification path.
   override func application(
     _ application: UIApplication,
     handleEventsForBackgroundURLSession identifier: String,
     completionHandler: @escaping () -> Void
   ) {
+    if NitroModuleBridge.handleRangeDownloaderBackgroundSession(
+      identifier,
+      completionHandler: completionHandler
+    ) {
+      return
+    }
     guard !isLaunchDeferredForProtectedData else {
       completionHandler()
       return

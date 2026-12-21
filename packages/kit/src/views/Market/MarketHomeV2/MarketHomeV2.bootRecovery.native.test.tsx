@@ -17,6 +17,8 @@ const mockState: {
   routeName: string;
   isBannerPending: boolean;
   lazyContainerMounted: boolean;
+  windowControlsOffset: number;
+  travelModeProfileKind: 'standard' | 'travel-mode';
   nativeModules: { OneKeyBootRecovery?: Record<string, jest.Mock> };
   appStateListeners: Set<(state: string) => void>;
   outerMarketPageOnLayout:
@@ -31,6 +33,8 @@ const mockState: {
   routeName: ETabMarketRoutes.TabMarket,
   isBannerPending: false,
   lazyContainerMounted: true,
+  windowControlsOffset: 0,
+  travelModeProfileKind: 'standard',
   nativeModules: {},
   appStateListeners: new Set(),
   outerMarketPageOnLayout: undefined,
@@ -166,7 +170,17 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
 }));
 
 jest.mock('@onekeyhq/shared/src/modules/WindowControlsInsets', () => ({
-  useWindowControlsLeadingOffset: () => 0,
+  useWindowControlsLeadingOffset: () => mockState.windowControlsOffset,
+}));
+
+const mockGetRuntimeEnvironmentSync = jest.fn(() => ({
+  profile: { kind: mockState.travelModeProfileKind },
+}));
+
+jest.mock('@onekeyhq/shared/src/travelMode', () => ({
+  travelModeManager: {
+    getRuntimeEnvironmentSync: () => mockGetRuntimeEnvironmentSync(),
+  },
 }));
 
 jest.mock('@onekeyhq/shared/src/performance/init', () => ({
@@ -195,7 +209,9 @@ jest.mock('../../../components/TabPageHeader/headerLayout', () => ({
 jest.mock(
   '../../../components/TabPageHeader/LegacyUniversalSearchInput',
   () => ({
-    LegacyUniversalSearchInput: () => null,
+    LegacyUniversalSearchInput: () => (
+      <div data-testid="market-legacy-universal-search-input" />
+    ),
   }),
 );
 
@@ -292,11 +308,14 @@ describe('MarketHomeV2 iPad tab-layout iOS boot recovery readiness', () => {
     mockState.routeName = ETabMarketRoutes.TabMarket;
     mockState.isBannerPending = false;
     mockState.lazyContainerMounted = true;
+    mockState.windowControlsOffset = 0;
+    mockState.travelModeProfileKind = 'standard';
     mockState.nativeModules = {};
     mockState.appStateListeners.clear();
     mockState.outerMarketPageOnLayout = undefined;
     mockState.lastMarketPageOnLayout = undefined;
     mockAddAppStateListener.mockClear();
+    mockGetRuntimeEnvironmentSync.mockClear();
   });
 
   it('reports readiness for focused iPad Market list on positive layout and revokes when hidden or replaced by detail', async () => {
@@ -392,20 +411,24 @@ describe('MarketHomeV2 iPad tab-layout iOS boot recovery readiness', () => {
     // Phone / non-tab-layout uses Page (BasicPage) instead.
     mockState.isFocused = true;
     mockState.lastMarketPageOnLayout = undefined;
+    mockGetRuntimeEnvironmentSync.mockClear();
     const phone = render(<MarketHomeV2 />);
     expect(mockState.lastMarketPageOnLayout).toBeUndefined();
+    expect(mockGetRuntimeEnvironmentSync).not.toHaveBeenCalled();
     expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
     phone.unmount();
 
     // Android even with isInTabLayout=true does not attach iOS boot recovery.
     mockState.platformOS = 'android';
     mockState.lastMarketPageOnLayout = undefined;
+    mockGetRuntimeEnvironmentSync.mockClear();
     render(<MarketHomeV2 isInTabLayout />);
     expect(mockState.lastMarketPageOnLayout).toBeUndefined();
+    expect(mockGetRuntimeEnvironmentSync).not.toHaveBeenCalled();
     expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
   });
 
-  it('waits until loading finishes and lazy container mounts loaded content before reporting readiness', async () => {
+  it('reports readiness on visible loading search row (collapsible and pinned) and stays unready without mounted actionable search', async () => {
     const iosMod = {
       markMainUIReady: jest.fn(async () => true),
       markMainUIReadyWithToken: jest.fn<
@@ -419,24 +442,80 @@ describe('MarketHomeV2 iPad tab-layout iOS boot recovery readiness', () => {
     };
     mockState.nativeModules = { OneKeyBootRecovery: iosMod };
 
-    // While banner is still loading, outer YStack has no onLayout and loaded content is not mounted.
+    // Loading with LazyPageContainer unmounted (no search mounted): outer shell & spacer have no onLayout.
     mockState.isBannerPending = true;
-    const { rerender, unmount } = render(<MarketHomeV2 isInTabLayout />);
+    mockState.lazyContainerMounted = false;
+    const { rerender, unmount, queryByTestId } = render(
+      <MarketHomeV2 isInTabLayout />,
+    );
     await act(async () => {
       await Promise.resolve();
     });
+    expect(queryByTestId('market-legacy-universal-search-input')).toBeNull();
     expect(mockState.outerMarketPageOnLayout).toBeUndefined();
     expect(mockState.lastMarketPageOnLayout).toBeUndefined();
     expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
 
-    // Even when loading finishes, LazyPageContainer not mounting children prevents reporting.
-    mockState.isBannerPending = false;
-    mockState.lazyContainerMounted = false;
+    // Once LazyPageContainer mounts the collapsible search row while still loading, positive layout reports ready.
+    mockState.lazyContainerMounted = true;
     rerender(<MarketHomeV2 isInTabLayout />);
-    expect(mockState.lastMarketPageOnLayout).toBeUndefined();
-    expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(
+      queryByTestId('market-legacy-universal-search-input'),
+    ).not.toBeNull();
+    expect(mockState.outerMarketPageOnLayout).toBeUndefined();
+    expect(typeof mockState.lastMarketPageOnLayout).toBe('function');
+    act(() => {
+      mockState.lastMarketPageOnLayout?.({
+        nativeEvent: { layout: { width: 420, height: 44 } },
+      });
+    });
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+    const collapsibleToken = iosMod.markMainUIReadyWithToken.mock.calls[0][3];
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledWith(
+      11,
+      'MarketHomeTabLayout',
+      true,
+      collapsibleToken,
+    );
 
-    // Once LazyPageContainer mounts the loaded content, positive layout reports readiness.
+    // Covered by detail route revokes loading-search readiness synchronously.
+    mockState.routeName = ETabMarketRoutes.MarketDetailV2;
+    rerender(<MarketHomeV2 isInTabLayout />);
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledWith(11, collapsibleToken);
+
+    // Pinned search row beside iPad window controls also signals while loading.
+    mockState.routeName = ETabMarketRoutes.TabMarket;
+    mockState.windowControlsOffset = 68;
+    mockState.lazyContainerMounted = false;
+    mockState.lastMarketPageOnLayout = undefined;
+    rerender(<MarketHomeV2 isInTabLayout />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(
+      queryByTestId('market-legacy-universal-search-input'),
+    ).not.toBeNull();
+    expect(typeof mockState.lastMarketPageOnLayout).toBe('function');
+    act(() => {
+      mockState.lastMarketPageOnLayout?.({
+        nativeEvent: { layout: { width: 420, height: 52 } },
+      });
+    });
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(2);
+    const pinnedToken = iosMod.markMainUIReadyWithToken.mock.calls[1][3];
+
+    // Travel Mode disables Market search, so loading search row does not report ready.
+    mockState.travelModeProfileKind = 'travel-mode';
+    mockState.lastMarketPageOnLayout = undefined;
+    rerender(<MarketHomeV2 isInTabLayout />);
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledWith(11, pinnedToken);
+    expect(mockState.lastMarketPageOnLayout).toBeUndefined();
+
+    // Once loaded content mounts in Travel Mode, loaded wrapper reports readiness.
+    mockState.isBannerPending = false;
     mockState.lazyContainerMounted = true;
     rerender(<MarketHomeV2 isInTabLayout />);
     await act(async () => {
@@ -448,20 +527,7 @@ describe('MarketHomeV2 iPad tab-layout iOS boot recovery readiness', () => {
         nativeEvent: { layout: { width: 420, height: 800 } },
       });
     });
-    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
-    const token = iosMod.markMainUIReadyWithToken.mock.calls[0][3];
-    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledWith(
-      11,
-      'MarketHomeTabLayout',
-      true,
-      token,
-    );
-
-    // Returning to loading fallback revokes readiness.
-    mockState.isBannerPending = true;
-    rerender(<MarketHomeV2 isInTabLayout />);
-    expect(iosMod.revokeMainUIReady).toHaveBeenCalledTimes(1);
-    expect(iosMod.revokeMainUIReady).toHaveBeenCalledWith(11, token);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(3);
 
     unmount();
   });

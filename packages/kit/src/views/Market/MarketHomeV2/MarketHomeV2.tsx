@@ -30,6 +30,7 @@ import { useWindowControlsLeadingOffset } from '@onekeyhq/shared/src/modules/Win
 import { debugLandingLog } from '@onekeyhq/shared/src/performance/init';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabMarketRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
+import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
 import { AccountSelectorProviderMirror } from '../../../components/AccountSelector';
@@ -381,18 +382,37 @@ function MarketHomeSearchInput() {
   );
 }
 
+function MarketHomeCollapsibleSearchHeader({
+  isInTabLayout,
+  canReport,
+}: {
+  isInTabLayout?: boolean;
+  canReport: boolean;
+}) {
+  const handleBootRecoveryLayout = useIOSBootRecoveryMainUILayout({
+    source: 'MarketHomeTabLayout',
+    enabled: Boolean(isInTabLayout),
+    canReport,
+  });
+
+  return (
+    <YStack
+      bg="$bgApp"
+      height={MARKET_MOBILE_SEARCH_HEADER_HEIGHT}
+      px="$5"
+      width="100%"
+      onLayout={handleBootRecoveryLayout}
+    >
+      <MarketHomeSearchInput />
+    </YStack>
+  );
+}
+
 // The top of the mobile layout's collapsible header, so the search row scrolls
 // away together with the banners. Hoisted to keep the memoized layout's props
 // stable.
 const collapsibleSearchHeader = (
-  <YStack
-    bg="$bgApp"
-    height={MARKET_MOBILE_SEARCH_HEADER_HEIGHT}
-    px="$5"
-    width="100%"
-  >
-    <MarketHomeSearchInput />
-  </YStack>
+  <MarketHomeCollapsibleSearchHeader isInTabLayout={false} canReport={false} />
 );
 
 function MarketHomeTabLayoutReadiness({
@@ -546,8 +566,38 @@ function BaseMarketHome({ isInTabLayout }: { isInTabLayout?: boolean }) {
       getFoldableIPhoneHeaderTop(HEADER_SEARCH_BAR_HEIGHT) || searchTop;
   }
 
+  const isTabLayoutMarketListVisible =
+    isFocused && routeName === ETabMarketRoutes.TabMarket;
+  const isMarketSearchActionable =
+    Boolean(isInTabLayout && platformEnv.isNativeIOS) &&
+    travelModeManager.getRuntimeEnvironmentSync().profile.kind !==
+      'travel-mode';
+  const handlePinnedSearchBootRecoveryLayout = useIOSBootRecoveryMainUILayout({
+    source: 'MarketHomeTabLayout',
+    enabled: Boolean(
+      isInTabLayout && isSearchPinned && isMarketSearchActionable,
+    ),
+    canReport: isTabLayoutMarketListVisible,
+  });
+  const tabLayoutCollapsibleSearchHeader = useMemo(
+    () => (
+      <MarketHomeCollapsibleSearchHeader
+        isInTabLayout={isInTabLayout && isMarketSearchActionable}
+        canReport={isTabLayoutMarketListVisible}
+      />
+    ),
+    [isInTabLayout, isMarketSearchActionable, isTabLayoutMarketListVisible],
+  );
+
   const nativeSearchHeader = isSearchPinned ? (
-    <YStack bg="$bgApp" pt={searchTop} pb="$2" px="$5" width="100%">
+    <YStack
+      bg="$bgApp"
+      pt={searchTop}
+      pb="$2"
+      px="$5"
+      width="100%"
+      onLayout={handlePinnedSearchBootRecoveryLayout}
+    >
       <YStack pl={windowControlsOffset}>
         <MarketHomeSearchInput />
       </YStack>
@@ -557,14 +607,15 @@ function BaseMarketHome({ isInTabLayout }: { isInTabLayout?: boolean }) {
     // is the top of the collapsible header below.
     <YStack bg="$bgApp" height={searchTop} width="100%" />
   );
-  const isTabLayoutMarketListVisible =
-    isFocused && routeName === ETabMarketRoutes.TabMarket;
+  const activeCollapsibleSearchHeader = isInTabLayout
+    ? tabLayoutCollapsibleSearchHeader
+    : collapsibleSearchHeader;
   const layout = (
     <BaseMarketHomeLayout
       freeze={!platformEnv.isNative && !isFocused && !isCoveredByModal}
       searchHeader={
         platformEnv.isNative && !isSearchPinned
-          ? collapsibleSearchHeader
+          ? activeCollapsibleSearchHeader
           : undefined
       }
       isInTabLayout={isInTabLayout}
