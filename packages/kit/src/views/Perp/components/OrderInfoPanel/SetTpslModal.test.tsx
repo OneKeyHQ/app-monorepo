@@ -45,6 +45,31 @@ function mockContainer({ children }: PropsWithChildren) {
   return children;
 }
 
+function mockInput({
+  value,
+  placeholder,
+  onChangeText,
+}: {
+  value: string;
+  placeholder: string;
+  onChangeText: (text: string) => void;
+}) {
+  return (
+    <input
+      value={value}
+      placeholder={placeholder}
+      onChange={(event) => onChangeText(event.target.value)}
+    />
+  );
+}
+
+// Exercise the device keypad even though Jest resolves .web.tsx first.
+jest.mock('@onekeyhq/kit/src/components/AmountInput/KeypadInput', () =>
+  jest.requireActual<
+    typeof import('@onekeyhq/kit/src/components/AmountInput/KeypadInput')
+  >('@onekeyhq/kit/src/components/AmountInput/KeypadInput.tsx'),
+);
+
 jest.mock('react-native', () => ({
   useWindowDimensions: () => ({ height: 800, width: 390 }),
 }));
@@ -92,21 +117,11 @@ jest.mock('@onekeyhq/components', () => ({
       {children}
     </button>
   ),
-  Input: ({
-    value,
-    placeholder,
-    onChangeText,
-  }: {
-    value: string;
-    placeholder: string;
-    onChangeText: (text: string) => void;
-  }) => (
-    <input
-      value={value}
-      placeholder={placeholder}
-      onChange={(event) => onChangeText(event.target.value)}
-    />
-  ),
+  Input: mockInput,
+  Stack: mockContainer,
+  Icon: () => null,
+  getSharedInputStyles: () => ({}),
+  AutoSizeInput: mockInput,
 }));
 jest.mock('@react-navigation/native', () => ({
   useRoute: () => ({ params: mockRoute }),

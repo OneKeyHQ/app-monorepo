@@ -53,7 +53,7 @@ import { useShowPositionShare } from '../../../hooks/useShowPositionShare';
 import { PerpTestIDs } from '../../../testIDs';
 import { PERP_TEXT_ACTION_HOVER_STYLE } from '../../../utils/styleUtils';
 import { PositionLeverageBadge } from '../../PositionLeverageBadge';
-import { showAddPositionDialog } from '../AddPositionModal';
+import { showAddPositionDialog } from '../AddPositionDialog';
 import { showAdjustPositionMarginDialog } from '../AdjustPositionMarginModal';
 import { showClosePositionDialog } from '../ClosePositionModal';
 import { showReversePositionDialog } from '../ReversePositionModal';
