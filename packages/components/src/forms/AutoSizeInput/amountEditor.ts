@@ -243,7 +243,9 @@ function extractAmountFragment(text: string) {
     if (!numberText.includes(',')) return undefined;
     numberText = numberText.slice(1);
   }
-  if (numberText.includes(',')) {
+  // A second mark after the fractional digits is punctuation ("5.25。").
+  // A lone trailing mark ("5。") still inserts the decimal key.
+  if (/[.,。，]\d/.test(numberText)) {
     numberText = numberText.replace(/(\d)[。，]+$/, '$1');
   }
   return numberText;

@@ -370,3 +370,13 @@ it.each(['，', '。'])(
     expect(parseKeypadAmount(`${mark}50`)).toBe('.50');
   },
 );
+
+it('ignores trailing punctuation after a decimal without losing a decimal key', () => {
+  for (const parse of [parseAmountText, parseKeypadAmount]) {
+    expect(parse('5.25。')).toBe('5.25');
+    expect(parse('5。25，')).toBe('5.25');
+    expect(parse('5.25。6')).toBeUndefined();
+    expect(parse('5.25。 6 USDC')).toBeUndefined();
+  }
+  expect(parseKeypadAmount('5。')).toBe('5.');
+});
