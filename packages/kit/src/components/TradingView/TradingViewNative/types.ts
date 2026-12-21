@@ -135,6 +135,11 @@ export interface ITradingViewNativeReferenceLineComponent {
     pending?: ITradingViewNativeReferenceLineAction['type'];
     style: ITradingViewNativeChartLineStyle | 'dotted';
     title: string;
+    /**
+     * Keeps the line's price on the axis in its place and in sight: the
+     * labels of compared symbols stack clear of it, as of the main series'.
+     */
+    reservesPriceLabel?: boolean;
     /** Opt into an outlined label with an optional quantity segment. */
     label?: {
       variant?: 'order';
