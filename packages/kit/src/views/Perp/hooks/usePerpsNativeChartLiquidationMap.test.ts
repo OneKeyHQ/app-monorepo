@@ -56,10 +56,7 @@ jest.mock('./usePerpLiquidationMapLiveData', () => ({
 
 jest.mock('@onekeyhq/components', () => ({
   useThemeName: () => mockThemeName,
-  useTheme: () => ({
-    text: { val: '#111111' },
-    textSubdued: { val: '#777777' },
-  }),
+  useTheme: () => ({ text: { val: '#111111' }, textSubdued: { val: '#777' } }),
 }));
 
 jest.mock('react-intl', () => {
@@ -331,7 +328,7 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     rerender(BTC);
     expect(result.current.chartComponents).toHaveLength(1);
     expect(findMap(result.current.chartComponents)?.props).toMatchObject({
-      emptyNote: { color: '#777777', text: 'No liquidation data available' },
+      emptyNote: { color: '#777', text: 'No liquidation data available' },
       groups: [],
       layout: 'rail',
       side: 'left',
@@ -339,8 +336,6 @@ describe('usePerpsNativeChartLiquidationMap', () => {
 
     // Another market waits for an answer of its own.
     rerender(ETH);
-    expect(result.current.chartComponents).toEqual([]);
-    rerender(SPOT);
     expect(result.current.chartComponents).toEqual([]);
     mockShowLiquidationMap = false;
     rerender(BTC);

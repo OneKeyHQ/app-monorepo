@@ -163,10 +163,9 @@ export function usePerpLiquidationMapLiveData({
       setState({ data: IDLE });
       return undefined;
     }
-    // A hidden chart keeps what its last read came to, a map or none, only
-    // while its coin and endpoint stay the same; otherwise clear stale data
-    // without starting a request or timer. Shown again, the read below runs
-    // only if needed.
+    // A hidden chart keeps its last result only while its coin and endpoint
+    // stay the same; otherwise clear stale data without starting a request or
+    // timer. Shown again, the read below runs only if needed.
     if (!isVisible) {
       setState((current) => {
         if (

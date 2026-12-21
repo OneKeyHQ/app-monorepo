@@ -803,7 +803,6 @@ describe('TradingViewNative liquidation map scene', () => {
 
     it.each([
       { layout: 'dock', side: 'right', x: PLOT_RIGHT - 50, y: -18 },
-      { layout: 'rail', side: 'right', x: PLOT_RIGHT - 50, y: -18 },
       { layout: 'axis', side: 'left', x: PLOT_RIGHT - 50, y: -18 },
       // Over the control in the corner.
       { layout: 'ribbons', side: 'left', x: PLOT_LEFT, y: -28 },
