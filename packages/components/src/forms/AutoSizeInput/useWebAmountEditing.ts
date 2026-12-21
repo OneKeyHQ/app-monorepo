@@ -211,11 +211,16 @@ export function useWebAmountEditing({
       return;
     }
 
-    const edit = (event: Event, action: IAmountEdit, browserValue: string) => {
+    const edit = (
+      event: Event,
+      action: IAmountEdit,
+      browserValue: string,
+      range?: IAmountSelection,
+    ) => {
       const before = snapshot(input);
       const result = editAmount(
         before.value.replace(getAppDecimalSeparator(), '.'),
-        before,
+        range ?? before,
         action,
         {
           maxDecimals,
@@ -235,8 +240,9 @@ export function useWebAmountEditing({
         start: result.caret,
         end: result.caret,
       };
-      if (after.value === before.value) select(input, after);
-      else if (submit({ before, after })) history.managed = true;
+      if (after.value === before.value) {
+        if (before.start !== before.end) select(input, after);
+      } else if (submit({ before, after })) history.managed = true;
     };
     const paste = (event: ClipboardEvent) => {
       if (!event.cancelable || !event.clipboardData) return;
@@ -321,12 +327,21 @@ export function useWebAmountEditing({
         ? inputType
         : undefined;
       history.browser = { before, group };
-      if (inputType === 'deleteContentBackward') {
-        const from = start === end ? Math.max(0, start - 1) : start;
+      if (
+        inputType === 'deleteContentBackward' ||
+        inputType === 'deleteContentForward'
+      ) {
+        // Delete a range in either direction. Undo needs the original caret.
+        const collapsed = start === end;
+        const forward = inputType === 'deleteContentForward';
+        const from = collapsed && !forward ? Math.max(0, start - 1) : start;
+        const to = collapsed && forward ? Math.min(end + 1, text.length) : end;
+        if (from === to) return;
         edit(
           event,
           { key: 'backspace' },
-          text.slice(0, from) + text.slice(end),
+          text.slice(0, from) + text.slice(to),
+          { start: from, end: to },
         );
       } else if (inputType === 'insertText' && event.data?.length === 1) {
         const key = event.data;

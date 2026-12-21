@@ -212,6 +212,8 @@ export function parseAmountText(
 export type IAmountEditOptions = {
   maxDecimals?: number;
   trimExcessZeros?: boolean;
+  // An explicit numeric paste can replace a preset even when its digits match.
+  commitIdenticalPaste?: boolean;
 };
 
 export type IAmountEdit = { key: IAmountKeypadAction } | { paste: string };
@@ -226,7 +228,11 @@ export function editAmount(
   text: string,
   selection: IAmountSelection | undefined,
   edit: IAmountEdit,
-  { maxDecimals, trimExcessZeros }: IAmountEditOptions = {},
+  {
+    maxDecimals,
+    trimExcessZeros,
+    commitIdenticalPaste,
+  }: IAmountEditOptions = {},
 ): IAmountEditResult {
   if ('key' in edit || isAmountDecimalKey(edit.paste)) {
     const key = 'key' in edit ? edit.key : '.';
@@ -264,7 +270,7 @@ export function editAmount(
     Math.max(0, joined.length - suffix.length),
   );
 
-  return text === next
+  return text === next && !(commitIdenticalPaste && /\d/.test(fragment))
     ? { status: 'unchanged', caret }
     : { status: 'accepted', value: next, caret };
 }

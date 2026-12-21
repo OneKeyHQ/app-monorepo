@@ -356,6 +356,38 @@ it.each([
   },
 );
 
+it('commits an explicit Send paste over Max even when the digits stay the same', () => {
+  const { result } = renderHook(() => useAmountEditor('1.23'));
+  const source = () => '1.23';
+  const options = {
+    commitIdenticalPaste: true,
+    maxDecimals: 2,
+    trimExcessZeros: true,
+  };
+  act(() => {
+    result.current.onSelection({ value: source(), start: 0, end: 4 });
+    expect(result.current.applyPaste(source, '1.234', options).status).toBe(
+      'rejected',
+    );
+    expect(result.current.applyPaste(source, '1.2300', options)).toEqual({
+      status: 'accepted',
+      value: '1.23',
+    });
+  });
+  expect(result.current.selection).toEqual({ start: 4, end: 4 });
+  act(() => {
+    expect(result.current.applyPaste(source, ',', options).status).toBe(
+      'unchanged',
+    );
+    result.current.onSelection({ value: source(), start: 0, end: 4 });
+    expect(result.current.applyPaste(source, '1.23', options).status).toBe(
+      'accepted',
+    );
+    result.current.onSelection({ value: source(), start: 0, end: 4 });
+    expect(result.current.applyPaste(source, '1.23').status).toBe('unchanged');
+  });
+});
+
 describe.each(['Send', 'Buy'])('%s native paste', (page) => {
   it.each([
     [1, 1, '9', '1923', 2],

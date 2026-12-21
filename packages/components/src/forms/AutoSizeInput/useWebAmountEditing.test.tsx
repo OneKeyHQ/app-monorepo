@@ -143,6 +143,49 @@ function shortcut(input: HTMLInputElement, key: string) {
   return fireEvent.keyDown(input, { ctrlKey: true, key });
 }
 
+function forwardDelete(input: HTMLInputElement) {
+  return fireEvent(
+    input,
+    new InputEvent('beforeinput', {
+      inputType: 'deleteContentForward',
+      cancelable: true,
+      bubbles: true,
+    }),
+  );
+}
+
+it.each([
+  ['102', 0, 0, '2'],
+  ['12003', 0, 2, '3'],
+  ['0.05', 1, 1, '5'],
+] as const)(
+  'normalizes forward deletion in %s and restores the original selection on undo',
+  (initial, start, end, expected) => {
+    const view = render(<Field initial={initial} />);
+    const input = view.getByRole('textbox') as HTMLInputElement;
+    input.setSelectionRange(start, end);
+    expect(forwardDelete(input)).toBe(false);
+    expect(read(input)).toEqual([expected, 0, 0]);
+    shortcut(input, 'z');
+    expect(read(input)).toEqual([initial, start, end]);
+    shortcut(input, 'y');
+    expect(read(input)).toEqual([expected, 0, 0]);
+  },
+);
+
+it('keeps Delete at the end inert and leaves ordinary forward deletions to the browser', () => {
+  const view = render(<Field initial="102" />);
+  const input = view.getByRole('textbox') as HTMLInputElement;
+  input.setSelectionRange(3, 3);
+  forwardDelete(input);
+  expect(read(input)).toEqual(['102', 3, 3]);
+  input.setSelectionRange(1, 1);
+  expect(forwardDelete(input)).toBe(true);
+  input.select();
+  expect(paste(input, '02')).toBe(false);
+  expect(read(input)).toEqual(['102', 0, 3]);
+});
+
 it('restores a rejected ordinary edit without advancing the selection', () => {
   const view = render(<Field initial="123456789012" refuse />);
   const input = view.getByRole('textbox') as HTMLInputElement;

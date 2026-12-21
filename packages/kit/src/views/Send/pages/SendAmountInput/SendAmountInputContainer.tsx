@@ -5092,6 +5092,8 @@ function SendAmountInputContainer({
           ? amountEditor.applyPaste(readAmount, input.text, {
               maxDecimals: keypadMaxDecimals,
               trimExcessZeros: true,
+              // A pasted amount is fixed. Max would recalculate it at submission.
+              commitIdenticalPaste: true,
             })
           : amountEditor.applyKey(readAmount, input.key, {
               maxDecimals: keypadMaxDecimals,
