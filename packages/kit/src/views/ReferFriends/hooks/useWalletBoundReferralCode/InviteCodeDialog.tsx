@@ -281,7 +281,7 @@ export function InviteCodeDialog({
         });
       } else if (item.status === 'noAddress') {
         description = intl.formatMessage({
-          id: ETranslations.wallet_no_address,
+          id: ETranslations.referral_perks_no_evm__title,
         });
       }
       return {
@@ -388,10 +388,7 @@ export function InviteCodeDialog({
   const selectedEntry = walletsWithStatus?.find(
     (w) => w.wallet.id === selectedWalletId,
   );
-  const walletInfo =
-    (selectedEntry && 'walletInfo' in selectedEntry
-      ? selectedEntry.walletInfo
-      : undefined) ?? fetchedWalletInfo;
+  const walletInfo = selectedEntry?.walletInfo ?? fetchedWalletInfo;
 
   const { navigationToMessageConfirmAsync } = useSignatureConfirm({
     accountId: walletInfo?.accountId ?? '',
@@ -558,7 +555,7 @@ export function InviteCodeDialog({
         {(() => {
           if (isSelectedWalletBound) {
             return (
-              <SizableText size="$bodyMd" color="$textCritical" mt="$1">
+              <SizableText size="$bodyMd" color="$textCritical">
                 {intl.formatMessage({
                   id: ETranslations.referral_already_bound,
                 })}
@@ -567,7 +564,7 @@ export function InviteCodeDialog({
           }
           if (isSelectedWalletNotBindable) {
             return (
-              <SizableText size="$bodyMd" color="$textSubdued" mt="$1">
+              <SizableText size="$bodyMd" color="$textSubdued">
                 {intl.formatMessage({
                   id: ETranslations.referral_not_applicable_desc,
                 })}
@@ -588,7 +585,7 @@ export function InviteCodeDialog({
           }
           if (isSelectedWalletStatusUnknown) {
             return (
-              <SizableText size="$bodyMd" color="$textSubdued" mt="$1">
+              <SizableText size="$bodyMd" color="$textSubdued">
                 {intl.formatMessage({
                   id: ETranslations.global_unknown,
                 })}
@@ -599,11 +596,6 @@ export function InviteCodeDialog({
         })()}
       </YStack>
       <YStack gap="$1.5">
-        <SizableText size="$bodyMdMedium">
-          {intl.formatMessage({
-            id: ETranslations.referral_apply_referral_code_code,
-          })}
-        </SizableText>
         <Form form={form}>
           <Form.Field
             name="referralCode"
@@ -657,7 +649,7 @@ export function InviteCodeDialog({
         showCancelButton={false}
         onConfirm={handleConfirm}
         onConfirmText={intl.formatMessage({
-          id: ETranslations.global_apply,
+          id: ETranslations.referral_apply_referral_code_apply,
         })}
         confirmButtonProps={{
           disabled:

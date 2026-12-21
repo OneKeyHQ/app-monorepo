@@ -35,7 +35,7 @@ jest.mock('@onekeyhq/components', () => ({
     ) : (
       <span>{children}</span>
     ),
-  YStack: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  XStack: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));
 
 jest.mock('@onekeyhq/kit/src/components/AccountSelector', () => ({
@@ -92,7 +92,7 @@ describe('NoEvmAddressHint', () => {
     [
       'Install Ethereum on a Ledger',
       ledger,
-      'hardware_third_party_install_app__title:Ethereum',
+      'hardware_third_party_install_app__title:Ethereum App',
     ],
     ['Create address elsewhere', trezor, 'global.create_address'],
   ])('labels the action %s', (_case, wallet, label) => {

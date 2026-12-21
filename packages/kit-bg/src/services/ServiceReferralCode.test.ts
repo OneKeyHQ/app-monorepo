@@ -2049,6 +2049,23 @@ describe('ServiceReferralCode.getReferralCodeWalletInfo for third-party hardware
     ).resolves.toBeNull();
   });
 
+  // Unchanged for OneKey: its BTC-only firmware still binds the first Taproot.
+  it('keeps the first Taproot address for a OneKey BTC-only wallet', async () => {
+    const { service, backgroundApi } = createLookupService({ id: 'hw-onekey' });
+
+    await expect(
+      service.getReferralCodeWalletInfo({ walletId: 'hw-onekey' }),
+    ).resolves.toEqual({
+      walletId: 'hw-onekey',
+      networkId: 'btc--0',
+      accountId: "hw-onekey--m/86'/0'/0'",
+      address: '0xledger',
+    });
+    expect(backgroundApi.serviceHardware.isBtcOnlyWallet).toHaveBeenCalledWith({
+      walletId: 'hw-onekey',
+    });
+  });
+
   it('returns null for a Trezor hidden wallet', async () => {
     const { service, backgroundApi } = createLookupService({
       id: 'hw-trezor-hidden',

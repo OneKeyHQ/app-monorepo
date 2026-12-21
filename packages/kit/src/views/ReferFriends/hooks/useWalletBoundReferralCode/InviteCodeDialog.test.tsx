@@ -305,7 +305,7 @@ describe('InviteCodeDialog', () => {
     expect(getMockBag().selectProps?.items).toEqual([
       expect.objectContaining({
         value: 'hw-ledger',
-        description: 'wallet.no_address',
+        description: 'referral_perks_no_evm__title',
         disabled: true,
       }),
     ]);

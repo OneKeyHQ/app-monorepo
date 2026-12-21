@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { SizableText, YStack } from '@onekeyhq/components';
+import { SizableText, XStack } from '@onekeyhq/components';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { useAccountSelectorCreateAddress } from '@onekeyhq/kit/src/components/AccountSelector/hooks/useAccountSelectorCreateAddress';
 import { shouldContinueLedgerAutoCreateForCoreAppsCheckResult } from '@onekeyhq/kit/src/provider/Container/ThirdPartyHardwareUiStateContainer/ledgerCoreAppsReadyUtils';
@@ -28,12 +28,12 @@ function NoEvmAddressHintView({ wallet, onCreated }: INoEvmAddressHintProps) {
   const isCreatingRef = useRef(false);
   // Closing the dialog or picking another wallet mid-flow drops the rest.
   const isMountedRef = useRef(true);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
       isMountedRef.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
 
   const onPress = useCallback(async () => {
     if (isCreatingRef.current) return;
@@ -71,18 +71,9 @@ function NoEvmAddressHintView({ wallet, onCreated }: INoEvmAddressHintProps) {
   }, [needsEthereumApp, wallet.id, createAddress, onCreated]);
 
   return (
-    // The action sits on its own line: inline, CJK text breaks inside it.
-    <YStack mt="$1" gap="$1" alignItems="flex-start">
+    <XStack gap="$3" alignItems="center" flexWrap="wrap">
       <SizableText size="$bodyMd" color="$textSubdued">
-        {/* The notice used wherever an address is missing; its empty {path}
-            leaves a stray space, removed here. */}
-        {intl
-          .formatMessage(
-            { id: ETranslations.global_private_key_error },
-            { network: 'EVM', path: '' },
-          )
-          .replace(/\s+(?=[.,。])/g, '')
-          .replace(/\s{2,}/g, ' ')}
+        {intl.formatMessage({ id: ETranslations.referral_perks_no_evm__title })}
       </SizableText>
       <SizableText
         testID="referral-create-evm-address"
@@ -94,11 +85,12 @@ function NoEvmAddressHintView({ wallet, onCreated }: INoEvmAddressHintProps) {
         {needsEthereumApp
           ? intl.formatMessage(
               { id: ETranslations.hardware_third_party_install_app__title },
-              { appName: 'Ethereum' },
+              // Ledger's own name; "Install Ethereum" reads as the coin.
+              { appName: 'Ethereum App' },
             )
           : intl.formatMessage({ id: ETranslations.global_create_address })}
       </SizableText>
-    </YStack>
+    </XStack>
   );
 }
 
