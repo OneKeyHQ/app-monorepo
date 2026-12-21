@@ -43,6 +43,7 @@ type IAutoSizeAmountInputProps = {
   inputTestID?: string;
   maxDecimals?: number;
   trimExcessZeros?: boolean;
+  commitIdenticalPaste?: boolean;
   onChange?: IAutoSizeInputProps['onChangeText'];
   validator?: (value: string) => boolean;
   reversible?: boolean;
@@ -80,6 +81,7 @@ function AutoSizeAmountInputComponent(
     inputTestID,
     maxDecimals,
     trimExcessZeros,
+    commitIdenticalPaste,
     reversible,
     onChange,
     validator,
@@ -121,6 +123,7 @@ function AutoSizeAmountInputComponent(
           validator={validator}
           maxDecimals={maxDecimals}
           trimExcessZeros={trimExcessZeros}
+          commitIdenticalPaste={commitIdenticalPaste}
           maxFontSize={maxFontSizeProp}
           prefix={inputProps?.leftAddOnProps?.label as string | undefined}
           suffix={tokenSymbol}

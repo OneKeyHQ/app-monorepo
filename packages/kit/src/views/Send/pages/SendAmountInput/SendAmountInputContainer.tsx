@@ -5182,6 +5182,7 @@ function SendAmountInputContainer({
           <AutoSizeAmountInput
             inputTestID={SendTestIDs.amountInput}
             ref={amountInputRef}
+            commitIdenticalPaste
             inputAnimation={amountInputAnimation}
             editor={isInAppKeypad ? amountEditor : undefined}
             onExternalInput={

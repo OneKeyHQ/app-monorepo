@@ -83,6 +83,47 @@ function mountEditor(value: string, inputAnimation?: 'typing' | 'instant') {
   return input;
 }
 
+it.each([
+  [false, '9'],
+  [true, '879'],
+])(
+  'selects the opening price until the user moves the caret (moved=%s)',
+  (moved, expected) => {
+    const { result, rerender } = renderHook(
+      (value: string) => useAmountEditor(value, { selectAll: true }),
+      { initialProps: '87' },
+    );
+    const change = jest.fn(() => true);
+    const field = (value: string) => (
+      <Amount
+        editor={result.current}
+        value={value}
+        editable
+        autoSize={false}
+        onKeypadChange={change}
+      />
+    );
+    const view = render(field('87'));
+    expect(mockNativeProps.keypadSelectAllOnEntry).toBe(true);
+    act(() => {
+      if (moved) mockNativeProps.onKeypadSelection?.('87', 2, 2);
+      mockNativeProps.onKeypadInput?.('9', false);
+    });
+    expect(change).toHaveBeenCalledWith(expected);
+    rerender(expected);
+    view.rerender(field(expected));
+    expect(mockNativeProps.keypadSelectAllOnEntry).toBeFalsy();
+  },
+);
+
+it('does not request full selection for an empty price or a normal keypad', () => {
+  const { result } = renderHook(() => useAmountEditor('', { selectAll: true }));
+  renderAmount({ value: '', editor: result.current, editable: true });
+  expect(mockNativeProps.keypadSelectAllOnEntry).toBeFalsy();
+  mountEditor('87');
+  expect(mockNativeProps.keypadSelectAllOnEntry).toBeFalsy();
+});
+
 it('forwards focus and blur for an auto-sized keypad but not a display-only amount', () => {
   const { result } = renderHook(() => useAmountEditor('12'));
   const onFocus = jest.fn();

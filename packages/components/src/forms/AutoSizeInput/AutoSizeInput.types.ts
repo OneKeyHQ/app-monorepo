@@ -18,6 +18,8 @@ export type IAutoSizeInputProps = {
   maxDecimals?: number;
   // Only remove pasted fractional zeros beyond maxDecimals.
   trimExcessZeros?: boolean;
+  // Notify a form when an explicit paste replaces a preset with equal digits.
+  commitIdenticalPaste?: boolean;
   // False keeps fontSize fixed and scrolls long amounts horizontally.
   autoSize?: boolean;
   animated?: boolean;

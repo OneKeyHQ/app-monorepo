@@ -187,6 +187,7 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeFieldProps>(
       fontWeight,
       maxDecimals,
       trimExcessZeros,
+      commitIdenticalPaste,
       fontSize,
       minFontSize,
       availableInlineWidth,
@@ -218,6 +219,7 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeFieldProps>(
       editable,
       maxDecimals,
       trimExcessZeros,
+      commitIdenticalPaste,
       onChangeText,
     });
 

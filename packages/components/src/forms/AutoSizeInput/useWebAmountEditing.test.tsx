@@ -18,11 +18,15 @@ function Field({
   locked = false,
   refuse = false,
   round = false,
+  commitIdenticalPaste,
+  onCommit,
 }: {
   initial: string;
   locked?: boolean;
   refuse?: boolean;
   round?: boolean;
+  commitIdenticalPaste?: boolean;
+  onCommit?: (value: string) => void;
 }) {
   const [value, setValue] = useState(initial);
   const { container, handleText } = useWebAmountEditing({
@@ -30,9 +34,11 @@ function Field({
     editable: !locked,
     maxDecimals: round ? undefined : 2,
     trimExcessZeros: true,
+    commitIdenticalPaste,
     onChangeText(next) {
       const sanitized = sanitizeAmountInputText(next);
       if (refuse || sanitized === undefined) return false;
+      onCommit?.(sanitized);
       setValue(round ? sanitized.replace(/(\.\d\d)\d+$/, '$1') : sanitized);
       return true;
     },
@@ -60,6 +66,64 @@ function paste(input: HTMLInputElement, text: string) {
 function read(input: HTMLInputElement) {
   return [input.value, input.selectionStart, input.selectionEnd];
 }
+
+it('commits an identical Send paste once and keeps undo and redo intact', () => {
+  const onCommit = jest.fn();
+  const view = render(
+    <Field initial="8" commitIdenticalPaste onCommit={onCommit} />,
+  );
+  const input = view.getByRole('textbox') as HTMLInputElement;
+  input.select();
+  paste(input, '1,250');
+  input.select();
+  onCommit.mockClear();
+  expect(paste(input, '1250')).toBe(false);
+  expect(onCommit.mock.calls).toEqual([['1250']]);
+  expect(read(input)).toEqual(['1250', 4, 4]);
+  shortcut(input, 'z');
+  expect(read(input)).toEqual(['8', 0, 1]);
+  input.select();
+  paste(input, '8');
+  shortcut(input, 'y');
+  expect(read(input)).toEqual(['1250', 4, 4]);
+});
+
+it('commits a localized Send replacement but ignores rejected and grouping-only pastes', () => {
+  const previous = appLocale.intl.locale;
+  appLocale.intl.locale = 'de';
+  try {
+    const onCommit = jest.fn();
+    const view = render(
+      <Field initial="1.25" commitIdenticalPaste onCommit={onCommit} />,
+    );
+    const input = view.getByRole('textbox') as HTMLInputElement;
+    input.setSelectionRange(4, 4);
+    paste(input, '.');
+    input.select();
+    paste(input, '1,259');
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(read(input)).toEqual(['1,25', 0, 4]);
+    paste(input, '1,2500');
+    expect(onCommit.mock.calls).toEqual([['1.25']]);
+    expect(read(input)).toEqual(['1,25', 4, 4]);
+  } finally {
+    appLocale.intl.locale = previous;
+  }
+});
+
+it('leaves identical pastes silent by default and keeps rejected replacements selected', () => {
+  const onCommit = jest.fn();
+  const view = render(<Field initial="125" onCommit={onCommit} />);
+  const input = view.getByRole('textbox') as HTMLInputElement;
+  input.select();
+  paste(input, '125');
+  expect(onCommit).not.toHaveBeenCalled();
+  expect(read(input)).toEqual(['125', 3, 3]);
+  view.rerender(<Field initial="125" commitIdenticalPaste refuse />);
+  input.setSelectionRange(1, 2);
+  paste(input, '2');
+  expect(read(input)).toEqual(['125', 1, 2]);
+});
 
 it('undoes and redoes a formatted replacement with its selection', () => {
   const view = render(<Field initial="123" />);

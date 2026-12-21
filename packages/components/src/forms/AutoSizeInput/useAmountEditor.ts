@@ -63,9 +63,12 @@ export function useAmountEditor(
   const blur = useCallback(() => fieldRef.current?.blur(), []);
   // Overlay taps, hardware keys and paste share one accepted value and
   // selection. Either input surface may still be rendering an older amount.
+  const [range, setRange] = useState<ISelection | undefined>(() =>
+    selectAll && value ? { value, start: 0, end: value.length } : undefined,
+  );
   const state = useRef<IEditState>({
     committed: value,
-    selection: selectAll ? { value, start: 0, end: value.length } : undefined,
+    selection: range,
   });
   // Keep callbacks from earlier renders valid until the form replaces
   // the amount. Returning to the same digits must not revive an old callback.
@@ -75,7 +78,6 @@ export function useAmountEditor(
   // Synchronous forms may silently decline an edit by rendering the old
   // value. Keep their last real selection until the next controlled echo.
   const beforeEdit = useRef<ISelection | undefined>(undefined);
-  const [range, setRange] = useState<ISelection>();
   const [revision, setRevision] = useState(0);
   const [decimalSelected, setDecimalSelected] = useState(
     selectAll && value.includes('.'),

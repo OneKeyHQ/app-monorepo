@@ -174,6 +174,7 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
       validator,
       maxDecimals,
       trimExcessZeros,
+      commitIdenticalPaste,
       prefix: currencyLabel,
       suffix: tokenSymbol,
       inlineTextAlignMode,
@@ -385,6 +386,7 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
           height={height}
           maxDecimals={maxDecimals}
           trimExcessZeros={trimExcessZeros}
+          commitIdenticalPaste={commitIdenticalPaste}
           value={autoSizeValue}
           fontSize={fontSize}
           maxFontSize={maxFontSize}

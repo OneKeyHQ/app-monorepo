@@ -282,12 +282,14 @@ it('raises neither the system keyboard nor the iPad shortcut bar', () => {
     intl,
   );
   render(<>{content}</>);
-  expect(inputProps?.editor).toBeDefined();
+  expect(inputProps?.editor?.selection).toEqual({ start: 0, end: 2 });
   expect(inputProps).toMatchObject({
     autoSize: false,
     animated: false,
     autoFocus: true,
   });
+  act(() => pressKey('9'));
+  expect(inputProps?.value).toBe('9');
 });
 
 it.each([

@@ -66,6 +66,7 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeFieldProps>(
       fontWeight,
       maxDecimals,
       trimExcessZeros,
+      commitIdenticalPaste,
       maxFontSize,
       minFontSize,
       inputAnimation,
@@ -138,6 +139,7 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeFieldProps>(
           ? editor.applyPaste(value, input.text, {
               maxDecimals,
               trimExcessZeros,
+              commitIdenticalPaste,
               accept: onKeypadChange,
             })
           : editor.applyKey(value, input.key, {

@@ -106,10 +106,16 @@ export function useWebAmountEditing({
   editable,
   maxDecimals,
   trimExcessZeros,
+  commitIdenticalPaste,
   onChangeText,
 }: Pick<
   IAutoSizeFieldProps,
-  'value' | 'editable' | 'maxDecimals' | 'trimExcessZeros' | 'onChangeText'
+  | 'value'
+  | 'editable'
+  | 'maxDecimals'
+  | 'trimExcessZeros'
+  | 'commitIdenticalPaste'
+  | 'onChangeText'
 >) {
   const container = useRef<HTMLDivElement>(null);
   const edits = useRef<IHistory>({ past: [], future: [] });
@@ -225,13 +231,20 @@ export function useWebAmountEditing({
         {
           maxDecimals,
           trimExcessZeros,
+          commitIdenticalPaste,
         },
       );
       const display =
         result.status === 'accepted'
           ? formatAmountInput(result.value)
           : before.value;
-      if (result.status === 'accepted' && display === browserValue) return;
+      // A browser may skip the input event for an identical replacement.
+      if (
+        result.status === 'accepted' &&
+        display === browserValue &&
+        display !== before.value
+      )
+        return;
       event.preventDefault();
       history.browser = undefined;
       if (result.status === 'rejected' || result.caret === undefined) return;
@@ -241,6 +254,9 @@ export function useWebAmountEditing({
         end: result.caret,
       };
       if (after.value === before.value) {
+        // A preset can become a fixed amount without changing text or history.
+        if (result.status === 'accepted' && onChangeText(display) === false)
+          return;
         if (before.start !== before.end) select(input, after);
       } else if (submit({ before, after })) history.managed = true;
     };

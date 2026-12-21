@@ -57,6 +57,14 @@ export function useAutoSizeKeypad({
   const canEdit = useAmountEditSession(enabled && Boolean(input), reset);
   useLayoutEffect(() => reset, [reset]);
   return {
+    // Native consumes this once on entry. Subsequent taps own the live range.
+    keypadSelectAllOnEntry: Boolean(
+      enabled &&
+      input &&
+      value &&
+      editor?.selection.start === 0 &&
+      editor.selection.end === value.length,
+    ),
     keypadState:
       editor || animation
         ? {
