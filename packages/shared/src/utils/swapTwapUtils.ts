@@ -652,6 +652,50 @@ export function sanitizeSwapTwapLogoUri(value: unknown): string | undefined {
   return parsed.toString();
 }
 
+function sanitizeTwapTokenImageUris<T extends ISwapToken>(token: T): T {
+  if (!isRecord(token)) return token;
+  return {
+    ...token,
+    logoURI: sanitizeSwapTwapLogoUri(token.logoURI),
+    networkLogoURI: sanitizeSwapTwapLogoUri(token.networkLogoURI),
+  };
+}
+
+/**
+ * Strip untrusted image URLs from every token, network, and provider field on
+ * a TWAP order before any view or follow-up flow consumes it.
+ */
+export function sanitizeSwapTwapOrderImageUris(
+  order: ISwapTwapLocalOrder,
+): ISwapTwapLocalOrder {
+  const { lastState } = order;
+  return {
+    ...order,
+    fromToken: sanitizeTwapTokenImageUris(order.fromToken),
+    toToken: sanitizeTwapTokenImageUris(order.toToken),
+    providerLogo: sanitizeSwapTwapLogoUri(order.providerLogo),
+    lastState: lastState
+      ? {
+          ...lastState,
+          fromTokenInfo: lastState.fromTokenInfo
+            ? {
+                ...lastState.fromTokenInfo,
+                logoURI: sanitizeSwapTwapLogoUri(
+                  lastState.fromTokenInfo.logoURI,
+                ),
+              }
+            : undefined,
+          toTokenInfo: lastState.toTokenInfo
+            ? {
+                ...lastState.toTokenInfo,
+                logoURI: sanitizeSwapTwapLogoUri(lastState.toTokenInfo.logoURI),
+              }
+            : undefined,
+        }
+      : undefined,
+  };
+}
+
 /** A listed order's token, or undefined when it cannot be read. */
 export function parseTwapOrderToken(value: unknown): ISwapToken | undefined {
   if (!isRecord(value) || !isValidTokenDecimals(value.decimals)) {
@@ -660,11 +704,10 @@ export function parseTwapOrderToken(value: unknown): ISwapToken | undefined {
   // A native token may come without an address.
   const contractAddress = value.contractAddress ?? '';
   if (typeof contractAddress !== 'string') return undefined;
-  return {
+  return sanitizeTwapTokenImageUris({
     ...(value as unknown as ISwapToken),
     contractAddress,
-    logoURI: sanitizeSwapTwapLogoUri(value.logoURI),
-  };
+  });
 }
 
 function parseToken(value: unknown): ISwapToken | undefined {

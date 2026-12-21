@@ -962,15 +962,46 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     expect(order.toToken).toMatchObject({ symbol: 'ETH', isNative: true });
   });
 
-  it('keeps validated cowEventId and strips untrusted logo URLs from remote TWAP orders', async () => {
+  it('keeps validated cowEventId and strips untrusted image URLs from refreshed and cached TWAP orders', async () => {
     const validEventId = '9'.repeat(75);
     const trustedLogo = 'https://uni.onekey-asset.com/static/logo/usdc.png';
+    const trustedNetworkLogo =
+      'https://uni.onekey-asset.com/static/chain/eth.png';
     const untrustedLogo = 'https://attacker.example/track.png';
     const order = verifiedOrder();
     if (!order.lastState) throw new OneKeyLocalError('missing state');
     const { service, post } = createService([
-      { ...order, cowEventId: validEventId },
+      {
+        ...order,
+        cowEventId: validEventId,
+        providerLogo: untrustedLogo,
+        fromToken: {
+          ...order.fromToken,
+          logoURI: untrustedLogo,
+          networkLogoURI: untrustedLogo,
+        },
+        toToken: {
+          ...order.toToken,
+          logoURI: trustedLogo,
+          networkLogoURI: trustedNetworkLogo,
+        },
+        lastState: {
+          ...order.lastState,
+          fromTokenInfo: {
+            networkId: order.networkId,
+            logoURI: untrustedLogo,
+          },
+        },
+      },
     ]);
+    const [cached] = await service.getTwapOrders(scope);
+    expect(cached.fromToken.logoURI).toBeUndefined();
+    expect(cached.fromToken.networkLogoURI).toBeUndefined();
+    expect(cached.toToken.logoURI).toBe(trustedLogo);
+    expect(cached.toToken.networkLogoURI).toBe(trustedNetworkLogo);
+    expect(cached.providerLogo).toBeUndefined();
+    expect(cached.lastState?.fromTokenInfo?.logoURI).toBeUndefined();
+
     const remote = buildRemoteOrder(order, {
       ...order.lastState,
       cowEventId: '../bad',
@@ -988,8 +1019,16 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
         data: [
           {
             ...remote,
-            fromToken: { ...remote.fromToken, logoURI: untrustedLogo },
-            toToken: { ...remote.toToken, logoURI: trustedLogo },
+            fromToken: {
+              ...remote.fromToken,
+              logoURI: untrustedLogo,
+              networkLogoURI: untrustedLogo,
+            },
+            toToken: {
+              ...remote.toToken,
+              logoURI: trustedLogo,
+              networkLogoURI: trustedNetworkLogo,
+            },
             providerLogo: untrustedLogo,
           },
         ],
@@ -999,7 +1038,9 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     expect(refreshed.cowEventId).toBe(validEventId);
     expect(refreshed.lastState?.cowEventId).toBeUndefined();
     expect(refreshed.fromToken.logoURI).toBeUndefined();
+    expect(refreshed.fromToken.networkLogoURI).toBeUndefined();
     expect(refreshed.toToken.logoURI).toBe(trustedLogo);
+    expect(refreshed.toToken.networkLogoURI).toBe(trustedNetworkLogo);
     expect(refreshed.lastState?.fromTokenInfo?.logoURI).toBeUndefined();
     expect(refreshed.lastState?.toTokenInfo?.logoURI).toBe(trustedLogo);
     expect(refreshed.providerLogo).toBeUndefined();

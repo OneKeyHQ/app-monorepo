@@ -112,7 +112,7 @@ import {
   normalizeSwapTwapCowEventId,
   parseSwapTwapQuote,
   parseTwapOrderToken,
-  sanitizeSwapTwapLogoUri,
+  sanitizeSwapTwapOrderImageUris,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import {
   hasXmrMainnetPrimaryAddressShape,
@@ -6783,7 +6783,7 @@ export default class ServiceSwap extends ServiceBase {
     const effectiveSellToken = isNativeTwapToken(fromToken)
       ? resolveVerifiedTwapWrappedToken(networkId, quote.shouldWrappedToken)
       : fromToken;
-    const draftOrder: ISwapTwapLocalOrder = {
+    const draftOrder: ISwapTwapLocalOrder = sanitizeSwapTwapOrderImageUris({
       id: built.orderId,
       networkId,
       userAddress,
@@ -6807,7 +6807,7 @@ export default class ServiceSwap extends ServiceBase {
           quote.approvedInfo?.allowanceTarget,
       ),
       providerLogo: quote.providerLogo,
-    };
+    });
     await this.backgroundApi.simpleDb.swapTwapOrders.upsertOrder(draftOrder);
     this.twapPendingRegistrations.set(sessionId, { built, order: draftOrder });
     return { built, order: draftOrder };
@@ -6972,8 +6972,9 @@ export default class ServiceSwap extends ServiceBase {
     userAddress: string;
     includeDrafts?: boolean;
   }) {
-    const orders =
-      await this.backgroundApi.simpleDb.swapTwapOrders.getOrders(params);
+    const orders = (
+      await this.backgroundApi.simpleDb.swapTwapOrders.getOrders(params)
+    ).map(sanitizeSwapTwapOrderImageUris);
     return params.includeDrafts
       ? orders
       : orders.filter(
@@ -7053,22 +7054,6 @@ export default class ServiceSwap extends ServiceBase {
       ? {
           ...item.twapState,
           cowEventId,
-          fromTokenInfo: item.twapState.fromTokenInfo
-            ? {
-                ...item.twapState.fromTokenInfo,
-                logoURI: sanitizeSwapTwapLogoUri(
-                  item.twapState.fromTokenInfo.logoURI,
-                ),
-              }
-            : undefined,
-          toTokenInfo: item.twapState.toTokenInfo
-            ? {
-                ...item.twapState.toTokenInfo,
-                logoURI: sanitizeSwapTwapLogoUri(
-                  item.twapState.toTokenInfo.logoURI,
-                ),
-              }
-            : undefined,
         }
       : {
           singleOrderHash: item.cowTwapHash,
@@ -7090,7 +7075,7 @@ export default class ServiceSwap extends ServiceBase {
           cowEventId,
           parts: item.parts ?? [],
         };
-    return {
+    return sanitizeSwapTwapOrderImageUris({
       id: buildSwapTwapOrderId({
         networkId: item.networkId,
         userAddress: item.userAddress,
@@ -7120,10 +7105,10 @@ export default class ServiceSwap extends ServiceBase {
       isBroadcasted: true,
       createTxStatus: ESwapTxHistoryStatus.SUCCESS,
       everActiveOnChain: twapState.active === true || twapState.filledParts > 0,
-      providerLogo: sanitizeSwapTwapLogoUri(item.providerLogo),
+      providerLogo: item.providerLogo,
       lastState: twapState,
       lastStateUpdatedAt: Date.now(),
-    };
+    });
   }
 
   private async twapReceipt(

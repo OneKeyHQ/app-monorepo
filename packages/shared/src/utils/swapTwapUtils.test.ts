@@ -853,7 +853,9 @@ describe('swapTwapUtils', () => {
       symbol: 'WETH',
       decimals: 18,
       logoURI: 'https://evil.example/track.png',
+      networkLogoURI: 'https://evil.example/net.png',
     });
     expect(parsed?.logoURI).toBeUndefined();
+    expect(parsed?.networkLogoURI).toBeUndefined();
   });
 });
