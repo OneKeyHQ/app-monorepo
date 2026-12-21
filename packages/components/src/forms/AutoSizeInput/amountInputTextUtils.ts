@@ -1,34 +1,7 @@
-export function sanitizeAmountInputText(text: string): string {
-  let sanitizedText = text
-    .replace(/[。,，,]/g, '.')
-    .replace(/\s/g, '')
-    .replace(/[^\d.]/g, '');
+import { parseEditedAmount } from './amountEditor';
 
-  if (sanitizedText.startsWith('.')) {
-    sanitizedText = `0${sanitizedText}`;
-  }
-
-  if (
-    sanitizedText.length > 1 &&
-    sanitizedText.startsWith('0') &&
-    !sanitizedText.startsWith('0.')
-  ) {
-    sanitizedText = sanitizedText.replace(/^0+/, '') || '0';
-    if (sanitizedText.startsWith('.')) {
-      sanitizedText = `0${sanitizedText}`;
-    }
-  }
-
-  const firstDecimalIndex = sanitizedText.indexOf('.');
-  if (firstDecimalIndex !== -1) {
-    const integerPart = sanitizedText.slice(0, firstDecimalIndex + 1);
-    const decimalPart = sanitizedText
-      .slice(firstDecimalIndex + 1)
-      .replace(/\./g, '');
-    sanitizedText = `${integerPart}${decimalPart}`;
-  }
-
-  return sanitizedText;
+export function sanitizeAmountInputText(text: string): string | undefined {
+  return parseEditedAmount(text);
 }
 
 export type IAmountInputCharacter = {
@@ -90,3 +63,29 @@ export function updateAmountInputCharacters(
     ],
   };
 }
+
+export const estimateTextWidthPx = (text: string, fontSize: number) => {
+  let width = 0;
+  for (const char of text) {
+    if (/[0-9]/.test(char)) {
+      width += fontSize * 0.58;
+    } else if (/[A-Z]/.test(char)) {
+      width += fontSize * 0.62;
+    } else if (/[a-z]/.test(char)) {
+      width += fontSize * 0.52;
+    } else if (char === ' ') {
+      width += fontSize * 0.28;
+    } else if (['.', ',', ':', ';'].includes(char)) {
+      width += fontSize * 0.24;
+    } else if (['+', '-'].includes(char)) {
+      width += fontSize * 0.34;
+    } else if (['$', '€', '¥', '£', '₹', '₿', 'Ξ'].includes(char)) {
+      width += fontSize * 0.44;
+    } else if (['(', ')', '[', ']'].includes(char)) {
+      width += fontSize * 0.36;
+    } else {
+      width += fontSize * 0.56;
+    }
+  }
+  return width;
+};
