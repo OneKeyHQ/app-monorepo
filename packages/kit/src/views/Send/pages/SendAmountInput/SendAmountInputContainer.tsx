@@ -236,7 +236,11 @@ import {
   getMaxSendStateAfterModeChange,
 } from './privateSendMaxAmountUtils';
 import { selectPrivateSendQuote } from './privateSendQuoteUtils';
-import { ESendTxMessageFormat, parseSendTxMessage } from './sendTxMessageUtils';
+import {
+  ESendTxMessageFormat,
+  getSendTxMessageOtherFormat,
+  parseSendTxMessage,
+} from './sendTxMessageUtils';
 import { useLocalWalletSendPool } from './useLocalWalletSendPool';
 import {
   useLocalWalletSendPrewarm,
@@ -3218,7 +3222,7 @@ function SendAmountInputContainer({
   const isHexTxMessage = parsedTxMessage.format === ESendTxMessageFormat.Hex;
   const isInvalidHexTxMessage =
     parsedTxMessage.format === ESendTxMessageFormat.InvalidHex;
-  const txMessageLinkedString = parsedTxMessage.hexData;
+  const txMessageOtherFormat = getSendTxMessageOtherFormat(parsedTxMessage);
 
   const displayTxMessageForm = useMemo(() => {
     if (starknetPrivacyKind || sendMode !== ESendMode.PUBLIC) return false;
@@ -3296,16 +3300,6 @@ function SendAmountInputContainer({
     if (!txMessage) return;
     void (async () => {
       await dismissAmountInputKeyboardBeforeOverlayOpen();
-      let content = txMessageLinkedString;
-      if (isHexTxMessage) {
-        try {
-          content = Buffer.from(txMessage.replace(/^0x/i, ''), 'hex').toString(
-            'utf-8',
-          );
-        } catch {
-          content = txMessageLinkedString;
-        }
-      }
       Dialog.show({
         title: txMessageViewActionLabel,
         renderContent: (
@@ -3318,7 +3312,7 @@ function SendAmountInputContainer({
                 platformEnv.isNative ? undefined : { wordBreak: 'break-all' }
               }
             >
-              {content}
+              {txMessageOtherFormat}
             </SizableText>
           </ScrollView>
         ),
@@ -3329,9 +3323,8 @@ function SendAmountInputContainer({
   }, [
     dismissAmountInputKeyboardBeforeOverlayOpen,
     intl,
-    isHexTxMessage,
     txMessage,
-    txMessageLinkedString,
+    txMessageOtherFormat,
     txMessageViewActionLabel,
   ]);
 

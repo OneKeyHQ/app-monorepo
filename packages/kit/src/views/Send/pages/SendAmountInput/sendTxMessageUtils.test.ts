@@ -1,4 +1,8 @@
-import { ESendTxMessageFormat, parseSendTxMessage } from './sendTxMessageUtils';
+import {
+  ESendTxMessageFormat,
+  getSendTxMessageOtherFormat,
+  parseSendTxMessage,
+} from './sendTxMessageUtils';
 
 describe('parseSendTxMessage', () => {
   it('reports an empty message without any data', () => {
@@ -69,5 +73,77 @@ describe('parseSendTxMessage', () => {
         hexData: '',
       });
     });
+  });
+
+  // The iOS pinyin keyboard reports text that is still being composed with
+  // U+2006 between its segments, and commits it without them.
+  describe('while the iOS pinyin keyboard is composing', () => {
+    it.each(['0x\u2006666', '0x\u2006a\u2006b\u2006c'])(
+      'rejects %j, which commits to an odd number of hex digits',
+      (message) => {
+        expect(parseSendTxMessage({ message })).toEqual({
+          format: ESendTxMessageFormat.InvalidHex,
+          hexData: '',
+        });
+      },
+    );
+
+    it.each([
+      ['0x\u20066666', '0x6666'],
+      ['0x\u2006a\u2006b\u2006c\u2006d', '0xabcd'],
+    ])(
+      'passes %j through as the raw data it commits to',
+      (message, hexData) => {
+        expect(parseSendTxMessage({ message })).toEqual({
+          format: ESendTxMessageFormat.Hex,
+          hexData,
+        });
+        expect(parseSendTxMessage({ message, isHexOnly: true })).toEqual({
+          format: ESendTxMessageFormat.Hex,
+          hexData,
+        });
+      },
+    );
+
+    it('encodes text as the UTF-8 message it commits to', () => {
+      expect(parseSendTxMessage({ message: 'ni\u2006hao' })).toEqual(
+        parseSendTxMessage({ message: 'nihao' }),
+      );
+    });
+
+    it('reports a message of separators alone as empty', () => {
+      expect(parseSendTxMessage({ message: '\u2006' })).toEqual({
+        format: ESendTxMessageFormat.Empty,
+        hexData: '',
+      });
+    });
+  });
+});
+
+describe('getSendTxMessageOtherFormat', () => {
+  it('shows raw data as the UTF-8 text it decodes to', () => {
+    expect(
+      getSendTxMessageOtherFormat(parseSendTxMessage({ message: '0x363636' })),
+    ).toBe('666');
+  });
+
+  it('shows text as the data it is encoded to', () => {
+    expect(
+      getSendTxMessageOtherFormat(parseSendTxMessage({ message: '666' })),
+    ).toBe('0x363636');
+  });
+
+  it('decodes raw data that the pinyin keyboard is still composing', () => {
+    expect(
+      getSendTxMessageOtherFormat(
+        parseSendTxMessage({ message: '0x\u2006363636' }),
+      ),
+    ).toBe('666');
+  });
+
+  it.each(['', '0x666'])('shows nothing for %j', (message) => {
+    expect(getSendTxMessageOtherFormat(parseSendTxMessage({ message }))).toBe(
+      '',
+    );
   });
 });
