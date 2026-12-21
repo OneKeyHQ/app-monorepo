@@ -8,28 +8,46 @@ import { loadLocaleMessages } from '@onekeyhq/shared/src/locale/localeLoaders';
 
 import { EarnDesktopSearchEmpty } from './EarnDesktopSearchEmpty';
 
-jest.mock('@onekeyhq/components', () => {
-  const Box = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
-  return {
-    Button: ({
-      children,
-      onPress,
-    }: {
-      children: ReactNode;
-      onPress: () => void;
-    }) => (
-      <button type="button" onClick={onPress}>
-        {children}
-      </button>
-    ),
-    SizableText: Box,
-    Stack: Box,
-    XStack: Box,
-    YStack: Box,
-  };
-});
-jest.mock('@onekeyhq/kit/src/components/ListItem', () => ({
-  ListItem: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+jest.mock('@onekeyhq/components', () => ({
+  Stack: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  // The product's empty state, showing what it was given
+  Empty: ({
+    testID,
+    illustration,
+    title,
+    description,
+    buttonProps,
+  }: {
+    testID?: string;
+    illustration?: string;
+    title?: ReactNode;
+    description?: ReactNode;
+    buttonProps?: {
+      testID?: string;
+      variant?: string;
+      size?: string;
+      loading?: boolean;
+      onPress?: () => void;
+      children?: ReactNode;
+    };
+  }) => (
+    <div data-testid={testID} data-illustration={illustration}>
+      <span>{title}</span>
+      {description ? <p>{description}</p> : null}
+      {buttonProps ? (
+        <button
+          type="button"
+          data-testid={buttonProps.testID}
+          data-variant={buttonProps.variant ?? 'its own'}
+          data-size={buttonProps.size ?? 'its own'}
+          data-loading={buttonProps.loading ? 'yes' : 'no'}
+          onClick={buttonProps.onPress}
+        >
+          {buttonProps.children}
+        </button>
+      ) : null}
+    </div>
+  ),
 }));
 
 it.each([
@@ -50,20 +68,24 @@ it.each([
   async ({ locale, kind, title, clear }) => {
     const messages = await loadLocaleMessages(locale);
     const onClear = jest.fn();
-    render(
+    const { container } = render(
       <IntlProvider locale={locale} messages={messages}>
         <EarnDesktopSearchEmpty
           kind={kind}
           query="  ETH & USDC  "
           onClear={onClear}
           testID="clear"
-        >
-          <span />
-        </EarnDesktopSearchEmpty>
+        />
       </IntlProvider>,
     );
     expect(screen.getByText(title)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: clear }));
     expect(onClear).toHaveBeenCalledTimes(1);
+    // OK-69504: a search that has ended shows the line and the way back, under
+    // the searches' own picture, and no grey rows of a list still loading
+    const empty = container.firstElementChild as HTMLElement;
+    expect(empty.dataset.illustration).toBe('QuestionMark');
+    expect(empty.children).toHaveLength(2);
+    expect(screen.queryByTestId('earn-empty-ghost')).toBeNull();
   },
 );

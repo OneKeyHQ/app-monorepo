@@ -50,9 +50,7 @@ import type {
 } from '@onekeyhq/shared/types/staking';
 
 import { EarnAccountMarketsError } from '../../components/desktopHome/EarnAccountMarketsError';
-import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
 import { buildKeyboardPressProps } from '../../components/desktopHome/earnDesktopPressable';
-import { EarnEmptyState } from '../../components/EarnEmptyState';
 
 import { EarnPositionHealthFactorRow } from './EarnPositionHealthFactorRow';
 import { lendingRewardsOf } from './mobile/earnLendingPositions';
@@ -126,29 +124,22 @@ export function LendingMarketLoadFailed({ name }: { name?: string }) {
 
 /**
  * A lending card whose market could not be read (P190, the desktop's as
- * the phone's): under its name the card draws its own cards' shapes and reads
- * the markets again from Retry, alone; the other cards stay as they are
+ * the phone's): under its name the card says so in one line and reads the
+ * markets again from Retry, alone; the other cards stay as they are
  */
 export function LendingMarketLoadFailedCard() {
-  const intl = useIntl();
-  const earnCopy = useEarnDesktopHomeCopy();
   const actions = usePortfolioLendingActions();
   if (!actions) {
     return null;
   }
   return (
-    <EarnEmptyState
-      ghost="card"
-      testID="earn-portfolio-market-load-failed"
-      // Interim copy until earn_load_failed__title ("Couldn't load {name}")
-      // is translated; the card's header names the market
-      title={earnCopy.loadFailed}
-      action={{
-        label: intl.formatMessage({ id: ETranslations.global_retry }),
-        onPress: actions.refresh,
-        testID: 'earn-portfolio-market-retry',
-      }}
-    />
+    // The card's header names the market
+    <Stack testID="earn-portfolio-market-load-failed">
+      <EarnAccountMarketsError
+        testID="earn-portfolio-market-retry"
+        onRetry={actions.refresh}
+      />
+    </Stack>
   );
 }
 
