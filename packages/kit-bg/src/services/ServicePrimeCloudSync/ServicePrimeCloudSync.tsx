@@ -4498,95 +4498,117 @@ class ServicePrimeCloudSync extends ServiceBase {
     }
     if (!activePwdHash || !isCurrent()) return;
     const legacyScatteredPrefix = `${EPrimeCloudSyncDataType.Account} >> ${PUBLIC_ACCOUNT_SNAPSHOT_PREFIX}`;
-    const storedIssues = await simpleDb.cloudSyncAccountIssues
-      ?.getRawData?.()
-      .catch(() => null);
-    const spaceMatches = Boolean(
-      storedIssues && storedIssues.spaceId === activePwdHash,
-    );
-    const entries =
-      spaceMatches && storedIssues?.issues
-        ? Object.entries(storedIssues.issues)
-        : [];
-    const storedNeedsUpdate = entries.filter(
-      ([, v]) => v === 'needsUpdate',
-    ).length;
-    const atomNeedsUpdate =
-      (await primeCloudSyncPersistAtom.get().catch(() => undefined))
-        ?.publicAccountSnapshotStatus?.needsUpdate ?? 0;
-    // Check across the full Account pool so retained foreign-pwdHash handoff rows keep their issues.
-    const remainingAccountById = new Map<string, IDBCloudSyncItem>();
-    for (const row of poolItems) {
-      if (
-        row.dataType === EPrimeCloudSyncDataType.Account &&
-        !removedKeySet.has(row.id)
+    const runIssuePrune = async () => {
+      if (!isCurrent()) return;
+      const latestPoolItems = withWriteLock
+        ? (await this.getAllLocalSyncItems()).items
+        : poolItems;
+      if (!isCurrent()) return;
+      const storedIssues = await simpleDb.cloudSyncAccountIssues
+        ?.getRawData?.()
+        .catch(() => null);
+      const spaceMatches = Boolean(
+        storedIssues && storedIssues.spaceId === activePwdHash,
+      );
+      const entries =
+        spaceMatches && storedIssues?.issues
+          ? Object.entries(storedIssues.issues)
+          : [];
+      const storedNeedsUpdate = entries.filter(
+        ([, v]) => v === 'needsUpdate',
+      ).length;
+      const atomNeedsUpdate =
+        (await primeCloudSyncPersistAtom.get().catch(() => undefined))
+          ?.publicAccountSnapshotStatus?.needsUpdate ?? 0;
+      // Check across the full Account pool so retained foreign-pwdHash handoff rows keep their issues.
+      const remainingAccountById = new Map<string, IDBCloudSyncItem>();
+      for (const row of latestPoolItems) {
+        if (
+          row.dataType === EPrimeCloudSyncDataType.Account &&
+          (withWriteLock || !removedKeySet.has(row.id))
+        ) {
+          remainingAccountById.set(row.id, row);
+        }
+      }
+      const staleEntries = entries.filter(
+        ([id]) => !remainingAccountById.has(id),
+      );
+      const attemptedPrunedNeedsUpdate = staleEntries.filter(
+        ([, v]) => v === 'needsUpdate',
+      ).length;
+      let prunedOk = false;
+      let atomRefreshed = false;
+      const publishCleanup = async (updates: { id: string }[]) => {
+        try {
+          await this.publishPublicAccountSnapshotStatus({
+            syncCredential,
+            updates,
+          });
+          return true;
+        } catch (error) {
+          errorUtils.autoPrintErrorIgnore(error);
+          return false;
+        }
+      };
+      if (staleEntries.length && isCurrent()) {
+        prunedOk = await publishCleanup(staleEntries.map(([id]) => ({ id })));
+      } else if (
+        atomNeedsUpdate > 0 &&
+        storedNeedsUpdate === 0 &&
+        isCurrent()
       ) {
-        remainingAccountById.set(row.id, row);
+        atomRefreshed = await publishCleanup([]);
       }
-    }
-    const staleEntries = entries.filter(
-      ([id]) => !remainingAccountById.has(id),
-    );
-    const prunedNeedsUpdate = staleEntries.filter(
-      ([, v]) => v === 'needsUpdate',
-    ).length;
-    const remainingNeedsUpdate = Math.max(
-      0,
-      storedNeedsUpdate - prunedNeedsUpdate,
-    );
-    let atomRefreshed = false;
-    const publishCleanup = async (updates: { id: string }[]) => {
-      try {
-        await this.publishPublicAccountSnapshotStatus({
-          syncCredential,
-          updates,
-        });
-        return true;
-      } catch (error) {
-        errorUtils.autoPrintErrorIgnore(error);
-        return false;
+      const prunedCount = prunedOk ? staleEntries.length : 0;
+      const prunedNeedsUpdate = prunedOk ? attemptedPrunedNeedsUpdate : 0;
+      const remainingNeedsUpdate = Math.max(
+        0,
+        storedNeedsUpdate - prunedNeedsUpdate,
+      );
+      const remainingFlags = remainingNeedsUpdate
+        ? {
+            sceneUpdated: 0,
+            pendingDel: 0,
+            emptyKey: 0,
+            v4Key: 0,
+            legacyKey: 0,
+          }
+        : undefined;
+      if (remainingFlags) {
+        for (const [id, v] of entries) {
+          const row =
+            v === 'needsUpdate' ? remainingAccountById.get(id) : undefined;
+          if (!row) continue;
+          if (row.localSceneUpdated) remainingFlags.sceneUpdated += 1;
+          if (row.pendingPublicAccountDeletionAt)
+            remainingFlags.pendingDel += 1;
+          if (!row.rawKey) remainingFlags.emptyKey += 1;
+          else if (
+            row.rawKey.startsWith(WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX)
+          )
+            remainingFlags.v4Key += 1;
+          else if (row.rawKey.startsWith(legacyScatteredPrefix))
+            remainingFlags.legacyKey += 1;
+        }
       }
+      logCloudSyncLegacyCleanup({
+        poolCount: latestPoolItems.length,
+        obsoleteCount: obsoletePoolCount,
+        removedCount: removedKeySet.size,
+        removeFailed:
+          removePoolFailed || (staleEntries.length > 0 && !prunedOk),
+        spaceMatches,
+        storedNeedsUpdate,
+        atomNeedsUpdate,
+        ...(atomRefreshed ? { atomRefreshed } : {}),
+        prunedCount,
+        prunedNeedsUpdate,
+        remainingNeedsUpdate,
+        ...(remainingFlags ? { remainingFlags } : {}),
+      });
     };
-    if (staleEntries.length && isCurrent()) {
-      await publishCleanup(staleEntries.map(([id]) => ({ id })));
-    } else if (
-      atomNeedsUpdate > 0 &&
-      remainingNeedsUpdate === 0 &&
-      isCurrent()
-    ) {
-      atomRefreshed = await publishCleanup([]);
-    }
-    const remainingFlags = remainingNeedsUpdate
-      ? { sceneUpdated: 0, pendingDel: 0, emptyKey: 0, v4Key: 0, legacyKey: 0 }
-      : undefined;
-    if (remainingFlags) {
-      for (const [id, v] of entries) {
-        const row =
-          v === 'needsUpdate' ? remainingAccountById.get(id) : undefined;
-        if (!row) continue;
-        if (row.localSceneUpdated) remainingFlags.sceneUpdated += 1;
-        if (row.pendingPublicAccountDeletionAt) remainingFlags.pendingDel += 1;
-        if (!row.rawKey) remainingFlags.emptyKey += 1;
-        else if (row.rawKey.startsWith(WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX))
-          remainingFlags.v4Key += 1;
-        else if (row.rawKey.startsWith(legacyScatteredPrefix))
-          remainingFlags.legacyKey += 1;
-      }
-    }
-    logCloudSyncLegacyCleanup({
-      poolCount: poolItems.length,
-      obsoleteCount: obsoletePoolCount,
-      removedCount: removedKeySet.size,
-      removeFailed: removePoolFailed,
-      spaceMatches,
-      storedNeedsUpdate,
-      atomNeedsUpdate,
-      ...(atomRefreshed ? { atomRefreshed } : {}),
-      prunedCount: staleEntries.length,
-      prunedNeedsUpdate,
-      remainingNeedsUpdate,
-      ...(remainingFlags ? { remainingFlags } : {}),
-    });
+    if (withWriteLock) await withWriteLock(runIssuePrune);
+    else await runIssuePrune();
   }
 
   /**
