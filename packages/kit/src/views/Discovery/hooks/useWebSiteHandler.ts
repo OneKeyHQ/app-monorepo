@@ -88,9 +88,9 @@ export const useWebSiteHandler = () => {
         defaultLogger.discovery.dapp.enterDapp({
           ...uriUtils.sanitizeWebsiteEntryForTelemetry({
             url,
-            // The row of a typed address is titled with the whole address, so
-            // it logs its domain as the name.
-            title: dApp && !isListedDapp(dApp) ? url : title,
+            title,
+            // Any other dApp row stands for an address the user typed.
+            hostnameOnly: Boolean(dApp && !isListedDapp(dApp)),
           }),
           enterMethod,
         });
