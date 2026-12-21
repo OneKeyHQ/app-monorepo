@@ -7,6 +7,7 @@ import { formatLocalizedNumberString } from '@onekeyhq/shared/src/utils/numberUt
 import { classifyTpSlOrder } from '@onekeyhq/shared/src/utils/perpsTpSlUtils';
 import { parseDexCoin } from '@onekeyhq/shared/src/utils/perpsUtils';
 import type { IPerpsAssetPosition } from '@onekeyhq/shared/types/hyperliquid';
+import type { IPerpsFrontendOrder } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
 import { simplePrice, simpleUsd } from '../../utils/simpleDisplay';
 import {
@@ -16,7 +17,14 @@ import {
 
 import type { IPositionTpslOrders } from '../OrderInfoPanel/utils/positionTpslSnapshot';
 
-function SimpleTpslPnl({ value }: { value?: string }) {
+export function SimpleTpslPnl({
+  order,
+  position,
+}: {
+  order: IPerpsFrontendOrder;
+  position: IPerpsAssetPosition['position'];
+}) {
+  const value = getSimpleTpslPnl(order, position);
   const intl = useIntl();
   const pnl = new BigNumber(value ?? '');
   const positive = pnl.gt(0);
@@ -98,7 +106,7 @@ export function SimplePositionTpsl({
                     {`${formatLocalizedNumberString(order.sz)} ${parseDexCoin(order.coin).displayName}`}
                   </SizableText>
                 ) : null}
-                <SimpleTpslPnl value={getSimpleTpslPnl(order, position)} />
+                <SimpleTpslPnl order={order} position={position} />
               </YStack>
             ) : (
               <SizableText size="$bodyMdMedium" color="$text">

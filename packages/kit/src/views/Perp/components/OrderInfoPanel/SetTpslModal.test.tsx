@@ -450,6 +450,43 @@ describe('position TP/SL confirmation', () => {
     },
   );
 
+  it.each([
+    { mode: 'simple', profit: '+$10.00', loss: '-$17.50' },
+    { mode: 'pro', profit: '$40.00', loss: '-$60.00' },
+  ] as const)(
+    'estimates existing partial market TP and limit SL in $mode mode',
+    ({ mode, profit, loss }) => {
+      mockRoute.tradingUiMode = mode;
+      const partial = { ...tpOrder, origSz: '1', sz: '0.5' };
+      render(
+        modalAtMid('1830', {
+          positionSize: '2',
+          orders: [
+            partial,
+            {
+              ...partial,
+              oid: 2,
+              orderType: 'Stop Limit',
+              triggerCondition: 'Price below 1800',
+              triggerPx: '1800',
+              limitPx: '1795',
+            },
+          ],
+        }),
+      );
+      expect(screen.getByText(profit)).toBeTruthy();
+      expect(screen.getByText(loss)).toBeTruthy();
+    },
+  );
+
+  it('keeps Cancel available when a simple order has no reliable estimate', () => {
+    mockRoute.tradingUiMode = 'simple';
+    render(modalAtMid('1830', { positionSize: '-1', orders: [tpOrder] }));
+    expect(screen.getByText('1850')).toBeTruthy();
+    expect(screen.queryByText('-$20.00')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
+  });
+
   it('keeps the TP cancellation signer while looking up market metadata', async () => {
     const signer = { accountId: 'wallet', mode: 'agent' };
     mockGetOrderSigner.mockReturnValue(signer);

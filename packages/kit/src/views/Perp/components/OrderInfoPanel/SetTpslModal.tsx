@@ -36,6 +36,7 @@ import {
   parseDexCoin,
   validateSizeInput,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
+import type { IPerpsAssetPosition } from '@onekeyhq/shared/types/hyperliquid';
 import type { IPerpsFrontendOrder } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
 import { useEnsureTradingEnabled } from '../../hooks/useEnableTradingWithDepositFallback';
@@ -51,6 +52,7 @@ import {
 } from '../PerpDialogLayout';
 import { PerpKeyboardAwareDialogContent } from '../PerpKeyboardAwareDialogContent';
 import { PerpsSlider } from '../PerpsSlider';
+import { SimpleTpslPnl } from '../Simple/SimpleTpsl';
 import { TradingGuardWrapper } from '../TradingGuardWrapper';
 import { getSizeKeypadShortcuts } from '../TradingPanel/inputs/sizeKeypadShortcuts';
 import { TpslInput } from '../TradingPanel/inputs/TpslInput';
@@ -171,56 +173,81 @@ function getOrderTriggerRelation(
     : ETranslations.perp_tp_sl_below;
 }
 
-function ExistingTpslOrderSummary({
-  isSimple,
-  relationLabel,
-  triggerPx,
-  pnlLabel,
-  pnlValue,
-  cancelLabel,
-  onCancel,
-}: {
-  isSimple: boolean;
-  relationLabel: string;
-  triggerPx: string;
-  pnlLabel: string;
-  pnlValue: string;
-  cancelLabel: string;
-  onCancel: () => void;
-}) {
+interface IExistingTpslOrder {
+  kind: 'tp' | 'sl';
+  order: IPerpsFrontendOrder;
+  position: IPerpsAssetPosition['position'];
+}
+
+function ProTpslPnl({ kind, order, position }: IExistingTpslOrder) {
+  const intl = useIntl();
+  const size = new BigNumber(position.szi || '0');
+  const pnlValue = calculateProfitLoss({
+    entryPrice: position.entryPx,
+    exitPrice: order.triggerPx,
+    amount: size.abs(),
+    side: size.gt(0) ? 'long' : 'short',
+  });
   const isNegative = pnlValue.startsWith('-');
   const formattedPnlValue = isNegative
     ? `-$${pnlValue.slice(1)}`
     : `$${pnlValue}`;
 
   return (
+    <XStack alignItems="center" justifyContent="flex-end" gap="$1.5">
+      <SizableText size="$bodySm" color="$textSubdued">
+        {intl.formatMessage({
+          id:
+            kind === 'tp'
+              ? ETranslations.perp_tp_sl_profit
+              : ETranslations.perp_tp_sl_loss,
+        })}
+      </SizableText>
+      <SizableText
+        size="$bodyMdMedium"
+        color={isNegative ? '$red11' : '$green11'}
+      >
+        {formattedPnlValue}
+      </SizableText>
+    </XStack>
+  );
+}
+
+function ExistingTpslOrderSummary({
+  isSimple,
+  kind,
+  order,
+  position,
+  onCancel,
+}: IExistingTpslOrder & {
+  isSimple: boolean;
+  onCancel: () => void;
+}) {
+  const intl = useIntl();
+  return (
     <YStack gap="$1.5" py="$1">
       <XStack alignItems="center" justifyContent="space-between" gap="$3">
         <XStack alignItems="center" gap="$2" flex={1} minWidth={0}>
           <SizableText size="$bodyMd" color="$textSubdued" flexShrink={0}>
-            {relationLabel}
+            {intl.formatMessage({ id: getOrderTriggerRelation(order, kind) })}
           </SizableText>
           <SizableText size="$bodyMdMedium" numberOfLines={1} flexShrink={1}>
-            {triggerPx}
+            {order.triggerPx}
           </SizableText>
         </XStack>
         <CancelOrderButton
           isSimple={isSimple}
-          label={cancelLabel}
+          label={intl.formatMessage({
+            id: ETranslations.perp_open_orders_cancel,
+          })}
           onPress={onCancel}
         />
       </XStack>
-      <XStack alignItems="center" justifyContent="flex-end" gap="$1.5">
-        <SizableText size="$bodySm" color="$textSubdued">
-          {pnlLabel}
-        </SizableText>
-        <SizableText
-          size="$bodyMdMedium"
-          color={isNegative ? '$red11' : '$green11'}
-        >
-          {formattedPnlValue}
-        </SizableText>
-      </XStack>
+      {isSimple ? (
+        <SimpleTpslPnl order={order} position={position} />
+      ) : (
+        <ProTpslPnl kind={kind} order={order} position={position} />
+      )}
     </YStack>
   );
 }
@@ -354,29 +381,6 @@ const SetTpslForm = memo(
     const latestTpslOrdersRef = useRef(currentTpslOrders);
     latestTpslOrdersRef.current = currentTpslOrders;
     const { tpOrder, slOrder } = currentTpslOrders;
-
-    const expectedProfit = useMemo(() => {
-      if (tpOrder && currentPosition) {
-        return calculateProfitLoss({
-          entryPrice: currentPosition.entryPx,
-          exitPrice: tpOrder.triggerPx,
-          amount: positionSize,
-          side: isLongPosition ? 'long' : 'short',
-        });
-      }
-      return null;
-    }, [tpOrder, positionSize, currentPosition, isLongPosition]);
-    const expectedLoss = useMemo(() => {
-      if (slOrder && currentPosition) {
-        return calculateProfitLoss({
-          entryPrice: currentPosition.entryPx,
-          exitPrice: slOrder.triggerPx,
-          amount: positionSize,
-          side: isLongPosition ? 'long' : 'short',
-        });
-      }
-      return null;
-    }, [slOrder, positionSize, currentPosition, isLongPosition]);
 
     const handleCancelOrder = useCallback(
       async (order: IPerpsFrontendOrder) => {
@@ -706,27 +710,15 @@ const SetTpslForm = memo(
             </XStack>
           </YStack>
           <Divider />
-          {!tpOrder ? null : (
-            <YStack gap="$1">
-              {expectedProfit ? (
-                <ExistingTpslOrderSummary
-                  isSimple={tradingUiMode === 'simple'}
-                  relationLabel={intl.formatMessage({
-                    id: getOrderTriggerRelation(tpOrder, 'tp'),
-                  })}
-                  triggerPx={tpOrder.triggerPx}
-                  pnlLabel={intl.formatMessage({
-                    id: ETranslations.perp_tp_sl_profit,
-                  })}
-                  pnlValue={expectedProfit}
-                  cancelLabel={intl.formatMessage({
-                    id: ETranslations.perp_open_orders_cancel,
-                  })}
-                  onCancel={() => handleCancelOrder(tpOrder)}
-                />
-              ) : null}
-            </YStack>
-          )}
+          {tpOrder ? (
+            <ExistingTpslOrderSummary
+              isSimple={tradingUiMode === 'simple'}
+              kind="tp"
+              order={tpOrder}
+              position={currentPosition}
+              onCancel={() => handleCancelOrder(tpOrder)}
+            />
+          ) : null}
           <TpslInput
             price={entryPrice}
             side={isLongPosition ? 'long' : 'short'}
@@ -745,27 +737,15 @@ const SetTpslForm = memo(
             hiddenTp={!!tpOrder}
             hiddenSl={!!slOrder}
           />
-          {!slOrder ? null : (
-            <YStack gap="$1">
-              {expectedLoss ? (
-                <ExistingTpslOrderSummary
-                  isSimple={tradingUiMode === 'simple'}
-                  relationLabel={intl.formatMessage({
-                    id: getOrderTriggerRelation(slOrder, 'sl'),
-                  })}
-                  triggerPx={slOrder.triggerPx}
-                  pnlLabel={intl.formatMessage({
-                    id: ETranslations.perp_tp_sl_loss,
-                  })}
-                  pnlValue={expectedLoss}
-                  cancelLabel={intl.formatMessage({
-                    id: ETranslations.perp_open_orders_cancel,
-                  })}
-                  onCancel={() => handleCancelOrder(slOrder)}
-                />
-              ) : null}
-            </YStack>
-          )}
+          {slOrder ? (
+            <ExistingTpslOrderSummary
+              isSimple={tradingUiMode === 'simple'}
+              kind="sl"
+              order={slOrder}
+              position={currentPosition}
+              onCancel={() => handleCancelOrder(slOrder)}
+            />
+          ) : null}
 
           <YStack alignItems="flex-start" gap="$2" width="100%">
             <Checkbox
