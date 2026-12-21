@@ -221,6 +221,14 @@ function safeNumber(value: string | undefined, fallback = 0): number {
   }
 }
 
+function safeFiniteNumber(value: string | undefined): number | undefined {
+  if (value === undefined || value === null || value === '') {
+    return undefined;
+  }
+  const numberValue = Number(value);
+  return Number.isFinite(numberValue) ? numberValue : undefined;
+}
+
 function safePositiveNumber(value: string | undefined): number | undefined {
   if (!value) {
     return undefined;
@@ -284,6 +292,40 @@ export function calculateMarketTokenLivePriceChange({
   }
 
   return ((price - priceChangeBasePrice) / priceChangeBasePrice) * 100;
+}
+
+/**
+ * The 24h change and turnover of a list row, for the detail page's preview.
+ * The row's own `change24h` and `turnover` follow the list's time range, and
+ * the detail page shows whatever it is given as 24h figures.
+ */
+export function getMarketToken24hQuote(
+  token: Pick<
+    IMarketToken,
+    | 'price'
+    | 'change24h'
+    | 'turnover'
+    | 'metricsTimeRange'
+    | 'priceChange24hPercent'
+    | 'price24hAgo'
+    | 'volume24h'
+  >,
+): { change24h: number | undefined; turnover: number | undefined } {
+  if (!token.metricsTimeRange) {
+    return { change24h: token.change24h, turnover: token.turnover };
+  }
+
+  return {
+    // The row's price is live, so measure it against the 24h base price the
+    // way the list does for its own range. The list's percentage is as old
+    // as the last list request.
+    change24h:
+      calculateMarketTokenLivePriceChange({
+        price: token.price,
+        priceChangeBasePrice: token.price24hAgo,
+      }) ?? token.priceChange24hPercent,
+    turnover: token.volume24h,
+  };
 }
 
 export function getMarketTokenNetworkLogoUri({
@@ -408,6 +450,10 @@ export function transformApiItemToToken(
     networkLogoUri: tokenNetworkLogoUri,
     networkId: tokenNetworkId,
     priceChangeBasePrice,
+    metricsTimeRange: timeRange ?? '24h',
+    priceChange24hPercent: safeFiniteNumber(item.priceChange24hPercent),
+    price24hAgo: safePositiveNumber(item.price24hAgo),
+    volume24h: safeFiniteNumber(getStockVolume24hValue(item) ?? item.volume24h),
     chainId: tokenNetworkId,
     firstTradeTime: item.firstTradeTime
       ? Number(item.firstTradeTime)

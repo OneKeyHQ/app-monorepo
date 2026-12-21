@@ -158,14 +158,32 @@ interface IChartData {
   points: IMarketTokenKLineDataPoint[];
 }
 
-const RECENT_PERPS_CHART_LIMIT = 8;
-const RECENT_PERPS_POINT_LIMIT = 1000;
-const RECENT_PERPS_CHART_TTL = 60_000;
+const RECENT_CHART_LIMIT = 8;
+const RECENT_CHART_POINT_LIMIT = 1000;
+const RECENT_CHART_TTL = 60_000;
 // Public candles only, owned by the UI runtime; account lines and marks never enter this cache.
-const recentPerpsCharts = new Map<
-  string,
-  { data: IChartData; updatedAt: number }
->();
+const recentCharts = new Map<string, { data: IChartData; updatedAt: number }>();
+
+export function clearTradingViewNativeRecentCharts() {
+  recentCharts.clear();
+}
+
+// A chart that opens again within the TTL shows its last candles at once and
+// refreshes them, instead of the loading mask. Kept for a Perps coin and for a
+// Market token's own history. A coin's candles under the Market chart, stocks
+// and assets load every time.
+function keepsRecentChart({
+  sourceKind,
+  storageNamespace,
+}: {
+  sourceKind: ITradingViewNativeSource['kind'];
+  storageNamespace?: ITradingViewNativeStorageNamespace;
+}) {
+  return (
+    sourceKind === 'market' ||
+    (storageNamespace === 'perps' && sourceKind === 'hyperliquid')
+  );
+}
 
 interface IHistoryState {
   error?: unknown;
@@ -1989,18 +2007,16 @@ export function useTradingViewNativeKLine({
   });
   const recentChartKey = `${seriesKey}:${activeInterval}`;
   // Recheck eviction and TTL on every render, including retries of the same series.
-  const recentChart =
-    storageNamespace === 'perps' && sourceKind === 'hyperliquid'
-      ? recentPerpsCharts.get(recentChartKey)
-      : undefined;
+  const recentChart = keepsRecentChart({ sourceKind, storageNamespace })
+    ? recentCharts.get(recentChartKey)
+    : undefined;
   const recentChartData =
-    recentChart && Date.now() - recentChart.updatedAt < RECENT_PERPS_CHART_TTL
+    recentChart && Date.now() - recentChart.updatedAt < RECENT_CHART_TTL
       ? recentChart.data
       : null;
   useEffect(() => {
     if (
-      storageNamespace !== 'perps' ||
-      sourceKind !== 'hyperliquid' ||
+      !keepsRecentChart({ sourceKind, storageNamespace }) ||
       chartData?.seriesKey !== seriesKey ||
       chartData.interval !== activeInterval ||
       !chartData.points.length
@@ -2016,21 +2032,21 @@ export function useTradingViewNativeKLine({
     ) {
       return;
     }
-    recentPerpsCharts.delete(recentChartKey);
-    recentPerpsCharts.set(recentChartKey, {
+    recentCharts.delete(recentChartKey);
+    recentCharts.set(recentChartKey, {
       data: {
         ...chartData,
         points:
-          chartData.points.length > RECENT_PERPS_POINT_LIMIT
-            ? chartData.points.slice(-RECENT_PERPS_POINT_LIMIT)
+          chartData.points.length > RECENT_CHART_POINT_LIMIT
+            ? chartData.points.slice(-RECENT_CHART_POINT_LIMIT)
             : chartData.points,
       },
       updatedAt: Date.now(),
     });
-    while (recentPerpsCharts.size > RECENT_PERPS_CHART_LIMIT) {
-      const oldestKey = recentPerpsCharts.keys().next().value;
+    while (recentCharts.size > RECENT_CHART_LIMIT) {
+      const oldestKey = recentCharts.keys().next().value;
       if (oldestKey === undefined) break;
-      recentPerpsCharts.delete(oldestKey);
+      recentCharts.delete(oldestKey);
     }
   }, [
     activeInterval,
@@ -4484,7 +4500,7 @@ export function useTradingViewNativeKLine({
         return;
       }
       // Failed refreshes must not leave a cached placeholder hiding the retry path.
-      recentPerpsCharts.delete(`${seriesKey}:${requestedInterval.value}`);
+      recentCharts.delete(`${seriesKey}:${requestedInterval.value}`);
       const currentChartData = chartDataRef.current;
       if (
         currentChartData?.seriesKey === seriesKey &&
