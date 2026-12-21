@@ -84,13 +84,13 @@ import {
 } from '../phoneHome/earnHomeRequestStore';
 
 import {
-  catalogRateValue,
   compareCatalogValues,
   getCatalogDepositRoute,
   getCatalogDeposits,
   getCatalogMaturity,
+  getOfferRateLabel,
   isCatalogEntryAvailable,
-  isWithdrawOnlyOffer,
+  sortTokenOffers,
 } from './desktopCatalog';
 import { EarnAccountMarketsError } from './EarnAccountMarketsError';
 import { ANIMATE_ONLY_BG_COLOR } from './earnDesktopColorEase';
@@ -803,25 +803,10 @@ function TokenOffers({
   const [offerSort, setOfferSort] = useState<IEarnDesktopSortState<IOfferSort>>(
     { key: 'apr', direction: 'desc' },
   );
-  const sortedOffers = useMemo(() => {
-    if (row.catalog) {
-      const value = (offer: IEarnDesktopTokenOffer) =>
-        offerSort.key === 'apr'
-          ? catalogRateValue(offer.catalogOffer?.rate)
-          : offer.catalogOffer?.tvlFiatValue;
-      return offers.toSorted((a, b) =>
-        compareCatalogValues(
-          value(a),
-          value(b),
-          offerSort.direction === 'desc',
-        ),
-      );
-    }
-    const sign = offerSort.direction === 'desc' ? -1 : 1;
-    return offers.toSorted(
-      (a, b) => sign * (a[offerSort.key] - b[offerSort.key]),
-    );
-  }, [row.catalog, offerSort, offers]);
+  const sortedOffers = useMemo(
+    () => sortTokenOffers(offers, offerSort, Boolean(row.catalog)),
+    [row.catalog, offerSort, offers],
+  );
   const handleOfferSort = useCallback((key: IOfferSort) => {
     setOfferSort((current) =>
       current.key === key
@@ -1219,7 +1204,7 @@ function TokenOffers({
             ? getEarnProviderDisplayName(item.provider.name)
             : (normalizeToEarnProvider(item.provider.name) ??
               item.provider.name);
-          const isRedeem = item.aprInfo?.button?.type === 'redeem';
+          const rateLabel = getOfferRateLabel(offer);
           // A rate for an option that takes deposits; one closed to them,
           // its positions still taken out, says so in its place, as a
           // redeemable one does (OK-69151)
@@ -1237,14 +1222,14 @@ function TokenOffers({
               }}
             />
           );
-          if (isRedeem) {
+          if (rateLabel === 'redeem') {
             rateCell = (
               <SizableText size="$bodyLgMedium" color="$textInfo">
                 {item.aprInfo?.button?.text?.text ||
                   intl.formatMessage({ id: ETranslations.defi_redeemable })}
               </SizableText>
             );
-          } else if (isWithdrawOnlyOffer(offer)) {
+          } else if (rateLabel === 'withdrawOnly') {
             rateCell = (
               <SizableText
                 size="$bodyLgMedium"

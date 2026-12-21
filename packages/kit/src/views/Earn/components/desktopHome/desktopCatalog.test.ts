@@ -11,6 +11,7 @@ import {
   isWithdrawOnlyOffer,
   projectCatalog,
   projectHolding,
+  sortTokenOffers,
 } from './desktopCatalog';
 import { getHoldRowTarget } from './earnDesktopHome.utils';
 
@@ -154,6 +155,35 @@ it('says an offer is withdraw only where the catalog says so, not wherever depos
       item: { provider: { group: EStakeProtocolGroupEnum.Available } },
     }),
   ).toBe(false);
+});
+it('ranks by rate the offers that show one, Withdrawal only after them either way', () => {
+  const entry = asCatalog({
+    ...catalogItem,
+    offers: [
+      {
+        ...protocol,
+        offerId: 'lido',
+        provider: 'lido',
+        actionType: undefined,
+        actions: ['withdrawOnly', 'redeem'],
+        rate: { kind: 'apy', value: '9' },
+      },
+      { ...protocol, offerId: 'low', rate: { kind: 'apy', value: '2' } },
+      { ...protocol, offerId: 'high', rate: { kind: 'apy', value: '5' } },
+    ],
+  });
+  const offers = projectCatalog(entry, new Map(), 'eur').offers.map(
+    (offer) => ({ ...offer, tvl: 0 }),
+  );
+  const order = (direction: 'asc' | 'desc', isCatalog: boolean) =>
+    sortTokenOffers(offers, { key: 'apr', direction }, isCatalog).map(
+      (offer) => offer.key,
+    );
+  // The catalog's rates and the protocol list's alike
+  for (const isCatalog of [true, false]) {
+    expect(order('desc', isCatalog)).toEqual(['high', 'low', 'lido']);
+    expect(order('asc', isCatalog)).toEqual(['low', 'high', 'lido']);
+  }
 });
 it('uses the same underlying deposit once without changing either action route', () => {
   const item = asCatalog({
