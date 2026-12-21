@@ -1716,7 +1716,6 @@ export default class ServicePassword extends ServiceBase {
       appLockDuration: value,
       isAppLockDurationConfigured: true,
     }));
-    await clearNativeLockMigrationFailure('password');
   }
 
   @backgroundMethod()
