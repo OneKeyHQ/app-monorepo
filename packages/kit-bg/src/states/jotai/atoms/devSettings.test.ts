@@ -2,7 +2,6 @@ import {
   devSettingsPersistAtom,
   firmwareUpdateDevSettingsPersistAtom,
   getDevSettingsNewConfirmLayout,
-  getDevSettingsPerpsLiquidationMapEnabled,
   getDevSettingsSkipInsufficientBalanceCheck,
   getDevSettingsSwapGasAccountApproveSequenceEnabled,
   getGatedFirmwareUpdateDevSetting,
@@ -157,36 +156,6 @@ describe('getDevSettingsSwapGasAccountApproveSequenceEnabled (OK-68612)', () => 
       getDevSettingsSwapGasAccountApproveSequenceEnabled({
         enabled: false,
         settings: { disableSwapGasAccountApproveSequence: false },
-      }),
-    ).toBe(false);
-  });
-});
-
-describe('getDevSettingsPerpsLiquidationMapEnabled (OK-67764)', () => {
-  it('is off by default, also in developer mode', () => {
-    expect(getDevSettingsPerpsLiquidationMapEnabled({ enabled: true })).toBe(
-      false,
-    );
-    expect(
-      getDevSettingsPerpsLiquidationMapEnabled({ enabled: true, settings: {} }),
-    ).toBe(false);
-  });
-
-  it('is on once its switch is turned on in developer mode', () => {
-    expect(
-      getDevSettingsPerpsLiquidationMapEnabled({
-        enabled: true,
-        settings: { enablePerpsLiquidationMap: true },
-      }),
-    ).toBe(true);
-  });
-
-  it('is never on outside developer mode', () => {
-    // The switch keeps its value while developer mode is off.
-    expect(
-      getDevSettingsPerpsLiquidationMapEnabled({
-        enabled: false,
-        settings: { enablePerpsLiquidationMap: true },
       }),
     ).toBe(false);
   });
