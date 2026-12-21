@@ -338,6 +338,33 @@ describe('usePerpLiquidationMapLiveData', () => {
     expect(result.current.status).toBe('ready');
   });
 
+  it('keeps a read without a map while the market is read again', async () => {
+    mockFetchData.mockRejectedValue(
+      new PerpLiquidationMapClientError('network', 'backend'),
+    );
+    const { result, rerender } = renderLive();
+    expect(result.current.status).toBe('loading');
+    await settle();
+    const failed = { status: 'error', errorReason: 'network', coin: 'BTC' };
+
+    // By the timer, with change marks on, and shown again after being hidden.
+    await advance(30_000);
+    expect(result.current).toEqual(failed);
+    rerender({ ...PROPS, withPrevious: true });
+    expect(result.current).toEqual(failed);
+    await settle();
+    rerender({ ...PROPS, isVisible: false });
+    expect(result.current).toEqual(failed);
+    rerender(PROPS);
+    expect(result.current).toEqual(failed);
+    expect(mockFetchData).toHaveBeenCalledTimes(4);
+
+    await settle();
+    rerender({ ...PROPS, coin: 'ETH' });
+    expect(result.current).toEqual({ status: 'loading', coin: 'ETH' });
+    await settle();
+  });
+
   it('follows the coin and drops stale responses for the previous coin', async () => {
     let releaseBtc: (res: IPerpLiquidationMapClientResult) => void = () => {};
     mockFetchData.mockImplementationOnce(

@@ -55,6 +55,9 @@ const TOTAL_LABEL_TEXT_OPACITY = 0.92;
 const TOTAL_LABEL_FONT: ITradingViewNativeChartSceneFont =
   'liquidationMapLabel';
 const TOTAL_LABEL_BASELINE_OFFSET = 3.5;
+// The size of the totals, without their monospace face: a sentence in it is too
+// wide for a narrow panel.
+const EMPTY_NOTE_FONT: ITradingViewNativeChartSceneFont = 'dataPanel';
 const RAIL_SEPARATOR_OPACITY = 0.35;
 const GUIDE_OPACITY = 0.7;
 const WHAT_IF_OPACITY = 0.08;
@@ -351,6 +354,56 @@ export function getTradingViewNativeLiquidationMapScene({
 
   for (const component of components) {
     const map = getMapComponent(component);
+    if (
+      map?.props.emptyNote &&
+      !map.props.groups.some((group) => group.buckets.length > 0)
+    ) {
+      const { emptyNote, layout } = map.props;
+      // On the edge of the plot in every layout: no bars, no rail.
+      const isLeft = layout !== 'axis' && map.props.side === 'left';
+      const width =
+        measureTextWidth(emptyNote.text, EMPTY_NOTE_FONT) +
+        TOTAL_LABEL_PADDING * 2;
+      // Wider than the plot, it loses its end: without its start, "No data"
+      // would say the opposite.
+      const x = isLeft
+        ? plotLeft
+        : Math.max(plotLeft, plotLeft + plotWidth - width);
+      // Where the longs total sits, over a control in the corner if it can.
+      const labelSpace = TOTAL_LABEL_INSET + TOTAL_LABEL_HEIGHT;
+      let y = paneBottom - labelSpace;
+      if (x === plotLeft && cornerControl && y < cornerControl.bottom) {
+        const aboveControl = cornerControl.top - labelSpace;
+        if (aboveControl >= paneTop) y = Math.min(y, aboveControl);
+      }
+      const backgroundPaintId = `liquidationMap:${map.id}:emptyBackground`;
+      const textPaintId = `liquidationMap:${map.id}:emptyText`;
+      customPaintStyles[backgroundPaintId] = getPaintStyle(
+        emptyNote.backgroundColor,
+        TOTAL_LABEL_BACKGROUND_OPACITY,
+      );
+      customPaintStyles[textPaintId] = getPaintStyle(emptyNote.color, 1);
+      scene.plotCommands.push(
+        {
+          customPaintId: backgroundPaintId,
+          height: TOTAL_LABEL_HEIGHT,
+          kind: 'rect',
+          paint: 'background',
+          width,
+          x,
+          y,
+        },
+        {
+          customPaintId: textPaintId,
+          font: EMPTY_NOTE_FONT,
+          kind: 'text',
+          paint: 'axisText',
+          text: emptyNote.text,
+          x: x + TOTAL_LABEL_PADDING,
+          y: y + TOTAL_LABEL_HEIGHT / 2 + TOTAL_LABEL_BASELINE_OFFSET,
+        },
+      );
+    }
     if (map && map.props.groups.length > 0) {
       const { props } = map;
       const { groups, longColor, shortColor } = props;

@@ -4386,6 +4386,7 @@
   "perp_liquidation_map_more__desc": "Lebar, detail saat hover, warna, garis simulasi, perubahan",
   "perp_liquidation_map_more_longs__desc": "Long {ratio}× lebih banyak",
   "perp_liquidation_map_more_shorts__desc": "Short {ratio}× lebih banyak",
+  "perp_liquidation_map_no_data__desc": "Data likuidasi tidak tersedia",
   "perp_liquidation_map_notional__title": "Nilai nosional",
   "perp_liquidation_map_only_longs__desc": "Hanya long",
   "perp_liquidation_map_only_shorts__desc": "Hanya short",
