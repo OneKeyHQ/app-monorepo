@@ -77,6 +77,7 @@ function chartView(
     displayedInterval: interval,
     handleViewportRequestApplied: jest.fn(),
     handleVisiblePointRangeChange: jest.fn(),
+    isShowingRecentChartData: false,
     isSwitchingInterval: false,
     loadDrawingHistory: jest.fn(),
     points: [candle(interval.seconds, 1)],

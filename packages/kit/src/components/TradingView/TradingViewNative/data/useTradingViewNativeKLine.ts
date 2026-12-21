@@ -161,8 +161,22 @@ interface IChartData {
 const RECENT_CHART_LIMIT = 8;
 const RECENT_CHART_POINT_LIMIT = 1000;
 const RECENT_CHART_TTL = 60_000;
+// Candles kept in this cache get a picture version of their own: below 0, where
+// loaded history counts from 0, and never given twice. So the history that
+// replaces them on screen always has another version and the chart draws every
+// candle again, also when the candle count is the same.
+let recentChartPictureVersion = 0;
 // Public candles only, owned by the UI runtime; account lines and marks never enter this cache.
-const recentCharts = new Map<string, { data: IChartData; updatedAt: number }>();
+const recentCharts = new Map<
+  string,
+  {
+    data: IChartData;
+    // What the loaded history said these points are, so that single-value
+    // history is drawn as a line again before the next history arrives.
+    historyPointType?: IHistoryPointTypeClassification;
+    updatedAt: number;
+  }
+>();
 
 export function clearTradingViewNativeRecentCharts() {
   recentCharts.clear();
@@ -2007,13 +2021,17 @@ export function useTradingViewNativeKLine({
   });
   const recentChartKey = `${seriesKey}:${activeInterval}`;
   // Recheck eviction and TTL on every render, including retries of the same series.
-  const recentChart = keepsRecentChart({ sourceKind, storageNamespace })
+  const keptRecentChart = keepsRecentChart({ sourceKind, storageNamespace })
     ? recentCharts.get(recentChartKey)
     : undefined;
-  const recentChartData =
-    recentChart && Date.now() - recentChart.updatedAt < RECENT_CHART_TTL
-      ? recentChart.data
+  const recentChart =
+    keptRecentChart && Date.now() - keptRecentChart.updatedAt < RECENT_CHART_TTL
+      ? keptRecentChart
       : null;
+  const recentChartData = recentChart?.data ?? null;
+  const loadedHistoryPointType = visibleHistoryPointTypeScopes?.get(
+    getHistoryPointTypeScopeKey(seriesKey, activeInterval),
+  );
   useEffect(() => {
     if (
       !keepsRecentChart({ sourceKind, storageNamespace }) ||
@@ -2032,15 +2050,18 @@ export function useTradingViewNativeKLine({
     ) {
       return;
     }
+    recentChartPictureVersion -= 1;
     recentCharts.delete(recentChartKey);
     recentCharts.set(recentChartKey, {
       data: {
         ...chartData,
+        chartPictureVersion: recentChartPictureVersion,
         points:
           chartData.points.length > RECENT_CHART_POINT_LIMIT
             ? chartData.points.slice(-RECENT_CHART_POINT_LIMIT)
             : chartData.points,
       },
+      historyPointType: loadedHistoryPointType,
       updatedAt: Date.now(),
     });
     while (recentCharts.size > RECENT_CHART_LIMIT) {
@@ -2051,6 +2072,7 @@ export function useTradingViewNativeKLine({
   }, [
     activeInterval,
     chartData,
+    loadedHistoryPointType,
     recentChartKey,
     seriesKey,
     sourceKind,
@@ -5022,12 +5044,15 @@ export function useTradingViewNativeKLine({
     candleTimeMode: historyProvider.getCandleTimeMode?.() ?? 'calendar',
     chartType: getTradingViewNativeChartType({
       hasSingleValueHistory: isSingleValueHistoryClassification(
-        visibleHistoryPointTypeScopes?.get(
-          getHistoryPointTypeScopeKey(
-            visibleChartData?.seriesKey ?? seriesKey,
-            visibleChartData?.interval ?? activeInterval,
-          ),
-        ),
+        // Kept candles are drawn as the history they came from was.
+        isShowingRecentChartData
+          ? recentChart?.historyPointType
+          : visibleHistoryPointTypeScopes?.get(
+              getHistoryPointTypeScopeKey(
+                visibleChartData?.seriesKey ?? seriesKey,
+                visibleChartData?.interval ?? activeInterval,
+              ),
+            ),
       ),
       pointCount: visibleChartData?.points.length ?? 0,
     }),
@@ -5046,6 +5071,9 @@ export function useTradingViewNativeKLine({
     handleViewportRequestApplied,
     handleVisiblePointRangeChange,
     intervalConfig,
+    // `points` are the candles kept from the last time this chart was open,
+    // and the history that replaces them has not arrived.
+    isShowingRecentChartData,
     isSwitchingInterval,
     points: visibleChartData?.points ?? [],
     viewportRequest,

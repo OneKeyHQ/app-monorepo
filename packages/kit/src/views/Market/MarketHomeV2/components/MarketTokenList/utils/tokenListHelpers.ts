@@ -7,6 +7,8 @@ import type {
   IMarketTokenListItem,
 } from '@onekeyhq/shared/types/marketV2';
 
+import { parseMarketStockNumber } from '../../MarketStockList/utils';
+
 import type { IMarketTimeRangeValue } from '../../../types';
 import type { IMarketToken } from '../MarketTokenData';
 
@@ -219,14 +221,6 @@ function safeNumber(value: string | undefined, fallback = 0): number {
   } catch {
     return fallback;
   }
-}
-
-function safeFiniteNumber(value: string | undefined): number | undefined {
-  if (value === undefined || value === null || value === '') {
-    return undefined;
-  }
-  const numberValue = Number(value);
-  return Number.isFinite(numberValue) ? numberValue : undefined;
 }
 
 function safePositiveNumber(value: string | undefined): number | undefined {
@@ -451,9 +445,11 @@ export function transformApiItemToToken(
     networkId: tokenNetworkId,
     priceChangeBasePrice,
     metricsTimeRange: timeRange ?? '24h',
-    priceChange24hPercent: safeFiniteNumber(item.priceChange24hPercent),
+    priceChange24hPercent: parseMarketStockNumber(item.priceChange24hPercent),
     price24hAgo: safePositiveNumber(item.price24hAgo),
-    volume24h: safeFiniteNumber(getStockVolume24hValue(item) ?? item.volume24h),
+    volume24h: parseMarketStockNumber(
+      getStockVolume24hValue(item) ?? item.volume24h,
+    ),
     chainId: tokenNetworkId,
     firstTradeTime: item.firstTradeTime
       ? Number(item.firstTradeTime)

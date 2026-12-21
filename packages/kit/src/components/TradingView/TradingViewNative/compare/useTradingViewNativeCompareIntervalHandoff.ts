@@ -22,6 +22,7 @@ export type ITradingViewNativeCompareIntervalView = Pick<
   | 'displayedInterval'
   | 'handleViewportRequestApplied'
   | 'handleVisiblePointRangeChange'
+  | 'isShowingRecentChartData'
   | 'isSwitchingInterval'
   | 'loadDrawingHistory'
   | 'points'

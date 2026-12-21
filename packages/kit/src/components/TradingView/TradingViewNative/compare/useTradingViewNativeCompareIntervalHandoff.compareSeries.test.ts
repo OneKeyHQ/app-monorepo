@@ -119,6 +119,7 @@ describe('TradingViewNative compare interval handoff with the compare series hoo
         displayedInterval: interval,
         handleViewportRequestApplied: jest.fn(),
         handleVisiblePointRangeChange: jest.fn(),
+        isShowingRecentChartData: false,
         isSwitchingInterval: false,
         loadDrawingHistory: jest.fn(),
         points,
