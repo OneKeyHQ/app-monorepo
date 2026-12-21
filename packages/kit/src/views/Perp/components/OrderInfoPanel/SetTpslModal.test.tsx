@@ -28,6 +28,7 @@ const mockAccountAddress = '0x1111111111111111111111111111111111111111';
 let mockActiveOwner = mockAccountAddress;
 let mockRoute = {
   coin: 'ETH',
+  tradingUiMode: undefined as 'simple' | 'pro' | undefined,
   assetId: 1,
   szDecimals: 4,
   expectedAccountAddress: mockAccountAddress,
@@ -74,8 +75,20 @@ jest.mock('@onekeyhq/components', () => ({
     children,
     disabled,
     onPress,
-  }: PropsWithChildren<{ disabled?: boolean; onPress?: () => void }>) => (
-    <button type="button" disabled={disabled} onClick={onPress}>
+    height,
+    minWidth,
+  }: PropsWithChildren<{
+    disabled?: boolean;
+    onPress?: () => void;
+    height?: number;
+    minWidth?: number;
+  }>) => (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onPress}
+      style={{ height, minWidth }}
+    >
       {children}
     </button>
   ),
@@ -203,6 +216,7 @@ function modalAtMid(
 
 describe('position TP/SL confirmation', () => {
   beforeEach(() => {
+    mockRoute.tradingUiMode = undefined;
     mockSetPositionTpsl.mockClear();
   });
 
@@ -403,6 +417,39 @@ describe('position TP/SL confirmation', () => {
     },
   );
 
+  const tpOrder: IPerpsFrontendOrder = {
+    coin: 'ETH',
+    side: 'A',
+    limitPx: '1850',
+    sz: '0',
+    origSz: '0',
+    oid: 1,
+    cloid: null,
+    timestamp: 1,
+    orderType: 'Take Profit Market',
+    isTrigger: true,
+    triggerCondition: 'Price above 1850',
+    triggerPx: '1850',
+    isPositionTpsl: true,
+    reduceOnly: true,
+    children: [],
+    tif: 'Gtc',
+  };
+
+  it.each([
+    { mode: 'simple', height: '32px', minWidth: '68px' },
+    { mode: 'pro', height: '24px', minWidth: '56px' },
+  ] as const)(
+    'sizes the cancel button for $mode mode',
+    ({ mode, height, minWidth }) => {
+      mockRoute.tradingUiMode = mode;
+      render(modalAtMid('1830', { orders: [tpOrder] }));
+      const cancel = screen.getByRole('button', { name: 'Cancel' });
+      expect(cancel.style.height).toBe(height);
+      expect(cancel.style.minWidth).toBe(minWidth);
+    },
+  );
+
   it('keeps the TP cancellation signer while looking up market metadata', async () => {
     const signer = { accountId: 'wallet', mode: 'agent' };
     mockGetOrderSigner.mockReturnValue(signer);
@@ -410,25 +457,7 @@ describe('position TP/SL confirmation', () => {
       mockGetOrderSigner.mockReturnValue({ ...signer, mode: 'main' });
       return { assetId: 1 };
     });
-    const order: IPerpsFrontendOrder = {
-      coin: 'ETH',
-      side: 'A',
-      limitPx: '1850',
-      sz: '0',
-      origSz: '0',
-      oid: 1,
-      cloid: null,
-      timestamp: 1,
-      orderType: 'Take Profit Market',
-      isTrigger: true,
-      triggerCondition: 'Price above 1850',
-      triggerPx: '1850',
-      isPositionTpsl: true,
-      reduceOnly: true,
-      children: [],
-      tif: 'Gtc',
-    };
-    render(modalAtMid('1830', { orders: [order] }));
+    render(modalAtMid('1830', { orders: [tpOrder] }));
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     });

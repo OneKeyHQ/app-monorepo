@@ -71,6 +71,7 @@ import { SimpleMarketChart } from '../components/Simple/SimpleMarketChart';
 import { SimpleMarketHeader } from '../components/Simple/SimpleMarketHeader';
 import { SimpleMarketPortfolio } from '../components/Simple/SimpleMarketPortfolio';
 import { SimpleOrderBook } from '../components/Simple/SimpleOrderBook';
+import { SimpleSideLabel } from '../components/Simple/SimpleSideLabel';
 import { simplePerpsCardStyle } from '../components/Simple/simpleStyles';
 import { SimpleTradeHistory } from '../components/Simple/SimpleTradeHistory';
 import { SimpleValue } from '../components/Simple/SimpleValue';
@@ -163,7 +164,6 @@ function SimpleMarketPositionStatus({
   position: IPerpsAssetPosition['position'];
 }) {
   const intl = useIntl();
-  const isLong = new BigNumber(position.szi).gt(0);
   const pnl = new BigNumber(position.unrealizedPnl);
   const pnlColor = pnl.gte(0) ? '$textSuccess' : '$textCritical';
 
@@ -178,26 +178,7 @@ function SimpleMarketPositionStatus({
         {intl.formatMessage({ id: ETranslations.label_position })}
       </SizableText>
       <XStack alignItems="center" gap="$1" flexShrink={1} minWidth={0}>
-        <XStack
-          w="$4"
-          h="$4"
-          justifyContent="center"
-          alignItems="center"
-          bg={isLong ? '$bgAccent' : '$bgCriticalStrong'}
-          borderRadius={2}
-          flexShrink={0}
-        >
-          <SizableText
-            size="$bodySmMedium"
-            color={isLong ? '$textInverse' : '$textOnColor'}
-          >
-            {intl.formatMessage({
-              id: isLong
-                ? ETranslations.perp_position_b
-                : ETranslations.perp_position_s,
-            })}
-          </SizableText>
-        </XStack>
+        <SimpleSideLabel positionSize={position.szi} />
         <SizableText
           size="$bodyMdMedium"
           fontVariant={['tabular-nums']}

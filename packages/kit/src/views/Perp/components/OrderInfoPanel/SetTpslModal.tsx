@@ -126,9 +126,11 @@ function MarkPrice({ coin }: { coin: string }) {
 }
 
 function CancelOrderButton({
+  isSimple,
   label,
   onPress,
 }: {
+  isSimple: boolean;
   label: string;
   onPress?: () => void;
 }) {
@@ -138,13 +140,16 @@ function CancelOrderButton({
       size="small"
       variant="secondary"
       ml="$2"
-      minWidth={56}
-      height={24}
+      minWidth={isSimple ? 68 : 56}
+      height={isSimple ? 32 : 24}
       px="$2.5"
       onPress={onPress}
       flexShrink={0}
     >
-      <SizableText size="$bodySmMedium" color="$text">
+      <SizableText
+        size={isSimple ? '$bodyMdMedium' : '$bodySmMedium'}
+        color="$text"
+      >
         {label}
       </SizableText>
     </Button>
@@ -167,6 +172,7 @@ function getOrderTriggerRelation(
 }
 
 function ExistingTpslOrderSummary({
+  isSimple,
   relationLabel,
   triggerPx,
   pnlLabel,
@@ -174,6 +180,7 @@ function ExistingTpslOrderSummary({
   cancelLabel,
   onCancel,
 }: {
+  isSimple: boolean;
   relationLabel: string;
   triggerPx: string;
   pnlLabel: string;
@@ -197,7 +204,11 @@ function ExistingTpslOrderSummary({
             {triggerPx}
           </SizableText>
         </XStack>
-        <CancelOrderButton label={cancelLabel} onPress={onCancel} />
+        <CancelOrderButton
+          isSimple={isSimple}
+          label={cancelLabel}
+          onPress={onCancel}
+        />
       </XStack>
       <XStack alignItems="center" justifyContent="flex-end" gap="$1.5">
         <SizableText size="$bodySm" color="$textSubdued">
@@ -699,6 +710,7 @@ const SetTpslForm = memo(
             <YStack gap="$1">
               {expectedProfit ? (
                 <ExistingTpslOrderSummary
+                  isSimple={tradingUiMode === 'simple'}
                   relationLabel={intl.formatMessage({
                     id: getOrderTriggerRelation(tpOrder, 'tp'),
                   })}
@@ -737,6 +749,7 @@ const SetTpslForm = memo(
             <YStack gap="$1">
               {expectedLoss ? (
                 <ExistingTpslOrderSummary
+                  isSimple={tradingUiMode === 'simple'}
                   relationLabel={intl.formatMessage({
                     id: getOrderTriggerRelation(slOrder, 'sl'),
                   })}
