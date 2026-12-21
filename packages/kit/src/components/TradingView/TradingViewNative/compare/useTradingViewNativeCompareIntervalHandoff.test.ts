@@ -71,12 +71,14 @@ function chartView(
 ): ITradingViewNativeCompareIntervalView {
   return {
     candleIntervalSeconds: interval.seconds,
+    candleTimeMode: 'calendar',
     chartPictureVersion: 0,
     chartType: 'candlestick',
     compareSeriesData,
     displayedInterval: interval,
     handleViewportRequestApplied: jest.fn(),
     handleVisiblePointRangeChange: jest.fn(),
+    isShowingRecentChartData: false,
     isSwitchingInterval: false,
     loadDrawingHistory: jest.fn(),
     points: [candle(interval.seconds, 1)],

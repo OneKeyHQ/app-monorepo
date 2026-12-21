@@ -68,10 +68,24 @@ jest.mock('@onekeyhq/components', () => {
     YStack: Stack,
   };
 });
+// Format through the bundled en_US catalog so assertions cover the real
+// copy, including ICU plurals.
+function mockFormatMessage(
+  { id }: { id: string },
+  values?: Record<string, string | number>,
+) {
+  /* eslint-disable @typescript-eslint/no-unsafe-assignment */
+  const { default: IntlMessageFormat } =
+    require('intl-messageformat') as typeof import('intl-messageformat');
+  const messages: Record<
+    string,
+    string
+  > = require('@onekeyhq/shared/src/locale/json/en_US.json');
+  /* eslint-enable @typescript-eslint/no-unsafe-assignment */
+  return String(new IntlMessageFormat(messages[id], 'en-US').format(values));
+}
 jest.mock('react-intl', () => ({
-  useIntl: () => ({
-    formatMessage: ({ id }: { id: string }) => id,
-  }),
+  useIntl: () => ({ formatMessage: mockFormatMessage }),
 }));
 jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({
   openUrlExternal: (...args: unknown[]) => {
@@ -152,14 +166,14 @@ describe('StockTokenProtectionsRow', () => {
     fireEvent.click(screen.getByTestId('stocks-tokenholder-protections-row'));
     expect(mockShowDialog).toHaveBeenCalledTimes(1);
     const [dialogArgs] = mockShowDialog.mock.calls[0];
-    expect(dialogArgs.title).toBe('Tokenholder Protections');
+    expect(dialogArgs.title).toBe('Tokenholder protections');
     expect(dialogArgs.showFooter).toBe(false);
     expect(dialogArgs.floatingPanelProps).toEqual({ width: 400 });
   });
 });
 
 describe('StockTokenProtectionsContent', () => {
-  it('renders Yes status for items without url and View Report link for items with valid url', () => {
+  it('renders Yes status for items without url and View report link for items with valid url', () => {
     render(
       <StockTokenProtectionsContent
         protections={[
@@ -190,7 +204,7 @@ describe('StockTokenProtectionsContent', () => {
     const reservesLink = screen.getByTestId(
       'stock-protection-report-proof_of_reserves',
     );
-    expect(reservesLink.textContent).toBe('View Report');
+    expect(reservesLink.textContent).toBe('View report');
     expect(reservesLink.getAttribute('tabindex')).toBe('0');
     fireEvent.click(reservesLink);
     fireEvent.keyDown(reservesLink, { key: 'Enter' });
