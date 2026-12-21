@@ -63,7 +63,11 @@ export type IAutoSizeFieldProps = Omit<
   fontFamily: string;
   // Shared selection color for web/native text cursor and selection.
   selectionColor: string;
-  onChangeText: (text: string) => void | boolean;
+  // Browser and system keyboard events carry localized, untrusted text.
+  onChangeText: (localizedText: string) => void | boolean;
+  // The shared editor has already parsed the edit. Validate this canonical
+  // candidate directly, without interpreting its dot as a grouping mark.
+  onKeypadChange: (canonicalAmount: string) => boolean;
   // Shared text color for amount/prefix/suffix in native auto-size input.
   textColor?: string;
   placeholderColor?: string;

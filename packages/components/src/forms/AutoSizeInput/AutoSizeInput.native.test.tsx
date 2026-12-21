@@ -56,6 +56,7 @@ function Amount(props: Partial<IAutoSizeFieldProps>) {
       inlineSuffixGapPx={10}
       selectionColor="#009966"
       onChangeText={jest.fn()}
+      onKeypadChange={jest.fn(() => true)}
       editable={false}
       {...props}
     />
@@ -219,13 +220,13 @@ it.each([false, true])(
       (value: string) => useAmountEditor(value),
       { initialProps: '123' },
     );
-    const onChangeText = jest.fn();
+    const onKeypadChange = jest.fn(() => true);
     const field = (value: string) => (
       <Amount
         value={value}
         editor={result.current}
         editable
-        onChangeText={onChangeText}
+        onKeypadChange={onKeypadChange}
       />
     );
     const view = render(field('123'));
@@ -235,12 +236,12 @@ it.each([false, true])(
     rerender('456');
     view.rerender(field('456'));
     act(() => queued?.('9', paste));
-    expect(onChangeText).not.toHaveBeenCalled();
+    expect(onKeypadChange).not.toHaveBeenCalled();
     act(() => mockNativeProps.onKeypadSelection?.('456', 1, 1));
     act(() => queued?.('9', paste));
-    expect(onChangeText).not.toHaveBeenCalled();
+    expect(onKeypadChange).not.toHaveBeenCalled();
     act(() => mockNativeProps.onKeypadInput?.('8', paste));
-    expect(onChangeText).toHaveBeenCalledWith('4856');
+    expect(onKeypadChange).toHaveBeenCalledWith('4856');
   },
 );
 
@@ -249,13 +250,13 @@ it('keeps queued native edits across accepted form echoes, but not Max', () => {
     (value: string) => useAmountEditor(value),
     { initialProps: '123' },
   );
-  const onChangeText = jest.fn();
+  const onKeypadChange = jest.fn(() => true);
   const field = (value: string) => (
     <Amount
       value={value}
       editor={result.current}
       editable
-      onChangeText={onChangeText}
+      onKeypadChange={onKeypadChange}
     />
   );
   const view = render(field('123'));
@@ -265,21 +266,21 @@ it('keeps queued native edits across accepted form echoes, but not Max', () => {
     view.rerender(field(value));
   };
   act(() => queued?.('9', false));
-  expect(onChangeText).toHaveBeenLastCalledWith('1239');
+  expect(onKeypadChange).toHaveBeenLastCalledWith('1239');
   commit('1239');
   act(() => queued?.('8', false));
-  expect(onChangeText).toHaveBeenLastCalledWith('12398');
+  expect(onKeypadChange).toHaveBeenLastCalledWith('12398');
   commit('12398');
   act(() => queued?.('7', true));
-  expect(onChangeText).toHaveBeenLastCalledWith('123987');
+  expect(onKeypadChange).toHaveBeenLastCalledWith('123987');
   commit('456');
   act(() => queued?.('6', false));
-  expect(onChangeText).toHaveBeenCalledTimes(3);
+  expect(onKeypadChange).toHaveBeenCalledTimes(3);
   commit('123');
   act(() => queued?.('5', false));
-  expect(onChangeText).toHaveBeenCalledTimes(3);
+  expect(onKeypadChange).toHaveBeenCalledTimes(3);
   act(() => mockNativeProps.onKeypadInput?.('4', false));
-  expect(onChangeText).toHaveBeenLastCalledWith('1234');
+  expect(onKeypadChange).toHaveBeenLastCalledWith('1234');
 });
 
 it('keeps the latest edit when the form echoes an intermediate value', () => {

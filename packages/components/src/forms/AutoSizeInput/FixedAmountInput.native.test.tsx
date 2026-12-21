@@ -20,6 +20,10 @@ jest.mock('@onekeyfe/react-native-auto-size-input', () => ({
 jest.mock('react-native-nitro-modules', () => ({
   callback: (fn: unknown) => fn,
 }));
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  isNative: true,
+  isNativeIOS: true,
+}));
 jest.mock('react-native', () => ({
   useWindowDimensions: () => ({ width: 390 }),
 }));
@@ -227,5 +231,99 @@ it('keeps German text localized across native selection and repeated edits', () 
     expect(mockField.keypadState?.value).toBe('1250,');
   } finally {
     appLocale.intl.locale = locale;
+  }
+});
+
+it.each([false, true])(
+  'validates canonical amounts before the public callback (custom keypad: %s)',
+  (custom) => {
+    const original = appLocale.intl.locale;
+    try {
+      appLocale.intl.locale = 'de';
+      const onChange = jest.fn();
+      const validator = jest.fn((value: string) => value !== '9.9');
+      const { result } = renderHook(() => useAmountEditor('86'));
+      render(
+        <AutoSizeInput
+          value="86"
+          fontSize={28}
+          editable
+          editor={custom ? result.current : undefined}
+          validator={validator}
+          maxDecimals={2}
+          onChangeText={onChange}
+        />,
+      );
+      const replace = (raw: string) =>
+        act(() => {
+          if (custom) {
+            mockField.onKeypadSelection?.('86', 0, 2);
+            mockField.onKeypadInput?.(raw, true);
+          } else mockField.onChangeText?.(raw);
+        });
+      replace('5,125');
+      replace('1.250 USDC');
+      replace('-5');
+      expect(validator).not.toHaveBeenCalled();
+      replace('9,9');
+      expect(validator).toHaveBeenCalledWith('9.9');
+      expect(onChange).not.toHaveBeenCalled();
+      replace('1,2');
+      expect(validator).toHaveBeenLastCalledWith('1.2');
+      expect(onChange.mock.calls).toEqual([['1.2']]);
+    } finally {
+      appLocale.intl.locale = original;
+    }
+  },
+);
+
+it('shows the next keypad edit after a German iOS paste and the write-back timer', () => {
+  const { locale } = appLocale.intl;
+  jest.useFakeTimers();
+  try {
+    appLocale.intl.locale = 'de';
+    render(<Field initial="" />);
+    act(() => mockField.onKeypadInput?.('1,25', true));
+    expect(mockField.keypadState?.value).toBe('1,25');
+    act(() => {
+      jest.runOnlyPendingTimers();
+    });
+    act(() => mockField.onKeypadInput?.('', false));
+    expect(mockField.keypadState?.value).toBe('1,2');
+    act(() => mockField.onKeypadInput?.('8', false));
+    expect(mockField.keypadState?.value).toBe('1,28');
+  } finally {
+    appLocale.intl.locale = locale;
+    jest.useRealTimers();
+  }
+});
+
+it('keeps the latest controlled iOS value after a grouped system paste', () => {
+  const { locale } = appLocale.intl;
+  jest.useFakeTimers();
+  try {
+    appLocale.intl.locale = 'de';
+    const change = jest.fn();
+    const field = (value: string) => (
+      <AutoSizeInput value={value} fontSize={28} onChangeText={change} />
+    );
+    const { rerender } = render(field(''));
+    act(() => mockField.onChangeText?.('1.234,5'));
+    expect(change).toHaveBeenCalledWith('1234.5');
+    rerender(field('1234.5'));
+    act(() => {
+      jest.runOnlyPendingTimers();
+    });
+    rerender(field('42.5'));
+    expect(mockField.text).toBe('42,5');
+    act(() => mockField.onChangeText?.('42,5 USDC'));
+    act(() => {
+      jest.runOnlyPendingTimers();
+    });
+    expect(mockField.text).toBe('42,5');
+    expect(change).toHaveBeenCalledTimes(1);
+  } finally {
+    appLocale.intl.locale = locale;
+    jest.useRealTimers();
   }
 });

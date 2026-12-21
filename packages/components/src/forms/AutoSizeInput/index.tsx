@@ -17,7 +17,7 @@ import { SizableText } from '../../primitives/SizeableText';
 import { Stack } from '../../primitives/Stack';
 import { webFontFamily } from '../../utils/webFontFamily';
 
-import { exceedsEditPrecision } from './amountEditor';
+import { exceedsEditPrecision, formatAmountInput } from './amountEditor';
 import {
   estimateTextWidthPx,
   sanitizeAmountInputText,
@@ -49,12 +49,6 @@ const AMOUNT_FONT_FAMILY = platformEnv.isNative
   : webFontFamily;
 // iOS-only hidden marker used to force a native prop delta without visible UI change.
 const IOS_FORCE_WRITE_BACK_MARKER = '\u200B';
-
-const stripIOSForceWriteBackMarker = (text: string) =>
-  text.replace(/\u200B/g, '');
-
-const makeIOSForceWriteBackPulseText = (text: string) =>
-  `${text}${IOS_FORCE_WRITE_BACK_MARKER}`;
 
 const getAmountFontSize = (length: number, scale = 1): number => {
   let size: number;
@@ -210,9 +204,7 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
 
     const [layoutWidth, setLayoutWidth] = useState(0);
     const layoutTargetRef = useRef<IElement | null>(null);
-    const [forcedNativeText, setForcedNativeText] = useState<string | null>(
-      null,
-    );
+    const [writeBackPulse, setWriteBackPulse] = useState(false);
     const forceWriteBackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
       null,
     );
@@ -229,66 +221,38 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
       [clearForceWriteBackTimer],
     );
 
-    useEffect(() => {
-      if (!platformEnv.isNativeIOS) {
-        return;
-      }
-      // Parent controlled value updated, drop local one-shot override.
-      setForcedNativeText((prev) => {
-        if (prev === null) {
-          return prev;
-        }
-        const normalizedPrev = stripIOSForceWriteBackMarker(prev);
-        return normalizedPrev === inputValue ? null : prev;
-      });
-    }, [inputValue]);
-
-    const forceNativeTextWriteBack = useCallback(
-      (nextText: string, keepOverride = true) => {
-        clearForceWriteBackTimer();
-        const pulseText = makeIOSForceWriteBackPulseText(nextText);
-        setForcedNativeText(pulseText);
-        forceWriteBackTimerRef.current = setTimeout(() => {
-          setForcedNativeText(keepOverride ? nextText : null);
-          forceWriteBackTimerRef.current = null;
-        }, 0);
-      },
-      [clearForceWriteBackTimer],
+    // Both native input modes and the browser must pass this check before
+    // the public onChangeText callback can change a quote or form.
+    const acceptAmount = useCallback(
+      (amount: string) =>
+        !exceedsEditPrecision(inputValue, amount, maxDecimals) &&
+        (!validator || validator(amount)) &&
+        onChange?.(amount) !== false,
+      [inputValue, maxDecimals, onChange, validator],
     );
 
-    const handleChangeText = useCallback(
+    const handleLocalizedText = useCallback(
       (text: string) => {
         const sanitizedText = sanitizeAmountInputText(text);
-        if (
-          sanitizedText === undefined ||
-          exceedsEditPrecision(inputValue, sanitizedText, maxDecimals) ||
-          (validator && !validator(sanitizedText)) ||
-          onChange?.(sanitizedText) === false
-        ) {
-          if (platformEnv.isNativeIOS) {
-            forceNativeTextWriteBack(inputValue, false);
-          }
-          return false;
-        }
-
-        // iOS native input can keep stale text when parent value does not change.
-        // Force a pulse write-back so native receives a prop change every time.
-        if (platformEnv.isNativeIOS && sanitizedText !== text) {
-          forceNativeTextWriteBack(sanitizedText);
-        } else {
+        const accepted =
+          sanitizedText !== undefined && acceptAmount(sanitizedText);
+        if (platformEnv.isNativeIOS) {
+          // Force a prop delta for rejected or reformatted system edits.
+          // The timer may only remove the marker, never restore an old amount.
           clearForceWriteBackTimer();
-          setForcedNativeText((prev) => (prev === null ? prev : null));
+          const needsWriteBack =
+            !accepted || formatAmountInput(sanitizedText) !== text;
+          setWriteBackPulse(needsWriteBack);
+          if (needsWriteBack) {
+            forceWriteBackTimerRef.current = setTimeout(() => {
+              setWriteBackPulse(false);
+              forceWriteBackTimerRef.current = null;
+            }, 0);
+          }
         }
-        return true;
+        return accepted;
       },
-      [
-        maxDecimals,
-        clearForceWriteBackTimer,
-        forceNativeTextWriteBack,
-        inputValue,
-        onChange,
-        validator,
-      ],
+      [acceptAmount, clearForceWriteBackTimer],
     );
 
     const handleInputLayout = useCallback((event: LayoutChangeEvent) => {
@@ -300,13 +264,6 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
       }
     }, []);
 
-    // Android keeps using the controlled value directly; pulse write-back is iOS-only.
-    const effectiveValueRaw = platformEnv.isNativeIOS
-      ? (forcedNativeText ?? inputValue)
-      : inputValue;
-    const effectiveValue = platformEnv.isNativeIOS
-      ? stripIOSForceWriteBackMarker(effectiveValueRaw)
-      : effectiveValueRaw;
     const normalizedTokenSymbol = useMemo(
       () => normalizeTokenSymbol(tokenSymbol),
       [tokenSymbol],
@@ -339,7 +296,7 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
       : Math.max(
           minFontSize,
           Math.min(
-            getAmountFontSize(effectiveValue?.length || 0, fontSizeScale),
+            getAmountFontSize(inputValue?.length || 0, fontSizeScale),
             maxFontSize,
           ),
         );
@@ -380,7 +337,10 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
     // Keep one unified value prop for web/native. An empty value stays empty on
     // every platform so the native placeholder draws the "0": seeding a literal
     // "0" made the first keystroke render as "01" until JS normalized it.
-    const autoSizeValue = effectiveValueRaw;
+    const autoSizeValue =
+      writeBackPulse && !editor
+        ? `${inputValue}${IOS_FORCE_WRITE_BACK_MARKER}`
+        : inputValue;
 
     return (
       <Stack
@@ -417,7 +377,8 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
               : AMOUNT_FONT_FAMILY
           }
           selectionColor={selectionColor}
-          onChangeText={handleChangeText}
+          onChangeText={handleLocalizedText}
+          onKeypadChange={acceptAmount}
           placeholder={placeholder}
           editable={editable}
           keyboardType={keyboardType}

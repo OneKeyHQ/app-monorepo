@@ -73,7 +73,8 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeFieldProps>(
       inlinePrefixGapPx,
       inlineSuffixGapPx,
       fontFamily,
-      onChangeText,
+      onChangeText: onLocalizedText,
+      onKeypadChange,
       placeholder,
       editable,
       keyboardType,
@@ -130,16 +131,17 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeFieldProps>(
     // For an ordinary amount the editor accepts hardware keys and paste.
     const handleInput: IAutoSizeFieldProps['onExternalInput'] = (input) => {
       if (!editable || !editor) return;
-      const accept = (next: string) =>
-        onChangeText(formatAmountInput(next)) !== false;
       const result =
         input.type === 'paste'
           ? editor.applyPaste(value, input.text, {
               maxDecimals,
               trimExcessZeros,
-              accept,
+              accept: onKeypadChange,
             })
-          : editor.applyKey(value, input.key, { maxDecimals, accept });
+          : editor.applyKey(value, input.key, {
+              maxDecimals,
+              accept: onKeypadChange,
+            });
       if (result.status === 'rejected') Haptics.warning();
     };
     // Custom keyboards and display-only amounts share native digit layout.
@@ -203,7 +205,7 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeFieldProps>(
             ? undefined
             : wrapNitroCallback((text) => {
                 setMostRecentEventCount((eventCount) => eventCount + 1);
-                onChangeText(text);
+                onLocalizedText(text);
               })
         }
         onFocus={
