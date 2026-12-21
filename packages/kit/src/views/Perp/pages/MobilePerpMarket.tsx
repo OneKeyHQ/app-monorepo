@@ -45,7 +45,10 @@ import type {
   IAppPagerRef,
 } from '@onekeyhq/kit/src/components/AppPager/types';
 import { useAppPagerController } from '@onekeyhq/kit/src/components/AppPager/useAppPagerController';
-import { useMobileTradingTabs } from '@onekeyhq/kit/src/components/MobileTradingTabBar';
+import {
+  MOBILE_TRADING_TAB_STYLE,
+  useMobileTradingTabs,
+} from '@onekeyhq/kit/src/components/MobileTradingTabBar';
 import { TradingModeBadge } from '@onekeyhq/kit/src/components/TradingModeBadge';
 import { TradingTabs } from '@onekeyhq/kit/src/components/TradingTabs';
 import { useTradingViewNativeSubIndicatorCount } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/useTradingViewNativeSettings';
@@ -190,7 +193,7 @@ function MobilePerpMarketTabBarItem({
       cursor="pointer"
     >
       <SizableText
-        size="$headingXs"
+        size={MOBILE_TRADING_TAB_STYLE.textSize}
         textTransform="none"
         letterSpacing={0}
         color={isFocused ? '$text' : '$textSubdued'}

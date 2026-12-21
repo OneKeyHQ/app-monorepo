@@ -23,6 +23,7 @@ import {
   useNotificationsAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IModalSwapParamList } from '@onekeyhq/shared/src/routes';
 import { EModalRoutes, EModalSwapRoutes } from '@onekeyhq/shared/src/routes';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
@@ -244,6 +245,9 @@ const SwapMarketHistoryList = ({
   const emptyTitle = intl.formatMessage({
     id: ETranslations.global_no_results,
   });
+  // The tab grows to fit its rows. On iOS even a list that fits can bounce
+  // and take vertical drags away from the surrounding trade form.
+  const scrollEnabled = !(isEmbeddedTab && platformEnv.isNativeIOS);
   // The app-wide atoms read above also change for reasons unrelated to this
   // list. Build the rows again only when what they show changes: a full
   // history is 300 trades, all laid out inside the page.
@@ -253,6 +257,7 @@ const SwapMarketHistoryList = ({
         key={`swap-history-${swapHistoryAlertDismissed ? 'dismissed' : 'shown'}`}
         renderItem={renderItem}
         sections={sectionData}
+        scrollEnabled={scrollEnabled}
         py={8}
         renderSectionHeader={({ section }) => {
           const { title, status } = section;
@@ -313,6 +318,7 @@ const SwapMarketHistoryList = ({
       emptyTitle,
       hasTrades,
       renderItem,
+      scrollEnabled,
       sectionData,
       showType,
       swapHistoryAlertDismissed,

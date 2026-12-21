@@ -22,6 +22,7 @@ const NOON = new Date(2026, 11, 10, 12).getTime();
 let mockTrades: ISwapTxHistory[] = [];
 let mockLimitOrders: IFetchLimitOrderRes[] = [];
 let mockShowLimitOrders = true;
+let mockIsNativeIOS = false;
 // The app hands the same intl and navigation objects to every render.
 const mockIntl = { formatMessage: ({ id }: { id: string }) => id };
 const mockNavigation = {};
@@ -42,6 +43,14 @@ function writeLimitOrders(orders: IFetchLimitOrderRes[]) {
   });
 }
 
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: {
+    get isNativeIOS() {
+      return mockIsNativeIOS;
+    },
+  },
+}));
 jest.mock('@onekeyhq/components', () => {
   const Stack = ({ children }: { children?: ReactNode }) => (
     <div>{children}</div>
@@ -57,18 +66,20 @@ jest.mock('@onekeyhq/components', () => {
     useSafeAreaInsets: () => ({ bottom: 0 }),
     SectionList: ({
       sections,
+      scrollEnabled = true,
       renderItem,
       renderSectionHeader,
       ListEmptyComponent,
     }: {
       sections: ISection[];
+      scrollEnabled?: boolean;
       renderItem: (info: { item: unknown }) => ReactNode;
       renderSectionHeader: (info: { section: ISection }) => ReactNode;
       ListEmptyComponent: ReactNode;
     }) =>
       sections.length
         ? sections.map((section) => (
-            <section key={section.title}>
+            <section key={section.title} data-scroll-enabled={scrollEnabled}>
               {renderSectionHeader({ section })}
               {section.data.map((item, index) => (
                 <div key={index}>{renderItem({ item })}</div>
@@ -170,6 +181,7 @@ const sections = () =>
 
 describe('SwapMarketHistoryList', () => {
   beforeEach(() => {
+    mockIsNativeIOS = false;
     mockShowLimitOrders = true;
     mockTrades = [
       trade('pending', NOON - 2 * DAY, ESwapTxHistoryStatus.PENDING),
@@ -182,6 +194,19 @@ describe('SwapMarketHistoryList', () => {
       limitOrder('expired', NOON - DAY, ESwapLimitOrderStatus.EXPIRED),
     ];
     mockTradeRowRender.mockClear();
+  });
+
+  it('leaves vertical drags to the iOS trade page only for embedded history', () => {
+    mockIsNativeIOS = true;
+    const view = render(<SwapMarketHistoryList isEmbeddedTab />);
+    const scrollEnabled = () =>
+      screen.getByText('late').closest('section')?.dataset.scrollEnabled;
+    expect(scrollEnabled()).toBe('false');
+    view.rerender(<SwapMarketHistoryList />);
+    expect(scrollEnabled()).toBe('true');
+    mockIsNativeIOS = false;
+    view.rerender(<SwapMarketHistoryList isEmbeddedTab />);
+    expect(scrollEnabled()).toBe('true');
   });
 
   it('puts finished limit orders among the trades of their day', () => {

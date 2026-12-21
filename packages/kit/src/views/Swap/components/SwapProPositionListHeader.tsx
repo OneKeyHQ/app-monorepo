@@ -17,7 +17,8 @@ function SwapProPositionListHeader({
       testID={SwapTestIDs.proPositionListHeader}
       alignItems="center"
       gap="$3"
-      py={stockLayout ? '$0' : '$1'}
+      pt={stockLayout ? '$0' : '$3'}
+      pb={stockLayout ? '$0' : '$1'}
       h={stockLayout ? 16 : undefined}
     >
       <Stack flexGrow={1} flexBasis={0} alignItems="flex-start">

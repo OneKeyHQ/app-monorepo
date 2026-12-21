@@ -15,10 +15,16 @@ const mockOrder = {
   createdAt: 1,
   status: ESwapLimitOrderStatus.OPEN,
 } as IFetchLimitOrderRes;
+let mockOrders = [mockOrder];
 let mockFinishCancel: (() => void) | undefined;
 let mockConfirm: (() => Promise<void>) | undefined;
 
 jest.mock('@onekeyhq/components', () => ({
+  XStack: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  YStack: 'div',
+  SizableText: ({ children }: { children: ReactNode }) => (
+    <span data-testid="order-date">{children}</span>
+  ),
   Dialog: {
     show: ({ onConfirm }: { onConfirm: () => Promise<void> }) => {
       mockConfirm = onConfirm;
@@ -34,7 +40,9 @@ jest.mock('@onekeyhq/components', () => ({
   }) =>
     sections.flatMap(({ data }) =>
       data.map((item, index) => (
-        <div key={index}>{renderItem({ item, index })}</div>
+        <div key={index} data-testid="scrolling-row">
+          {renderItem({ item, index })}
+        </div>
       )),
     ),
   useMedia: () => ({}),
@@ -49,7 +57,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () =>
   >('../../../../states/jotai/contexts/swap/atoms'),
 );
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
-  useInAppNotificationAtom: () => [{ swapLimitOrders: [mockOrder] }],
+  useInAppNotificationAtom: () => [{ swapLimitOrders: mockOrders }],
   useSwapLimitOrdersLoadingAtom: () => [false],
 }));
 jest.mock('../../hooks/useSwapLocalDataVisibility', () => ({
@@ -78,7 +86,11 @@ jest.mock('../../components/LimitOrderListItem', () => ({
     cancelLoading?: boolean;
     onCancel: (item: IFetchLimitOrderRes) => void;
   }) => (
-    <button type="button" onClick={() => onCancel(item)}>
+    <button
+      type="button"
+      data-order={item.orderId}
+      onClick={() => onCancel(item)}
+    >
       {cancelLoading ? 'canceling' : 'cancel'}
     </button>
   ),
@@ -87,13 +99,36 @@ jest.mock('../../components/LimitOrderListItem', () => ({
 const labels = () =>
   screen.getAllByRole('button').map((button) => button.textContent);
 
-it('shows a cancel in progress in every list of the order', async () => {
+beforeEach(() => {
+  mockOrders = [mockOrder];
+});
+
+it('renders every inline order grouped by date, newest first', () => {
+  mockOrders = Array.from({ length: 60 }, (_, index) => ({
+    ...mockOrder,
+    orderId: String(index),
+    createdAt: new Date(2026, 11, index < 30 ? 10 : 11, 12, index).getTime(),
+  }));
   render(
     <ProviderJotaiContextSwap>
-      <LimitOrderList type="open" onClickCell={jest.fn()} />
+      <LimitOrderList type="open" inline onClickCell={jest.fn()} />
+    </ProviderJotaiContextSwap>,
+  );
+  expect(screen.queryByTestId('scrolling-row')).toBeNull();
+  expect(screen.getAllByTestId('order-date')).toHaveLength(2);
+  expect(screen.getAllByRole('button').map((row) => row.dataset.order)).toEqual(
+    mockOrders.map((order) => order.orderId).toReversed(),
+  );
+});
+
+it('shares cancellation between inline orders and the independently scrolling list', async () => {
+  render(
+    <ProviderJotaiContextSwap>
+      <LimitOrderList type="open" inline onClickCell={jest.fn()} />
       <LimitOrderList type="open" onClickCell={jest.fn()} />
     </ProviderJotaiContextSwap>,
   );
+  expect(screen.getAllByTestId('scrolling-row')).toHaveLength(1);
   fireEvent.click(screen.getAllByRole('button')[0]);
   await act(async () => {
     void mockConfirm?.();

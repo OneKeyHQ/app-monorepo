@@ -143,7 +143,7 @@ export function SwapStockMobilePositions({
         {(tab, isVisible) => {
           if (!isVisible) return null;
           return tab === ETabName.Positions ? (
-            <YStack gap="$2" pt={lockToCurrentStock ? '$2' : undefined}>
+            <YStack gap="$2" pt="$3">
               <SwapStockPositions
                 mobile
                 networks={networks}
@@ -244,7 +244,6 @@ export function SwapStockPositions({
     <YStack
       testID={mobile ? 'swap-stock-my-positions' : 'swap-stock-all-positions'}
       p={mobile ? '$0' : '$4'}
-      pt={mobile ? '$1' : '$4'}
       borderWidth={mobile ? 0 : 1}
       borderColor="$borderSubdued"
       borderRadius={mobile ? '$0' : '$5'}
