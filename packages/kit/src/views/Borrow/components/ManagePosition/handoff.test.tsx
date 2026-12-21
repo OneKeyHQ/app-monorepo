@@ -223,6 +223,7 @@ jest.mock('./hooks/useExternalFundsBalance', () => ({
     verifyCurrent: async () => true,
   }),
 }));
+const mockBlurAmount = jest.fn();
 jest.mock('./modules/AmountInputSection', () => ({
   AmountInputSection: () => {
     const { state, actions } = useManagePositionContext();
@@ -253,7 +254,14 @@ jest.mock('./modules/AmountInputSection', () => ({
         </div>
         <button
           type="button"
-          onClick={() => actions.onKeypadFocusChange?.(true)}
+          onClick={() => {
+            if (state.amountInputEditor)
+              state.amountInputEditor.fieldRef.current = {
+                focus: jest.fn(),
+                blur: mockBlurAmount,
+              };
+            actions.onKeypadFocusChange?.(true);
+          }}
         >
           Raise keypad
         </button>
@@ -810,10 +818,7 @@ describe('the raised keypad on the page', () => {
     ({ nativeEvent: { timestamp } }) as unknown as GestureResponderEvent;
 
   it('takes the touches the page hands it and puts the raised keys away', () => {
-    const { Keyboard } = jest.requireMock<{
-      Keyboard: { dismiss: jest.Mock };
-    }>('react-native');
-    Keyboard.dismiss.mockClear();
+    mockBlurAmount.mockClear();
     const target = PAGE_TOUCH_TARGET;
     target.current = undefined;
     render(
@@ -831,17 +836,14 @@ describe('the raised keypad on the page', () => {
     // A touch the amount stamped first keeps them up
     mockLastActions?.markAmountTouch?.(touch(2));
     act(() => target.current?.(touch(2)));
-    expect(Keyboard.dismiss).not.toHaveBeenCalled();
+    expect(mockBlurAmount).not.toHaveBeenCalled();
     // Any other touch on the body puts them away
     act(() => target.current?.(touch(3)));
-    expect(Keyboard.dismiss).toHaveBeenCalledTimes(1);
+    expect(mockBlurAmount).toHaveBeenCalledTimes(1);
   });
 
   it('gives the touches to the form whose keys are up when the page holds two', () => {
-    const { Keyboard } = jest.requireMock<{
-      Keyboard: { dismiss: jest.Mock };
-    }>('react-native');
-    Keyboard.dismiss.mockClear();
+    mockBlurAmount.mockClear();
     const target = PAGE_TOUCH_TARGET;
     target.current = undefined;
     render(
@@ -852,6 +854,6 @@ describe('the raised keypad on the page', () => {
     );
     fireEvent.click(screen.getAllByText('Raise keypad')[0]);
     act(() => target.current?.(touch(4)));
-    expect(Keyboard.dismiss).toHaveBeenCalledTimes(1);
+    expect(mockBlurAmount).toHaveBeenCalledTimes(1);
   });
 });
