@@ -101,7 +101,7 @@ jest.mock('../../../hooks/usePerpsMidPrice', () => ({
 jest.mock('../../../hooks/useShowPositionShare', () => ({
   useShowPositionShare: () => ({ showPositionShare: jest.fn() }),
 }));
-jest.mock('../AddPositionModal', () => ({ showAddPositionDialog: jest.fn() }));
+jest.mock('../AddPositionDialog', () => ({ showAddPositionDialog: jest.fn() }));
 jest.mock('../AdjustPositionMarginModal', () => ({
   showAdjustPositionMarginDialog: jest.fn(),
 }));

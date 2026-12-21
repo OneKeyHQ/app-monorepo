@@ -119,6 +119,7 @@ const theme = {
 const pressHandlers = new WeakMap<HTMLElement, () => void>();
 const Box = ({
   children,
+  color,
   testID,
   onPress,
   disabled,
@@ -126,6 +127,7 @@ const Box = ({
   display,
   accessibilityElementsHidden,
 }: PropsWithChildren<{
+  color?: string;
   testID?: string;
   onPress?: () => void;
   disabled?: boolean;
@@ -149,6 +151,7 @@ const Box = ({
   ) : (
     <div
       data-testid={testID}
+      data-color={color}
       hidden={display === 'none' || accessibilityElementsHidden}
     >
       {children}
@@ -218,16 +221,16 @@ const mocks = {
     Notice: ({
       type,
       icon,
-      renderTitle,
+      title,
       description,
     }: {
       type: string;
       icon?: string;
-      renderTitle: (props: object) => ReactNode;
+      title: string;
       description?: string;
     }) => (
       <div data-testid={`notice-${type}`} data-icon={icon}>
-        {renderTitle({})}
+        {title}
         {description}
       </div>
     ),
@@ -284,7 +287,7 @@ const mocks = {
       { Text: Box },
     ),
     Divider: () => <hr data-testid="market-footer-divider" />,
-    Icon: Empty,
+    Icon: ({ name }: { name: string }) => <span data-testid={`icon-${name}`} />,
     ScrollView: Box,
     SizableText: Box,
     Skeleton: Empty,
@@ -451,7 +454,7 @@ const mocks = {
   '../components/TradingPanel/modals/AggressiveLimitPriceWarning': {
     AggressiveLimitPriceWarning: Empty,
   },
-  '../components/OrderInfoPanel/AddPositionModal': {},
+  '../components/OrderInfoPanel/AddPositionDialog': {},
   '../components/OrderInfoPanel/SetTpslModal': {},
   '../components/OrderInfoPanel/ReversePositionModal': {},
   '../components/OrderInfoPanel/Components/PositionFundingDetails': {
@@ -612,6 +615,35 @@ it('opens live liquidation distance without opening the market and hides it for 
     expect(sheet.container.textContent).not.toContain(
       ETranslations.perp_trade_cross,
     );
+    for (const [liquidationPx, summary, detail, warn] of [
+      ['129.99', '29.99%', '29.99%', true],
+      ['130', '30.00%', '30.00%', true],
+      ['130.001', '30.00%', '30.00%', false],
+      ['130.01', '30.01%', '30.01%', false],
+      ['199.99', '99.99%', '99.99%', false],
+      ['200', '100%', '100.00%', false],
+      ['200.001', '≥100%', '100.00%', false],
+      ['21703.75', '≥100%', '21,603.75%', false],
+    ] as const) {
+      positions[0] = {
+        ...item,
+        position: { ...item.position, szi: '-2', liquidationPx },
+      };
+      view.rerender(row());
+      expect(badge.textContent).toBe(summary);
+      sheet.rerender(
+        <section key={liquidationPx}>{options.renderContent}</section>,
+      );
+      const notice = sheet.getByTestId(
+        warn ? 'notice-warning' : 'notice-success',
+      );
+      expect(notice.textContent).toContain(detail);
+      expect(
+        within(badge).getByTestId(
+          warn ? 'icon-ErrorOutline' : 'icon-InfoCircleOutline',
+        ),
+      ).toBeTruthy();
+    }
     assetLoading = true;
     for (const [liquidationPx, label] of [
       ['95', '5.00%'],
@@ -637,6 +669,7 @@ it('opens live liquidation distance without opening the market and hides it for 
       expect(within(sheet.container).getByText('N/A')).toBeTruthy();
       const notice = sheet.getByTestId('notice-success');
       expect(notice.dataset.icon).toBe('InfoCircleOutline');
+      expect(within(badge).getByTestId('icon-InfoCircleOutline')).toBeTruthy();
       expect(notice.textContent).toContain(
         `${ETranslations.perp_liquidation_distance_long__desc} 100%`,
       );
@@ -739,6 +772,18 @@ it('shows mark price and funding and opens all seven live metrics without moving
     sheet.rerender(<>{options.renderContent}</>);
     expect(panel.getByText('121')).toBeTruthy();
     expect(panel.getByText('3630')).toBeTruthy();
+    for (const [rate, value, color] of [
+      ['0.000013', '0.0013%', '$green11'],
+      ['-0.000002', '-0.0002%', '$red11'],
+      ['0', '0.0000%', '$green11'],
+      ['NaN', '--', '$text'],
+    ]) {
+      assetCtx.fundingRate = rate;
+      view.rerender(<PerpSimpleMarket />);
+      sheet.rerender(<section key={rate}>{options.renderContent}</section>);
+      expect(within(row).getByText(value).dataset.color).toBe(color);
+      expect(panel.getByText(value).dataset.color).toBe(color);
+    }
     instrument.coin = 'ETH';
     view.rerender(<PerpSimpleMarket />);
     expect(close).toHaveBeenCalledTimes(1);
@@ -755,6 +800,7 @@ it('shows mark price and funding and opens all seven live metrics without moving
     expect(pageDialog.show).toHaveBeenCalledTimes(2);
   } finally {
     instrument.coin = 'BTC';
+    assetCtx.fundingRate = '0.000013';
     assetLoading = false;
     assetCtx.markPrice = '119';
   }

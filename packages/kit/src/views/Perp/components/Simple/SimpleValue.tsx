@@ -4,6 +4,7 @@ import type { IIconProps } from '@onekeyhq/components';
 export function SimpleValue({
   label,
   value,
+  valueColor = '$text',
   compact = false,
   loading = false,
   singleLine = false,
@@ -15,6 +16,7 @@ export function SimpleValue({
 }: {
   label: string;
   value: string;
+  valueColor?: '$text' | '$green11' | '$red11';
   compact?: boolean;
   loading?: boolean;
   singleLine?: boolean;
@@ -60,7 +62,7 @@ export function SimpleValue({
         ) : (
           <SizableText
             size={compact ? '$bodyMdMedium' : '$bodyLgMedium'}
-            color="$text"
+            color={valueColor}
             {...(singleLine && {
               flexShrink: 1,
               minWidth: 0,

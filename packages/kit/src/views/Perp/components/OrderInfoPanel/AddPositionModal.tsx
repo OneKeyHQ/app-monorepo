@@ -1,13 +1,12 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { BigNumber } from 'bignumber.js';
-import { type IntlShape, useIntl } from 'react-intl';
+import { useIntl } from 'react-intl';
 
 import {
   Button,
   Checkbox,
   DashText,
-  Dialog,
   Divider,
   Icon,
   NumberSizeableText,
@@ -48,17 +47,11 @@ import { useCoinOrderBookTop } from '../../hooks/useCoinOrderBookTop';
 import { useEnsureTradingEnabled } from '../../hooks/useEnableTradingWithDepositFallback';
 import { usePerpsAccountScopedActivePositions } from '../../hooks/usePerpsAccountScopedActivePositions';
 import { usePerpsCrossAvailableAfterMaintenance } from '../../hooks/usePerpsCrossAvailableAfterMaintenance';
-import { PerpsAccountSelectorProviderMirror } from '../../PerpsAccountSelectorProviderMirror';
-import { PerpsProviderMirror } from '../../PerpsProviderMirror';
 import { PerpTestIDs } from '../../testIDs';
 import { getAggressiveLimitPriceWarning } from '../../utils/aggressiveLimitPrice';
 import { resolveTpSlTriggerPx } from '../../utils/resolveTpSlTriggerPx';
 import { buildDefaultTpSlPercent } from '../../utils/tpslSeed';
-import {
-  PERP_KEYBOARD_AWARE_DIALOG_CONTENT_CONTAINER_PROPS,
-  usePerpDialogButtonSize,
-} from '../PerpDialogLayout';
-import { PerpKeyboardAwareDialogContent } from '../PerpKeyboardAwareDialogContent';
+import { usePerpDialogButtonSize } from '../PerpDialogLayout';
 import { PerpsSlider } from '../PerpsSlider';
 import { TradingGuardWrapper } from '../TradingGuardWrapper';
 import { PriceInput } from '../TradingPanel/inputs/PriceInput';
@@ -901,37 +894,4 @@ const AddPositionForm = memo(
 
 AddPositionForm.displayName = 'AddPositionForm';
 
-export function showAddPositionDialog({
-  coin,
-  isBuy,
-  accountAddress,
-  intl,
-}: IAddPositionParams & {
-  intl: IntlShape;
-}) {
-  // Keep the sheet above the tab bar when the inline keypad expands.
-  const dialogInstance = Dialog.show({
-    title: intl.formatMessage({
-      id: ETranslations.add_position__title,
-    }),
-    disableDrag: true,
-    iosSheetWithInlineKeyboard: true,
-    renderContent: (
-      <PerpsAccountSelectorProviderMirror>
-        <PerpsProviderMirror>
-          <PerpKeyboardAwareDialogContent>
-            <AddPositionForm
-              coin={coin}
-              isBuy={isBuy}
-              accountAddress={accountAddress}
-              onClose={() => dialogInstance.close()}
-            />
-          </PerpKeyboardAwareDialogContent>
-        </PerpsProviderMirror>
-      </PerpsAccountSelectorProviderMirror>
-    ),
-    contentContainerProps: PERP_KEYBOARD_AWARE_DIALOG_CONTENT_CONTAINER_PROPS,
-    showFooter: false,
-  });
-  return dialogInstance;
-}
+export default AddPositionForm;
