@@ -3,6 +3,7 @@ import { NativeModules, Platform } from 'react-native';
 
 interface IOneKeyBootRecoveryNativeModule {
   markBackgroundRuntimeReady?(source: string): void;
+  markRuntimeReadyWithGeneration?(generation: number, source: string): void;
   markMainUIReady?(
     generation: number,
     source: string,
@@ -25,6 +26,7 @@ interface IOneKeyBootRecoveryNativeModule {
     challenge: string,
   ): Promise<boolean>;
   getRuntimeGeneration?(): Promise<number>;
+  getRuntimeGenerationForRuntime?(runtime: string): Promise<number>;
   preparePlannedRestart?(reason: string): Promise<{
     generation: number;
     confirmedFailureCount: number;
@@ -73,14 +75,40 @@ const BootRecovery = {
     return Boolean(getIOSBootRecoveryModule());
   },
 
-  markBackgroundRuntimeReady(source = 'js'): void {
+  markBackgroundRuntimeReady(source = 'js', generation?: number | null): void {
     const iosModule = getIOSBootRecoveryModule();
-    iosModule?.markBackgroundRuntimeReady?.(source);
+    if (!iosModule) {
+      return;
+    }
+    if (typeof iosModule.markRuntimeReadyWithGeneration === 'function') {
+      if (typeof generation === 'number' && generation > 0) {
+        iosModule.markRuntimeReadyWithGeneration(generation, source);
+      }
+      return;
+    }
+    iosModule.markBackgroundRuntimeReady?.(source);
   },
 
-  async getRuntimeGeneration(): Promise<number | null> {
+  async getRuntimeGeneration(
+    runtime?: 'main' | 'background',
+  ): Promise<number | null> {
     const iosModule = getIOSBootRecoveryModule();
-    if (!iosModule?.getRuntimeGeneration) {
+    if (!iosModule) {
+      return null;
+    }
+    if (runtime) {
+      if (typeof iosModule.getRuntimeGenerationForRuntime === 'function') {
+        const generation =
+          await iosModule.getRuntimeGenerationForRuntime(runtime);
+        return typeof generation === 'number' && generation > 0
+          ? generation
+          : null;
+      }
+      if (runtime === 'background') {
+        return null;
+      }
+    }
+    if (!iosModule.getRuntimeGeneration) {
       return null;
     }
     const generation = await iosModule.getRuntimeGeneration();

@@ -4,6 +4,7 @@ import type { ComponentProps, ReactNode } from 'react';
 
 import { act, render } from '@testing-library/react';
 
+import { IOSBootRecoveryMainUIVisibilityProvider } from '@onekeyhq/shared/src/modules/BootRecovery/iosBootRecoveryVisibilityContext';
 import type { IBootRecoveryLayoutEvent } from '@onekeyhq/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout';
 import {
   EPasswordMode,
@@ -272,6 +273,97 @@ describe('PasswordVerify iOS boot recovery readiness', () => {
     expect(iosMod.revokeMainUIReady).toHaveBeenCalledTimes(1);
     expect(iosMod.revokeMainUIReady).toHaveBeenCalledWith(7, token);
     expect(mockState.appStateListeners.size).toBe(0);
+  });
+
+  it('revokes PasswordVerify token without unmounting when hidden during native storage recovery and restores with a fresh token', async () => {
+    const iosMod = {
+      markMainUIReady: jest.fn(async () => true),
+      markMainUIReadyWithToken: jest.fn<
+        Promise<boolean>,
+        [number, string, boolean, string]
+      >(async () => true),
+      revokeMainUIReady: jest.fn<Promise<boolean>, [number, string]>(
+        async () => true,
+      ),
+      getRuntimeGeneration: jest.fn(async () => 7),
+    };
+    mockState.nativeModules = { OneKeyBootRecovery: iosMod };
+
+    const props: ComponentProps<typeof PasswordVerify> = {
+      authType: [],
+      isEnable: false,
+      passwordMode: EPasswordMode.PASSWORD,
+      onPasswordChange: jest.fn(),
+      onBiologyAuth: jest.fn(),
+      onInputPasswordAuth: jest.fn(),
+      status: {
+        value: EPasswordVerifyStatus.DEFAULT,
+      },
+      inAppStateLock: true,
+    };
+
+    const { rerender, unmount } = render(
+      <IOSBootRecoveryMainUIVisibilityProvider visible={false}>
+        <PasswordVerify {...props} />
+      </IOSBootRecoveryMainUIVisibilityProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Hidden during storage recovery: positive layout must NOT report a token.
+    act(() => {
+      mockState.lastStackOnLayout?.({
+        nativeEvent: { layout: { width: 320, height: 96 } },
+      });
+    });
+    expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
+
+    // Recovery dismissed: already-laid-out PasswordVerify reports immediately.
+    rerender(
+      <IOSBootRecoveryMainUIVisibilityProvider visible>
+        <PasswordVerify {...props} />
+      </IOSBootRecoveryMainUIVisibilityProvider>,
+    );
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+    const firstToken = iosMod.markMainUIReadyWithToken.mock.calls[0][3];
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenLastCalledWith(
+      7,
+      'AppStateLock',
+      true,
+      firstToken,
+    );
+
+    // Storage recovery appears again: revokes synchronously without unmounting.
+    rerender(
+      <IOSBootRecoveryMainUIVisibilityProvider visible={false}>
+        <PasswordVerify {...props} />
+      </IOSBootRecoveryMainUIVisibilityProvider>,
+    );
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledTimes(1);
+    expect(iosMod.revokeMainUIReady).toHaveBeenLastCalledWith(7, firstToken);
+
+    // Restoring visibility mints a new token on the same captured generation.
+    rerender(
+      <IOSBootRecoveryMainUIVisibilityProvider visible>
+        <PasswordVerify {...props} />
+      </IOSBootRecoveryMainUIVisibilityProvider>,
+    );
+    expect(iosMod.getRuntimeGeneration).toHaveBeenCalledTimes(1);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(2);
+    const secondToken = iosMod.markMainUIReadyWithToken.mock.calls[1][3];
+    expect(secondToken).not.toBe(firstToken);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenLastCalledWith(
+      7,
+      'AppStateLock',
+      true,
+      secondToken,
+    );
+
+    unmount();
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledTimes(2);
+    expect(iosMod.revokeMainUIReady).toHaveBeenLastCalledWith(7, secondToken);
   });
 
   it('does not attach onLayout or report readiness outside the app-state lock screen or on Android', () => {

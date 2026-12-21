@@ -13,6 +13,7 @@ import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationCo
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useAppIsLockedAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock';
 import LazyLoad from '@onekeyhq/shared/src/lazyLoad';
+import { IOSBootRecoveryMainUIVisibilityProvider } from '@onekeyhq/shared/src/modules/BootRecovery/iosBootRecoveryVisibilityContext';
 import { IS_LOW_END_DEVICE } from '@onekeyhq/shared/src/performance/deviceMemory';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -214,7 +215,11 @@ export function AppStateLockContainer({
 
   return (
     <>
-      {deferColdStartChildren ? null : children}
+      {deferColdStartChildren ? null : (
+        <IOSBootRecoveryMainUIVisibilityProvider visible={!isLocked}>
+          {children}
+        </IOSBootRecoveryMainUIVisibilityProvider>
+      )}
       {!isLocked ? <AppStateUpdater /> : null}
       <AnimatePresence>
         {isLocked ? (

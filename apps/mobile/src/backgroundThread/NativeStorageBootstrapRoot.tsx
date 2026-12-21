@@ -14,6 +14,7 @@ import {
 
 import { registerSwrCacheMutationInvalidation } from '@onekeyhq/kit/src/utils/swrCacheMutationInvalidation';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import BootRecovery from '@onekeyhq/shared/src/modules/BootRecovery';
 import { useIOSBootRecoveryMainUILayout } from '@onekeyhq/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout';
 import {
   EAppRestartMode,
@@ -58,6 +59,10 @@ let storageRepairCanReset = false;
 let storageRepairError: string | undefined;
 let storageRepairSummary: INativeAppStorageRepairSummary | undefined;
 let bootstrapGeneration = 0;
+
+const mainRuntimeGenerationPromise = BootRecovery.getRuntimeGeneration?.(
+  'main',
+)?.catch(() => null);
 type IBootstrapFailureStage = 'app' | 'jotai' | 'runtime-launch' | 'storage';
 let bootstrapFailureStage: IBootstrapFailureStage | undefined;
 const subscribers = new Set<() => void>();
@@ -331,19 +336,21 @@ function startBootstrap(force = false) {
       AppComponent = (require('../../App') as typeof import('../../App'))
         .default;
       const bootRecoveryCheckpointStartedAt = Date.now();
-      try {
-        const BootRecovery =
-          // eslint-disable-next-line @typescript-eslint/no-require-imports
-          (
-            require('@onekeyhq/shared/src/modules/BootRecovery') as typeof import('@onekeyhq/shared/src/modules/BootRecovery')
-          ).default;
-        BootRecovery.markBackgroundRuntimeReady('main_storage_bootstrap');
-      } catch {
-        logBootstrapStage(
-          'boot recovery main checkpoint failed',
-          bootRecoveryCheckpointStartedAt,
-        );
-      }
+      void Promise.resolve(mainRuntimeGenerationPromise).then(
+        (capturedGeneration) => {
+          try {
+            BootRecovery.markBackgroundRuntimeReady(
+              'main_storage_bootstrap',
+              capturedGeneration,
+            );
+          } catch {
+            logBootstrapStage(
+              'boot recovery main checkpoint failed',
+              bootRecoveryCheckpointStartedAt,
+            );
+          }
+        },
+      );
       if (typeof globalThis.nativePerformanceNow === 'function') {
         globalThis.$$onekeyAppWillMountFromPerformanceNow =
           // eslint-disable-next-line @typescript-eslint/no-unsafe-call

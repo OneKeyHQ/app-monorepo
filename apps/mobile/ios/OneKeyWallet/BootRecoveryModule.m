@@ -4,6 +4,9 @@
 
 RCT_EXTERN_METHOD(markBackgroundRuntimeReady:(NSString *)source)
 
+RCT_EXTERN_METHOD(markRuntimeReadyWithGeneration:(nonnull NSNumber *)generation
+                  source:(NSString *)source)
+
 RCT_EXTERN_METHOD(markMainUIReady:(nonnull NSNumber *)generation
                   source:(NSString *)source
                   hasLayout:(BOOL)hasLayout
@@ -34,6 +37,10 @@ RCT_EXTERN_METHOD(ackMainUIStabilityProbe:(nonnull NSNumber *)generation
                   rejecter:(RCTPromiseRejectBlock)reject)
 
 RCT_EXTERN_METHOD(getRuntimeGeneration:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+
+RCT_EXTERN_METHOD(getRuntimeGenerationForRuntime:(NSString *)runtime
+                  resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 
 RCT_EXTERN_METHOD(preparePlannedRestart:(NSString *)reason

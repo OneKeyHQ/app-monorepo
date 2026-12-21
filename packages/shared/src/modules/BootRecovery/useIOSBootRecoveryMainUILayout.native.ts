@@ -3,6 +3,7 @@ import { useCallback, useLayoutEffect, useRef } from 'react';
 import { AppState, Platform } from 'react-native';
 
 import BootRecovery from './index.native';
+import { useIOSBootRecoveryMainUIVisibility } from './iosBootRecoveryVisibilityContext';
 
 import type {
   IBootRecoveryLayoutEvent,
@@ -26,10 +27,11 @@ export function useIOSBootRecoveryMainUILayout({
   const generationRef = useRef<number | null>(null);
   const hasRealLayoutRef = useRef(false);
   const activeTokenRef = useRef<string | null>(null);
+  const isInheritedVisible = useIOSBootRecoveryMainUIVisibility();
   const isAvailable =
     Platform.OS === 'ios' && BootRecovery.isIOSLifecycleCoordinatorAvailable();
   const isLayoutTracked = isAvailable && enabled;
-  const shouldReport = isLayoutTracked && canReport;
+  const shouldReport = isLayoutTracked && canReport && isInheritedVisible;
 
   const shouldReportRef = useRef(shouldReport);
   shouldReportRef.current = shouldReport;

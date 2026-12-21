@@ -1,6 +1,10 @@
 /** @jest-environment jsdom */
+import { createElement } from 'react';
+import type { PropsWithChildren } from 'react';
+
 import { act, renderHook } from '@testing-library/react';
 
+import { IOSBootRecoveryMainUIVisibilityProvider } from './iosBootRecoveryVisibilityContext';
 import { useIOSBootRecoveryMainUILayout as useNonNativeLayout } from './useIOSBootRecoveryMainUILayout';
 import { useIOSBootRecoveryMainUILayout } from './useIOSBootRecoveryMainUILayout.native';
 
@@ -385,6 +389,161 @@ describe('useIOSBootRecoveryMainUILayout', () => {
     });
     expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
     expect(iosMod.revokeMainUIReady).not.toHaveBeenCalled();
+  });
+
+  it('revokes an already-ready focused leaf synchronously when inherited visibility becomes false without unmounting, and restores with a fresh token on the captured generation', async () => {
+    let nextGeneration = 8;
+    const iosMod = {
+      markMainUIReady: jest.fn(async () => true),
+      markMainUIReadyWithToken: jest.fn<
+        Promise<boolean>,
+        [number, string, boolean, string]
+      >(async () => true),
+      revokeMainUIReady: jest.fn<Promise<boolean>, [number, string]>(
+        async () => true,
+      ),
+      getRuntimeGeneration: jest.fn(async () => nextGeneration),
+    };
+    mockState.nativeModules = { OneKeyBootRecovery: iosMod };
+
+    let outerVisible = true;
+    let innerVisible = true;
+    const wrapper = ({ children }: PropsWithChildren) =>
+      createElement(
+        IOSBootRecoveryMainUIVisibilityProvider,
+        { visible: outerVisible },
+        createElement(
+          IOSBootRecoveryMainUIVisibilityProvider,
+          { visible: innerVisible },
+          children,
+        ),
+      );
+
+    const { result, rerender, unmount } = renderHook(
+      () =>
+        useIOSBootRecoveryMainUILayout({
+          source: 'BasicPage',
+          enabled: true,
+          canReport: true,
+        }),
+      { wrapper },
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    act(() => {
+      result.current?.({
+        nativeEvent: { layout: { width: 390, height: 844 } },
+      });
+    });
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+    const firstToken = iosMod.markMainUIReadyWithToken.mock.calls[0][3];
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledWith(
+      8,
+      'BasicPage',
+      true,
+      firstToken,
+    );
+
+    // Covering the subtree (e.g. AppStateLockContainer locked) revokes synchronously without unmounting.
+    // Even if a nested provider says visible=true, inherited false keeps the leaf hidden.
+    outerVisible = false;
+    innerVisible = true;
+    rerender();
+    expect(typeof result.current).toBe('function');
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledTimes(1);
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledWith(8, firstToken);
+    expect(mockState.appStateListeners.size).toBe(0);
+
+    // Foreground active while hidden must not re-report.
+    act(() => {
+      emitAppState('active');
+    });
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+
+    // Restoring visibility re-reports immediately using the originally captured generation (not nextGeneration)
+    // and mints a fresh token without re-fetching generation.
+    nextGeneration = 99;
+    outerVisible = true;
+    rerender();
+    expect(iosMod.getRuntimeGeneration).toHaveBeenCalledTimes(1);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(2);
+    const secondToken = iosMod.markMainUIReadyWithToken.mock.calls[1][3];
+    expect(secondToken).not.toBe(firstToken);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenLastCalledWith(
+      8,
+      'BasicPage',
+      true,
+      secondToken,
+    );
+
+    unmount();
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledTimes(2);
+    expect(iosMod.revokeMainUIReady).toHaveBeenLastCalledWith(8, secondToken);
+  });
+
+  it('does not report when generation resolves while inherited visibility is false, then reports once visible', async () => {
+    let resolveGeneration!: (value: number) => void;
+    const iosMod = {
+      markMainUIReady: jest.fn(async () => true),
+      markMainUIReadyWithToken: jest.fn<
+        Promise<boolean>,
+        [number, string, boolean, string]
+      >(async () => true),
+      revokeMainUIReady: jest.fn<Promise<boolean>, [number, string]>(
+        async () => true,
+      ),
+      getRuntimeGeneration: jest.fn(
+        () =>
+          new Promise<number>((resolve) => {
+            resolveGeneration = resolve;
+          }),
+      ),
+    };
+    mockState.nativeModules = { OneKeyBootRecovery: iosMod };
+
+    let visible = false;
+    const wrapper = ({ children }: PropsWithChildren) =>
+      createElement(
+        IOSBootRecoveryMainUIVisibilityProvider,
+        { visible },
+        children,
+      );
+
+    const { result, rerender } = renderHook(
+      () =>
+        useIOSBootRecoveryMainUILayout({
+          source: 'AppStateLock',
+          enabled: true,
+          canReport: true,
+        }),
+      { wrapper },
+    );
+
+    act(() => {
+      result.current?.({
+        nativeEvent: { layout: { width: 320, height: 96 } },
+      });
+    });
+
+    await act(async () => {
+      resolveGeneration(11);
+      await Promise.resolve();
+    });
+    expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
+    expect(iosMod.revokeMainUIReady).not.toHaveBeenCalled();
+
+    visible = true;
+    rerender();
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenLastCalledWith(
+      11,
+      'AppStateLock',
+      true,
+      expect.stringMatching(/^AppStateLock#/),
+    );
   });
 
   it('returns undefined on non-native platforms', () => {

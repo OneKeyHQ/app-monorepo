@@ -223,7 +223,11 @@ struct BootRecoveryStateMachineTests {
     testDuplicateRecoveryUserActionPreservesFirstCompletedAction()
     try testHarnessSentryPreviousProcessProvenanceSidecarAndEdgeCases()
     testTokenizedStabilityProbeAck()
+    testCoreRuntimeCheckpointGenerationBinding()
+    testSameBundleReplacementOfSettledForegroundHang()
     testBoundedNavigationHandoffScenarios()
+    testSettledHangReentryWithReadyTokenBoundedGraceAndLateAck()
+    testHealthyPersistFailureRetainsEvidenceRetriesAndInvalidatesStaleProof()
     print("BootRecoveryStateMachineTests: ALL \(checks) checks passed")
   }
 
@@ -1341,7 +1345,8 @@ struct BootRecoveryStateMachineTests {
       expect(sm.currentRecord.confirmedFailureCount == 1, "background does not clear count")
     }
 
-    // Subcase D: Host reload at t=26s invalidates UI readiness and does NOT clear hang count.
+    // Subcase D: Host reload at t=26s invalidates UI readiness, preserves hang count (no double count),
+    // and rearms fresh unsettled foregroundBooting with a new active hang timer.
     do {
       let store = InMemoryPersistence()
       let clock = FakeClock()
@@ -1355,9 +1360,14 @@ struct BootRecoveryStateMachineTests {
       expect(sm.evaluateTimers() == .foregroundHangDetected(confirmedFailureCount: 1), "hang at t=25s")
       clock.advance(1.0) // t=26s
       sm.onHostStarted(identity: builtinId)
-      expect(sm.currentRecord.phase == .foregroundHang, "host reload keeps foregroundHang")
-      expect(sm.currentRecord.confirmedFailureCount == 1, "host reload does not clear count")
-      expect(sm.evaluateTimers() == .idle, "host reload clears prior stability and does not re-settle hang")
+      expect(sm.currentRecord.phase == .foregroundBooting, "host reload rearms foregroundBooting from foregroundHang")
+      expect(sm.currentRecord.attemptSettled == false, "host reload rearms unsettled attempt")
+      expect(sm.currentRecord.confirmedFailureCount == 1, "host reload does not clear or double-count")
+      if case .pending(let nextDelay) = sm.evaluateTimers() {
+        expect(nextDelay >= 24.9 && nextDelay <= 25.1, "host reload clears prior stability and arms fresh hang timer")
+      } else {
+        expect(false, "host reload expected pending hang timer for new attempt")
+      }
     }
 
     // Subcase E: No layout ever arrives -> settles hang once at t=25s and stays idle afterward.
@@ -1757,11 +1767,14 @@ struct BootRecoveryStateMachineTests {
       _ = sm.onMainUIReady(generation: sm.runtimeGeneration, hasJSLayout: true, hasNativeWindowSurface: true, source: "NavigationContainer")
       clock.advance(3.0) // t=25s
       expect(sm.evaluateTimers() == .foregroundHangDetected(confirmedFailureCount: 2), "hang at threshold")
-      sm.onHostStarted(identity: builtinId) // invalidates UI readiness
+      sm.onHostStarted(identity: builtinId) // same-bundle replacement rearms fresh unsettled attempt
+      expect(sm.currentRecord.phase == .foregroundBooting, "host reload rearms foregroundBooting from threshold hang")
+      expect(sm.currentRecord.confirmedFailureCount == 2, "host reload preserves threshold count=2")
       sm.onDidEnterBackground()
+      expect(sm.currentRecord.phase == .interrupted, "backgrounding rearmed attempt transitions to interrupted")
       expect(
-        sm.onForegroundIntent() == .showRecovery(reason: "foreground_hang_threshold_reached"),
-        "without current-generation UI readiness, returning to foreground promotes to recoveryShown"
+        sm.onForegroundIntent() == .proceedNormal,
+        "returning to foreground resumes fresh rearmed attempt normally"
       )
     }
   }
@@ -3962,6 +3975,566 @@ struct BootRecoveryStateMachineTests {
       clock.advance(2.0)
       _ = sm.evaluateTimers()
       expect(sm.pendingStabilityChallenge == nil, "surface-loss: native surface loss cleared handoff candidate")
+    }
+  }
+
+  private static func testCoreRuntimeCheckpointGenerationBinding() {
+    // 1. All-runtime reload rejects delayed old main & BG checkpoints, accepts new gen checkpoints.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+
+      let oldMainGen = sm.currentRuntimeGeneration(for: "main")
+      let oldBgGen = sm.currentRuntimeGeneration(for: "background")
+      expect(oldMainGen == 1 && oldBgGen == 1, "all-reload: initial gens are 1")
+
+      // Trigger all-runtime reload (no preparePlannedRestart, authoritative native reload).
+      sm.onHostReloadWillStart(identity: builtinId, reason: "RCTReloadCommand")
+      let newMainGen = sm.currentRuntimeGeneration(for: "main")
+      let newBgGen = sm.currentRuntimeGeneration(for: "background")
+      expect(newMainGen == 2 && newBgGen == 2, "all-reload: both main and bg gens bumped to 2")
+
+      // Delayed callbacks from old runtimes (gen 1) must be rejected.
+      sm.onBackgroundRuntimeReady(source: "main_storage_bootstrap", generation: oldMainGen)
+      sm.onBackgroundRuntimeReady(source: "background_entry", generation: oldBgGen)
+      expect(!sm.mainCoreReady && !sm.backgroundCoreReady, "all-reload: stale gen 1 checkpoints rejected")
+      expect(sm.currentRecord.phase == .initializing, "all-reload: phase remains initializing")
+
+      // New runtime checkpoints (gen 2) are accepted and transition to backgroundReady.
+      sm.onBackgroundRuntimeReady(source: "main_storage_bootstrap", generation: newMainGen)
+      sm.onBackgroundRuntimeReady(source: "background_entry", generation: newBgGen)
+      expect(sm.mainCoreReady && sm.backgroundCoreReady, "all-reload: new gen 2 checkpoints accepted")
+      expect(sm.currentRecord.phase == .backgroundReady, "all-reload: transitions to backgroundReady")
+    }
+
+    // 2. Same-identity UI-only reload preserves BG lifetime generation even if BG wasn't ready yet.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+
+      let oldMainGen = sm.currentRuntimeGeneration(for: "main")
+      let retainedBgGen = sm.currentRuntimeGeneration(for: "background")
+      expect(!sm.backgroundCoreReady, "ui-only-retained: BG not yet ready before UI reload")
+
+      _ = sm.onPreparePlannedRestart(reason: "setting.language", mode: .ui)
+      sm.onHostReloadWillStart(identity: builtinId, reason: "BackgroundThread.restart(ui)")
+      sm.onHostStarted(identity: builtinId)
+
+      let newMainGen = sm.currentRuntimeGeneration(for: "main")
+      let currentBgGen = sm.currentRuntimeGeneration(for: "background")
+      expect(newMainGen == 2, "ui-only-retained: main gen bumped to 2")
+      expect(currentBgGen == retainedBgGen, "ui-only-retained: BG gen preserved at 1")
+
+      // Old main (gen 1) rejected, retained BG (gen 1) accepted, new main (gen 2) accepted.
+      sm.onBackgroundRuntimeReady(source: "main_storage_bootstrap", generation: oldMainGen)
+      expect(!sm.mainCoreReady, "ui-only-retained: old main gen 1 rejected")
+
+      sm.onBackgroundRuntimeReady(source: "background_entry", generation: retainedBgGen)
+      expect(sm.backgroundCoreReady, "ui-only-retained: retained BG gen 1 checkpoint accepted")
+      expect(sm.currentRecord.phase == .initializing, "ui-only-retained: still waiting for new main")
+
+      sm.onBackgroundRuntimeReady(source: "main_storage_bootstrap", generation: newMainGen)
+      expect(sm.currentRecord.phase == .backgroundReady, "ui-only-retained: transitions to backgroundReady")
+    }
+
+    // 3. Identity change bumps BG generation even on UI-mode restart and rejects old BG gen.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+
+      let oldBgGen = sm.currentRuntimeGeneration(for: "background")
+      _ = sm.onPreparePlannedRestart(reason: "ota", mode: .ui)
+      sm.onHostReloadWillStart(identity: otaId, reason: "BackgroundThread.restart(ui)")
+
+      expect(sm.currentRuntimeGeneration(for: "background") == oldBgGen + 1, "identity-change: BG gen bumped")
+      sm.onBackgroundRuntimeReady(source: "background_entry", generation: oldBgGen)
+      expect(!sm.backgroundCoreReady, "identity-change: old BG gen rejected")
+    }
+
+    // 4. Abandoned UI prepare followed by actual attributed `BackgroundThread.restart(all)`
+    //    must outrank stale planned `.ui` mode, clear BG readiness, and bump BG generation.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+
+      let oldBgGen = sm.currentRuntimeGeneration(for: "background")
+      sm.onBackgroundRuntimeReady(source: "background_entry", generation: oldBgGen)
+      expect(sm.backgroundCoreReady, "abandoned-ui-then-all: BG ready before abandoned prepare")
+
+      // Abandoned UI prepare (never triggers reload).
+      _ = sm.onPreparePlannedRestart(reason: "setting.language", mode: .ui)
+      expect(sm.backgroundCoreReady, "abandoned-ui-then-all: prepare(ui) kept BG ready")
+
+      // Later actual native reload is explicitly attributed as `all`.
+      sm.onHostReloadWillStart(identity: builtinId, reason: "BackgroundThread.restart(all):ota")
+      expect(!sm.backgroundCoreReady, "abandoned-ui-then-all: actual all reload clears BG readiness")
+      expect(
+        sm.currentRuntimeGeneration(for: "background") == oldBgGen + 1,
+        "abandoned-ui-then-all: actual all reload bumps BG generation"
+      )
+
+      // Old BG gen 1 (including legacy shim gen 1) is rejected after replacement.
+      sm.onBackgroundRuntimeReady(source: "background_entry", generation: oldBgGen)
+      expect(!sm.backgroundCoreReady, "abandoned-ui-then-all: stale BG gen 1 rejected")
+    }
+
+    // 5. Legacy OTA (generation == nil) internal helper remains accepted.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+
+      sm.onBackgroundRuntimeReady(source: "main_storage_bootstrap", generation: nil)
+      sm.onBackgroundRuntimeReady(source: "background_entry", generation: nil)
+      expect(sm.currentRecord.phase == .backgroundReady, "legacy-ota: nil generation checkpoints accepted")
+    }
+  }
+
+  private static func testSameBundleReplacementOfSettledForegroundHang() {
+    // 1. Active foreground: same-bundle replacement of settled foregroundHang rearms fresh
+    //    unsettled foregroundBooting with same failure count (no double count) and active timer.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+
+      clock.advance(25.1)
+      let firstHang = sm.evaluateTimers()
+      expect(firstHang == .foregroundHangDetected(confirmedFailureCount: 1), "hang-rearm-active: first hang settles count=1")
+      expect(sm.currentRecord.phase == .foregroundHang, "hang-rearm-active: phase is foregroundHang")
+      expect(sm.currentRecord.attemptSettled == true, "hang-rearm-active: attempt is settled")
+
+      // Same-bundle reload while foreground active.
+      sm.onHostReloadWillStart(identity: builtinId, reason: "RCTReloadCommand")
+      expect(sm.currentRecord.phase == .foregroundBooting, "hang-rearm-active: rearmed to foregroundBooting")
+      expect(sm.currentRecord.attemptSettled == false, "hang-rearm-active: rearmed as unsettled")
+      expect(sm.currentRecord.confirmedFailureCount == 1, "hang-rearm-active: preserves count=1 without double count")
+
+      // Active hang timer is armed for the new runtime attempt.
+      clock.advance(10.0)
+      if case .pending(let nextDelay) = sm.evaluateTimers() {
+        expect(nextDelay > 14.0 && nextDelay <= 15.1, "hang-rearm-active: timer armed for new attempt")
+      } else {
+        expect(false, "hang-rearm-active: expected pending hang timer")
+      }
+
+      // If the new runtime also hangs, it increments to 2.
+      clock.advance(15.5)
+      let secondHang = sm.evaluateTimers()
+      expect(secondHang == .foregroundHangDetected(confirmedFailureCount: 2), "hang-rearm-active: second hang increments to 2")
+    }
+
+    // 2. Offscreen: same-bundle replacement of settled foregroundHang rearms fresh
+    //    unsettled initializing with same failure count (no double count).
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+
+      clock.advance(25.1)
+      _ = sm.evaluateTimers()
+      expect(sm.currentRecord.phase == .foregroundHang && sm.currentRecord.confirmedFailureCount == 1, "hang-rearm-offscreen: hung count=1")
+
+      sm.onDidEnterBackground()
+      sm.onHostReloadWillStart(identity: builtinId, reason: "RCTReloadCommand")
+      expect(sm.currentRecord.phase == .initializing, "hang-rearm-offscreen: rearmed to initializing")
+      expect(sm.currentRecord.attemptSettled == false, "hang-rearm-offscreen: rearmed as unsettled")
+      expect(sm.currentRecord.confirmedFailureCount == 1, "hang-rearm-offscreen: preserves count=1 without double count")
+    }
+  }
+
+  // 48. Known wedge at count=2: same-process reentry with ready token allows ONE bounded
+  // active native grace (5s stability + ACK grace), then shows recovery without double-counting;
+  // late valid ACK during grace recovers healthy; no unbounded rearm on repeated background/reentry.
+  private static func testSettledHangReentryWithReadyTokenBoundedGraceAndLateAck() {
+    // A. Wedged JS registers layout token, never ACKs -> 25s hang hits count=2 -> background ->
+    // reentry gets ONE bounded active grace (5s + 2s = 7s) -> transitions to recoveryShown with count=2.
+    do {
+      let store = InMemoryPersistence()
+      store.record = BootRecoveryRecord(
+        launchToken: "prev-1",
+        nativeAppVersion: builtinId.nativeAppVersion,
+        nativeBuildNumber: builtinId.nativeBuildNumber,
+        bundleIdentity: builtinId.bundleIdentity,
+        phase: .foregroundHang,
+        confirmedFailureCount: 1,
+        attemptSettled: true,
+        forcedRecovery: false,
+        lastOutcome: .settledForegroundHang,
+        lastUpdatedAtEpochMs: 1000
+      )
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      let launch = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      expect(!launch.shouldLatchRecoveryGate, "reentry-wedge: count=1 does not latch")
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      let gen = sm.runtimeGeneration
+
+      // JS registers layout token but never ACKs stability probe.
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#wedged"
+        ),
+        "reentry-wedge: layout token accepted"
+      )
+      clock.advance(5.0)
+      _ = sm.evaluateTimers()
+      expect(sm.pendingStabilityChallenge != nil, "reentry-wedge: challenge issued at 5s")
+      clock.advance(20.0)
+      let hangEval = sm.evaluateTimers()
+      expect(hangEval == .foregroundHangDetected(confirmedFailureCount: 2), "reentry-wedge: settles foregroundHang at count=2")
+      expect(sm.currentRecord.phase == .foregroundHang, "reentry-wedge: phase is foregroundHang")
+      expect(sm.currentRecord.confirmedFailureCount == 2, "reentry-wedge: count is 2")
+
+      // User goes Home and returns to the same wedged process.
+      sm.onDidEnterBackground()
+      let reentryRes = sm.onForegroundActive(hasValidLayoutSurface: true)
+      expect(reentryRes == .proceedNormal, "reentry-wedge: reentry with ready token allows ONE bounded grace")
+      expect(sm.currentRecord.phase == .foregroundHang, "reentry-wedge: still foregroundHang during grace")
+      expect(sm.currentRecord.confirmedFailureCount == 2, "reentry-wedge: count unchanged (no double count)")
+
+      // Pause on resignActive should pause the grace timer, not expire prematurely.
+      clock.advance(4.0)
+      _ = sm.evaluateTimers()
+      expect(sm.currentRecord.phase == .foregroundHang, "reentry-wedge: still in grace at 4s")
+      sm.onWillResignActive()
+      clock.advance(30.0) // inactive time does not count
+      expect(sm.evaluateTimers() == .idle, "reentry-wedge: inactive returns idle")
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+
+      // Advance 2.5s more active (total 6.5s < 7.0s grace) -> still pending.
+      clock.advance(2.5)
+      if case .pending = sm.evaluateTimers() {
+        // expected
+      } else {
+        expect(false, "reentry-wedge: should still be pending at 6.5s active grace")
+      }
+      expect(sm.currentRecord.phase == .foregroundHang, "reentry-wedge: still foregroundHang at 6.5s")
+
+      // Advance past 7.0s total active grace without ACK -> transitions to recoveryShown!
+      clock.advance(0.6)
+      let expiredEval = sm.evaluateTimers()
+      expect(
+        expiredEval == .showRecovery(reason: "foreground_hang_reentry_grace_expired"),
+        "reentry-wedge: timer evaluation triggers showRecovery after bounded grace"
+      )
+      expect(sm.currentRecord.phase == .recoveryShown, "reentry-wedge: phase transitioned to recoveryShown")
+      expect(sm.currentRecord.confirmedFailureCount == 2, "reentry-wedge: count remains 2 (no double count)")
+      expect(sm.shouldHoldRecoveryWindow, "reentry-wedge: shouldHoldRecoveryWindow is true")
+    }
+
+    // B. No unbounded rearm: if user backgrounds during the ONE grace and reenters again,
+    // recovery is shown immediately on second reentry.
+    do {
+      let store = InMemoryPersistence()
+      store.record = BootRecoveryRecord(
+        launchToken: "prev-2",
+        nativeAppVersion: builtinId.nativeAppVersion,
+        nativeBuildNumber: builtinId.nativeBuildNumber,
+        bundleIdentity: builtinId.bundleIdentity,
+        phase: .foregroundHang,
+        confirmedFailureCount: 1,
+        attemptSettled: true,
+        forcedRecovery: false,
+        lastOutcome: .settledForegroundHang,
+        lastUpdatedAtEpochMs: 1000
+      )
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      let gen = sm.runtimeGeneration
+      _ = sm.onMainUIReady(
+        generation: gen,
+        hasJSLayout: true,
+        hasNativeWindowSurface: true,
+        source: "BasicPage",
+        sourceToken: "BasicPage#wedged2"
+      )
+      clock.advance(25.0)
+      _ = sm.evaluateTimers()
+      expect(sm.currentRecord.confirmedFailureCount == 2, "no-rearm: count=2")
+
+      // First background + reentry arms the single grace.
+      sm.onDidEnterBackground()
+      expect(sm.onForegroundActive(hasValidLayoutSurface: true) == .proceedNormal, "no-rearm: first reentry arms grace")
+      clock.advance(2.0)
+      _ = sm.evaluateTimers()
+
+      // Second background + reentry must NOT rearm grace -> immediate showRecovery!
+      sm.onDidEnterBackground()
+      let secondReentry = sm.onForegroundIntent()
+      if case .showRecovery = secondReentry {
+        // expected
+      } else {
+        expect(false, "no-rearm: second reentry must showRecovery immediately")
+      }
+      expect(sm.currentRecord.phase == .recoveryShown, "no-rearm: phase is recoveryShown")
+      expect(sm.currentRecord.confirmedFailureCount == 2, "no-rearm: count remains 2")
+    }
+
+    // C. Late valid ACK during the ONE reentry grace recovers to healthy and resets count to 0.
+    do {
+      let store = InMemoryPersistence()
+      store.record = BootRecoveryRecord(
+        launchToken: "prev-3",
+        nativeAppVersion: builtinId.nativeAppVersion,
+        nativeBuildNumber: builtinId.nativeBuildNumber,
+        bundleIdentity: builtinId.bundleIdentity,
+        phase: .foregroundHang,
+        confirmedFailureCount: 1,
+        attemptSettled: true,
+        forcedRecovery: false,
+        lastOutcome: .settledForegroundHang,
+        lastUpdatedAtEpochMs: 1000
+      )
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      let gen = sm.runtimeGeneration
+      _ = sm.onMainUIReady(
+        generation: gen,
+        hasJSLayout: true,
+        hasNativeWindowSurface: true,
+        source: "BasicPage",
+        sourceToken: "BasicPage#lateAck"
+      )
+      clock.advance(25.0)
+      _ = sm.evaluateTimers()
+      expect(sm.currentRecord.confirmedFailureCount == 2, "late-ack: count=2")
+
+      sm.onDidEnterBackground()
+      expect(sm.onForegroundActive(hasValidLayoutSurface: true) == .proceedNormal, "late-ack: reentry proceeds with grace")
+      clock.advance(5.0)
+      _ = sm.evaluateTimers()
+      let challenge = sm.pendingStabilityChallenge
+      expect(challenge != nil, "late-ack: stability challenge issued at 5s")
+      clock.advance(1.0) // within 2s ACK grace
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: gen,
+          sourceToken: "BasicPage#lateAck",
+          challenge: challenge!.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "late-ack: valid ACK accepted during grace"
+      )
+      expect(sm.currentRecord.phase == .healthy, "late-ack: transitioned to healthy")
+      expect(sm.currentRecord.confirmedFailureCount == 0, "late-ack: count reset to 0")
+    }
+  }
+
+  // 49. Healthy transition when both ledger writes fail preserves previous in-memory state,
+  // retries at bounded native delay without fake foreground hang, and invalidates stale proof
+  // on visibility loss / inactive / token revoke.
+  private static func testHealthyPersistFailureRetainsEvidenceRetriesAndInvalidatesStaleProof() {
+    // A. Tokenized path: first save fails -> preserves phase/count/readiness -> no fake hang
+    // even past 25s -> next retry succeeds and transitions to healthy.
+    do {
+      let store = InMemoryPersistence()
+      store.record = BootRecoveryRecord(
+        launchToken: "prev-healthy-fail",
+        nativeAppVersion: builtinId.nativeAppVersion,
+        nativeBuildNumber: builtinId.nativeBuildNumber,
+        bundleIdentity: builtinId.bundleIdentity,
+        phase: .foregroundHang,
+        confirmedFailureCount: 1,
+        attemptSettled: true,
+        forcedRecovery: false,
+        lastOutcome: .settledForegroundHang,
+        lastUpdatedAtEpochMs: 1000
+      )
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      let gen = sm.runtimeGeneration
+
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#persistRetry"
+        ),
+        "healthy-retry: layout accepted"
+      )
+      clock.advance(5.0)
+      _ = sm.evaluateTimers()
+      let challenge = sm.pendingStabilityChallenge
+      expect(challenge != nil, "healthy-retry: challenge issued")
+
+      // Fail ledger write when ACK arrives.
+      store.saveRecordShouldSucceed = false
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: gen,
+          sourceToken: "BasicPage#persistRetry",
+          challenge: challenge!.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "healthy-retry: ACK accepted"
+      )
+      expect(sm.currentRecord.phase == .foregroundBooting, "healthy-retry: phase preserved on failed persist")
+      expect(sm.currentRecord.confirmedFailureCount == 1, "healthy-retry: count preserved on failed persist")
+      expect(sm.activeMainUIReadyTokens["BasicPage#persistRetry"] != nil, "healthy-retry: readiness preserved")
+
+      // Even if active time passes 25s while storage write is still failing, never count a fake hang.
+      clock.advance(21.0)
+      let stillFailingEval = sm.evaluateTimers()
+      if case .pending = stillFailingEval {
+        // expected bounded retry
+      } else {
+        expect(false, "healthy-retry: should schedule bounded retry, not fake hang")
+      }
+      expect(sm.currentRecord.phase == .foregroundBooting, "healthy-retry: no fake foregroundHang")
+      expect(sm.currentRecord.confirmedFailureCount == 1, "healthy-retry: count still 1")
+
+      // Storage recovers -> next retry succeeds!
+      store.saveRecordShouldSucceed = true
+      clock.advance(2.0)
+      let retrySuccess = sm.evaluateTimers()
+      expect(retrySuccess == .becameHealthy, "healthy-retry: retry succeeded -> becameHealthy")
+      expect(sm.currentRecord.phase == .healthy, "healthy-retry: phase is healthy")
+      expect(sm.currentRecord.confirmedFailureCount == 0, "healthy-retry: count reset to 0")
+      expect(store.record?.phase == .healthy, "healthy-retry: durable record is healthy")
+    }
+
+    // A2. Repeated persist failures back off exponentially (1s -> 2s -> 4s -> 8s -> 16s -> 30s cap)
+    // and token revocation invalidates the pending proof cleanly.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      let gen = sm.runtimeGeneration
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#backoff"
+        ),
+        "healthy-backoff: layout accepted"
+      )
+      clock.advance(5.0)
+      _ = sm.evaluateTimers()
+      let challenge = sm.pendingStabilityChallenge!
+      store.saveRecordShouldSucceed = false
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: gen,
+          sourceToken: "BasicPage#backoff",
+          challenge: challenge.challenge,
+          hasNativeWindowSurface: true
+        ),
+        "healthy-backoff: ACK accepted"
+      )
+
+      let expectedDelays: [TimeInterval] = [1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 30.0]
+      for (idx, expectedDelay) in expectedDelays.enumerated() {
+        let eval = sm.evaluateTimers()
+        if case .pending(let delay) = eval {
+          expect(
+            abs(delay - expectedDelay) < 0.01,
+            "healthy-backoff: attempt \(idx + 1) delay=\(delay) expected=\(expectedDelay)"
+          )
+        } else {
+          expect(false, "healthy-backoff: attempt \(idx + 1) expected .pending")
+        }
+        clock.advance(expectedDelay)
+      }
+
+      // Revoking the ACKed token invalidates the pending proof.
+      expect(
+        sm.onMainUIReadyRevoked(generation: gen, sourceToken: "BasicPage#backoff"),
+        "healthy-backoff: revoke token"
+      )
+      store.saveRecordShouldSucceed = true
+      expect(
+        sm.evaluateTimers() != .becameHealthy,
+        "healthy-backoff: revoked token invalidated pending proof"
+      )
+      expect(sm.currentRecord.phase != .healthy, "healthy-backoff: not healthy after token revoke")
+    }
+
+    // B. Stale pending proof is invalidated on resignActive / visibility loss and not reused.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      let gen = sm.runtimeGeneration
+
+      // Use legacy untokenized path to verify legacy path is also covered.
+      expect(
+        sm.onMainUIReady(
+          generation: gen,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "NavigationContainer"
+        ),
+        "stale-proof: legacy layout accepted"
+      )
+      store.saveRecordShouldSucceed = false
+      clock.advance(5.0)
+      let eval1 = sm.evaluateTimers()
+      if case .pending = eval1 {
+        // expected retry scheduled
+      } else {
+        expect(false, "stale-proof: failed legacy healthy persist schedules retry")
+      }
+      expect(sm.currentRecord.phase == .foregroundBooting, "stale-proof: phase preserved")
+
+      // User resigns active -> pending proof MUST be invalidated!
+      sm.onWillResignActive()
+      store.saveRecordShouldSucceed = true
+      clock.advance(2.0)
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      // Immediately after returning active (0s in new stability window), must NOT reuse stale proof!
+      let evalAfterReturn = sm.evaluateTimers()
+      expect(evalAfterReturn != .becameHealthy, "stale-proof: must not reuse stale proof after resignActive")
+      expect(sm.currentRecord.phase == .foregroundBooting, "stale-proof: requires fresh 5s stability window")
+
+      // After fresh 5s active stability, transitions cleanly to healthy.
+      clock.advance(5.0)
+      expect(sm.evaluateTimers() == .becameHealthy, "stale-proof: fresh 5s stability succeeds")
+      expect(sm.currentRecord.phase == .healthy, "stale-proof: phase is healthy")
     }
   }
 }

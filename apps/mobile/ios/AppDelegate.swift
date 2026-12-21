@@ -661,7 +661,7 @@ class SceneDelegate: ExpoAppSceneDelegate {
     isShowingRecovery = false
   }
 
-  private func presentRecoveryIfNeeded() {
+  func presentRecoveryIfNeeded() {
     guard !isShowingRecovery, let window = self.window else {
       return
     }

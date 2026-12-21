@@ -3,10 +3,15 @@ const BootRecovery = {
   isIOSLifecycleCoordinatorAvailable(): boolean {
     return false;
   },
-  markBackgroundRuntimeReady(_source?: string): void {
+  markBackgroundRuntimeReady(
+    _source?: string,
+    _generation?: number | null,
+  ): void {
     // iOS native coordinator only
   },
-  async getRuntimeGeneration(): Promise<number | null> {
+  async getRuntimeGeneration(
+    _runtime?: 'main' | 'background',
+  ): Promise<number | null> {
     return null;
   },
   async reportMainUIReady(

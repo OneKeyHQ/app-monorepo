@@ -338,10 +338,10 @@ final class BootRecoveryCoordinator {
     }
   }
 
-  func handleBackgroundRuntimeReady(source: String) {
+  func handleBackgroundRuntimeReady(source: String, generation: Int? = nil) {
     queue.async { [weak self] in
       guard let self else { return }
-      self.stateMachine.onBackgroundRuntimeReady(source: source)
+      self.stateMachine.onBackgroundRuntimeReady(source: source, generation: generation)
     }
   }
 
@@ -565,13 +565,16 @@ final class BootRecoveryCoordinator {
     }
   }
 
-  func currentRuntimeGeneration(completion: @escaping (Int) -> Void) {
+  func currentRuntimeGeneration(
+    for runtime: String? = nil,
+    completion: @escaping (Int) -> Void
+  ) {
     queue.async { [weak self] in
       guard let self else {
         completion(0)
         return
       }
-      completion(self.stateMachine.runtimeGeneration)
+      completion(self.stateMachine.currentRuntimeGeneration(for: runtime))
     }
   }
 
@@ -647,6 +650,7 @@ final class BootRecoveryCoordinator {
         "forcedRecovery": rec.forcedRecovery,
         "lastOutcome": rec.lastOutcome.rawValue,
         "runtimeGeneration": self.stateMachine.runtimeGeneration,
+        "backgroundRuntimeGeneration": self.stateMachine.backgroundRuntimeGeneration,
         "isForegroundActive": self.stateMachine.isForegroundActive,
         "recoveryCompletedAwaitingRestart": self.stateMachine.recoveryCompletedAwaitingRestart,
       ])
@@ -899,8 +903,37 @@ final class BootRecoveryCoordinator {
       evaluationTimer = timer
       timer.resume()
 
+    case .showRecovery(let reason):
+      BootRecoveryBridge.logInfo("timer_evaluation: show_recovery reason=\(reason)")
+      dispatchRecoveryPresentationOnMain()
+
     case .becameHealthy, .foregroundHangDetected, .idle:
       break
+    }
+  }
+
+  private func dispatchRecoveryPresentationOnMain() {
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      #if DEBUG && targetEnvironment(simulator)
+      if BootRecoveryDebugHarness.isBackgroundOnlyLaunch {
+        return
+      }
+      #endif
+      guard self.shouldHoldRecoveryWindow else {
+        return
+      }
+      for scene in UIApplication.shared.connectedScenes {
+        guard
+          let windowScene = scene as? UIWindowScene,
+          windowScene.activationState == .foregroundActive,
+          let sceneDelegate = windowScene.delegate as? SceneDelegate
+        else {
+          continue
+        }
+        sceneDelegate.presentRecoveryIfNeeded()
+        return
+      }
     }
   }
 }

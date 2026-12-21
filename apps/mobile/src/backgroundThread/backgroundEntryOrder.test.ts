@@ -53,7 +53,14 @@ jest.mock('@onekeyhq/shared/src/modules3rdParty/sentry', () => ({
 }));
 
 const mockNativeLoggerWrite = jest.fn();
-const mockMarkBackgroundRuntimeReady = jest.fn<void, [string]>();
+const mockMarkBackgroundRuntimeReady = jest.fn<
+  void,
+  [string, (number | null | undefined)?]
+>();
+const mockGetRuntimeGeneration = jest.fn<
+  Promise<number | null>,
+  [('main' | 'background')?]
+>(async () => 7);
 
 jest.mock(
   '@onekeyhq/shared/src/modules3rdParty/react-native-file-logger',
@@ -66,8 +73,10 @@ jest.mock(
 jest.mock('@onekeyhq/shared/src/modules/BootRecovery', () => ({
   __esModule: true,
   default: {
-    markBackgroundRuntimeReady: (source: string) =>
-      mockMarkBackgroundRuntimeReady(source),
+    getRuntimeGeneration: (runtime?: 'main' | 'background') =>
+      mockGetRuntimeGeneration(runtime),
+    markBackgroundRuntimeReady: (source: string, generation?: number | null) =>
+      mockMarkBackgroundRuntimeReady(source, generation),
   },
 }));
 
@@ -229,5 +238,10 @@ describe('background entry initialization order', () => {
         msg.startsWith('[BackgroundEntry] entry JS initialized in '),
       ),
     ).toBe(true);
+    expect(mockGetRuntimeGeneration).toHaveBeenCalledWith('background');
+    expect(mockMarkBackgroundRuntimeReady).toHaveBeenCalledWith(
+      'background_entry',
+      7,
+    );
   });
 });

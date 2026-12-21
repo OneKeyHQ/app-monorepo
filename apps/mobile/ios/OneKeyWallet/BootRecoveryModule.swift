@@ -10,7 +10,18 @@ final class BootRecoveryModule: NSObject {
 
   @objc(markBackgroundRuntimeReady:)
   func markBackgroundRuntimeReady(_ source: String) {
-    BootRecoveryCoordinator.shared.handleBackgroundRuntimeReady(source: source)
+    BootRecoveryCoordinator.shared.handleBackgroundRuntimeReady(
+      source: source,
+      generation: 1
+    )
+  }
+
+  @objc(markRuntimeReadyWithGeneration:source:)
+  func markRuntimeReadyWithGeneration(_ generation: NSNumber, source: String) {
+    BootRecoveryCoordinator.shared.handleBackgroundRuntimeReady(
+      source: source,
+      generation: generation.intValue
+    )
   }
 
   @objc(markMainUIReady:source:hasLayout:resolver:rejecter:)
@@ -103,6 +114,17 @@ final class BootRecoveryModule: NSObject {
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
     BootRecoveryCoordinator.shared.currentRuntimeGeneration { generation in
+      resolve(generation)
+    }
+  }
+
+  @objc(getRuntimeGenerationForRuntime:resolver:rejecter:)
+  func getRuntimeGenerationForRuntime(
+    _ runtime: String,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    BootRecoveryCoordinator.shared.currentRuntimeGeneration(for: runtime) { generation in
       resolve(generation)
     }
   }

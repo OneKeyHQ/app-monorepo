@@ -8,6 +8,8 @@ import { useEffect } from 'react';
 import { AppStateLockContainer } from '.';
 
 import { act, render } from '@testing-library/react';
+
+import { useIOSBootRecoveryMainUIVisibility } from '@onekeyhq/shared/src/modules/BootRecovery/iosBootRecoveryVisibilityContext';
 let mockLocked = true;
 let mockMountLock: () => void;
 let mockLayer: HTMLDivElement;
@@ -143,6 +145,59 @@ it('does not attach boot-recovery onLayout to the outer AppStateLock wrapper', (
   const lastProps = mockAppStateLockProps.mock.calls.at(-1)?.[0];
   expect(lastProps).toBeDefined();
   expect(lastProps?.onLayout).toBeUndefined();
+  view.unmount();
+  mockLayer.remove();
+});
+
+it('hides covered mounted navigation children from iOS boot recovery while locked and restores visibility on unlock without unmounting', () => {
+  mockLocked = false;
+  mockLayer = document.createElement('div');
+  document.body.appendChild(mockLayer);
+  let mountCount = 0;
+  let unmountCount = 0;
+  const seenVisibility: boolean[] = [];
+
+  function NavChildProbe() {
+    const visible = useIOSBootRecoveryMainUIVisibility();
+    seenVisibility.push(visible);
+    useEffect(() => {
+      mountCount += 1;
+      return () => {
+        unmountCount += 1;
+      };
+    }, []);
+    return null;
+  }
+
+  const view = render(
+    <AppStateLockContainer>
+      <NavChildProbe />
+    </AppStateLockContainer>,
+  );
+  expect(seenVisibility.at(-1)).toBe(true);
+  expect(mountCount).toBe(1);
+  expect(unmountCount).toBe(0);
+
+  mockLocked = true;
+  view.rerender(
+    <AppStateLockContainer>
+      <NavChildProbe />
+    </AppStateLockContainer>,
+  );
+  expect(seenVisibility.at(-1)).toBe(false);
+  expect(mountCount).toBe(1);
+  expect(unmountCount).toBe(0);
+
+  mockLocked = false;
+  view.rerender(
+    <AppStateLockContainer>
+      <NavChildProbe />
+    </AppStateLockContainer>,
+  );
+  expect(seenVisibility.at(-1)).toBe(true);
+  expect(mountCount).toBe(1);
+  expect(unmountCount).toBe(0);
+
   view.unmount();
   mockLayer.remove();
 });

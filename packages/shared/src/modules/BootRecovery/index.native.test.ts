@@ -441,6 +441,67 @@ describe('BootRecovery native compatibility bridge', () => {
     );
   });
 
+  it('uses getRuntimeGenerationForRuntime and markRuntimeReadyWithGeneration when available and preserves legacy fallback', async () => {
+    const modernMod = {
+      markBackgroundRuntimeReady: jest.fn(),
+      markRuntimeReadyWithGeneration: jest.fn(),
+      markMainUIReady: jest.fn(async () => true),
+      getRuntimeGeneration: jest.fn(async () => 2),
+      getRuntimeGenerationForRuntime: jest.fn(async (runtime: string) =>
+        runtime === 'background' ? 5 : 3,
+      ),
+    };
+    const { BootRecovery: modernBootRecovery } = loadModule({
+      platformOS: 'ios',
+      iosNativeModule: modernMod,
+      runtimeKind: 'background',
+    });
+
+    expect(await modernBootRecovery.getRuntimeGeneration('background')).toBe(5);
+    expect(await modernBootRecovery.getRuntimeGeneration('main')).toBe(3);
+    expect(modernMod.getRuntimeGenerationForRuntime).toHaveBeenCalledWith(
+      'background',
+    );
+    expect(modernMod.getRuntimeGenerationForRuntime).toHaveBeenCalledWith(
+      'main',
+    );
+
+    modernBootRecovery.markBackgroundRuntimeReady('background_entry', 5);
+    expect(modernMod.markRuntimeReadyWithGeneration).toHaveBeenCalledWith(
+      5,
+      'background_entry',
+    );
+    expect(modernMod.markBackgroundRuntimeReady).not.toHaveBeenCalled();
+
+    // Explicit null or omitted generation fails closed on modern native (no untagged bypass).
+    modernBootRecovery.markBackgroundRuntimeReady('background_entry', null);
+    modernBootRecovery.markBackgroundRuntimeReady('legacy_source');
+    expect(modernMod.markBackgroundRuntimeReady).not.toHaveBeenCalled();
+    expect(modernMod.markRuntimeReadyWithGeneration).toHaveBeenCalledTimes(1);
+
+    // Old native binary without getRuntimeGenerationForRuntime / markRuntimeReadyWithGeneration.
+    jest.resetModules();
+    const legacyMod = {
+      markBackgroundRuntimeReady: jest.fn(),
+      markMainUIReady: jest.fn(async () => true),
+      getRuntimeGeneration: jest.fn(async () => 4),
+    };
+    const { BootRecovery: legacyBootRecovery } = loadModule({
+      platformOS: 'ios',
+      iosNativeModule: legacyMod,
+      runtimeKind: 'background',
+    });
+
+    expect(
+      await legacyBootRecovery.getRuntimeGeneration('background'),
+    ).toBeNull();
+    expect(await legacyBootRecovery.getRuntimeGeneration('main')).toBe(4);
+    legacyBootRecovery.markBackgroundRuntimeReady('background_entry', null);
+    expect(legacyMod.markBackgroundRuntimeReady).toHaveBeenCalledWith(
+      'background_entry',
+    );
+  });
+
   it('preserves existing Android behavior untouched even if module exists', async () => {
     const iosMod = {
       markBackgroundRuntimeReady: jest.fn(),

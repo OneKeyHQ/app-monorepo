@@ -92,6 +92,7 @@ export default {
     'packages/kit/src/components/Password/components/PasswordVerify\\.bootRecovery\\.native\\.test\\.tsx$',
     'packages/kit/src/components/TradingView/TradingViewNative/TradingViewNativePresentation\\.ios\\.test\\.tsx$',
     'packages/kit/src/provider/Container/AppStateLockContainer/index\\.test\\.tsx$',
+    'packages/kit/src/provider/Container/AppStateLockContainer/components/AppStateContainer/index\\.test\\.tsx$',
     'packages/kit/src/provider/Container/NavigationContainer\\.bootRecovery\\.test\\.tsx$',
     'packages/kit/src/views/Market/MarketHomeV2/MarketHomeV2\\.bootRecovery\\.native\\.test\\.tsx$',
     'packages/shared/src/modules/BootRecovery/index\\.native\\.test\\.ts$',

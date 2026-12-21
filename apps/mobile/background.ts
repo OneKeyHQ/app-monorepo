@@ -67,6 +67,21 @@ const BackgroundThreadRoot = () => null;
 AppRegistry.registerComponent('background', () => BackgroundThreadRoot);
 
 async function initializeBackgroundRuntime() {
+  let BootRecovery:
+    | typeof import('@onekeyhq/shared/src/modules/BootRecovery').default
+    | undefined;
+  let backgroundRuntimeGenerationPromise: Promise<number | null> | undefined;
+  try {
+    BootRecovery = (
+      require('@onekeyhq/shared/src/modules/BootRecovery') as typeof import('@onekeyhq/shared/src/modules/BootRecovery')
+    ).default;
+    backgroundRuntimeGenerationPromise = BootRecovery.getRuntimeGeneration?.(
+      'background',
+    )?.catch(() => null);
+  } catch {
+    BootRecovery = undefined;
+  }
+
   const storagePreparationStart = Date.now();
   bgEntryLog(
     `preparing native storage (+${storagePreparationStart - bgEntryStart}ms)`,
@@ -198,10 +213,10 @@ async function initializeBackgroundRuntime() {
   await getBackgroundApiProxy();
   const bootRecoveryCheckpointStart = Date.now();
   try {
-    const BootRecovery = (
-      require('@onekeyhq/shared/src/modules/BootRecovery') as typeof import('@onekeyhq/shared/src/modules/BootRecovery')
-    ).default;
-    BootRecovery.markBackgroundRuntimeReady('background_entry');
+    BootRecovery?.markBackgroundRuntimeReady(
+      'background_entry',
+      await backgroundRuntimeGenerationPromise,
+    );
   } catch {
     bgEntryLog(
       `boot recovery background checkpoint failed in ${Date.now() - bootRecoveryCheckpointStart}ms (+${Date.now() - bgEntryStart}ms)`,
