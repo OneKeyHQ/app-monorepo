@@ -531,6 +531,9 @@ describe('TradingViewNative liquidation map scene', () => {
       { layout: 'rail', top: PANE_BOTTOM - 20, height: 30, tops: [-38, 3] },
       // On the shorts total, which goes below it.
       { layout: 'rail', top: PANE_TOP - 10, height: 30, tops: [-18, 23] },
+      // On a part of either total: it clears the control just the same.
+      { layout: 'rail', top: PANE_BOTTOM - 10, height: 30, tops: [-28, 3] },
+      { layout: 'rail', top: PANE_TOP - 20, height: 30, tops: [-18, 13] },
       // No room past either end of it: they stay.
       { layout: 'rail', top: PANE_TOP + 10, height: 180, tops: [-18, 3] },
       // Docked bars have their totals beside the plot, clear of it.
@@ -538,15 +541,11 @@ describe('TradingViewNative liquidation map scene', () => {
     ] as const)(
       'keeps the totals off a control on the right edge ($layout, $top)',
       ({ layout, top, height, tops }) => {
-        const edgeControl = {
-          left: CANVAS_WIDTH - 15,
-          top,
-          bottom: top + height,
-        };
+        const control = { left: CANVAS_WIDTH - 15, top, bottom: top + height };
         const { rectsOf, scene } = buildScene(
           [createMap(buckets, { cumulative, layout })],
           undefined,
-          { edgeControl },
+          { edgeControl: control },
         );
         const markers = rectsOf([
           ...scene.plotCommands,
@@ -843,6 +842,11 @@ describe('TradingViewNative liquidation map scene', () => {
       expect(build(CANVAS_WIDTH - 35).scene.hover).toBeUndefined();
       expect(build(CANVAS_WIDTH - 10).scene.hover).toBeUndefined();
       expect(build(CANVAS_WIDTH - 10, 185).scene.hover).toBeDefined();
+      // A ribbon has no width to give way with: it stays whole.
+      const ribbons = [createMap(buckets, { layout: 'ribbons' })];
+      const pointer = { x: PLOT_RIGHT - 2, y: yOf(115) };
+      const beside = { edgeControl: { ...edgeControl, left: PLOT_RIGHT - 8 } };
+      expect(buildScene(ribbons, pointer, beside).scene.hover).toBeDefined();
     });
 
     it('reports nothing outside the column', () => {

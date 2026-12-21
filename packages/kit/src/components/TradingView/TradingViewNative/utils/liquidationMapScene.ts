@@ -612,6 +612,7 @@ export function getTradingViewNativeLiquidationMapScene({
         // pointed at: its row starts beside the control, in the width left.
         const getBarInset = (bar: ILiquidationMapBar) =>
           edgeControl &&
+          layout !== 'ribbons' &&
           column.direction === -1 &&
           column.edgeX > edgeControl.left &&
           bar.y < edgeControl.bottom &&
@@ -993,8 +994,9 @@ export function getTradingViewNativeLiquidationMapScene({
                     ? edgeControl.top - space
                     : edgeControl.bottom + TOTAL_LABEL_INSET;
                 if (
-                  clearY >= paneTop + taken &&
-                  clearY <= paneBottom - space - taken
+                  path.side === 'long'
+                    ? clearY >= paneTop + taken
+                    : clearY <= paneBottom - space - taken
                 ) {
                   boxY = clearY;
                 }
