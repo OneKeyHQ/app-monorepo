@@ -233,7 +233,10 @@ it.each([false, true])(
     view.rerender(field('456'));
     act(() => queued?.('9', paste));
     expect(onChangeText).not.toHaveBeenCalled();
+    act(() => mockNativeProps.onKeypadSelection?.('456', 1, 1));
+    act(() => queued?.('9', paste));
+    expect(onChangeText).not.toHaveBeenCalled();
     act(() => mockNativeProps.onKeypadInput?.('8', paste));
-    expect(onChangeText).toHaveBeenCalledWith('4568');
+    expect(onChangeText).toHaveBeenCalledWith('4856');
   },
 );

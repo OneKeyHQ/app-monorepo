@@ -5089,7 +5089,7 @@ function SendAmountInputContainer({
       if (isSubmitting) return;
       if (input.type === 'key') {
         const result = amountEditor.applyKey(
-          form.getValues('amount') ?? '',
+          () => form.getValues('amount') ?? '',
           input.key,
           { maxDecimals: keypadMaxDecimals },
         );

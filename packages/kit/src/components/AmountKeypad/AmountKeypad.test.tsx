@@ -175,6 +175,27 @@ describe('AmountKeypad amount', () => {
     },
   );
 
+  it('reads the live Send amount when backspace and a digit arrive in one batch', () => {
+    let editor!: ReturnType<typeof useAmountEditor>;
+    let amount = '1';
+    function Form() {
+      editor = useAmountEditor(amount);
+      return null;
+    }
+    render(<Form />);
+    const readAmount = () => amount;
+    act(() => {
+      for (const key of ['backspace', '9'] as const) {
+        const edit = editor.applyKey(readAmount, key);
+        if (edit.status === 'accepted') {
+          if (!edit.value) editor.reset();
+          amount = edit.value;
+        }
+      }
+    });
+    expect(amount).toBe('9');
+  });
+
   it('mixes overlay keys, hardware keys and paste before a form echo', () => {
     let editor!: ReturnType<typeof useAmountEditor>;
     const accept = jest.fn(() => true);

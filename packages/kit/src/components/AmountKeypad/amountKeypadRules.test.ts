@@ -326,3 +326,33 @@ it('reads an ungrouped keypad decimal in German without multiplying it by 1000',
     appLocale.intl.locale = locale;
   }
 });
+
+describe('full-width decimal input in German', () => {
+  const { locale } = appLocale.intl;
+  beforeEach(() => {
+    appLocale.intl.locale = 'de';
+  });
+  afterEach(() => {
+    appLocale.intl.locale = locale;
+  });
+
+  it('keeps a leading decimal on whole-field Send and Buy paste', () => {
+    expect(parseAmountText('，50', { maxDecimals: 2 })).toBe('0.5');
+    expect(parseAmountText('。50 USDC')).toBe('0.5');
+    expect(parseAmountText('，509', { maxDecimals: 2 })).toBe('0.50');
+    expect(parseAmountText('-，50')).toBeUndefined();
+    expect(parseAmountText('。，50')).toBeUndefined();
+    expect(parseAmountText('，50 USDC (2 EUR)')).toBeUndefined();
+  });
+
+  it('accepts verified groups and rejects ambiguous mixed separators', () => {
+    for (const parse of [parseAmountText, parseKeypadAmount]) {
+      expect(parse('1,234,567。89')).toBe('1234567.89');
+      expect(parse('1,234,567，89')).toBe('1234567.89');
+      expect(parse('1,234。89')).toBeUndefined();
+      expect(parse('1,23,567。89')).toBeUndefined();
+      expect(parse('0,123,456。78')).toBeUndefined();
+      expect(parse('1,234,567。8。9')).toBeUndefined();
+    }
+  });
+});

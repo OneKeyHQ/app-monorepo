@@ -262,8 +262,8 @@ function BasicAmountKeypad({
   // next render build on each other
   const latestValue = useRef(current);
   latestValue.current = current;
-  const latest = useRef({ maxDecimals, editor, onChange, onReject });
-  latest.current = { maxDecimals, editor, onChange, onReject };
+  const latest = useRef({ value, maxDecimals, editor, onChange, onReject });
+  latest.current = { value, maxDecimals, editor, onChange, onReject };
   const pendingAnnouncement = useRef(false);
   // Renders again after a key, so the dimmed keys follow what was typed
   // before a parent that shows it late does
@@ -286,8 +286,10 @@ function BasicAmountKeypad({
   const press = useCallback(
     (key: IAmountKeypadAction) => {
       const { editor: activeEditor, maxDecimals: precision } = latest.current;
+      // The editor owns pending edits from every input surface. Identify
+      // this overlay by the rendered value, not its last local key.
       const result = activeEditor
-        ? activeEditor.applyKey(latestValue.current, key, {
+        ? activeEditor.applyKey(latest.current.value, key, {
             maxDecimals: precision,
             accept: commit,
           })

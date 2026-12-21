@@ -221,12 +221,34 @@ export function parseAmountText(
   return amount.toFixed();
 }
 
+function extractAmountFragment(text: string) {
+  if (MINUS_SIGN.test(text) || PARENTHESIZED_NUMBER.test(text))
+    return undefined;
+  // Ignore standalone punctuation in labels (e.g. "Env. 5.125 USDC。").
+  // Keep everything between digit-bearing tokens so readGroupedNumber
+  // can validate space grouping and reject multiple amounts.
+  const tokens = Array.from(text.matchAll(/[\d.,。，]+/g)).filter(([part]) =>
+    /\d/.test(part),
+  );
+  const first = tokens[0];
+  const last = tokens.at(-1);
+  if (!first || !last) return undefined;
+  let numberText = text.slice(first.index, last.index + last[0].length);
+  if (numberText.includes(',')) {
+    // A leading mark can belong to a label ("金额，1,234"). Without
+    // the label it is a decimal key and must participate in validation.
+    if (/\p{L}$/u.test(text.slice(0, first.index))) {
+      numberText = numberText.replace(/^[。，]/, '');
+    }
+    numberText = numberText.replace(/(\d)[。，]+$/, '$1');
+  }
+  return numberText;
+}
+
 function readAmountDigits(
   text: string,
   { decimalSeparator, keypad }: { decimalSeparator?: string; keypad?: boolean },
 ) {
-  if (MINUS_SIGN.test(text) || PARENTHESIZED_NUMBER.test(text))
-    return undefined;
   // An explicit decimal separator brings only its counterpart as the group
   const locale =
     decimalSeparator === undefined
@@ -235,43 +257,27 @@ function readAmountDigits(
   const decimal = decimalSeparator ?? getAppDecimalSeparator();
   const counterpart = decimal === ',' ? '.' : ',';
   const localeGroup = locale?.grouping ?? counterpart;
-  // Ignore standalone punctuation in labels (e.g. "Env. 5.125 USDC。").
-  // Keep everything between digit-bearing tokens so readGroupedNumber
-  // can validate space grouping and reject multiple amounts.
-  const tokens = Array.from(
-    text.matchAll(keypad ? /[\d.,。，]+/g : /[\d.,]+/g),
-  ).filter(([part]) => /\d/.test(part));
-  const first = tokens[0];
-  const last = tokens.at(-1);
-  if (!first || !last) return undefined;
-  let numberText = text.slice(first.index, last.index + last[0].length);
-  if (keypad && numberText.includes(',')) {
-    // A leading mark can belong to a label ("金额，1,234"). Without
-    // the label it is a decimal key and must participate in validation.
-    if (/\p{L}$/u.test(text.slice(0, first.index))) {
-      numberText = numberText.replace(/^[。，]/, '');
-    }
-    numberText = numberText.replace(/(\d)[。，]+$/, '$1');
-  }
+  const numberText = extractAmountFragment(text);
+  if (!numberText) return undefined;
   // An empty or zero integer part cannot start a thousands group.
   // Preserve the fragment until it is joined to the surrounding digits.
   if (/^0*,\d+$/.test(numberText)) return numberText.replace(',', '.');
-  if (decimal !== ',' && /^0+,/.test(numberText)) return undefined;
-  if (keypad) {
-    const normalized = numberText.replace(/[。，]/g, '.');
-    const fullWidth = normalized !== numberText;
-    if (fullWidth && decimal === ',' && numberText.includes(','))
+  if (/^0+,\d/.test(numberText)) return undefined;
+  const normalized = numberText.replace(/[。，]/g, '.');
+  const fullWidth = normalized !== numberText;
+  const comma = numberText.indexOf(',');
+  // A full-width decimal is explicit on both paste paths. In comma locales
+  // one comma is ambiguous, but multiple validated groups cannot be decimals.
+  if (fullWidth || (keypad && comma < 0 && numberText.includes('.'))) {
+    if (decimal === ',' && comma >= 0 && comma === numberText.lastIndexOf(','))
       return undefined;
-    if (fullWidth || (!numberText.includes(',') && numberText.includes('.'))) {
-      const digits = readGroupedNumber(normalized, {
-        decimalSeparator: '.',
-        groupSeparator: ',',
-        indianGrouping: false,
-      });
-      // Ordinary dots may be grouping in the locale. Full-width decimal
-      // keys are never grouping, even when repeated.
-      if (digits !== undefined || fullWidth) return digits;
-    }
+    const digits = readGroupedNumber(normalized, {
+      decimalSeparator: '.',
+      groupSeparator: ',',
+      indianGrouping: false,
+    });
+    // Only ordinary dots may also be locale grouping (e.g. 1.234.567).
+    if (digits !== undefined || fullWidth) return digits;
   }
   const digits =
     readGroupedNumber(numberText, {

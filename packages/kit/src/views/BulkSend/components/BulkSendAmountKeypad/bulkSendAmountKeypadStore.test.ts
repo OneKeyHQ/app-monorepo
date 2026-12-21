@@ -212,11 +212,20 @@ it('continues a native paste at its selection before the form echoes the value',
   );
   act(() => store.focus('specified'));
   act(() => result.current?.onChangeText('1x23'));
-  act(() =>
-    result.current?.onSelectionChange({
-      nativeEvent: { selection: { start: 1, end: 1 } },
-    } as TextInputSelectionChangeEvent),
-  );
+  const select = (offset: number) =>
+    act(() =>
+      result.current?.onSelectionChange({
+        nativeEvent: { selection: { start: offset, end: offset } },
+      } as TextInputSelectionChangeEvent),
+    );
+  // The first selection is in the raw paste even after an editor render.
+  select(2);
+  expect(result.current?.selection).toEqual({ start: 1, end: 1 });
+  // Subsequent moves are in the controlled text and must not be remapped.
+  select(2);
+  expect(result.current?.selection).toEqual({ start: 2, end: 2 });
+  act(() => result.current?.onChangeText('1x23'));
+  select(2);
   act(() => {
     expect(
       store
