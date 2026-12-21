@@ -155,6 +155,11 @@ type ITokenCategory = IEarnDesktopTokenCategory;
 export type IEarnDesktopCategoryRequest = {
   category: IEarnDesktopTokenCategory;
   at: number;
+  /**
+   * The Earn window's Compare all, back on the list its window opened over:
+   * a row open in the category, on screen, stays open where it is
+   */
+  keepsPlace?: boolean;
 };
 
 // The header, the token rows and the offers under an open row share one
@@ -1770,6 +1775,24 @@ function BasicTokenRow({
 
 const TokenRow = memo(BasicTokenRow);
 
+// A token's row on the page, by its key. Web and desktop only: the page is
+// the document
+function findTokenRowElement(key: string): HTMLElement | undefined {
+  const testId = `earn-desktop-row-${key}`;
+  return (
+    globalThis.document?.querySelector<HTMLElement>(
+      `[data-testid="${globalThis.CSS?.escape?.(testId) ?? testId}"]`,
+    ) ?? undefined
+  );
+}
+
+function isElementOnScreen(element: HTMLElement) {
+  const rect = element.getBoundingClientRect();
+  return (
+    rect.height > 0 && rect.bottom > 0 && rect.top < globalThis.innerHeight
+  );
+}
+
 function BasicEarnDesktopEarnTab({
   refreshGeneration,
   catalogRows,
@@ -1788,6 +1811,7 @@ function BasicEarnDesktopEarnTab({
   isWalletKnown,
   openRequest,
   categoryRequest,
+  onShowList,
 }: {
   refreshGeneration?: number;
   catalogRows?: IDesktopCatalogRow[];
@@ -1809,6 +1833,8 @@ function BasicEarnDesktopEarnTab({
   isWalletKnown: boolean;
   openRequest?: IEarnDesktopOpenRequest;
   categoryRequest?: IEarnDesktopCategoryRequest;
+  /** Brings the list into view, for a request that keeps no row in place */
+  onShowList?: () => void;
 }) {
   const intl = useIntl();
   const media = useMedia();
@@ -1991,17 +2017,21 @@ function BasicEarnDesktopEarnTab({
   }, [allRows, classOfRow]);
   // Fixed-rate tokens have a category of their own, so the kinds keep to
   // the flexible ones, as on the Tokens page
-  const categoryRows = useMemo(() => {
-    if (category === 'all') {
-      return allRows;
-    }
-    if (category === 'fixedIncome') {
-      return allRows.filter((row) => row.isFixedRate);
-    }
-    return allRows.filter(
-      (row) => !row.isFixedRate && classOfRow(row) === category,
-    );
-  }, [allRows, category, classOfRow]);
+  const isRowOfCategory = useCallback(
+    (row: IEarnTableRow, of: ITokenCategory) => {
+      if (of === 'all') return true;
+      if (of === 'fixedIncome') return row.isFixedRate;
+      return !row.isFixedRate && classOfRow(row) === of;
+    },
+    [classOfRow],
+  );
+  const categoryRows = useMemo(
+    () =>
+      category === 'all'
+        ? allRows
+        : allRows.filter((row) => isRowOfCategory(row, category)),
+    [allRows, category, isRowOfCategory],
+  );
 
   const { availableNetworkIds, networkAssetCounts } = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -2190,18 +2220,18 @@ function BasicEarnDesktopEarnTab({
     // Web and desktop only: the page scrolls as the document
     clearTimeout(openScrollTimerRef.current);
     openScrollTimerRef.current = setTimeout(() => {
-      const testId = `earn-desktop-row-${row.key}`;
-      globalThis.document
-        ?.querySelector(
-          `[data-testid="${globalThis.CSS?.escape?.(testId) ?? testId}"]`,
-        )
-        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      findTokenRowElement(row.key)?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
     }, 50);
   }, [allRows, openRequest]);
   useEffect(() => () => clearTimeout(openScrollTimerRef.current), []);
 
   // A card's title asks for its category: every token of it, the other
-  // filters let go
+  // filters let go. Compare all comes back to the list its window opened
+  // over: the row open in the category stays open, where it is on screen,
+  // as the rows around it change. Without one the list shows (OK-69081)
   const handledCategoryAtRef = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (
@@ -2211,11 +2241,35 @@ function BasicEarnDesktopEarnTab({
       return;
     }
     handledCategoryAtRef.current = categoryRequest.at;
+    const openRow =
+      categoryRequest.keepsPlace && openKey
+        ? allRows.find((row) => row.key === openKey)
+        : undefined;
+    const openRowElement =
+      openRow && isRowOfCategory(openRow, categoryRequest.category)
+        ? findTokenRowElement(openRow.key)
+        : undefined;
+    const keepsOpenRow = Boolean(
+      openRowElement && isElementOnScreen(openRowElement),
+    );
+    if (keepsOpenRow) {
+      pinScroll(openRowElement);
+    }
     setCategory(categoryRequest.category);
     setSearchText('');
     setSelectedNetworkIds([]);
-    setOpenKey(undefined);
-  }, [categoryRequest]);
+    if (!keepsOpenRow) {
+      setOpenKey(undefined);
+      if (categoryRequest.keepsPlace) onShowList?.();
+    }
+  }, [
+    allRows,
+    categoryRequest,
+    isRowOfCategory,
+    onShowList,
+    openKey,
+    pinScroll,
+  ]);
 
   const isFiltered = Boolean(
     searchText.trim() || selectedNetworkIds.length || category !== 'all',

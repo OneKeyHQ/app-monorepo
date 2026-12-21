@@ -447,14 +447,19 @@ export function EarnDesktopHome({
     loansRequestAt,
   ]);
   // A link that asked for one kind of token opens the Earn tab on it, the
-  // other filters let go
+  // other filters let go. Compare all comes back to the list its window
+  // opened over: the tab keeps the row open there in place, or shows the
+  // list (OK-69081)
   const handleOpenCategory = useCallback(
     (request: IEarnDesktopHomeCategoryRequest) => {
       setTab('earn');
-      setCategoryRequest({ category: request.category, at: request.at });
-      scrollToBrowse();
+      setCategoryRequest({
+        category: request.category,
+        at: request.at,
+        keepsPlace: true,
+      });
     },
-    [scrollToBrowse],
+    [],
   );
   useEarnHomeCategoryRequest({
     // The phone design's home opens the kind's list itself
@@ -819,6 +824,7 @@ export function EarnDesktopHome({
                 isWalletKnown={wallet.isLoaded && !wallet.hasError}
                 openRequest={openRequest}
                 categoryRequest={categoryRequest}
+                onShowList={scrollToBrowse}
               />
             </YStack>
             {isLoansMounted ? (
