@@ -51,10 +51,12 @@ French narrow non-breaking space (U+202F) and Russian non-breaking space
   joining the selection. Replacing the 2 in `123` with `05` produces `1053`.
   Replacing the entire field with `05` fails. A leading local decimal is
   displayed with a zero. A standalone decimal is a key, not a payment.
-- `parseAmountText` handles whole-field Send and Buy with their existing
-  precision rules. Keep exact strings and use BigNumber for rounding.
-  Selection edits reject excess nonzero digits. Never copy a reference UI's
-  floating-point artifacts or its BTC-specific precision into other assets.
+- Send, Headless Buy and Perps use `applyPaste` at the caret or selected
+  range. Pasting `9` into `1|23` produces `1923`, over the middle digit
+  produces `193`, and over all digits produces `9`. Check precision on the
+  joined value. Buy accepts `1.2300` as `1.23` but rejects `1.239` at two
+  decimals. Only redundant trailing zeros may be removed. Do not round an
+  edit with the standalone `parseAmountText` helper or use floating point.
 - System input, Bulk Send and Perps fields must receive original separators
   before the generic decimal keyboard can replace a comma. Perps quantity,
   limit and take-profit/stop-loss prices share the separator convention.

@@ -50,7 +50,6 @@ import {
   AmountKeypadPanel,
   AmountKeypadShortcut,
   AmountRejectShake,
-  parseAmountText,
   useAmountKeypadFit,
 } from '@onekeyhq/kit/src/components/AmountKeypad';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -195,10 +194,9 @@ function HeadlessBuyPage() {
 
   const handleAmountChange = useCallback((value: string) => {
     // USD input → 2 decimal places.
-    if (!validateAmountInput(value, 2)) {
-      return;
-    }
+    if (!validateAmountInput(value, 2)) return false;
     setAmountText(value);
+    return true;
   }, []);
 
   // Bumped to shake the amount when it refuses a key or a paste
@@ -211,22 +209,18 @@ function HeadlessBuyPage() {
   amountTextRef.current = amountText;
   const handleAmountExternalInput = useCallback(
     (input: IAutoSizeExternalInput) => {
-      if (input.type === 'key') {
-        const result = amountEditor.applyKey(amountTextRef.current, input.key, {
-          maxDecimals: 2,
-        });
-        if (result.status === 'rejected') handleAmountReject();
-        if (result.status === 'accepted') handleAmountChange(result.value);
-        return;
-      }
-      const pasted = parseAmountText(input.text, { maxDecimals: 2 });
-      if (pasted === undefined) {
-        Haptics.warning();
+      const options = { maxDecimals: 2, accept: handleAmountChange };
+      const result =
+        input.type === 'paste'
+          ? amountEditor.applyPaste(amountTextRef.current, input.text, {
+              ...options,
+              trimExcessZeros: true,
+            })
+          : amountEditor.applyKey(amountTextRef.current, input.key, options);
+      if (result.status === 'rejected') {
+        if (input.type === 'paste') Haptics.warning();
         handleAmountReject();
-        return;
       }
-      amountEditor.reset();
-      handleAmountChange(pasted);
     },
     [amountEditor, handleAmountChange, handleAmountReject],
   );

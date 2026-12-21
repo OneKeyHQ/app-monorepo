@@ -75,7 +75,6 @@ import {
   AmountKeypadPanel,
   AmountKeypadShortcut,
   AmountRejectShake,
-  parseAmountText,
   useAmountKeypadFit,
 } from '@onekeyhq/kit/src/components/AmountKeypad';
 import { calcPercentBalance } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
@@ -5064,9 +5063,9 @@ function SendAmountInputContainer({
     setAmountRejectTick((tick) => tick + 1);
   }, []);
   const handleKeypadAmountChange = useCallback(
-    (next: string) => {
+    (next: string, typed = true) => {
       setIsMaxSend(false);
-      setIsAmountTyped(true);
+      setIsAmountTyped(typed);
       // An emptied amount isn't an error while editing. Validating it adds
       // the blank hint row that pushes the centered amount up (as OK-63409).
       if (!next) {
@@ -5082,44 +5081,33 @@ function SendAmountInputContainer({
     },
     [form, resetSelection],
   );
-  // The native field forwards external edits for the same validation as
-  // keypad taps. A valid paste always replaces the entire amount.
+  // Read the live form for either event. A previous edit may have cleared
+  // the amount before React has rendered the next keypad value.
   const handleAmountExternalInput = useCallback(
     (input: IAutoSizeExternalInput) => {
       if (isSubmitting) return;
-      if (input.type === 'key') {
-        const result = amountEditor.applyKey(
-          () => form.getValues('amount') ?? '',
-          input.key,
-          { maxDecimals: keypadMaxDecimals },
-        );
-        if (result.status === 'rejected') handleAmountReject();
-        if (result.status === 'accepted')
-          handleKeypadAmountChange(result.value);
-        return;
-      }
-      const pasted = parseAmountText(input.text, {
-        maxDecimals: keypadMaxDecimals,
-      });
-      if (pasted === undefined) {
-        Haptics.warning();
+      const readAmount = () => form.getValues('amount') ?? '';
+      const result =
+        input.type === 'paste'
+          ? amountEditor.applyPaste(readAmount, input.text, {
+              maxDecimals: keypadMaxDecimals,
+              trimExcessZeros: true,
+            })
+          : amountEditor.applyKey(readAmount, input.key, {
+              maxDecimals: keypadMaxDecimals,
+            });
+      if (result.status === 'rejected') {
+        if (input.type === 'paste') Haptics.warning();
         handleAmountReject();
-        return;
+      } else if (result.status === 'accepted') {
+        handleKeypadAmountChange(result.value, input.type === 'key');
       }
-      setIsMaxSend(false);
-      setIsAmountTyped(false);
-      resetSelection();
-      form.setValue('amount', pasted, {
-        shouldValidate: true,
-        shouldDirty: true,
-      });
     },
     [
       form,
       handleAmountReject,
       handleKeypadAmountChange,
       amountEditor,
-      resetSelection,
       isSubmitting,
       keypadMaxDecimals,
     ],

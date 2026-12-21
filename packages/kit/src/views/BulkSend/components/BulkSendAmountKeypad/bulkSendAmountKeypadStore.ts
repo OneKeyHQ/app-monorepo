@@ -203,6 +203,8 @@ export function useBulkSendAmountKeypadField({
   return {
     ...inputProps,
     onChangeText: (text: string) => {
+      // A native paste can arrive after blur or a switch to another recipient.
+      if (!store.isActive(id)) return;
       const filtered = filterNumericInput(text);
       if (filtered === undefined) return;
       editor.onNativeChange(

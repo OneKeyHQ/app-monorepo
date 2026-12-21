@@ -196,7 +196,7 @@ it('uses the active range field selection even when the two amounts are equal', 
   });
 });
 
-it('continues a native paste at its selection before the form echoes the value', () => {
+function renderSpecifiedAmount() {
   const store = createBulkSendAmountKeypadStore();
   const onChange = jest.fn();
   const { result, rerender } = renderHook(
@@ -213,6 +213,28 @@ it('continues a native paste at its selection before the form echoes the value',
     },
   );
   act(() => store.focus('specified'));
+  return { store, onChange, result, rerender };
+}
+
+it('ignores native edits after blur or a transfer of focus to another amount', () => {
+  const { store, onChange, result } = renderSpecifiedAmount();
+  const lateChange = result.current?.onChangeText;
+  act(() => store.blur('specified'));
+  act(() => lateChange?.('99'));
+  act(() => store.focus('range-max'));
+  act(() => lateChange?.('8,765'));
+  expect(onChange).not.toHaveBeenCalled();
+  act(() => store.focus('specified'));
+  act(() => {
+    expect(store.getActiveField()?.editor?.applyKey('1234', '5')).toEqual({
+      status: 'accepted',
+      value: '12345',
+    });
+  });
+});
+
+it('continues a native paste at its selection before the form echoes the value', () => {
+  const { store, onChange, result, rerender } = renderSpecifiedAmount();
   act(() => result.current?.onChangeText('5 USDC ≈ $5'));
   expect(onChange).not.toHaveBeenCalled();
   act(() => result.current?.onChangeText('1,234'));
@@ -308,6 +330,7 @@ it.each([
           ),
       },
     );
+    act(() => store.focus('specified'));
     act(() => {
       result.current?.onChangeText(text);
       result.current?.onSelectionChange({
@@ -315,7 +338,6 @@ it.each([
       } as TextInputSelectionChangeEvent);
     });
     expect(onChange).toHaveBeenCalledWith(filterNumericInput(text));
-    act(() => store.focus('specified'));
     const expected = filterNumericInput(text) ?? '';
     act(() => {
       expect(store.getActiveField()?.editor?.applyKey('', '9')).toMatchObject({

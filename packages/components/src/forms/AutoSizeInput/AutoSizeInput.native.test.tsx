@@ -355,3 +355,67 @@ it.each([
     }
   },
 );
+
+describe.each(['Send', 'Buy'])('%s native paste', (page) => {
+  it.each([
+    [1, 1, '9', '1923', 2],
+    [1, 2, '9', '193', 2],
+    [0, 3, '9', '9', 1],
+    [0, 3, '1.2300', '1.23', 4],
+    [1, 2, '05', '1053', 3],
+  ] as const)(
+    'pastes %i..%i with %s and retains the caret',
+    (start, end, paste, expected, caret) => {
+      const { result, rerender } = renderHook(
+        (value: string) => useAmountEditor(value),
+        { initialProps: '123' },
+      );
+      const source = page === 'Send' ? () => '123' : '123';
+      act(() => {
+        result.current.onSelection({ value: '123', start, end });
+        expect(
+          result.current.applyPaste(source, paste, {
+            maxDecimals: 2,
+            trimExcessZeros: true,
+          }),
+        ).toEqual({ status: 'accepted', value: expected });
+      });
+      rerender(expected);
+      expect(result.current.selection).toEqual({ start: caret, end: caret });
+    },
+  );
+
+  it('preserves the range when the joined amount exceeds USD precision', () => {
+    const { result } = renderHook(() => useAmountEditor('1.23'));
+    const source = page === 'Send' ? () => '1.23' : '1.23';
+    const accept = jest.fn(() => true);
+    const options = { maxDecimals: 2, trimExcessZeros: true, accept };
+    act(() => {
+      result.current.onSelection({ value: '1.23', start: 2, end: 3 });
+      expect(result.current.applyPaste(source, '45', options)).toEqual({
+        status: 'rejected',
+      });
+      expect(accept).not.toHaveBeenCalled();
+      expect(result.current.applyPaste(source, '9', options)).toEqual({
+        status: 'accepted',
+        value: '1.93',
+      });
+    });
+    expect(accept).toHaveBeenCalledWith('1.93');
+  });
+});
+
+it('reads the current Send amount for a paste arriving before the next render', () => {
+  const { result } = renderHook(() => useAmountEditor('123'));
+  act(() => {
+    result.current.onSelection({ value: '123', start: 1, end: 2 });
+    expect(result.current.applyPaste(() => '', '5')).toEqual({
+      status: 'accepted',
+      value: '5',
+    });
+    expect(result.current.applyPaste(() => '5', '6')).toEqual({
+      status: 'accepted',
+      value: '56',
+    });
+  });
+});

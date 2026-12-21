@@ -316,11 +316,16 @@ it('keeps the latest controlled iOS value after a grouped system paste', () => {
     });
     rerender(field('42.5'));
     expect(mockField.text).toBe('42,5');
-    act(() => mockField.onChangeText?.('42,5 USDC'));
-    act(() => {
-      jest.runOnlyPendingTimers();
-    });
-    expect(mockField.text).toBe('42,5');
+    const rejectEdit = (invalid: string) => {
+      act(() => mockField.onChangeText?.(invalid));
+      act(() => {
+        jest.runOnlyPendingTimers();
+      });
+      expect(mockField.text).toBe('42,5');
+    };
+    rejectEdit('-1');
+    rejectEdit('1,2,3');
+    rejectEdit('42,5 USDC');
     expect(change).toHaveBeenCalledTimes(1);
   } finally {
     appLocale.intl.locale = locale;

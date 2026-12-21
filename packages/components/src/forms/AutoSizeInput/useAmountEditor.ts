@@ -197,7 +197,7 @@ export function useAmountEditor(value: string, controlSelection = false) {
     [snapshot, update],
   );
   const applyPaste = useCallback(
-    (source: string, paste: string, options?: IEditOptions) =>
+    (source: IAmountSource, paste: string, options?: IEditOptions) =>
       apply(source, { paste }, options),
     [apply],
   );
