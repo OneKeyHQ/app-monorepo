@@ -500,6 +500,7 @@ describe('usePerpsNativeChartLiquidationMap', () => {
       color: '#0000ff',
       draggable: true,
       interactive: true,
+      reservesPriceLabel: true,
       style: 'dashed',
     });
     expect(findMap(result.current.chartComponents)?.props.whatIf).toEqual({
