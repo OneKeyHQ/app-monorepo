@@ -320,7 +320,7 @@ function isCorruptedPackageError(error: IUpdateErrorDTO): boolean {
   );
 }
 
-export const useDownloadPackage = () => {
+const useDownloadPackageImpl = () => {
   const intl = useIntl();
   const navigation = useAppNavigation();
 
@@ -1500,3 +1500,26 @@ export const useDownloadPackage = () => {
     ],
   );
 };
+
+type IUseDownloadPackageReturn = ReturnType<typeof useDownloadPackageImpl>;
+
+const NOOP_WEB_DOWNLOAD_PACKAGE: IUseDownloadPackageReturn = {
+  downloadPackage: async () => undefined,
+  verifyPackage: async () => undefined,
+  verifyASC: async () => undefined,
+  downloadASC: async () => undefined,
+  resetToInComplete: async () => undefined,
+  installPackage: async () => undefined,
+  manualInstallPackage: async () => undefined,
+  showUpdateInCompleteDialog: () => undefined,
+};
+
+const useDownloadPackageWebStub = (): IUseDownloadPackageReturn =>
+  NOOP_WEB_DOWNLOAD_PACKAGE;
+
+// Web has no native/desktop AppUpdate or BundleUpdate runtime (auto-update/index.ts
+// exports no-op stubs); folding platformEnv.isWeb at build time lets Rspack
+// dead-code-eliminate the OTA downloader from the Web cold-start bundle.
+export const useDownloadPackage = platformEnv.isWeb
+  ? useDownloadPackageWebStub
+  : useDownloadPackageImpl;
