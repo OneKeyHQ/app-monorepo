@@ -89,11 +89,11 @@ export function DeFiAssetsTab({
         </Stack>
       );
     } else if (isPhoneDesign) {
-      // The list's own rows fading out under the empty bar (P157)
+      // Under the empty bar (P157)
       placeholder = (
         <Stack px="$5">
           <EarnEmptyState
-            ghost="group"
+            kind={isNetworkFiltered ? 'miss' : 'empty'}
             testID="earn-my-portfolio-empty"
             title={intl.formatMessage({
               id: isNetworkFiltered
