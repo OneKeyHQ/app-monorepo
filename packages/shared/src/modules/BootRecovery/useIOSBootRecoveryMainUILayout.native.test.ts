@@ -293,8 +293,9 @@ describe('useIOSBootRecoveryMainUILayout', () => {
       secondToken,
     );
 
-    // Disabling revokes the active token and resets both layout and generation;
-    // re-enabling binds fresh generation only with new layout.
+    // Disabling revokes the active token and resets layout evidence, while
+    // re-enabling reuses the immutable owning runtime generation (5, not 6)
+    // and requires a fresh positive layout before reporting.
     rerender({ enabled: false, canReport: true });
     expect(result.current).toBeUndefined();
     expect(iosMod.revokeMainUIReady).toHaveBeenCalledTimes(2);
@@ -304,7 +305,7 @@ describe('useIOSBootRecoveryMainUILayout', () => {
       rerender({ enabled: true, canReport: true });
       await Promise.resolve();
     });
-    expect(iosMod.getRuntimeGeneration).toHaveBeenCalledTimes(2);
+    expect(iosMod.getRuntimeGeneration).toHaveBeenCalledTimes(1);
     expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(3);
 
     act(() => {
@@ -317,7 +318,7 @@ describe('useIOSBootRecoveryMainUILayout', () => {
     expect(thirdToken).not.toBe(firstToken);
     expect(thirdToken).not.toBe(secondToken);
     expect(iosMod.markMainUIReadyWithToken).toHaveBeenLastCalledWith(
-      6,
+      5,
       'BasicPage',
       true,
       thirdToken,
@@ -329,7 +330,7 @@ describe('useIOSBootRecoveryMainUILayout', () => {
       emitAppState('active');
     });
     expect(iosMod.revokeMainUIReady).toHaveBeenCalledTimes(3);
-    expect(iosMod.revokeMainUIReady).toHaveBeenLastCalledWith(6, thirdToken);
+    expect(iosMod.revokeMainUIReady).toHaveBeenLastCalledWith(5, thirdToken);
     expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(4);
 
     // Re-growing after zero-size mints a fresh token; unmount revokes it.
@@ -344,7 +345,7 @@ describe('useIOSBootRecoveryMainUILayout', () => {
 
     unmount();
     expect(iosMod.revokeMainUIReady).toHaveBeenCalledTimes(4);
-    expect(iosMod.revokeMainUIReady).toHaveBeenLastCalledWith(6, fourthToken);
+    expect(iosMod.revokeMainUIReady).toHaveBeenLastCalledWith(5, fourthToken);
   });
 
   it('handles pending generation resolution races cleanly on blur/disable/unmount without leaking ready or revoke', async () => {
@@ -544,6 +545,162 @@ describe('useIOSBootRecoveryMainUILayout', () => {
       true,
       expect.stringMatching(/^AppStateLock#/),
     );
+  });
+
+  it('reuses the owning runtime generation on subsequent mounts after native increments generation during reload', async () => {
+    let currentGeneration = 12;
+    const iosMod = {
+      markMainUIReady: jest.fn(async () => true),
+      markMainUIReadyWithToken: jest.fn<
+        Promise<boolean>,
+        [number, string, boolean, string]
+      >(async () => true),
+      revokeMainUIReady: jest.fn<Promise<boolean>, [number, string]>(
+        async () => true,
+      ),
+      getRuntimeGeneration: jest.fn(async () => currentGeneration),
+    };
+    mockState.nativeModules = { OneKeyBootRecovery: iosMod };
+
+    const firstMount = renderHook(() =>
+      useIOSBootRecoveryMainUILayout({
+        source: 'BasicPage',
+        enabled: true,
+        canReport: true,
+      }),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    act(() => {
+      firstMount.result.current?.({
+        nativeEvent: { layout: { width: 390, height: 844 } },
+      });
+    });
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenLastCalledWith(
+      12,
+      'BasicPage',
+      true,
+      expect.stringMatching(/^BasicPage#/),
+    );
+
+    // Native starts a replacement host at generation 13 while old JS host is still alive.
+    currentGeneration = 13;
+
+    const secondMount = renderHook(() =>
+      useIOSBootRecoveryMainUILayout({
+        source: 'AppStateLock',
+        enabled: true,
+        canReport: true,
+      }),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    act(() => {
+      secondMount.result.current?.({
+        nativeEvent: { layout: { width: 390, height: 844 } },
+      });
+    });
+
+    expect(iosMod.getRuntimeGeneration).toHaveBeenCalledTimes(1);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(2);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenLastCalledWith(
+      12,
+      'AppStateLock',
+      true,
+      expect.stringMatching(/^AppStateLock#/),
+    );
+
+    firstMount.unmount();
+    secondMount.unmount();
+  });
+
+  it('synchronously revokes on direct navigation blur without React commit, blocks late callbacks while blurred, and re-reports with a fresh token on real focus', async () => {
+    let focused = true;
+    const listeners = new Map<'focus' | 'blur', Set<() => void>>();
+    const navigation = {
+      isFocused: jest.fn(() => focused),
+      addListener: jest.fn((event: 'focus' | 'blur', cb: () => void) => {
+        let set = listeners.get(event);
+        if (!set) {
+          set = new Set();
+          listeners.set(event, set);
+        }
+        set.add(cb);
+        return () => {
+          set?.delete(cb);
+        };
+      }),
+    };
+    const emit = (event: 'focus' | 'blur') => {
+      listeners.get(event)?.forEach((cb) => cb());
+    };
+
+    const iosMod = {
+      markMainUIReady: jest.fn(async () => true),
+      markMainUIReadyWithToken: jest.fn<
+        Promise<boolean>,
+        [number, string, boolean, string]
+      >(async () => true),
+      revokeMainUIReady: jest.fn<Promise<boolean>, [number, string]>(
+        async () => true,
+      ),
+      getRuntimeGeneration: jest.fn(async () => 15),
+    };
+    mockState.nativeModules = { OneKeyBootRecovery: iosMod };
+
+    const { result, unmount } = renderHook(() =>
+      useIOSBootRecoveryMainUILayout({
+        source: 'BasicPage',
+        enabled: true,
+        navigation,
+      }),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    act(() => {
+      result.current?.({
+        nativeEvent: { layout: { width: 390, height: 844 } },
+      });
+    });
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+    const firstToken = iosMod.markMainUIReadyWithToken.mock.calls[0][3];
+
+    // Simulate freezeOnBlur: direct navigation blur fires with NO React commit.
+    focused = false;
+    emit('blur');
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledTimes(1);
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledWith(15, firstToken);
+    expect(mockState.appStateListeners.size).toBe(0);
+
+    // Late layout, AppState active, and false focus while blurred must not report.
+    result.current?.({
+      nativeEvent: { layout: { width: 390, height: 844 } },
+    });
+    emitAppState('active');
+    emit('focus');
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+
+    // Real focus re-reports synchronously with a fresh token.
+    focused = true;
+    emit('focus');
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(2);
+    const secondToken = iosMod.markMainUIReadyWithToken.mock.calls[1][3];
+    expect(secondToken).not.toBe(firstToken);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenLastCalledWith(
+      15,
+      'BasicPage',
+      true,
+      secondToken,
+    );
+
+    unmount();
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledTimes(2);
+    expect(iosMod.revokeMainUIReady).toHaveBeenLastCalledWith(15, secondToken);
   });
 
   it('returns undefined on non-native platforms', () => {

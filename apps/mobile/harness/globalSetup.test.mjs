@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import test from 'node:test';
 
 import {
@@ -171,7 +170,12 @@ test('selectTargetIOSSimulator rejects ambiguous duplicate booted targets', () =
   assert.equal(result.reason, 'ambiguous_runner_target');
 });
 
-test('rn-harness.config.mjs defaultRunner consumes resolveTargetPlatform with CLI precedence and env fallback', async () => {
+test('rn-harness.config.mjs defaultRunner consumes resolveTargetPlatform with CLI precedence and env fallback', async (t) => {
+  const { registerHooks } = await import('node:module');
+  if (typeof registerHooks !== 'function') {
+    t.skip('node:module registerHooks is unavailable in this Node.js version');
+    return;
+  }
   const stubModules = new Map([
     [
       '@react-native-harness/platform-android',

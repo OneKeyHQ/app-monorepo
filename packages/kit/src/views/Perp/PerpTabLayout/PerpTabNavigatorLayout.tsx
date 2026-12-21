@@ -16,6 +16,7 @@ import {
   useTabSceneWindow,
 } from '@onekeyhq/components';
 import type { ITabStackNavigatorLayout } from '@onekeyhq/components';
+import { IOSBootRecoveryMainUIVisibilityProvider } from '@onekeyhq/shared/src/modules/BootRecovery/iosBootRecoveryVisibilityContext';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import {
   createHideTabBarOwnerId,
@@ -160,6 +161,7 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
   const screensFrame: ViewStyle = isPairBesideList
     ? { marginLeft: leftWidth, width: rightWidth }
     : { width: windowWidth };
+  const isListCovered = hasPage && !isPairBesideList;
 
   return (
     <YStack flex={1} overflow="hidden">
@@ -170,7 +172,7 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
           testID="perp-tab-list"
           style={[styles.list, listStyle]}
           pointerEvents={isClosing && !isPairBesideList ? 'none' : 'auto'}
-          accessibilityElementsHidden={hasPage && !isPairBesideList}
+          accessibilityElementsHidden={isListCovered}
         >
           <InPagePaneContext.Provider
             value={isTwoColumn ? 'primary' : undefined}
@@ -182,10 +184,15 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
                 value={isPairBesideList && !isClosing ? leftWidth : windowWidth}
               >
                 {/* The tab's own navigation: the pages beside the home do not
-                    take its focus. */}
-                <LentNavigation navigation={tabNavigation} route={tabRoute}>
-                  <PagePerp />
-                </LentNavigation>
+                    take its focus. Gate iOS boot-recovery visibility when a
+                    detail page covers this retained pane. */}
+                <IOSBootRecoveryMainUIVisibilityProvider
+                  visible={!isListCovered}
+                >
+                  <LentNavigation navigation={tabNavigation} route={tabRoute}>
+                    <PagePerp />
+                  </LentNavigation>
+                </IOSBootRecoveryMainUIVisibilityProvider>
               </MarketListWidthContext.Provider>
             </SelectedMarketRowContext.Provider>
           </InPagePaneContext.Provider>

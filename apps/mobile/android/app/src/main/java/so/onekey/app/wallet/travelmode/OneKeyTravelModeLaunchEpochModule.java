@@ -31,6 +31,10 @@ public final class OneKeyTravelModeLaunchEpochModule extends ReactContextBaseJav
     private static final String COMPLETED_EPOCH_KEY = "completed_epoch";
     private static final long ACKNOWLEDGEMENT_TIMEOUT_MS = 10_000L;
     private static final Object LOCK = new Object();
+    // Tracks when a pending-launch-epoch removal mutated in-memory SharedPreferences
+    // without a confirmed disk commit, so the next recovery cleanup retries commit()
+    // even if the five pending keys are already absent from memory.
+    private static boolean pendingRecoveryClearPersistenceDirty = false;
     private static final List<String> VALID_PROFILES = Arrays.asList(
         "standard",
         "travel-mode"
@@ -76,6 +80,7 @@ public final class OneKeyTravelModeLaunchEpochModule extends ReactContextBaseJav
                 if (!committed) {
                     throw new IllegalStateException("Launch epoch commit failed");
                 }
+                pendingRecoveryClearPersistenceDirty = false;
                 // Appearance updates must not reject a committed restart.
                 OneKeyTravelModeSplashScreen.synchronizeBestEffort(
                     getReactApplicationContext().getCurrentActivity(), "travel-mode".equals(profile)
@@ -116,9 +121,11 @@ public final class OneKeyTravelModeLaunchEpochModule extends ReactContextBaseJav
                 PREFERENCES_NAME,
                 Context.MODE_PRIVATE
             );
-            if (!hasPendingLaunchEpochLocked(preferences)) {
+            boolean hasPending = hasPendingLaunchEpochLocked(preferences);
+            if (!hasPending && !pendingRecoveryClearPersistenceDirty) {
                 return false;
             }
+            pendingRecoveryClearPersistenceDirty = true;
             boolean committed = preferences.edit()
                 .remove(PENDING_EPOCH_KEY)
                 .remove(PENDING_PROFILE_KEY)
@@ -129,6 +136,7 @@ public final class OneKeyTravelModeLaunchEpochModule extends ReactContextBaseJav
             if (!committed || hasPendingLaunchEpochLocked(preferences)) {
                 throw new IllegalStateException("Travel Mode pending launch epoch clear failed");
             }
+            pendingRecoveryClearPersistenceDirty = false;
             return true;
         }
     }
@@ -186,6 +194,7 @@ public final class OneKeyTravelModeLaunchEpochModule extends ReactContextBaseJav
                 if (!editor.commit()) {
                     throw new IllegalStateException("Runtime acknowledgement commit failed");
                 }
+                pendingRecoveryClearPersistenceDirty = false;
                 promise.resolve(readStatus(preferences, pendingEpoch));
             } catch (Exception error) {
                 promise.reject("TRAVEL_MODE_LAUNCH_ACK_FAILED", error.getMessage(), error);
@@ -234,8 +243,10 @@ public final class OneKeyTravelModeLaunchEpochModule extends ReactContextBaseJav
             .remove(BACKGROUND_ACK_EPOCH_KEY)
             .commit();
         if (!committed) {
+            pendingRecoveryClearPersistenceDirty = true;
             throw new IllegalStateException("Launch completion commit failed");
         }
+        pendingRecoveryClearPersistenceDirty = false;
         return buildStatus("complete", requestedEpoch, 0L);
     }
 

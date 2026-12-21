@@ -70,6 +70,34 @@ function isBackgroundRuntime(): boolean {
   );
 }
 
+const mainRuntimeGenerationCache = new WeakMap<
+  IOneKeyBootRecoveryNativeModule,
+  Promise<number | null>
+>();
+
+async function fetchRuntimeGeneration(
+  iosModule: IOneKeyBootRecoveryNativeModule,
+  runtime?: 'main' | 'background',
+): Promise<number | null> {
+  if (runtime) {
+    if (typeof iosModule.getRuntimeGenerationForRuntime === 'function') {
+      const generation =
+        await iosModule.getRuntimeGenerationForRuntime(runtime);
+      return typeof generation === 'number' && generation > 0
+        ? generation
+        : null;
+    }
+    if (runtime === 'background') {
+      return null;
+    }
+  }
+  if (typeof iosModule.getRuntimeGeneration !== 'function') {
+    return null;
+  }
+  const generation = await iosModule.getRuntimeGeneration();
+  return typeof generation === 'number' && generation > 0 ? generation : null;
+}
+
 const BootRecovery = {
   isIOSLifecycleCoordinatorAvailable(): boolean {
     return Boolean(getIOSBootRecoveryModule());
@@ -96,23 +124,18 @@ const BootRecovery = {
     if (!iosModule) {
       return null;
     }
-    if (runtime) {
-      if (typeof iosModule.getRuntimeGenerationForRuntime === 'function') {
-        const generation =
-          await iosModule.getRuntimeGenerationForRuntime(runtime);
-        return typeof generation === 'number' && generation > 0
-          ? generation
-          : null;
+    if (!isBackgroundRuntime() && (runtime === 'main' || !runtime)) {
+      const cached = mainRuntimeGenerationCache.get(iosModule);
+      if (cached) {
+        return cached;
       }
-      if (runtime === 'background') {
-        return null;
-      }
+      const promise = fetchRuntimeGeneration(iosModule, 'main').catch(
+        () => null,
+      );
+      mainRuntimeGenerationCache.set(iosModule, promise);
+      return promise;
     }
-    if (!iosModule.getRuntimeGeneration) {
-      return null;
-    }
-    const generation = await iosModule.getRuntimeGeneration();
-    return typeof generation === 'number' && generation > 0 ? generation : null;
+    return fetchRuntimeGeneration(iosModule, runtime);
   },
 
   async reportMainUIReady(
@@ -224,11 +247,10 @@ const BootRecovery = {
     const iosModule = getIOSBootRecoveryModule();
     if (iosModule?.markMainUIReady) {
       // On new iOS native, never let background runtime clear foreground state.
-      if (isBackgroundRuntime() || !iosModule.getRuntimeGeneration) {
+      if (isBackgroundRuntime()) {
         return;
       }
-      void iosModule
-        .getRuntimeGeneration()
+      void BootRecovery.getRuntimeGeneration('main')
         .then((generation) => {
           if (typeof generation === 'number' && generation > 0) {
             return iosModule.markMainUIReady?.(

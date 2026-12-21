@@ -270,4 +270,69 @@ describe('BasicPage iOS boot recovery readiness', () => {
     expect(navigation.addListener).not.toHaveBeenCalled();
     expect(mockAddAppStateListener).not.toHaveBeenCalled();
   });
+
+  it('revokes synchronously on freezeOnBlur without a React commit, suppresses late layout/AppState while blurred, and re-reports with a fresh token on real focus', async () => {
+    const iosMod = {
+      markMainUIReady: jest.fn(async () => true),
+      markMainUIReadyWithToken: jest.fn<
+        Promise<boolean>,
+        [number, string, boolean, string]
+      >(async () => true),
+      revokeMainUIReady: jest.fn<Promise<boolean>, [number, string]>(
+        async () => true,
+      ),
+      getRuntimeGeneration: jest.fn(async () => 6),
+    };
+    mockState.nativeModules = { OneKeyBootRecovery: iosMod };
+    const navigation = createMockNavigation(true);
+
+    const { unmount } = render(
+      <NavigationContext.Provider value={navigation as never}>
+        <BasicPage>
+          <div>home</div>
+        </BasicPage>
+      </NavigationContext.Provider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    act(() => {
+      mockState.lastStackOnLayout?.({
+        nativeEvent: { layout: { width: 390, height: 844 } },
+      });
+    });
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+    const firstToken = iosMod.markMainUIReadyWithToken.mock.calls[0][3];
+
+    // Direct navigation blur (freezeOnBlur) revokes synchronously without any React commit/act.
+    navigation.setFocused(false, 'blur');
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledTimes(1);
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledWith(6, firstToken);
+    expect(mockState.appStateListeners.size).toBe(0);
+
+    // Late layout and false focus while blurred must not re-report.
+    mockState.lastStackOnLayout?.({
+      nativeEvent: { layout: { width: 390, height: 844 } },
+    });
+    navigation.emitRaw('focus');
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+
+    // Real focus re-reports synchronously with a brand-new token.
+    navigation.setFocused(true, 'focus');
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(2);
+    const secondToken = iosMod.markMainUIReadyWithToken.mock.calls[1][3];
+    expect(secondToken).not.toBe(firstToken);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenLastCalledWith(
+      6,
+      'BasicPage',
+      true,
+      secondToken,
+    );
+
+    unmount();
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledTimes(2);
+    expect(iosMod.revokeMainUIReady).toHaveBeenLastCalledWith(6, secondToken);
+  });
 });

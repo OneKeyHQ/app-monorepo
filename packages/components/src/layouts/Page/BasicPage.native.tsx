@@ -1,4 +1,4 @@
-import { useCallback, useContext, useMemo, useSyncExternalStore } from 'react';
+import { useContext, useMemo } from 'react';
 
 import { NavigationContext } from '@react-navigation/native';
 import { StatusBar } from 'react-native';
@@ -22,43 +22,6 @@ import type { IBasicPageProps } from './type';
 import type { NavigationProp, ParamListBase } from '@react-navigation/native';
 
 type INavigation = NavigationProp<ParamListBase>;
-
-const getServerFocusSnapshot = () => false;
-const noopUnsubscribe = () => undefined;
-
-function useIOSBootRecoveryPageFocus(
-  navigation: INavigation | undefined,
-  enabled: boolean,
-): boolean {
-  const canSubscribe =
-    enabled &&
-    Boolean(navigation) &&
-    typeof navigation?.isFocused === 'function' &&
-    typeof navigation?.addListener === 'function';
-
-  const subscribe = useCallback(
-    (onStoreChange: () => void) => {
-      if (!canSubscribe || !navigation) {
-        return noopUnsubscribe;
-      }
-      const unsubscribeFocus = navigation.addListener('focus', onStoreChange);
-      const unsubscribeBlur = navigation.addListener('blur', onStoreChange);
-      return () => {
-        unsubscribeFocus();
-        unsubscribeBlur();
-      };
-    },
-    [canSubscribe, navigation],
-  );
-
-  const getSnapshot = useCallback(
-    () =>
-      canSubscribe && navigation ? Boolean(navigation.isFocused()) : false,
-    [canSubscribe, navigation],
-  );
-
-  return useSyncExternalStore(subscribe, getSnapshot, getServerFocusSnapshot);
-}
 
 /**
  * Renders a status bar with the appropriate style based on the current theme and whether the page is a modal.
@@ -93,14 +56,10 @@ export function BasicPage({
   const isIOSBootRecoveryAvailable =
     platformEnv.isNativeIOS === true &&
     BootRecovery.isIOSLifecycleCoordinatorAvailable();
-  const isBootRecoveryPageFocused = useIOSBootRecoveryPageFocus(
-    navigation,
-    isIOSBootRecoveryAvailable,
-  );
   const handleBootRecoveryLayout = useIOSBootRecoveryMainUILayout({
     source: 'BasicPage',
     enabled: isIOSBootRecoveryAvailable && Boolean(navigation),
-    canReport: isBootRecoveryPageFocused,
+    navigation,
   });
 
   const content = useMemo(() => {

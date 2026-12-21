@@ -21,6 +21,7 @@ export function useIOSBootRecoveryMainUILayout({
   source,
   enabled = true,
   canReport = true,
+  navigation,
 }: IUseIOSBootRecoveryMainUILayoutParams):
   | ((event: IBootRecoveryLayoutEvent) => void)
   | undefined {
@@ -33,8 +34,7 @@ export function useIOSBootRecoveryMainUILayout({
   const isLayoutTracked = isAvailable && enabled;
   const shouldReport = isLayoutTracked && canReport && isInheritedVisible;
 
-  const shouldReportRef = useRef(shouldReport);
-  shouldReportRef.current = shouldReport;
+  const shouldReportRef = useRef(false);
 
   const revokeActiveToken = useCallback(() => {
     const token = activeTokenRef.current;
@@ -67,11 +67,10 @@ export function useIOSBootRecoveryMainUILayout({
   const reportIfReadyRef = useRef(reportIfReady);
   reportIfReadyRef.current = reportIfReady;
 
-  // Bind runtime generation once per tracked mounted surface so a late
-  // callback or refocus from an older JS runtime can never claim a newer
-  // replacement host's generation. Runs in useLayoutEffect so disable/unmount
-  // revokes readiness synchronously on React commit rather than waiting for
-  // passive effects (which may never run if JS stalls right after commit).
+  // Reuse the cached owning main JS runtime generation so later mounts or
+  // refocuses in an older JS host during reload never claim a replacement
+  // host's generation. Runs in useLayoutEffect so disable/unmount revokes
+  // readiness synchronously on React commit.
   useLayoutEffect(() => {
     if (!isLayoutTracked) {
       revokeActiveToken();
@@ -80,7 +79,7 @@ export function useIOSBootRecoveryMainUILayout({
       return undefined;
     }
     let cancelled = false;
-    void BootRecovery.getRuntimeGeneration()
+    void BootRecovery.getRuntimeGeneration('main')
       .then((gen) => {
         if (cancelled) return;
         generationRef.current = gen;
@@ -96,29 +95,70 @@ export function useIOSBootRecoveryMainUILayout({
     };
   }, [isLayoutTracked, revokeActiveToken]);
 
-  // Focus/canReport and AppState only gate reporting and listener lifetime;
-  // they preserve both layout evidence and the originally captured generation,
-  // while revoking the active visibility token synchronously on commit during
-  // blur/disable/unmount so a disappearing surface cannot keep a prior
-  // readiness latch alive.
+  // Focus/canReport, inherited visibility, direct navigation focus/blur, and
+  // AppState gate reporting and listener lifetime while preserving layout
+  // evidence and the owning generation. Direct navigation listeners revoke
+  // synchronously on blur even under freezeOnBlur without a React commit.
   useLayoutEffect(() => {
+    let appStateSubscription:
+      | ReturnType<typeof AppState.addEventListener>
+      | undefined;
+
+    const updateVisibility = (visible: boolean) => {
+      shouldReportRef.current = visible;
+      if (!visible) {
+        appStateSubscription?.remove();
+        appStateSubscription = undefined;
+        revokeActiveToken();
+        return;
+      }
+      if (!appStateSubscription) {
+        appStateSubscription = AppState.addEventListener(
+          'change',
+          (nextState) => {
+            if (nextState === 'active') {
+              reportIfReadyRef.current();
+            }
+          },
+        );
+      }
+      reportIfReadyRef.current();
+    };
+
     if (!shouldReport) {
-      revokeActiveToken();
+      updateVisibility(false);
       return undefined;
     }
-    reportIfReady();
 
-    const subscription = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'active') {
-        reportIfReady();
-      }
+    if (!navigation) {
+      updateVisibility(true);
+      return () => {
+        updateVisibility(false);
+      };
+    }
+
+    if (
+      typeof navigation.addListener !== 'function' ||
+      typeof navigation.isFocused !== 'function'
+    ) {
+      updateVisibility(false);
+      return undefined;
+    }
+
+    updateVisibility(Boolean(navigation.isFocused()));
+    const unsubscribeFocus = navigation.addListener('focus', () => {
+      updateVisibility(Boolean(navigation.isFocused?.()));
+    });
+    const unsubscribeBlur = navigation.addListener('blur', () => {
+      updateVisibility(false);
     });
 
     return () => {
-      subscription.remove();
-      revokeActiveToken();
+      unsubscribeFocus();
+      unsubscribeBlur();
+      updateVisibility(false);
     };
-  }, [shouldReport, reportIfReady, revokeActiveToken]);
+  }, [navigation, revokeActiveToken, shouldReport]);
 
   const handleLayout = useCallback(
     (event: IBootRecoveryLayoutEvent) => {

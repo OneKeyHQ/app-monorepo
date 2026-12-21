@@ -530,4 +530,39 @@ describe('BootRecovery native compatibility bridge', () => {
     expect(deviceUtilsMock.markBootSuccess).toHaveBeenCalledTimes(1);
     expect(deviceUtilsMock.setConsecutiveBootFailCount).toHaveBeenCalledWith(3);
   });
+
+  it('caches the first main runtime generation request and reuses it across getRuntimeGeneration and markBootSuccess after reload increments generation', async () => {
+    let currentGeneration = 4;
+    const iosMod = {
+      markMainUIReady: jest.fn(async () => true),
+      getRuntimeGeneration: jest.fn(async () => currentGeneration),
+      getRuntimeGenerationForRuntime: jest.fn(
+        async (_runtime: string) => currentGeneration,
+      ),
+    };
+    const { BootRecovery } = loadModule({
+      platformOS: 'ios',
+      iosNativeModule: iosMod,
+      runtimeKind: 'main',
+    });
+
+    // Initial bootstrap request captures generation 4 before reload increments native generation to 5.
+    expect(await BootRecovery.getRuntimeGeneration('main')).toBe(4);
+    currentGeneration = 5;
+    expect(await BootRecovery.getRuntimeGeneration('main')).toBe(4);
+    expect(await BootRecovery.getRuntimeGeneration()).toBe(4);
+
+    BootRecovery.markBootSuccess();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(iosMod.getRuntimeGenerationForRuntime).toHaveBeenCalledTimes(1);
+    expect(iosMod.getRuntimeGenerationForRuntime).toHaveBeenCalledWith('main');
+    expect(iosMod.getRuntimeGeneration).not.toHaveBeenCalled();
+    expect(iosMod.markMainUIReady).toHaveBeenCalledTimes(1);
+    expect(iosMod.markMainUIReady).toHaveBeenCalledWith(
+      4,
+      'legacy_markBootSuccess',
+      true,
+    );
+  });
 });

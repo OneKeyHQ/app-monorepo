@@ -7,10 +7,16 @@ export interface IBootRecoveryLayoutEvent {
   };
 }
 
+export interface IBootRecoveryFocusNavigation {
+  isFocused?: () => boolean;
+  addListener?: (type: 'focus' | 'blur', callback: () => void) => () => void;
+}
+
 export interface IUseIOSBootRecoveryMainUILayoutParams {
   source: string;
   enabled?: boolean;
   canReport?: boolean;
+  navigation?: IBootRecoveryFocusNavigation;
 }
 
 export function useIOSBootRecoveryMainUILayout(

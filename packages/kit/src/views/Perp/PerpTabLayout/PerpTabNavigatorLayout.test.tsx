@@ -96,9 +96,21 @@ jest.mock('../router', () => {
   const { SelectedMarketRowContext: mockPairContext } = jest.requireActual<
     typeof import('../../../components/NativePerpsMarketList/useSelectedMarketRow')
   >('../../../components/NativePerpsMarketList/useSelectedMarketRow');
+  const {
+    useIOSBootRecoveryMainUIVisibility: useMockIOSBootRecoveryVisibility,
+  } = jest.requireActual<
+    typeof import('@onekeyhq/shared/src/modules/BootRecovery/iosBootRecoveryVisibilityContext')
+  >(
+    '@onekeyhq/shared/src/modules/BootRecovery/iosBootRecoveryVisibilityContext',
+  );
   return {
     PagePerp: () => (
-      <div data-testid="simple-home">{useMockContext(mockPairContext)}</div>
+      <div
+        data-testid="simple-home"
+        data-boot-recovery-visible={String(useMockIOSBootRecoveryVisibility())}
+      >
+        {useMockContext(mockPairContext)}
+      </div>
     ),
   };
 });
@@ -345,5 +357,32 @@ describe('the simple mode', () => {
     mockIsTwoColumn = isTwoColumn;
     renderSimple(...routes);
     expect(isTabBarHiddenByRequest()).toBe(isHidden);
+  });
+
+  it('gates retained PagePerp boot-recovery visibility when covered by a detail page and restores it when uncovered', () => {
+    mockIsTwoColumn = false;
+    const { setRoutes } = renderSimple(HOME);
+    expect(screen.getByTestId('simple-home').dataset.bootRecoveryVisible).toBe(
+      'true',
+    );
+
+    // Covering detail page in portrait hides retained PagePerp from boot recovery.
+    setRoutes(HOME, pair('ETH'));
+    expect(screen.getByTestId('simple-home').dataset.bootRecoveryVisible).toBe(
+      'false',
+    );
+
+    // Returning to root restores retained PagePerp visibility.
+    setRoutes(HOME);
+    expect(screen.getByTestId('simple-home').dataset.bootRecoveryVisible).toBe(
+      'true',
+    );
+
+    // In two-column landscape, the list stays visible beside the pair.
+    mockIsTwoColumn = true;
+    setRoutes(HOME, pair('ETH'));
+    expect(screen.getByTestId('simple-home').dataset.bootRecoveryVisible).toBe(
+      'true',
+    );
   });
 });
