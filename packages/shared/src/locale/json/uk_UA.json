@@ -4386,6 +4386,7 @@
   "perp_liquidation_map_more__desc": "Ширина, підказка при наведенні, колір, лінія «що якщо», зміни",
   "perp_liquidation_map_more_longs__desc": "Лонгів у {ratio} раза більше",
   "perp_liquidation_map_more_shorts__desc": "Шортів у {ratio} раза більше",
+  "perp_liquidation_map_no_data__desc": "Дані про ліквідації недоступні",
   "perp_liquidation_map_notional__title": "Номінал",
   "perp_liquidation_map_only_longs__desc": "Лише лонги",
   "perp_liquidation_map_only_shorts__desc": "Лише шорти",
