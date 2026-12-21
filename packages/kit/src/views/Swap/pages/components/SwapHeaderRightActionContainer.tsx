@@ -1141,7 +1141,6 @@ const SwapHeaderRightActionContainer = ({
   hideKLine,
   marketPresetSettings,
   routeSwapType,
-  onHistoryPress,
 }: {
   storeName?: EJotaiContextStoreNames;
   pageType?: EPageType;
@@ -1151,7 +1150,6 @@ const SwapHeaderRightActionContainer = ({
   hideKLine?: boolean;
   marketPresetSettings?: IMarketPresetSettingsState;
   routeSwapType?: ESwapTabSwitchType;
-  onHistoryPress?: () => void;
 }) => {
   const navigation =
     useAppNavigation<IPageNavigationProp<IModalSwapParamList>>();
@@ -1234,10 +1232,6 @@ const SwapHeaderRightActionContainer = ({
     swapActivityHubActionPlacement === 'settings';
   const onOpenHistoryListModal = useCallback(() => {
     dismissKeyboard();
-    if (onHistoryPress) {
-      onHistoryPress();
-      return;
-    }
     navigation.pushModal(EModalRoutes.SwapModal, {
       screen: EModalSwapRoutes.SwapHistoryList,
       params: {
@@ -1246,13 +1240,7 @@ const SwapHeaderRightActionContainer = ({
         onTradeAgain,
       },
     });
-  }, [
-    historyProtocolType,
-    navigation,
-    onHistoryPress,
-    onTradeAgain,
-    swapStoreName,
-  ]);
+  }, [historyProtocolType, navigation, onTradeAgain, swapStoreName]);
 
   const showKLineButton =
     !hideKLine &&
