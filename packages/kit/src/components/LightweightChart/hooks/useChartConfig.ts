@@ -11,10 +11,12 @@ import {
 } from '../utils/priceFormatterType';
 
 import type {
+  ILightweightChartAreaRange,
   ILightweightChartConfig,
   ILightweightChartHistogramOptions,
   ILightweightChartLineType,
   ILightweightChartPriceScalePosition,
+  ILightweightChartPriceZone,
   ILightweightChartReferenceLine,
   ILightweightChartSeriesType,
   ILightweightChartTime,
@@ -98,6 +100,8 @@ interface IUseChartConfigProps {
   crosshairVertLineColor?: string;
   crosshairVertLineStyle?: number;
   patternColor?: string;
+  gradientAreaRanges?: ILightweightChartAreaRange[];
+  dottedAreaGradientTopColor?: string;
   pulseLastPointColor?: string;
   priceScaleMinimumWidth?: number;
   priceScaleLabelAlign?: 'left' | 'right';
@@ -114,6 +118,7 @@ interface IUseChartConfigProps {
   baselineOptions?: BaselineSeriesPartialOptions;
   histogramOptions?: ILightweightChartHistogramOptions;
   referenceLine?: ILightweightChartReferenceLine;
+  priceZone?: ILightweightChartPriceZone;
   showLastValue?: boolean;
   showLastValuePriceLine?: boolean;
   lastValueLabelColor?: string;
@@ -145,6 +150,8 @@ export function useChartConfig({
   crosshairVertLineColor,
   crosshairVertLineStyle,
   patternColor,
+  gradientAreaRanges,
+  dottedAreaGradientTopColor,
   pulseLastPointColor,
   priceScaleMinimumWidth,
   priceScaleLabelAlign,
@@ -161,6 +168,7 @@ export function useChartConfig({
   baselineOptions,
   histogramOptions,
   referenceLine,
+  priceZone,
   showLastValue,
   showLastValuePriceLine,
   lastValueLabelColor,
@@ -198,6 +206,10 @@ export function useChartConfig({
                   : (histogramOptions?.negativeColor ?? lineColor),
             }
           : {}),
+        // lightweight-charts hands a custom series' renderer its points
+        // without their time; the dotted area needs it to place gradient
+        // ranges.
+        ...(resolvedSeriesType === 'dotted-area' ? { chartTime: time } : {}),
       })),
     [data, histogramOptions, lineColor, resolvedSeriesType],
   );
@@ -230,6 +242,8 @@ export function useChartConfig({
       crosshairVertLineColor,
       crosshairVertLineStyle,
       patternColor,
+      gradientAreaRanges,
+      dottedAreaGradientTopColor,
       pulseLastPointColor,
       data: chartData,
       secondaryLineData: chartSecondaryLineData,
@@ -252,6 +266,7 @@ export function useChartConfig({
       baselineOptions,
       histogramOptions,
       referenceLine,
+      priceZone,
       showLastValue,
       showLastValuePriceLine,
       lastValueLabelColor,
@@ -285,6 +300,8 @@ export function useChartConfig({
       crosshairVertLineColor,
       crosshairVertLineStyle,
       patternColor,
+      gradientAreaRanges,
+      dottedAreaGradientTopColor,
       pulseLastPointColor,
       priceScaleMinimumWidth,
       priceScaleLabelAlign,
@@ -302,6 +319,7 @@ export function useChartConfig({
       baselineOptions,
       histogramOptions,
       referenceLine,
+      priceZone,
       showLastValue,
       showLastValuePriceLine,
       lastValueLabelColor,

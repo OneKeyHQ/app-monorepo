@@ -1,4 +1,4 @@
-import { SEARCH_ITEM_ID } from '@onekeyhq/shared/src/consts/discovery';
+import { isListedDapp } from '@onekeyhq/shared/src/consts/discovery';
 import { EUniversalSearchType } from '@onekeyhq/shared/types/search';
 
 import { BaseScene } from '../../../base/baseScene';
@@ -56,8 +56,8 @@ export class SearchScene extends BaseScene {
   /**
    * Track when user clicks a search result
    * Represents completed feature reach. A click on a wallet match is not
-   * logged at all; other rows log their ID and title unless the title repeats
-   * the query.
+   * logged at all, and a dApp row logs its title only for a listed dApp; other
+   * rows log their ID and title.
    */
   @LogToServer()
   @LogToLocal({ level: 'info' })
@@ -71,8 +71,10 @@ export class SearchScene extends BaseScene {
       return NO_LOG_OUTPUT;
     }
     const trackingType = getSearchTypeTrackingName(type);
-    // The web search row is titled with the query.
-    if (type === EUniversalSearchType.Dapp && itemId === SEARCH_ITEM_ID) {
+    if (
+      type === EUniversalSearchType.Dapp &&
+      !isListedDapp({ dappId: itemId })
+    ) {
       return { source, type: trackingType, itemId };
     }
     return { source, type: trackingType, itemId, itemTitle };

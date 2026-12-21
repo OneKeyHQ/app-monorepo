@@ -32,10 +32,8 @@ const WEEK = 7 * DAY;
 export const SWAP_TWAP_INTERVAL_PRESETS_SECONDS = [
   5 * MINUTE,
   15 * MINUTE,
-  30 * MINUTE,
   HOUR,
   4 * HOUR,
-  12 * HOUR,
   DAY,
   WEEK,
 ] as const;
@@ -54,12 +52,12 @@ export function getSwapTwapProtectionTier(
   totalDurationSeconds: number,
 ): ISwapTwapProtectionTier {
   if (totalDurationSeconds <= DAY) {
-    return { defaultPercent: 5, confirmAbovePercent: 10 };
+    return { defaultPercent: 5, confirmAbovePercent: 15 };
   }
   if (totalDurationSeconds <= WEEK) {
-    return { defaultPercent: 10, confirmAbovePercent: 20 };
+    return { defaultPercent: 10, confirmAbovePercent: 25 };
   }
-  return { defaultPercent: 15, confirmAbovePercent: 30 };
+  return { defaultPercent: 15, confirmAbovePercent: 40 };
 }
 
 export function getSwapTwapTotalDurationSeconds({
@@ -97,6 +95,14 @@ export function getSwapTwapDuration(seconds: number): {
       .toFixed(),
     unit,
   };
+}
+
+export function isSwapTwapProtectionPercentInRange(percent: number) {
+  return (
+    Number.isFinite(percent) &&
+    percent >= SWAP_TWAP_MIN_PROTECTION_PERCENT &&
+    percent <= SWAP_TWAP_MAX_PROTECTION_PERCENT
+  );
 }
 
 export function clampSwapTwapProtectionPercent(percent: number) {
@@ -155,7 +161,7 @@ export function validateSwapTwapForm({
   ) {
     return ESwapTwapFormError.INTERVAL_INVALID;
   }
-  if (!Number.isFinite(priceProtectionPercent) || priceProtectionPercent <= 0) {
+  if (!isSwapTwapProtectionPercentInRange(priceProtectionPercent)) {
     return ESwapTwapFormError.PROTECTION_INVALID;
   }
   const tier = getSwapTwapProtectionTier(
@@ -222,17 +228,21 @@ export function applySwapTwapTerms({
   quotedPercent,
   intervalSeconds,
   priceProtectionPercent,
+  minPartLimit: target,
 }: {
   quote: ISwapTwapQuoteResult;
   // Protection percent the quote was requested with.
   quotedPercent: number;
   intervalSeconds: number;
   priceProtectionPercent: number;
+  // Minimum buy atoms calculated directly from a manually entered rate.
+  minPartLimit?: string;
 }): ISwapTwapQuoteResult | undefined {
   const { quoteResultCtx, raw } = quote;
   const cowTwap = quoteResultCtx?.cowTwap;
   const rawCtx = raw.quoteResultCtx;
   if (
+    !isSwapTwapProtectionPercentInRange(priceProtectionPercent) ||
     quote.errorMessage ||
     !cowTwap ||
     !isRecord(rawCtx) ||
@@ -241,7 +251,7 @@ export function applySwapTwapTerms({
     return undefined;
   }
   let { minPartLimit } = cowTwap;
-  if (priceProtectionPercent !== quotedPercent) {
+  if (priceProtectionPercent !== quotedPercent || target !== undefined) {
     const limitAt = (percent: number) =>
       getSwapTwapMinPartLimit({
         toAmount: quote.toAmount ?? '',
@@ -252,7 +262,20 @@ export function applySwapTwapTerms({
     if (limitAt(quotedPercent) !== minPartLimit) {
       return undefined;
     }
-    minPartLimit = limitAt(priceProtectionPercent);
+    const percentLimit = limitAt(priceProtectionPercent);
+    if (target !== undefined) {
+      // A fixed rate may be stricter than the rounded percent, but must
+      // stay inside the same bounds the transaction builder verifies.
+      const amount = new BigNumber(target);
+      if (
+        !/^[1-9]\d*$/.test(target) ||
+        !amount.gte(percentLimit) ||
+        !amount.lte(limitAt(0))
+      ) {
+        return undefined;
+      }
+    }
+    minPartLimit = target ?? percentLimit;
   }
   const terms = { timeBetweenParts: intervalSeconds, minPartLimit };
   return {
@@ -381,8 +404,8 @@ export function getSwapTwapTopUpAmount(
     .toFixed();
 }
 
-// Figma C4 / B4b / B4d: cancelling or revoking one TWAP must keep enough
-// allowance for any other open TWAP on the same token and network.
+// Allowance that the other open TWAP orders on the same token and network still
+// need. A new approval must include it, because those orders share one allowance.
 export function getSwapTwapRetainedAllowance({
   orders,
   excludeOrderId,

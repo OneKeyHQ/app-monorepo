@@ -15,10 +15,10 @@ export const SWAP_TWAP_MIN_PARTS = 2;
 export const SWAP_TWAP_MAX_PARTS = 100;
 export const SWAP_TWAP_MIN_INTERVAL_SECONDS = 60;
 export const SWAP_TWAP_MAX_INTERVAL_SECONDS = 365 * 24 * 60 * 60;
-export const SWAP_TWAP_MIN_PROTECTION_PERCENT = 0.1;
-export const SWAP_TWAP_MAX_PROTECTION_PERCENT = 50;
+export const SWAP_TWAP_MIN_PROTECTION_PERCENT = 0.01;
+export const SWAP_TWAP_MAX_PROTECTION_PERCENT = 99.99;
 
-// The orders endpoint maps parent orders to EExchangeState. Parts use SDK statuses.
+// The orders endpoint maps parent orders and their parts to EExchangeState.
 export enum ESwapTwapOrderStatus {
   OPEN = 'pending',
   FILLED = 'success',
@@ -29,10 +29,12 @@ export enum ESwapTwapOrderStatus {
 
 export enum ESwapTwapPartStatus {
   PENDING = 'pending',
+  // Only the local placeholder uses this. The endpoint keeps a live part pending.
   OPEN = 'open',
-  FILLED = 'filled',
-  SKIPPED = 'skipped',
-  CANCELLED = 'cancelled',
+  FILLED = 'success',
+  // A part that ends its window unfilled.
+  SKIPPED = 'expired',
+  CANCELLED = 'canceled',
 }
 
 export enum ESwapTwapPartSkipReason {
@@ -173,6 +175,8 @@ export interface ISwapTwapOrderState {
 // Display snapshot for the next-part warning. Never persisted with the order.
 export interface ISwapTwapOrderFunding {
   balance?: string;
+  price?: string;
+  balanceDecimals?: number;
   allowance?: string;
   // The other orders sharing this allowance, excluding the selected order.
   retainedAllowance: string;

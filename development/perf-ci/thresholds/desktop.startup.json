@@ -7,8 +7,8 @@
     "initialScriptRawBytes": 15728640,
     "initialScriptGzipBytes": 3984589,
     "initialScriptBrotliBytes": 3145728,
-    "_allScriptRawBytes_note": "Raised from 125 MiB after adding Swap TWAP async views/dialogs and locale keys (#15136) on top of recent x growth (#15069, #15133), which took total emitted renderer scripts to 125.06 MiB (131138139 bytes) while initial startup scripts remained at 14.27 MiB / 15.00 MiB. 126 MiB restores ~0.9 MiB of headroom.",
-    "allScriptRawBytes": 132120576,
+    "_allScriptRawBytes_note": "Raised from 126 MiB for TWAP top-up, holdings, and pair-icon fixes (#15335): x alone was already at 125.99 MiB (~13 KiB under 126 MiB), and after deduplicating SwapTxHistoryAvatar and swapStockFundedNetworks imports (-28.3 KiB), total emitted renderer scripts sit at ~126.03 MiB on Linux CI while initial startup scripts remain flat at 14.51 MiB / 15.00 MiB. 127 MiB restores ~0.97 MiB of headroom.",
+    "allScriptRawBytes": 133169152,
     "largestModuleBytes": 665600,
     "forbiddenSources": ["@sentry/", "@sentry-internal/"]
   },

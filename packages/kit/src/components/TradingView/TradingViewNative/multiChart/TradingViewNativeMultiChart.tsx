@@ -48,6 +48,7 @@ import {
   getTradingViewNativeMultiChartSourceOwnerPanelId,
   getTradingViewNativeMultiChartSync,
   hasUnfilledTradingViewNativeMultiChartPanel,
+  isTradingViewNativeMultiChartCornerPanel,
   normalizeTradingViewNativeMultiChartLayout,
   resizeTradingViewNativeMultiChartTracks,
   selectTradingViewNativeMultiChartPanel,
@@ -1389,6 +1390,9 @@ export function TradingViewNativeMultiChart({
         container: isActive ? drawingToolsColumn : null,
         isCollapsed: drawingToolsCollapsed,
         onCollapsedChange: onDrawingToolsCollapsedChange,
+        isToggleOver:
+          index === maximizedIndex ||
+          isTradingViewNativeMultiChartCornerPanel(preset, index),
         getCollapseGain: () => getDrawingToolsCollapseGain(index),
       },
       maximize: isSplit
@@ -1411,6 +1415,7 @@ export function TradingViewNativeMultiChart({
     maximizedIndex,
     onDrawingToolsCollapsedChange,
     panelIds,
+    preset,
     toggleMaximized,
   ]);
   const activeResize = useRef<{

@@ -281,6 +281,59 @@ it('renders an undated private transaction without a section header or a spacer'
   ]);
 });
 
+it('draws a line between the Web table rows of a day, none under its last', () => {
+  mockIsNative = false;
+  mockBuildHistoryActivityRow.mockImplementation(
+    (params) =>
+      ({
+        address: '',
+        descriptionPrefix: '',
+        row: {
+          key: (params as unknown as { history: IAccountHistoryTx }).history.id,
+          type: 'activity',
+        },
+      }) as typeof mockRowModel,
+  );
+  try {
+    const tx = (id: string, createdAt?: number) =>
+      ({
+        ...history,
+        id,
+        decodedTx: { ...history.decodedTx, createdAt },
+      }) as IAccountHistoryTx;
+    // Two undated rows, then a day of one: the undated pair has no header.
+    const data = [tx('u1'), tx('u2'), tx('d1', 1000)];
+    const lines = () =>
+      mockSnapshot.rows.map((row) =>
+        row.type === 'activity' ? `${row.key}:${String(row.separator)}` : 'H',
+      );
+    const { rerender } = render(
+      <NativeHistoryList
+        {...baseProps}
+        data={data}
+        hideUndatedHeaders
+        tableLayout
+      />,
+    );
+    expect(lines()).toEqual(['u1:true', 'u2:false', 'H', 'd1:false']);
+    // Same text edge as the token rows: 12px padding, 40px icon, 12px gap.
+    expect(mockSnapshot.listStyle).toEqual({ separator: { inset: 64 } });
+
+    rerender(
+      <NativeHistoryList
+        {...baseProps}
+        data={data}
+        hideUndatedHeaders
+        tableLayout={false}
+      />,
+    );
+    expect(lines()).toEqual(['u1:false', 'u2:false', 'H', 'd1:false']);
+    expect(mockSnapshot.listStyle).toBeUndefined();
+  } finally {
+    mockBuildHistoryActivityRow.mockImplementation(() => mockRowModel);
+  }
+});
+
 it('switches native rows at the root width without remounting the list', () => {
   const { rerender } = render(<NativeHistoryList {...baseProps} />);
   const rowLayout = () =>

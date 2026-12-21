@@ -60,6 +60,10 @@ interface IDrawTradingViewNativeCanvasChartOptions {
   lastTradedPrice?: number;
   /** The pointer over the canvas, which liquidation maps follow. */
   liquidationMapPointer?: { x: number; y: number } | null;
+  /** A control over the chart's bottom left corner, which map totals clear. */
+  cornerControl?: { top: number; bottom: number };
+  /** A control of the host over the chart's right edge, which the map clears. */
+  edgeControl?: Element | null;
   mainSeriesLabel?: string;
   points: IMarketTokenKLineDataPoint[];
   pinnedPriceRange: ITradingViewNativePriceRange | null;
@@ -81,6 +85,24 @@ interface IDrawTradingViewNativeCanvasChartOptions {
   timeAxisBorderWidth?: number;
   watermarkImage: HTMLImageElement | null;
   watermarkOpacity: number;
+}
+
+// The box a control covers, with the children that overflow it, from the
+// canvas's corner. In another window it is on no chart.
+function getCoveredBox(canvas: HTMLCanvasElement, control?: Element | null) {
+  if (!control || control.ownerDocument !== canvas.ownerDocument) {
+    return undefined;
+  }
+  const origin = canvas.getBoundingClientRect();
+  const rects = [control, ...control.querySelectorAll('*')]
+    .map((part) => part.getBoundingClientRect())
+    .filter((rect) => rect.width > 0);
+  if (rects.length === 0) return undefined;
+  return {
+    left: Math.min(...rects.map((rect) => rect.left)) - origin.left,
+    top: Math.min(...rects.map((rect) => rect.top)) - origin.top,
+    bottom: Math.max(...rects.map((rect) => rect.bottom)) - origin.top,
+  };
 }
 
 export function drawTradingViewNativeCanvasChart({
@@ -107,6 +129,8 @@ export function drawTradingViewNativeCanvasChart({
   isMobileLayout,
   lastTradedPrice,
   liquidationMapPointer,
+  cornerControl,
+  edgeControl,
   mainSeriesLabel,
   points,
   pinnedPriceRange,
@@ -170,6 +194,8 @@ export function drawTradingViewNativeCanvasChart({
     isMobileLayout,
     lastTradedPrice,
     liquidationMapPointer,
+    cornerControl,
+    edgeControl: getCoveredBox(canvas, edgeControl),
     mainSeriesLabel,
     measureTextWidth: (text, font) => {
       context.font = getTradingViewNativeCanvasFont(

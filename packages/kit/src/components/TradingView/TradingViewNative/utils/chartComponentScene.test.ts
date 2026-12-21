@@ -1032,6 +1032,19 @@ describe('TradingViewNative trading line labels', () => {
     },
   );
 
+  it('starts a label past the inset it is given, also without room for all of it', () => {
+    const label = { ...orderLabel, offset: 10, quantity: undefined };
+    const start = getLabelRect(buildTradingLineScene(700, label), 'body').x;
+    for (const width of [700, 190]) {
+      const { x } = getLabelRect(
+        buildTradingLineScene(width, { ...label, inset: 64 }),
+        'body',
+      );
+      expect(x).toBeGreaterThanOrEqual(start - 10 + 64);
+      expect(x).toBeLessThanOrEqual(start + 64);
+    }
+  });
+
   it('tells the line of an order from its label', () => {
     const scene = buildTradingLineScene(700);
     const regions = (scene.referenceLineHitRegions ?? []).filter(

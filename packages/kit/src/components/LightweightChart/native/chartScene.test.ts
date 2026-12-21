@@ -1,10 +1,14 @@
+import { colord } from 'colord';
+
 import {
   buildNativeChartCrosshair,
   buildNativeChartScene,
+  fitNativeScrubSessionLabels,
   formatNativeChartPrice,
   getNativeChartHover,
 } from './chartScene';
 
+import type { ITradingViewNativeSkiaCommand } from '../../TradingView/TradingViewNative/native/chartSkiaRenderer';
 import type { ILightweightChartConfig, ILightweightChartTime } from '../types';
 
 const series = (values: number[]) =>
@@ -37,6 +41,20 @@ const scene = (
     height,
     measureText: (text) => text.length * 6,
   });
+
+it('fits compact badges to each price without letting short labels stretch to the full axis', () => {
+  const chart = scene({
+    compactPriceAxis: true,
+    priceFormatter: String,
+    showLastValue: true,
+    referenceLine: { price: 101.234_56, axisLabelVisible: true, color: '#666' },
+  });
+  const widths = chart.commands.flatMap((c) =>
+    c.kind === 'rect' && c.x === chart.plot.width ? [c.width] : [],
+  );
+  expect(widths).toEqual(['101.23456'.length * 6 + 8, '105'.length * 6 + 8]);
+  expect(chart.axisWidth).toBe(Math.max(...widths));
+});
 
 it('reserves the measured axis and keeps the last point away from its labels', () => {
   const chart = scene({ timeScaleRightOffsetPixels: 16 });
@@ -105,7 +123,10 @@ it('clips the stock dot pattern under the curve and preserves the previous-close
   expect(chart.commands).toEqual(
     expect.arrayContaining([
       expect.objectContaining({ kind: 'clipPolygon' }),
-      expect.objectContaining({ kind: 'circle', customPaintId: 'pattern' }),
+      expect.objectContaining({
+        kind: 'circle',
+        customPaintId: expect.stringMatching(/^pattern-/),
+      }),
       expect.objectContaining({ kind: 'line', customPaintId: 'referenceLine' }),
       expect.objectContaining({ kind: 'text', text: 'Previous close' }),
       expect.objectContaining({ kind: 'text', text: '$105.00' }),
@@ -379,6 +400,31 @@ it('uses a distinct month label only at the month boundary', () => {
   ).toEqual(['31', 'Nov', '02']);
 });
 
+it.each([104.99, 105.01])(
+  'keeps a nearby protection badge on its dashed line at %s',
+  (price) => {
+    const chart = scene(
+      {
+        showLastValue: true,
+        seriesType: 'dotted-area',
+        priceZone: { price, side: 'below', color: '#888' },
+        referenceLine: { price, color: '#666', axisLabelVisible: true },
+      },
+      342,
+    );
+    const badges = chart.commands.filter((c) => c.kind === 'rect');
+    const last = badges.find((c) => c.customPaintId === 'lastLabel')!;
+    const badge = badges.find((c) => c.customPaintId === 'referenceLabel')!;
+    const line = chart.commands
+      .filter((c) => c.kind === 'line')
+      .find((c) => c.customPaintId === 'referenceLine')!;
+    expect(badge.y + badge.height / 2).toBeCloseTo(line.y1);
+    expect(Math.abs(last.y - badge.y)).toBeGreaterThanOrEqual(
+      badge.height - 1e-6,
+    );
+  },
+);
+
 it('separates nearby last-price and previous-close badges and clamps time labels without overlap', () => {
   const chart = scene(
     {
@@ -640,4 +686,322 @@ it('leaves trailing overlay gaps alone on charts without blank slots', () => {
     secondaryLineData: overlayWithTrailingGaps,
   });
   expect(axisTexts(withSlots).length).toBeGreaterThan(axisTexts(plain).length);
+});
+
+it('fills a dotted area with the gradient and leaves dots out of ranges', () => {
+  const chart = scene({
+    seriesType: 'dotted-area',
+    data: series([100, 110, 105, 120, 115]),
+    gradientAreaRanges: [{ from: 200, to: 400 }],
+    dottedAreaGradientTopColor: '#0083470d',
+  });
+  const gradients = chart.commands.filter(
+    (c) => c.kind === 'linearGradientRect',
+  ) as Extract<ITradingViewNativeSkiaCommand, { kind: 'linearGradientRect' }>[];
+  // The range at full strength, then the dotted stretches on either side.
+  expect(gradients.map((g) => g.colors[0])).toEqual([
+    '#00834726',
+    '#0083470d',
+    '#0083470d',
+  ]);
+  const dots = chart.commands.filter(
+    (c) => c.kind === 'circle' && c.customPaintId?.startsWith('pattern-'),
+  );
+  const xs = chart.hoverPoints.map((point) => point.x);
+  const [start, end] = [xs[1], xs[3]];
+  const [strong, before] = gradients;
+  expect(strong.rect.x).toBeCloseTo(start);
+  expect(strong.rect.x + strong.rect.width).toBeCloseTo(end);
+  expect(before.rect.x).toBeCloseTo(xs[0]);
+  expect(before.rect.x + before.rect.width).toBeCloseTo(start);
+  const dotXs = dots.flatMap((dot) => (dot.kind === 'circle' ? [dot.cx] : []));
+  expect(dotXs.some((x) => x < start)).toBe(true);
+  expect(dotXs.some((x) => x >= start && x < end)).toBe(false);
+});
+
+it.each(['above', 'below'] as const)(
+  'tints the dotted fill %s the boundary without restarting the fade',
+  (side) => {
+    const chart = scene({
+      seriesType: 'dotted-area',
+      priceZone: { price: 105, color: '#888', side },
+      gradientAreaRanges: [],
+      dottedAreaGradientTopColor: '#00834714',
+    });
+    const gradients = chart.commands.flatMap((cmd) =>
+      cmd.kind === 'linearGradientRect' ? [cmd] : [],
+    );
+    expect(gradients).toHaveLength(2);
+    expect(gradients[0].rect).toEqual(gradients[1].rect);
+    const muted = gradients[side === 'above' ? 0 : 1];
+    const normal = gradients[side === 'above' ? 1 : 0];
+    expect(normal.colors[0]).toBe('#00834714');
+    expect(colord(muted.colors[0]).alpha(1).toHex()).toBe('#888888');
+    expect(colord(muted.colors[0]).alpha()).toBeCloseTo(
+      colord(normal.colors[0]).alpha(),
+    );
+    expect(colord(muted.colors[1]).alpha()).toBe(0);
+  },
+);
+
+it('keeps the gradient under dots everywhere with an empty range list', () => {
+  const chart = scene({
+    seriesType: 'dotted-area',
+    data: series([100, 110, 105, 120, 115]),
+    gradientAreaRanges: [],
+  });
+  expect(
+    chart.commands.filter((c) => c.kind === 'linearGradientRect'),
+  ).toHaveLength(1);
+  expect(chart.commands).toContainEqual(
+    expect.objectContaining({
+      kind: 'circle',
+      customPaintId: expect.stringMatching(/^pattern-/),
+    }),
+  );
+});
+
+it('keeps the whole dotted area dotted without gradient ranges', () => {
+  const chart = scene({
+    seriesType: 'dotted-area',
+    data: series([100, 110, 105, 120, 115]),
+  });
+  expect(chart.commands).not.toContainEqual(
+    expect.objectContaining({ kind: 'linearGradientRect' }),
+  );
+});
+
+it('draws the session row of the scrub tooltip between time and price', () => {
+  const chart = scene({ seriesType: 'dotted-area' });
+  const point = chart.hoverPoints[1];
+  const overlay = buildNativeChartCrosshair(chart, point.x, point.y, {
+    labels: {
+      [point.time]: { time: '12/17 02:21', session: 'Overnight', price: '$1' },
+    },
+    backgroundColor: '#fff',
+    borderColor: '#ddd',
+    textColor: '#000',
+    timeColor: '#999',
+    largePrice: false,
+  });
+  const texts = overlay.commands.flatMap((c) =>
+    c.kind === 'text' ? [{ text: c.text, y: c.y }] : [],
+  );
+  const time = texts.find((t) => t.text === '12/17 02:21');
+  const session = texts.find((t) => t.text === 'Overnight');
+  const price = texts.find((t) => t.text === '$1');
+  expect(time && session && price).toBeTruthy();
+  expect(session!.y).toBeGreaterThan(time!.y);
+  expect(price!.y).toBeGreaterThan(session!.y);
+});
+
+it('fades the dot rows from the top of the area down', () => {
+  const chart = scene({
+    seriesType: 'dotted-area',
+    data: series([100, 110, 105, 120, 115]),
+  });
+  const rows = Object.entries(chart.customPaintStyles)
+    .filter(([id]) => id.startsWith('pattern-'))
+    .map(([id, paint]) => ({ y: Number(id.slice(8)), opacity: paint.opacity }))
+    .toSorted((a, b) => a.y - b.y);
+  expect(rows.length).toBeGreaterThan(2);
+  rows.slice(1).forEach((row, index) => {
+    expect(row.opacity).toBeLessThanOrEqual(rows[index].opacity);
+  });
+  expect(rows[0].opacity).toBeLessThanOrEqual(0.28);
+  expect(rows.at(-1)?.opacity).toBeGreaterThanOrEqual(0.08);
+});
+
+it('keeps the taller session card above the touch point in its own color', () => {
+  const chart = scene({ seriesType: 'dotted-area' });
+  const point = chart.hoverPoints[1];
+  // A touch low in the plot, where the card used to reach past the finger.
+  const touchY = chart.plot.height - 4;
+  const overlay = buildNativeChartCrosshair(chart, point.x, touchY, {
+    labels: {
+      [point.time]: {
+        time: '12/17 02:21',
+        session: 'Overnight',
+        sessionColor: '#8e4ec6',
+        price: '$1',
+      },
+    },
+    backgroundColor: '#fff',
+    borderColor: '#ddd',
+    textColor: '#000',
+    timeColor: '#999',
+    largePrice: false,
+  });
+  const card = overlay.commands.find(
+    (c) => c.kind === 'roundRect' && c.customPaintId === 'tooltip',
+  );
+  expect(card?.kind).toBe('roundRect');
+  if (card?.kind !== 'roundRect') return;
+  expect(card.y + card.height).toBeLessThanOrEqual(touchY);
+  expect(overlay.commands).toContainEqual(
+    expect.objectContaining({
+      kind: 'text',
+      text: 'Overnight',
+      customPaintId: 'tooltipSession',
+    }),
+  );
+  expect(overlay.customPaintStyles.tooltipSession?.color).toBe('#8e4ec6');
+});
+
+it.each(['above', 'below'] as const)(
+  'wraps the %s no-fill label inside a narrow plot',
+  (side) => {
+    const label = 'Tidak ada eksekusi di atas nilai tukar ini';
+    const chart = scene(
+      {
+        seriesType: 'dotted-area',
+        priceZone: { price: 105, color: '#888', side },
+        referenceLine: {
+          price: 105,
+          color: '#888',
+          lineStyle: 'dashed',
+          axisLabelVisible: true,
+          hoverZone: { label, side, labelColor: '#666' },
+        },
+      },
+      240,
+    );
+    const overlay = buildNativeChartCrosshair(
+      chart,
+      chart.points[1].x,
+      side === 'above' ? 5 : chart.plot.height - 5,
+    );
+    const rows = overlay.commands.flatMap((command) =>
+      command.kind === 'text' && command.customPaintId === 'hoverZoneLabel'
+        ? [command]
+        : [],
+    );
+    expect(rows.length).toBeGreaterThan(1);
+    expect(rows.map((row) => row.text).join(' ')).toBe(label);
+    for (const row of rows) {
+      expect(row.x).toBeGreaterThanOrEqual(chart.plot.x + 6);
+      expect(row.x + row.text.length * 6).toBeLessThanOrEqual(
+        chart.points[2].x - 6,
+      );
+    }
+  },
+);
+
+it.each([
+  [160, 107, false],
+  [180, 108, true],
+  [280, 107, true],
+] as const)(
+  'keeps the scrub card inside a %spx chart with a wrapped no-fill caption',
+  (height, price, showCaption) => {
+    const chart = scene(
+      {
+        seriesType: 'dotted-area',
+        priceZone: { price, color: '#888', side: 'below' },
+        referenceLine: {
+          price,
+          color: '#888',
+          hoverZone: {
+            label: 'Tidak ada eksekusi di atas nilai tukar ini',
+            side: 'below',
+            labelColor: '#666',
+          },
+        },
+      },
+      240,
+      height,
+    );
+    const point = chart.hoverPoints[1];
+    const overlay = buildNativeChartCrosshair(
+      chart,
+      point.x,
+      chart.plot.height - 5,
+      {
+        labels: { [point.time]: { time: '12:00', price: '110' } },
+        backgroundColor: '#fff',
+        borderColor: '#ddd',
+        textColor: '#000',
+        timeColor: '#999',
+        largePrice: true,
+      },
+    );
+    const card = overlay.commands.find(
+      (c) => c.kind === 'roundRect' && c.customPaintId === 'tooltip',
+    );
+    expect(card?.kind).toBe('roundRect');
+    if (card?.kind !== 'roundRect') return;
+    expect(card.y + card.height).toBeLessThanOrEqual(chart.plot.height);
+    expect(
+      overlay.commands.some(
+        (c) => c.kind === 'rect' && c.customPaintId === 'hoverZoneFill',
+      ),
+    ).toBe(true);
+    expect(
+      overlay.commands.some(
+        (c) => c.kind === 'text' && c.customPaintId === 'hoverZoneLabel',
+      ),
+    ).toBe(showCaption);
+  },
+);
+
+describe('fitNativeScrubSessionLabels', () => {
+  const scrub = (session: string) => ({
+    labels: { 100: { time: '12/17 11:00', session, price: '$1' } },
+    backgroundColor: '#fff',
+    borderColor: '#ddd',
+    textColor: '#000',
+    timeColor: '#999',
+    largePrice: false,
+  });
+  const measure = (text: string) => text.length * 6;
+
+  it('widens the card for a long translated session row', () => {
+    const chart = scene({ seriesType: 'dotted-area' });
+    const point = chart.hoverPoints[1];
+    // A 26-character label: 156px at 6px each.
+    const fitted = fitNativeScrubSessionLabels(
+      {
+        ...scrub('Trading halted for the day'),
+        labels: {
+          [point.time]: {
+            time: '12/17 11:00',
+            session: 'Trading halted for the day',
+            price: '$1',
+          },
+        },
+      },
+      measure,
+      chart.plot.width,
+    );
+    expect(fitted?.labels[point.time].sessionWidth).toBe(156);
+    const overlay = buildNativeChartCrosshair(chart, point.x, point.y, fitted);
+    const card = overlay.commands.find(
+      (c) => c.kind === 'roundRect' && c.customPaintId === 'tooltip',
+    );
+    expect(card?.kind === 'roundRect' && card.width).toBe(156 + 16);
+    if (card?.kind !== 'roundRect') return;
+    expect(card.x).toBeGreaterThanOrEqual(8);
+    expect(card.x + card.width).toBeLessThanOrEqual(
+      chart.plot.x + chart.plot.width,
+    );
+  });
+
+  it('cuts a row wider than the plot allows with an ellipsis', () => {
+    const fitted = fitNativeScrubSessionLabels(
+      scrub('Trading halted for the day'),
+      measure,
+      // Room for (100 - 32) / 6 = 11 characters.
+      100,
+    );
+    const label = fitted?.labels[100];
+    expect(label?.session).toBe('Trading ha…');
+    expect(label?.sessionWidth).toBeLessThanOrEqual(100 - 32);
+  });
+
+  it('keeps a short row as it is and the card at its usual width', () => {
+    const fitted = fitNativeScrubSessionLabels(scrub('Halted'), measure, 400);
+    expect(fitted?.labels[100]).toEqual(
+      expect.objectContaining({ session: 'Halted', sessionWidth: 36 }),
+    );
+  });
 });

@@ -29,18 +29,22 @@ import {
   AddressText,
   FromValue,
   getAddressHead,
+  useIsFlaggedAddress,
 } from './SignatureConfirmValues';
 
 // Four characters a group from the first, as a card number is written (an 0x starts the first group, only the last can
 // be shorter), and four groups a line, every line from the left edge so the groups stand in columns. An EVM address's
-// darker ends then fall on whole groups, two at each end.
+// green ends then fall on whole groups, two at each end.
 const GROUP = 4;
 const GROUPS_PER_LINE = 4;
 const ADDRESS_SIZE: ISizableTextProps['size'] = '$heading2xl';
 
 type IAddressGroup = { start: number; text: string };
 
-function ZoomedAddress({ address }: { address: string }) {
+function ZoomedAddress({
+  address,
+  isFlagged,
+}: Pick<IZoomContent, 'address' | 'isFlagged'>) {
   const head = getAddressHead(address);
   const tailStart = Math.max(head, address.length - ADDRESS_TAIL);
   const groups: IAddressGroup[] = [];
@@ -51,26 +55,27 @@ function ZoomedAddress({ address }: { address: string }) {
   for (let index = 0; index < groups.length; index += GROUPS_PER_LINE) {
     lines.push(groups.slice(index, index + GROUPS_PER_LINE));
   }
-  // A group's characters, the ends compared as on the page darker, inside a text whose own color is the lighter one.
+  // A group's characters, the ends people compare in green as the Receive page writes an address (OK-69803), inside a
+  // text whose own color is the subdued one.
   const renderGroup = ({ start, text }: IAddressGroup) => {
-    const parts: { text: string; isDark: boolean }[] = [];
+    const parts: { text: string; isEnd: boolean }[] = [];
     text.split('').forEach((char, offset) => {
       const index = start + offset;
-      const isDark = index < head || index >= tailStart;
+      const isEnd = index < head || index >= tailStart;
       const last = parts[parts.length - 1];
-      if (last && last.isDark === isDark) {
+      if (last && last.isEnd === isEnd) {
         last.text += char;
       } else {
-        parts.push({ text: char, isDark });
+        parts.push({ text: char, isEnd });
       }
     });
     return parts.map((part, index) =>
-      part.isDark ? (
+      part.isEnd ? (
         <SizableText
           key={index}
           size={ADDRESS_SIZE}
           fontFamily="$monoRegular"
-          color="$text"
+          color={isFlagged ? '$text' : '$textInteractive'}
         >
           {part.text}
         </SizableText>
@@ -107,6 +112,8 @@ type IZoomContent = {
   name?: string;
   // What the row shows under the address (its tags).
   note?: ReactNode;
+  // The address has a warning, so its ends stay plain, as on its row.
+  isFlagged?: boolean;
   onOpenExplorer?: () => void;
 };
 
@@ -115,6 +122,7 @@ function ZoomContent({
   address,
   name,
   note,
+  isFlagged,
   onOpenExplorer,
 }: IZoomContent) {
   const intl = useIntl();
@@ -159,7 +167,7 @@ function ZoomContent({
             ) : null}
           </YStack>
         )}
-        <ZoomedAddress address={address} />
+        <ZoomedAddress address={address} isFlagged={isFlagged} />
       </YStack>
       <XStack gap="$2.5" flexWrap="wrap">
         <Button
@@ -216,6 +224,7 @@ function useAddressZoom({
     [],
   );
   const { label, address, name, note, onOpenExplorer } = content;
+  const isFlagged = useIsFlaggedAddress(address, content.isFlagged);
   const panelContent = useMemo(
     () => (
       <ZoomContent
@@ -223,10 +232,11 @@ function useAddressZoom({
         address={address}
         name={name}
         note={note}
+        isFlagged={isFlagged}
         onOpenExplorer={onOpenExplorer}
       />
     ),
-    [address, label, name, note, onOpenExplorer],
+    [address, isFlagged, label, name, note, onOpenExplorer],
   );
   const panel = state.isMounted ? (
     <Popover
@@ -251,17 +261,27 @@ export function SignatureConfirmAddressValue({
   lineHeight,
   note,
   noteGap,
+  isFlagged,
   children,
 }: Pick<
   ComponentProps<typeof SignatureConfirmCopyValue>,
   'label' | 'onOpenExplorer' | 'align' | 'lineHeight' | 'note' | 'noteGap'
 > & {
   address: string;
+  // The address has a warning, such as a risk tag under it.
+  isFlagged?: boolean;
   // The address as the row shows it; its own text by default.
   children?: ReactNode;
 }) {
   const intl = useIntl();
-  const zoom = useAddressZoom({ label, address, note, onOpenExplorer, align });
+  const zoom = useAddressZoom({
+    label,
+    address,
+    note,
+    isFlagged,
+    onOpenExplorer,
+    align,
+  });
   return (
     <>
       <SignatureConfirmCopyValue
@@ -277,7 +297,9 @@ export function SignatureConfirmAddressValue({
         noteGap={noteGap}
         onZoom={zoom.open}
       >
-        {children ?? <AddressText address={address} align={align} />}
+        {children ?? (
+          <AddressText address={address} align={align} isFlagged={isFlagged} />
+        )}
       </SignatureConfirmCopyValue>
       {zoom.panel}
     </>
