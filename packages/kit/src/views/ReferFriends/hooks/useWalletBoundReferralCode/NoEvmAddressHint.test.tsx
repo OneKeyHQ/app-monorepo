@@ -35,6 +35,7 @@ jest.mock('@onekeyhq/components', () => ({
     ) : (
       <span>{children}</span>
     ),
+  YStack: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));
 
 jest.mock('@onekeyhq/kit/src/components/AccountSelector', () => ({

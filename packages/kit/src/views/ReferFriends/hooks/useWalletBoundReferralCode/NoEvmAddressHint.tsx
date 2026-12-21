@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { SizableText } from '@onekeyhq/components';
+import { SizableText, YStack } from '@onekeyhq/components';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { useAccountSelectorCreateAddress } from '@onekeyhq/kit/src/components/AccountSelector/hooks/useAccountSelectorCreateAddress';
 import { shouldContinueLedgerAutoCreateForCoreAppsCheckResult } from '@onekeyhq/kit/src/provider/Container/ThirdPartyHardwareUiStateContainer/ledgerCoreAppsReadyUtils';
@@ -71,20 +71,22 @@ function NoEvmAddressHintView({ wallet, onCreated }: INoEvmAddressHintProps) {
   }, [needsEthereumApp, wallet.id, createAddress, onCreated]);
 
   return (
-    <SizableText size="$bodySm" color="$textSubdued" mt="$1">
-      {/* The notice used wherever an address is missing; its empty {path}
-          leaves a stray space, removed here. */}
-      {intl
-        .formatMessage(
-          { id: ETranslations.global_private_key_error },
-          { network: 'EVM', path: '' },
-        )
-        .replace(/\s+(?=[.,。])/g, '')
-        .replace(/\s{2,}/g, ' ')}{' '}
+    // The action sits on its own line: inline, CJK text breaks inside it.
+    <YStack mt="$1" gap="$1" alignItems="flex-start">
+      <SizableText size="$bodyMd" color="$textSubdued">
+        {/* The notice used wherever an address is missing; its empty {path}
+            leaves a stray space, removed here. */}
+        {intl
+          .formatMessage(
+            { id: ETranslations.global_private_key_error },
+            { network: 'EVM', path: '' },
+          )
+          .replace(/\s+(?=[.,。])/g, '')
+          .replace(/\s{2,}/g, ' ')}
+      </SizableText>
       <SizableText
         testID="referral-create-evm-address"
-        size="$bodySmMedium"
-        color="$text"
+        size="$bodyMdMedium"
         textDecorationLine="underline"
         cursor="pointer"
         onPress={onPress}
@@ -96,7 +98,7 @@ function NoEvmAddressHintView({ wallet, onCreated }: INoEvmAddressHintProps) {
             )
           : intl.formatMessage({ id: ETranslations.global_create_address })}
       </SizableText>
-    </SizableText>
+    </YStack>
   );
 }
 

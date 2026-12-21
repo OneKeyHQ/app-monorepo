@@ -511,8 +511,8 @@ export function InviteCodeDialog({
   // Normal state with wallet selector and form
   return (
     <YStack mt="$-3">
-      <YStack pb="$5" gap="$1">
-        <SizableText size="$bodyMd" color="$textSubdued">
+      <YStack pb="$5" gap="$1.5">
+        <SizableText size="$bodyMdMedium">
           {intl.formatMessage({
             id: ETranslations.referral_wallet_code_wallet,
           })}
@@ -558,7 +558,7 @@ export function InviteCodeDialog({
         {(() => {
           if (isSelectedWalletBound) {
             return (
-              <SizableText size="$bodySm" color="$textCritical" mt="$1">
+              <SizableText size="$bodyMd" color="$textCritical" mt="$1">
                 {intl.formatMessage({
                   id: ETranslations.referral_already_bound,
                 })}
@@ -567,7 +567,7 @@ export function InviteCodeDialog({
           }
           if (isSelectedWalletNotBindable) {
             return (
-              <SizableText size="$bodySm" color="$textSubdued" mt="$1">
+              <SizableText size="$bodyMd" color="$textSubdued" mt="$1">
                 {intl.formatMessage({
                   id: ETranslations.referral_not_applicable_desc,
                 })}
@@ -588,7 +588,7 @@ export function InviteCodeDialog({
           }
           if (isSelectedWalletStatusUnknown) {
             return (
-              <SizableText size="$bodySm" color="$textSubdued" mt="$1">
+              <SizableText size="$bodyMd" color="$textSubdued" mt="$1">
                 {intl.formatMessage({
                   id: ETranslations.global_unknown,
                 })}
@@ -598,8 +598,8 @@ export function InviteCodeDialog({
           return null;
         })()}
       </YStack>
-      <YStack gap="$1">
-        <SizableText size="$bodyMd" color="$textSubdued">
+      <YStack gap="$1.5">
+        <SizableText size="$bodyMdMedium">
           {intl.formatMessage({
             id: ETranslations.referral_apply_referral_code_code,
           })}
@@ -634,7 +634,7 @@ export function InviteCodeDialog({
           // Sits below the input rather than in its placeholder: the field
           // stays visibly empty, so Apply reads as accepting the invite
           // instead of submitting something the user typed.
-          <SizableText size="$bodySm" color="$textSubdued">
+          <SizableText size="$bodyMd" color="$textSubdued">
             {inviteeDiscount
               ? intl.formatMessage(
                   { id: ETranslations.referral_invited_by_code__desc },
