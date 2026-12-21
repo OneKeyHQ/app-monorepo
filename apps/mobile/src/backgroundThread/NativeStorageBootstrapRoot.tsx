@@ -810,7 +810,8 @@ export function NativeStorageBootstrapRoot(props: Record<string, unknown>) {
       recoveryContent = handleInteractiveRecoveryLayout ? (
         <View
           key="storage-recovery-interactive"
-          style={styles.container}
+          testID="storage-recovery-interactive"
+          style={styles.app}
           collapsable={false}
           onLayout={handleInteractiveRecoveryLayout}
         >

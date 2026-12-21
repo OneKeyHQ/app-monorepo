@@ -1,8 +1,11 @@
-import { useMemo } from 'react';
+import { useCallback, useContext, useMemo, useSyncExternalStore } from 'react';
 
+import { NavigationContext } from '@react-navigation/native';
 import { StatusBar } from 'react-native';
 
 import { useThemeName } from '@onekeyhq/components/src/shared/tamagui';
+import BootRecovery from '@onekeyhq/shared/src/modules/BootRecovery';
+import { useIOSBootRecoveryMainUILayout } from '@onekeyhq/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useIsModalPage } from '../../hocs';
@@ -16,6 +19,46 @@ import {
 import { PageOverlayOwner } from './PageOverlayOwner';
 
 import type { IBasicPageProps } from './type';
+import type { NavigationProp, ParamListBase } from '@react-navigation/native';
+
+type INavigation = NavigationProp<ParamListBase>;
+
+const getServerFocusSnapshot = () => false;
+const noopUnsubscribe = () => undefined;
+
+function useIOSBootRecoveryPageFocus(
+  navigation: INavigation | undefined,
+  enabled: boolean,
+): boolean {
+  const canSubscribe =
+    enabled &&
+    Boolean(navigation) &&
+    typeof navigation?.isFocused === 'function' &&
+    typeof navigation?.addListener === 'function';
+
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      if (!canSubscribe || !navigation) {
+        return noopUnsubscribe;
+      }
+      const unsubscribeFocus = navigation.addListener('focus', onStoreChange);
+      const unsubscribeBlur = navigation.addListener('blur', onStoreChange);
+      return () => {
+        unsubscribeFocus();
+        unsubscribeBlur();
+      };
+    },
+    [canSubscribe, navigation],
+  );
+
+  const getSnapshot = useCallback(
+    () =>
+      canSubscribe && navigation ? Boolean(navigation.isFocused()) : false,
+    [canSubscribe, navigation],
+  );
+
+  return useSyncExternalStore(subscribe, getSnapshot, getServerFocusSnapshot);
+}
 
 /**
  * Renders a status bar with the appropriate style based on the current theme and whether the page is a modal.
@@ -46,18 +89,34 @@ export function BasicPage({
 }: IBasicPageProps) {
   const { layout, onPageLayout } = useIPadModalPageSizeChange();
   const isIpadModalPage = useIsIpadModalPage();
+  const navigation = useContext(NavigationContext) as INavigation | undefined;
+  const isIOSBootRecoveryAvailable =
+    platformEnv.isNativeIOS === true &&
+    BootRecovery.isIOSLifecycleCoordinatorAvailable();
+  const isBootRecoveryPageFocused = useIOSBootRecoveryPageFocus(
+    navigation,
+    isIOSBootRecoveryAvailable,
+  );
+  const handleBootRecoveryLayout = useIOSBootRecoveryMainUILayout({
+    source: 'BasicPage',
+    enabled: isIOSBootRecoveryAvailable && Boolean(navigation),
+    canReport: isBootRecoveryPageFocused,
+  });
+
   const content = useMemo(() => {
     return (
       <Stack
         backgroundColor={backgroundColor ?? '$bgApp'}
         flex={1}
         testID={testID}
+        collapsable={handleBootRecoveryLayout ? false : undefined}
+        onLayout={handleBootRecoveryLayout}
       >
         {platformEnv.isNativeIOS ? <PageStatusBar /> : undefined}
         <PageOverlayOwner>{children}</PageOverlayOwner>
       </Stack>
     );
-  }, [backgroundColor, children, testID]);
+  }, [backgroundColor, children, handleBootRecoveryLayout, testID]);
   return isIpadModalPage ? (
     <YStack flex={1} onLayout={onPageLayout}>
       <iPadModalPageContext.Provider value={layout}>

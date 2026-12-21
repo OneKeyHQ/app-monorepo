@@ -115,17 +115,15 @@ function clearIOSHarnessFlag() {
     },
   );
   const { devices } = JSON.parse(out);
-  const iosBootRecoveryKeys = [
-    'onekey_harness_mode',
-    'onekey_consecutive_boot_fail_count',
-    'onekey_boot_recovery_state_v2',
-  ];
+  // Only clear the harness marker; preserve both production ledger files
+  // (Application Support + Caches fallback) and the legacy UserDefaults mirror.
+  const iosHarnessKeys = ['onekey_harness_mode'];
   for (const runtime of Object.values(devices)) {
     for (const device of runtime) {
       if (device.state === 'Booted' && markedDeviceIds.has(device.udid)) {
         let cleanupOk = true;
         // Terminate only OneKey first so in-memory UserDefaults does not flush
-        // stale boot-recovery keys back to the container plist after cleanup.
+        // a stale harness marker back to the container plist after cleanup.
         try {
           execFileSync(
             'xcrun',
@@ -135,7 +133,7 @@ function clearIOSHarnessFlag() {
         } catch {
           // App may not be running
         }
-        for (const key of iosBootRecoveryKeys) {
+        for (const key of iosHarnessKeys) {
           try {
             execFileSync(
               'xcrun',
@@ -151,12 +149,10 @@ function clearIOSHarnessFlag() {
               { stdio: 'pipe', timeout: 5000 },
             );
           } catch (e) {
-            if (key !== 'onekey_boot_recovery_state_v2') {
-              // "Domain not found" or "key not found" are expected when key was never set
-              console.log(
-                `[harness-globalTeardown] iOS ${key} delete skipped on ${device.name}: ${e.message}`,
-              );
-            }
+            // "Domain not found" or "key not found" are expected when key was never set
+            console.log(
+              `[harness-globalTeardown] iOS ${key} delete skipped on ${device.name}: ${e.message}`,
+            );
           }
         }
         try {
@@ -172,17 +168,9 @@ function clearIOSHarnessFlag() {
             { encoding: 'utf8', stdio: 'pipe', timeout: 5000 },
           ).trim();
           if (dataDir) {
-            execFileSync(
-              'rm',
-              [
-                '-f',
-                `${dataDir}/Library/Application Support/OneKeyBootRecovery/state-v2.json`,
-              ],
-              { stdio: 'pipe', timeout: 5000 },
-            );
             const containerPlist = `${dataDir}/Library/Preferences/so.onekey.wallet.plist`;
             if (existsSync(containerPlist)) {
-              for (const key of iosBootRecoveryKeys) {
+              for (const key of iosHarnessKeys) {
                 try {
                   // Route through simulator `defaults` first so cfprefsd drops its cached entry
                   // for the container plist path without touching unrelated simulator/app prefs.
@@ -220,7 +208,7 @@ function clearIOSHarnessFlag() {
           cleanupOk = false;
         }
         // Invalidate only this marked simulator's cfprefsd daemon so the next launch
-        // does not resurrect deleted boot-recovery keys from cfprefsd's in-memory cache.
+        // does not resurrect the deleted harness marker from cfprefsd's in-memory cache.
         if (!invalidateSimulatorCfprefsd(device.udid, device.name)) {
           cleanupOk = false;
         }

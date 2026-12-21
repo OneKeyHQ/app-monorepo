@@ -199,25 +199,6 @@ private enum RecoveryNitroModuleBridge {
     }
     DDLog.flushLog()
   }
-
-  /// Calls BundleUpdateStore.clearUpdateBundleData() via dynamic dispatch
-  static func clearUpdateBundleData() {
-    guard let cls = NSClassFromString("ReactNativeBundleUpdate.BundleUpdateStore") as? NSObject.Type else { return }
-    cls.perform(NSSelectorFromString("clearUpdateBundleData"))
-  }
-
-  /// Returns the bundle directory path for OTA bundles
-  static func bundleDir() -> String? {
-    guard let cls = NSClassFromString("ReactNativeBundleUpdate.BundleUpdateStore") as? NSObject.Type else { return nil }
-    return cls.perform(NSSelectorFromString("bundleDir"))?.takeUnretainedValue() as? String
-  }
-
-  /// Returns the download bundle directory path
-  static func downloadBundleDir() -> String? {
-    guard let cls = NSClassFromString("ReactNativeBundleUpdate.BundleUpdateStore") as? NSObject.Type else { return nil }
-    return cls.perform(NSSelectorFromString("downloadBundleDir"))?.takeUnretainedValue() as? String
-  }
-
 }
 
 // MARK: - RecoveryViewController
@@ -447,44 +428,21 @@ final class RecoveryViewController: UIViewController {
   @objc private func autoRepairTapped() {
     setRecoveryButtonsEnabled(false)
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-      var errors: [String] = []
-      RecoveryNitroModuleBridge.clearUpdateBundleData()
+      // Defer actual OTA metadata/directory deletion to the next cold launch (before
+      // bundle identity resolution and RN host creation) so Quick Fix never mutates
+      // bundle files underneath a live RN/BG host. Persist the recovery intent first
+      // (which also clears any stale pending Travel Mode launch epoch beforehand).
+      let persisted = BootRecoveryCoordinator.shared.performRecoveryUserAction(.autoRepair)
 
-      let fm = FileManager.default
-      let docDir = NSSearchPathForDirectoriesInDomains(.documentDirectory, .userDomainMask, true).first ?? ""
-      let bundleDir = (docDir as NSString).appendingPathComponent("onekey-bundle")
-      if fm.fileExists(atPath: bundleDir) {
-        do {
-          try fm.removeItem(atPath: bundleDir)
-        } catch {
-          errors.append("Remove bundle dir: \(error.localizedDescription)")
-        }
-      }
-
-      let downloadDir = (docDir as NSString).appendingPathComponent("onekey-bundle-download")
-      if fm.fileExists(atPath: downloadDir) {
-        do {
-          try fm.removeItem(atPath: downloadDir)
-        } catch {
-          errors.append("Remove download dir: \(error.localizedDescription)")
-        }
-      }
-
-      // Bg consumes this intent before reading or publishing MMKV data.
-      if !BootRecoveryCoordinator.shared.performRecoveryUserAction(.autoRepair) {
-        errors.append("Persist recovery action: failed")
-      }
-
-      let repairErrors = errors
       DispatchQueue.main.async {
         guard let self else { return }
         self.setRecoveryButtonsEnabled(true)
-        if repairErrors.isEmpty {
-          self.showAlert(title: RecoveryStrings.current.repairComplete, message: "")
+        if persisted {
+          self.showAlert(title: RecoveryStrings.current.pleaseRestart, message: "")
         } else {
           self.showAlert(
             title: RecoveryStrings.current.error,
-            message: repairErrors.joined(separator: "\n")
+            message: "Persist recovery action: failed"
           )
         }
       }

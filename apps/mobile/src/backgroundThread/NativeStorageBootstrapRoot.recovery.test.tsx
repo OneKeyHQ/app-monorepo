@@ -3,7 +3,10 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
-import { requestNativeStorageRecovery } from '@onekeyhq/shared/src/storage/nativeStorageRecovery';
+import {
+  dismissNativeStorageRecovery,
+  requestNativeStorageRecovery,
+} from '@onekeyhq/shared/src/storage/nativeStorageRecovery';
 
 const mockMismatch = new Error(
   'Native storage migration target is inconsistent:appStorage; App-storage MMKV migration marker is missing after migration completed',
@@ -17,8 +20,20 @@ const mockStorageCall = jest.fn<Promise<unknown>, [unknown]>(
 const mockRestart = jest.fn<Promise<void>, [unknown]>(async () => undefined);
 const mockHydrate = jest.fn(async () => undefined);
 const mockLoadErrorScreen = jest.fn();
+const mockInteractiveLayoutHandler = jest.fn();
+let mockEnableIOSBootRecoveryLayout = false;
 const SCREEN_SEGMENT_KEY =
   'seg:apps.mobile.src.backgroundThread.NativeStorageBootstrapErrorScreen';
+
+jest.mock(
+  '@onekeyhq/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout',
+  () => ({
+    useIOSBootRecoveryMainUILayout: ({ enabled }: { enabled?: boolean }) =>
+      mockEnableIOSBootRecoveryLayout && enabled
+        ? mockInteractiveLayoutHandler
+        : undefined,
+  }),
+);
 
 jest.mock('./NativeStorageBootstrapErrorScreen', () => {
   mockLoadErrorScreen();
@@ -80,8 +95,21 @@ jest.mock('react-native', () => ({
   Text: ({ children }: { children?: import('react').ReactNode }) => (
     <span>{children}</span>
   ),
-  View: ({ children }: { children?: import('react').ReactNode }) => (
-    <div>{children}</div>
+  View: ({
+    children,
+    style,
+    testID,
+  }: {
+    children?: import('react').ReactNode;
+    style?: unknown;
+    testID?: string;
+  }) => (
+    <div
+      data-testid={testID}
+      data-style={style ? JSON.stringify(style) : undefined}
+    >
+      {children}
+    </div>
   ),
   StyleSheet: { create: (styles: unknown) => styles },
   useColorScheme: () => 'light',
@@ -400,5 +428,22 @@ describe('native storage recovery after fast startup', () => {
     );
     expect(screen.getByTestId('native-storage-repair-progress')).toBeTruthy();
     expect(screen.getByTestId('business-app')).toBeTruthy();
+  });
+
+  it('uses full-width styles.app (no alignItems: center) on the interactive recovery wrapper', async () => {
+    mockEnableIOSBootRecoveryLayout = true;
+    try {
+      requestNativeStorageRecovery('appStorage');
+      render(<NativeStorageBootstrapRoot />);
+      await flush();
+
+      const wrapper = screen.getByTestId('storage-recovery-interactive');
+      expect(JSON.parse(wrapper.getAttribute('data-style') ?? '{}')).toEqual({
+        flex: 1,
+      });
+    } finally {
+      mockEnableIOSBootRecoveryLayout = false;
+      dismissNativeStorageRecovery();
+    }
   });
 });

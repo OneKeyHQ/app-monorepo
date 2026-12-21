@@ -1,0 +1,252 @@
+/** @jest-environment jsdom */
+import React from 'react';
+
+import { NavigationContext } from '@react-navigation/native';
+import { act, render } from '@testing-library/react';
+
+import type { IBootRecoveryLayoutEvent } from '@onekeyhq/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout';
+
+import { BasicPage } from './BasicPage.native';
+
+const mockState: {
+  platformOS: 'ios' | 'android';
+  nativeModules: { OneKeyBootRecovery?: Record<string, jest.Mock> };
+  appStateListeners: Set<(state: string) => void>;
+  lastStackOnLayout: ((event: IBootRecoveryLayoutEvent) => void) | undefined;
+} = {
+  platformOS: 'ios',
+  nativeModules: {},
+  appStateListeners: new Set(),
+  lastStackOnLayout: undefined,
+};
+
+const mockAddAppStateListener = jest.fn(
+  (_event: string, listener: (state: string) => void) => {
+    mockState.appStateListeners.add(listener);
+    return {
+      remove: jest.fn(() => {
+        mockState.appStateListeners.delete(listener);
+      }),
+    };
+  },
+);
+
+jest.mock('@onekeyfe/react-native-device-utils', () => ({
+  ReactNativeDeviceUtils: {
+    markBootSuccess: jest.fn(),
+    setConsecutiveBootFailCount: jest.fn(),
+    getAndClearRecoveryAction: jest.fn(async () => ''),
+  },
+}));
+
+jest.mock('react-native', () => ({
+  Platform: {
+    get OS() {
+      return mockState.platformOS;
+    },
+  },
+  NativeModules: {
+    get OneKeyBootRecovery() {
+      return mockState.nativeModules.OneKeyBootRecovery;
+    },
+  },
+  AppState: {
+    addEventListener: (event: string, listener: (state: string) => void) =>
+      mockAddAppStateListener(event, listener),
+  },
+  StatusBar: () => null,
+}));
+
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: {
+    get isNativeIOS() {
+      return mockState.platformOS === 'ios';
+    },
+  },
+}));
+
+jest.mock('@onekeyhq/shared/src/modules/BootRecovery', () =>
+  jest.requireActual<
+    typeof import('@onekeyhq/shared/src/modules/BootRecovery/index.native')
+  >('@onekeyhq/shared/src/modules/BootRecovery/index.native'),
+);
+
+jest.mock(
+  '@onekeyhq/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout',
+  () =>
+    jest.requireActual<
+      typeof import('@onekeyhq/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout.native')
+    >(
+      '@onekeyhq/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout.native',
+    ),
+);
+
+jest.mock('@react-navigation/native', () => ({
+  NavigationContext: React.createContext(undefined),
+}));
+
+jest.mock('@onekeyhq/components/src/shared/tamagui', () => ({
+  useThemeName: () => 'dark',
+}));
+
+jest.mock('../../hocs', () => ({
+  useIsModalPage: () => false,
+}));
+
+jest.mock('../../primitives', () => ({
+  Stack: ({
+    children,
+    onLayout,
+  }: {
+    children?: React.ReactNode;
+    onLayout?: (event: IBootRecoveryLayoutEvent) => void;
+  }) => {
+    mockState.lastStackOnLayout = onLayout;
+    return <div data-testid="basic-page-stack">{children}</div>;
+  },
+  YStack: ({ children }: { children?: React.ReactNode }) => (
+    <div>{children}</div>
+  ),
+}));
+
+jest.mock('./hooks', () => ({
+  useIsIpadModalPage: () => false,
+}));
+
+jest.mock('./iPadModalPageContext', () => ({
+  iPadModalPageContext: React.createContext(undefined),
+  useIPadModalPageSizeChange: () => ({
+    layout: undefined,
+    onPageLayout: undefined,
+  }),
+}));
+
+jest.mock('./PageOverlayOwner', () => ({
+  PageOverlayOwner: ({ children }: { children?: React.ReactNode }) => (
+    <>{children}</>
+  ),
+}));
+
+function createMockNavigation(initiallyFocused: boolean) {
+  let focused = initiallyFocused;
+  const listeners = new Map<string, Set<() => void>>();
+  const addListener = jest.fn((event: string, listener: () => void) => {
+    let set = listeners.get(event);
+    if (!set) {
+      set = new Set();
+      listeners.set(event, set);
+    }
+    set.add(listener);
+    return () => {
+      set?.delete(listener);
+    };
+  });
+  return {
+    addListener,
+    isFocused: jest.fn(() => focused),
+    setFocused(next: boolean, emitEvent?: 'focus' | 'blur') {
+      focused = next;
+      if (emitEvent) {
+        listeners.get(emitEvent)?.forEach((fn) => fn());
+      }
+    },
+    emitRaw(event: 'focus' | 'blur') {
+      listeners.get(event)?.forEach((fn) => fn());
+    },
+  };
+}
+
+describe('BasicPage iOS boot recovery readiness', () => {
+  beforeEach(() => {
+    mockState.platformOS = 'ios';
+    mockState.nativeModules = {};
+    mockState.appStateListeners.clear();
+    mockState.lastStackOnLayout = undefined;
+    mockAddAppStateListener.mockClear();
+  });
+
+  it('does not report while unfocused, rejects false focus, and reports once layout-before-focus becomes truly focused', async () => {
+    const iosMod = {
+      markMainUIReady: jest.fn(async () => true),
+      getRuntimeGeneration: jest.fn(async () => 4),
+    };
+    mockState.nativeModules = { OneKeyBootRecovery: iosMod };
+    const navigation = createMockNavigation(false);
+
+    const { unmount } = render(
+      <NavigationContext.Provider value={navigation as never}>
+        <BasicPage>
+          <div>home</div>
+        </BasicPage>
+      </NavigationContext.Provider>,
+    );
+
+    expect(typeof mockState.lastStackOnLayout).toBe('function');
+    expect(mockAddAppStateListener).not.toHaveBeenCalled();
+
+    // Offscreen page lays out while another route (e.g. loading Onboarding or TravelMode redirect) is on top.
+    act(() => {
+      mockState.lastStackOnLayout?.({
+        nativeEvent: { layout: { width: 390, height: 844 } },
+      });
+    });
+    expect(iosMod.markMainUIReady).not.toHaveBeenCalled();
+
+    // False focus event while navigation.isFocused() is still false must not report.
+    await act(async () => {
+      navigation.emitRaw('focus');
+      await Promise.resolve();
+    });
+    expect(iosMod.markMainUIReady).not.toHaveBeenCalled();
+
+    // Real focus arrives later without a second onLayout (layout before focus).
+    await act(async () => {
+      navigation.setFocused(true, 'focus');
+      await Promise.resolve();
+    });
+    expect(iosMod.markMainUIReady).toHaveBeenCalledTimes(1);
+    expect(iosMod.markMainUIReady).toHaveBeenCalledWith(4, 'BasicPage', true);
+
+    unmount();
+    expect(mockState.appStateListeners.size).toBe(0);
+  });
+
+  it('installs no navigation/AppState listeners and attaches no onLayout on old iOS or Android', () => {
+    const navigation = createMockNavigation(true);
+
+    // Old iOS binary without OneKeyBootRecovery
+    mockState.platformOS = 'ios';
+    mockState.nativeModules = {};
+    const { unmount } = render(
+      <NavigationContext.Provider value={navigation as never}>
+        <BasicPage>
+          <div>home</div>
+        </BasicPage>
+      </NavigationContext.Provider>,
+    );
+    expect(mockState.lastStackOnLayout).toBeUndefined();
+    expect(navigation.addListener).not.toHaveBeenCalled();
+    expect(mockAddAppStateListener).not.toHaveBeenCalled();
+    unmount();
+
+    // Android even if module exists
+    mockState.platformOS = 'android';
+    mockState.nativeModules = {
+      OneKeyBootRecovery: {
+        markMainUIReady: jest.fn(async () => true),
+        getRuntimeGeneration: jest.fn(async () => 1),
+      },
+    };
+    render(
+      <NavigationContext.Provider value={navigation as never}>
+        <BasicPage>
+          <div>home</div>
+        </BasicPage>
+      </NavigationContext.Provider>,
+    );
+    expect(mockState.lastStackOnLayout).toBeUndefined();
+    expect(navigation.addListener).not.toHaveBeenCalled();
+    expect(mockAddAppStateListener).not.toHaveBeenCalled();
+  });
+});

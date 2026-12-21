@@ -93,6 +93,35 @@ private enum BootRecoveryBridge {
     return remaining.isEmpty
   }
 
+  static func removeDeferredAutoRepairOtaDirectories() -> Bool {
+    let fm = FileManager.default
+    guard let documentsURL = fm.urls(for: .documentDirectory, in: .userDomainMask).first?.standardizedFileURL else {
+      logInfo("deferred_auto_repair_ota_cleanup failed: stage=resolve_documents_dir")
+      return false
+    }
+
+    let targets = [
+      documentsURL.appendingPathComponent("onekey-bundle", isDirectory: true).standardizedFileURL.path,
+      documentsURL.appendingPathComponent("onekey-bundle-download", isDirectory: true).standardizedFileURL.path,
+    ]
+
+    for path in targets {
+      if fm.fileExists(atPath: path) {
+        do {
+          try fm.removeItem(atPath: path)
+        } catch {
+          logInfo("deferred_auto_repair_ota_cleanup failed: stage=remove_dir")
+          return false
+        }
+        if fm.fileExists(atPath: path) {
+          logInfo("deferred_auto_repair_ota_cleanup failed: stage=verify_dir_removed")
+          return false
+        }
+      }
+    }
+    return true
+  }
+
   static func isNativeBackgroundThreadEnabled() -> Bool {
     #if DEBUG
     if let envValue = ProcessInfo.processInfo.environment["ENABLE_NATIVE_BACKGROUND_THREAD"]?.lowercased() {
@@ -129,6 +158,22 @@ private final class ProductionOtaRollbackAdapter: BootRecoveryOtaRollbackAdapter
 
   func clearActiveOtaBundle() -> Bool {
     BootRecoveryBridge.clearUpdateBundleData()
+  }
+
+  func performDeferredAutoRepairOtaCleanup() -> Bool {
+    guard BootRecoveryBridge.clearUpdateBundleData() else {
+      BootRecoveryBridge.logInfo("deferred_auto_repair_ota_cleanup failed: clear_update_bundle_data_failed")
+      return false
+    }
+    guard BootRecoveryBridge.removeDeferredAutoRepairOtaDirectories() else {
+      return false
+    }
+    let remaining = BootRecoveryBridge.currentBundleVersion() ?? ""
+    guard remaining.isEmpty else {
+      BootRecoveryBridge.logInfo("deferred_auto_repair_ota_cleanup failed: bundle_version_still_present")
+      return false
+    }
+    return true
   }
 }
 
@@ -172,7 +217,9 @@ final class BootRecoveryCoordinator {
     #endif
     let persistence = BootRecoveryAtomicFileStore(
       fileURL: BootRecoveryAtomicFileStore.defaultFileURL(),
-      defaults: .standard
+      fallbackFileURL: BootRecoveryAtomicFileStore.defaultFallbackFileURL(),
+      defaults: .standard,
+      log: { BootRecoveryBridge.logInfo($0) }
     )
     let otaAdapter = ProductionOtaRollbackAdapter()
     self.stateMachine = BootRecoveryStateMachine(
@@ -190,7 +237,6 @@ final class BootRecoveryCoordinator {
 
   @discardableResult
   func handleProcessLaunch(sentryStarted: Bool) -> BootRecoveryLaunchResult {
-    let identity = Self.currentIdentity()
     let crashEvidence: PreviousCrashEvidence
     if sentryStarted {
       switch OneKeySentryLastRunCrashState() {
@@ -208,7 +254,7 @@ final class BootRecoveryCoordinator {
 
     let result: BootRecoveryLaunchResult = syncOnQueue {
       let launchResult = stateMachine.onProcessLaunch(
-        identity: identity,
+        resolveIdentity: { Self.currentIdentity() },
         crashEvidence: crashEvidence,
         isHarnessMode: isHarnessMode
       )

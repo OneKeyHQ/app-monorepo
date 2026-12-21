@@ -10,6 +10,7 @@ export interface IBootRecoveryLayoutEvent {
 export interface IUseIOSBootRecoveryMainUILayoutParams {
   source: string;
   enabled?: boolean;
+  canReport?: boolean;
 }
 
 export function useIOSBootRecoveryMainUILayout(

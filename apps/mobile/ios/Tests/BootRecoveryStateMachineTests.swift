@@ -14,12 +14,14 @@ private final class InMemoryPersistence: BootRecoveryPersistence {
   var recoveryAction: String?
   var saveRecordShouldSucceed: Bool = true
   var writeRecoveryActionShouldSucceed: Bool = true
+  var loadCount: Int = 0
   var saveCount: Int = 0
   var mirrorWriteCount: Int = 0
   var operationLog: [String] = []
 
   func loadRecord() -> BootRecoveryRecord? {
-    record
+    loadCount += 1
+    return record
   }
 
   func saveRecord(_ record: BootRecoveryRecord) -> Bool {
@@ -46,6 +48,10 @@ private final class InMemoryPersistence: BootRecoveryPersistence {
     }
   }
 
+  func readRecoveryAction() -> String? {
+    recoveryAction
+  }
+
   func writeRecoveryAction(_ action: String) -> Bool {
     operationLog.append("writeRecoveryAction:\(action)")
     guard writeRecoveryActionShouldSucceed else { return false }
@@ -62,8 +68,11 @@ private final class InMemoryPersistence: BootRecoveryPersistence {
 private final class MockOtaAdapter: BootRecoveryOtaRollbackAdapter {
   var persistShouldSucceed: Bool = true
   var clearShouldSucceed: Bool = true
+  var deferredCleanupShouldSucceed: Bool = true
   var persistedTargets: [(appVersion: String, bundleVersion: String)] = []
   var clearCalls: Int = 0
+  var deferredCleanupCalls: Int = 0
+  var onDeferredCleanup: (() -> Void)? = nil
 
   func persistFailedOtaTarget(appVersion: String, bundleVersion: String) -> Bool {
     guard persistShouldSucceed else { return false }
@@ -74,6 +83,12 @@ private final class MockOtaAdapter: BootRecoveryOtaRollbackAdapter {
   func clearActiveOtaBundle() -> Bool {
     clearCalls += 1
     return clearShouldSucceed
+  }
+
+  func performDeferredAutoRepairOtaCleanup() -> Bool {
+    deferredCleanupCalls += 1
+    onDeferredCleanup?()
+    return deferredCleanupShouldSucceed
   }
 }
 
@@ -172,6 +187,9 @@ struct BootRecoveryStateMachineTests {
     testLiveHostLateCallbacksNeverPolluteRecoveryShownOrAwaitingRestartLedger()
     testSlowFirstLayoutReadyAtThresholdResumesStabilityAfterBackgroundForeground()
     testRecoveryUserActionClearsPendingLaunchEpochFirstWithFailurePreservationAndRetry()
+    testSameBundleReloadReArmsHealthyAndBackgroundReadyActiveAndOffscreen()
+    testLegacyOffscreenNeutralPhaseSceneInitDeferAndCrashAccounting()
+    testDeferredAutoRepairColdStartCleanupOrderingFailureRetryAndHarnessIsolation()
     print("BootRecoveryStateMachineTests: ALL \(checks) checks passed")
   }
 
@@ -992,7 +1010,8 @@ struct BootRecoveryStateMachineTests {
     expect(sm.currentRecord.confirmedFailureCount == 0, "reset to 0 after tryAgain")
   }
 
-  // 25. Real BootRecoveryAtomicFileStore round-trip + fresher fallback record selection.
+  // 25. Real BootRecoveryAtomicFileStore round-trip, freshest fallback selection,
+  //     backup-restore isolation from UserDefaults, fallback-only success, and dual-failure atomicity.
   private static func testAtomicFileStoreRoundTripAndFresherFallbackSelection() throws {
     let tmpDir = FileManager.default.temporaryDirectory
       .appendingPathComponent("BootRecoveryStoreTest-\(UUID().uuidString)", isDirectory: true)
@@ -1003,29 +1022,127 @@ struct BootRecoveryStateMachineTests {
     }
     defer { defaults.removePersistentDomain(forName: suiteName) }
 
-    let fileURL = tmpDir.appendingPathComponent(BootRecoveryKeys.stateFileName)
-    let store = BootRecoveryAtomicFileStore(fileURL: fileURL, defaults: defaults)
+    let primaryURL = tmpDir
+      .appendingPathComponent("AppSupport", isDirectory: true)
+      .appendingPathComponent(BootRecoveryKeys.stateDirectoryName, isDirectory: true)
+      .appendingPathComponent(BootRecoveryKeys.stateFileName)
+    let fallbackURL = tmpDir
+      .appendingPathComponent("Caches", isDirectory: true)
+      .appendingPathComponent(BootRecoveryKeys.stateDirectoryName, isDirectory: true)
+      .appendingPathComponent(BootRecoveryKeys.stateFileName)
+    let store = BootRecoveryAtomicFileStore(
+      fileURL: primaryURL,
+      fallbackFileURL: fallbackURL,
+      defaults: defaults
+    )
     let clock = FakeClock()
 
-    // Launch 1 + foreground crash
+    // Backup restore case: neither file exists, but stale v2 data exists in UserDefaults (from iCloud backup).
+    let restoredFromBackup = BootRecoveryRecord(
+      recordRevision: 99,
+      launchToken: "backup-stale",
+      nativeAppVersion: builtinId.nativeAppVersion,
+      nativeBuildNumber: builtinId.nativeBuildNumber,
+      bundleIdentity: builtinId.bundleIdentity,
+      phase: .recoveryShown,
+      confirmedFailureCount: 2,
+      attemptSettled: true,
+      forcedRecovery: true,
+      lastOutcome: .settledForegroundHang,
+      lastUpdatedAtEpochMs: clock.epochMs
+    )
+    defaults.set(try JSONEncoder().encode(restoredFromBackup), forKey: BootRecoveryKeys.legacyFallbackStateDefaultsKey)
+    expect(store.loadRecord() == nil, "backup restore must NOT read v2 record from UserDefaults")
+
+    // Launch 1 + foreground intent writes both primary & fallback files and purges stale UserDefaults v2 key.
     let sm1 = makeMachine(persistence: store, clock: clock)
     _ = sm1.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
     _ = sm1.onForegroundIntent()
-    expect(FileManager.default.fileExists(atPath: fileURL.path), "state-v2.json written atomically")
+    expect(FileManager.default.fileExists(atPath: primaryURL.path), "primary state-v2.json written atomically")
+    expect(FileManager.default.fileExists(atPath: fallbackURL.path), "Caches fallback state-v2.json written atomically")
+    expect(
+      defaults.object(forKey: BootRecoveryKeys.legacyFallbackStateDefaultsKey) == nil,
+      "legacy UserDefaults v2 key purged on successful save and never rewritten"
+    )
 
-    // Write a newer fallback-only record (simulating file write blocked by lock/disk space).
+    // Write a newer fallback-only file record (simulating primary write blocked by lock/disk space).
     var newer = sm1.currentRecord
     newer.phase = .healthy
     newer.recordRevision += 1
-    defaults.set(try JSONEncoder().encode(newer), forKey: BootRecoveryKeys.fallbackStateDefaultsKey)
-    expect(store.loadRecord()?.phase == .healthy, "loadRecord selects higher-revision fallback over stale file")
+    try JSONEncoder().encode(newer).write(to: fallbackURL, options: [.atomic])
+    expect(store.loadRecord()?.phase == .healthy, "loadRecord selects higher-revision fallback file over stale primary")
 
-    // Also test same revision with newer timestamp (e.g. direct fallback update).
+    // Also test same revision with newer timestamp in fallback file.
     var newerTs = sm1.currentRecord
     newerTs.phase = .interrupted
     newerTs.lastUpdatedAtEpochMs += 5000
-    defaults.set(try JSONEncoder().encode(newerTs), forKey: BootRecoveryKeys.fallbackStateDefaultsKey)
+    try JSONEncoder().encode(newerTs).write(to: fallbackURL, options: [.atomic])
     expect(store.loadRecord()?.phase == .interrupted, "loadRecord selects newer timestamp when revisions match")
+
+    // Fallback-only write success: primary directory blocked by a regular file, fallback writable.
+    let blockedPrimaryParent = tmpDir.appendingPathComponent("BlockedPrimary")
+    try Data("blocker".utf8).write(to: blockedPrimaryParent)
+    let blockedPrimaryURL = blockedPrimaryParent.appendingPathComponent(BootRecoveryKeys.stateFileName)
+    let fallbackOnlyURL = tmpDir
+      .appendingPathComponent("FallbackOnlyCaches", isDirectory: true)
+      .appendingPathComponent(BootRecoveryKeys.stateFileName)
+    let fallbackOnlyStore = BootRecoveryAtomicFileStore(
+      fileURL: blockedPrimaryURL,
+      fallbackFileURL: fallbackOnlyURL,
+      defaults: defaults
+    )
+    var fallbackOnlyRecord = sm1.currentRecord
+    fallbackOnlyRecord.recordRevision = 50
+    fallbackOnlyRecord.phase = .backgroundReady
+    expect(fallbackOnlyStore.saveRecord(fallbackOnlyRecord), "saveRecord succeeds when only fallback file is writable")
+    expect(fallbackOnlyStore.loadRecord()?.recordRevision == 50, "loadRecord reads fallback-only saved record")
+    expect(
+      defaults.object(forKey: BootRecoveryKeys.legacyFallbackStateDefaultsKey) == nil,
+      "fallback-only save never writes v2 record to UserDefaults"
+    )
+
+    // Dual write failure: both existing primary & fallback records remain untouched and
+    // clearRecoveryAction() synchronize cannot flush any dirty v2 state.
+    let dualDir = tmpDir.appendingPathComponent("DualFail", isDirectory: true)
+    let dualPrimaryDir = dualDir.appendingPathComponent("Primary", isDirectory: true)
+    let dualFallbackDir = dualDir.appendingPathComponent("Caches", isDirectory: true)
+    let dualPrimaryURL = dualPrimaryDir.appendingPathComponent(BootRecoveryKeys.stateFileName)
+    let dualFallbackURL = dualFallbackDir.appendingPathComponent(BootRecoveryKeys.stateFileName)
+    let dualStore = BootRecoveryAtomicFileStore(
+      fileURL: dualPrimaryURL,
+      fallbackFileURL: dualFallbackURL,
+      defaults: defaults
+    )
+    var initialDual = sm1.currentRecord
+    initialDual.recordRevision = 10
+    initialDual.confirmedFailureCount = 2
+    initialDual.phase = .recoveryShown
+    expect(dualStore.saveRecord(initialDual), "seed initial dual records")
+
+    // Make both directories read-only so atomic temp-file creation fails in both locations.
+    try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dualPrimaryDir.path)
+    try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dualFallbackDir.path)
+    defer {
+      try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dualPrimaryDir.path)
+      try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dualFallbackDir.path)
+    }
+
+    var rejectedCandidate = initialDual
+    rejectedCandidate.recordRevision = 11
+    rejectedCandidate.confirmedFailureCount = 0
+    rejectedCandidate.phase = .interrupted
+    expect(!dualStore.saveRecord(rejectedCandidate), "dual write failure returns false")
+    dualStore.clearRecoveryAction() // must not flush any dirty v2 state via UserDefaults.synchronize()
+    let reloadedAfterDualFail = dualStore.loadRecord()
+    expect(
+      reloadedAfterDualFail?.recordRevision == 10 &&
+        reloadedAfterDualFail?.confirmedFailureCount == 2 &&
+        reloadedAfterDualFail?.phase == .recoveryShown,
+      "both existing on-disk records remain intact after dual write failure"
+    )
+    let primaryRaw = try JSONDecoder().decode(BootRecoveryRecord.self, from: Data(contentsOf: dualPrimaryURL))
+    let fallbackRaw = try JSONDecoder().decode(BootRecoveryRecord.self, from: Data(contentsOf: dualFallbackURL))
+    expect(primaryRaw.recordRevision == 10 && fallbackRaw.recordRevision == 10, "neither primary nor fallback mutated on dual failure")
   }
 
   // 26. P1-1: After onRecoveryUserAction succeeds, the same process stays in recovery
@@ -1318,11 +1435,16 @@ struct BootRecoveryStateMachineTests {
   // 31. P3-1 & P3-3: Atomic file store excludes ledger dir/file from backup, and failed initial
   // persist keeps hasSyncedLegacyMirror == false so stale UserDefaults values cannot trigger forced recovery.
   private static func testAtomicFileStoreBackupExclusionAndFailedPersistBlocksLegacyMirrorSync() throws {
-    // P3-1: isExcludedFromBackup set on both directory and state-v2.json
-    let tmpDir = FileManager.default.temporaryDirectory
+    // P3-1: isExcludedFromBackup set on both primary & Caches fallback directories and files
+    let tmpRoot = FileManager.default.temporaryDirectory
       .appendingPathComponent("BootRecoveryBackupExcl-\(UUID().uuidString)", isDirectory: true)
+    let tmpDir = tmpRoot
+      .appendingPathComponent("AppSupport", isDirectory: true)
       .appendingPathComponent(BootRecoveryKeys.stateDirectoryName, isDirectory: true)
-    defer { try? FileManager.default.removeItem(at: tmpDir.deletingLastPathComponent()) }
+    let tmpFallbackDir = tmpRoot
+      .appendingPathComponent("Caches", isDirectory: true)
+      .appendingPathComponent(BootRecoveryKeys.stateDirectoryName, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tmpRoot) }
     let suiteName = "so.onekey.bootrecovery.backup.\(UUID().uuidString)"
     guard let defaults = UserDefaults(suiteName: suiteName) else {
       preconditionFailure("Unable to create isolated UserDefaults suite")
@@ -1330,15 +1452,25 @@ struct BootRecoveryStateMachineTests {
     defer { defaults.removePersistentDomain(forName: suiteName) }
 
     let fileURL = tmpDir.appendingPathComponent(BootRecoveryKeys.stateFileName)
-    let store = BootRecoveryAtomicFileStore(fileURL: fileURL, defaults: defaults)
+    let fallbackURL = tmpFallbackDir.appendingPathComponent(BootRecoveryKeys.stateFileName)
+    let store = BootRecoveryAtomicFileStore(
+      fileURL: fileURL,
+      fallbackFileURL: fallbackURL,
+      defaults: defaults
+    )
     let clock = FakeClock()
     let sm = makeMachine(persistence: store, clock: clock)
     _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
 
     let dirValues = try tmpDir.resourceValues(forKeys: [.isExcludedFromBackupKey])
     let fileValues = try fileURL.resourceValues(forKeys: [.isExcludedFromBackupKey])
-    expect(dirValues.isExcludedFromBackup == true, "OneKeyBootRecovery directory excluded from backup")
-    expect(fileValues.isExcludedFromBackup == true, "state-v2.json excluded from backup")
+    let fallbackDirValues = try tmpFallbackDir.resourceValues(forKeys: [.isExcludedFromBackupKey])
+    let fallbackFileValues = try fallbackURL.resourceValues(forKeys: [.isExcludedFromBackupKey])
+    expect(dirValues.isExcludedFromBackup == true, "primary OneKeyBootRecovery directory excluded from backup")
+    expect(fileValues.isExcludedFromBackup == true, "primary state-v2.json excluded from backup")
+    expect(fallbackDirValues.isExcludedFromBackup == true, "fallback Caches OneKeyBootRecovery directory excluded from backup")
+    expect(fallbackFileValues.isExcludedFromBackup == true, "fallback Caches state-v2.json excluded from backup")
+    expect(defaults.object(forKey: BootRecoveryKeys.legacyFallbackStateDefaultsKey) == nil, "no v2 state written to UserDefaults")
 
     // P3-3: failed initial persist leaves hasSyncedLegacyMirror == false until a persist succeeds.
     let failingStore = InMemoryPersistence()
@@ -1785,11 +1917,15 @@ struct BootRecoveryStateMachineTests {
       _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
       expect(sm.onForegroundIntent() == .showRecovery(reason: "threshold_reached"), "save-fail: recovery shown")
 
+      store.recoveryAction = BootRecoveryUserAction.autoRepair.rawValue
       store.saveRecordShouldSucceed = false
       store.operationLog.removeAll()
       expect(!sm.onRecoveryUserAction(.tryAgain), "save-fail: returns false when saveRecord fails")
       expect(pendingEpochCleared && clearCalls == 1, "save-fail: epoch cleanup ran first")
-      expect(store.recoveryAction == nil, "save-fail: recoveryAction rolled back")
+      expect(
+        store.recoveryAction == BootRecoveryUserAction.autoRepair.rawValue,
+        "save-fail: restores pre-existing recoveryAction instead of clearing it"
+      )
       expect(sm.currentRecord.phase == .recoveryShown, "save-fail: phase rolled back to recoveryShown")
       expect(!sm.recoveryCompletedAwaitingRestart, "save-fail: awaiting restart rolled back")
 
@@ -1809,6 +1945,353 @@ struct BootRecoveryStateMachineTests {
       expect(store.recoveryAction == "try_again", "save-fail retry: recoveryAction persisted")
       expect(sm.currentRecord.confirmedFailureCount == 0, "save-fail retry: count reset to 0")
       expect(sm.recoveryCompletedAwaitingRestart, "save-fail retry: awaiting restart")
+    }
+  }
+
+  // 35. Same-bundle host reload from .healthy / .backgroundReady re-arms the runtime
+  //     generation boundary in both foreground-active and offscreen states while preserving
+  //     confirmedFailureCount and forcedRecovery.
+  private static func testSameBundleReloadReArmsHealthyAndBackgroundReadyActiveAndOffscreen() {
+    // Subcase A: Active reload from .healthy -> .foregroundBooting with fresh hang timer & crash accounting.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted(identity: builtinId)
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      _ = sm.onMainUIReady(generation: sm.runtimeGeneration, hasJSLayout: true, hasNativeWindowSurface: true, source: "TabNavigator")
+      clock.advance(5.0)
+      expect(sm.evaluateTimers() == .becameHealthy, "healthy-active-reload: reached healthy")
+
+      let genBefore = sm.runtimeGeneration
+      sm.onHostStarted(identity: builtinId) // same-bundle reload while active
+      expect(sm.runtimeGeneration == genBefore + 1, "healthy-active-reload: generation incremented")
+      expect(sm.currentRecord.phase == .foregroundBooting, "healthy-active-reload: re-armed to foregroundBooting")
+      expect(!sm.currentRecord.attemptSettled, "healthy-active-reload: attemptSettled reset to false")
+      expect(store.record?.phase == .foregroundBooting, "healthy-active-reload: persisted foregroundBooting")
+
+      // If reloaded host hangs for 25s, hang timer MUST fire and increment count.
+      clock.advance(25.0)
+      expect(
+        sm.evaluateTimers() == .foregroundHangDetected(confirmedFailureCount: 1),
+        "healthy-active-reload: reloaded host hangs and counts +1"
+      )
+    }
+
+    // Subcase B: Active reload from .healthy followed by immediate abnormal crash settles +1 on next launch.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted(identity: builtinId)
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      _ = sm.onMainUIReady(generation: sm.runtimeGeneration, hasJSLayout: true, hasNativeWindowSurface: true, source: "TabNavigator")
+      clock.advance(5.0)
+      expect(sm.evaluateTimers() == .becameHealthy, "healthy-crash-reload: reached healthy")
+      sm.onHostStarted(identity: builtinId)
+      expect(sm.currentRecord.phase == .foregroundBooting && !sm.currentRecord.attemptSettled, "healthy-crash-reload: armed")
+
+      let smNext = makeMachine(persistence: store, clock: clock)
+      let launch = smNext.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      expect(launch.record.confirmedFailureCount == 1, "healthy-crash-reload: abnormal exit after reload counts +1")
+      expect(launch.record.lastOutcome == .settledForegroundAbnormalExit, "healthy-crash-reload: settled as foreground abnormal exit")
+    }
+
+    // Subcase C: Offscreen reload from .healthy and .backgroundReady -> .initializing preserving count & forcedRecovery.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      store.record = BootRecoveryRecord(
+        launchToken: "seed-1",
+        nativeAppVersion: builtinId.nativeAppVersion,
+        nativeBuildNumber: builtinId.nativeBuildNumber,
+        bundleIdentity: builtinId.bundleIdentity,
+        phase: .interrupted,
+        confirmedFailureCount: 1,
+        attemptSettled: true,
+        forcedRecovery: false,
+        lastOutcome: .settledInterrupted,
+        lastUpdatedAtEpochMs: clock.epochMs
+      )
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted(identity: builtinId)
+      sm.onBackgroundRuntimeReady(source: "main")
+      sm.onBackgroundRuntimeReady(source: "bg")
+      expect(sm.currentRecord.phase == .backgroundReady, "offscreen-reload: reached backgroundReady")
+      expect(sm.currentRecord.confirmedFailureCount == 1, "offscreen-reload: count preserved at 1")
+
+      // Same-bundle offscreen reload re-arms to .initializing while preserving count=1.
+      sm.onHostStarted(identity: builtinId)
+      expect(sm.currentRecord.phase == .initializing, "offscreen-reload: backgroundReady -> initializing")
+      expect(!sm.currentRecord.attemptSettled, "offscreen-reload: attemptSettled reset to false")
+      expect(sm.currentRecord.confirmedFailureCount == 1, "offscreen-reload: count preserved")
+
+      // Confirmed native crash during reloaded offscreen init settles +1 -> threshold=2!
+      let smNext = makeMachine(persistence: store, clock: clock)
+      let launch = smNext.onProcessLaunch(identity: builtinId, crashEvidence: .confirmedNativeCrash, isHarnessMode: false)
+      expect(launch.record.confirmedFailureCount == 2, "offscreen-reload: early crash after reload counts +1 to 2")
+      expect(launch.shouldLatchRecoveryGate, "offscreen-reload: reaches threshold and latches recovery")
+    }
+  }
+
+  // 36. Legacy OTA offscreen markBootSuccess persists .backgroundReady neutral phase
+  //     (preserving confirmedFailureCount & forcedRecovery), respects scene-init deferral,
+  //     rejects stale generations, and prevents background crashes from rolling back OTA.
+  private static func testLegacyOffscreenNeutralPhaseSceneInitDeferAndCrashAccounting() {
+    // Subcase A: Offscreen legacy markBootSuccess on OTA with 1 prior failure persists .backgroundReady;
+    // subsequent confirmed background crash settles +0 and does NOT roll back OTA.
+    do {
+      let store = InMemoryPersistence()
+      let ota = MockOtaAdapter()
+      let clock = FakeClock()
+      store.record = BootRecoveryRecord(
+        launchToken: "ota-fail-1",
+        nativeAppVersion: otaId.nativeAppVersion,
+        nativeBuildNumber: otaId.nativeBuildNumber,
+        bundleIdentity: otaId.bundleIdentity,
+        phase: .interrupted,
+        confirmedFailureCount: 1,
+        attemptSettled: true,
+        forcedRecovery: false,
+        lastOutcome: .settledForegroundAbnormalExit,
+        lastUpdatedAtEpochMs: clock.epochMs
+      )
+      let sm = makeMachine(persistence: store, ota: ota, clock: clock)
+      _ = sm.onProcessLaunch(identity: otaId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted(identity: otaId)
+      expect(sm.currentRecord.phase == .initializing, "legacy-ota-neutral: starts in initializing")
+
+      let activeAccepted = sm.onLegacyMarkBootSuccessObserved(
+        hasValidLayoutSurface: false,
+        observedGeneration: sm.runtimeGeneration
+      )
+      expect(!activeAccepted, "legacy-ota-neutral: offscreen does not start active stability window")
+      expect(sm.currentRecord.phase == .backgroundReady, "legacy-ota-neutral: persisted backgroundReady neutral phase")
+      expect(store.record?.phase == .backgroundReady, "legacy-ota-neutral: backgroundReady persisted to store")
+      expect(sm.currentRecord.confirmedFailureCount == 1, "legacy-ota-neutral: preserves confirmedFailureCount")
+      expect(store.legacyFailCount >= 1, "legacy-ota-neutral: keeps compatibility mirror >= 1")
+
+      // Later background crash with confirmed Sentry evidence must settle +0 and NOT roll back OTA.
+      let smNext = makeMachine(persistence: store, ota: ota, clock: clock)
+      let launch = smNext.onProcessLaunch(identity: otaId, crashEvidence: .confirmedNativeCrash, isHarnessMode: false)
+      expect(launch.record.confirmedFailureCount == 1, "legacy-ota-neutral: background crash settles +0")
+      expect(launch.record.lastOutcome == .settledBackgroundNeutral, "legacy-ota-neutral: neutral outcome")
+      expect(launch.rolledBackOtaBundleVersion == nil && ota.clearCalls == 0, "legacy-ota-neutral: OTA NOT rolled back")
+    }
+
+    // Subcase B: Scene-surface init defers legacy .initializing -> .backgroundReady until end checkpoint;
+    // stale generation rejected during .initializing.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: otaId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted(identity: otaId)
+
+      // Stale generation must NOT transition to backgroundReady.
+      let staleGen = sm.runtimeGeneration
+      sm.onHostStarted(identity: otaId)
+      _ = sm.onLegacyMarkBootSuccessObserved(hasValidLayoutSurface: false, observedGeneration: staleGen)
+      expect(sm.currentRecord.phase == .initializing, "legacy-scene-defer: stale generation keeps initializing")
+
+      // During scene surface init, legacy completion defers transition until end checkpoint.
+      sm.onBeginSceneSurfaceInitialization()
+      _ = sm.onLegacyMarkBootSuccessObserved(hasValidLayoutSurface: false, observedGeneration: sm.runtimeGeneration)
+      expect(sm.currentRecord.phase == .initializing, "legacy-scene-defer: stays initializing while scene surface init active")
+      sm.onEndSceneSurfaceInitialization()
+      expect(sm.currentRecord.phase == .backgroundReady, "legacy-scene-defer: transitions to backgroundReady after scene surface init ends")
+      expect(store.record?.phase == .backgroundReady, "legacy-scene-defer: persisted backgroundReady on end")
+    }
+  }
+
+  // 37. Deferred Quick Fix (`auto_repair`) cold-start OTA cleanup is authorized by the
+  //     backup-excluded ledger's durable `.userAutoRepair` / `.autoRepairOtaCleanupFailed`
+  //     outcome (single `loadRecord`), runs BEFORE identity resolution, runs even if BG
+  //     already consumed prefs action, ignores prefs-only backup restore, runs only ONCE
+  //     across repeated Travel Mode launches, latches/retries on failure, and bypasses harness.
+  private static func testDeferredAutoRepairColdStartCleanupOrderingFailureRetryAndHarnessIsolation() {
+    // Subcase A: Durable `.userAutoRepair` runs cleanup BEFORE resolveIdentity (single loadRecord),
+    // and repeated Travel Mode launches (where prefs action stays set) only run cleanup ONCE.
+    do {
+      let store = InMemoryPersistence()
+      let ota = MockOtaAdapter()
+      let clock = FakeClock()
+      var activeOtaPresent = true
+      var order: [String] = []
+      ota.onDeferredCleanup = {
+        order.append("deferredCleanup")
+        activeOtaPresent = false
+      }
+      store.recoveryAction = BootRecoveryUserAction.autoRepair.rawValue
+      store.record = BootRecoveryRecord(
+        launchToken: "prev-ota-repair",
+        nativeAppVersion: otaId.nativeAppVersion,
+        nativeBuildNumber: otaId.nativeBuildNumber,
+        bundleIdentity: otaId.bundleIdentity,
+        phase: .interrupted,
+        confirmedFailureCount: 0,
+        attemptSettled: true,
+        forcedRecovery: false,
+        lastOutcome: .userAutoRepair,
+        lastUpdatedAtEpochMs: clock.epochMs
+      )
+
+      let sm = makeMachine(persistence: store, ota: ota, clock: clock)
+      let launch = sm.onProcessLaunch(
+        resolveIdentity: {
+          order.append("resolveIdentity:\(activeOtaPresent ? "ota" : "builtin")")
+          return activeOtaPresent ? otaId : builtinId
+        },
+        crashEvidence: .noNativeCrash,
+        isHarnessMode: false
+      )
+      expect(store.loadCount == 1, "deferred-repair: loads durable ledger once")
+      expect(order == ["deferredCleanup", "resolveIdentity:builtin"], "deferred-repair: cleanup runs BEFORE identity resolution")
+      expect(!launch.shouldLatchRecoveryGate, "deferred-repair: boots cleanly on builtin")
+      expect(launch.record.bundleIdentity == builtinId.bundleIdentity, "deferred-repair: resolved builtin identity")
+      expect(store.recoveryAction == BootRecoveryUserAction.autoRepair.rawValue, "deferred-repair: prefs intent preserved for BG JS")
+
+      // Travel Mode BG deferral across multiple launches: prefs action remains set, but native cleanup runs ONLY ONCE.
+      for _ in 1...2 {
+        let smTravel = makeMachine(persistence: store, ota: ota, clock: clock)
+        let travelLaunch = smTravel.onProcessLaunch(
+          resolveIdentity: { builtinId },
+          crashEvidence: .noNativeCrash,
+          isHarnessMode: false
+        )
+        expect(!travelLaunch.shouldLatchRecoveryGate, "deferred-repair travel-defer: proceeds cleanly")
+      }
+      expect(ota.deferredCleanupCalls == 1, "deferred-repair travel-defer: native cleanup runs only once across launches")
+      expect(store.recoveryAction == BootRecoveryUserAction.autoRepair.rawValue, "deferred-repair travel-defer: prefs intent untouched")
+    }
+
+    // Subcase B: Live BG already consumed UserDefaults `recoveryAction` before cold launch ->
+    // durable `.userAutoRepair` ledger STILL authorizes and executes native OTA cleanup.
+    do {
+      let store = InMemoryPersistence()
+      let ota = MockOtaAdapter()
+      let clock = FakeClock()
+      store.recoveryAction = nil // already consumed by live BG
+      store.record = BootRecoveryRecord(
+        launchToken: "bg-consumed-prefs",
+        nativeAppVersion: otaId.nativeAppVersion,
+        nativeBuildNumber: otaId.nativeBuildNumber,
+        bundleIdentity: otaId.bundleIdentity,
+        phase: .interrupted,
+        confirmedFailureCount: 0,
+        attemptSettled: true,
+        forcedRecovery: false,
+        lastOutcome: .userAutoRepair,
+        lastUpdatedAtEpochMs: clock.epochMs
+      )
+      let sm = makeMachine(persistence: store, ota: ota, clock: clock)
+      let launch = sm.onProcessLaunch(
+        resolveIdentity: { ota.deferredCleanupCalls > 0 ? builtinId : otaId },
+        crashEvidence: .noNativeCrash,
+        isHarnessMode: false
+      )
+      expect(ota.deferredCleanupCalls == 1, "bg-consumed-prefs: durable ledger still runs native OTA cleanup")
+      expect(!launch.shouldLatchRecoveryGate && launch.record.bundleIdentity == builtinId.bundleIdentity, "bg-consumed-prefs: boots on builtin")
+    }
+
+    // Subcase C: Prefs-only `auto_repair` (e.g. iOS backup restore with no backup-excluded ledger)
+    // must NOT trigger native OTA cleanup.
+    do {
+      let store = InMemoryPersistence()
+      let ota = MockOtaAdapter()
+      let clock = FakeClock()
+      store.recoveryAction = BootRecoveryUserAction.autoRepair.rawValue
+      store.record = nil
+      let sm = makeMachine(persistence: store, ota: ota, clock: clock)
+      let launch = sm.onProcessLaunch(
+        resolveIdentity: { otaId },
+        crashEvidence: .noNativeCrash,
+        isHarnessMode: false
+      )
+      expect(ota.deferredCleanupCalls == 0, "prefs-only-backup: must NOT trigger native OTA cleanup")
+      expect(!launch.shouldLatchRecoveryGate && launch.record.bundleIdentity == otaId.bundleIdentity, "prefs-only-backup: preserves active OTA")
+    }
+
+    // Subcase D: Cleanup failure latches recovery with `.autoRepairOtaCleanupFailed` and recovers on retry.
+    do {
+      let store = InMemoryPersistence()
+      let ota = MockOtaAdapter()
+      let clock = FakeClock()
+      ota.deferredCleanupShouldSucceed = false
+      store.recoveryAction = BootRecoveryUserAction.autoRepair.rawValue
+      store.record = BootRecoveryRecord(
+        launchToken: "prev-repair-fail",
+        nativeAppVersion: otaId.nativeAppVersion,
+        nativeBuildNumber: otaId.nativeBuildNumber,
+        bundleIdentity: otaId.bundleIdentity,
+        phase: .interrupted,
+        confirmedFailureCount: 0,
+        attemptSettled: true,
+        forcedRecovery: false,
+        lastOutcome: .userAutoRepair,
+        lastUpdatedAtEpochMs: clock.epochMs
+      )
+
+      let smFail = makeMachine(persistence: store, ota: ota, clock: clock)
+      let failLaunch = smFail.onProcessLaunch(
+        resolveIdentity: { otaId },
+        crashEvidence: .noNativeCrash,
+        isHarnessMode: false
+      )
+      expect(failLaunch.shouldLatchRecoveryGate, "deferred-repair-fail: latches recovery gate before host")
+      expect(failLaunch.record.lastOutcome == .autoRepairOtaCleanupFailed, "deferred-repair-fail: persists cleanupFailed outcome")
+      expect(
+        smFail.onForegroundIntent() == .showRecovery(reason: "deferred_auto_repair_failed"),
+        "deferred-repair-fail: foreground shows recovery with deferred_auto_repair_failed"
+      )
+
+      // Next cold launch sees durable `.autoRepairOtaCleanupFailed`, retries cleanup, and boots cleanly on builtin.
+      ota.deferredCleanupShouldSucceed = true
+      let smRetry = makeMachine(persistence: store, ota: ota, clock: clock)
+      let retryLaunch = smRetry.onProcessLaunch(
+        resolveIdentity: { builtinId },
+        crashEvidence: .noNativeCrash,
+        isHarnessMode: false
+      )
+      expect(ota.deferredCleanupCalls == 2, "deferred-repair-retry: retried from durable cleanupFailed outcome")
+      expect(!retryLaunch.shouldLatchRecoveryGate, "deferred-repair-retry: succeeds and unlatches recovery")
+      expect(retryLaunch.record.bundleIdentity == builtinId.bundleIdentity, "deferred-repair-retry: switched to builtin")
+    }
+
+    // Subcase E: Harness mode bypasses ledger load & deferred repair, preserving production intent and ledger.
+    do {
+      let store = InMemoryPersistence()
+      let ota = MockOtaAdapter()
+      let clock = FakeClock()
+      store.recoveryAction = BootRecoveryUserAction.autoRepair.rawValue
+      let prodRecord = BootRecoveryRecord(
+        recordRevision: 7,
+        launchToken: "prod-ledger",
+        nativeAppVersion: otaId.nativeAppVersion,
+        nativeBuildNumber: otaId.nativeBuildNumber,
+        bundleIdentity: otaId.bundleIdentity,
+        phase: .interrupted,
+        confirmedFailureCount: 1,
+        attemptSettled: true,
+        forcedRecovery: false,
+        lastOutcome: .userAutoRepair,
+        lastUpdatedAtEpochMs: clock.epochMs
+      )
+      store.record = prodRecord
+
+      let smHarness = makeMachine(persistence: store, ota: ota, clock: clock)
+      let harnessLaunch = smHarness.onProcessLaunch(
+        resolveIdentity: { otaId },
+        crashEvidence: .confirmedNativeCrash,
+        isHarnessMode: true
+      )
+      expect(!harnessLaunch.shouldLatchRecoveryGate, "deferred-repair-harness: harness proceeds normally")
+      expect(store.loadCount == 0 && ota.deferredCleanupCalls == 0, "deferred-repair-harness: skips loadRecord & cleanup")
+      expect(store.recoveryAction == BootRecoveryUserAction.autoRepair.rawValue, "deferred-repair-harness: preserves production intent")
+      expect(store.record == prodRecord && store.saveCount == 0, "deferred-repair-harness: production ledger untouched")
     }
   }
 }

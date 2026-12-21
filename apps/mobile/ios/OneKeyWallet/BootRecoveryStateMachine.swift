@@ -27,6 +27,7 @@ enum BootRecoveryLastOutcome: String, Codable, Equatable, Sendable {
   case settledRecoveryShown
   case rolledBackOta
   case otaRollbackFailedFallback
+  case autoRepairOtaCleanupFailed
   case userTryAgain
   case userAutoRepair
   case identityReset
@@ -225,36 +226,58 @@ protocol BootRecoveryPersistence: AnyObject {
   func readLegacyFailCount() -> Int
   func readLegacyAppVersion() -> String
   func writeLegacyMirror(failCount: Int, appVersion: String)
+  func readRecoveryAction() -> String?
   @discardableResult
   func writeRecoveryAction(_ action: String) -> Bool
   func clearRecoveryAction()
 }
 
 extension BootRecoveryPersistence {
+  func readRecoveryAction() -> String? { nil }
   func clearRecoveryAction() {}
 }
 
 protocol BootRecoveryOtaRollbackAdapter: AnyObject {
   func persistFailedOtaTarget(appVersion: String, bundleVersion: String) -> Bool
   func clearActiveOtaBundle() -> Bool
+  func performDeferredAutoRepairOtaCleanup() -> Bool
 }
 
-/// Atomic file-backed persistence with UserDefaults fallback and freshest-record selection.
+extension BootRecoveryOtaRollbackAdapter {
+  func performDeferredAutoRepairOtaCleanup() -> Bool {
+    clearActiveOtaBundle()
+  }
+}
+
+/// Atomic file-backed persistence with a backup-excluded Library/Caches fallback file
+/// and freshest-record selection. Never writes or reads v2 state from UserDefaults so
+/// iOS device backups cannot restore stale v2 ledgers and failed saves leave both
+/// existing on-disk records untouched.
 final class BootRecoveryAtomicFileStore: BootRecoveryPersistence {
   private let fileURL: URL
+  private let fallbackFileURL: URL
   private let defaults: UserDefaults
-  private let fallbackDefaultsKey: String
+  private let legacyFallbackDefaultsKey: String
+  private let log: (String) -> Void
   private let encoder: JSONEncoder
   private let decoder: JSONDecoder
 
   init(
     fileURL: URL,
+    fallbackFileURL: URL? = nil,
     defaults: UserDefaults = .standard,
-    fallbackDefaultsKey: String = BootRecoveryKeys.fallbackStateDefaultsKey
+    legacyFallbackDefaultsKey: String = BootRecoveryKeys.legacyFallbackStateDefaultsKey,
+    log: @escaping (String) -> Void = { _ in }
   ) {
     self.fileURL = fileURL
+    self.fallbackFileURL =
+      fallbackFileURL
+      ?? fileURL
+        .deletingLastPathComponent()
+        .appendingPathComponent("fallback-\(fileURL.lastPathComponent)", isDirectory: false)
     self.defaults = defaults
-    self.fallbackDefaultsKey = fallbackDefaultsKey
+    self.legacyFallbackDefaultsKey = legacyFallbackDefaultsKey
+    self.log = log
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
     self.encoder = encoder
@@ -270,28 +293,97 @@ final class BootRecoveryAtomicFileStore: BootRecoveryPersistence {
       .appendingPathComponent(BootRecoveryKeys.stateFileName, isDirectory: false)
   }
 
-  func loadRecord() -> BootRecoveryRecord? {
-    let primary: BootRecoveryRecord? = {
-      guard
-        let data = try? Data(contentsOf: fileURL),
-        let decoded = try? decoder.decode(BootRecoveryRecord.self, from: data),
-        decoded.schemaVersion == BootRecoveryRecord.currentSchemaVersion
-      else {
-        return nil
-      }
-      return decoded
-    }()
+  static func defaultFallbackFileURL(fileManager: FileManager = .default) -> URL {
+    let baseDir =
+      fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first
+      ?? fileManager.temporaryDirectory
+    return baseDir
+      .appendingPathComponent(BootRecoveryKeys.stateDirectoryName, isDirectory: true)
+      .appendingPathComponent(BootRecoveryKeys.stateFileName, isDirectory: false)
+  }
 
-    let fallback: BootRecoveryRecord? = {
-      guard
-        let data = defaults.data(forKey: fallbackDefaultsKey),
-        let decoded = try? decoder.decode(BootRecoveryRecord.self, from: data),
-        decoded.schemaVersion == BootRecoveryRecord.currentSchemaVersion
-      else {
-        return nil
+  private func readAtomicRecord(from url: URL) -> BootRecoveryRecord? {
+    guard
+      let data = try? Data(contentsOf: url),
+      let decoded = try? decoder.decode(BootRecoveryRecord.self, from: data),
+      decoded.schemaVersion == BootRecoveryRecord.currentSchemaVersion
+    else {
+      return nil
+    }
+    return decoded
+  }
+
+  private func writeAtomicRecord(
+    _ data: Data,
+    to url: URL,
+    requireBackupExclusion: Bool
+  ) -> Bool {
+    let fm = FileManager.default
+    var parentDir = url.deletingLastPathComponent()
+    do {
+      if !fm.fileExists(atPath: parentDir.path) {
+        #if os(iOS)
+        try fm.createDirectory(
+          at: parentDir,
+          withIntermediateDirectories: true,
+          attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+        )
+        #else
+        try fm.createDirectory(at: parentDir, withIntermediateDirectories: true)
+        #endif
+      } else {
+        #if os(iOS)
+        try? fm.setAttributes(
+          [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+          ofItemAtPath: parentDir.path
+        )
+        #endif
       }
-      return decoded
-    }()
+      var excludeBackup = URLResourceValues()
+      excludeBackup.isExcludedFromBackup = true
+      if requireBackupExclusion {
+        do {
+          try parentDir.setResourceValues(excludeBackup)
+        } catch {
+          log("atomic_store_primary_backup_exclusion_failed: stage=parent_dir")
+          return false
+        }
+      } else {
+        try? parentDir.setResourceValues(excludeBackup)
+      }
+      #if os(iOS)
+      try data.write(
+        to: url,
+        options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+      )
+      #else
+      try data.write(to: url, options: [.atomic])
+      #endif
+      var fileURLForBackup = url
+      if requireBackupExclusion {
+        do {
+          try fileURLForBackup.setResourceValues(excludeBackup)
+        } catch {
+          // parentDir is already excluded from backup (covering children) and the atomic write
+          // already succeeded; log diagnostics without reporting a false write failure.
+          log("atomic_store_primary_backup_exclusion_failed: stage=file")
+        }
+      } else {
+        try? fileURLForBackup.setResourceValues(excludeBackup)
+      }
+      if let handle = try? FileHandle(forReadingFrom: url) {
+        _ = fsync(handle.fileDescriptor)
+        try? handle.close()
+      }
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  func loadRecord() -> BootRecoveryRecord? {
+    let primary = readAtomicRecord(from: fileURL)
+    let fallback = readAtomicRecord(from: fallbackFileURL)
 
     switch (primary, fallback) {
     case (nil, nil):
@@ -316,53 +408,13 @@ final class BootRecoveryAtomicFileStore: BootRecoveryPersistence {
     guard let data = try? encoder.encode(record) else {
       return false
     }
-    var filePersisted = false
-    let fm = FileManager.default
-    var parentDir = fileURL.deletingLastPathComponent()
-    do {
-      if !fm.fileExists(atPath: parentDir.path) {
-        #if os(iOS)
-        try fm.createDirectory(
-          at: parentDir,
-          withIntermediateDirectories: true,
-          attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
-        )
-        #else
-        try fm.createDirectory(at: parentDir, withIntermediateDirectories: true)
-        #endif
-      } else {
-        #if os(iOS)
-        try? fm.setAttributes(
-          [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
-          ofItemAtPath: parentDir.path
-        )
-        #endif
-      }
-      var excludeBackup = URLResourceValues()
-      excludeBackup.isExcludedFromBackup = true
-      try? parentDir.setResourceValues(excludeBackup)
-      #if os(iOS)
-      try data.write(
-        to: fileURL,
-        options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
-      )
-      #else
-      try data.write(to: fileURL, options: [.atomic])
-      #endif
-      var fileURLForBackup = fileURL
-      try? fileURLForBackup.setResourceValues(excludeBackup)
-      if let handle = try? FileHandle(forReadingFrom: fileURL) {
-        _ = fsync(handle.fileDescriptor)
-        try? handle.close()
-      }
-      filePersisted = true
-    } catch {
-      filePersisted = false
+    let primaryPersisted = writeAtomicRecord(data, to: fileURL, requireBackupExclusion: true)
+    let fallbackPersisted = writeAtomicRecord(data, to: fallbackFileURL, requireBackupExclusion: false)
+    if (primaryPersisted || fallbackPersisted) && defaults.object(forKey: legacyFallbackDefaultsKey) != nil {
+      defaults.removeObject(forKey: legacyFallbackDefaultsKey)
+      defaults.synchronize()
     }
-
-    defaults.set(data, forKey: fallbackDefaultsKey)
-    let defaultsSynced = defaults.synchronize() && defaults.data(forKey: fallbackDefaultsKey) == data
-    return filePersisted || defaultsSynced
+    return primaryPersisted || fallbackPersisted
   }
 
   func readLegacyFailCount() -> Int {
@@ -381,10 +433,24 @@ final class BootRecoveryAtomicFileStore: BootRecoveryPersistence {
     defaults.synchronize()
   }
 
+  func readRecoveryAction() -> String? {
+    defaults.string(forKey: BootRecoveryKeys.recoveryAction)
+  }
+
   @discardableResult
   func writeRecoveryAction(_ action: String) -> Bool {
+    let previousValue = defaults.object(forKey: BootRecoveryKeys.recoveryAction)
     defaults.set(action, forKey: BootRecoveryKeys.recoveryAction)
-    return defaults.synchronize() && defaults.string(forKey: BootRecoveryKeys.recoveryAction) == action
+    if defaults.synchronize() && defaults.string(forKey: BootRecoveryKeys.recoveryAction) == action {
+      return true
+    }
+    if let previousValue {
+      defaults.set(previousValue, forKey: BootRecoveryKeys.recoveryAction)
+    } else {
+      defaults.removeObject(forKey: BootRecoveryKeys.recoveryAction)
+    }
+    defaults.synchronize()
+    return false
   }
 
   func clearRecoveryAction() {
@@ -499,7 +565,19 @@ final class BootRecoveryStateMachine {
     crashEvidence: PreviousCrashEvidence,
     isHarnessMode: Bool
   ) -> BootRecoveryLaunchResult {
-    self.currentIdentity = identity
+    onProcessLaunch(
+      resolveIdentity: { identity },
+      crashEvidence: crashEvidence,
+      isHarnessMode: isHarnessMode
+    )
+  }
+
+  @discardableResult
+  func onProcessLaunch(
+    resolveIdentity: () -> BootRecoveryIdentity,
+    crashEvidence: PreviousCrashEvidence,
+    isHarnessMode: Bool
+  ) -> BootRecoveryLaunchResult {
     self.isHarnessMode = isHarnessMode
     self.recoveryCompletedAwaitingRestart = false
     self.hostStarted = false
@@ -523,7 +601,10 @@ final class BootRecoveryStateMachine {
     let nowMs = nowEpochMs()
 
     if isHarnessMode {
-      // Strictly isolate harness runs: never read-settle or overwrite production ledger.
+      let identity = resolveIdentity()
+      self.currentIdentity = identity
+      // Strictly isolate harness runs: never consume production recovery intent,
+      // never perform deferred OTA cleanup, and never read-settle or overwrite production ledger.
       recoveryGateLatched = false
       recoveryGateResolved = true
       currentRecord = BootRecoveryRecord(
@@ -540,14 +621,64 @@ final class BootRecoveryStateMachine {
         lastOutcome: .none,
         lastUpdatedAtEpochMs: nowMs
       )
-      log("launch harness_bypass: production ledger untouched")
+      log("launch harness_bypass: production ledger and recovery intent untouched")
       return BootRecoveryLaunchResult(
         record: currentRecord,
         shouldLatchRecoveryGate: false
       )
     }
 
+    // Load the backup-excluded native ledger ONCE after harness bypass.
+    // Authorize deferred Quick Fix (`auto_repair`) OTA cleanup strictly from the durable
+    // native ledger's `lastOutcome` (.userAutoRepair or .autoRepairOtaCleanupFailed), NOT
+    // from UserDefaults `onekey_recovery_action`:
+    //   - Still runs even if a live BG runtime already consumed the UserDefaults action.
+    //   - Never triggered by a prefs-only iOS backup restore (ledger is backup-excluded).
+    //   - Runs only once even when Travel Mode defers BG consumption of UserDefaults,
+    //     because normal settlement below advances `lastOutcome` away from `.userAutoRepair`.
     let previous = persistence.loadRecord()
+    let needsDeferredAutoRepairCleanup =
+      previous?.lastOutcome == .userAutoRepair ||
+      previous?.lastOutcome == .autoRepairOtaCleanupFailed
+
+    if needsDeferredAutoRepairCleanup {
+      let cleanupOk = otaAdapter.performDeferredAutoRepairOtaCleanup()
+      if !cleanupOk {
+        let identity = resolveIdentity()
+        self.currentIdentity = identity
+        let baseRevision = max(0, previous?.recordRevision ?? 0)
+        let preservedCount = Self.clampedFailureCount(previous?.confirmedFailureCount ?? 0)
+        let preservedForced = previous?.forcedRecovery ?? false
+        recoveryGateLatched = true
+        recoveryGateResolved = false
+        currentRecord = BootRecoveryRecord(
+          schemaVersion: BootRecoveryRecord.currentSchemaVersion,
+          recordRevision: baseRevision,
+          launchToken: launchToken,
+          nativeAppVersion: identity.nativeAppVersion,
+          nativeBuildNumber: identity.nativeBuildNumber,
+          bundleIdentity: identity.bundleIdentity,
+          phase: .initializing,
+          confirmedFailureCount: preservedCount,
+          attemptSettled: true,
+          forcedRecovery: preservedForced,
+          lastOutcome: .autoRepairOtaCleanupFailed,
+          lastUpdatedAtEpochMs: nowMs
+        )
+        persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
+        log(
+          "launch latched: deferred_auto_repair_ota_cleanup_failed count=\(preservedCount) bundle=\(identity.bundleIdentity)"
+        )
+        return BootRecoveryLaunchResult(
+          record: currentRecord,
+          shouldLatchRecoveryGate: true
+        )
+      }
+      log("launch deferred_auto_repair_ota_cleanup: succeeded")
+    }
+
+    let identity = resolveIdentity()
+    self.currentIdentity = identity
     let baseRevision = max(0, previous?.recordRevision ?? 0)
 
     var settledCount = 0
@@ -844,16 +975,39 @@ final class BootRecoveryStateMachine {
     }
 
     if wasStarted {
-      if isForegroundActive && currentRecord.phase == .interrupted {
-        currentRecord.phase = .foregroundBooting
-        currentRecord.attemptSettled = false
-        activeSegmentStartMonotonic = monotonicNow()
-        currentRecord.lastUpdatedAtEpochMs = nowEpochMs()
-        persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
-        log("host_reloaded: resumed foregroundBooting while active gen=\(runtimeGeneration)")
-      } else if isForegroundActive && currentRecord.phase == .foregroundBooting {
-        activeSegmentStartMonotonic = monotonicNow()
-        log("host_reloaded: reset foregroundBooting active segment gen=\(runtimeGeneration)")
+      if isForegroundActive {
+        switch currentRecord.phase {
+        case .initializing, .interrupted, .healthy, .backgroundReady:
+          let previousPhase = currentRecord.phase
+          currentRecord.phase = .foregroundBooting
+          currentRecord.attemptSettled = false
+          activeSegmentStartMonotonic = monotonicNow()
+          currentRecord.lastUpdatedAtEpochMs = nowEpochMs()
+          persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
+          log(
+            "host_reloaded: \(previousPhase.rawValue) -> foregroundBooting while active gen=\(runtimeGeneration) count=\(currentRecord.confirmedFailureCount)"
+          )
+        case .foregroundBooting:
+          activeSegmentStartMonotonic = monotonicNow()
+          log("host_reloaded: reset foregroundBooting active segment gen=\(runtimeGeneration)")
+        case .foregroundHang, .recoveryShown:
+          break
+        }
+      } else {
+        switch currentRecord.phase {
+        case .healthy, .backgroundReady:
+          let previousPhase = currentRecord.phase
+          currentRecord.phase = .initializing
+          currentRecord.attemptSettled = false
+          activeSegmentStartMonotonic = nil
+          currentRecord.lastUpdatedAtEpochMs = nowEpochMs()
+          persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
+          log(
+            "host_reloaded: \(previousPhase.rawValue) -> initializing while offscreen gen=\(runtimeGeneration) count=\(currentRecord.confirmedFailureCount)"
+          )
+        case .initializing, .foregroundBooting, .interrupted, .foregroundHang, .recoveryShown:
+          break
+        }
       }
     }
   }
@@ -948,9 +1102,9 @@ final class BootRecoveryStateMachine {
       )
       return
     }
-    guard isCoreRuntimeReady else {
+    guard isCoreRuntimeReady || pendingLegacyUIReadyGeneration == runtimeGeneration else {
       log(
-        "scene_surface_init: end checkpoint still_initializing main=\(mainCoreReady) bg=\(backgroundCoreReady) requiresBg=\(config.requiresBackgroundRuntimeCheckpoint)"
+        "scene_surface_init: end checkpoint still_initializing main=\(mainCoreReady) bg=\(backgroundCoreReady) legacyReady=\(pendingLegacyUIReadyGeneration == runtimeGeneration) requiresBg=\(config.requiresBackgroundRuntimeCheckpoint)"
       )
       return
     }
@@ -958,7 +1112,7 @@ final class BootRecoveryStateMachine {
     currentRecord.lastUpdatedAtEpochMs = nowEpochMs()
     persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
     log(
-      "scene_surface_init: end checkpoint initializing -> backgroundReady main=\(mainCoreReady) bg=\(backgroundCoreReady)"
+      "scene_surface_init: end checkpoint initializing -> backgroundReady main=\(mainCoreReady) bg=\(backgroundCoreReady) legacyReady=\(pendingLegacyUIReadyGeneration == runtimeGeneration)"
     )
   }
 
@@ -1229,6 +1383,22 @@ final class BootRecoveryStateMachine {
       return true
     }
 
+    if currentRecord.phase == .initializing {
+      if isSceneSurfaceInitInProgress {
+        log(
+          "legacy_mark_boot_success deferred_during_scene_surface_init: active=\(isForegroundActive) validLayout=\(hasValidLayoutSurface) gen=\(runtimeGeneration)"
+        )
+      } else {
+        currentRecord.phase = .backgroundReady
+        currentRecord.lastUpdatedAtEpochMs = nowEpochMs()
+        persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
+        log(
+          "phase transition: initializing -> backgroundReady source=legacy_mark_boot_success gen=\(runtimeGeneration) count=\(currentRecord.confirmedFailureCount)"
+        )
+      }
+      return false
+    }
+
     log(
       "legacy_mark_boot_success pending_latched_offscreen: active=\(isForegroundActive) validLayout=\(hasValidLayoutSurface) phase=\(currentRecord.phase.rawValue) gen=\(runtimeGeneration)"
     )
@@ -1383,6 +1553,7 @@ final class BootRecoveryStateMachine {
     let previousResolved = recoveryGateResolved
     let previousAwaitingRestart = recoveryCompletedAwaitingRestart
     let previousForcedInProcess = forcedRecoveryRequestedInCurrentProcess
+    let previousRecoveryAction = persistence.readRecoveryAction()
 
     guard clearPendingTravelModeLaunchEpoch() else {
       log("recovery_user_action failed: clear_pending_travel_mode_epoch_failed action=\(action.rawValue)")
@@ -1406,9 +1577,13 @@ final class BootRecoveryStateMachine {
 
     let recordSaved = persistCurrentRecord(mirrorValue: 0)
     if !recordSaved {
-      // Roll back in-memory state and clear dangling recoveryAction so next launch
-      // remains cleanly in recovery and the user can retry.
-      persistence.clearRecoveryAction()
+      // Roll back in-memory state and restore any previously persisted recoveryAction
+      // (only clearing when none existed before) so a failed retry never wipes prior intent.
+      if let previousRecoveryAction {
+        _ = persistence.writeRecoveryAction(previousRecoveryAction)
+      } else {
+        persistence.clearRecoveryAction()
+      }
       currentRecord = previousRecord
       recoveryGateLatched = previousLatched
       recoveryGateResolved = previousResolved
@@ -1434,6 +1609,8 @@ final class BootRecoveryStateMachine {
     let reason: String
     if currentRecord.forcedRecovery {
       reason = "forced_recovery"
+    } else if currentRecord.lastOutcome == .autoRepairOtaCleanupFailed {
+      reason = "deferred_auto_repair_failed"
     } else if currentRecord.lastOutcome == .otaRollbackFailedFallback {
       reason = "ota_rollback_failed"
     } else {
