@@ -240,3 +240,90 @@ it.each([false, true])(
     expect(onChangeText).toHaveBeenCalledWith('4856');
   },
 );
+
+it('keeps queued native edits across accepted form echoes, but not Max', () => {
+  const { result, rerender } = renderHook(
+    (value: string) => useAmountEditor(value),
+    { initialProps: '123' },
+  );
+  const onChangeText = jest.fn();
+  const field = (value: string) => (
+    <Amount
+      value={value}
+      editor={result.current}
+      editable
+      onChangeText={onChangeText}
+    />
+  );
+  const view = render(field('123'));
+  const queued = mockNativeProps.onKeypadInput;
+  const commit = (value: string) => {
+    rerender(value);
+    view.rerender(field(value));
+  };
+  act(() => queued?.('9', false));
+  expect(onChangeText).toHaveBeenLastCalledWith('1239');
+  commit('1239');
+  act(() => queued?.('8', false));
+  expect(onChangeText).toHaveBeenLastCalledWith('12398');
+  commit('12398');
+  act(() => queued?.('7', true));
+  expect(onChangeText).toHaveBeenLastCalledWith('123987');
+  commit('456');
+  act(() => queued?.('6', false));
+  expect(onChangeText).toHaveBeenCalledTimes(3);
+  commit('123');
+  act(() => queued?.('5', false));
+  expect(onChangeText).toHaveBeenCalledTimes(3);
+  act(() => mockNativeProps.onKeypadInput?.('4', false));
+  expect(onChangeText).toHaveBeenLastCalledWith('1234');
+});
+
+it('keeps the latest edit when the form echoes an intermediate value', () => {
+  const { result, rerender } = renderHook(
+    (value: string) => useAmountEditor(value),
+    { initialProps: '123' },
+  );
+  const queued = result.current.applyKey;
+  act(() => {
+    queued('123', '9');
+    queued('123', '8');
+  });
+  rerender('1239');
+  act(() => {
+    expect(queued('123', '7')).toEqual({ status: 'accepted', value: '123987' });
+  });
+});
+
+it('discards a batched edit undone before the form changes', () => {
+  const { result, rerender } = renderHook(
+    (value: string) => useAmountEditor(value),
+    { initialProps: '123' },
+  );
+  const queued = result.current.applyKey;
+  act(() => {
+    queued('123', '9');
+    queued('123', 'backspace');
+  });
+  // Max happens to match the abandoned intermediate edit.
+  rerender('1239');
+  act(() => {
+    expect(queued('123', '8')).toEqual({ status: 'rejected' });
+  });
+});
+
+it('keeps queued Send keys after clearing the range and echoing the empty edit', () => {
+  const { result, rerender } = renderHook(
+    (value: string) => useAmountEditor(value),
+    { initialProps: '1' },
+  );
+  const queued = result.current.applyKey;
+  act(() => {
+    queued(() => '1', 'backspace');
+    result.current.reset();
+  });
+  rerender('');
+  act(() => {
+    expect(queued(() => '', '9')).toEqual({ status: 'accepted', value: '9' });
+  });
+});

@@ -234,12 +234,16 @@ function extractAmountFragment(text: string) {
   const last = tokens.at(-1);
   if (!first || !last) return undefined;
   let numberText = text.slice(first.index, last.index + last[0].length);
+  if (
+    /^[。，]/.test(numberText) &&
+    /\p{L}$/u.test(text.slice(0, first.index))
+  ) {
+    // "Amount，50" could mean 50 or .50. Only strip label punctuation
+    // when a separate comma supplies the number format ("金额，1,234").
+    if (!numberText.includes(',')) return undefined;
+    numberText = numberText.slice(1);
+  }
   if (numberText.includes(',')) {
-    // A leading mark can belong to a label ("金额，1,234"). Without
-    // the label it is a decimal key and must participate in validation.
-    if (/\p{L}$/u.test(text.slice(0, first.index))) {
-      numberText = numberText.replace(/^[。，]/, '');
-    }
     numberText = numberText.replace(/(\d)[。，]+$/, '$1');
   }
   return numberText;

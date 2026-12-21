@@ -356,3 +356,17 @@ describe('full-width decimal input in German', () => {
     }
   });
 });
+
+it.each(['，', '。'])(
+  'rejects ambiguous label punctuation %s on both paste paths',
+  (mark) => {
+    for (const parse of [parseAmountText, parseKeypadAmount]) {
+      expect(parse(`Amount${mark}50 USDC`)).toBeUndefined();
+      expect(parse(`金额${mark}50`)).toBeUndefined();
+      expect(parse(`Amount${mark} 50 USDC`)).toBe('50');
+      expect(parse('Amount 50 USDC')).toBe('50');
+    }
+    expect(parseAmountText(`${mark}50`)).toBe('0.5');
+    expect(parseKeypadAmount(`${mark}50`)).toBe('.50');
+  },
+);

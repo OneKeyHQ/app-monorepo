@@ -33,6 +33,11 @@ export function useAmountEditor(value: string, controlSelection = false) {
   // Overlay taps, hardware keys and paste share one accepted value and
   // selection. Either input surface may still be rendering an older amount.
   const state = useRef<IEditState>({ committed: value });
+  // Keep callbacks from earlier renders valid until the form replaces
+  // the amount. Returning to the same digits must not revive an old callback.
+  const snapshot = useMemo(() => ({ value }), [value]);
+  const active = useRef(new WeakSet<typeof snapshot>());
+  const awaitingEcho = useRef<string[]>([]);
   const [range, setRange] = useState<ISelection>();
   const [revision, setRevision] = useState(0);
   const [decimalSelected, setDecimalSelected] = useState(false);
@@ -50,7 +55,11 @@ export function useAmountEditor(value: string, controlSelection = false) {
     },
     [],
   );
-  const reset = useCallback(() => update(), [update]);
+  const reset = useCallback(() => {
+    // Send also clears its selection when deleting the last digit.
+    awaitingEcho.current = awaitingEcho.current.at(-1) === '' ? [''] : [];
+    update();
+  }, [update]);
   const onNativeChange = useCallback(
     (text: string, mapOffset?: (offset: number) => number) => {
       const previous = state.current.selection;
@@ -64,11 +73,26 @@ export function useAmountEditor(value: string, controlSelection = false) {
     [update],
   );
   useLayoutEffect(() => {
-    const { selection } = state.current;
-    state.current = { committed: value, selection };
-    // A programmatic amount change (e.g. Max) invalidates the previous range.
-    if (selection && selection.value !== value) reset();
-  }, [reset, value]);
+    const { committed, selection } = state.current;
+    if (committed !== value) {
+      const echoed = awaitingEcho.current.lastIndexOf(value);
+      if (echoed >= 0) {
+        // An intermediate echo must not discard more recent edits.
+        awaitingEcho.current.splice(0, echoed + 1);
+        state.current.committed = value;
+      } else if (selection?.value === value) {
+        awaitingEcho.current = [];
+        state.current = { committed: value, selection };
+      } else {
+        // A programmatic change (e.g. Max) starts a new editing session.
+        active.current = new WeakSet();
+        state.current.committed = value;
+        awaitingEcho.current = [];
+        update();
+      }
+    }
+    active.current.add(snapshot);
+  }, [snapshot, update, value]);
   const onSelection = useCallback(
     (event: ISelection) => {
       // A queued callback can outlive the render that registered it.
@@ -115,9 +139,10 @@ export function useAmountEditor(value: string, controlSelection = false) {
       const { committed, pending, selection: current } = state.current;
       const live = typeof source === 'function';
       const valueAtEvent = live ? source() : source;
-      // A new selection after Max cannot make an old callback valid again.
+      if (!active.current.has(snapshot)) return { status: 'rejected' };
       if (
         !live &&
+        valueAtEvent !== snapshot.value &&
         valueAtEvent !== committed &&
         valueAtEvent !== pending &&
         valueAtEvent !== current?.value
@@ -125,11 +150,15 @@ export function useAmountEditor(value: string, controlSelection = false) {
         return { status: 'rejected' };
       const selection =
         live && current?.value !== valueAtEvent ? undefined : current;
-      const text = selection?.value ?? valueAtEvent;
+      const text =
+        selection?.value ?? (live ? valueAtEvent : (pending ?? committed));
       const result = editAmount(text, selection, edit, options);
       if (result.status === 'accepted') {
         if (options?.accept && !options.accept(result.value))
           return { status: 'rejected' };
+        // Batched edits can return to the original amount without a render.
+        if (result.value === committed) awaitingEcho.current = [];
+        else awaitingEcho.current.push(result.value);
         const { caret } = result;
         update({ value: result.value, start: caret, end: caret });
         return { status: 'accepted', value: result.value };
@@ -138,7 +167,7 @@ export function useAmountEditor(value: string, controlSelection = false) {
         update({ value: text, start: result.caret, end: result.caret });
       return result;
     },
-    [update],
+    [snapshot, update],
   );
   const applyPaste = useCallback(
     (source: string, paste: string, options?: IEditOptions) =>
