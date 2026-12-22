@@ -1,4 +1,4 @@
-/* cspell:words oras */
+/* cspell:words oras hardlink typeflag */
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const crypto = require('node:crypto');
@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
+const zlib = require('node:zlib');
 
 const {
   MIN_BASE_VERSION,
@@ -24,6 +25,9 @@ const {
   pullPinnedBaseManifest,
   pushBaseManifest,
   runCli,
+  validateAndExtractBaseBundleTar,
+  validatePinnedBaseRecord,
+  validatePulledBaseFiles,
 } = require('../ota-base-bundle-oci');
 
 const SCRIPT_PATH = path.resolve(__dirname, '../ota-base-bundle-oci.js');
@@ -1285,4 +1289,469 @@ test('pushBaseManifest rejects incomplete remote provenance (missing packageSha2
         }),
       /Conflict:.*sourceCommit=\(missing\)/,
     );
+  }));
+
+function buildRawTarHeader({
+  name,
+  prefix = '',
+  size = 0,
+  mode = 0o644,
+  typeflag = '0',
+  linkname = '',
+  magic = 'ustar\0',
+  version = '00',
+}) {
+  const header = Buffer.alloc(512, 0);
+  const writeStr = (str, offset, maxLen) => {
+    const buf = Buffer.from(str, 'utf8');
+    buf.copy(header, offset, 0, Math.min(buf.length, maxLen));
+  };
+  const writeOctal = (num, offset, width) => {
+    header.write(
+      `${Math.floor(num)
+        .toString(8)
+        .padStart(width - 1, '0')}\0`,
+      offset,
+      width,
+      'ascii',
+    );
+  };
+  writeStr(name, 0, 100);
+  writeOctal(mode, 100, 8);
+  writeOctal(0, 108, 8);
+  writeOctal(0, 116, 8);
+  writeOctal(size, 124, 12);
+  writeOctal(1_577_836_800, 136, 12);
+  header.fill(0x20, 148, 156);
+  header.write(typeflag, 156, 1, 'ascii');
+  if (linkname) writeStr(linkname, 157, 100);
+  header.write(magic, 257, 6, 'ascii');
+  header.write(version, 263, 2, 'ascii');
+  if (prefix) writeStr(prefix, 345, 155);
+  let checksum = 0;
+  for (let i = 0; i < 512; i += 1) checksum += header[i];
+  header.write(`${checksum.toString(8).padStart(6, '0')}\0 `, 148, 8, 'ascii');
+  return header;
+}
+
+function padTar512(buf) {
+  const rem = buf.length % 512;
+  return rem === 0 ? buf : Buffer.concat([buf, Buffer.alloc(512 - rem, 0)]);
+}
+
+function writeRawTarGz(outPath, tarEntries) {
+  const chunks = [];
+  for (const entry of tarEntries) {
+    const data = Buffer.isBuffer(entry.data)
+      ? entry.data
+      : Buffer.from(entry.data || '', 'utf8');
+    chunks.push(
+      buildRawTarHeader({
+        name: entry.name,
+        prefix: entry.prefix || '',
+        size: data.length,
+        typeflag: entry.typeflag || '0',
+        linkname: entry.linkname || '',
+        magic: entry.magic || 'ustar\0',
+        version: entry.version || '00',
+      }),
+    );
+    if (data.length > 0) {
+      chunks.push(padTar512(data));
+    }
+  }
+  chunks.push(Buffer.alloc(1024, 0));
+  fs.writeFileSync(outPath, zlib.gzipSync(Buffer.concat(chunks)));
+  return outPath;
+}
+
+function makePaxRecord(key, value) {
+  const body = ` ${key}=${value}\n`;
+  let len = Buffer.byteLength(body, 'utf8') + 1;
+  while (Buffer.byteLength(`${len}${body}`, 'utf8') !== len) {
+    len = Buffer.byteLength(`${len}${body}`, 'utf8');
+  }
+  return Buffer.from(`${len}${body}`, 'utf8');
+}
+
+test('validateAndExtractBaseBundleTar blocks GNU tar spaces+traversal, symlinks, hardlinks, FIFOs, devices, PAX newline/traversal, and gzip bombs without calling external tar', () =>
+  withTempDir((tmpDir) => {
+    const validContent = Buffer.from('ok-bundle');
+    const validSha = crypto
+      .createHash('sha256')
+      .update(validContent)
+      .digest('hex');
+
+    // 1. GNU-style tar with spaces in entry path + ../../../ traversal (previously bypassed 9-col BSD regex!)
+    const gnuSpacesTraversal = writeRawTarGz(
+      path.join(tmpDir, 'gnu-spaces-traversal.tar.gz'),
+      [
+        {
+          name: 'dir with spaces/a b c/../../../escaped.txt',
+          data: 'pwned',
+          magic: 'ustar ',
+          version: ' \0',
+        },
+        { name: 'main.jsbundle.hbc', data: validContent },
+      ],
+    );
+    const extract1 = path.join(tmpDir, 'extract-1');
+    const res1 = validateAndExtractBaseBundleTar({
+      archivePath: gnuSpacesTraversal,
+      extractDir: extract1,
+      validPlatform: 'ios',
+      parsedMetadata: { 'main.jsbundle.hbc': validSha },
+    });
+    assert.equal(res1.valid, false);
+    assert.match(res1.reason, /Unsafe entry path/);
+    assert.equal(fs.existsSync(path.join(tmpDir, 'escaped.txt')), false);
+    assert.equal(fs.existsSync(extract1), false);
+
+    // 2. Symlink, hardlink, FIFO, char device, absolute path, backslash, duplicate file
+    const maliciousCases = [
+      [
+        'symlink',
+        [
+          {
+            name: 'link.txt',
+            typeflag: '2',
+            linkname: '/etc/passwd',
+            data: '',
+          },
+        ],
+        /non-regular entry/,
+      ],
+      [
+        'hardlink',
+        [
+          {
+            name: 'hard.txt',
+            typeflag: '1',
+            linkname: '/etc/passwd',
+            data: '',
+          },
+        ],
+        /non-regular entry/,
+      ],
+      [
+        'fifo',
+        [{ name: 'pipe.fifo', typeflag: '6', data: '' }],
+        /non-regular entry/,
+      ],
+      [
+        'char-device',
+        [{ name: 'devnull', typeflag: '3', data: '' }],
+        /non-regular entry/,
+      ],
+      [
+        'absolute-path',
+        [{ name: '/etc/evil.txt', typeflag: '0', data: 'bad' }],
+        /Unsafe entry path/,
+      ],
+      [
+        'backslash-path',
+        [{ name: 'a\\..\\evil.txt', typeflag: '0', data: 'bad' }],
+        /Unsafe entry path/,
+      ],
+      [
+        'pax-newline-injection',
+        [
+          {
+            name: 'PaxHeaders/evil',
+            typeflag: 'x',
+            data: makePaxRecord('path', 'ok.txt\n15 linkpath=/etc'),
+          },
+          { name: 'fallback.txt', typeflag: '0', data: 'bad' },
+        ],
+        /Unsafe PAX path/,
+      ],
+      [
+        'pax-traversal',
+        [
+          {
+            name: 'PaxHeaders/trav',
+            typeflag: 'x',
+            data: makePaxRecord('path', 'assets/../../escaped.txt'),
+          },
+          { name: 'fallback.txt', typeflag: '0', data: 'bad' },
+        ],
+        /Unsafe entry path/,
+      ],
+      [
+        'pax-linkpath',
+        [
+          {
+            name: 'PaxHeaders/link',
+            typeflag: 'x',
+            data: makePaxRecord('linkpath', '/etc/passwd'),
+          },
+          { name: 'main.jsbundle.hbc', typeflag: '0', data: validContent },
+        ],
+        /Refusing linkpath/,
+      ],
+      [
+        'duplicate-file',
+        [
+          { name: 'main.jsbundle.hbc', typeflag: '0', data: validContent },
+          { name: 'main.jsbundle.hbc', typeflag: '0', data: 'shadowed' },
+        ],
+        /Duplicate file entry/,
+      ],
+    ];
+
+    for (const [label, entries, pattern] of maliciousCases) {
+      const tarPath = writeRawTarGz(
+        path.join(tmpDir, `${label}.tar.gz`),
+        entries,
+      );
+      const outDir = path.join(tmpDir, `extract-${label}`);
+      const res = validateAndExtractBaseBundleTar({
+        archivePath: tarPath,
+        extractDir: outDir,
+        validPlatform: 'ios',
+        parsedMetadata: { 'main.jsbundle.hbc': validSha },
+      });
+      assert.equal(res.valid, false, `expected ${label} to be rejected`);
+      assert.match(res.reason, pattern, `unexpected reason for ${label}`);
+      assert.equal(fs.existsSync(outDir), false);
+    }
+
+    // 3. Gzip bomb exceeding maxUncompressedBytes is stopped cleanly in zlib
+    const bombPath = path.join(tmpDir, 'bomb.tar.gz');
+    fs.writeFileSync(bombPath, zlib.gzipSync(Buffer.alloc(2 * 1024 * 1024, 0)));
+    const bombRes = validateAndExtractBaseBundleTar({
+      archivePath: bombPath,
+      extractDir: path.join(tmpDir, 'extract-bomb'),
+      validPlatform: 'ios',
+      parsedMetadata: { 'main.jsbundle.hbc': validSha },
+      maxUncompressedBytes: 512 * 1024,
+    });
+    assert.equal(bombRes.valid, false);
+    assert.match(bombRes.reason, /Failed to decompress/);
+
+    // 4. Legitimate PAX long path + spaces in filename succeeds cleanly
+    const longSpacePath = `assets/${'nested folder '.repeat(8)}icon.png`;
+    assert.ok(Buffer.byteLength(longSpacePath, 'utf8') > 100);
+    const pngData = Buffer.from('png-with-spaces');
+    const pngSha = crypto.createHash('sha256').update(pngData).digest('hex');
+    const validPaxTar = writeRawTarGz(path.join(tmpDir, 'valid-pax.tar.gz'), [
+      {
+        name: 'PaxHeaders/icon.png',
+        typeflag: 'x',
+        data: makePaxRecord('path', longSpacePath),
+      },
+      { name: 'icon.png', typeflag: '0', data: pngData },
+      { name: 'main.jsbundle.hbc', typeflag: '0', data: validContent },
+    ]);
+    const validExtractDir = path.join(tmpDir, 'extract-valid-pax');
+    const validRes = validateAndExtractBaseBundleTar({
+      archivePath: validPaxTar,
+      extractDir: validExtractDir,
+      validPlatform: 'ios',
+      parsedMetadata: {
+        'main.jsbundle.hbc': validSha,
+        [longSpacePath]: pngSha,
+      },
+    });
+    assert.equal(validRes.valid, true, validRes.reason);
+    assert.equal(
+      fs.readFileSync(path.join(validExtractDir, longSpacePath), 'utf8'),
+      'png-with-spaces',
+    );
+  }));
+
+test('OCI registry/repository/tag and GITHUB_REPO_RE reject flag, query, fragment, and path injection', () => {
+  for (const badRegistry of [
+    '--insecure',
+    '-x',
+    'ghcr.io --flag',
+    'ghcr.io/evil',
+    'ghcr.io?x=1',
+    'ghcr.io#frag',
+    'a..b.io',
+    'ghcr.io\nfoo',
+  ]) {
+    assert.throws(
+      () =>
+        getOciReference({
+          appVersion: '6.9.0',
+          platform: 'ios',
+          registry: badRegistry,
+        }),
+      /Invalid OCI registry/,
+      `expected bad registry rejected: ${badRegistry}`,
+    );
+    assert.throws(
+      () =>
+        getOciDigestReference({
+          digest: `sha256:${'a'.repeat(64)}`,
+          registry: badRegistry,
+        }),
+      /Invalid OCI registry/,
+    );
+  }
+
+  for (const badRepo of [
+    '-flag/repo',
+    'onekeyhq/--flag',
+    'onekeyhq/repo with space',
+    'onekeyhq/repo?x=1',
+    'onekeyhq/repo#frag',
+    'onekeyhq/../other',
+    'onekeyhq/repo@sha256:abc',
+    '/leading/slash',
+  ]) {
+    assert.throws(
+      () =>
+        getOciReference({
+          appVersion: '6.9.0',
+          platform: 'ios',
+          repository: badRepo,
+        }),
+      /Invalid OCI repository/,
+      `expected bad repository rejected: ${badRepo}`,
+    );
+    assert.throws(
+      () =>
+        getOciDigestReference({
+          digest: `sha256:${'a'.repeat(64)}`,
+          repository: badRepo,
+        }),
+      /Invalid OCI repository/,
+    );
+  }
+
+  for (const badGhRepo of [
+    'OneKeyHQ/app-monorepo?ref=attacker',
+    'OneKeyHQ/app-monorepo#frag',
+    '../evil',
+    'OneKeyHQ/..',
+    'OneKeyHQ/app/extra',
+    'OneKeyHQ/app%2fother',
+  ]) {
+    assert.throws(
+      () =>
+        fetchTrustedPinnedBaseRecord({
+          repo: badGhRepo,
+          appVersion: '6.9.0',
+          platform: 'ios',
+          execFileSyncImpl: () => {
+            throw new Error('must not call gh');
+          },
+        }),
+      /Invalid GitHub repository/,
+      `expected bad GitHub repo rejected: ${badGhRepo}`,
+    );
+  }
+});
+
+test('validatePinnedBaseRecord preserves Hermes metadata, validatePulledBaseFiles cross-checks provenance fields, and invalidate() cleans up all staged files', () =>
+  withTempDir((tmpDir) => {
+    const fixture = createBaseBundleTarFixture(tmpDir, 'ios', {
+      'main.jsbundle.hbc': 'hermes-hbc-v96',
+    });
+    const digest = `sha256:${'a'.repeat(64)}`;
+    const rawRecord = {
+      schemaVersion: 1,
+      appVersion: '6.9.0',
+      platform: 'ios',
+      registry: OCI_REGISTRY,
+      repository: OCI_REPOSITORY,
+      manifestDigest: digest,
+      metadataSha256: fixture.metadataSha256,
+      baseBundleSha256: fixture.archiveSha256,
+      sourceCommit: '1'.repeat(40),
+      buildId: 'eas-ios-1',
+      buildNumber: '2026122201',
+      profile: 'production-store',
+      project: '@onekeyhq/onekey-wallet',
+      packageSha256: '2'.repeat(64),
+      hermesBytecodeVersion: 96,
+      hermesReleaseVersion: '0.12.0',
+    };
+
+    const validated = validatePinnedBaseRecord(rawRecord, {
+      appVersion: '6.9.0',
+      platform: 'ios',
+    });
+    assert.equal(validated.hermesBytecodeVersion, 96);
+    assert.equal(validated.hermesReleaseVersion, '0.12.0');
+
+    assert.throws(
+      () =>
+        validatePinnedBaseRecord(
+          { ...rawRecord, hermesBytecodeVersion: -1 },
+          { appVersion: '6.9.0', platform: 'ios' },
+        ),
+      /invalid hermesBytecodeVersion/i,
+    );
+
+    const stagePull = (dir, releaseOverrides = {}) => {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(
+        path.join(dir, 'base-metadata.json'),
+        fixture.metadataBytes,
+      );
+      fs.writeFileSync(
+        path.join(dir, 'base-release.json'),
+        JSON.stringify({
+          schemaVersion: 1,
+          appVersion: '6.9.0',
+          platform: 'ios',
+          metadataSha256: fixture.metadataSha256,
+          baseBundleSha256: fixture.archiveSha256,
+          sourceCommit: '1'.repeat(40),
+          buildId: 'eas-ios-1',
+          buildNumber: '2026122201',
+          profile: 'production-store',
+          project: '@onekeyhq/onekey-wallet',
+          packageSha256: '2'.repeat(64),
+          hermesBytecodeVersion: 96,
+          hermesReleaseVersion: '0.12.0',
+          ...releaseOverrides,
+        }),
+      );
+      fs.copyFileSync(
+        fixture.archivePath,
+        path.join(dir, 'base-bundle.tar.gz'),
+      );
+      fs.writeFileSync(path.join(dir, 'base-asset-index.json'), '{"v":1}');
+      fs.writeFileSync(path.join(dir, 'extra-oras-file.txt'), 'untrusted');
+    };
+
+    // Matching provenance passes
+    const okDir = path.join(tmpDir, 'ok-prov');
+    stagePull(okDir);
+    const okRes = validatePulledBaseFiles({
+      resolvedOutputDir: okDir,
+      validVersion: '6.9.0',
+      validPlatform: 'ios',
+      expectedPinnedRecord: validated,
+    });
+    assert.equal(okRes.valid, true);
+
+    // Each mismatched provenance field fails AND invalidate() removes ALL files in outputDir
+    for (const [field, badVal] of [
+      ['buildNumber', '999999'],
+      ['profile', 'qa-internal'],
+      ['project', '@evil/other'],
+      ['hermesBytecodeVersion', 95],
+      ['hermesReleaseVersion', '0.11.0'],
+    ]) {
+      const badDir = path.join(tmpDir, `bad-${field}`);
+      stagePull(badDir, { [field]: badVal });
+      const res = validatePulledBaseFiles({
+        resolvedOutputDir: badDir,
+        validVersion: '6.9.0',
+        validPlatform: 'ios',
+        expectedPinnedRecord: validated,
+      });
+      assert.equal(res.valid, false, `expected mismatch on ${field} to fail`);
+      assert.match(res.reason, new RegExp(`${field} mismatch`));
+      assert.deepEqual(
+        fs.readdirSync(badDir),
+        [],
+        `invalidate() must remove base-release.json, base-asset-index.json, and extra files on ${field} failure`,
+      );
+    }
   }));

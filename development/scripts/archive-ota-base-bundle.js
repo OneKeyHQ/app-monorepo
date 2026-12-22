@@ -10,11 +10,15 @@ const path = require('path');
 const zlib = require('zlib');
 
 const {
+  assertSafeArchiveSubpath,
+  assertSafeRelativePath,
   deterministicStringify,
   extractAndroidStaticAssetIndex,
   isBuiltinNonPreservedFile,
+  resolveContainedPath,
   sha256Buffer,
   validateFullMetadataSpec,
+  withZipArchive,
 } = require('./generate-ota-diff-bundle');
 const {
   MIN_BASE_VERSION,
@@ -51,6 +55,15 @@ const DEFAULT_TRUSTED_EAS_PROJECTS = Object.freeze(
 const OFFICIAL_MOBILE_PROFILE = 'production-store';
 const OFFICIAL_DESKTOP_PROFILE = 'desktop-release';
 const COMMIT_SHA_RE = /^[0-9a-f]{40}$/i;
+const GITHUB_REPO_RE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+const MAX_EAS_ARTIFACT_DOWNLOAD_BYTES = 1024 * 1024 * 1024;
+
+function isValidGitHubRepo(value) {
+  return (
+    GITHUB_REPO_RE.test(value) &&
+    !value.split('/').some((seg) => seg === '.' || seg === '..')
+  );
+}
 const APPROVED_DESKTOP_RELEASE_BRANCH_RE = /^(?:x|release\/.+|hotfix\/.+)$/;
 const APPROVED_DESKTOP_RELEASE_REF_RE =
   /^refs\/heads\/(?:x|release\/.+|hotfix\/.+)$/;
@@ -253,10 +266,27 @@ const isStandardMobileEntry = (rel) =>
   MOBILE_ROOT_FILES.has(rel) ||
   MOBILE_ROOT_PREFIXES.some((prefix) => rel.startsWith(prefix));
 
+function hasUnsafePathCharsOrTraversal(rel) {
+  if (
+    typeof rel !== 'string' ||
+    rel.length === 0 ||
+    rel.startsWith('/') ||
+    rel.includes('\\') ||
+    rel.includes('\0') ||
+    rel.includes('\r') ||
+    rel.includes('\n')
+  ) {
+    return true;
+  }
+  return rel
+    .split('/')
+    .some((seg) => seg.length === 0 || seg === '.' || seg === '..');
+}
+
 function mapIosEntryToMetadataKey(entryName, appRootPrefix) {
   if (!entryName.startsWith(appRootPrefix)) return null;
   const rel = entryName.slice(appRootPrefix.length);
-  if (!rel || rel.includes('..') || rel.startsWith('/')) return null;
+  if (hasUnsafePathCharsOrTraversal(rel)) return null;
   if (rel === 'main.jsbundle' || rel === 'main.jsbundle.hbc') {
     return 'main.jsbundle.hbc';
   }
@@ -276,7 +306,7 @@ function mapAndroidAabEntryToMetadataKey(entryName) {
   } else {
     return null;
   }
-  if (!rel || rel.includes('..') || rel.startsWith('/')) return null;
+  if (hasUnsafePathCharsOrTraversal(rel)) return null;
   if (rel === 'index.android.bundle' || rel === 'main.jsbundle.hbc') {
     return 'main.jsbundle.hbc';
   }
@@ -349,6 +379,17 @@ function splitUstarPath(relPath) {
 }
 
 function encodePaxPathRecord(relPath) {
+  if (
+    typeof relPath !== 'string' ||
+    relPath.length === 0 ||
+    relPath.includes('\n') ||
+    relPath.includes('\r') ||
+    relPath.includes('\0')
+  ) {
+    throw new Error(
+      `Invalid PAX path record (newlines and NUL bytes are disallowed): ${JSON.stringify(relPath)}`,
+    );
+  }
   const body = ` path=${relPath}\n`;
   let len = Buffer.byteLength(body, 'utf8') + 1;
   while (Buffer.byteLength(`${len}${body}`, 'utf8') !== len) {
@@ -443,58 +484,57 @@ function extractMobileBaseMetadataFromArchive({
   platform,
   archivePath,
   stageBundleDir = '',
-  execFileSyncImpl = execFileSync,
 }) {
   if (!fs.existsSync(archivePath) || !fs.statSync(archivePath).isFile()) {
     throw new Error(`Mobile artifact not found: ${archivePath}`);
   }
-  const entries = execFileSyncImpl('unzip', ['-Z1', archivePath], {
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0 && !line.endsWith('/'));
+  return withZipArchive(archivePath, (zip) => {
+    const entries = zip.entryNames;
 
-  let iosAppPrefix = '';
-  if (platform === 'ios') {
-    const match = entries
-      .map((entry) => entry.match(/^(Payload\/[^/]+\.app\/)/))
-      .find(Boolean);
-    if (!match) {
-      throw new Error(`Unable to locate Payload/<App>.app/ in ${archivePath}`);
+    let iosAppPrefix = '';
+    if (platform === 'ios') {
+      const match = entries
+        .map((entry) => entry.match(/^(Payload\/[^/]+\.app\/)/))
+        .find(Boolean);
+      if (!match) {
+        throw new Error(
+          `Unable to locate Payload/<App>.app/ in ${archivePath}`,
+        );
+      }
+      iosAppPrefix = match[1];
     }
-    iosAppPrefix = match[1];
-  }
 
-  const metadata = {};
-  for (const entryName of entries) {
-    const key =
-      platform === 'ios'
-        ? mapIosEntryToMetadataKey(entryName, iosAppPrefix)
-        : mapAndroidAabEntryToMetadataKey(entryName);
-    if (key && !key.endsWith('.DS_Store') && key !== 'metadata.json') {
-      const bytes = execFileSyncImpl('unzip', ['-p', archivePath, entryName], {
-        maxBuffer: 256 * 1024 * 1024,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      metadata[key] = sha256Buffer(bytes);
-      if (stageBundleDir) {
-        const destPath = path.join(stageBundleDir, key);
-        fs.mkdirSync(path.dirname(destPath), { recursive: true });
-        fs.writeFileSync(destPath, bytes);
+    const metadata = {};
+    for (const entryName of entries) {
+      const key =
+        platform === 'ios'
+          ? mapIosEntryToMetadataKey(entryName, iosAppPrefix)
+          : mapAndroidAabEntryToMetadataKey(entryName);
+      if (key && !key.endsWith('.DS_Store') && key !== 'metadata.json') {
+        assertSafeRelativePath(key, `extracted ${platform} metadata`);
+        const bytes = zip.readEntry(entryName);
+        if (!bytes) {
+          throw new Error(
+            `Unable to read ${platform} archive entry: ${entryName}`,
+          );
+        }
+        metadata[key] = sha256Buffer(bytes);
+        if (stageBundleDir) {
+          const destPath = resolveContainedPath(stageBundleDir, key);
+          fs.mkdirSync(path.dirname(destPath), { recursive: true });
+          fs.writeFileSync(destPath, bytes);
+        }
       }
     }
-  }
-  if (!metadata['main.jsbundle.hbc']) {
-    throw new Error(
-      `Extracted ${platform} metadata is missing main.jsbundle.hbc`,
-    );
-  }
-  const sorted = sortKeys(metadata);
-  validateFullMetadataSpec(sorted, platform, 'base-metadata.json');
-  return sorted;
+    if (!metadata['main.jsbundle.hbc']) {
+      throw new Error(
+        `Extracted ${platform} metadata is missing main.jsbundle.hbc`,
+      );
+    }
+    const sorted = sortKeys(metadata);
+    validateFullMetadataSpec(sorted, platform, 'base-metadata.json');
+    return sorted;
+  });
 }
 
 function buildDesktopBaseMetadataFromDir(rendererDir, stageBundleDir = '') {
@@ -523,7 +563,11 @@ function buildDesktopBaseMetadataFromDir(rendererDir, stageBundleDir = '') {
       ) {
         metadata[relPath] = hashFile(fullPath, 'sha512');
         if (stageBundleDir) {
-          const destPath = path.join(stageBundleDir, 'build', relPath);
+          assertSafeRelativePath(relPath, 'desktop renderer');
+          const destPath = resolveContainedPath(
+            path.join(stageBundleDir, 'build'),
+            relPath,
+          );
           fs.mkdirSync(path.dirname(destPath), { recursive: true });
           fs.copyFileSync(fullPath, destPath);
         }
@@ -1148,6 +1192,12 @@ function archiveMobileBase({
           '=https',
           '--proto-redir',
           '=https',
+          '--connect-timeout',
+          '30',
+          '--max-time',
+          '600',
+          '--max-filesize',
+          String(MAX_EAS_ARTIFACT_DOWNLOAD_BYTES),
           '--output',
           resolvedArtifact,
           verified.buildUrl,
@@ -1182,28 +1232,38 @@ function archiveMobileBase({
       });
       // Stage ONLY whitelisted splitSafe PNGs for changed-PNG BSDiff (never DEX/native/manifests).
       const stagedPngPaths = new Set();
-      for (const entry of Object.values(assetIndex.byLogicalPath || {})) {
-        if (
-          entry.splitSafe &&
-          entry.archiveEntry &&
-          entry.physicalPath?.toLowerCase().endsWith('.png') &&
-          !stagedPngPaths.has(entry.physicalPath)
-        ) {
-          stagedPngPaths.add(entry.physicalPath);
-          const pngBytes = execFileSyncImpl(
-            'unzip',
-            ['-p', resolvedArtifact, entry.archiveEntry],
-            { maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] },
-          );
-          const pngDest = path.join(
-            bundleStageDir,
-            '.android-res',
-            entry.physicalPath,
-          );
-          fs.mkdirSync(path.dirname(pngDest), { recursive: true });
-          fs.writeFileSync(pngDest, pngBytes);
+      const androidResRoot = path.join(bundleStageDir, '.android-res');
+      withZipArchive(resolvedArtifact, (zip) => {
+        for (const entry of Object.values(assetIndex.byLogicalPath || {})) {
+          if (
+            entry.splitSafe &&
+            entry.archiveEntry &&
+            entry.physicalPath?.toLowerCase().endsWith('.png') &&
+            !stagedPngPaths.has(entry.physicalPath)
+          ) {
+            assertSafeArchiveSubpath(
+              entry.physicalPath,
+              'Android staged PNG physicalPath',
+            );
+            stagedPngPaths.add(entry.physicalPath);
+            const pngBytes = zip.readEntry(entry.archiveEntry, {
+              maxUncompressedBytes: 64 * 1024 * 1024,
+            });
+            if (!pngBytes) {
+              throw new Error(
+                `Unable to read Android PNG archive entry: ${entry.archiveEntry}`,
+              );
+            }
+            fs.mkdirSync(androidResRoot, { recursive: true });
+            const pngDest = resolveContainedPath(
+              androidResRoot,
+              entry.physicalPath,
+            );
+            fs.mkdirSync(path.dirname(pngDest), { recursive: true });
+            fs.writeFileSync(pngDest, pngBytes);
+          }
         }
-      }
+      });
     }
     let hermesBytecodeVersion = null;
     for (const candidateRel of [
@@ -1458,7 +1518,7 @@ function checkApprovalStillCurrent({
   execFileSyncImpl = execFileSync,
 }) {
   const expectedRepo = String(repo || '').trim();
-  if (!/^[^/\s]+\/[^/\s]+$/.test(expectedRepo)) {
+  if (!isValidGitHubRepo(expectedRepo)) {
     throw new Error(`Invalid GitHub repository: "${repo}"`);
   }
   const normalizedRef = String(ref || '').trim();
@@ -1686,6 +1746,29 @@ function checkApprovalStillCurrent({
         reason: `Approval on "${headBranch}" conflicts with live approval on canonical branch "x": ${canonical.reason}`,
       };
     }
+    if (canonical.deleted) {
+      const historyCommits = ghApiJson(
+        `repos/${expectedRepo}/commits?sha=${canonical.branchHeadSha}&path=${encodeURIComponent(normalizedRelPath)}&per_page=1`,
+      );
+      if (!Array.isArray(historyCommits)) {
+        throw new Error(
+          `Unexpected GitHub commits payload checking revocation history for ${normalizedRelPath} on "x" (${canonical.branchHeadSha})`,
+        );
+      }
+      if (historyCommits.length > 0) {
+        return {
+          current: false,
+          superseded: true,
+          deleted: true,
+          branch: headBranch,
+          branchHeadSha,
+          conflictBranch: 'x',
+          conflictBranchHeadSha: canonical.branchHeadSha,
+          approvalRecordPath: normalizedRelPath,
+          reason: `Approval record ${normalizedRelPath} on "${headBranch}" was deleted/revoked on canonical branch "x" (${canonical.branchHeadSha})`,
+        };
+      }
+    }
   }
 
   return {
@@ -1711,7 +1794,7 @@ function verifyMobileApprovalProvenance({
   execFileSyncImpl = execFileSync,
 }) {
   const expectedRepo = String(repo || '').trim();
-  if (!/^[^/\s]+\/[^/\s]+$/.test(expectedRepo)) {
+  if (!isValidGitHubRepo(expectedRepo)) {
     throw new Error(`Invalid GitHub repository: "${repo}"`);
   }
   const normalizedRef = String(ref || '').trim();
@@ -2023,7 +2106,7 @@ function verifyDesktopReleaseRun({
   }
   const validCommit = assertCommitSha(sourceCommit);
   const expectedRepo = String(repo || '').trim();
-  if (!/^[^/\s]+\/[^/\s]+$/.test(expectedRepo)) {
+  if (!isValidGitHubRepo(expectedRepo)) {
     throw new Error(`Invalid GitHub repository: "${repo}"`);
   }
 
@@ -2549,10 +2632,12 @@ module.exports = {
   buildDesktopBaseMetadataFromDir,
   checkApprovalStillCurrent,
   computeDesktopRendererPackageSha256,
+  encodePaxPathRecord,
   extractMobileBaseMetadataFromArchive,
   loadMobileReleaseApprovalRecord,
   mapAndroidAabEntryToMetadataKey,
   mapIosEntryToMetadataKey,
+  packWhitelistedBaseBundleTar,
   resolveApprovalTargets,
   resolveCodeownersForPath,
   validateDesktopReleaseApprovalRecord,

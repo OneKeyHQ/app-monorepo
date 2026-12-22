@@ -3487,8 +3487,8 @@ test('validates canonical x approval on every write boundary (including deleted 
       },
       {
         xState: 'deleted-on-x',
-        expectedError:
-          /Conflicting or missing canonical approval on refs\/heads\/x/,
+        expectedSkippedRevoked: true,
+        expectedError: null,
       },
       {
         xState: 'review-on-merge-commit',
@@ -3506,7 +3506,11 @@ test('validates canonical x approval on every write boundary (including deleted 
     ];
 
     for (const mode of ['update', 'close']) {
-      for (const { xState, expectedError } of cases) {
+      for (const {
+        xState,
+        expectedError,
+        expectedSkippedRevoked = false,
+      } of cases) {
         const sim = createRealGitGhSimulator(
           path.join(tmpDir, `${mode}-${xState}`),
         );
@@ -3677,7 +3681,29 @@ test('validates canonical x approval on every write boundary (including deleted 
             },
           });
 
-        if (expectedError) {
+        if (expectedSkippedRevoked) {
+          const res = runRelease();
+          assert.equal(res.status, 'skipped_superseded');
+          assert.equal(res.superseded, true);
+          assert.equal(res.deleted, true);
+          assert.equal(res.conflictBranch, 'x');
+          assert.match(res.reason, /deleted\/revoked on canonical branch "x"/);
+          assert.equal(sim.openPrs[0].state, 'open');
+          assert.equal(
+            sim.git(['rev-parse', 'refs/heads/ota-base-manifest/v6.9.0-ios']),
+            beforeSha,
+          );
+          assert.equal(
+            sim.apiLog
+              .slice(logStart)
+              .some(
+                (c) =>
+                  c.method === 'PATCH' && c.endpoint.includes('/pulls/101'),
+              ),
+            false,
+            `${mode}/${xState} must not mutate or close x-bound PR #101`,
+          );
+        } else if (expectedError) {
           assert.throws(runRelease, expectedError);
           if (xState === 'renamed-team-mid-run') {
             assert.equal(renamedTeam, true);
@@ -4014,4 +4040,70 @@ test('rechecks linked release approvals at write boundaries and requires canonic
         );
       }
     }
+  }));
+
+test('syncPinnedManifestPr rejects GITHUB_REPO_RE query/fragment injection and skips pin PR when approval was deleted/revoked on canonical x', () =>
+  withTempDir((tmpDir) => {
+    const rec = makePinnedRecord();
+    for (const badRepo of [
+      'OneKeyHQ/app-monorepo?ref=evil',
+      'OneKeyHQ/app-monorepo#frag',
+      '../evil',
+      'OneKeyHQ/..',
+    ]) {
+      assert.throws(
+        () =>
+          syncPinnedManifestPr({
+            repo: badRepo,
+            pinnedRecord: rec,
+            execFileSyncImpl: () => {
+              throw new Error('must not call gh');
+            },
+          }),
+        /Invalid GitHub repository/,
+      );
+    }
+
+    // Real git simulator: approval was merged on x and copied to release/6.9.0,
+    // then later DELETED/REVOKED on canonical x. Running syncPinnedManifestPr from
+    // stale release/6.9.0 MUST skip with deleted=true, conflictBranch='x'!
+    const sim = createRealGitGhSimulator(tmpDir);
+    const approvalPath = '.github/ota-base-approvals/v6.9.0-ios.json';
+    const approvalJson = JSON.stringify({
+      schemaVersion: 1,
+      platform: 'ios',
+      appVersion: '6.9.0',
+      buildId: rec.buildId,
+      project: rec.project,
+      sourceCommit: rec.sourceCommit,
+      buildNumber: rec.buildNumber,
+      packageSha256: rec.packageSha256,
+      approvedBy: '@reviewer-alice',
+      approvedAt: '2026-12-22T00:00:00Z',
+      storeReleaseRef: 'appstoreconnect://releases/6.9.0',
+    });
+    sim.commitReviewedApprovalOnX(
+      approvalPath,
+      approvalJson,
+      'chore: approve v6.9.0 ios on x',
+    );
+    sim.git(['branch', 'release/6.9.0', 'x']);
+    // Now delete/revoke the approval record on canonical branch x
+    sim.git(['checkout', 'x']);
+    sim.git(['rm', approvalPath]);
+    sim.git(['commit', '-m', 'chore: revoke v6.9.0 ios approval on x']);
+
+    const res = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: rec,
+      approvalRef: 'refs/heads/release/6.9.0',
+      approvalRecordPath: approvalPath,
+      execFileSyncImpl: sim.execFileSyncImpl,
+    });
+    assert.equal(res.status, 'skipped_superseded');
+    assert.equal(res.superseded, true);
+    assert.equal(res.deleted, true);
+    assert.equal(res.conflictBranch, 'x');
+    assert.match(res.reason, /deleted\/revoked on canonical branch "x"/);
+    assert.equal(sim.openPrs.length, 0);
   }));
