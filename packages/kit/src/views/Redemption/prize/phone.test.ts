@@ -137,15 +137,22 @@ describe('isValidPrizePhone', () => {
   it.each([
     ['US', 'US', '+1', '2025550147'],
     ['US with the country code typed in front', 'US', '+1', '12025550147'],
-    // Not assigned in the bundled metadata, so isValid() alone rejects it.
-    ['US area code the library does not know', 'US', '+1', '2355550147'],
     ['CA', 'CA', '+1', '4165550147'],
     ['CN', 'CN', '+86', '13800001111'],
     ['CN newer 19x range', 'CN', '+86', '19200001111'],
     ['HK newer 7x range', 'HK', '+852', '70123456'],
     ['JP mobile', 'JP', '+81', '090-1234-5678'],
     ['JP landline', 'JP', '+81', '03-1234-5678'],
+    // CDC's public line: N11 exchanges are in use on toll-free numbers.
+    ['US toll-free with an N11 exchange', 'US', '+1', '8003113435'],
   ])('accepts %s', (_name, country, dialCode, typed) => {
     expect(isValid(country, dialCode, typed)).toBe(true);
+  });
+
+  it('accepts a +1 area code the library does not know', () => {
+    const phone = { country: 'US', dialCode: '+1', number: '2215550147' };
+    // If this fails, the library learned 221: pick another unknown code.
+    expect(parsePrizePhone(phone)?.isValid()).toBe(false);
+    expect(isValid('US', '+1', phone.number)).toBe(true);
   });
 });
