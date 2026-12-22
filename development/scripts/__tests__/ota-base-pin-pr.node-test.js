@@ -1,4 +1,4 @@
-/* cspell:words oras */
+/* cspell:words oras appstoreconnect */
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
@@ -315,6 +315,9 @@ function createRealGitGhSimulator(tmpDir, { hooks = {} } = {}) {
       assert.ok(pr, `PR #${num} not found`);
       pr.title = body.title ?? pr.title;
       pr.body = body.body ?? pr.body;
+      if (body.state !== undefined) {
+        pr.state = body.state;
+      }
       return JSON.stringify(pr);
     }
 
@@ -430,6 +433,7 @@ test('syncPinnedManifestPr: create -> idempotent retry -> same-version fast-forw
       },
       'Merge PR #101',
     );
+    sim.openPrs[0].state = 'closed';
     const r4 = syncPinnedManifestPr({
       repo: 'OneKeyHQ/app-monorepo',
       pinnedRecord: recordV2,
@@ -1020,5 +1024,310 @@ test('syncPinnedManifestPr paginates open PRs beyond 100, ignores non-8hex/fork 
       androidPullPages,
       ['1', '2'],
       '123 open PRs (100 + 23) must scan page 1 and page 2 then stop',
+    );
+  }));
+
+test('syncPinnedManifestPr retry reuses a ready branch ahead of x when x already holds an older pin and PR creation failed previously', () =>
+  withTempDir((tmpDir) => {
+    const sim = createRealGitGhSimulator(tmpDir);
+    const recordA = makePinnedRecord({
+      manifestDigest: `sha256:${'a'.repeat(64)}`,
+      buildId: 'eas-ios-older-A',
+    });
+    const recordB = makePinnedRecord({
+      manifestDigest: `sha256:${'b'.repeat(64)}`,
+      buildId: 'eas-ios-ready-B',
+    });
+
+    // 1. x already holds older pin A (no open PR, no branch yet).
+    sim.commitFilesOnBranch(
+      'x',
+      {
+        '.github/ota-base-manifests/v6.9.0-ios.json': `${JSON.stringify(recordA, null, 2)}\n`,
+      },
+      'chore(ota): pin ios v6.9.0 base manifest A',
+    );
+
+    // 2. First attempt for B creates branch ota-base-manifest/v6.9.0-ios ahead of x,
+    //    then fails transiently on POST /pulls.
+    let failFirstCreatePr = true;
+    const execWithTransientPrFailure = (cmd, args, opts) => {
+      if (
+        failFirstCreatePr &&
+        args.includes('POST') &&
+        args.includes('repos/OneKeyHQ/app-monorepo/pulls')
+      ) {
+        failFirstCreatePr = false;
+        const err = new Error('gh: Service Unavailable (HTTP 503)');
+        err.stderr = 'gh: Service Unavailable (HTTP 503)';
+        throw err;
+      }
+      return sim.execFileSyncImpl(cmd, args, opts);
+    };
+    assert.throws(
+      () =>
+        syncPinnedManifestPr({
+          repo: 'OneKeyHQ/app-monorepo',
+          pinnedRecord: recordB,
+          randomSuffix: '111111111111',
+          execFileSyncImpl: execWithTransientPrFailure,
+        }),
+      /HTTP 503/,
+    );
+    const readySha = sim.git([
+      'rev-parse',
+      'refs/heads/ota-base-manifest/v6.9.0-ios',
+    ]);
+    assert.equal(
+      sim.openPrs.filter((p) => p.state === 'open').length,
+      0,
+      'PR was not opened on first attempt',
+    );
+
+    // 3. Retry MUST reuse the ready branch ahead of x without pushing an empty-diff commit!
+    const retryRes = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: recordB,
+      randomSuffix: '222222222222',
+      execFileSyncImpl: sim.execFileSyncImpl,
+    });
+    assert.equal(retryRes.status, 'pr_created');
+    assert.equal(retryRes.prNumber, 101);
+    assert.equal(retryRes.commitSha, readySha);
+    assert.equal(
+      sim.git(['rev-parse', 'refs/heads/ota-base-manifest/v6.9.0-ios']),
+      readySha,
+      'retry must reuse existing ready commit without mutating branch',
+    );
+  }));
+
+test('syncPinnedManifestPr prevents older release branch approvals from reverting a newer pin PR and blocks conflicting cross-ref updates', () =>
+  withTempDir((tmpDir) => {
+    const sim = createRealGitGhSimulator(tmpDir);
+    const approvalPath = '.github/ota-base-approvals/v6.9.0-ios.json';
+    const recordA = makePinnedRecord({
+      manifestDigest: `sha256:${'a'.repeat(64)}`,
+      buildId: 'eas-ios-branch-A',
+      packageSha256: '4'.repeat(64),
+    });
+    const recordB = makePinnedRecord({
+      manifestDigest: `sha256:${'b'.repeat(64)}`,
+      buildId: 'eas-ios-branch-B',
+      packageSha256: '5'.repeat(64),
+    });
+    const makeApproval = (record) =>
+      JSON.stringify({
+        schemaVersion: 1,
+        platform: 'ios',
+        appVersion: '6.9.0',
+        buildId: record.buildId,
+        project: '@onekeyhq/onekey-wallet',
+        sourceCommit: record.sourceCommit,
+        packageSha256: record.packageSha256,
+        approvedBy: '@reviewer-alice',
+        approvedAt: '2026-12-22T00:00:00Z',
+        storeReleaseRef: `appstoreconnect://releases/${record.buildId}`,
+      });
+
+    // Scenario 1: release/6.9.0 approves A while x approves B -> x opens PR #101 for B.
+    // Rerunning release/6.9.0 for A MUST skip as superseded by canonical x and leave PR #101 at B!
+    sim.git(['branch', 'release/6.9.0', 'x']);
+    sim.commitFilesOnBranch(
+      'release/6.9.0',
+      { [approvalPath]: makeApproval(recordA) },
+      'chore: approve A on release/6.9.0',
+    );
+    sim.commitFilesOnBranch(
+      'x',
+      { [approvalPath]: makeApproval(recordB) },
+      'chore: approve B on x',
+    );
+    const prFromX = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: recordB,
+      approvalRef: 'refs/heads/x',
+      approvalRecordPath: approvalPath,
+      randomSuffix: '111111111111',
+      execFileSyncImpl: sim.execFileSyncImpl,
+    });
+    assert.equal(prFromX.status, 'pr_created');
+    assert.equal(prFromX.prNumber, 101);
+    assert.match(sim.openPrs[0].body, /\| Approval Ref \| `refs\/heads\/x` \|/);
+    const shaAtB = sim.git([
+      'rev-parse',
+      'refs/heads/ota-base-manifest/v6.9.0-ios',
+    ]);
+
+    const logBeforeStaleRelease = sim.apiLog.length;
+    const staleReleaseRerun = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: recordA,
+      approvalRef: 'refs/heads/release/6.9.0',
+      approvalRecordPath: approvalPath,
+      randomSuffix: '222222222222',
+      execFileSyncImpl: sim.execFileSyncImpl,
+    });
+    assert.equal(staleReleaseRerun.status, 'skipped_superseded');
+    assert.equal(staleReleaseRerun.superseded, true);
+    assert.equal(staleReleaseRerun.conflictBranch, 'x');
+    assert.equal(
+      sim.git(['rev-parse', 'refs/heads/ota-base-manifest/v6.9.0-ios']),
+      shaAtB,
+      'stale release/6.9.0 rerun must never revert PR #101 from B back to A',
+    );
+    assert.equal(
+      sim.apiLog
+        .slice(logBeforeStaleRelease)
+        .some((c) => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(c.method)),
+      false,
+    );
+
+    // Scenario 2: PR bound to release/6.9.0 (approving B, no approval file on x yet).
+    // Another release branch release/6.9.0-rc approving A MUST fail closed with cross-ref conflict!
+    const tmpDir2 = path.join(tmpDir, 'cross-release');
+    const sim2 = createRealGitGhSimulator(tmpDir2);
+    sim2.git(['branch', 'release/6.9.0', 'x']);
+    sim2.git(['branch', 'release/6.9.0-rc', 'x']);
+    sim2.commitFilesOnBranch(
+      'release/6.9.0',
+      { [approvalPath]: makeApproval(recordB) },
+      'chore: approve B on release/6.9.0',
+    );
+    sim2.commitFilesOnBranch(
+      'release/6.9.0-rc',
+      { [approvalPath]: makeApproval(recordA) },
+      'chore: approve A on release/6.9.0-rc',
+    );
+    const prFromRelease = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: recordB,
+      approvalRef: 'refs/heads/release/6.9.0',
+      approvalRecordPath: approvalPath,
+      randomSuffix: '333333333333',
+      execFileSyncImpl: sim2.execFileSyncImpl,
+    });
+    assert.equal(prFromRelease.status, 'pr_created');
+    assert.equal(prFromRelease.prNumber, 101);
+    const shaReleaseB = sim2.git([
+      'rev-parse',
+      'refs/heads/ota-base-manifest/v6.9.0-ios',
+    ]);
+
+    assert.throws(
+      () =>
+        syncPinnedManifestPr({
+          repo: 'OneKeyHQ/app-monorepo',
+          pinnedRecord: recordA,
+          approvalRef: 'refs/heads/release/6.9.0-rc',
+          approvalRecordPath: approvalPath,
+          randomSuffix: '444444444444',
+          execFileSyncImpl: sim2.execFileSyncImpl,
+        }),
+      /Conflicting active approvals across refs.*PR #101.*refs\/heads\/release\/6\.9\.0/,
+    );
+    assert.equal(
+      sim2.git(['rev-parse', 'refs/heads/ota-base-manifest/v6.9.0-ios']),
+      shaReleaseB,
+      'conflicting release/6.9.0-rc must leave release/6.9.0 PR untouched',
+    );
+  }));
+
+test('syncPinnedManifestPr reconciles open replacement PR when approval reverts back to already-pinned build on x', () =>
+  withTempDir((tmpDir) => {
+    const sim = createRealGitGhSimulator(tmpDir);
+    const approvalPath = '.github/ota-base-approvals/v6.9.0-ios.json';
+    const recordA = makePinnedRecord({
+      manifestDigest: `sha256:${'a'.repeat(64)}`,
+      buildId: 'eas-ios-pinned-A',
+      packageSha256: '4'.repeat(64),
+    });
+    const recordB = makePinnedRecord({
+      manifestDigest: `sha256:${'b'.repeat(64)}`,
+      buildId: 'eas-ios-reverted-B',
+      packageSha256: '5'.repeat(64),
+    });
+    const makeApproval = (record) =>
+      JSON.stringify({
+        schemaVersion: 1,
+        platform: 'ios',
+        appVersion: '6.9.0',
+        buildId: record.buildId,
+        project: '@onekeyhq/onekey-wallet',
+        sourceCommit: record.sourceCommit,
+        packageSha256: record.packageSha256,
+        approvedBy: '@reviewer-alice',
+        approvedAt: '2026-12-22T00:00:00Z',
+        storeReleaseRef: `appstoreconnect://releases/${record.buildId}`,
+      });
+
+    // 1. x already pins A, then approval on x switches to B -> opens replacement PR #101 for B.
+    sim.commitFilesOnBranch(
+      'x',
+      {
+        '.github/ota-base-manifests/v6.9.0-ios.json': `${JSON.stringify(recordA, null, 2)}\n`,
+        [approvalPath]: makeApproval(recordB),
+      },
+      'chore: pin A and approve replacement B',
+    );
+    const prB = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: recordB,
+      approvalRef: 'refs/heads/x',
+      approvalRecordPath: approvalPath,
+      workflowRunUrl:
+        'https://github.com/OneKeyHQ/app-monorepo/actions/runs/50',
+      randomSuffix: '111111111111',
+      execFileSyncImpl: sim.execFileSyncImpl,
+    });
+    assert.equal(prB.status, 'pr_created');
+    assert.equal(prB.prNumber, 101);
+    assert.equal(sim.openPrs[0].state, 'open');
+
+    // 2. Approval on x reverts back to A -> sync MUST NOT leave obsolete replacement PR #101 open!
+    //    It automatically closes verified automated PR #101 with a clear warning banner.
+    sim.commitFilesOnBranch(
+      'x',
+      { [approvalPath]: makeApproval(recordA) },
+      'chore: revert approval back to A',
+    );
+    const revertRes = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: recordA,
+      approvalRef: 'refs/heads/x',
+      approvalRecordPath: approvalPath,
+      workflowRunUrl:
+        'https://github.com/OneKeyHQ/app-monorepo/actions/runs/51',
+      execFileSyncImpl: sim.execFileSyncImpl,
+    });
+    assert.equal(revertRes.status, 'already_pinned_on_base');
+    assert.deepEqual(revertRes.closedObsoletePrNumbers, [101]);
+    assert.equal(sim.openPrs[0].state, 'closed');
+    assert.match(
+      sim.openPrs[0].body,
+      /Closed automatically \(obsolete replacement PR\).*eas-ios-pinned-A/,
+    );
+
+    // 3. If an open PR contains non-automated/out-of-scope commits, refuse auto-close and instruct manual reconciliation.
+    sim.openPrs[0].state = 'open';
+    sim.commitFilesOnBranch(
+      'ota-base-manifest/v6.9.0-ios',
+      { 'notes/human-note.txt': 'do not close blindly\n' },
+      'chore: human commit on pin branch',
+    );
+    assert.throws(
+      () =>
+        syncPinnedManifestPr({
+          repo: 'OneKeyHQ/app-monorepo',
+          pinnedRecord: recordA,
+          approvalRef: 'refs/heads/x',
+          approvalRecordPath: approvalPath,
+          execFileSyncImpl: sim.execFileSyncImpl,
+        }),
+      /open PR #101.*non-automated or out-of-scope changes.*close PR #101 manually/,
+    );
+    assert.equal(
+      sim.openPrs[0].state,
+      'open',
+      'PR with human commits must remain open for manual inspection',
     );
   }));

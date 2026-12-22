@@ -444,7 +444,7 @@ jobs:
                 exit 1
               fi
             fi
-            CHANGED_FILES="$(git diff --name-only --diff-filter=AM "$PUSH_BEFORE" "$PUSH_AFTER" -- '.github/ota-base-approvals/')"
+            CHANGED_FILES="$(git diff --name-only --no-renames --diff-filter=AM "$PUSH_BEFORE" "$PUSH_AFTER" -- '.github/ota-base-approvals/')"
           elif [ "$PUSH_BEFORE" = "$ZERO_SHA" ]; then
             if [ "${GITHUB_REF:-}" = "refs/heads/x" ]; then
               echo "::error::Unexpected zero before SHA on protected branch refs/heads/x; refusing to scan full history."
@@ -462,7 +462,7 @@ jobs:
                 exit 1
               fi
             fi
-            CHANGED_FILES="$(git diff --name-only --diff-filter=AM "$MERGE_BASE" "$PUSH_AFTER" -- '.github/ota-base-approvals/')"
+            CHANGED_FILES="$(git diff --name-only --no-renames --diff-filter=AM "$MERGE_BASE" "$PUSH_AFTER" -- '.github/ota-base-approvals/')"
           else
             echo "::error::Invalid github.event.before SHA '${PUSH_BEFORE}' for push event; refusing to resolve OTA approval targets."
             exit 1

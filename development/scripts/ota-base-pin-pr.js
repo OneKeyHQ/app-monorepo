@@ -89,6 +89,7 @@ function formatPinnedRecordJson(record) {
 function buildPinPrMetadata({
   pinnedRecord,
   recordPath,
+  approvalRef = '',
   workflowRunUrl = '',
   triggerSource = '',
 }) {
@@ -127,6 +128,7 @@ function buildPinPrMetadata({
           ],
         ]
       : []),
+    ...(approvalRef ? [['Approval Ref', `\`${approvalRef}\``]] : []),
     ...(triggerSource ? [['Trigger Source', `\`${triggerSource}\``]] : []),
     ...(workflowRunUrl ? [['Archival Run', workflowRunUrl]] : []),
   ];
@@ -156,6 +158,13 @@ function buildPinPrMetadata({
   ].join('\n');
 
   return { title, body, commitMessage };
+}
+
+function extractApprovalRefFromPrBody(body) {
+  const match = String(body || '').match(
+    /^\|\s*Approval Ref\s*\|\s*`([^`\n]+)`\s*\|$/m,
+  );
+  return match ? match[1].trim() : '';
 }
 
 function createGhClient(execFileSyncImpl) {
@@ -327,21 +336,27 @@ function syncPinnedManifestPr({
   });
   let headBranch = defaultHeadBranch;
 
+  const normalizedApprovalRef = String(approvalRef || '').trim();
+  const resolvedApprovalRef =
+    normalizedApprovalRef ||
+    (approvalRecordPath ? `refs/heads/${normalizedBase}` : '');
+  const resolvedApprovalPath =
+    String(approvalRecordPath || '').trim() ||
+    `.github/ota-base-approvals/v${validated.appVersion}-${validated.platform}.json`;
+  const expectedRunId =
+    validated.platform === 'desktop'
+      ? validated.buildId.replace(/^gh-run-/, '')
+      : '';
+
   // 0. If bound to a live approval record on a protected branch, confirm the approval
-  //    has not been superseded or deleted (e.g. stale rerun of A after B landed).
+  //    has not been superseded or deleted on the triggering ref OR on canonical `x`.
   if (approvalRef || approvalRecordPath) {
-    const resolvedApprovalPath =
-      String(approvalRecordPath || '').trim() ||
-      `.github/ota-base-approvals/v${validated.appVersion}-${validated.platform}.json`;
     const liveApproval = checkApprovalStillCurrent({
       repo: expectedRepo,
-      ref: approvalRef || `refs/heads/${normalizedBase}`,
+      ref: resolvedApprovalRef,
       approvalRecordPath: resolvedApprovalPath,
       expectedBuildId: validated.buildId,
-      expectedRunId:
-        validated.platform === 'desktop'
-          ? validated.buildId.replace(/^gh-run-/, '')
-          : '',
+      expectedRunId,
       expectedSourceCommit: validated.sourceCommit,
       expectedPackageSha256: validated.packageSha256,
       execFileSyncImpl,
@@ -351,6 +366,9 @@ function syncPinnedManifestPr({
         status: 'skipped_superseded',
         superseded: true,
         deleted: Boolean(liveApproval.deleted),
+        ...(liveApproval.conflictBranch
+          ? { conflictBranch: liveApproval.conflictBranch }
+          : {}),
         reason: liveApproval.reason,
         baseBranch: normalizedBase,
         headBranch,
@@ -381,15 +399,107 @@ function syncPinnedManifestPr({
         : {}),
     },
     recordPath,
+    approvalRef: resolvedApprovalRef,
     workflowRunUrl,
     triggerSource,
   });
 
   const gh = createGhClient(execFileSyncImpl);
+  const managedPrefix = buildManagedCommitMessagePrefix({
+    appVersion: validated.appVersion,
+    platform: validated.platform,
+  });
 
-  // 1. If base branch `x` already holds the exact pinned record, no PR is needed.
-  const baseFile = gh.getFileAtRef(expectedRepo, recordPath, normalizedBase);
-  if (baseFile.exists && baseFile.content === recordContent) {
+  const assertNoCrossRefPrConflict = (targetPr) => {
+    if (!targetPr || !resolvedApprovalRef) return;
+    const prApprovalRef = extractApprovalRefFromPrBody(targetPr.body);
+    if (!prApprovalRef || prApprovalRef === resolvedApprovalRef) return;
+    if (!/^refs\/heads\/(?:x|release\/.+)$/.test(prApprovalRef)) return;
+    let originCheck;
+    try {
+      originCheck = checkApprovalStillCurrent({
+        repo: expectedRepo,
+        ref: prApprovalRef,
+        approvalRecordPath: resolvedApprovalPath,
+        expectedBuildId: validated.buildId,
+        expectedRunId,
+        expectedSourceCommit: validated.sourceCommit,
+        expectedPackageSha256: validated.packageSha256,
+        checkCanonicalBase: false,
+        execFileSyncImpl,
+      });
+    } catch (error) {
+      if (isGhNotFoundError(error)) {
+        // Originating release branch no longer exists -> no active conflict.
+        return;
+      }
+      throw error;
+    }
+    if (!originCheck.current && !originCheck.deleted) {
+      throw new Error(
+        `Conflicting active approvals across refs for ${recordPath}: open pin PR #${targetPr.number} is bound to ${prApprovalRef} which still approves a different build (${originCheck.reason}), while ${resolvedApprovalRef} proposes ${validated.buildId} (${validated.manifestDigest}). Align or remove the stale approval on ${prApprovalRef} or close PR #${targetPr.number} manually before retrying.`,
+      );
+    }
+  };
+
+  const reconcileAlreadyPinnedOnBase = (openPrs) => {
+    const closedObsoletePrNumbers = [];
+    const closedObsoletePrUrls = [];
+    for (const stalePr of openPrs) {
+      assertNoCrossRefPrConflict(stalePr);
+      const staleHeadBranch = String(stalePr?.head?.ref || '');
+      const staleHeadRef = staleHeadBranch
+        ? gh.getBranchRef(expectedRepo, staleHeadBranch)
+        : { exists: false, sha: '' };
+      if (!staleHeadRef.exists) {
+        throw new Error(
+          `Base branch "${normalizedBase}" already pins ${validated.buildId} (${validated.manifestDigest}), but open PR #${stalePr.number} ("${staleHeadBranch}") could not be verified for automated closure. Inspect and close PR #${stalePr.number} manually.`,
+        );
+      }
+      const staleCompare = gh.api(
+        `repos/${expectedRepo}/compare/${encodeURIComponent(normalizedBase)}...${staleHeadRef.sha}`,
+        {
+          jq: '{status: .status, total_commits: .total_commits, files: [.files[].filename], commitMessages: [.commits[].commit.message]}',
+        },
+      );
+      const staleFiles = Array.isArray(staleCompare?.files)
+        ? staleCompare.files
+        : [];
+      const staleMessages = Array.isArray(staleCompare?.commitMessages)
+        ? staleCompare.commitMessages
+        : [];
+      const staleIsManagedSingleFile =
+        staleFiles.length === 1 &&
+        staleFiles[0] === recordPath &&
+        staleMessages.length > 0 &&
+        staleMessages.every((msg) =>
+          String(msg || '')
+            .trim()
+            .startsWith(managedPrefix),
+        );
+      if (!staleIsManagedSingleFile) {
+        throw new Error(
+          `Base branch "${normalizedBase}" already pins ${validated.buildId} (${validated.manifestDigest}), but open PR #${stalePr.number} ("${staleHeadBranch}") contains non-automated or out-of-scope changes (files=[${staleFiles.join(', ')}], commits=${staleMessages.length}). Inspect and close PR #${stalePr.number} manually.`,
+        );
+      }
+      const closureNotice = [
+        '> [!WARNING]',
+        `> **Closed automatically (obsolete replacement PR)**: live release approval returned to build \`${validated.buildId}\` (\`${validated.manifestDigest}\`), which is already pinned on \`${normalizedBase}\`${workflowRunUrl ? ` (${workflowRunUrl})` : ''}.`,
+        '',
+      ].join('\n');
+      const existingBody = String(stalePr.body || '');
+      const closedBody = existingBody.startsWith(
+        '> [!WARNING]\n> **Closed automatically',
+      )
+        ? existingBody
+        : `${closureNotice}${existingBody}`;
+      gh.api(`repos/${expectedRepo}/pulls/${stalePr.number}`, {
+        method: 'PATCH',
+        body: { state: 'closed', body: closedBody },
+      });
+      closedObsoletePrNumbers.push(stalePr.number);
+      closedObsoletePrUrls.push(String(stalePr.html_url || ''));
+    }
     return {
       status: 'already_pinned_on_base',
       baseBranch: normalizedBase,
@@ -398,16 +508,25 @@ function syncPinnedManifestPr({
       manifestDigest: validated.manifestDigest,
       prNumber: null,
       prUrl: '',
+      ...(closedObsoletePrNumbers.length > 0
+        ? { closedObsoletePrNumbers, closedObsoletePrUrls }
+        : {}),
     };
-  }
+  };
 
-  // 2. Inspect open PR(s) for this target (including replacement suffix branches
-  //    created after a prior squash-merge) and inspect the selected head branch.
+  // 1. Inspect base branch `x` and any open managed PR(s) for this target
+  //    (including replacement -8hex branches created after a prior squash-merge).
+  const baseFile = gh.getFileAtRef(expectedRepo, recordPath, normalizedBase);
   const openTargetPrs = gh.listOpenPrsForPrefix(
     expectedRepo,
     defaultHeadBranch,
     normalizedBase,
   );
+  if (baseFile.exists && baseFile.content === recordContent) {
+    return reconcileAlreadyPinnedOnBase(openTargetPrs);
+  }
+
+  // 2. Inspect the selected open PR (if any) and its head branch.
   const existingPr = openTargetPrs[0] || null;
   if (existingPr?.head?.ref) {
     headBranch = String(existingPr.head.ref);
@@ -500,10 +619,6 @@ function syncPinnedManifestPr({
     const commitMessages = Array.isArray(headCompare?.commitMessages)
       ? headCompare.commitMessages
       : [];
-    const managedPrefix = buildManagedCommitMessagePrefix({
-      appVersion: validated.appVersion,
-      platform: validated.platform,
-    });
     const isSingleTargetFile =
       changedFiles.length === 1 && changedFiles[0] === recordPath;
     existingIsEmptyAncestor =
@@ -527,12 +642,19 @@ function syncPinnedManifestPr({
       headFile.exists &&
       headFile.content === recordContent &&
       isSingleTargetFile &&
-      (!baseFile.exists || existingPr)
+      allCommitsManaged &&
+      (!baseFile.exists || existingPr || headCompare?.status === 'ahead')
     ) {
       // Branch already has the exact target record and touches ONLY recordPath.
-      // Avoid pushing a new commit so any in-progress human CODEOWNERS review is preserved.
+      // Avoid pushing a new commit so any in-progress human CODEOWNERS review is preserved,
+      // and allow retries to open a PR when a prior run created the branch ahead of `x`
+      // before failing to open the PR.
       return ensureOpenPr(existingHead.sha, false);
     }
+
+    // Before mutating an existing open PR for a different build, ensure another
+    // protected branch does not still hold an active conflicting approval.
+    assertNoCrossRefPrConflict(existingPr);
 
     // Never overwrite an existing branch unless we verify it is exclusively
     // managed by this automation and touches no files outside recordPath.
@@ -587,7 +709,12 @@ function syncPinnedManifestPr({
           recordPath,
           existingHead.sha,
         );
-        if (repFile.exists && repFile.content === recordContent && repSingle) {
+        if (
+          repFile.exists &&
+          repFile.content === recordContent &&
+          repSingle &&
+          repManaged
+        ) {
           return ensureOpenPr(existingHead.sha, false);
         }
         if (!repSingle || !repManaged) {
@@ -611,15 +738,7 @@ function syncPinnedManifestPr({
   }
   const baseFileAtSha = gh.getFileAtRef(expectedRepo, recordPath, baseRef.sha);
   if (baseFileAtSha.exists && baseFileAtSha.content === recordContent) {
-    return {
-      status: 'already_pinned_on_base',
-      baseBranch: normalizedBase,
-      headBranch,
-      recordPath,
-      manifestDigest: validated.manifestDigest,
-      prNumber: null,
-      prUrl: '',
-    };
+    return reconcileAlreadyPinnedOnBase(openTargetPrs);
   }
 
   // When updating an existing managed branch with active commits, parent directly on
@@ -839,6 +958,7 @@ module.exports = {
   PIN_PR_BRANCH_PREFIX,
   buildManagedCommitMessagePrefix,
   buildPinPrMetadata,
+  extractApprovalRefFromPrBody,
   formatPinnedRecordJson,
   getPinPrBranchName,
   getTempStagingBranchName,

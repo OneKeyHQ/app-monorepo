@@ -2581,6 +2581,64 @@ test('release-ota-base-archive resolve-targets YAML script resolves 3-platform m
     assert.equal(newBranchRes.status, 0, newBranchRes.stderr);
     assert.match(newBranchRes.outText, /has_targets=false/);
     assert.match(newBranchRes.outText, /targets=\[\]/);
+
+    // 4. Renamed approval record (draft -> v6.9.1-ios.json via git mv, status R) MUST still be discovered!
+    gitIn(workDir, ['checkout', 'x']);
+    const draftIos691 = {
+      ...ios690,
+      appVersion: '6.9.1',
+      buildId: 'eas-ios-691',
+      storeReleaseRef: 'appstoreconnect://releases/6.9.1',
+    };
+    fs.writeFileSync(
+      path.join(workDir, '.github/ota-base-approvals/draft-6.9.1-ios.json'),
+      JSON.stringify(draftIos691),
+    );
+    gitIn(workDir, ['add', '.github/ota-base-approvals/draft-6.9.1-ios.json']);
+    gitIn(workDir, ['commit', '-m', 'chore: add draft approval file']);
+    const beforeRenameSha = gitIn(workDir, ['rev-parse', 'HEAD']);
+    gitIn(workDir, [
+      'mv',
+      '.github/ota-base-approvals/draft-6.9.1-ios.json',
+      '.github/ota-base-approvals/v6.9.1-ios.json',
+    ]);
+    gitIn(workDir, [
+      'commit',
+      '-m',
+      'chore: promote draft approval to v6.9.1-ios.json',
+    ]);
+    const afterRenameSha = gitIn(workDir, ['rev-parse', 'HEAD']);
+    gitIn(workDir, ['push', 'origin', 'x']);
+
+    const renameShallow = path.join(tmpDir, 'shallow-rename');
+    execFileSync(
+      'git',
+      [
+        'clone',
+        '--depth=1',
+        '--branch',
+        'x',
+        `file://${originDir}`,
+        renameShallow,
+      ],
+      { stdio: 'pipe' },
+    );
+    const renameRes = runResolve(renameShallow, {
+      GITHUB_REF: 'refs/heads/x',
+      PUSH_BEFORE: beforeRenameSha,
+      PUSH_AFTER: afterRenameSha,
+    });
+    assert.equal(renameRes.status, 0, renameRes.stderr);
+    assert.match(renameRes.outText, /has_targets=true/);
+    const renameHeredoc = renameRes.outText.match(
+      /targets<<OTA_TARGETS_EOF\n([\s\S]*?)\nOTA_TARGETS_EOF/,
+    );
+    assert.ok(renameHeredoc, 'renamed approval must emit targets heredoc');
+    assert.deepEqual(
+      JSON.parse(renameHeredoc[1]).map((t) => `${t.app_version}:${t.platform}`),
+      ['6.9.1:ios'],
+      'git mv draft -> v6.9.1-ios.json must be discovered via --no-renames',
+    );
   }));
 
 test('checkApprovalStillCurrent detects current, superseded, and deleted approval records on live protected branch', () => {
@@ -2657,4 +2715,69 @@ test('checkApprovalStillCurrent detects current, superseded, and deleted approva
   assert.equal(deleted.current, false);
   assert.equal(deleted.superseded, true);
   assert.equal(deleted.deleted, true);
+
+  // Cross-branch canonical x precedence:
+  // If release/6.9.0 still approves 10001 while canonical x already approves 20002,
+  // checkApprovalStillCurrent on release/6.9.0 MUST report superseded (conflictBranch: 'x').
+  const liveA = { ...liveB, desktopReleaseRunId: '10001' };
+  const releaseSha = '7'.repeat(40);
+  const makeCrossBranchGh = (xFileObj) => (_cmd, args) => {
+    const endpoint = args[1];
+    if (endpoint === `repos/${repo}/branches/release%2F6.9.0`) {
+      return JSON.stringify({ protected: true, commit: { sha: releaseSha } });
+    }
+    if (endpoint === `repos/${repo}/branches/x`) {
+      return JSON.stringify({ protected: true, commit: { sha: branchSha } });
+    }
+    if (
+      endpoint === `repos/${repo}/contents/${approvalPath}?ref=${releaseSha}`
+    ) {
+      return JSON.stringify({
+        type: 'file',
+        encoding: 'base64',
+        content: Buffer.from(JSON.stringify(liveA), 'utf8').toString('base64'),
+      });
+    }
+    if (
+      endpoint === `repos/${repo}/contents/${approvalPath}?ref=${branchSha}`
+    ) {
+      if (!xFileObj) {
+        const err = new Error('gh: Not Found (HTTP 404)');
+        err.stderr = 'gh: Not Found (HTTP 404)';
+        throw err;
+      }
+      return JSON.stringify({
+        type: 'file',
+        encoding: 'base64',
+        content: Buffer.from(JSON.stringify(xFileObj), 'utf8').toString(
+          'base64',
+        ),
+      });
+    }
+    throw new Error(`Unexpected endpoint: ${endpoint}`);
+  };
+
+  const crossConflict = checkApprovalStillCurrent({
+    repo,
+    ref: 'refs/heads/release/6.9.0',
+    approvalRecordPath: approvalPath,
+    expectedRunId: '10001',
+    expectedSourceCommit: VALID_COMMIT,
+    execFileSyncImpl: makeCrossBranchGh(liveB),
+  });
+  assert.equal(crossConflict.current, false);
+  assert.equal(crossConflict.superseded, true);
+  assert.equal(crossConflict.conflictBranch, 'x');
+  assert.match(crossConflict.reason, /canonical branch "x".*10001 -> 20002/);
+
+  // When canonical x does NOT have the approval file yet (404), release/6.9.0 stays current.
+  const crossNoXFile = checkApprovalStillCurrent({
+    repo,
+    ref: 'refs/heads/release/6.9.0',
+    approvalRecordPath: approvalPath,
+    expectedRunId: '10001',
+    expectedSourceCommit: VALID_COMMIT,
+    execFileSyncImpl: makeCrossBranchGh(null),
+  });
+  assert.equal(crossNoXFile.current, true);
 });

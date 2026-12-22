@@ -1415,6 +1415,7 @@ function checkApprovalStillCurrent({
   expectedRunId = '',
   expectedSourceCommit = '',
   expectedPackageSha256 = '',
+  checkCanonicalBase = true,
   execFileSyncImpl = execFileSync,
 }) {
   const expectedRepo = String(repo || '').trim();
@@ -1617,6 +1618,33 @@ function checkApprovalStillCurrent({
         branchHeadSha,
         approvalRecordPath: normalizedRelPath,
         reason: `Live mobile approval record on "${headBranch}" superseded packageSha256 (${normExpectedPkgSha} -> ${latestPkgSha})`,
+      };
+    }
+  }
+
+  if (checkCanonicalBase && normalizedRef !== 'refs/heads/x') {
+    const canonical = checkApprovalStillCurrent({
+      repo: expectedRepo,
+      ref: 'refs/heads/x',
+      approvalRecordPath: normalizedRelPath,
+      expectedBuildId,
+      expectedRunId,
+      expectedSourceCommit,
+      expectedPackageSha256,
+      checkCanonicalBase: false,
+      execFileSyncImpl,
+    });
+    if (!canonical.current && !canonical.deleted) {
+      return {
+        current: false,
+        superseded: true,
+        deleted: false,
+        branch: headBranch,
+        branchHeadSha,
+        conflictBranch: 'x',
+        conflictBranchHeadSha: canonical.branchHeadSha,
+        approvalRecordPath: normalizedRelPath,
+        reason: `Approval on "${headBranch}" conflicts with live approval on canonical branch "x": ${canonical.reason}`,
       };
     }
   }
