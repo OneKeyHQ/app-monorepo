@@ -1,6 +1,7 @@
 import { EDeviceType } from '@onekeyfe/hd-shared';
 
-import { KeyringHardware } from '../../vaults/impls/starknet/KeyringHardware';
+import { getPresetNetworks } from '@onekeyhq/shared/src/config/presetNetworks';
+
 import settings from '../../vaults/impls/starknet/settings';
 
 import ServiceNetwork from './ServiceNetwork';
@@ -16,15 +17,42 @@ jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
 }));
 jest.mock('../ServiceBase', () => ({
   __esModule: true,
-  default: class ServiceBase {},
+  default: class ServiceBase {
+    backgroundApi: unknown;
+
+    constructor({ backgroundApi }: { backgroundApi: unknown }) {
+      this.backgroundApi = backgroundApi;
+    }
+  },
 }));
 
 describe('Starknet hardware network settings', () => {
-  it('enables Pro 2 hardware accounts', () => {
-    expect(settings.hardwareAccountEnabled).toBe(true);
-    expect(settings.supportedDeviceTypes).toEqual([EDeviceType.Pro2]);
-    expect(KeyringHardware).toBeDefined();
-  });
+  it.each([EDeviceType.Pro2, EDeviceType.Neo])(
+    'offers Starknet when adding a hardware account on %s',
+    async (deviceType) => {
+      const networkId = 'starknet--mainnet';
+      const service = new ServiceNetwork({
+        backgroundApi: {
+          serviceAccount: {
+            getWalletDeviceSafe: jest.fn(async () => ({ deviceType })),
+            getWalletSafe: jest.fn(async () => undefined),
+          },
+        },
+      });
+      jest.spyOn(service, 'getAllNetworks').mockResolvedValue({
+        networks: getPresetNetworks().filter((item) => item.id === networkId),
+      });
+      await expect(
+        service.getNetworkIdsCompatibleWithWalletId({
+          walletId: 'hw-test',
+          networkIds: [networkId],
+        }),
+      ).resolves.toEqual({
+        networkIdsCompatible: [networkId],
+        networkIdsIncompatible: [],
+      });
+    },
+  );
 
   it('offers the supported Starknet account types', async () => {
     const service = Object.create(ServiceNetwork.prototype) as ServiceNetwork;
