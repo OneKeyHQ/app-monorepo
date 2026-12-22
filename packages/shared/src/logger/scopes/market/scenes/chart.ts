@@ -10,7 +10,8 @@ export class MarketChartScene extends BaseScene {
     // From the JS handler of the tap on the token to the first frame with its
     // chart. A wait for a busy JS thread before that handler is not included.
     durationMs: number;
-    // The first time this session that the token shows this chart.
+    // The first time this session that this chart of the token is drawn. One
+    // drawn behind another page counts, because its data is kept.
     isFirstOpen: boolean;
     // Drawn from data kept from an earlier open, before this open's response.
     isKeptData: boolean;

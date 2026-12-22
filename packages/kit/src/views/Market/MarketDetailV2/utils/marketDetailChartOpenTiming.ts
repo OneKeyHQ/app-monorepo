@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { getTradingViewNativeMarketRequestTokenKey } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/getTradingViewNativeSource';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -45,7 +45,8 @@ export function abandonMarketDetailChartOpen() {
 /**
  * For the detail page: takes over the timing of the tap that opened it, until
  * the user leaves. Returns the handler for the page's chart, which by then can
- * be that of the token's asset.
+ * be that of the token's asset. A page reused for a token whose line is already
+ * loaded draws no new first frame, so that open is not timed.
  */
 export function useMarketDetailChartOpenVisit({
   isFocused,
@@ -56,9 +57,6 @@ export function useMarketDetailChartOpenVisit({
     networkId,
     tokenAddress,
   });
-  // Read when a chart reports, so the handler outlives a change of token.
-  const tokenKeyRef = useRef(tokenKey);
-  tokenKeyRef.current = tokenKey;
   const [page] = useState(() => ({}));
   useEffect(() => {
     const open = pendingOpen;
@@ -80,9 +78,13 @@ export function useMarketDetailChartOpenVisit({
 
   return useCallback(
     ({ chart, isKeptData, shownAt }: IMarketDetailShownChart) => {
-      const open = pendingOpen?.page === page ? pendingOpen : undefined;
+      // A late report of the page's previous token does not end the new timing.
+      const open =
+        pendingOpen?.page === page && pendingOpen.tokenKey === tokenKey
+          ? pendingOpen
+          : undefined;
       // Without a tap to time, it still makes the next open a repeated one.
-      const chartKey = `${chart}:${open?.tokenKey ?? tokenKeyRef.current}`;
+      const chartKey = `${chart}:${tokenKey}`;
       const isFirstOpen = !shownCharts.has(chartKey);
       shownCharts.set(chartKey, true);
       if (!open) {
@@ -98,7 +100,7 @@ export function useMarketDetailChartOpenVisit({
         isRequestedEarly,
       });
     },
-    [page],
+    [page, tokenKey],
   );
 }
 

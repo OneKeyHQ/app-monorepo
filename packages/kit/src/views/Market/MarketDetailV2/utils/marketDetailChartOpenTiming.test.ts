@@ -112,6 +112,29 @@ it('counts a chart the user opened without a tap on a list', () => {
   );
 });
 
+it('counts a late report for the token that drew the chart', () => {
+  const next = { networkId: 'evm--1', tokenAddress: '0xdef' };
+  const page = openPage();
+  const reportPrevious = page.result.current;
+  tapToken(next);
+  // A page reused for the tapped token.
+  page.rerender({ ...next, isFocused: true });
+  reportPrevious({ chart: 'line', isKeptData: false, shownAt: Date.now() });
+  expect(mockLog).not.toHaveBeenCalled();
+  jest.advanceTimersByTime(300);
+  showChart(page);
+  expect(mockLog).toHaveBeenCalledTimes(1);
+  expect(mockLog).toHaveBeenLastCalledWith(
+    expect.objectContaining({ durationMs: 300, isFirstOpen: true }),
+  );
+  page.unmount();
+  tapToken();
+  showChart(openPage());
+  expect(mockLog).toHaveBeenLastCalledWith(
+    expect.objectContaining({ isFirstOpen: false }),
+  );
+});
+
 it.each(['going back', 'opening another page on top'])(
   'does not log a chart that shows after %s',
   (way) => {
