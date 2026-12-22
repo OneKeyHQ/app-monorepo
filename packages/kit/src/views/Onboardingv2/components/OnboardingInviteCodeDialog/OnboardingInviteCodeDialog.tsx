@@ -27,6 +27,7 @@ import { ANIMATE_ONLY_OPACITY_TRANSFORM } from '@onekeyhq/components/src/utils/a
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
+import { getHeldPerpsInviteOnBound } from '@onekeyhq/kit/src/views/ReferFriends/components/AcceptInviteDialog/acceptedPerpsInvite';
 import { useGetReferralCodeWalletInfo } from '@onekeyhq/kit/src/views/ReferFriends/hooks/useWalletBoundReferralCode/useGetReferralCodeWalletInfo';
 import { useWalletBoundReferralCode } from '@onekeyhq/kit/src/views/ReferFriends/hooks/useWalletBoundReferralCode/useWalletBoundReferralCode';
 import { readInstallReferralAutoFillCode } from '@onekeyhq/kit/src/views/ReferFriends/utils/installReferralAutoFill';
@@ -293,6 +294,12 @@ function OnboardingInviteCodeDialogContent({
         suppressSuccessToast: true,
         suppressErrorToast: true,
         source: 'onboarding_dialog',
+        // After "Create Wallet" on a Perps invite link: binding that link's
+        // code to this wallet also stores it for Perps.
+        onBound: getHeldPerpsInviteOnBound({
+          referralCode,
+          address: walletInfo?.address,
+        }),
       });
       // The spinner stands for the bind, which has landed. Stop its grace
       // timer before any local bookkeeping, or a slow write below could make

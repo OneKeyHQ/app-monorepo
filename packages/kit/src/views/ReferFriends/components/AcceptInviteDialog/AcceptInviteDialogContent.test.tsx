@@ -8,6 +8,10 @@ import { act, render } from '@testing-library/react';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
+import {
+  getHeldPerpsInviteOnBound,
+  holdPerpsInviteForNewWallet,
+} from './acceptedPerpsInvite';
 import { AcceptInviteDialogContent } from './AcceptInviteDialogContent';
 
 type IConfirmBindParams = {
@@ -31,7 +35,10 @@ const mockSetAcceptedPerpsInviteCode = jest.fn<
   Promise<void>,
   [{ address: string; referralCode: string }]
 >(async () => undefined);
+const mockPushModal = jest.fn<void, unknown[]>();
 let mockFooterProps: IFooterProps | undefined;
+// `false`: no wallet at all, so the dialog offers "Create Wallet".
+let mockHasBindableWallet = true;
 // The address the mocked wallet lookup binds the invite with.
 const BOUND_ADDRESS = '0x0000000000000000000000000000000000000001';
 
@@ -89,7 +96,9 @@ jest.mock('@onekeyhq/kit/src/components/WalletAvatar/WalletAvatar', () => ({
 
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
-  default: () => ({ pushModal: jest.fn() }),
+  default: () => ({
+    pushModal: (...args: unknown[]) => mockPushModal(...args),
+  }),
 }));
 
 jest.mock('@onekeyhq/kit/src/hooks/useSignatureConfirm', () => ({
@@ -125,21 +134,23 @@ jest.mock('../../hooks/useWalletBoundReferralCode', () => {
       confirmBindReferralCode: mockConfirmBindReferralCode,
     }),
     useFetchWalletsWithBoundStatus: () => ({
-      walletsWithStatus: [
-        {
-          wallet,
-          walletInfo: {
-            wallet,
-            walletId: 'hd-1',
-            accountId: "hd-1--m/44'/60'/0'/0/0",
-            address: '0x0000000000000000000000000000000000000001',
-            networkId: 'evm--1',
-            isBtcOnlyWallet: false,
-          },
-          isBound: false,
-          status: 'bindable',
-        },
-      ],
+      walletsWithStatus: mockHasBindableWallet
+        ? [
+            {
+              wallet,
+              walletInfo: {
+                wallet,
+                walletId: 'hd-1',
+                accountId: "hd-1--m/44'/60'/0'/0/0",
+                address: '0x0000000000000000000000000000000000000001',
+                networkId: 'evm--1',
+                isBtcOnlyWallet: false,
+              },
+              isBound: false,
+              status: 'bindable',
+            },
+          ]
+        : [],
       isWalletReadFailed: false,
       refreshWalletsWithStatus: jest.fn(),
     }),
@@ -244,6 +255,74 @@ describe('AcceptInviteDialogContent accept', () => {
     const { preventClose } = await acceptInvite({ isPerpsInvite: true });
 
     expect(preventClose).toHaveBeenCalled();
+    expect(mockSetAcceptedPerpsInviteCode).not.toHaveBeenCalled();
+  });
+});
+
+// The address the wallet created after "Create Wallet" binds the invite with.
+const NEW_WALLET_ADDRESS = '0x0000000000000000000000000000000000000002';
+
+async function createWallet({ isPerpsInvite }: { isPerpsInvite: boolean }) {
+  render(
+    <AcceptInviteDialogContent
+      referralCode="R7EKUT"
+      isPerpsInvite={isPerpsInvite}
+      lookup={{ validity: 'valid', profile: null }}
+      initialPostConfig={undefined}
+      closeGuard={{ isBinding: false }}
+    />,
+  );
+  const close = jest.fn(async () => undefined);
+  await act(async () => {
+    await mockFooterProps?.onConfirm?.({ preventClose: jest.fn(), close });
+  });
+  return { close };
+}
+
+describe('AcceptInviteDialogContent create wallet', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockFooterProps = undefined;
+    mockHasBindableWallet = false;
+    holdPerpsInviteForNewWallet(undefined);
+  });
+
+  afterEach(() => {
+    mockHasBindableWallet = true;
+  });
+
+  it('holds a Perps invite code for the wallet created next, storing nothing yet', async () => {
+    const { close } = await createWallet({ isPerpsInvite: true });
+
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(mockPushModal).toHaveBeenCalledTimes(1);
+    expect(mockConfirmBindReferralCode).not.toHaveBeenCalled();
+    expect(mockSetAcceptedPerpsInviteCode).not.toHaveBeenCalled();
+
+    // The new wallet's invite dialog binds the same code.
+    await getHeldPerpsInviteOnBound({
+      referralCode: 'R7EKUT',
+      address: NEW_WALLET_ADDRESS,
+    })?.();
+    expect(mockSetAcceptedPerpsInviteCode).toHaveBeenCalledTimes(1);
+    expect(mockSetAcceptedPerpsInviteCode).toHaveBeenCalledWith({
+      address: NEW_WALLET_ADDRESS,
+      referralCode: 'R7EKUT',
+    });
+  });
+
+  it('holds nothing for an invite from another page and drops an earlier Perps one', async () => {
+    holdPerpsInviteForNewWallet('R7EKUT');
+
+    await createWallet({ isPerpsInvite: false });
+
+    expect(mockPushModal).toHaveBeenCalledTimes(1);
+    expect(
+      getHeldPerpsInviteOnBound({
+        referralCode: 'R7EKUT',
+        address: NEW_WALLET_ADDRESS,
+      }),
+    ).toBeUndefined();
     expect(mockSetAcceptedPerpsInviteCode).not.toHaveBeenCalled();
   });
 });
