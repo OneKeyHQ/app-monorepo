@@ -83,14 +83,14 @@ export async function getTronTxRefBlockState({
     referenced = head;
   } else if (height >= 0) {
     referenced = await getBlock(height);
-    // Only the block at that height tells what the chain has in that place: a
-    // node that does not show it has ruled nothing out.
-    if (!isBlockAt(referenced, height)) {
-      return 'unseen';
-    }
+  }
+  // Only the block at that height tells what the chain has in that place: a
+  // node that does not show it has ruled nothing out.
+  if (!isBlockAt(referenced, height)) {
+    return 'unseen';
   }
   if (
-    referenced?.id.slice(16, 32).toLowerCase() === refBlockHash.toLowerCase()
+    referenced.id.slice(16, 32).toLowerCase() === refBlockHash.toLowerCase()
   ) {
     return 'own';
   }
@@ -100,16 +100,18 @@ export async function getTronTxRefBlockState({
   if (behind < REVERSIBLE_BLOCKS) {
     return 'unseen';
   }
-  // Further back it rules the chain out, unless the referenced block is one
-  // the node has yet to see: the next one with those height bytes, `ahead`
-  // blocks past the head. How far the node lags is not known, but that block
-  // is made `ahead` intervals after the head at the earliest, and a chain
-  // refuses a transaction whose expiration is not past the time of its head.
-  // One that expires by then is never valid there.
-  const ahead = REF_BLOCK_WINDOW - behind;
+  // Further back it rules the chain out, unless the referenced block is the
+  // next one with those height bytes and the node has yet to see it. How far
+  // the node lags is not known, nor on which fork its head is. But that block
+  // is made a window of intervals after this irreversible one at the earliest,
+  // and a chain refuses a transaction whose expiration is not past the time of
+  // its head. One that expires by then is never valid there.
+  const nextMadeAt =
+    referenced.timestamp + REF_BLOCK_WINDOW * BLOCK_INTERVAL_MS;
   const isExpiredByThen =
     typeof expiration === 'number' &&
     Number.isSafeInteger(expiration) &&
-    expiration <= head.timestamp + ahead * BLOCK_INTERVAL_MS;
+    Number.isSafeInteger(nextMadeAt) &&
+    expiration <= nextMadeAt;
   return isExpiredByThen ? 'foreign' : 'unseen';
 }

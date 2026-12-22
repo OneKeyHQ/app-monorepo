@@ -138,6 +138,24 @@ describe('getTronTxRefBlockState', () => {
       ).resolves.toBe('unseen');
     });
 
+    it('is not misled by a head on a fork that skipped more slots', async () => {
+      // Two minutes of skipped slots: the fork's head is that much later than
+      // the block its chain has at the same height.
+      const chain = node('mainnet', { headAgeMs: 0 });
+      const onFork = jest.fn(async (height?: number) => {
+        const block = await chain(height);
+        return block && block.number > HEAD - 200
+          ? { ...block, timestamp: block.timestamp + 40 * BLOCK_MS }
+          : block;
+      });
+      await expect(
+        stateOn(
+          onFork,
+          builtOn('mainnet', HEAD + 20, { livesMs: 20 * BLOCK_MS + 1 }),
+        ),
+      ).resolves.toBe('unseen');
+    });
+
     it('takes a transaction that lives for a day to outlive a day of blocks', async () => {
       const livesMs = 24 * 60 * 60 * 1000;
       await expect(
@@ -166,7 +184,7 @@ describe('getTronTxRefBlockState', () => {
     );
   });
 
-  it('cannot tell without a head, or a head that says when it was made', async () => {
+  it('cannot tell without a head, or from blocks that do not say when they were made', async () => {
     const tx = builtOn('nile', HEAD - 40_000);
     await expect(
       getTronTxRefBlockState({
@@ -174,16 +192,18 @@ describe('getTronTxRefBlockState', () => {
         getBlock: async () => undefined,
       }),
     ).resolves.toBe('unseen');
-    const undated = node('mainnet');
-    await expect(
-      getTronTxRefBlockState({
-        encodedTx: tx,
-        getBlock: async (height) => {
-          const block = await undated(height);
-          return block && { ...block, timestamp: Number.NaN };
-        },
-      }),
-    ).resolves.toBe('unseen');
+    for (const timestamp of [Number.NaN, 2 ** 64 * 1000]) {
+      const undated = node('mainnet');
+      await expect(
+        getTronTxRefBlockState({
+          encodedTx: tx,
+          getBlock: async (height) => {
+            const block = await undated(height);
+            return block && { ...block, timestamp };
+          },
+        }),
+      ).resolves.toBe('unseen');
+    }
   });
 
   describe('a node that has its head but does not show the referenced block', () => {
@@ -248,10 +268,10 @@ describe('getTronTxRefBlockState', () => {
     });
   });
 
-  it('rules out a reference a young chain has no block for', async () => {
+  it('cannot tell for a reference a young chain has no block for yet', async () => {
     await expect(
       stateOn(node('nile', { head: 100 }), builtOn('mainnet', 65_000)),
-    ).resolves.toBe('foreign');
+    ).resolves.toBe('unseen');
   });
 
   it.each([
