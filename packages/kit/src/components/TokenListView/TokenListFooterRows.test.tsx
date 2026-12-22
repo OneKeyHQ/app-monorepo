@@ -17,6 +17,7 @@ function MockBox({
   onKeyDown,
   width,
   w,
+  h,
 }: {
   children?: ReactNode;
   testID?: string;
@@ -26,6 +27,7 @@ function MockBox({
   onKeyDown?: (event: KeyboardEvent) => void;
   width?: number | string;
   w?: number | string;
+  h?: number | string;
 }) {
   return (
     // Mirrors the RN props it is given; pressable rows pass role="button".
@@ -33,6 +35,7 @@ function MockBox({
     <div
       data-testid={testID}
       data-width={width ?? w}
+      data-height={h}
       role={role}
       tabIndex={tabIndex}
       onClick={onPress}
@@ -220,7 +223,7 @@ describe('TokenListFooterRows', () => {
     ).toBeNull();
   });
 
-  it('draws the 40px token icon in both layouts', () => {
+  it('draws the 40px token icon in 56px rows in both layouts', () => {
     const rows = {
       lowValue: {
         tokens: [token('a')],
@@ -231,18 +234,27 @@ describe('TokenListFooterRows', () => {
       risky: { count: 1, onPress: jest.fn() },
       addToken: { onPress: jest.fn() },
     };
-    const iconWidths = () =>
-      ['low-value', 'risky', 'add-token'].map((row) =>
-        screen
-          .getByTestId(`token-list-footer-${row}-btn`)
-          .querySelector('[data-width] > [data-width]')
-          ?.getAttribute('data-width'),
-      );
+    const sizes = () =>
+      ['low-value', 'risky', 'add-token'].map((name) => {
+        const row = screen.getByTestId(`token-list-footer-${name}-btn`);
+        const icon = row.querySelector('[data-width] > [data-width]');
+        return {
+          row: row.getAttribute('data-height'),
+          icon: [
+            icon?.getAttribute('data-width'),
+            icon?.getAttribute('data-height'),
+          ],
+        };
+      });
+    const expected = Array.from({ length: 3 }, () => ({
+      row: '56',
+      icon: ['40', '40'],
+    }));
     const { rerender } = render(<TokenListFooterRows {...rows} />);
-    expect(iconWidths()).toEqual(['40', '40', '40']);
+    expect(sizes()).toEqual(expected);
 
     rerender(<TokenListFooterRows {...rows} layout="list" />);
-    expect(iconWidths()).toEqual(['40', '40', '40']);
+    expect(sizes()).toEqual(expected);
   });
 
   it('draws a line above each table row but the first, which has one under token rows', () => {
