@@ -19325,6 +19325,7 @@
     "packages/components/src/composite/DeviceStage/passphraseRules.ts": 23238,
     "packages/components/src/composite/DeviceStage/stepCopy.ts": 8050,
     "packages/components/src/composite/DeviceStage/useDeviceStageExitPolicy.ts": 11806,
+    "packages/components/src/composite/DeviceStage/useStagePreference.ts": 17290,
     "packages/components/src/composite/Dialog/BoundedDialogScrollLayout.tsx": 14352,
     "packages/components/src/composite/Dialog/Content.native.tsx": 11070,
     "packages/components/src/composite/Dialog/DialogForm.tsx": 10461,
