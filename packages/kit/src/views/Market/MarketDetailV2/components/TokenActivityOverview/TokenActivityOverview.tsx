@@ -12,30 +12,8 @@ import { ActivitySummaryRow } from './components/ActivitySummaryRow';
 import { TimeRangeSelector } from './components/TimeRangeSelector';
 import { TransactionRow } from './components/TransactionRow';
 import { VolumeRow } from './components/VolumeRow';
-import { createTimeRangeOption } from './utils/createTimeRangeOption';
+import { createTimeRangeOptions } from './utils/createTimeRangeOption';
 import { formatTokenActivityData } from './utils/formatTokenActivityData';
-
-const defaultTimeRangeConfigs: Array<{
-  labelKey: string;
-  value: string;
-}> = [
-  {
-    labelKey: '1H',
-    value: '1h',
-  },
-  {
-    labelKey: '4H',
-    value: '4h',
-  },
-  {
-    labelKey: '8H',
-    value: '8h',
-  },
-  {
-    labelKey: '24H',
-    value: '24h',
-  },
-];
 
 export function TokenActivityOverview({
   pl,
@@ -58,25 +36,10 @@ export function TokenActivityOverview({
   // Only show loading on first load (no tokenDetail yet), not on subsequent refreshes
   const needShowLoading = isLoading && !tokenDetail;
 
-  const timeRangeOptions = useMemo(() => {
-    const availableOptions = [
-      createTimeRangeOption(tokenDetail, 'priceChange1hPercent', '1H', '1h'),
-      createTimeRangeOption(tokenDetail, 'priceChange4hPercent', '4H', '4h'),
-      createTimeRangeOption(tokenDetail, 'priceChange8hPercent', '8H', '8h'),
-      createTimeRangeOption(tokenDetail, 'priceChange24hPercent', '24H', '24h'),
-    ].filter(Boolean);
-
-    if (availableOptions.length > 0) {
-      return availableOptions;
-    }
-
-    return defaultTimeRangeConfigs.map((config) => ({
-      label: config.labelKey,
-      value: config.value,
-      percentageChange: '0.00%',
-      isPositive: false,
-    }));
-  }, [tokenDetail]);
+  const timeRangeOptions = useMemo(
+    () => createTimeRangeOptions(tokenDetail),
+    [tokenDetail],
+  );
 
   useEffect(() => {
     const isCurrentSelectionValid = timeRangeOptions.some(

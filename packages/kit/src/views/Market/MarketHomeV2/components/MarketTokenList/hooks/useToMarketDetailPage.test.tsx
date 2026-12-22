@@ -9,6 +9,8 @@ import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 
+import { transformApiItemToToken } from '../utils/tokenListHelpers';
+
 import { useToDetailPage } from './useToMarketDetailPage';
 
 jest.mock('react-intl', () => ({
@@ -1128,6 +1130,49 @@ describe('useToDetailPage', () => {
       from: undefined,
       marketTokenCategory: 'top_coins',
     });
+  });
+
+  it('previews the 24h figures of a row listed under a shorter time range', async () => {
+    const mockedPlatformEnv = platformEnv as typeof platformEnv & {
+      isExtensionUiPopup: boolean;
+    };
+    mockedPlatformEnv.isExtensionUiPopup = false;
+    const { result } = renderHook(() => useToDetailPage());
+    // A list row under the 1h range: -4% and 100 of volume over the hour,
+    // +50% and 9000 over the day.
+    const row = transformApiItemToToken(
+      {
+        address: '0x390a684ef9cade28a7ad0dfa61ab1eb3842618c4',
+        name: 'Token',
+        symbol: 'TOKEN',
+        decimals: 18,
+        price: '12',
+        priceChange1hPercent: '-4',
+        priceChange24hPercent: '50',
+        price1hAgo: '12.5',
+        price24hAgo: '8',
+        volume1h: '100',
+        volume24h: '9000',
+      },
+      { chainId: 'evm--1', networkLogoUri: '', timeRange: '1h' },
+    );
+    expect(row.change24h).toBe(-4);
+
+    await act(async () => {
+      await result.current({ ...row, tokenAddress: row.address });
+    });
+
+    expect(mockNavigationPush).toHaveBeenCalledWith(
+      'MarketDetailV2',
+      expect.objectContaining({
+        legacyTokenPreview: expect.objectContaining({
+          price: 12,
+          change24h: 50,
+          turnover: 9000,
+        }),
+      }),
+    );
+    mockedPlatformEnv.isExtensionUiPopup = true;
   });
 
   it('preserves the originating market category for normal token detail', async () => {

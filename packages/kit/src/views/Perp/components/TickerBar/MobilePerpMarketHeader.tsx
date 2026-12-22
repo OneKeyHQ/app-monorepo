@@ -35,6 +35,7 @@ import {
   isPerpsMobileLayoutTraceRectChanged,
   tracePerpsMobileLayout,
 } from '../../utils/mobileLayoutTrace';
+import { getFundingRateTextColor } from '../../utils/styleUtils';
 
 import { MobilePerpLatestPrice } from './MobilePerpLatestPrice';
 
@@ -177,7 +178,7 @@ function MobilePerpMarketHeader() {
     });
   }, [coin, markPrice, midPrice, mode, showSkeleton]);
 
-  const fundingColor = fundingRateNumber >= 0 ? '$green11' : '$red11';
+  const fundingColor = getFundingRateTextColor(fundingRateNumber);
   const fundingDisplay = Number.isFinite(fundingRateNumber)
     ? `${(fundingRateNumber * 100).toFixed(4)}%`
     : '--';

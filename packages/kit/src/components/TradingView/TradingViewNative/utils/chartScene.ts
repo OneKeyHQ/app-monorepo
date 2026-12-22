@@ -372,6 +372,8 @@ export interface IBuildTradingViewNativeChartSceneOptions {
   liquidationMapPointer?: { x: number; y: number } | null;
   /** A control over the chart's bottom left corner, which map totals clear. */
   cornerControl?: { top: number; bottom: number };
+  /** A control over the chart's right edge, which the map clears. */
+  edgeControl?: { left: number; top: number; bottom: number };
   /** The main series' name on its price label while symbols are compared. */
   mainSeriesLabel?: string;
   measureTextWidth: (
@@ -921,6 +923,7 @@ export function buildTradingViewNativeChartScene({
   lastTradedPrice,
   liquidationMapPointer,
   cornerControl,
+  edgeControl,
   mainSeriesLabel,
   measureTextWidth,
   candleLabels,
@@ -1292,6 +1295,7 @@ export function buildTradingViewNativeChartScene({
     components: componentNodes,
     cornerControl,
     customPaintStyles,
+    edgeControl,
     maxPrice,
     measureTextWidth,
     minPrice,
@@ -1606,6 +1610,10 @@ export function buildTradingViewNativeChartScene({
       ? [visiblePriceExtrema.high, visiblePriceExtrema.low]
       : [visiblePriceExtrema.high];
     const pointRadius = candleBodyWidth / 2;
+    // A rail on the left covers the start of the plot, and candles with it.
+    const coveredStart = liquidationMap.coveredRects.find(
+      (rect) => rect.x <= CHART_HORIZONTAL_PADDING,
+    );
     for (const extremum of extrema) {
       const anchorX = getPointX(extremum.index);
       const y = getTradingViewNativePriceY(extremum.price, layout);
@@ -1626,6 +1634,7 @@ export function buildTradingViewNativeChartScene({
             canvasWidth: marketDetailLayout
               ? priceAxisX + axisOverlayWidth
               : width,
+            clearFromX: coveredStart && coveredStart.x + coveredStart.width,
             textWidth: measureTextWidth(text, 'legend'),
           });
         const labelY = marketDetailLayout
@@ -2274,6 +2283,7 @@ export function buildTradingViewNativeChartScene({
       measureTextWidth: (text) => measureTextWidth(text, 'priceAxis'),
       prepared: compareScene,
       priceAxisFontSize,
+      reservedLabelTops: chartComponentCommandLayers.reservedPriceLabelTops,
       showYAxis,
       tagRects: referenceLineCoverRects,
       visiblePointRange,
