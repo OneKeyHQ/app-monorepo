@@ -977,10 +977,15 @@ export function getTradingViewNativeLiquidationMapScene({
               const textWidth = measureTextWidth(text, TOTAL_LABEL_FONT);
               const boxWidth =
                 textWidth + TOTAL_LABEL_PADDING * 2 + TOTAL_LABEL_MARKER_WIDTH;
+              // A narrow plot has no room for both: under the price button
+              // sooner than without its start.
               const boxX =
                 column.direction === 1
                   ? column.labelEdgeX
-                  : column.labelEdgeX - boxWidth;
+                  : Math.max(
+                      column.labelEdgeX - boxWidth,
+                      plotLeft + Math.min(0, plotWidth - boxWidth),
+                    );
               let boxY =
                 path.side === 'long'
                   ? paneBottom - TOTAL_LABEL_INSET - TOTAL_LABEL_HEIGHT
@@ -1056,8 +1061,8 @@ export function getTradingViewNativeLiquidationMapScene({
                 width: TOTAL_LABEL_MARKER_WIDTH,
                 x:
                   column.direction === 1
-                    ? column.labelEdgeX
-                    : column.labelEdgeX - TOTAL_LABEL_MARKER_WIDTH,
+                    ? boxX
+                    : boxX + boxWidth - TOTAL_LABEL_MARKER_WIDTH,
                 y: boxY,
               });
               if (props.guideColor) {

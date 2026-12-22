@@ -480,6 +480,22 @@ describe('TradingViewNative liquidation map scene', () => {
       ]);
     });
 
+    it('keeps the start of a total in a plot too narrow for it and the button', () => {
+      for (const [chars, x, end] of [
+        [60, PLOT_LEFT, 394],
+        // Too long without the button too.
+        [70, PLOT_RIGHT - 454, PLOT_RIGHT],
+      ]) {
+        const labels = { longLabel: 'L'.repeat(chars), shortLabel: 'S' };
+        const { scene } = buildScene([
+          createMap(buckets, { cumulative: { ...labels, style: 'line' } }),
+        ]);
+        const [{ commands, rect }] = scene.plotTotals ?? [];
+        expect(rect).toMatchObject({ x, width: end - x });
+        expect(commands[0]).toMatchObject({ x: end - 2, width: 2 });
+      }
+    });
+
     it.each([
       { layout: 'rail', side: 'left', controlTop: -10, total: -28 },
       { layout: 'dock', side: 'left', controlTop: -10, total: -28 },
