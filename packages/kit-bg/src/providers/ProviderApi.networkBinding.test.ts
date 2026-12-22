@@ -225,9 +225,14 @@ describe('Tron signTransaction', () => {
     createHash('sha256').update(`${chain}:${height}`).digest('hex').slice(16);
 
   // The wallet's nodes: each network answers for its own chain. A network
-  // in `headOnly` has its head and returns no other block.
+  // in `headOnly` has its head and returns no other block. `headAgeMs` is
+  // how long ago, by the device clock, the heads were made.
   const nodes =
-    ({ down = [] as string[], headOnly = [] as string[] } = {}) =>
+    ({
+      down = [] as string[],
+      headOnly = [] as string[],
+      headAgeMs = 0,
+    } = {}) =>
     async ({ networkId, body }: IProxyParams) => {
       if (down.includes(networkId)) throw noChain;
       const [chain, head] =
@@ -238,7 +243,8 @@ describe('Tron signTransaction', () => {
       const height = tag === 'latest' ? head : parseInt(tag, 16);
       if (height > head) return [null];
       if (tag !== 'latest' && headOnly.includes(networkId)) return [null];
-      const madeAt = Math.floor(Date.now() / 1000) - (head - height) * 3;
+      const madeAt =
+        Math.floor((Date.now() - headAgeMs) / 1000) - (head - height) * 3;
       return [
         {
           number: `0x${height.toString(16)}`,
@@ -429,6 +435,24 @@ describe('Tron signTransaction', () => {
       mockServerClock.now = () => Date.now() + LATE_MS;
       const h = setup('tron', fixtures.tron.address, NILE);
       h.sendProxyRequest.mockImplementation(nodes());
+      await h.refusesWith(
+        RESOURCE_UNAVAILABLE,
+        'tron_signTransaction',
+        builtOn('mainnet', MAINNET_HEAD + 2000),
+      );
+      expect(asked(h)).toEqual([MAINNET, NILE]);
+    });
+  });
+
+  describe('a server time estimate that runs late, as after the device slept', () => {
+    const LATE_MS = 2 * 60 * 60 * 1000;
+
+    it('does not clear a mainnet block a node as far behind has yet to see', async () => {
+      // The estimate stopped while the device slept: it is where the stale
+      // head is, so by it the head is fresh. The device clock moved on.
+      mockServerClock.now = () => Date.now() - LATE_MS;
+      const h = setup('tron', fixtures.tron.address, NILE);
+      h.sendProxyRequest.mockImplementation(nodes({ headAgeMs: LATE_MS }));
       await h.refusesWith(
         RESOURCE_UNAVAILABLE,
         'tron_signTransaction',

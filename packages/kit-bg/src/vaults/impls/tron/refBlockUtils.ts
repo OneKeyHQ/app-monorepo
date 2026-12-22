@@ -25,6 +25,16 @@ const REF_BLOCK_BYTES_PATTERN = /^[0-9a-f]{4}$/i;
 const REF_BLOCK_HASH_PATTERN = /^[0-9a-f]{16}$/i;
 const BLOCK_ID_PATTERN = /^[0-9a-f]{64}$/i;
 
+// Whether `block` is the block at `height`, by its number and by the height
+// its id starts with.
+const isBlockAt = (
+  block: ITronBlockRef | undefined,
+  height: number,
+): block is ITronBlockRef =>
+  block?.number === height &&
+  BLOCK_ID_PATTERN.test(block.id) &&
+  parseInt(block.id.slice(0, 16), 16) === height;
+
 // A TRON transaction carries no chain id: what ties it to a chain is the block
 // it references, by the low two bytes of the height (ref_block_bytes) and bytes
 // 8..16 of the block id (ref_block_hash). A chain refuses a transaction whose
@@ -40,9 +50,8 @@ export async function getTronTxRefBlockState({
   };
   // The block at `height`, or the head when no height is given.
   getBlock: (height?: number) => Promise<ITronBlockRef | undefined>;
-  // The time, in ms, from a clock known to be right. The device's own is not
-  // one: when it runs late a stale head looks fresh. Undefined when there is
-  // no such clock.
+  // The time, in ms, from a clock known not to run late: with one that does, a
+  // stale head looks fresh. Undefined when there is no such clock.
   now: number | undefined;
 }): Promise<ITronRefBlockState> {
   const { ref_block_bytes: refBlockBytes, ref_block_hash: refBlockHash } =
@@ -57,7 +66,7 @@ export async function getTronTxRefBlockState({
   }
 
   const head = await getBlock();
-  if (!head || !BLOCK_ID_PATTERN.test(head.id)) {
+  if (!head || !isBlockAt(head, head.number)) {
     return 'unseen';
   }
   // The latest block at or below the head whose height ends in the referenced bytes.
@@ -73,10 +82,7 @@ export async function getTronTxRefBlockState({
     referenced = await getBlock(height);
     // Only the block at that height tells what the chain has in that place: a
     // node that does not show it has ruled nothing out.
-    if (
-      referenced?.number !== height ||
-      !BLOCK_ID_PATTERN.test(referenced.id)
-    ) {
+    if (!isBlockAt(referenced, height)) {
       return 'unseen';
     }
   }

@@ -366,13 +366,17 @@ class ProviderApiTron extends ProviderApiBase {
       };
     };
     // How old a node's head is tells how far the node may lag. That is read
-    // against the server's clock: the device's can run late. Failing to get
-    // one is not a failed lookup, it leaves the head's age unknown.
+    // against the later of two clocks, as each can run late: the device's
+    // when it is set wrong, the server time estimate when the device slept
+    // since it was taken. Failing to get an estimate is not a failed lookup,
+    // it leaves the head's age unknown.
     await systemTimeUtils.ensureFreshServerTime().catch(() => false);
+    const serverNow = systemTimeUtils.getEstimatedServerTime();
     return getTronTxRefBlockState({
       encodedTx: transaction,
       getBlock,
-      now: systemTimeUtils.getEstimatedServerTime(),
+      now:
+        serverNow === undefined ? undefined : Math.max(serverNow, Date.now()),
     });
   }
 

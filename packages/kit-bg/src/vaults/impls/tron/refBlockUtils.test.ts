@@ -192,6 +192,13 @@ describe('getTronTxRefBlockState', () => {
         'returns a block without a whole id',
         (block: { id: string }) => ({ ...block, id: block.id.slice(0, 20) }),
       ],
+      [
+        'returns a block whose id is that of another height',
+        (block: { number: number }) => ({
+          ...block,
+          id: blockId('mainnet', block.number - 1),
+        }),
+      ],
     ] as [string, Parameters<typeof showing>[0]][])(
       'cannot tell when it %s',
       async (_what, shown) => {
@@ -203,6 +210,16 @@ describe('getTronTxRefBlockState', () => {
       const head = jest.fn(async (height?: number) => {
         const block = await full(height);
         return block && { ...block, id: block.id.slice(0, 20) };
+      });
+      await expect(stateOn(head, builtOn('mainnet', HEAD))).resolves.toBe(
+        'unseen',
+      );
+    });
+
+    it('cannot tell from a head whose id is that of another height', async () => {
+      const head = jest.fn(async (height?: number) => {
+        const block = await full(height);
+        return block && { ...block, id: blockId('mainnet', block.number - 1) };
       });
       await expect(stateOn(head, builtOn('mainnet', HEAD))).resolves.toBe(
         'unseen',
