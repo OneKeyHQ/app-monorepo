@@ -31,8 +31,8 @@ if (harnessOutputFile) {
   if (app?.isPackaged) {
     delete process.env.ELECTRON_IS_DEV;
   }
-  // Probe clean userData and write the non-resettable first-launch marker
-  // synchronously BEFORE `./app` loads store.ts, logger.ts, or Chromium.
+  // Initialize the non-resettable Desktop first-launch marker synchronously
+  // during early startup.
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { initDesktopFirstLaunch } =
     require('./libs/firstLaunch') as typeof import('./libs/firstLaunch');

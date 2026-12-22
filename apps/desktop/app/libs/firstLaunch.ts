@@ -8,22 +8,6 @@ import { app } from 'electron';
 export const DESKTOP_FIRST_LAUNCH_DIR = '1k_first_launch';
 export const DESKTOP_FIRST_LAUNCH_FILE = 'launched';
 
-// Positive legacy-install markers created by OneKey itself (matching iOS/Android
-// host checks for Realm/MMKV/recovery files), evaluated only before `launched` exists.
-const LEGACY_INSTALL_MARKERS = [
-  'OneKey.json',
-  'OneKey-update-state.json',
-  'OneKey-runtime-state.json',
-  'IndexedDB',
-  'Local Storage',
-] as const;
-
-function hasLegacyInstallState(userDataDir: string): boolean {
-  return LEGACY_INSTALL_MARKERS.some((name) =>
-    fs.existsSync(path.join(userDataDir, name)),
-  );
-}
-
 export function evaluateDesktopFirstLaunch({
   userDataDir,
   isPackaged = true,
@@ -43,11 +27,10 @@ export function evaluateDesktopFirstLaunch({
     return false;
   }
 
-  const isLegacyInstall = hasLegacyInstallState(userDataDir);
   try {
     fs.mkdirSync(storeDir, { recursive: true });
     fs.writeFileSync(launchedPath, '1', { flag: 'wx', mode: 0o600 });
-    return !isLegacyInstall;
+    return true;
   } catch {
     return false;
   }

@@ -48,31 +48,15 @@ describe('Desktop firstLaunch', () => {
     }
   });
 
-  it('returns true once for a fresh install regardless of unrelated OS/Electron files, then false on subsequent launches', () => {
+  it('returns true once when marker does not exist yet, then false on subsequent launches (marker survives resets)', () => {
     const userDataDir = createTempDir();
-    fs.writeFileSync(path.join(userDataDir, '.DS_Store'), '');
-    fs.mkdirSync(path.join(userDataDir, 'Crashpad'));
-    fs.mkdirSync(path.join(userDataDir, 'DawnCache'));
 
     expect(evaluateDesktopFirstLaunch({ userDataDir })).toBe(true);
-    const markerPath = markerPathFor(userDataDir);
-    expect(fs.readFileSync(markerPath, 'utf8')).toBe('1');
-
-    // Subsequent launch (and post-Reset launches, since Reset never deletes the marker)
+    expect(fs.readFileSync(markerPathFor(userDataDir), 'utf8')).toBe('1');
     expect(evaluateDesktopFirstLaunch({ userDataDir })).toBe(false);
   });
 
-  it('returns false when OneKey legacy storage exists (upgrade or pre-feature Reset App) and persists the marker', () => {
-    for (const marker of ['OneKey.json', 'IndexedDB', 'Local Storage']) {
-      const userDataDir = createTempDir();
-      fs.writeFileSync(path.join(userDataDir, marker), '');
-
-      expect(evaluateDesktopFirstLaunch({ userDataDir })).toBe(false);
-      expect(fs.existsSync(markerPathFor(userDataDir))).toBe(true);
-    }
-  });
-
-  it('returns true when userData directory does not exist yet (fresh OS install / clean reinstall)', () => {
+  it('creates missing userData directories on fresh install / clean reinstall', () => {
     const parent = createTempDir();
     const userDataDir = path.join(parent, 'brand-new-userdata');
 
