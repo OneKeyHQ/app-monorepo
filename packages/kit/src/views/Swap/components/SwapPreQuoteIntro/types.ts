@@ -4,16 +4,8 @@ export interface IPreQuoteIntroProps {
   autoPlay: boolean;
 }
 
-// What the TWAP demo takes from the form: the time between two parts.
-export interface ITwapIntroOrder {
-  intervalSeconds: number;
-}
-
 export interface ISwapPreQuoteIntroProps {
   // Off once there is a quote to show. The card then gives way to what takes
   // its place, and comes back the same way.
   shown: boolean;
 }
-
-export interface ITwapPreQuoteIntroProps
-  extends ISwapPreQuoteIntroProps, ITwapIntroOrder {}

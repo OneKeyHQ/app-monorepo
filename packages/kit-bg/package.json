@@ -4,9 +4,9 @@
   "private": true,
   "main": "src/index.tsx",
   "dependencies": {
-    "@onekeyfe/react-native-bundle-update": "6.9.0-alpha.616",
-    "@onekeyfe/react-native-range-downloader": "6.9.0-alpha.616",
-    "@onekeyfe/react-native-sni-connect": "6.9.0-alpha.616",
+    "@onekeyfe/react-native-bundle-update": "6.9.0-22",
+    "@onekeyfe/react-native-range-downloader": "6.9.0-22",
+    "@onekeyfe/react-native-sni-connect": "6.9.0-22",
     "@panva/hpke-noble": "1.0.6",
     "@starknet-io/starknet-types-0101": "npm:@starknet-io/types-js@0.10.2",
     "@zip.js/zip.js": "2.10.0",

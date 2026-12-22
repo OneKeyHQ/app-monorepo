@@ -16,6 +16,7 @@ import type {
   ILightweightChartHistogramOptions,
   ILightweightChartLineType,
   ILightweightChartPriceScalePosition,
+  ILightweightChartPriceZone,
   ILightweightChartReferenceLine,
   ILightweightChartSeriesType,
   ILightweightChartTime,
@@ -117,6 +118,7 @@ interface IUseChartConfigProps {
   baselineOptions?: BaselineSeriesPartialOptions;
   histogramOptions?: ILightweightChartHistogramOptions;
   referenceLine?: ILightweightChartReferenceLine;
+  priceZone?: ILightweightChartPriceZone;
   showLastValue?: boolean;
   showLastValuePriceLine?: boolean;
   lastValueLabelColor?: string;
@@ -166,6 +168,7 @@ export function useChartConfig({
   baselineOptions,
   histogramOptions,
   referenceLine,
+  priceZone,
   showLastValue,
   showLastValuePriceLine,
   lastValueLabelColor,
@@ -263,6 +266,7 @@ export function useChartConfig({
       baselineOptions,
       histogramOptions,
       referenceLine,
+      priceZone,
       showLastValue,
       showLastValuePriceLine,
       lastValueLabelColor,
@@ -315,6 +319,7 @@ export function useChartConfig({
       baselineOptions,
       histogramOptions,
       referenceLine,
+      priceZone,
       showLastValue,
       showLastValuePriceLine,
       lastValueLabelColor,

@@ -388,6 +388,23 @@ describe('ServiceDiscovery dApp search', () => {
     expect(getClient).not.toHaveBeenCalled();
   });
 
+  it('sends a SLIP-39 share typed word by word for its first seven words only (official test vector 1)', async () => {
+    const words =
+      'duckling enlarge academic academic agency result length solution fridge kidney coal piece deal husband erode duke ajar critical decision keyboard'.split(
+        ' ',
+      );
+    const sent: number[] = [];
+    for (let typed = 1; typed <= words.length; typed += 1) {
+      const get = jest.fn().mockResolvedValue({ data: { data: [] } });
+      const getClient = jest.fn().mockResolvedValue({ get });
+      await searchDApp(words.slice(0, typed).join(' '), getClient);
+      if (getClient.mock.calls.length > 0) {
+        sent.push(typed);
+      }
+    }
+    expect(sent).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  });
+
   it.each(['uniswap', 'localhost:3000', 'http://localhost:3000/swap?a=b'])(
     'sends an ordinary keyword: %s',
     async (keyword) => {

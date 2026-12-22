@@ -241,8 +241,7 @@ function BasicDeFiAssetsDesktopTab({
         />
       );
     } else {
-      // The list's ghost rows and one line, as every Earn list's empty
-      // state (GLOBAL-09), not the old illustration
+      // As every Earn list's empty state (GLOBAL-09)
       placeholder = (
         <EarnListEmptyState
           isFiltered={isNetworkFiltered}

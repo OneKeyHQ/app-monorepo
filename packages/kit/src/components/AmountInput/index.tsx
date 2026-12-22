@@ -4,6 +4,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { useIntl } from 'react-intl';
 
 import {
+  AutoSizeInput,
   Icon,
   Image,
   Input,
@@ -16,6 +17,8 @@ import {
   getFontSize,
 } from '@onekeyhq/components';
 import type {
+  IAmountEditor,
+  IAutoSizeInputProps,
   IImageProps,
   IInputProps,
   IInputRef,
@@ -32,6 +35,16 @@ import type { NUMBER_FORMATTER } from '@onekeyhq/shared/src/utils/numberUtils';
 import { LetterAvatar } from '../LetterAvatar';
 import { SpinningIcon } from '../SpinningIcon';
 
+export type IFixedAmountKeypad = Pick<
+  IAutoSizeInputProps,
+  'onTouchStart' | 'onKeypadFocus' | 'onExternalInput'
+> & {
+  editor: IAmountEditor;
+  maxDecimals?: number;
+  onFocus?: () => void;
+  onBlur?: () => void;
+};
+
 export type ITokenSelectorPopoverProps = {
   title: string;
   content:
@@ -43,6 +56,7 @@ export type ITokenSelectorPopoverProps = {
 export type IAmountInputFormItemProps = IFormFieldProps<
   string,
   {
+    keypad?: IFixedAmountKeypad;
     inputProps?: Omit<
       IInputProps,
       'value' | 'onChangeText' | 'onChange' | 'ref'
@@ -121,6 +135,7 @@ export type IAmountInputFormItemProps = IFormFieldProps<
 >;
 
 export function AmountInput({
+  keypad,
   inputProps,
   enableMaxAmount,
   maxAmountText,
@@ -147,7 +162,21 @@ export function AmountInput({
   const sharedStyles = getSharedInputStyles({
     error: hasError,
   });
-  const [selection, setSelection] = useState({ start: 0, end: 0 });
+  // Android: the caret is held here with the amount it was placed in (none
+  // once the field lets go, when it goes back to the start).
+  const [selection, setSelection] = useState<{
+    start: number;
+    end: number;
+    amount?: string;
+  }>({ start: 0, end: 0 });
+  // An in-app keypad (no system keyboard comes up) sets the amount from code
+  // and types at its end. A caret held for an earlier amount would stay put,
+  // at the start while the digits go in after it (OK-69770): it follows the
+  // amount to its end instead.
+  const caretAtEnd =
+    inputProps?.showSoftInputOnFocus === false &&
+    selection.amount !== undefined &&
+    selection.amount !== value;
 
   const handleChangeText = useCallback(
     (text: string) => {
@@ -166,6 +195,39 @@ export function AmountInput({
           <Skeleton h="$6" w="$24" />
         </Stack>
       );
+
+    if (platformEnv.isNative && keypad) {
+      return (
+        <Stack flex={1} minWidth={0} mt="$1.5" px="$3.5">
+          <AutoSizeInput
+            autoSize={false}
+            animated={false}
+            {...keypad}
+            value={value ?? ''}
+            onChangeText={onChange}
+            autoFocus={Boolean(inputProps?.autoFocus)}
+            editable={
+              !inputProps?.readonly &&
+              !inputProps?.disabled &&
+              inputProps?.editable !== false
+            }
+            fontSize={
+              typeof inputProps?.fontSize === 'number'
+                ? inputProps.fontSize
+                : getFontSize('$heading3xl')
+            }
+            height={
+              typeof inputProps?.height === 'number' ? inputProps.height : 44
+            }
+            placeholder={inputProps?.placeholder ?? '0'}
+            testID={inputProps?.testID}
+            accessibilityLabel={
+              inputProps?.['aria-label'] ?? inputProps?.accessibilityLabel
+            }
+          />
+        </Stack>
+      );
+    }
 
     return (
       <Input
@@ -190,15 +252,18 @@ export function AmountInput({
         // maybe should replace with ref.current.setNativeProps({ selection })
         {...inputProps}
         {...(platformEnv.isNativeAndroid && {
-          selection,
+          selection: caretAtEnd
+            ? { start: value?.length ?? 0, end: value?.length ?? 0 }
+            : { start: selection.start, end: selection.end },
           onSelectionChange: (event) => {
-            setSelection(event.nativeEvent.selection);
+            setSelection({ ...event.nativeEvent.selection, amount: value });
             inputProps?.onSelectionChange?.(event);
           },
           onFocus: (event) => {
             setSelection({
               start: value?.length ?? 0,
               end: value?.length ?? 0,
+              amount: value,
             });
             inputProps?.onFocus?.(event);
           },
@@ -209,7 +274,15 @@ export function AmountInput({
         })}
       />
     );
-  }, [inputProps, value, onChange, handleChangeText, selection]);
+  }, [
+    inputProps,
+    keypad,
+    value,
+    onChange,
+    handleChangeText,
+    selection,
+    caretAtEnd,
+  ]);
 
   const AmountElement = useMemo(() => {
     if (!valueProps) {

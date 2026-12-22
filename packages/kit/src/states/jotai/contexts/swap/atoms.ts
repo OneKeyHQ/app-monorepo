@@ -1380,6 +1380,28 @@ export const {
 } = contextAtom<number>(5);
 
 export const {
+  atom: swapTwapProtectionRateAtom,
+  use: useSwapTwapProtectionRateAtom,
+} = contextAtom<
+  { pairKey: string; rate: string; toIsBase: boolean } | undefined
+>(undefined);
+
+export const {
+  atom: swapTwapProtectionDraftAtom,
+  use: useSwapTwapProtectionDraftAtom,
+} = contextAtom<
+  | {
+      pairKey: string;
+      field: 'rate' | 'percent';
+      text: string;
+      toIsBase: boolean;
+      displayOnly?: boolean;
+      blurred?: boolean;
+    }
+  | undefined
+>(undefined);
+
+export const {
   atom: swapTwapPriceProtectionEditedAtom,
   use: useSwapTwapPriceProtectionEditedAtom,
 } = contextAtom<boolean>(false);
@@ -1387,7 +1409,9 @@ export const {
 export const {
   atom: swapTwapPriceProtectionConfirmedAtom,
   use: useSwapTwapPriceProtectionConfirmedAtom,
-} = contextAtom<boolean>(false);
+} = contextAtom<{ orderKey: string; maxPercent: number } | undefined>(
+  undefined,
+);
 
 export const {
   atom: swapTwapRateInvertedAtom,

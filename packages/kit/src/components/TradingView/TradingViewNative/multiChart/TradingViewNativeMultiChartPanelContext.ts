@@ -1,5 +1,5 @@
 import { createContext } from 'react';
-import type { ReactNode } from 'react';
+import type { ReactNode, RefObject } from 'react';
 
 import type { useTradingViewNativeIndicatorSettings } from '../useTradingViewNativeSettings';
 
@@ -25,6 +25,8 @@ export interface ITradingViewNativeMultiChartDrawingTools {
   /** One collapse state for the column, whichever chart's tools it shows. */
   isCollapsed: boolean;
   onCollapsedChange: (isCollapsed: boolean) => void;
+  /** Whether the column's toggle stands on this panel's chart. */
+  isToggleOver: boolean;
   /**
    * The width the panel's chart gains when the column collapses: what its
    * tracks take of the column, and nothing while they are held at the minimum
@@ -67,3 +69,8 @@ export interface ITradingViewNativeMultiChartControlsSlot {
 // Set around every split-view panel, the first one included.
 export const TradingViewNativeMultiChartControlsContext =
   createContext<ITradingViewNativeMultiChartControlsSlot | null>(null);
+
+// A control the host lays over the right edge of its charts, on whichever
+// panel is there. A chart measures it as it draws: what it docks there gives way.
+export const TradingViewNativeEdgeControlContext =
+  createContext<RefObject<HTMLElement | null> | null>(null);

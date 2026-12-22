@@ -55,6 +55,10 @@ const TOTAL_LABEL_TEXT_OPACITY = 0.92;
 const TOTAL_LABEL_FONT: ITradingViewNativeChartSceneFont =
   'liquidationMapLabel';
 const TOTAL_LABEL_BASELINE_OFFSET = 3.5;
+// The size of the totals, but not monospace: that is too wide for a panel.
+const EMPTY_NOTE_FONT: ITradingViewNativeChartSceneFont = 'dataPanel';
+// Where the drawing tools toggle ends, from the left edge of the chart.
+const CONTROL_REACH = 26;
 const RAIL_SEPARATOR_OPACITY = 0.35;
 const GUIDE_OPACITY = 0.7;
 const WHAT_IF_OPACITY = 0.08;
@@ -290,7 +294,9 @@ function getColumn({
 export function getTradingViewNativeLiquidationMapScene({
   canvasWidth,
   components,
+  cornerControl,
   customPaintStyles,
+  edgeControl,
   maxPrice,
   measureTextWidth,
   minPrice,
@@ -304,7 +310,11 @@ export function getTradingViewNativeLiquidationMapScene({
 }: {
   canvasWidth: number;
   components: readonly ITradingViewNativeChartLeafComponent[];
+  /** A control over the chart's bottom left corner, which a total clears. */
+  cornerControl?: { top: number; bottom: number };
   customPaintStyles: Record<string, ITradingViewNativeChartScenePaintStyle>;
+  /** A control over the chart's right edge, which bars and totals clear. */
+  edgeControl?: { left: number; top: number; bottom: number };
   maxPrice: number;
   measureTextWidth: (
     text: string,
@@ -348,6 +358,56 @@ export function getTradingViewNativeLiquidationMapScene({
 
   for (const component of components) {
     const map = getMapComponent(component);
+    if (
+      map?.props.emptyNote &&
+      !map.props.groups.some((group) => group.buckets.length > 0)
+    ) {
+      const { emptyNote, layout } = map.props;
+      // On the edge of the plot in every layout: no bars, no rail.
+      const isLeft = layout !== 'axis' && map.props.side === 'left';
+      const width =
+        measureTextWidth(emptyNote.text, EMPTY_NOTE_FONT) +
+        TOTAL_LABEL_PADDING * 2;
+      // Wider than the plot, it loses its end: without its start, "No data"
+      // would say the opposite.
+      const x = isLeft
+        ? plotLeft
+        : Math.max(plotLeft, plotLeft + plotWidth - width);
+      // Where the longs total sits, over a control in the corner if it can.
+      const labelSpace = TOTAL_LABEL_INSET + TOTAL_LABEL_HEIGHT;
+      let y = paneBottom - labelSpace;
+      if (x < CONTROL_REACH && cornerControl && y < cornerControl.bottom) {
+        const aboveControl = cornerControl.top - labelSpace;
+        if (aboveControl >= paneTop) y = Math.min(y, aboveControl);
+      }
+      const backgroundPaintId = `liquidationMap:${map.id}:emptyBackground`;
+      const textPaintId = `liquidationMap:${map.id}:emptyText`;
+      customPaintStyles[backgroundPaintId] = getPaintStyle(
+        emptyNote.backgroundColor,
+        TOTAL_LABEL_BACKGROUND_OPACITY,
+      );
+      customPaintStyles[textPaintId] = getPaintStyle(emptyNote.color, 1);
+      scene.plotCommands.push(
+        {
+          customPaintId: backgroundPaintId,
+          height: TOTAL_LABEL_HEIGHT,
+          kind: 'rect',
+          paint: 'background',
+          width,
+          x,
+          y,
+        },
+        {
+          customPaintId: textPaintId,
+          font: EMPTY_NOTE_FONT,
+          kind: 'text',
+          paint: 'axisText',
+          text: emptyNote.text,
+          x: x + TOTAL_LABEL_PADDING,
+          y: y + TOTAL_LABEL_HEIGHT / 2 + TOTAL_LABEL_BASELINE_OFFSET,
+        },
+      );
+    }
     if (map && map.props.groups.length > 0) {
       const { props } = map;
       const { groups, longColor, shortColor } = props;
@@ -548,14 +608,26 @@ export function getTradingViewNativeLiquidationMapScene({
           }
         }
 
+        // A bar under a control on the docked edge could be neither seen nor
+        // pointed at: its row starts beside the control, in the width left.
+        const getBarInset = (bar: ILiquidationMapBar) =>
+          edgeControl &&
+          layout !== 'ribbons' &&
+          column.direction === -1 &&
+          column.edgeX > edgeControl.left &&
+          bar.y < edgeControl.bottom &&
+          bar.y + bar.slotHeight > edgeControl.top
+            ? Math.min(column.edgeX - edgeControl.left, column.width / 2)
+            : 0;
         // The length a bar is drawn with, also the one a level had in the
         // snapshot before.
-        const getBarLength = (notionalUsd: number) =>
+        const getBarLength = (notionalUsd: number, inset: number) =>
           Math.max(
             MIN_BAR_LENGTH,
-            (notionalUsd / largestNotional) * column.width,
+            (notionalUsd / largestNotional) * (column.width - inset),
           );
-        const getBarSegments = (bar: ILiquidationMapBar) => {
+        const getBarSegments = (bar: ILiquidationMapBar, inset: number) => {
+          const edgeX = column.edgeX + column.direction * inset;
           const segments: { paintId: string; x: number; width: number }[] = [];
           const { bucket } = bar;
           const color = bucket.side === 'long' ? longColor : shortColor;
@@ -574,7 +646,7 @@ export function getTradingViewNativeLiquidationMapScene({
             segments.push({ paintId, width: column.width, x: column.left });
             return segments;
           }
-          const length = getBarLength(bucket.notionalUsd);
+          const length = getBarLength(bucket.notionalUsd, inset);
           const tiers = bucket.tierNotionalUsd;
           let tierTotal = 0;
           if (tiers) {
@@ -600,8 +672,8 @@ export function getTradingViewNativeLiquidationMapScene({
                   width,
                   x:
                     column.direction === 1
-                      ? column.edgeX + offset
-                      : column.edgeX - offset - width,
+                      ? edgeX + offset
+                      : edgeX - offset - width,
                 });
                 offset += width;
               }
@@ -615,7 +687,7 @@ export function getTradingViewNativeLiquidationMapScene({
             segments.push({
               paintId,
               width: length,
-              x: column.direction === 1 ? column.edgeX : column.edgeX - length,
+              x: column.direction === 1 ? edgeX : edgeX - length,
             });
           }
           return segments;
@@ -624,7 +696,9 @@ export function getTradingViewNativeLiquidationMapScene({
         const barLengths = new Map<ILiquidationMapBar, number>();
         for (const bar of bars) {
           let barLength = 0;
-          for (const segment of getBarSegments(bar)) {
+          const inset = getBarInset(bar);
+          const edgeX = column.edgeX + column.direction * inset;
+          for (const segment of getBarSegments(bar, inset)) {
             commands.push({
               customPaintId: segment.paintId,
               height: bar.height,
@@ -654,10 +728,7 @@ export function getTradingViewNativeLiquidationMapScene({
               kind: 'rect',
               paint: 'line',
               width: ISOLATED_STRIP_WIDTH,
-              x:
-                column.direction === 1
-                  ? column.edgeX
-                  : column.edgeX - ISOLATED_STRIP_WIDTH,
+              x: column.direction === 1 ? edgeX : edgeX - ISOLATED_STRIP_WIDTH,
               y: bar.y,
             });
           }
@@ -672,8 +743,8 @@ export function getTradingViewNativeLiquidationMapScene({
           ) {
             // Both by the length bars are drawn with: measured apart, a
             // level under the shortest bar that shrank reads as one that grew.
-            const previousLength = getBarLength(previousNotionalUsd);
-            const currentLength = getBarLength(bucket.notionalUsd);
+            const previousLength = getBarLength(previousNotionalUsd, inset);
+            const currentLength = getBarLength(bucket.notionalUsd, inset);
             if (previousNotionalUsd <= 0) {
               // Appeared: a dot just past the end of the bar.
               const dotPaintId = `${paintIdPrefix}:newLevel`;
@@ -684,8 +755,7 @@ export function getTradingViewNativeLiquidationMapScene({
               commands.push({
                 customPaintId: dotPaintId,
                 cx:
-                  column.edgeX +
-                  column.direction * (barLength + NEW_LEVEL_DOT_OFFSET),
+                  edgeX + column.direction * (barLength + NEW_LEVEL_DOT_OFFSET),
                 cy: bar.y + bar.height / 2,
                 kind: 'circle',
                 paint: 'line',
@@ -707,8 +777,8 @@ export function getTradingViewNativeLiquidationMapScene({
               const width = currentLength - previousLength;
               const x =
                 column.direction === 1
-                  ? column.edgeX + previousLength
-                  : column.edgeX - currentLength;
+                  ? edgeX + previousLength
+                  : edgeX - currentLength;
               for (const paintId of [solidPaintId, darkPaintId]) {
                 commands.push({
                   customPaintId: paintId,
@@ -736,9 +806,7 @@ export function getTradingViewNativeLiquidationMapScene({
                 paint: 'line',
                 width: Math.max(0, previousLength - 0.5),
                 x:
-                  column.direction === 1
-                    ? column.edgeX + 0.5
-                    : column.edgeX - previousLength,
+                  column.direction === 1 ? edgeX + 0.5 : edgeX - previousLength,
                 y: bar.y + 0.5,
               });
             }
@@ -888,10 +956,51 @@ export function getTradingViewNativeLiquidationMapScene({
                 column.direction === 1
                   ? column.labelEdgeX
                   : column.labelEdgeX - boxWidth;
-              const boxY =
+              let boxY =
                 path.side === 'long'
                   ? paneBottom - TOTAL_LABEL_INSET - TOTAL_LABEL_HEIGHT
                   : paneTop + TOTAL_LABEL_INSET;
+              if (
+                cornerControl &&
+                path.side === 'long' &&
+                column.direction === 1 &&
+                boxY < cornerControl.bottom &&
+                boxY + TOTAL_LABEL_HEIGHT > cornerControl.top
+              ) {
+                const aboveControl =
+                  cornerControl.top - TOTAL_LABEL_INSET - TOTAL_LABEL_HEIGHT;
+                const shortsTotalHeight = paths.some(
+                  (other) => other.side === 'short',
+                )
+                  ? TOTAL_LABEL_INSET + TOTAL_LABEL_HEIGHT
+                  : 0;
+                // A very low pane may have no room for both totals above it.
+                if (aboveControl >= paneTop + shortsTotalHeight) {
+                  boxY = aboveControl;
+                }
+              }
+              if (
+                edgeControl &&
+                boxX + boxWidth > edgeControl.left &&
+                boxY < edgeControl.bottom &&
+                boxY + TOTAL_LABEL_HEIGHT > edgeControl.top
+              ) {
+                // Off a control on the docked edge, towards the price, where
+                // the pane has the room next to the other total.
+                const space = TOTAL_LABEL_INSET + TOTAL_LABEL_HEIGHT;
+                const taken = paths.length > 1 ? space : 0;
+                const clearY =
+                  path.side === 'long'
+                    ? edgeControl.top - space
+                    : edgeControl.bottom + TOTAL_LABEL_INSET;
+                if (
+                  path.side === 'long'
+                    ? clearY >= paneTop + taken
+                    : clearY <= paneBottom - space - taken
+                ) {
+                  boxY = clearY;
+                }
+              }
               if (props.backgroundColor) {
                 const backgroundPaintId = `${paintIdPrefix}:totalBackground`;
                 customPaintStyles[backgroundPaintId] = getPaintStyle(
@@ -957,10 +1066,12 @@ export function getTradingViewNativeLiquidationMapScene({
             pointerY < paneBottom
           ) {
             for (const bar of bars) {
+              const along = distance - getBarInset(bar);
               if (
                 pointerY >= bar.y &&
                 pointerY < bar.y + bar.slotHeight &&
-                distance <= (barLengths.get(bar) ?? 0)
+                along >= 0 &&
+                along <= (barLengths.get(bar) ?? 0)
               ) {
                 selected = bar;
               }
@@ -969,7 +1080,9 @@ export function getTradingViewNativeLiquidationMapScene({
           if (selected) {
             const { bucket, y, height } = selected;
             const length = barLengths.get(selected) ?? 0;
-            const tip = column.edgeX + column.direction * length;
+            const edgeX =
+              column.edgeX + column.direction * getBarInset(selected);
+            const tip = edgeX + column.direction * length;
             if (props.guideColor) {
               const outline = `${paintIdPrefix}:hoveredOutline`;
               customPaintStyles[outline] = getPaintStyle(
@@ -983,7 +1096,7 @@ export function getTradingViewNativeLiquidationMapScene({
                 kind: 'rect',
                 paint: 'line',
                 width: length + 1,
-                x: Math.min(column.edgeX, tip) - 0.5,
+                x: Math.min(edgeX, tip) - 0.5,
                 y: y - 0.5,
               });
             }

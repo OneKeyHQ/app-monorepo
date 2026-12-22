@@ -9,7 +9,6 @@ import {
   type IYStackProps,
   Icon,
   IconButton,
-  Input,
   NumberSizeableText,
   SizableText,
   Skeleton,
@@ -23,6 +22,7 @@ import {
 } from '@onekeyhq/components';
 import type { IInputAddOnProps } from '@onekeyhq/components/src/forms/Input/InputAddOnItem';
 import { ANIMATE_ONLY_TRANSFORM } from '@onekeyhq/components/src/utils/animationConstants';
+import { KeypadInput } from '@onekeyhq/kit/src/components/AmountInput/KeypadInput';
 import type { ITransferInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -199,14 +199,14 @@ function TransferListItemBase({
               {...(platformEnv.isNative && { open: false })}
             />
           ) : null}
-          <Input
+          <KeypadInput
             testID="bulk-send-render-amount-input"
-            {...amountKeypadField}
             width={INPUT_WIDTH}
             value={amount}
             onChangeText={handleAmountChange}
             placeholder="0"
             keyboardType="decimal-pad"
+            keypad={amountKeypadField}
             addOns={inputAddOns}
             textAlign="right"
             containerProps={{

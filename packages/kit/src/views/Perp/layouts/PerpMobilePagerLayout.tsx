@@ -93,7 +93,6 @@ const PerpMobilePagerHeader = memo(
   }) => (
     <YStack bg="$bgApp">
       <PerpsCensusProfiler id="alerts">
-        <PerpTips />
         <PerpMobileNetworkAlert />
       </PerpsCensusProfiler>
       <PerpsCensusProfiler id="topChart">
@@ -391,8 +390,11 @@ export function PerpMobilePagerLayout() {
     >
       <YStack flex={1} position="relative" bg="$bgApp">
         <PerpMobileTopChartProvider isEnabled={shouldShowTopChart}>
-          {/* The pager takes the rest of the height; the ticker keeps its own. */}
+          {/* Keep the campaign above the ticker without using the pager's sticky tab slot. */}
           <YStack flexShrink={0}>
+            <PerpsCensusProfiler id="tips">
+              <PerpTips />
+            </PerpsCensusProfiler>
             <PerpsCensusProfiler id="ticker">
               <PerpMobileTopChartTicker onLayout={noopLayout} />
             </PerpsCensusProfiler>

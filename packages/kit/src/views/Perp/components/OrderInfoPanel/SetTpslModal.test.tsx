@@ -28,6 +28,7 @@ const mockAccountAddress = '0x1111111111111111111111111111111111111111';
 let mockActiveOwner = mockAccountAddress;
 let mockRoute = {
   coin: 'ETH',
+  tradingUiMode: undefined as 'simple' | 'pro' | undefined,
   assetId: 1,
   szDecimals: 4,
   expectedAccountAddress: mockAccountAddress,
@@ -43,6 +44,31 @@ const mockCancel = jest.fn();
 function mockContainer({ children }: PropsWithChildren) {
   return children;
 }
+
+function mockInput({
+  value,
+  placeholder,
+  onChangeText,
+}: {
+  value: string;
+  placeholder: string;
+  onChangeText: (text: string) => void;
+}) {
+  return (
+    <input
+      value={value}
+      placeholder={placeholder}
+      onChange={(event) => onChangeText(event.target.value)}
+    />
+  );
+}
+
+// Exercise the device keypad even though Jest resolves .web.tsx first.
+jest.mock('@onekeyhq/kit/src/components/AmountInput/KeypadInput', () =>
+  jest.requireActual<
+    typeof import('@onekeyhq/kit/src/components/AmountInput/KeypadInput')
+  >('@onekeyhq/kit/src/components/AmountInput/KeypadInput.tsx'),
+);
 
 jest.mock('react-native', () => ({
   useWindowDimensions: () => ({ height: 800, width: 390 }),
@@ -74,26 +100,28 @@ jest.mock('@onekeyhq/components', () => ({
     children,
     disabled,
     onPress,
-  }: PropsWithChildren<{ disabled?: boolean; onPress?: () => void }>) => (
-    <button type="button" disabled={disabled} onClick={onPress}>
+    height,
+    minWidth,
+  }: PropsWithChildren<{
+    disabled?: boolean;
+    onPress?: () => void;
+    height?: number;
+    minWidth?: number;
+  }>) => (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onPress}
+      style={{ height, minWidth }}
+    >
       {children}
     </button>
   ),
-  Input: ({
-    value,
-    placeholder,
-    onChangeText,
-  }: {
-    value: string;
-    placeholder: string;
-    onChangeText: (text: string) => void;
-  }) => (
-    <input
-      value={value}
-      placeholder={placeholder}
-      onChange={(event) => onChangeText(event.target.value)}
-    />
-  ),
+  Input: mockInput,
+  Stack: mockContainer,
+  Icon: () => null,
+  getSharedInputStyles: () => ({}),
+  AutoSizeInput: mockInput,
 }));
 jest.mock('@react-navigation/native', () => ({
   useRoute: () => ({ params: mockRoute }),
@@ -203,6 +231,7 @@ function modalAtMid(
 
 describe('position TP/SL confirmation', () => {
   beforeEach(() => {
+    mockRoute.tradingUiMode = undefined;
     mockSetPositionTpsl.mockClear();
   });
 
@@ -403,6 +432,76 @@ describe('position TP/SL confirmation', () => {
     },
   );
 
+  const tpOrder: IPerpsFrontendOrder = {
+    coin: 'ETH',
+    side: 'A',
+    limitPx: '1850',
+    sz: '0',
+    origSz: '0',
+    oid: 1,
+    cloid: null,
+    timestamp: 1,
+    orderType: 'Take Profit Market',
+    isTrigger: true,
+    triggerCondition: 'Price above 1850',
+    triggerPx: '1850',
+    isPositionTpsl: true,
+    reduceOnly: true,
+    children: [],
+    tif: 'Gtc',
+  };
+
+  it.each([
+    { mode: 'simple', height: '32px', minWidth: '68px' },
+    { mode: 'pro', height: '24px', minWidth: '56px' },
+  ] as const)(
+    'sizes the cancel button for $mode mode',
+    ({ mode, height, minWidth }) => {
+      mockRoute.tradingUiMode = mode;
+      render(modalAtMid('1830', { orders: [tpOrder] }));
+      const cancel = screen.getByRole('button', { name: 'Cancel' });
+      expect(cancel.style.height).toBe(height);
+      expect(cancel.style.minWidth).toBe(minWidth);
+    },
+  );
+
+  it.each([
+    { mode: 'simple', profit: '+$10.00', loss: '-$17.50' },
+    { mode: 'pro', profit: '$40.00', loss: '-$60.00' },
+  ] as const)(
+    'estimates existing partial market TP and limit SL in $mode mode',
+    ({ mode, profit, loss }) => {
+      mockRoute.tradingUiMode = mode;
+      const partial = { ...tpOrder, origSz: '1', sz: '0.5' };
+      render(
+        modalAtMid('1830', {
+          positionSize: '2',
+          orders: [
+            partial,
+            {
+              ...partial,
+              oid: 2,
+              orderType: 'Stop Limit',
+              triggerCondition: 'Price below 1800',
+              triggerPx: '1800',
+              limitPx: '1795',
+            },
+          ],
+        }),
+      );
+      expect(screen.getByText(profit)).toBeTruthy();
+      expect(screen.getByText(loss)).toBeTruthy();
+    },
+  );
+
+  it('keeps Cancel available when a simple order has no reliable estimate', () => {
+    mockRoute.tradingUiMode = 'simple';
+    render(modalAtMid('1830', { positionSize: '-1', orders: [tpOrder] }));
+    expect(screen.getByText('1850')).toBeTruthy();
+    expect(screen.queryByText('-$20.00')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
+  });
+
   it('keeps the TP cancellation signer while looking up market metadata', async () => {
     const signer = { accountId: 'wallet', mode: 'agent' };
     mockGetOrderSigner.mockReturnValue(signer);
@@ -410,25 +509,7 @@ describe('position TP/SL confirmation', () => {
       mockGetOrderSigner.mockReturnValue({ ...signer, mode: 'main' });
       return { assetId: 1 };
     });
-    const order: IPerpsFrontendOrder = {
-      coin: 'ETH',
-      side: 'A',
-      limitPx: '1850',
-      sz: '0',
-      origSz: '0',
-      oid: 1,
-      cloid: null,
-      timestamp: 1,
-      orderType: 'Take Profit Market',
-      isTrigger: true,
-      triggerCondition: 'Price above 1850',
-      triggerPx: '1850',
-      isPositionTpsl: true,
-      reduceOnly: true,
-      children: [],
-      tif: 'Gtc',
-    };
-    render(modalAtMid('1830', { orders: [order] }));
+    render(modalAtMid('1830', { orders: [tpOrder] }));
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     });

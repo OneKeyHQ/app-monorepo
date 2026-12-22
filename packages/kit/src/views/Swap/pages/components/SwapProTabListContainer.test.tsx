@@ -8,10 +8,16 @@ import type { ITradingTabsProps } from '@onekeyhq/kit/src/components/MobileTradi
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
+import type {
+  ISwapNetwork,
+  ISwapToken,
+} from '@onekeyhq/shared/types/swap/types';
 
 import SwapProTabListContainer from './SwapProTabListContainer';
 
 let mockTab = ESwapTabSwitchType.SWAP;
+let mockNetworks: Partial<ISwapNetwork>[] = [];
+let mockPositions: Partial<ISwapToken>[] = [];
 
 jest.mock('@onekeyhq/components', () => {
   const Stack = ({
@@ -24,14 +30,17 @@ jest.mock('@onekeyhq/components', () => {
 });
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isNative: true },
+  default: { isNative: true, isNativeIOS: true },
 }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({ defaultLogger: {} }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
   useSwapTypeSwitchAtom: () => [mockTab],
+  useSwapNetworksAtom: () => [mockNetworks],
 }));
 jest.mock('../../hooks/useSwapPro', () => ({
-  useSwapProSupportNetworksTokenList: () => ({ positionTokenList: [] }),
+  useSwapProSupportNetworksTokenList: () => ({
+    positionTokenList: mockPositions,
+  }),
 }));
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -65,7 +74,9 @@ jest.mock('@onekeyhq/kit/src/components/TradingTabs', () => ({
 }));
 jest.mock('./LimitOrderList', () => ({
   __esModule: true,
-  default: ({ type }: { type: string }) => <div>{`limit orders: ${type}`}</div>,
+  default: ({ type, inline }: { type: string; inline?: boolean }) => (
+    <div data-inline={inline}>{`limit orders: ${type}`}</div>
+  ),
 }));
 jest.mock('./SwapMarketHistoryList', () => ({
   __esModule: true,
@@ -82,7 +93,12 @@ jest.mock('./SwapMarketHistoryList', () => ({
     </div>
   ),
 }));
-jest.mock('./SwapProPositionsList', () => () => null);
+jest.mock('./SwapProPositionsList', () => ({
+  __esModule: true,
+  default: ({ positionTokenList }: { positionTokenList: ISwapToken[] }) => (
+    <div>{`positions: ${positionTokenList.map((t) => t.symbol).join(',')}`}</div>
+  ),
+}));
 
 function list(showLimitOrders?: boolean) {
   return (
@@ -105,6 +121,8 @@ describe('SwapProTabListContainer', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     mockTab = ESwapTabSwitchType.SWAP;
+    mockNetworks = [];
+    mockPositions = [];
   });
   afterEach(() => jest.useRealTimers());
 
@@ -116,7 +134,7 @@ describe('SwapProTabListContainer', () => {
       'SwapProOpenOrders',
       'SwapOrderHistory',
     ]);
-    expect(screen.queryByText('limit orders: open')).not.toBeNull();
+    expect(screen.getByText('limit orders: open').dataset.inline).toBe('true');
     expect(screen.queryByText('mixed history')).not.toBeNull();
     expect(screen.queryByText('clear: swap')).not.toBeNull();
 
@@ -141,9 +159,51 @@ describe('SwapProTabListContainer', () => {
       appEventBus.emit(EAppEventBusNames.SwapLimitOrderBuildSuccess, undefined);
     });
     expect(selectedTab()).toBe('SwapProOpenOrders');
+    expect(screen.getByText('limit orders: open').dataset.inline).toBe('true');
 
     mockTab = ESwapTabSwitchType.SWAP;
     view.rerender(list());
     expect(selectedTab()).toBe('Positions');
+  });
+
+  it.each([
+    { source: 'an empty list', networks: [] },
+    {
+      source: 'a cache without TWAP flags',
+      networks: [{ networkId: 'evm--1' }],
+    },
+  ])(
+    'keeps TWAP positions visible with $source until support is known',
+    ({ networks }) => {
+      mockTab = ESwapTabSwitchType.TWAP;
+      mockPositions = [{ networkId: 'evm--1', symbol: 'ETH' }];
+      mockNetworks = networks;
+      const view = render(list());
+      expect(screen.queryByText('positions: ETH')).not.toBeNull();
+
+      mockNetworks = [{ networkId: 'evm--1', supportTwap: false }];
+      view.rerender(list());
+      expect(screen.queryByText('positions: ETH')).toBeNull();
+    },
+  );
+
+  it('lists only positions TWAP can sell', () => {
+    mockNetworks = [
+      { networkId: 'evm--42161', supportTwap: true },
+      { networkId: 'btc--0', supportTwap: false },
+      { networkId: 'evm--56' },
+    ];
+    mockPositions = [
+      { networkId: 'btc--0', symbol: 'BTC' },
+      { networkId: 'evm--42161', symbol: 'ETH' },
+      { networkId: 'evm--56', symbol: 'USDT' },
+    ];
+    const view = render(list());
+    act(() => jest.advanceTimersByTime(200));
+    expect(screen.queryByText('positions: BTC,ETH,USDT')).not.toBeNull();
+
+    mockTab = ESwapTabSwitchType.TWAP;
+    view.rerender(list());
+    expect(screen.queryByText('positions: ETH')).not.toBeNull();
   });
 });

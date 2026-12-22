@@ -1,7 +1,8 @@
-import type { ReactElement, ReactNode } from 'react';
+import type { ReactElement, ReactNode, Ref } from 'react';
 
 import type { IIconButtonProps } from '@onekeyhq/components';
 import type { ITradingViewNativeStorageNamespace } from '@onekeyhq/shared/src/routes/market';
+import type { IMarketTokenKLineDataPoint } from '@onekeyhq/shared/types/marketV2';
 import type {
   ITradingViewNativeChartLineStyle,
   ITradingViewNativeChartType,
@@ -134,12 +135,19 @@ export interface ITradingViewNativeReferenceLineComponent {
     pending?: ITradingViewNativeReferenceLineAction['type'];
     style: ITradingViewNativeChartLineStyle | 'dotted';
     title: string;
+    /**
+     * Keeps the line's price on the axis in its place and in sight: the
+     * labels of compared symbols stack clear of it, as of the main series'.
+     */
+    reservesPriceLabel?: boolean;
     /** Opt into an outlined label with an optional quantity segment. */
     label?: {
       variant?: 'order';
       priceBadgeBackgroundColor?: string;
       /** Offset from the chart's left edge; numbers are pixels. */
       offset: number | { type: 'chartWidthPercentage'; value: number };
+      /** Pixels at the chart's left edge that are covered, e.g. by a rail. */
+      inset?: number;
       backgroundColor: string;
       color: string;
       quantity?: {
@@ -237,6 +245,8 @@ export interface ITradingViewNativeLiquidationMapHover {
     right: number;
     priceY?: number;
   };
+  /** The whole chart above its time axis, in the same coordinates. */
+  chart?: { top: number; bottom: number; left: number; right: number };
   /** The bucket drawn in the range. */
   bucket?: ITradingViewNativeLiquidationMapBucket;
   /** The chart's latest price, which distances are measured from. */
@@ -303,6 +313,8 @@ export interface ITradingViewNativeLiquidationMapComponent {
     backgroundColor?: string;
     /** Marks ranges that grew, shrank or appeared since the previous snapshot. */
     showChanges?: boolean;
+    /** Said on the map's side of the plot while `groups` has nothing to draw. */
+    emptyNote?: { text: string; color: string; backgroundColor: string };
   };
 }
 
@@ -450,6 +462,8 @@ export interface ITradingViewNativeProps {
   ) => void;
   onNativeChartFullscreenChange?: (isFullscreen: boolean) => void;
   onPriceUpdate?: (data: ITradingViewNativePriceUpdateData) => void;
+  /** Keeps the chart's candles, oldest first, for a host that reads them. */
+  candlesRef?: Ref<readonly IMarketTokenKLineDataPoint[]>;
 }
 
 export interface ITradingViewNativePriceSelection {
