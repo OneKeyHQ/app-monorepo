@@ -28,7 +28,6 @@ import {
 } from '@onekeyhq/kit/src/components/StockTokenDividend';
 import { formatStockShareRatio } from '@onekeyhq/kit/src/components/StockTokenDividend/multiplierChange';
 import {
-  STOCK_TOKENHOLDER_PROTECTIONS_TITLE,
   StockTokenProtectionsContent,
   StockTokenProtectionsRow,
   hasStockTokenholderProtections,
@@ -447,7 +446,9 @@ export function StockTokenInfoPopover({ label }: { label?: ReactNode }) {
       id: ETranslations.stock_dividends_splits__title,
     });
   } else if (showProtections) {
-    subPageTitle = STOCK_TOKENHOLDER_PROTECTIONS_TITLE;
+    subPageTitle = intl.formatMessage({
+      id: ETranslations.stock_tokenholder_protections__title,
+    });
   }
 
   return (
