@@ -39,6 +39,7 @@ function TokenSecurityAlert({
     useTokenSecurity({
       tokenAddress,
       networkId,
+      isDetailReady: Boolean(tokenDetail),
     });
 
   const handlePress = () => {

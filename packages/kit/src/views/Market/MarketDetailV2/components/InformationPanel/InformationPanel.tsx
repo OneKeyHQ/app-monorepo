@@ -198,6 +198,7 @@ export function InformationPanel({
   const { securityData } = useTokenSecurity({
     tokenAddress: pendingMarketAsset ? '' : (tokenAddress ?? ''),
     networkId: pendingMarketAsset ? '' : (networkId ?? ''),
+    isDetailReady: Boolean(tokenDetail),
   });
 
   if (

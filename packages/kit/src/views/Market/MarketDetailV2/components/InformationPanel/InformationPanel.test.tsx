@@ -80,7 +80,7 @@ jest.mock('../../hooks/useMarketDetailDisplayData', () => ({
   }),
 }));
 jest.mock('../TokenSecurityAlert/hooks', () => ({
-  useTokenSecurity: (params: { tokenAddress: string }) => {
+  useTokenSecurity: (params: unknown) => {
     mockUseTokenSecurity(params);
     return { securityData: mockSecurityData };
   },
@@ -156,23 +156,26 @@ it.each([true, false])(
 );
 
 it('requests the security report by the route address until the detail lands', () => {
-  const requestedAddress = () =>
-    (mockUseTokenSecurity.mock.lastCall?.[0] as { tokenAddress: string })
-      .tokenAddress;
+  const lastRequest = () => mockUseTokenSecurity.mock.lastCall?.[0] as unknown;
   mockMissingDetail = true;
-  mockRoute = { tokenAddress: '0xroute', isNative: false };
-  const { rerender } = render(<InformationPanel mobileDetailKind="trending" />);
-  expect(requestedAddress()).toBe('0xroute');
-
   // A native coin has no contract to audit, whatever its route address is.
   mockRoute = { tokenAddress: '0xroute', isNative: true };
-  rerender(<InformationPanel mobileDetailKind="trending" />);
-  expect(requestedAddress()).toBe('');
+  const { rerender } = render(<InformationPanel mobileDetailKind="trending" />);
+  expect(lastRequest()).toMatchObject({ tokenAddress: '' });
 
   mockRoute = { tokenAddress: '0xroute', isNative: false };
+  rerender(<InformationPanel mobileDetailKind="trending" />);
+  expect(lastRequest()).toMatchObject({
+    tokenAddress: '0xroute',
+    isDetailReady: false,
+  });
+
   mockMissingDetail = false;
   rerender(<InformationPanel mobileDetailKind="trending" />);
-  expect(requestedAddress()).toBe('0xabc');
+  expect(lastRequest()).toMatchObject({
+    tokenAddress: '0xabc',
+    isDetailReady: true,
+  });
 });
 
 it('preserves the non-native converted price visibility', () => {

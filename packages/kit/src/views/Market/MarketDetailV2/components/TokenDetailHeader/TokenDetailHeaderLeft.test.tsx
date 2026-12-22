@@ -115,12 +115,8 @@ describe('TokenDetailHeaderLeft share button layout', () => {
   test.each([false, true])(
     'starts the security alert before the token detail lands with desktop redesign=%s',
     (desktopRedesign) => {
-      const view = render(
-        <TokenDetailHeaderLeft
-          networkId="evm--1"
-          desktopRedesign={desktopRedesign}
-        />,
-      );
+      const props = { networkId: 'evm--1', desktopRedesign };
+      const view = render(<TokenDetailHeaderLeft {...props} />);
 
       // Mounted, so its request runs next to the detail request, yet not drawn.
       expect(mockSecurityAlert).toHaveBeenLastCalledWith(
@@ -129,11 +125,7 @@ describe('TokenDetailHeaderLeft share button layout', () => {
       expect(view.queryByTestId('security-alert')).toBeNull();
 
       view.rerender(
-        <TokenDetailHeaderLeft
-          tokenDetail={tokenDetail}
-          networkId="evm--1"
-          desktopRedesign={desktopRedesign}
-        />,
+        <TokenDetailHeaderLeft {...props} tokenDetail={tokenDetail} />,
       );
 
       expect(view.queryByTestId('security-alert')).not.toBeNull();

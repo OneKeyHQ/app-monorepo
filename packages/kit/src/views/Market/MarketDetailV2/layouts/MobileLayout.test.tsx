@@ -314,24 +314,15 @@ const renderLayout = (isChartFullscreen = false) => (
 );
 
 it('asks for the security report while a native token page waits for its first detail', () => {
-  const renderPending = (
-    props?: Partial<ComponentProps<typeof MobileLayout>>,
-  ) => (
-    <MobileLayout
-      disableTrade
-      isChartFullscreen={false}
-      isTradingViewNative
-      onChartFullscreenChange={jest.fn()}
-      onChartSwitch={jest.fn()}
-      isInitialContentPending
-      networkId="sol--101"
-      tokenAddress="route"
-      {...props}
-    />
-  );
+  const pending = {
+    ...(renderLayout().props as ComponentProps<typeof MobileLayout>),
+    isInitialContentPending: true,
+    networkId: 'sol--101',
+    tokenAddress: 'route',
+  };
   mockIsStockRoute = false;
   try {
-    const view = render(renderPending());
+    const view = render(<MobileLayout {...pending} />);
     expect(view.getByTestId('market-detail-initial-loading')).toBeTruthy();
     expect(mockUseTokenSecurity).toHaveBeenLastCalledWith({
       tokenAddress: 'route',
@@ -340,8 +331,8 @@ it('asks for the security report while a native token page waits for its first d
 
     // A native coin has no contract, and a Swap lookup may still rewrite it.
     mockUseTokenSecurity.mockClear();
-    view.rerender(renderPending({ isNative: true }));
-    view.rerender(renderPending({ isLayoutPending: true }));
+    view.rerender(<MobileLayout {...pending} isNative />);
+    view.rerender(<MobileLayout {...pending} isLayoutPending />);
     expect(view.getByTestId('market-detail-initial-loading')).toBeTruthy();
     expect(mockUseTokenSecurity).not.toHaveBeenCalled();
   } finally {
