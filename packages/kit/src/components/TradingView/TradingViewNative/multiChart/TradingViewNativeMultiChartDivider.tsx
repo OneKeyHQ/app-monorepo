@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { useTheme } from '@onekeyhq/components';
 
@@ -33,6 +33,9 @@ export function TradingViewNativeMultiChartDivider({
   const { axis, index, position, start: from, end: to } = divider;
   const isColumn = axis === 'columns';
   const isActive = isHovered || isDragging;
+  // A divider taken away under the pointer, as a chart is maximized from the
+  // keyboard, gets no leave event.
+  useEffect(() => () => onHover(null), [onHover]);
   const cancel = () => {
     if (start.current === null) return;
     start.current = null;

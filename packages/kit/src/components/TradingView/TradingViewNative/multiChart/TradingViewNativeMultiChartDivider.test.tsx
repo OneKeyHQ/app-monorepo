@@ -12,7 +12,7 @@ jest.mock('@onekeyhq/components', () => ({
 it('passes on the pointer over it, except while it is dragged', () => {
   const onHover = jest.fn();
   const onMove = jest.fn();
-  const { getByRole } = render(
+  const { getByRole, unmount } = render(
     <TradingViewNativeMultiChartDivider
       divider={{ axis: 'columns', index: 0, position: 0.5, start: 0, end: 1 }}
       label="Resize"
@@ -50,4 +50,8 @@ it('passes on the pointer over it, except while it is dragged', () => {
   fire('pointerUp', 500);
   fire('pointerMove', 501);
   expect(onHover).toHaveBeenLastCalledWith({ clientX: 501, clientY: 80 });
+
+  // Taken away under the pointer, it gets no leave event.
+  unmount();
+  expect(onHover).toHaveBeenLastCalledWith(null);
 });
