@@ -48,6 +48,7 @@ const CUMULATIVE_STROKE_WIDTH = 1.4;
 const CUMULATIVE_AREA_OPACITY = 0.14;
 const TOTAL_LABEL_HEIGHT = 15;
 const TOTAL_LABEL_INSET = 3;
+const TOTAL_LABEL_SPACE = TOTAL_LABEL_HEIGHT + TOTAL_LABEL_INSET;
 const TOTAL_LABEL_PADDING = 4;
 const TOTAL_LABEL_MARKER_WIDTH = 2;
 const TOTAL_LABEL_BACKGROUND_OPACITY = 0.82;
@@ -87,6 +88,16 @@ interface ILiquidationMapColumn {
   labelEdgeX: number;
 }
 
+/** A side's total, drawn on the plot under the candles and what marks them. */
+export interface ITradingViewNativeLiquidationMapTotal {
+  /** Its background, marker and text: they move with `rect`. */
+  commands: { y: number }[];
+  /** How far towards the price it can move. */
+  limitY: number;
+  rect: ITradingViewNativeChartSceneRect;
+  side: 'long' | 'short';
+}
+
 export interface ITradingViewNativeLiquidationMapScene {
   /** Drawn under the price axis labels. */
   axisCommands: ITradingViewNativeChartSceneCommand[];
@@ -101,6 +112,8 @@ export interface ITradingViewNativeLiquidationMapScene {
    * cannot be seen, so it takes no press there.
    */
   coveredRects: ITradingViewNativeChartSceneRect[];
+  /** The totals among `plotCommands`; a rail's stand over everything. */
+  plotTotals?: ITradingViewNativeLiquidationMapTotal[];
   /** A grid line through a bar reads as two bars, so the map hides them. */
   hidesHorizontalGrid: boolean;
   hover?: ITradingViewNativeLiquidationMapHover;
@@ -1001,13 +1014,17 @@ export function getTradingViewNativeLiquidationMapScene({
                   boxY = clearY;
                 }
               }
+              const totalCommands: Extract<
+                ITradingViewNativeChartSceneCommand,
+                { kind: 'rect' | 'text' }
+              >[] = [];
               if (props.backgroundColor) {
                 const backgroundPaintId = `${paintIdPrefix}:totalBackground`;
                 customPaintStyles[backgroundPaintId] = getPaintStyle(
                   props.backgroundColor,
                   TOTAL_LABEL_BACKGROUND_OPACITY,
                 );
-                labelCommands.push({
+                totalCommands.push({
                   customPaintId: backgroundPaintId,
                   height: TOTAL_LABEL_HEIGHT,
                   kind: 'rect',
@@ -1019,7 +1036,7 @@ export function getTradingViewNativeLiquidationMapScene({
               }
               const markerPaintId = `${paintIdPrefix}:${path.side}:totalMarker`;
               customPaintStyles[markerPaintId] = getPaintStyle(path.color, 1);
-              labelCommands.push({
+              totalCommands.push({
                 customPaintId: markerPaintId,
                 height: TOTAL_LABEL_HEIGHT,
                 kind: 'rect',
@@ -1037,7 +1054,7 @@ export function getTradingViewNativeLiquidationMapScene({
                   props.guideColor,
                   TOTAL_LABEL_TEXT_OPACITY,
                 );
-                labelCommands.push({
+                totalCommands.push({
                   customPaintId: textPaintId,
                   font: TOTAL_LABEL_FONT,
                   kind: 'text',
@@ -1049,6 +1066,27 @@ export function getTradingViewNativeLiquidationMapScene({
                       : boxX + TOTAL_LABEL_PADDING,
                   y:
                     boxY + TOTAL_LABEL_HEIGHT / 2 + TOTAL_LABEL_BASELINE_OFFSET,
+                });
+              }
+              labelCommands.push(...totalCommands);
+              if (!column.isRail) {
+                (scene.plotTotals ??= []).push({
+                  commands: totalCommands,
+                  limitY:
+                    path.side === 'short'
+                      ? Math.min(
+                          (column.direction === 1 && cornerControl?.top) ||
+                            paneBottom,
+                          paneBottom,
+                        )
+                      : paneTop - TOTAL_LABEL_HEIGHT,
+                  rect: {
+                    height: TOTAL_LABEL_HEIGHT,
+                    width: boxWidth,
+                    x: boxX,
+                    y: boxY,
+                  },
+                  side: path.side,
                 });
               }
             }
@@ -1128,4 +1166,72 @@ export function getTradingViewNativeLiquidationMapScene({
     }
   }
   return scene;
+}
+
+function overlaps(
+  left: ITradingViewNativeChartSceneRect,
+  right: ITradingViewNativeChartSceneRect,
+) {
+  'worklet';
+
+  return (
+    left.x < right.x + right.width &&
+    left.x + left.width > right.x &&
+    left.y < right.y + right.height &&
+    left.y + left.height > right.y
+  );
+}
+
+/**
+ * Moves a total that a mark is drawn over towards the price, to the first
+ * place clear of the marks, the lines and the candles, or of all but the
+ * candles where they leave no room. It stays where there is no room at all.
+ */
+export function clearTradingViewNativeLiquidationMapTotals({
+  getCandles,
+  lines = [],
+  marks,
+  totals = [],
+}: {
+  /** What the candles between two x take, asked for once a total moves. */
+  getCandles: (
+    left: number,
+    right: number,
+  ) => ITradingViewNativeChartSceneRect[];
+  /** Price lines and their labels: no total moves under one. */
+  lines?: readonly ITradingViewNativeChartSceneRect[];
+  marks: readonly ITradingViewNativeChartSceneRect[];
+  totals?: readonly ITradingViewNativeLiquidationMapTotal[];
+}) {
+  'worklet';
+
+  for (const { commands, limitY, rect, side } of totals) {
+    const isShort = side === 'short';
+    const other = totals.find((total) => total.side !== side)?.rect;
+    const findY = (obstacles: readonly ITradingViewNativeChartSceneRect[]) => {
+      let { y } = rect;
+      while (
+        isShort
+          ? y + TOTAL_LABEL_SPACE <= Math.min(limitY, other?.y ?? limitY)
+          : y >= Math.max(limitY, other?.y ?? limitY) + TOTAL_LABEL_SPACE
+      ) {
+        const place = { ...rect, y };
+        const obstacle = obstacles.find((item) => overlaps(place, item));
+        if (!obstacle) return y;
+        y = isShort
+          ? obstacle.y + obstacle.height + TOTAL_LABEL_INSET
+          : obstacle.y - TOTAL_LABEL_SPACE;
+      }
+      return undefined;
+    };
+    if (marks.some((mark) => overlaps(rect, mark))) {
+      const taken = [...marks, ...lines];
+      const y =
+        findY([...taken, ...getCandles(rect.x, rect.x + rect.width)]) ??
+        findY(taken) ??
+        rect.y;
+      for (const command of commands) command.y += y - rect.y;
+      rect.y = y;
+    }
+  }
 }
