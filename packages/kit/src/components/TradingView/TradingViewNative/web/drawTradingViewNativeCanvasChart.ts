@@ -62,8 +62,8 @@ interface IDrawTradingViewNativeCanvasChartOptions {
   lastTradedPrice?: number;
   /** The pointer over the canvas, which liquidation maps follow. */
   liquidationMapPointer?: { x: number; y: number } | null;
-  /** A control over the chart's bottom left corner, which map totals clear. */
-  cornerControl?: { top: number; bottom: number };
+  /** A control over the chart's bottom left corner, which the map clears. */
+  cornerControl?: { top: number; bottom: number; right: number };
   /** A control of the host over the chart's right edge, which the map clears. */
   edgeControl?: Element | null;
   mainSeriesLabel?: string;

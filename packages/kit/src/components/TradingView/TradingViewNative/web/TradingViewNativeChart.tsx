@@ -23,7 +23,9 @@ import {
   TRADING_VIEW_NATIVE_SWITCHING_INTERVAL_OPACITY as SWITCHING_INTERVAL_OPACITY,
   TRADING_VIEW_NATIVE_CROSSHAIR_LONG_PRESS_DURATION,
   TRADING_VIEW_NATIVE_DRAWING_TOGGLE_BOTTOM_GAP,
+  TRADING_VIEW_NATIVE_DRAWING_TOGGLE_COLLAPSED_REACH,
   TRADING_VIEW_NATIVE_DRAWING_TOGGLE_HEIGHT,
+  TRADING_VIEW_NATIVE_DRAWING_TOGGLE_REACH,
   TRADING_VIEW_NATIVE_TIME_AXIS_HEIGHT,
   TRADING_VIEW_NATIVE_WATERMARK_DARK_OPACITY as WATERMARK_DARK_OPACITY,
   TRADING_VIEW_NATIVE_WATERMARK_LIGHT_OPACITY as WATERMARK_LIGHT_OPACITY,
@@ -577,6 +579,9 @@ export const TradingViewNativeChart = memo(
       : measuredMainChartBottomInset;
     const isToggleOver =
       drawingsEnabled && (sharedDrawingTools?.isToggleOver ?? true);
+    // Unset where the toolbar keeps the state itself.
+    const isToolbarCollapsed = (sharedDrawingTools ?? drawingToolsCollapse)
+      ?.isCollapsed;
     const timeAxisBottomInset = timeAxisAboveIndicators
       ? Math.max(0, measuredMainChartBottomInset - timeAxisHeight)
       : 0;
@@ -877,6 +882,11 @@ export const TradingViewNativeChart = memo(
             ? {
                 top: toggleBottom - TRADING_VIEW_NATIVE_DRAWING_TOGGLE_HEIGHT,
                 bottom: toggleBottom,
+                right:
+                  ((isToolbarCollapsed ??
+                  drawingToolsRef.current?.offsetWidth === 0)
+                    ? TRADING_VIEW_NATIVE_DRAWING_TOGGLE_COLLAPSED_REACH
+                    : TRADING_VIEW_NATIVE_DRAWING_TOGGLE_REACH) - stripWidth,
               }
             : undefined,
           edgeControl: edgeControlRef?.current,
@@ -1088,6 +1098,7 @@ export const TradingViewNativeChart = memo(
         priceDecimalPlaces,
         drawDrawings,
         fonts,
+        isToolbarCollapsed,
         drawingsEnabled,
         drawingText,
         edgeControlRef,
@@ -2392,9 +2403,7 @@ export const TradingViewNativeChart = memo(
             mainChartBottomInset={toolbarBottomInset}
             toolsContainer={sharedDrawingTools?.container}
             toolsRef={drawingToolsRef}
-            isCollapsed={
-              (sharedDrawingTools ?? drawingToolsCollapse)?.isCollapsed
-            }
+            isCollapsed={isToolbarCollapsed}
             onCollapsedChange={
               (sharedDrawingTools ?? drawingToolsCollapse)?.onCollapsedChange
             }

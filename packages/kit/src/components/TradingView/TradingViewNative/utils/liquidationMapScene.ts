@@ -64,8 +64,6 @@ const TOTAL_LABEL_BASELINE_OFFSET = 3.5;
 const PRICE_BUTTON_SPACE = TRADING_VIEW_NATIVE_PRICE_BUTTON_REACH + 2;
 // The size of the totals, but not monospace: that is too wide for a panel.
 const EMPTY_NOTE_FONT: ITradingViewNativeChartSceneFont = 'dataPanel';
-// Where the drawing tools toggle ends, from the left edge of the chart.
-const CONTROL_REACH = 26;
 const RAIL_SEPARATOR_OPACITY = 0.35;
 const GUIDE_OPACITY = 0.7;
 const WHAT_IF_OPACITY = 0.08;
@@ -332,8 +330,8 @@ export function getTradingViewNativeLiquidationMapScene({
 }: {
   canvasWidth: number;
   components: readonly ITradingViewNativeChartLeafComponent[];
-  /** A control over the chart's bottom left corner, which a total clears. */
-  cornerControl?: { top: number; bottom: number };
+  /** A control over the chart's bottom left corner, which the map clears. */
+  cornerControl?: { top: number; bottom: number; right: number };
   customPaintStyles: Record<string, ITradingViewNativeChartScenePaintStyle>;
   /** A control over the chart's right edge, which bars and totals clear. */
   edgeControl?: { left: number; top: number; bottom: number };
@@ -398,7 +396,11 @@ export function getTradingViewNativeLiquidationMapScene({
       // Where the longs total sits, over a control in the corner if it can.
       const labelSpace = TOTAL_LABEL_INSET + TOTAL_LABEL_HEIGHT;
       let y = paneBottom - labelSpace;
-      if (x < CONTROL_REACH && cornerControl && y < cornerControl.bottom) {
+      if (
+        cornerControl &&
+        x < cornerControl.right &&
+        y < cornerControl.bottom
+      ) {
         const aboveControl = cornerControl.top - labelSpace;
         if (aboveControl >= paneTop) y = Math.min(y, aboveControl);
       }
@@ -634,22 +636,28 @@ export function getTradingViewNativeLiquidationMapScene({
         }
 
         // A bar under a control on the docked edge could be neither seen nor
-        // pointed at: its row starts beside the control, in the width left.
+        // pointed at: its row starts beside the control.
+        const control = column.direction === 1 ? cornerControl : edgeControl;
+        const controlEnd =
+          (column.direction === 1 ? cornerControl?.right : edgeControl?.left) ??
+          column.edgeX;
+        const controlReach = (controlEnd - column.edgeX) * column.direction;
         const getBarInset = (bar: ILiquidationMapBar) =>
-          edgeControl &&
+          control &&
+          controlReach > 0 &&
           layout !== 'ribbons' &&
-          column.direction === -1 &&
-          column.edgeX > edgeControl.left &&
-          bar.y < edgeControl.bottom &&
-          bar.y + bar.slotHeight > edgeControl.top
-            ? Math.min(column.edgeX - edgeControl.left, column.width / 2)
+          bar.y < control.bottom &&
+          bar.y + bar.slotHeight > control.top
+            ? controlReach
             : 0;
         // The length a bar is drawn with, also the one a level had in the
-        // snapshot before.
+        // snapshot before. Beside a control it shares the width that is left,
+        // or half the column's, past the end of a narrow one.
         const getBarLength = (notionalUsd: number, inset: number) =>
           Math.max(
             MIN_BAR_LENGTH,
-            (notionalUsd / largestNotional) * (column.width - inset),
+            (notionalUsd / largestNotional) *
+              Math.max(column.width - inset, column.width / 2),
           );
         const getBarSegments = (bar: ILiquidationMapBar, inset: number) => {
           const edgeX = column.edgeX + column.direction * inset;
@@ -993,7 +1001,7 @@ export function getTradingViewNativeLiquidationMapScene({
               if (
                 cornerControl &&
                 path.side === 'long' &&
-                column.direction === 1 &&
+                boxX < cornerControl.right &&
                 boxY < cornerControl.bottom &&
                 boxY + TOTAL_LABEL_HEIGHT > cornerControl.top
               ) {
@@ -1094,8 +1102,9 @@ export function getTradingViewNativeLiquidationMapScene({
                   limitY:
                     path.side === 'short'
                       ? Math.min(
-                          (column.direction === 1 && cornerControl?.top) ||
-                            paneBottom,
+                          cornerControl && boxX < cornerControl.right
+                            ? cornerControl.top
+                            : paneBottom,
                           paneBottom,
                         ) - TOTAL_LABEL_SPACE
                       : paneTop + TOTAL_LABEL_INSET,
@@ -1116,12 +1125,7 @@ export function getTradingViewNativeLiquidationMapScene({
           const { x, y: pointerY } = pointerPosition;
           let selected: ILiquidationMapBar | undefined;
           const distance = (x - column.edgeX) * column.direction;
-          if (
-            distance >= 0 &&
-            distance <= column.width &&
-            pointerY >= paneTop &&
-            pointerY < paneBottom
-          ) {
+          if (distance >= 0 && pointerY >= paneTop && pointerY < paneBottom) {
             for (const bar of bars) {
               const along = distance - getBarInset(bar);
               if (

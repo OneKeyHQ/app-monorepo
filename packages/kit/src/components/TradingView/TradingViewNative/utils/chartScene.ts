@@ -371,8 +371,8 @@ export interface IBuildTradingViewNativeChartSceneOptions {
    * in the plot. Without it they follow the crosshair.
    */
   liquidationMapPointer?: { x: number; y: number } | null;
-  /** A control over the chart's bottom left corner, which map totals clear. */
-  cornerControl?: { top: number; bottom: number };
+  /** A control over the chart's bottom left corner, which the map clears. */
+  cornerControl?: { top: number; bottom: number; right: number };
   /** A control over the chart's right edge, which the map clears. */
   edgeControl?: { left: number; top: number; bottom: number };
   /** The main series' name on its price label while symbols are compared. */
