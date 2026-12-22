@@ -1001,6 +1001,21 @@ describe('look up by address', () => {
     expect(mockUniversalSearchQuery).toHaveBeenCalledTimes(1);
   });
 
+  it('prints nothing with the text while it is typed and after a press', async () => {
+    const written: unknown[][] = [];
+    const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map(
+      (method) =>
+        jest.spyOn(console, method).mockImplementation((...args) => {
+          written.push(args);
+        }),
+    );
+    mockLookUp.mockResolvedValue({ items: [found] });
+    await press();
+    await waitFor(() => expect(getResultOrder()).toEqual(['Found']));
+    spies.forEach((spy) => spy.mockRestore());
+    expect(written.flat().map(String).join('\n')).not.toContain(HEX.slice(2));
+  });
+
   it('shows the empty state when a press finds nothing', async () => {
     mockLookUp.mockResolvedValue({ items: [] });
     await press();

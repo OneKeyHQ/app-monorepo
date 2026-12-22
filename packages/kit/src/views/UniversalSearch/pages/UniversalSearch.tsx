@@ -921,7 +921,6 @@ export function UniversalSearch({
   ]);
 
   const handleTextChange = useDebouncedCallback(async (val: string) => {
-    console.log('[universalSearch] handleTextChange: ', val);
     const input = val?.trim?.() || '';
     searchRunRef.current += 1;
     const run = searchRunRef.current;

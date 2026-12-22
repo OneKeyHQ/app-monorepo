@@ -1,4 +1,5 @@
 import { presetNetworksMap } from '@onekeyhq/shared/src/config/presetNetworks';
+import { BaseScene } from '@onekeyhq/shared/src/logger/base/baseScene';
 import type { IAddressValidation } from '@onekeyhq/shared/types/address';
 
 import { getVaultSettings } from '../vaults/settings';
@@ -215,5 +216,31 @@ describe('universal address search', () => {
     // A check that cannot load reaches the caller, which offers the row again.
     jest.mocked(getVaultSettings).mockRejectedValueOnce(new Error('chunk'));
     await expect(service.searchUrlAccount(lookup)).rejects.toThrow('chunk');
+  });
+
+  test('writes nothing with the text of a "Look up by address" press to the console or the log', async () => {
+    const { service } = makeService({
+      networks: [{ id: 'aptos--1', impl: 'aptos' }],
+    });
+    // A well-known Aptos contract (LayerZero USDC).
+    const hex =
+      'f22bede237a07e121b56d91a491eb7bcdfd1f5907926a9e58338f964a01b17fa';
+    const written: unknown[][] = [];
+    const keep = (...args: unknown[]) => {
+      written.push(args);
+    };
+    const spies = [
+      ...(['log', 'info', 'warn', 'error', 'debug'] as const).map((method) =>
+        jest.spyOn(console, method).mockImplementation(keep),
+      ),
+      jest.spyOn(BaseScene.prototype, '_emitLog').mockImplementation(keep),
+    ];
+    const result = await service.searchUrlAccount({
+      input: `0x${hex}`,
+      isHex64AddressLookup: true,
+    });
+    spies.forEach((spy) => spy.mockRestore());
+    expect(result.items).toHaveLength(1);
+    expect(JSON.stringify(written)).not.toContain(hex);
   });
 });

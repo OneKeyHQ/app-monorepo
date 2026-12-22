@@ -1171,10 +1171,6 @@ class ServiceUniversalSearch extends ServiceBase {
     });
     const sortedItems = this.sortAddressResults(items, currentNetwork);
 
-    console.log('[universalSearchOfAddress] externalItems: ', {
-      items: sortedItems,
-    });
-
     return { items: sortedItems } as IUniversalSearchSingleResult;
   }
 
