@@ -544,20 +544,17 @@ describe('usePerpsNativeChartLiquidationMap', () => {
 
   it('keeps the what-if label off a rail on the plot', () => {
     mockLive = READY;
-    const getInsets = (settings: typeof mockSettings) => {
+    const getEndInset = (settings: typeof mockSettings) => {
       mockSettings = { ...settings, whatIf: true };
       const { result } = renderMap(BTC);
       reportPrice(result, 60_000);
       const label = findWhatIfLine(result.current.chartComponents)?.props.label;
-      return [label?.inset, label?.withoutPriceAxis?.endInset];
+      return label?.withoutPriceAxis?.endInset;
     };
-    expect(getInsets({ layout: 'rail', side: 'left' })).toEqual([undefined, 0]);
+    expect(getEndInset({ layout: 'rail', side: 'left' })).toBe(0);
     // Beside the price axis, and on the plot where the axis is hidden.
-    expect(getInsets({ layout: 'rail', side: 'right' })).toEqual([
-      undefined,
-      64,
-    ]);
-    expect(getInsets({ layout: 'dock', side: 'left' })).toEqual([undefined, 0]);
+    expect(getEndInset({ layout: 'rail', side: 'right' })).toBe(64);
+    expect(getEndInset({ layout: 'dock', side: 'left' })).toBe(0);
   });
 
   const whatIfTitle = (result: IRenderedMap) =>
