@@ -852,6 +852,7 @@ const styles = StyleSheet.create({
   waitingLight: { backgroundColor: '#fff' },
   fallback: { backgroundColor: '#000', padding: 24 },
   fallbackText: { color: '#fff', marginTop: 20, textAlign: 'center' },
+  disabledButton: { opacity: 0.5 },
 });
 
 // Registered here, in the module that awaits the background runtime, because
@@ -987,6 +988,8 @@ export function NativeStorageBootstrapRoot(props: Record<string, unknown>) {
           bootstrapFailureStage={bootstrapFailureStage}
           recoveryTarget={requestedRecoveryTarget ?? bootstrapRecoveryTarget}
           testSessionId={getRequestedNativeStorageRecoveryTestSessionId()}
+          bootstrapRetryInProgress={bootstrapRetryInProgress}
+          recoveryRestartInProgress={recoveryRestartInProgress}
           storageRepairInProgress={storageRepairInProgress}
           storageRepairCompleted={storageRepairCompleted}
           storageEmergencyModeEnabled={storageEmergencyModeEnabled}
@@ -1037,7 +1040,13 @@ export function NativeStorageBootstrapRoot(props: Record<string, unknown>) {
               </Text>
               <Pressable
                 accessibilityRole="button"
+                accessibilityState={{ disabled: recoveryRestartInProgress }}
+                disabled={recoveryRestartInProgress}
+                style={
+                  recoveryRestartInProgress ? styles.disabledButton : undefined
+                }
                 onPress={() => {
+                  if (recoveryRestartInProgress) return;
                   void loadErrorScreen(true);
                   notifySubscribers();
                 }}
@@ -1047,7 +1056,13 @@ export function NativeStorageBootstrapRoot(props: Record<string, unknown>) {
               </Pressable>
               <Pressable
                 accessibilityRole="button"
+                accessibilityState={{ disabled: recoveryRestartInProgress }}
+                disabled={recoveryRestartInProgress}
+                style={
+                  recoveryRestartInProgress ? styles.disabledButton : undefined
+                }
                 onPress={() => {
+                  if (recoveryRestartInProgress) return;
                   if (AppComponent) {
                     returnFromStorageRecovery();
                     return;
@@ -1073,6 +1088,13 @@ export function NativeStorageBootstrapRoot(props: Record<string, unknown>) {
               {AppComponent ? (
                 <Pressable
                   accessibilityRole="button"
+                  accessibilityState={{ disabled: recoveryRestartInProgress }}
+                  disabled={recoveryRestartInProgress}
+                  style={
+                    recoveryRestartInProgress
+                      ? styles.disabledButton
+                      : undefined
+                  }
                   onPress={returnFromStorageRecovery}
                   testID="native-storage-error-screen-back"
                 >
