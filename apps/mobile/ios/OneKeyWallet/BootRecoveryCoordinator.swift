@@ -259,12 +259,18 @@ final class BootRecoveryCoordinator {
       log: { BootRecoveryBridge.logInfo($0) }
     )
     let otaAdapter = ProductionOtaRollbackAdapter()
+    let protectedStorageProbe = BootRecoveryProtectedStorageProbe(
+      candidateURLs: BootRecoveryProtectedStorageProbe.defaultCandidateURLs()
+    )
     self.stateMachine = BootRecoveryStateMachine(
       config: config,
       persistence: persistence,
       otaAdapter: otaAdapter,
       clearPendingTravelModeLaunchEpoch: {
         OneKeyClearTravelModePendingLaunchEpochForRecovery()
+      },
+      probeProtectedUserStorage: {
+        protectedStorageProbe.probe()
       },
       log: { BootRecoveryBridge.logInfo($0) }
     )
@@ -287,7 +293,8 @@ final class BootRecoveryCoordinator {
 
   /// Read-only preflight check for `didFinishLaunching`.
   /// Returns `true` only when NOT in harness mode, protected data is currently unavailable,
-  /// AND an actual read of the boot-recovery ledger or harness provenance fails as inaccessible.
+  /// AND either an actual read of the boot-recovery ledger / harness provenance fails as
+  /// inaccessible, or both are missing while known persisted user storage is inaccessible.
   func shouldDeferLaunchForProtectedData(isProtectedDataAvailable: Bool) -> Bool {
     guard !isProtectedDataAvailable else {
       return false

@@ -276,6 +276,8 @@ struct BootRecoveryStateMachineTests {
     testTokenizedNormalUIRequiresRuntimeCheckpointsAndPreservesRecoveryAndLegacy()
     testDeferredSilentRemoteNotificationQueue()
     try testForegroundBootingInactivePersistenceAndSettlement()
+    try testMissingLedgerProtectedUserStorageProbeAndDeferral()
+    testColdForegroundIntentInactiveMarkerAndSettlementRegressions()
     print("BootRecoveryStateMachineTests: ALL \(checks) checks passed")
   }
 
@@ -387,6 +389,7 @@ struct BootRecoveryStateMachineTests {
     let sm1 = makeMachine(persistence: store, clock: clock)
     _ = sm1.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
     _ = sm1.onForegroundIntent()
+    _ = sm1.onForegroundActive(hasValidLayoutSurface: true)
 
     let sm2 = makeMachine(persistence: store, clock: clock)
     let launch2 = sm2.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
@@ -529,11 +532,13 @@ struct BootRecoveryStateMachineTests {
     let sm1 = makeMachine(persistence: store, clock: clock)
     _ = sm1.onProcessLaunch(identity: builtinId, crashEvidence: .unavailable, isHarnessMode: false)
     _ = sm1.onForegroundIntent()
+    _ = sm1.onForegroundActive(hasValidLayoutSurface: true)
 
     let sm2 = makeMachine(persistence: store, clock: clock)
     let l2 = sm2.onProcessLaunch(identity: builtinId, crashEvidence: .unavailable, isHarnessMode: false)
     expect(l2.record.confirmedFailureCount == 1, "fg crash 1 -> count 1")
     _ = sm2.onForegroundIntent()
+    _ = sm2.onForegroundActive(hasValidLayoutSurface: true)
 
     let sm3 = makeMachine(persistence: store, clock: clock)
     let l3 = sm3.onProcessLaunch(identity: builtinId, crashEvidence: .unavailable, isHarnessMode: false)
@@ -549,6 +554,7 @@ struct BootRecoveryStateMachineTests {
     let sm1 = makeMachine(persistence: store, clock: clock)
     _ = sm1.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
     _ = sm1.onForegroundIntent()
+    _ = sm1.onForegroundActive(hasValidLayoutSurface: true)
 
     let sm2 = makeMachine(persistence: store, clock: clock)
     let l2 = sm2.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
@@ -598,7 +604,8 @@ struct BootRecoveryStateMachineTests {
     let store2 = InMemoryPersistence()
     let smA = makeMachine(persistence: store2, clock: clock)
     _ = smA.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
-    _ = smA.onForegroundIntent() // crash #1 -> count 1
+    _ = smA.onForegroundIntent()
+    _ = smA.onForegroundActive(hasValidLayoutSurface: true) // crash #1 -> count 1
 
     let smB = makeMachine(persistence: store2, clock: clock)
     _ = smB.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
@@ -685,6 +692,7 @@ struct BootRecoveryStateMachineTests {
 
     // Next foreground open MUST monitor the new OTA bundle!
     _ = sm.onForegroundIntent()
+    _ = sm.onForegroundActive(hasValidLayoutSurface: true)
     expect(sm.currentRecord.phase == .foregroundBooting, "foreground after background OTA switch enters foregroundBooting")
 
     // If that new OTA crashes before healthy, next launch counts +1 against the OTA!
@@ -703,6 +711,7 @@ struct BootRecoveryStateMachineTests {
     let sm1 = makeMachine(persistence: store, clock: clock)
     _ = sm1.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
     _ = sm1.onForegroundIntent()
+    _ = sm1.onForegroundActive(hasValidLayoutSurface: true)
 
     // Launch 2: old JS calls markBootSuccess while still offscreen/background.
     let sm2 = makeMachine(persistence: store, clock: clock)
@@ -746,9 +755,11 @@ struct BootRecoveryStateMachineTests {
     let sm1 = makeMachine(persistence: store, clock: clock)
     _ = sm1.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
     _ = sm1.onForegroundIntent()
+    _ = sm1.onForegroundActive(hasValidLayoutSurface: true)
     let sm2 = makeMachine(persistence: store, clock: clock)
     _ = sm2.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
     _ = sm2.onForegroundIntent()
+    _ = sm2.onForegroundActive(hasValidLayoutSurface: true)
 
     let upgradedBuild = BootRecoveryIdentity(
       nativeAppVersion: "6.9.0",
@@ -763,9 +774,11 @@ struct BootRecoveryStateMachineTests {
     let sm4 = makeMachine(persistence: store, clock: clock)
     _ = sm4.onProcessLaunch(identity: otaId, crashEvidence: .noNativeCrash, isHarnessMode: false)
     _ = sm4.onForegroundIntent()
+    _ = sm4.onForegroundActive(hasValidLayoutSurface: true)
     let sm5 = makeMachine(persistence: store, clock: clock)
     _ = sm5.onProcessLaunch(identity: otaId, crashEvidence: .noNativeCrash, isHarnessMode: false)
     _ = sm5.onForegroundIntent()
+    _ = sm5.onForegroundActive(hasValidLayoutSurface: true)
 
     let newerOta = BootRecoveryIdentity(
       nativeAppVersion: "6.9.0",
@@ -789,11 +802,13 @@ struct BootRecoveryStateMachineTests {
     let sm1 = makeMachine(persistence: store, ota: ota, clock: clock)
     _ = sm1.onProcessLaunch(identity: otaId, crashEvidence: .noNativeCrash, isHarnessMode: false)
     _ = sm1.onForegroundIntent()
+    _ = sm1.onForegroundActive(hasValidLayoutSurface: true)
 
     // OTA crash 2
     let sm2 = makeMachine(persistence: store, ota: ota, clock: clock)
     _ = sm2.onProcessLaunch(identity: otaId, crashEvidence: .noNativeCrash, isHarnessMode: false)
     _ = sm2.onForegroundIntent()
+    _ = sm2.onForegroundActive(hasValidLayoutSurface: true)
 
     // Launch 3 on bad OTA: eagerly rolls back BEFORE RN host starts!
     let sm3 = makeMachine(persistence: store, ota: ota, clock: clock)
@@ -808,11 +823,13 @@ struct BootRecoveryStateMachineTests {
 
     // Suppose built-in bundle ALSO crashes twice on foreground:
     expect(sm3.onForegroundIntent() == .proceedNormal, "builtin attempt 1 enters foregroundBooting")
+    _ = sm3.onForegroundActive(hasValidLayoutSurface: true)
 
     let sm4 = makeMachine(persistence: store, ota: ota, clock: clock)
     let l4 = sm4.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
     expect(l4.record.confirmedFailureCount == 1 && !l4.shouldLatchRecoveryGate, "builtin crash 1 -> count 1")
     _ = sm4.onForegroundIntent()
+    _ = sm4.onForegroundActive(hasValidLayoutSurface: true)
 
     // Launch 5 on built-in -> count=2, no active OTA -> latches before host, shows RecoveryVC on foreground!
     let sm5 = makeMachine(persistence: store, ota: ota, clock: clock)
@@ -832,6 +849,7 @@ struct BootRecoveryStateMachineTests {
       let sm = makeMachine(persistence: store, ota: ota, clock: clock)
       _ = sm.onProcessLaunch(identity: otaId, crashEvidence: .noNativeCrash, isHarnessMode: false)
       _ = sm.onForegroundIntent()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
     }
 
     let sm3 = makeMachine(persistence: store, ota: ota, clock: clock)
@@ -917,6 +935,7 @@ struct BootRecoveryStateMachineTests {
       let sm = makeMachine(persistence: store2, clock: clock)
       _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
       _ = sm.onForegroundIntent()
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
     }
     let snapshotBeforeHarness = store2.record
     let smH2 = makeMachine(persistence: store2, clock: clock)
@@ -6959,6 +6978,317 @@ struct BootRecoveryStateMachineTests {
       sm.onWillResignActive()
       sm.onWillResignActive()
       expect(store.saveCount == savesBeforeFirstResign + 1, "multi-resign: duplicate resigns do not write")
+    }
+  }
+
+  private static func testMissingLedgerProtectedUserStorageProbeAndDeferral() throws {
+    let fm = FileManager.default
+    let tmpDir = fm.temporaryDirectory
+      .appendingPathComponent("BootRecoveryStorageProbeTest-\(UUID().uuidString)", isDirectory: true)
+    try fm.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+    defer {
+      // Restore permissions before cleanup in case a test left chmod 0o000.
+      if let enumerator = fm.enumerator(at: tmpDir, includingPropertiesForKeys: nil) {
+        for case let url as URL in enumerator {
+          _ = chmod(url.path, 0o700)
+        }
+      }
+      try? fm.removeItem(at: tmpDir)
+    }
+
+    let docsDir = tmpDir.appendingPathComponent("Documents", isDirectory: true)
+    let mmkvDir = docsDir.appendingPathComponent("mmkv", isDirectory: true)
+    let mmkvSettings = mmkvDir.appendingPathComponent("onekey-app-setting", isDirectory: false)
+    let v5Realm = docsDir.appendingPathComponent("OneKeyV5", isDirectory: false)
+    let v4Realm = docsDir.appendingPathComponent("default.realm", isDirectory: false)
+    let asyncDir = tmpDir
+      .appendingPathComponent("AppSupport", isDirectory: true)
+      .appendingPathComponent("so.onekey.app.wallet", isDirectory: true)
+      .appendingPathComponent("RCTAsyncLocalStorage_V1", isDirectory: true)
+    let candidates = [mmkvSettings, v5Realm, v4Realm, asyncDir]
+    let probe = BootRecoveryProtectedStorageProbe(candidateURLs: candidates)
+
+    // 1. Genuinely new install: none of the candidate paths exist -> .missing, no files created.
+    expect(probe.probe() == .missing, "probe: empty container returns .missing")
+    expect(!fm.fileExists(atPath: mmkvSettings.path), "probe: does not create sentinel files")
+
+    // 2. Readable existing user storage (Class C after first unlock) -> .readable, contents untouched.
+    try fm.createDirectory(at: mmkvDir, withIntermediateDirectories: true)
+    let originalData = Data("opaque-settings-bytes".utf8)
+    try originalData.write(to: mmkvSettings)
+    expect(probe.probe() == .readable, "probe: readable mmkv settings returns .readable")
+    expect((try? Data(contentsOf: mmkvSettings)) == originalData, "probe: read-only, never mutates file")
+
+    // 3. Inaccessible regular file (chmod 0o000 -> EACCES) -> .inaccessible.
+    expect(chmod(mmkvSettings.path, 0o000) == 0, "probe: chmod 0o000 succeeded")
+    expect(probe.probe() == .inaccessible, "probe: unreadable mmkv settings returns .inaccessible")
+    _ = chmod(mmkvSettings.path, 0o600)
+    try fm.removeItem(at: mmkvSettings)
+
+    // 4. Legacy RCTAsyncLocalStorage_V1 directory with inaccessible manifest.json -> .inaccessible.
+    try fm.createDirectory(at: asyncDir, withIntermediateDirectories: true)
+    let manifest = asyncDir.appendingPathComponent("manifest.json", isDirectory: false)
+    try Data("{}".utf8).write(to: manifest)
+    expect(probe.probe() == .readable, "probe: readable RCTAsyncLocalStorage_V1 returns .readable")
+    expect(chmod(manifest.path, 0o000) == 0, "probe: chmod 0o000 on manifest.json succeeded")
+    expect(probe.probe() == .inaccessible, "probe: inaccessible manifest.json inside directory returns .inaccessible")
+    _ = chmod(manifest.path, 0o600)
+
+    // 5. Error classification helpers cover EPERM, EACCES, NSFileReadNoPermissionError, and nested underlying errors.
+    let eperm = NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM))
+    let eacces = NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES))
+    let cocoaNoPerm = NSError(domain: NSCocoaErrorDomain, code: NSFileReadNoPermissionError)
+    let nestedEperm = NSError(
+      domain: "TestWrapperDomain",
+      code: 99,
+      userInfo: [NSUnderlyingErrorKey: eperm]
+    )
+    let enoent = NSError(domain: NSPOSIXErrorDomain, code: Int(ENOENT))
+    let cocoaNoFile = NSError(domain: NSCocoaErrorDomain, code: NSFileReadNoSuchFileError)
+    expect(BootRecoveryProtectedStorageProbe.isProtectedOrPermissionError(eperm), "classify: EPERM")
+    expect(BootRecoveryProtectedStorageProbe.isProtectedOrPermissionError(eacces), "classify: EACCES")
+    expect(BootRecoveryProtectedStorageProbe.isProtectedOrPermissionError(cocoaNoPerm), "classify: NSFileReadNoPermissionError")
+    expect(BootRecoveryProtectedStorageProbe.isProtectedOrPermissionError(nestedEperm), "classify: nested EPERM")
+    expect(!BootRecoveryProtectedStorageProbe.isProtectedOrPermissionError(enoent), "classify: ENOENT is not permission error")
+    expect(BootRecoveryProtectedStorageProbe.isMissingFileError(enoent), "classify: ENOENT is missing")
+    expect(BootRecoveryProtectedStorageProbe.isMissingFileError(cocoaNoFile), "classify: NSFileReadNoSuchFileError is missing")
+
+    // 6. State machine: missing ledger + missing provenance + locked + inaccessible storage -> defers before identity/writes.
+    do {
+      let store = InMemoryPersistence()
+      store.legacyFailCount = 2
+      store.legacyAppVersion = "6.8.0"
+      let clock = FakeClock()
+      var probeCalls = 0
+      var identityCalls = 0
+      let sm = BootRecoveryStateMachine(
+        config: .default,
+        persistence: store,
+        otaAdapter: MockOtaAdapter(),
+        nowEpochMs: { clock.epochMs },
+        monotonicNow: { clock.monotonic },
+        probeProtectedUserStorage: {
+          probeCalls += 1
+          return .inaccessible
+        }
+      )
+      expect(
+        sm.shouldDeferLaunchForProtectedData(isProtectedDataAvailable: false),
+        "missing-ledger-inaccessible: preflight defers when locked"
+      )
+      expect(probeCalls == 1, "missing-ledger-inaccessible: preflight invoked probe once")
+
+      let res = sm.onProcessLaunch(
+        resolveIdentity: {
+          identityCalls += 1
+          return builtinId
+        },
+        crashEvidence: .unavailable,
+        isHarnessMode: false,
+        isProtectedDataAvailable: false
+      )
+      expect(res.deferredForProtectedData, "missing-ledger-inaccessible: process launch defers")
+      expect(identityCalls == 0, "missing-ledger-inaccessible: identity resolver not called while deferred")
+      expect(store.saveCount == 0, "missing-ledger-inaccessible: no ledger writes while deferred")
+      expect(store.legacyFailCount == 2, "missing-ledger-inaccessible: legacy defaults untouched while deferred")
+    }
+
+    // 7. Missing ledger + locked + readable storage (Class C after first unlock) -> proceeds normally.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = BootRecoveryStateMachine(
+        config: .default,
+        persistence: store,
+        otaAdapter: MockOtaAdapter(),
+        nowEpochMs: { clock.epochMs },
+        monotonicNow: { clock.monotonic },
+        probeProtectedUserStorage: { .readable }
+      )
+      expect(
+        !sm.shouldDeferLaunchForProtectedData(isProtectedDataAvailable: false),
+        "missing-ledger-readable: preflight does not defer when Class C storage is readable"
+      )
+      let res = sm.onProcessLaunch(
+        identity: builtinId,
+        crashEvidence: .noNativeCrash,
+        isHarnessMode: false,
+        isProtectedDataAvailable: false
+      )
+      expect(!res.deferredForProtectedData, "missing-ledger-readable: launch proceeds normally")
+      expect(store.saveCount == 1, "missing-ledger-readable: writes initial v2 ledger")
+    }
+
+    // 8. Missing ledger + locked + missing storage (genuinely new install) -> proceeds normally.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = BootRecoveryStateMachine(
+        config: .default,
+        persistence: store,
+        otaAdapter: MockOtaAdapter(),
+        nowEpochMs: { clock.epochMs },
+        monotonicNow: { clock.monotonic },
+        probeProtectedUserStorage: { .missing }
+      )
+      expect(
+        !sm.shouldDeferLaunchForProtectedData(isProtectedDataAvailable: false),
+        "new-install-locked: preflight does not defer"
+      )
+      let res = sm.onProcessLaunch(
+        identity: builtinId,
+        crashEvidence: .noNativeCrash,
+        isHarnessMode: false,
+        isProtectedDataAvailable: false
+      )
+      expect(!res.deferredForProtectedData, "new-install-locked: launch proceeds normally")
+    }
+
+    // 9. Normal unlocked startup (isProtectedDataAvailable == true): never defers and skips probe.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      var probeCalls = 0
+      let sm = BootRecoveryStateMachine(
+        config: .default,
+        persistence: store,
+        otaAdapter: MockOtaAdapter(),
+        nowEpochMs: { clock.epochMs },
+        monotonicNow: { clock.monotonic },
+        probeProtectedUserStorage: {
+          probeCalls += 1
+          return .inaccessible
+        }
+      )
+      expect(
+        !sm.shouldDeferLaunchForProtectedData(isProtectedDataAvailable: true),
+        "unlocked: preflight never defers"
+      )
+      let res = sm.onProcessLaunch(
+        identity: builtinId,
+        crashEvidence: .noNativeCrash,
+        isHarnessMode: false,
+        isProtectedDataAvailable: true
+      )
+      expect(!res.deferredForProtectedData, "unlocked: launch proceeds normally")
+      expect(probeCalls == 0, "unlocked: storage probe is skipped")
+    }
+
+    // 10. Harness mode with locked + inaccessible storage: bypasses without deferring or probing.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      var probeCalls = 0
+      let sm = BootRecoveryStateMachine(
+        config: .default,
+        persistence: store,
+        otaAdapter: MockOtaAdapter(),
+        nowEpochMs: { clock.epochMs },
+        monotonicNow: { clock.monotonic },
+        probeProtectedUserStorage: {
+          probeCalls += 1
+          return .inaccessible
+        }
+      )
+      let res = sm.onProcessLaunch(
+        identity: builtinId,
+        crashEvidence: .noNativeCrash,
+        isHarnessMode: true,
+        isProtectedDataAvailable: false
+      )
+      expect(!res.deferredForProtectedData, "harness-locked: bypasses without deferring")
+      expect(probeCalls == 0, "harness-locked: storage probe is skipped")
+      expect(store.saveCount == 0, "harness-locked: production ledger untouched")
+    }
+  }
+
+  private static func testColdForegroundIntentInactiveMarkerAndSettlementRegressions() {
+    let id = builtinId
+
+    // 1. Cold intent -> death without active evidence (noNativeCrash / unavailable) is neutral (+0)
+    //    and preserves prior confirmedFailureCount.
+    for evidence in [PreviousCrashEvidence.noNativeCrash, .unavailable] {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+
+      // Seed prior count = 1 via an actual active foreground death.
+      let seed = makeMachine(persistence: store, clock: clock)
+      _ = seed.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      _ = seed.onForegroundIntent()
+      _ = seed.onForegroundActive(hasValidLayoutSurface: true)
+
+      let sm1 = makeMachine(persistence: store, clock: clock)
+      let l1 = sm1.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      expect(l1.record.confirmedFailureCount == 1, "cold-intent-\(evidence.rawValue): seeded count=1")
+
+      expect(sm1.onForegroundIntent() == .proceedNormal, "cold-intent-\(evidence.rawValue): intent proceeds")
+      expect(sm1.currentRecord.phase == .foregroundBooting, "cold-intent-\(evidence.rawValue): enters foregroundBooting")
+      expect(
+        sm1.currentRecord.foregroundBootingInactive == true,
+        "cold-intent-\(evidence.rawValue): marks foregroundBootingInactive=true before active"
+      )
+      expect(
+        store.record?.foregroundBootingInactive == true,
+        "cold-intent-\(evidence.rawValue): persisted foregroundBootingInactive=true"
+      )
+
+      // Process terminates before sceneDidBecomeActive without native crash evidence.
+      let sm2 = makeMachine(persistence: store, clock: clock)
+      let l2 = sm2.onProcessLaunch(identity: id, crashEvidence: evidence, isHarnessMode: false)
+      expect(
+        l2.record.confirmedFailureCount == 1,
+        "cold-intent-\(evidence.rawValue): non-crash death before active is neutral and preserves prior count=1"
+      )
+      expect(
+        l2.record.lastOutcome == .settledInterrupted,
+        "cold-intent-\(evidence.rawValue): settles as interrupted"
+      )
+      expect(!l2.shouldLatchRecoveryGate, "cold-intent-\(evidence.rawValue): does not falsely latch recovery")
+    }
+
+    // 2. Cold intent -> confirmedNativeCrash before active STILL counts (+1).
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm1 = makeMachine(persistence: store, clock: clock)
+      _ = sm1.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      _ = sm1.onForegroundIntent()
+      expect(store.record?.foregroundBootingInactive == true, "cold-intent-crash: marker is true before active")
+
+      let sm2 = makeMachine(persistence: store, clock: clock)
+      let l2 = sm2.onProcessLaunch(identity: id, crashEvidence: .confirmedNativeCrash, isHarnessMode: false)
+      expect(l2.record.confirmedFailureCount == 1, "cold-intent-crash: confirmedNativeCrash counts +1")
+      expect(l2.record.lastOutcome == .settledForegroundAbnormalExit, "cold-intent-crash: settles as abnormal exit")
+    }
+
+    // 3. Cold intent -> onForegroundActive clears marker synchronously; subsequent death counts (+1).
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm1 = makeMachine(persistence: store, clock: clock)
+      _ = sm1.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      _ = sm1.onForegroundIntent()
+      expect(store.record?.foregroundBootingInactive == true, "intent-then-active: marker true on intent")
+      _ = sm1.onForegroundActive(hasValidLayoutSurface: true)
+      expect(sm1.currentRecord.foregroundBootingInactive == false, "intent-then-active: cleared in memory on active")
+      expect(store.record?.foregroundBootingInactive == false, "intent-then-active: cleared synchronously in store")
+
+      let sm2 = makeMachine(persistence: store, clock: clock)
+      let l2 = sm2.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      expect(l2.record.confirmedFailureCount == 1, "intent-then-active: actual active death counts +1")
+      expect(l2.record.lastOutcome == .settledForegroundAbnormalExit, "intent-then-active: settles as abnormal exit")
+    }
+
+    // 4. Direct onForegroundActive without prior intent sets foregroundBootingInactive=false in a single persist.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm1 = makeMachine(persistence: store, clock: clock)
+      _ = sm1.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      let savesBeforeActive = store.saveCount
+      _ = sm1.onForegroundActive(hasValidLayoutSurface: true)
+      expect(store.saveCount == savesBeforeActive + 1, "direct-active: persists once with inactive=false")
+      expect(store.record?.foregroundBootingInactive == false, "direct-active: marker is false")
     }
   }
 }

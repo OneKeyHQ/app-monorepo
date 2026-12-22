@@ -420,6 +420,188 @@ enum BootRecoveryLoadResult<Record: Equatable & Sendable>: Equatable, Sendable {
   }
 }
 
+enum BootRecoveryProtectedStorageAvailability: Equatable, Sendable {
+  /// At least one existing known user-storage path failed a read-only open/access check
+  /// with a protection/permission error (e.g. pre-first-unlock Class C EPERM/EACCES).
+  case inaccessible
+  /// At least one known user-storage path exists and is readable, and none failed as inaccessible.
+  case readable
+  /// None of the known user-storage paths exist (e.g. genuinely new install).
+  case missing
+}
+
+/// Read-only availability probe for known persisted iOS user-storage paths
+/// (matching `AppDelegate.initializeFirstLaunch`). Performs open/close or directory
+/// listing checks only — never reads file contents, never logs secrets, and never
+/// writes or creates sentinel files.
+struct BootRecoveryProtectedStorageProbe {
+  enum PathOpenResult {
+    case readableFile
+    case directory
+    case missing
+    case inaccessible
+    case otherError
+  }
+
+  let candidateURLs: [URL]
+  private let openPath: (URL) -> PathOpenResult
+  private let listDirectory: (URL) -> Result<[URL], Error>
+
+  init(
+    candidateURLs: [URL],
+    openPath: @escaping (URL) -> PathOpenResult = BootRecoveryProtectedStorageProbe.defaultOpenPath,
+    listDirectory: @escaping (URL) -> Result<[URL], Error> = BootRecoveryProtectedStorageProbe.defaultListDirectory
+  ) {
+    self.candidateURLs = candidateURLs
+    self.openPath = openPath
+    self.listDirectory = listDirectory
+  }
+
+  /// Known persisted settings/Realm/legacy storage paths checked by
+  /// `AppDelegate.initializeFirstLaunch`.
+  static func defaultCandidateURLs(
+    fileManager: FileManager = .default,
+    bundleIdentifier: String? = Bundle.main.bundleIdentifier
+  ) -> [URL] {
+    var urls: [URL] = []
+    if let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first {
+      urls.append(documentsURL.appendingPathComponent("mmkv/onekey-app-setting", isDirectory: false))
+      urls.append(documentsURL.appendingPathComponent("OneKeyV5", isDirectory: false))
+      urls.append(documentsURL.appendingPathComponent("default.realm", isDirectory: false))
+    }
+    if let appSupportURL = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
+       let bundleIdentifier,
+       !bundleIdentifier.isEmpty {
+      urls.append(
+        appSupportURL
+          .appendingPathComponent(bundleIdentifier, isDirectory: true)
+          .appendingPathComponent("RCTAsyncLocalStorage_V1", isDirectory: true)
+      )
+    }
+    return urls
+  }
+
+  static func isMissingFileError(_ error: Error) -> Bool {
+    var current: NSError? = error as NSError
+    var depth = 0
+    while let err = current, depth < 4 {
+      if err.domain == NSCocoaErrorDomain &&
+         (err.code == NSFileReadNoSuchFileError || err.code == NSFileNoSuchFileError) {
+        return true
+      }
+      if err.domain == NSPOSIXErrorDomain && (err.code == Int(ENOENT) || err.code == Int(ENOTDIR)) {
+        return true
+      }
+      current = err.userInfo[NSUnderlyingErrorKey] as? NSError
+      depth += 1
+    }
+    return false
+  }
+
+  static func isProtectedOrPermissionError(_ error: Error) -> Bool {
+    var current: NSError? = error as NSError
+    var depth = 0
+    while let err = current, depth < 4 {
+      if err.domain == NSCocoaErrorDomain && err.code == NSFileReadNoPermissionError {
+        return true
+      }
+      if err.domain == NSPOSIXErrorDomain && (err.code == Int(EPERM) || err.code == Int(EACCES)) {
+        return true
+      }
+      current = err.userInfo[NSUnderlyingErrorKey] as? NSError
+      depth += 1
+    }
+    return false
+  }
+
+  static func defaultOpenPath(_ url: URL) -> PathOpenResult {
+    let fd = open(url.path, O_RDONLY | O_NONBLOCK)
+    if fd >= 0 {
+      var st = stat()
+      let statOk = fstat(fd, &st) == 0
+      _ = close(fd)
+      if statOk && (st.st_mode & S_IFMT) == S_IFDIR {
+        return .directory
+      }
+      return .readableFile
+    }
+    let err = errno
+    if err == EISDIR {
+      return .directory
+    }
+    let nsError = NSError(domain: NSPOSIXErrorDomain, code: Int(err))
+    if isMissingFileError(nsError) {
+      return .missing
+    }
+    if isProtectedOrPermissionError(nsError) {
+      return .inaccessible
+    }
+    return .otherError
+  }
+
+  static func defaultListDirectory(_ url: URL) -> Result<[URL], Error> {
+    do {
+      let entries = try FileManager.default.contentsOfDirectory(
+        at: url,
+        includingPropertiesForKeys: nil,
+        options: []
+      )
+      return .success(entries)
+    } catch {
+      return .failure(error)
+    }
+  }
+
+  func probe() -> BootRecoveryProtectedStorageAvailability {
+    var sawReadable = false
+    for url in candidateURLs {
+      switch openPath(url) {
+      case .inaccessible:
+        return .inaccessible
+      case .readableFile:
+        sawReadable = true
+      case .missing, .otherError:
+        break
+      case .directory:
+        switch listDirectory(url) {
+        case .failure(let error):
+          if Self.isProtectedOrPermissionError(error) {
+            return .inaccessible
+          }
+        case .success(let children):
+          // Check manifest.json first (RCTAsyncLocalStorage_V1), then up to a small bounded
+          // number of deterministic child entries so protected files inside a readable
+          // directory are caught without scanning large trees or reading any contents.
+          let sorted = children.sorted { lhs, rhs in
+            let lManifest = lhs.lastPathComponent == "manifest.json"
+            let rManifest = rhs.lastPathComponent == "manifest.json"
+            if lManifest != rManifest {
+              return lManifest
+            }
+            return lhs.lastPathComponent < rhs.lastPathComponent
+          }
+          var checkedRegularFiles = 0
+          for child in sorted where checkedRegularFiles < 4 {
+            switch openPath(child) {
+            case .inaccessible:
+              return .inaccessible
+            case .readableFile:
+              sawReadable = true
+              checkedRegularFiles += 1
+            case .directory, .missing, .otherError:
+              break
+            }
+          }
+          if checkedRegularFiles == 0 {
+            sawReadable = true
+          }
+        }
+      }
+    }
+    return sawReadable ? .readable : .missing
+  }
+}
+
 protocol BootRecoveryPersistence: AnyObject {
   func loadRecord() -> BootRecoveryRecord?
   func loadRecordResult() -> BootRecoveryLoadResult<BootRecoveryRecord>
@@ -542,35 +724,11 @@ final class BootRecoveryAtomicFileStore: BootRecoveryPersistence {
   }
 
   private static func isMissingFileError(_ error: Error) -> Bool {
-    var current: NSError? = error as NSError
-    var depth = 0
-    while let err = current, depth < 4 {
-      if err.domain == NSCocoaErrorDomain && err.code == NSFileReadNoSuchFileError {
-        return true
-      }
-      if err.domain == NSPOSIXErrorDomain && (err.code == Int(ENOENT) || err.code == Int(ENOTDIR)) {
-        return true
-      }
-      current = err.userInfo[NSUnderlyingErrorKey] as? NSError
-      depth += 1
-    }
-    return false
+    BootRecoveryProtectedStorageProbe.isMissingFileError(error)
   }
 
   private static func isProtectedOrPermissionError(_ error: Error) -> Bool {
-    var current: NSError? = error as NSError
-    var depth = 0
-    while let err = current, depth < 4 {
-      if err.domain == NSCocoaErrorDomain && err.code == NSFileReadNoPermissionError {
-        return true
-      }
-      if err.domain == NSPOSIXErrorDomain && (err.code == Int(EPERM) || err.code == Int(EACCES)) {
-        return true
-      }
-      current = err.userInfo[NSUnderlyingErrorKey] as? NSError
-      depth += 1
-    }
-    return false
+    BootRecoveryProtectedStorageProbe.isProtectedOrPermissionError(error)
   }
 
   private func readSingleFile<Record: Decodable & Equatable & Sendable>(
@@ -877,6 +1035,7 @@ final class BootRecoveryStateMachine {
   private let monotonicNow: () -> TimeInterval
   private let makeLaunchToken: () -> String
   private let clearPendingTravelModeLaunchEpoch: () -> Bool
+  private let probeProtectedUserStorage: () -> BootRecoveryProtectedStorageAvailability
   private let log: (String) -> Void
 
   private(set) var currentRecord: BootRecoveryRecord
@@ -952,6 +1111,7 @@ final class BootRecoveryStateMachine {
     monotonicNow: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
     makeLaunchToken: @escaping () -> String = { UUID().uuidString },
     clearPendingTravelModeLaunchEpoch: @escaping () -> Bool = { true },
+    probeProtectedUserStorage: @escaping () -> BootRecoveryProtectedStorageAvailability = { .missing },
     log: @escaping (String) -> Void = { _ in }
   ) {
     self.config = config
@@ -961,6 +1121,7 @@ final class BootRecoveryStateMachine {
     self.monotonicNow = monotonicNow
     self.makeLaunchToken = makeLaunchToken
     self.clearPendingTravelModeLaunchEpoch = clearPendingTravelModeLaunchEpoch
+    self.probeProtectedUserStorage = probeProtectedUserStorage
     self.log = log
     let emptyIdentity = BootRecoveryIdentity(
       nativeAppVersion: "",
@@ -1018,24 +1179,42 @@ final class BootRecoveryStateMachine {
     }
   }
 
+  private func shouldDeferMissingLedgerForProtectedUserStorage(
+    recordLoad: BootRecoveryLoadResult<BootRecoveryRecord>,
+    provenanceLoad: BootRecoveryLoadResult<BootRecoveryHarnessProvenanceRecord>
+  ) -> Bool {
+    guard case .missing = recordLoad, case .missing = provenanceLoad else {
+      return false
+    }
+    return probeProtectedUserStorage() == .inaccessible
+  }
+
   /// Read-only preflight check used before `didFinishLaunching` side effects.
-  /// Returns `true` only when protected data is currently unavailable AND an actual read
-  /// of the boot-recovery ledger or harness-provenance sidecar fails as inaccessible.
+  /// Returns `true` only when protected data is currently unavailable AND either:
+  /// - an actual read of the boot-recovery ledger or harness-provenance sidecar fails as
+  ///   inaccessible, OR
+  /// - both v2 ledger and provenance are missing (e.g. first launch after upgrade) AND a
+  ///   read-only availability probe of known persisted user storage fails as inaccessible.
   /// After first unlock (even while the device is locked), Class C files remain readable
-  /// so this returns `false` and normal headless wakes proceed immediately. When the device
-  /// is already unlocked (`isProtectedDataAvailable == true`), this also returns `false` so
-  /// a real filesystem permission error never defers launch indefinitely.
+  /// so this returns `false` and normal headless wakes proceed immediately. Genuinely new
+  /// installs (all known storage missing) and unlocked launches (`isProtectedDataAvailable == true`)
+  /// also return `false` so startup is never stalled indefinitely.
   func shouldDeferLaunchForProtectedData(isProtectedDataAvailable: Bool) -> Bool {
     guard !isProtectedDataAvailable else {
       return false
     }
-    if persistence.loadRecordResult().isUnavailable {
+    let recordLoad = persistence.loadRecordResult()
+    if recordLoad.isUnavailable {
       return true
     }
-    if persistence.loadHarnessProvenanceResult().isUnavailable {
+    let provenanceLoad = persistence.loadHarnessProvenanceResult()
+    if provenanceLoad.isUnavailable {
       return true
     }
-    return false
+    return shouldDeferMissingLedgerForProtectedUserStorage(
+      recordLoad: recordLoad,
+      provenanceLoad: provenanceLoad
+    )
   }
 
   /// Called once per process launch inside `didFinishLaunching`, after native crash SDK init
@@ -1154,13 +1333,25 @@ final class BootRecoveryStateMachine {
     // or bypasses pending Quick Fix (`auto_repair`).
     let recordLoad = persistence.loadRecordResult()
     let provenanceLoad = persistence.loadHarnessProvenanceResult()
+    let missingLedgerUserStorageUnavailable =
+      !isProtectedDataAvailable &&
+      !recordLoad.isUnavailable &&
+      !provenanceLoad.isUnavailable &&
+      shouldDeferMissingLedgerForProtectedUserStorage(
+        recordLoad: recordLoad,
+        provenanceLoad: provenanceLoad
+      )
 
-    if !isProtectedDataAvailable && (recordLoad.isUnavailable || provenanceLoad.isUnavailable) {
+    if !isProtectedDataAvailable && (
+      recordLoad.isUnavailable ||
+      provenanceLoad.isUnavailable ||
+      missingLedgerUserStorageUnavailable
+    ) {
       isDeferredForProtectedData = true
       recoveryGateLatched = false
       recoveryGateResolved = false
       log(
-        "launch deferred: protected_data_unavailable record_unavailable=\(recordLoad.isUnavailable) provenance_unavailable=\(provenanceLoad.isUnavailable)"
+        "launch deferred: protected_data_unavailable record_unavailable=\(recordLoad.isUnavailable) provenance_unavailable=\(provenanceLoad.isUnavailable) user_storage_unavailable=\(missingLedgerUserStorageUnavailable)"
       )
       return BootRecoveryLaunchResult(
         record: currentRecord,
@@ -1893,6 +2084,10 @@ final class BootRecoveryStateMachine {
   /// from `sceneDidBecomeActive`.
   @discardableResult
   func onForegroundIntent() -> BootRecoveryForegroundResolution {
+    handleForegroundIntent(enteringActive: false)
+  }
+
+  private func handleForegroundIntent(enteringActive: Bool) -> BootRecoveryForegroundResolution {
     if isHarnessMode || isDeferredForProtectedData {
       return .proceedNormal
     }
@@ -1951,18 +2146,22 @@ final class BootRecoveryStateMachine {
       return .proceedNormal
     }
 
-    // Transition initializing / backgroundReady / interrupted -> foregroundBooting
+    // Transition initializing / backgroundReady / interrupted -> foregroundBooting.
+    // Record `foregroundBootingInactive` based on actual active status so a cold
+    // `sceneWillEnterForeground` intent followed by a non-crash termination before
+    // `sceneDidBecomeActive` never falsely counts as an active foreground crash.
     let previousPhase = currentRecord.phase
+    let willBeActive = enteringActive || isForegroundActive
     currentRecord.phase = .foregroundBooting
     currentRecord.attemptSettled = false
-    currentRecord.foregroundBootingInactive = false
+    currentRecord.foregroundBootingInactive = !willBeActive
     currentRecord.lastUpdatedAtEpochMs = nowEpochMs()
     accumulatedActiveHangSeconds = 0
     activeSegmentStartMonotonic = nil
     invalidateStabilityWindow()
     persistCurrentRecord(mirrorValue: mirrorValueForCurrentState())
     log(
-      "phase transition: \(previousPhase.rawValue) -> foregroundBooting count=\(currentRecord.confirmedFailureCount) bundle=\(currentIdentity.bundleIdentity)"
+      "phase transition: \(previousPhase.rawValue) -> foregroundBooting inactive=\(currentRecord.foregroundBootingInactive) count=\(currentRecord.confirmedFailureCount) bundle=\(currentIdentity.bundleIdentity)"
     )
     return .proceedNormal
   }
@@ -1974,7 +2173,7 @@ final class BootRecoveryStateMachine {
     if isDeferredForProtectedData {
       return .proceedNormal
     }
-    let resolution = onForegroundIntent()
+    let resolution = handleForegroundIntent(enteringActive: true)
     if case .showRecovery = resolution {
       return resolution
     }

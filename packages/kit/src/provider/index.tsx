@@ -102,7 +102,7 @@ function logKitProvider(message: string) {
   }
 }
 
-function AppResetStartupGate({ children }: PropsWithChildren) {
+export function AppResetStartupGate({ children }: PropsWithChildren) {
   const intl = useIntl();
   const [operationId, setOperationId] = useState<string | null>();
   const [status, setStatus] = useState<'idle' | 'working' | 'failed'>('idle');
@@ -111,6 +111,7 @@ function AppResetStartupGate({ children }: PropsWithChildren) {
   const handleResetGateLayout = useIOSBootRecoveryMainUILayout({
     source: 'AppResetStartupGate',
     enabled: isInteractiveGateVisible,
+    canReport: status !== 'working',
   });
 
   useEffect(() => {

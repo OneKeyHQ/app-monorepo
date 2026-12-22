@@ -121,7 +121,7 @@ export default function LegacyMarketDetailRoute(
 
   if (!v2Route) {
     return (
-      <Page>
+      <Page reportIOSBootRecoveryReady={false}>
         <Page.Header />
         <Page.Body>
           <Stack flex={1} alignItems="center" justifyContent="center">
