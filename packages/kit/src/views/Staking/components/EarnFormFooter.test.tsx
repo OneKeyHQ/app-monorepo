@@ -284,9 +284,10 @@ describe('a second button beside it (12-10)', () => {
 
   it('stands beside the button where the form ends the page as well', () => {
     const view = render(withSecond(false));
-    expect(view.getByTestId('earn-form-secondary-action').textContent).toBe(
-      'Receive USDC',
-    );
+    const second = view.getByTestId('earn-form-secondary-action');
+    expect(second.textContent).toBe('Receive USDC');
+    // The page's own button size, not the window's large one (OK-68939)
+    expect(second.getAttribute('data-size')).toBe('medium');
     expect(
       view.getByRole('button', { name: 'Buy USDC' }).getAttribute('data-flex'),
     ).toBe('1');

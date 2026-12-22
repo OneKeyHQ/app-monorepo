@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -17,7 +17,6 @@ import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import type { IMarketPriceSource } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { LRUCache } from '@onekeyhq/shared/src/utils/cacheUtils';
 import type { IMarketTokenChart } from '@onekeyhq/shared/types/market';
 import type {
   IMarketStockPublicDetail,
@@ -62,6 +61,11 @@ import {
   shouldStoreStockSimpleChartSeries,
 } from './stockSimpleChartData';
 import {
+  buildStockSimpleChartSeriesCacheKey,
+  getFreshStockSimpleChartSeries,
+  stockSimpleChartSeriesCache,
+} from './stockSimpleChartSeriesCache';
+import {
   buildStockSimpleChartAreaSegments,
   fetchStockSimpleChartSessionPoints,
   getStockSimpleChartSessionPoints,
@@ -69,6 +73,7 @@ import {
   resolveStockSimpleChartUntaggedSession,
 } from './stockSimpleChartSessions';
 
+import type { IStockSimpleChartSeries } from './stockSimpleChartSeriesCache';
 import type { IStockSimpleChartSessionLabels } from './stockSimpleChartSessions';
 
 export type { IStockSimpleChartRange } from './stockSimpleChartData';
@@ -90,31 +95,11 @@ type IStockSimpleChartState = {
   sessionsSupported: boolean;
 };
 
-type IStockSimpleChartSeries = {
-  key: string;
-  data: IMarketTokenChart;
-  loadedAt: number;
-  seq: number;
-};
-
-// Reuse public series on native Market entries and keyed Swap tab remounts in
-// the UI runtime; no storage writes or background-runtime ownership are needed.
-const STOCK_SIMPLE_CHART_CACHE_TTL_MS = 5 * 60 * 1000;
-const stockSimpleChartSeriesCache = new LRUCache<
-  string,
-  { requestedSeq: number; series?: IStockSimpleChartSeries }
->({ max: 20, ttl: STOCK_SIMPLE_CHART_CACHE_TTL_MS });
 let stockSimpleChartRequestSeq = 0;
 const EMPTY_CHART_POINTS: IMarketTokenChart = [];
 // The share's sessions behind a tokenized price only move when a session
 // changes over; buckets newer than them are named by today's trading windows.
 const STOCK_SIMPLE_CHART_SESSION_POLLING_MS = 5 * 60 * 1000;
-
-function getFreshStockSimpleChartSeries(series?: IStockSimpleChartSeries) {
-  if (!series) return undefined;
-  const age = Date.now() - series.loadedAt;
-  return age >= 0 && age < STOCK_SIMPLE_CHART_CACHE_TTL_MS ? series : undefined;
-}
 
 type IStockSimpleChartProps = {
   active?: boolean;
@@ -130,6 +115,10 @@ type IStockSimpleChartProps = {
   priceScaleFormat?: 'stock' | 'full';
   onPriceUpdate?: (price: number | undefined) => void;
   onRangeChange?: (change: IStockSimpleChartRangeChange | undefined) => void;
+  // Native only: once the first frame with a line is drawn, at `shownAt`.
+  // `isKeptData`: it was loaded by an earlier open and shows until this open's
+  // response arrives.
+  onChartShown?: (chart: { isKeptData: boolean; shownAt: number }) => void;
   onRequestRetry?: () => void;
   requestError?: boolean;
 };
@@ -166,6 +155,7 @@ export function StockSimpleChartContent({
   priceScaleFormat,
   onPriceUpdate,
   onRangeChange,
+  onChartShown,
   requestError = false,
   onRequestRetry,
   retainPreviousRange = false,
@@ -265,7 +255,10 @@ export function StockSimpleChartContent({
     stockId: requestStockId,
     tokenAddress: requestTokenAddress,
   });
-  const remountCacheKey = JSON.stringify([scopeKey, requestIsNative]);
+  const remountCacheKey = buildStockSimpleChartSeriesCacheKey({
+    isNative: requestIsNative,
+    scopeKey,
+  });
   const [initialSeries] = useState(() =>
     retainOnRemount
       ? getFreshStockSimpleChartSeries(
@@ -855,6 +848,14 @@ export function StockSimpleChartContent({
   useEffect(() => {
     onRangeChange?.(active ? rangeChange : undefined);
   }, [active, onRangeChange, rangeChange]);
+  const [mountedAt] = useState(() => Date.now());
+  const isKeptData = seriesLoadedAt !== undefined && seriesLoadedAt < mountedAt;
+  // The frame's report can wait for a busy JS thread, so it carries the flag of
+  // the render that drew it.
+  const handleChartDrawn = useCallback(
+    (drawnAt: number) => onChartShown?.({ isKeptData, shownAt: drawnAt }),
+    [isKeptData, onChartShown],
+  );
   // Unmounting (Pro mode, leaving the page) hands the header back to 24h.
   useEffect(() => () => reportRangeChange(undefined), [reportRangeChange]);
 
@@ -917,6 +918,9 @@ export function StockSimpleChartContent({
           priceScaleFormat={priceScaleFormat}
           hoverLabelLargePrice
           areaSegments={chartPlaceholder ? undefined : areaSegments}
+          onChartDrawn={
+            onChartShown && !chartPlaceholder ? handleChartDrawn : undefined
+          }
         />
       ) : null}
       {placeholder}

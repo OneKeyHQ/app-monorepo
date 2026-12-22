@@ -62,6 +62,7 @@ import { useSwapStockFundingAccount } from '../../hooks/useSwapStockFundedNetwor
 import { useSwapStockTopUpSourcePrewarm } from '../../hooks/useSwapStockTopUp';
 import { SwapHistoryFooter } from '../../pages/modal/SwapHistoryFooter';
 import { SwapProviderMirror } from '../../pages/SwapProviderMirror';
+import { safelyLogSwapEvent } from '../../utils/safelyLogSwapEvent';
 import { buildTwapOrderTradeAgainParams } from '../../utils/swapHistoryTradeAgain';
 import { buildSwapTwapTopUpRequest } from '../../utils/swapStockFundingEntryUtils';
 import { TwapOrderExplorerButton } from '../components/TwapOrderExplorerButton';
@@ -72,6 +73,7 @@ import {
   fetchTwapOrderFunding,
   getTwapOrderSpender,
 } from '../hooks/useSwapTwapOrders';
+import { logTwapOrderAction } from '../utils/twapAnalytics';
 import {
   getSafeTwapErrorToastTitle,
   isTwapUserCancelledError,
@@ -105,6 +107,7 @@ function hasCancelEvidence(order: ISwapTwapLocalOrder) {
 function TwapOrderDetailContent({
   orderId,
   initialOrder,
+  analyticsSource,
   initialFunding,
   storeName,
   onTradeAgain,
@@ -112,6 +115,7 @@ function TwapOrderDetailContent({
 }: {
   orderId: string;
   initialOrder?: ISwapTwapLocalOrder;
+  analyticsSource: IModalSwapParamList[EModalSwapRoutes.TwapOrderDetail]['analyticsSource'];
   initialFunding?: ISwapTwapOrderFunding;
   storeName: EJotaiContextStoreNames;
   onTradeAgain?: (order: ISwapTwapLocalOrder) => void;
@@ -341,6 +345,42 @@ function TwapOrderDetailContent({
     [displayAllowance, displayRetainedAllowance, order, walletBalance],
   );
   const nextPartWarning = useMemo(() => getWarning(nowMs), [getWarning, nowMs]);
+  const seenDetail = useRef(false);
+  const seenWarnings = useRef(new Set<'balance' | 'allowance'>());
+  useEffect(() => {
+    if (!isFocused || !order || !effectiveState || !progress) return;
+    const { networkId } = order;
+    if (!seenDetail.current) {
+      seenDetail.current = true;
+      logTwapOrderAction({
+        action: 'detail',
+        source: analyticsSource ?? 'unknown',
+        tab: isEnded ? 'history' : 'open',
+        networkId,
+        orderStatus: effectiveState.status,
+      });
+    }
+    if (
+      !isEnded &&
+      nextPartWarning &&
+      !seenWarnings.current.has(nextPartWarning.kind)
+    ) {
+      seenWarnings.current.add(nextPartWarning.kind);
+      logTwapOrderAction({
+        action: 'warning',
+        networkId,
+        reason: nextPartWarning.kind,
+      });
+    }
+  }, [
+    analyticsSource,
+    effectiveState,
+    isEnded,
+    isFocused,
+    nextPartWarning,
+    order,
+    progress,
+  ]);
 
   const { funds, onOpen } = useSwapStockIncomingFunds({
     token: isEnded ? undefined : order?.fromToken,
@@ -381,6 +421,7 @@ function TwapOrderDetailContent({
   });
   const handleDepositPress = useSwapDepositEntryPress({
     enabled: canDeposit,
+    twapEntry: 'orderDetail',
     token: order?.fromToken,
     preserveAccountForNetwork: true,
     accountInfo,
@@ -424,6 +465,9 @@ function TwapOrderDetailContent({
       return;
     }
     setApprovingNextPart(true);
+    const { networkId } = order;
+    logTwapOrderAction({ action: 'approveConfirm', networkId });
+    let reported = false;
     try {
       const approveInfo =
         await backgroundApiProxy.serviceSwap.prepareTwapOrderApproval({
@@ -435,17 +479,35 @@ function TwapOrderDetailContent({
           additionalSellAmount: nextPartWarning.unsoldAmount,
         });
       if (!approveInfo) {
+        logTwapOrderAction({
+          action: 'approveResult',
+          status: 'unnecessary',
+          networkId,
+        });
+        reported = true;
         await loadOrderData();
         return;
       }
-      await sendTwapDirectTransaction({
+      const result = await sendTwapDirectTransaction({
         networkId: order.networkId,
         accountId: resolvedAccountId,
         userAddress: order.userAddress,
         approveInfo,
       });
+      logTwapOrderAction({
+        action: 'approveResult',
+        status: result.txid ? 'submitted' : 'unverified',
+        networkId,
+      });
+      reported = true;
       await loadOrderData();
     } catch (err) {
+      if (!reported)
+        logTwapOrderAction({
+          action: 'approveResult',
+          status: isTwapUserCancelledError(err) ? 'rejected' : 'failed',
+          networkId,
+        });
       if (
         !isTwapUserCancelledError(err) &&
         (err as { autoToast?: boolean } | undefined)?.autoToast !== true
@@ -504,6 +566,19 @@ function TwapOrderDetailContent({
 
   const handleTradeAgain = useCallback(() => {
     if (!order) return;
+    if (effectiveState) {
+      safelyLogSwapEvent(() =>
+        defaultLogger.swap.swapHistoryTradeAgain.swapHistoryTradeAgainClick({
+          swapType: 'twap',
+          status: effectiveState.status,
+          source: 'twapOrderDetail',
+          fromNetworkId: order.networkId,
+          toNetworkId: order.networkId,
+          fromTokenSymbol: order.fromToken.symbol,
+          toTokenSymbol: order.toToken.symbol,
+        }),
+      );
+    }
     if (onTradeAgain) {
       onTradeAgain(order);
       // Close the whole modal stack (history list included) so the
@@ -515,7 +590,7 @@ function TwapOrderDetailContent({
       EModalSwapRoutes.SwapMainLand,
       buildTwapOrderTradeAgainParams(order),
     );
-  }, [navigation, onTradeAgain, order]);
+  }, [effectiveState, navigation, onTradeAgain, order]);
 
   if (!order || !effectiveState || !progress) {
     return (
@@ -788,6 +863,10 @@ function TwapOrderDetailContent({
           tradeAgainTestID="swap-twap-detail-trade-again-btn"
           onTradeAgain={handleTradeAgain}
           onSupport={() => {
+            logTwapOrderAction({
+              action: 'support',
+              networkId: order.networkId,
+            });
             void showIntercom();
           }}
         />
@@ -842,6 +921,7 @@ export default function TwapOrderDetailModal() {
           key={orderId}
           orderId={orderId}
           initialOrder={orderItem}
+          analyticsSource={route.params.analyticsSource}
           initialFunding={initialFunding}
           storeName={storeName}
           onTradeAgain={onTradeAgain}

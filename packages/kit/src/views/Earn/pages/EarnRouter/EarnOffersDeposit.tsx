@@ -83,6 +83,7 @@ import {
 } from '../../hooks/useEarnLayout';
 import { useEarnSelectorRevision } from '../../hooks/useEarnSelectorRevision';
 import { useVerifiedExternalWalletOwner } from '../../hooks/useVerifiedExternalWalletOwner';
+import { takesEarnPayWith } from '../../protocols';
 import {
   earnPortfolioAccountScope,
   earnPortfolioDataScope,
@@ -175,19 +176,26 @@ function legacyDepositRoute(key: string, networkId: string, symbol: string) {
 }
 
 // The protocol row over a form for a token's one offer on a network: the
-// protocol and its rate, as a position's modal names the protocol it is for
+// protocol and its rate, as a position's modal names the protocol it is for.
+// Without the rate, the protocol alone: a withdrawal's channel, where the
+// rate and TVL that pick a deposit tell nothing (OK-69219)
 export function EarnOfferRow({
   offer,
   networkLogoURI,
+  showRate = true,
 }: {
   offer: IEarnDesktopHoldOffer;
   networkLogoURI?: string;
+  showRate?: boolean;
 }) {
   const intl = useIntl();
+  const { aprElement, tvlText, ...names } = buildOfferRowProps(offer, { intl });
   return (
     <ProtocolSwitchRow
       testID="earn-offer-switch"
-      {...buildOfferRowProps(offer, { intl })}
+      {...names}
+      aprElement={showRate ? aprElement : null}
+      tvlText={showRate ? tvlText : undefined}
       networkLogoURI={networkLogoURI}
       isSwitchEnabled={false}
       showChevron={false}
@@ -1055,6 +1063,17 @@ function EarnOffersDepositContent({
   // token too), a swap where it's another token on the card's network
   const payRouteOf = useCallback(
     (offer: IEarnDesktopHoldOffer): 'swap' | 'bridge' | undefined => {
+      // A market's form (Pendle) pays with its own picker on its network:
+      // nothing comes before it, so no bridge or swap is said (OK-68935)
+      if (
+        !takesEarnPayWith(
+          offer.kind === 'protocol'
+            ? offer.item.provider.name
+            : offer.offer.market.provider,
+        )
+      ) {
+        return undefined;
+      }
       const place = payPlaceOf(offer);
       if (!place?.networkId) {
         return undefined;

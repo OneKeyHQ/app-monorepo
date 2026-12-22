@@ -18,6 +18,7 @@ export type ISwapRatePanelTab = 'rate' | ISwapOrderPanelTab;
 export type ISwapRateTab = {
   activeTab: ISwapRatePanelTab;
   onChange: (tab: ISwapRatePanelTab) => void;
+  onTabPress?: (tab: ISwapRatePanelTab) => void;
   chart: ReactNode;
 };
 
@@ -81,6 +82,16 @@ export function SwapOrderTabsPanel({
   const activeTab = rateTab?.activeTab ?? orderTab;
   const setActiveTab = rateTab?.onChange ?? setOrderTab;
 
+  const selectTab = (tab: ISwapRatePanelTab) => {
+    if (tab === activeTab) return;
+    if (rateTab) {
+      rateTab.onTabPress?.(tab);
+      rateTab.onChange(tab);
+    } else if (tab !== 'rate') {
+      setOrderTab(tab);
+    }
+  };
+
   const switchToOpenTab = useCallback(() => {
     setActiveTab('open');
   }, [setActiveTab]);
@@ -127,7 +138,7 @@ export function SwapOrderTabsPanel({
               id: ETranslations.swap_twap_price_protection__title,
             })}
             selected={activeTab === 'rate'}
-            onPress={() => rateTab.onChange('rate')}
+            onPress={() => selectTab('rate')}
           />
         ) : null}
         <TabPill
@@ -135,14 +146,14 @@ export function SwapOrderTabsPanel({
           textSize={tabTextSize}
           label={intl.formatMessage({ id: ETranslations.Limit_open_order })}
           selected={activeTab === 'open'}
-          onPress={switchToOpenTab}
+          onPress={() => selectTab('open')}
         />
         <TabPill
           testID="swap-order-tab-history"
           textSize={tabTextSize}
           label={intl.formatMessage({ id: ETranslations.Limit_order_history })}
           selected={activeTab === 'history'}
-          onPress={() => setActiveTab('history')}
+          onPress={() => selectTab('history')}
         />
       </XStack>
       {activeTab === 'rate' ? rateTab?.chart : children(activeTab)}

@@ -42,6 +42,12 @@ export enum EModalSwapRoutes {
 }
 
 export type ISwapHistoryTradeAgainHandler = {
+  twapEntry?: {
+    mark: (source: 'tab' | 'tradeAgain' | undefined) => void;
+    consume: (
+      requestId?: string | number,
+    ) => 'tab' | 'tradeAgain' | 'default' | undefined;
+  };
   storeName?: EJotaiContextStoreNames;
   isAllowed: (params: ISwapInitParams) => boolean;
   refreshEligibility?: (params: ISwapInitParams) => Promise<number | undefined>;
@@ -122,6 +128,7 @@ export type IModalSwapParamList = {
     orderId: string;
     orderItem?: ISwapTwapLocalOrder;
     initialFunding?: ISwapTwapOrderFunding;
+    analyticsSource?: 'desktop' | 'native' | 'historyDialog';
     storeName: EJotaiContextStoreNames;
     onTradeAgain?: (order: ISwapTwapLocalOrder) => void;
     // False where the form the history belongs to takes no TWAP order.

@@ -4,6 +4,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import type { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import { buildMarketExecutionPayload } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/marketBuildExecutionUtils';
 import { checkSwapLatestBalanceSufficient } from '@onekeyhq/kit/src/views/Swap/utils/swapBalanceUtils';
+import { buildCustomSlippageQuoteResultCtx } from '@onekeyhq/kit/src/views/Swap/utils/swapReviewState';
 import type {
   IUSDaiSwapRequest,
   IVerifiedUSDaiSwap,
@@ -44,7 +45,10 @@ import type {
   ISwapQuoteEventPayload,
   ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
-import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
+import type {
+  IBroadcastAcceptedFact,
+  ISendTxOnSuccessData,
+} from '@onekeyhq/shared/types/tx';
 
 import { resolveEarnFundingTxOutcome } from '../../tasks/earnFundingTxOutcome';
 import {
@@ -80,6 +84,10 @@ import {
 import { getEarnSwapSettlement } from './earnSwapSettlement';
 
 import type { reserveEarnFunding } from './earnFundingRegistry';
+import type {
+  IEarnSwapFallbackConfirmRequest,
+  IEarnSwapReviewDialogOptions,
+} from './EarnSwapReviewDialog';
 
 // Paying with another token on a provider that takes only its own: a real
 // swap through the app's swap service, then the provider's own deposit form
@@ -400,7 +408,7 @@ async function assertEarnSwapAccounts(
 // Both standalone and combined payments must still belong to this form
 // after the asynchronous account reads, including on a confirmation retry.
 function createEarnSwapSendGuard(
-  prepared: IEarnSwapPrepared,
+  getPrepared: () => IEarnSwapPrepared,
   isCurrent: () => boolean,
   onAbort: (error: unknown) => void,
 ) {
@@ -414,10 +422,11 @@ function createEarnSwapSendGuard(
     );
   const assertSendable = async () => {
     try {
+      const current = getPrepared();
       if (!isCurrent()) throw new EarnSwapError('cancelled');
-      await assertEarnSwapAccounts(prepared.payer, prepared.receiver);
+      await assertEarnSwapAccounts(current.payer, current.receiver);
       if (!isCurrent()) throw new EarnSwapError('cancelled');
-      if (Date.now() >= prepared.validUntil) throw new EarnSwapError('expired');
+      if (Date.now() >= current.validUntil) throw new EarnSwapError('expired');
     } catch (error) {
       throw closeWith(error);
     }
@@ -433,7 +442,7 @@ function createEarnSwapSendGuard(
  * transaction.
  */
 export function confirmEarnSwap({
-  prepared,
+  prepared: initialPrepared,
   reservation,
   fundingKey,
   isCurrent,
@@ -442,7 +451,9 @@ export function confirmEarnSwap({
   navigateToConfirm,
   onAccepted,
   onConfirmationEnd,
-  swapRecovery,
+  swapRecovery: initialSwapRecovery,
+  reviewDialog,
+  onPreparedChange,
 }: {
   prepared: IEarnSwapPrepared;
   reservation: NonNullable<ReturnType<typeof reserveEarnFunding>>;
@@ -456,8 +467,12 @@ export function confirmEarnSwap({
   onConfirmationEnd?: () => void;
   onAccepted: (txId: string, sent?: ISendTxOnSuccessData) => Promise<void>;
   swapRecovery?: IEarnSwapRecovery;
+  reviewDialog?: IEarnSwapReviewDialogOptions;
+  onPreparedChange?: (nextPrepared: IEarnSwapPrepared) => void;
 }) {
   return new Promise<ISendTxOnSuccessData | undefined>((resolve, reject) => {
+    let activePrepared = initialPrepared;
+    let activeSwapRecovery = initialSwapRecovery;
     let settled = false;
     // The swap's own send is under way
     let sendObserved = false;
@@ -467,6 +482,7 @@ export function confirmEarnSwap({
     let claim: Promise<void> | undefined;
     let cancellation: Promise<void> | undefined;
     let accepted: { txId: string; saved: Promise<void> } | undefined;
+    let acceptedSent: ISendTxOnSuccessData | undefined;
     let swapTxId: string | undefined;
     // The page is closing: nothing more is sent from it
     let ending = false;
@@ -488,7 +504,7 @@ export function confirmEarnSwap({
       reject(error);
     };
     const startClaim = () => {
-      claim ??= reservation.markUnknown(swapRecovery, swapTxId);
+      claim ??= reservation.markUnknown(activeSwapRecovery, swapTxId);
       return claim;
     };
     // Nothing was sent: the claim goes, and the form is free at once
@@ -516,7 +532,7 @@ export function confirmEarnSwap({
       reservation.abandon();
     };
     const sameSwapTxId = (first: string, second: string) =>
-      networkUtils.isEvmNetwork({ networkId: prepared.payer.networkId })
+      networkUtils.isEvmNetwork({ networkId: activePrepared.payer.networkId })
         ? first.toLowerCase() === second.toLowerCase()
         : first === second;
     const accept = (txId: string, sent?: ISendTxOnSuccessData) => {
@@ -530,9 +546,12 @@ export function confirmEarnSwap({
         return accepted.saved;
       }
       sendObserved = true;
+      if (sent) {
+        acceptedSent = sent;
+      }
       const saved = (async () => {
         await startClaim();
-        const nonce = getEarnFundingNonce(prepared.payer, sent);
+        const nonce = getEarnFundingNonce(activePrepared.payer, sent);
         await (nonce === undefined
           ? reservation.markSubmitted(txId)
           : reservation.markSubmitted(txId, { nonce }));
@@ -560,7 +579,7 @@ export function confirmEarnSwap({
     }
     const failSafely = (error: unknown) => end(() => fail(error));
     const { closeWith, assertSendable } = createEarnSwapSendGuard(
-      prepared,
+      () => activePrepared,
       canConfirm,
       failSafely,
     );
@@ -569,118 +588,202 @@ export function confirmEarnSwap({
       return;
     }
     signal.addEventListener('abort', abort, { once: true });
-    void navigateToConfirm({
-      isInternalSwap: true,
-      preserveBatchTxIds: true,
-      encodedTx: prepared.execution.encodedTx,
-      transfersInfo: prepared.execution.transferInfo
-        ? [prepared.execution.transferInfo]
-        : undefined,
-      approvesInfo: prepared.approvesInfo.length
-        ? prepared.approvesInfo
-        : undefined,
-      swapInfo: prepared.execution.swapInfo,
-      isNavigationCurrent: canConfirm,
-      reviewQuoteValidUntil: prepared.validUntil,
-      onBeforePreActions: assertSendable,
-      onBeforeSend: async (params) => {
-        await assertSendable();
-        const txs = params?.unsignedTxs ?? [];
-        const swapTx = txs.at(-1);
-        // An approval confirmed by itself: only the swap's own send is claimed
-        const deskTransfer =
-          prepared.execution.transferInfo && txs.length === 1;
-        if (
-          !swapTx ||
-          swapTx.approveInfo ||
-          (!swapTx.swapInfo && !deskTransfer)
-        ) {
-          if (
-            prepared.verifiedUSDaiSwap ||
-            (swapRecovery && !txs.every((tx) => tx.approveInfo))
-          )
-            throw closeWith(new EarnSwapError('unsupported'));
-          return;
-        }
-        const uuids = txs.map((tx) => tx.uuid);
-        const uuid =
-          swapTx.uuid?.trim() &&
-          uuids.every(Boolean) &&
-          new Set(uuids).size === uuids.length
-            ? swapTx.uuid
-            : undefined;
-        try {
-          if (swapRecovery && (!uuid || (claim && uuid !== swapTxId)))
-            throw new EarnSwapError('unknown');
-          swapTxId = uuid;
-          if (prepared.verifiedUSDaiSwap) {
-            await backgroundApiProxy.serviceSwap.assertUSDaiSwapBatch({
-              verified: prepared.verifiedUSDaiSwap,
-              approvalCount: prepared.approvesInfo.length,
-              unsignedTxs: txs,
-            });
-            await assertSendable();
-          }
-          await startClaim();
-        } catch (error) {
-          if (error instanceof BeforeSendAbortError) throw error;
-          throw closeWith(error);
-        }
-        await assertSendable();
-        sendObserved = true;
-      },
-      onSuccess: (data) => {
-        const swaps = data.filter(
-          (item) =>
-            !item.approveInfo &&
-            item.signedTx.txid &&
-            (item.signedTx.swapInfo || prepared.approvesInfo.length === 0),
-        );
-        if (swaps.length === 1) {
-          const [sent] = swaps;
-          void accept(sent.signedTx.txid, sent).then(() => finish(sent), fail);
-        } else {
-          uncertain = true;
-          void letGo().then(() => finish(), fail);
-        }
-      },
-      onLateBroadcastAccepted: async (fact) => {
-        if (
-          fact.accountId !== prepared.payer.accountId ||
-          fact.networkId !== prepared.payer.networkId ||
-          !fact.txid.trim() ||
-          // An approval's hash is not the swap's
-          !(
-            (swapTxId && fact.uuid === swapTxId) ||
-            (!swapRecovery && !swapTxId && prepared.approvesInfo.length === 0)
-          )
+    const handleLateBroadcastAccepted = async (
+      fact: IBroadcastAcceptedFact,
+    ) => {
+      if (
+        fact.accountId !== activePrepared.payer.accountId ||
+        fact.networkId !== activePrepared.payer.networkId ||
+        !fact.txid.trim() ||
+        // An approval's hash is not the swap's
+        !(
+          (swapTxId && fact.uuid === swapTxId) ||
+          (!activeSwapRecovery &&
+            !swapTxId &&
+            activePrepared.approvesInfo.length === 0)
         )
-          return;
-        uncertain = true;
-        await accept(fact.txid).then(() => finish(), fail);
-      },
-      onFail: failSafely,
-      // The page stays open after a failed send and owns the retry. A send
-      // that may be out is let go only when the page closes
-      onConfirmationFail: () => {
-        // An approval that failed on a page of its own sent no swap
-        if (accepted || !sendObserved) return;
-        sendObserved = false;
-        uncertain = true;
-      },
-      onSafePreSendFail: () => {
-        if (accepted) return;
-        sendObserved = false;
-      },
-      onCancel: () => {
-        if (!accepted) cancel();
-      },
-    })
-      .then(() => {
-        if (!canTrack() || (!sendObserved && !uncertain && !canConfirm()))
-          cancel();
+      )
+        return;
+      uncertain = true;
+      await accept(fact.txid).then(() => finish(), fail);
+    };
+    const launchTxConfirm = (fallback?: IEarnSwapFallbackConfirmRequest) => {
+      const approvesInfo =
+        fallback && 'approvesInfo' in fallback
+          ? fallback.approvesInfo
+          : activePrepared.approvesInfo;
+      const lockFeeEditor = Boolean(
+        fallback?.feeInfo || fallback?.feeInfos?.length,
+      );
+      void navigateToConfirm({
+        isInternalSwap: true,
+        preserveBatchTxIds: true,
+        encodedTx: activePrepared.execution.encodedTx,
+        transfersInfo: activePrepared.execution.transferInfo
+          ? [activePrepared.execution.transferInfo]
+          : undefined,
+        approvesInfo: approvesInfo?.length ? approvesInfo : undefined,
+        swapInfo: activePrepared.execution.swapInfo,
+        feeInfo: fallback?.feeInfo,
+        feeInfos: fallback?.feeInfos,
+        useFeeInTx: lockFeeEditor ? true : undefined,
+        feeInfoEditable: lockFeeEditor ? false : undefined,
+        isNavigationCurrent: canConfirm,
+        reviewQuoteValidUntil: activePrepared.validUntil,
+        onBeforePreActions: assertSendable,
+        onBeforeSend: async (params) => {
+          await assertSendable();
+          const txs = params?.unsignedTxs ?? [];
+          const swapTx = txs.at(-1);
+          // An approval confirmed by itself: only the swap's own send is claimed
+          const deskTransfer =
+            activePrepared.execution.transferInfo && txs.length === 1;
+          if (
+            !swapTx ||
+            swapTx.approveInfo ||
+            (!swapTx.swapInfo && !deskTransfer)
+          ) {
+            if (
+              activePrepared.verifiedUSDaiSwap ||
+              (activeSwapRecovery && !txs.every((tx) => tx.approveInfo))
+            )
+              throw closeWith(new EarnSwapError('unsupported'));
+            return;
+          }
+          const uuids = txs.map((tx) => tx.uuid);
+          const uuid =
+            swapTx.uuid?.trim() &&
+            uuids.every(Boolean) &&
+            new Set(uuids).size === uuids.length
+              ? swapTx.uuid
+              : undefined;
+          try {
+            if (activeSwapRecovery && (!uuid || (claim && uuid !== swapTxId)))
+              throw new EarnSwapError('unknown');
+            swapTxId = uuid;
+            if (activePrepared.verifiedUSDaiSwap) {
+              await backgroundApiProxy.serviceSwap.assertUSDaiSwapBatch({
+                verified: activePrepared.verifiedUSDaiSwap,
+                approvalCount: activePrepared.approvesInfo.length,
+                unsignedTxs: txs,
+              });
+              await assertSendable();
+            }
+            await startClaim();
+          } catch (error) {
+            if (error instanceof BeforeSendAbortError) throw error;
+            throw closeWith(error);
+          }
+          await assertSendable();
+          sendObserved = true;
+        },
+        onSuccess: (data) => {
+          const swaps = data.filter(
+            (item) =>
+              !item.approveInfo &&
+              item.signedTx.txid &&
+              (item.signedTx.swapInfo ||
+                activePrepared.approvesInfo.length === 0),
+          );
+          if (swaps.length === 1) {
+            const [sent] = swaps;
+            void accept(sent.signedTx.txid, sent).then(
+              () => finish(sent),
+              fail,
+            );
+          } else {
+            uncertain = true;
+            void letGo().then(() => finish(), fail);
+          }
+        },
+        onLateBroadcastAccepted: handleLateBroadcastAccepted,
+        onFail: failSafely,
+        // The page stays open after a failed send and owns the retry. A send
+        // that may be out is let go only when the page closes
+        onConfirmationFail: () => {
+          // An approval that failed on a page of its own sent no swap
+          if (accepted || !sendObserved) return;
+          sendObserved = false;
+          uncertain = true;
+        },
+        onSafePreSendFail: () => {
+          if (accepted) return;
+          sendObserved = false;
+        },
+        onCancel: () => {
+          if (!accepted) cancel();
+        },
       })
-      .catch(failSafely);
+        .then(() => {
+          if (!canTrack() || (!sendObserved && !uncertain && !canConfirm()))
+            cancel();
+        })
+        .catch(failSafely);
+    };
+
+    if (reviewDialog && !activePrepared.verifiedUSDaiSwap) {
+      void import('./EarnSwapReviewDialog')
+        .then(async ({ openEarnSwapReviewConfirm }) => {
+          if (!canConfirm()) {
+            cancel();
+            return;
+          }
+          await openEarnSwapReviewConfirm({
+            prepared: activePrepared,
+            options: reviewDialog,
+            signal,
+            canOpen: canConfirm,
+            assertSendable,
+            onPreparedUpdated: (nextPrepared, nextSwapRecovery) => {
+              activePrepared = nextPrepared;
+              if (nextSwapRecovery) {
+                activeSwapRecovery = nextSwapRecovery;
+              }
+              onPreparedChange?.(nextPrepared);
+            },
+            onBeforeSwapSend: async (uuid) => {
+              const normalizedUuid = uuid?.trim() ? uuid : undefined;
+              if (
+                activeSwapRecovery &&
+                (!normalizedUuid || (claim && normalizedUuid !== swapTxId))
+              ) {
+                throw closeWith(new EarnSwapError('unknown'));
+              }
+              swapTxId = normalizedUuid;
+              await startClaim();
+              await assertSendable();
+              sendObserved = true;
+            },
+            onSwapSent: async (txId, sent) => {
+              await accept(txId, sent);
+            },
+            onLateBroadcastAccepted: handleLateBroadcastAccepted,
+            onUncertainSwapSend: () => {
+              if (accepted) return;
+              sendObserved = false;
+              uncertain = true;
+            },
+            onSafePreSendFail: () => {
+              if (accepted) return;
+              sendObserved = false;
+            },
+            onFallbackToTxConfirm: async (fallbackRequest) => {
+              launchTxConfirm(fallbackRequest);
+            },
+            onDialogClosed: () => {
+              if (accepted) {
+                void accepted.saved.then(() => finish(acceptedSent), fail);
+                return;
+              }
+              cancel();
+            },
+          });
+        })
+        .catch(failSafely);
+      return;
+    }
+
+    launchTxConfirm();
   });
 }
 
@@ -695,6 +798,7 @@ export async function prepareEarnSwap({
   allowsDeskOrder = false,
   source = ESwapQuoteSource.EARN,
   usdAiRoute,
+  slippageOverride,
 }: {
   usdAiRoute?: IUSDaiSwapRequest['route'];
   source?: ESwapQuoteSource;
@@ -711,6 +815,7 @@ export async function prepareEarnSwap({
   // then deposited on the user's own press, takes one as Swap's page does
   // (12-11)
   allowsDeskOrder?: boolean;
+  slippageOverride?: number;
 }): Promise<IEarnSwapPrepared> {
   const validUntil = Date.now() + PREPARATION_VALIDITY_MS;
   const isBridge = isEarnBridge({ fromToken, toToken });
@@ -725,7 +830,7 @@ export async function prepareEarnSwap({
   await assertEarnSwapAccounts(account, receiver);
   const slippage = usdAiRoute
     ? getUSDaiSwapSlippage(quote)
-    : getEarnSwapSlippage(quote);
+    : (slippageOverride ?? getEarnSwapSlippage(quote));
   const response = await backgroundApiProxy.serviceSwap.fetchBuildTx({
     fromToken,
     toToken,
@@ -736,7 +841,10 @@ export async function prepareEarnSwap({
     receivingAddress: receiver.address,
     slippagePercentage: slippage,
     accountId: account.accountId,
-    quoteResultCtx: quote.quoteResultCtx,
+    quoteResultCtx:
+      slippageOverride !== undefined && !usdAiRoute
+        ? buildCustomSlippageQuoteResultCtx(quote.quoteResultCtx)
+        : quote.quoteResultCtx,
     source,
     protocol: EProtocolOfExchange.SWAP,
     kind: ESwapQuoteKind.SELL,

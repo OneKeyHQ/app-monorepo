@@ -37,6 +37,7 @@ import {
   useSwapTwapRateInvertedAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import type { ITwapFormState } from '@onekeyhq/shared/src/logger/scopes/swap/scenes/swapTwap';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   EModalRoutes,
@@ -73,6 +74,7 @@ import {
   SwapRecipientRow,
   useSwapRecipientLabels,
 } from '../../pages/components/SwapRecipientRow';
+import { type ITwapVisit, logTwapInteraction } from '../utils/twapAnalytics';
 import {
   COW_SWAP_DEFAULT_LOGO_URI,
   COW_SWAP_PROVIDER_NAME,
@@ -141,6 +143,7 @@ const TwapNumberInput = forwardRef<
 });
 
 export const TwapScheduleControls = memo(function TwapScheduleControls({
+  visitId,
   intervalSeconds,
   onIntervalChange,
   numberOfParts,
@@ -150,9 +153,11 @@ export const TwapScheduleControls = memo(function TwapScheduleControls({
   onIntervalChange: (seconds: number) => void;
   numberOfParts: number;
   onPartsChange: (parts: number) => void;
+  visitId?: string;
 }) {
   const intl = useIntl();
   const partsInputRef = useRef<IInputRef>(null);
+  const initialParts = useRef<number | undefined>(undefined);
   const [partsDraft, setPartsDraft] = useState(() => String(numberOfParts));
 
   useEffect(() => {
@@ -173,22 +178,27 @@ export const TwapScheduleControls = memo(function TwapScheduleControls({
 
   const commitPartsDraft = useCallback(
     (rawText: string) => {
-      const digitsOnly = rawText.replace(/[^\d]/g, '');
-      const parsed = Number.parseInt(digitsOnly, 10);
-      if (!digitsOnly || !Number.isFinite(parsed)) {
-        setPartsDraft(String(numberOfParts));
-        return;
+      const parsed = Number.parseInt(rawText.replace(/[^\d]/g, ''), 10);
+      // Clearing a draft restores the last valid count applied while editing.
+      const clamped = Number.isFinite(parsed)
+        ? Math.max(SWAP_TWAP_MIN_PARTS, Math.min(SWAP_TWAP_MAX_PARTS, parsed))
+        : numberOfParts;
+      if (
+        initialParts.current !== undefined &&
+        initialParts.current !== clamped
+      ) {
+        logTwapInteraction(visitId, {
+          action: 'partsChange',
+          numberOfParts: clamped,
+        });
       }
-      const clamped = Math.max(
-        SWAP_TWAP_MIN_PARTS,
-        Math.min(SWAP_TWAP_MAX_PARTS, parsed),
-      );
+      initialParts.current = undefined;
       setPartsDraft(String(clamped));
       if (clamped !== numberOfParts) {
         onPartsChange(clamped);
       }
     },
-    [numberOfParts, onPartsChange],
+    [numberOfParts, onPartsChange, visitId],
   );
 
   const handlePartsChangeText = useCallback(
@@ -245,6 +255,12 @@ export const TwapScheduleControls = memo(function TwapScheduleControls({
           onChange={(val) => {
             const next = Number.parseInt(String(val), 10);
             if (Number.isFinite(next) && next > 0) {
+              if (next !== intervalSeconds) {
+                logTwapInteraction(visitId, {
+                  action: 'intervalChange',
+                  intervalSeconds: next,
+                });
+              }
               onIntervalChange(next);
             }
           }}
@@ -315,6 +331,9 @@ export const TwapScheduleControls = memo(function TwapScheduleControls({
             testID="swap-twap-parts-input"
             value={partsDraft}
             keyboardType="number-pad"
+            onFocus={() => {
+              initialParts.current = numberOfParts;
+            }}
             onChangeText={handlePartsChangeText}
             onBlur={() => commitPartsDraft(partsDraft)}
           />
@@ -335,6 +354,7 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
   fromToken,
   toToken,
   input,
+  visit,
   priceProtectionPercent,
   protectionTier,
   priceProtectionConfirmed,
@@ -344,6 +364,7 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
   fromToken?: ISwapToken;
   toToken?: ISwapToken;
   input: ReturnType<typeof useTwapProtectionInput>;
+  visit?: ITwapVisit;
   priceProtectionPercent: number;
   protectionTier: ISwapTwapProtectionTier;
   priceProtectionConfirmed: boolean;
@@ -365,6 +386,10 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
     !input.invalid &&
     !!input.percent &&
     priceProtectionPercent > protectionTier.confirmAbovePercent;
+  useEffect(() => {
+    if (needsHighProtectionConfirm)
+      visit?.form('highProtection', fromToken?.networkId);
+  }, [fromToken?.networkId, needsHighProtectionConfirm, visit]);
   const protectionTitle = intl.formatMessage({
     id: ETranslations.swap_twap_price_protection__title,
   });
@@ -549,9 +574,13 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
           <Checkbox
             testID="swap-twap-protection-confirm-checkbox"
             value={priceProtectionConfirmed}
-            onChange={(checked) =>
-              onPriceProtectionConfirmedChange(Boolean(checked))
-            }
+            onChange={(checked) => {
+              logTwapInteraction(visit?.visitId, {
+                action: 'protectionConfirm',
+                checked: Boolean(checked),
+              });
+              onPriceProtectionConfirmedChange(Boolean(checked));
+            }}
             label={intl.formatMessage({
               id: ETranslations.swap_twap_price_protection_confirm__action,
             })}
@@ -565,10 +594,13 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
 });
 
 export const TwapActionSection = memo(function TwapActionSection({
+  visit,
+  awaitingQuote,
   fromToken,
   toToken,
   fromAmount,
   quote,
+  quoteExpired,
   quoteLoading,
   quoteError,
   formError,
@@ -579,11 +611,14 @@ export const TwapActionSection = memo(function TwapActionSection({
   toToken?: ISwapToken;
   fromAmount: string;
   quote?: ISwapTwapQuoteResult;
+  quoteExpired?: boolean;
   quoteLoading: boolean;
   quoteError?: string;
   formError: ESwapTwapFormError;
   onOpenRecipientAddress?: () => void;
   onReviewPress: () => void;
+  visit?: ITwapVisit;
+  awaitingQuote?: boolean;
 }) {
   const intl = useIntl();
   const navigation = useAppNavigation();
@@ -653,6 +688,17 @@ export const TwapActionSection = memo(function TwapActionSection({
   ]);
 
   const ctaConfig = useMemo(() => {
+    const blocked = (
+      id: ETranslations,
+      state?: ITwapFormState,
+      loading = false,
+    ) => ({
+      label: intl.formatMessage({ id }),
+      disabled: true,
+      loading,
+      onPress: undefined,
+      state,
+    });
     if (!hasWallet) {
       return {
         label: intl.formatMessage({
@@ -663,17 +709,11 @@ export const TwapActionSection = memo(function TwapActionSection({
         disabled: false,
         loading: false,
         onPress: handleConnectWallet,
+        state: 'noWallet' as const,
       };
     }
     if (!fromToken || !toToken) {
-      return {
-        label: intl.formatMessage({
-          id: ETranslations.swap_page_button_select_token,
-        }),
-        disabled: true,
-        loading: false,
-        onPress: undefined,
-      };
+      return blocked(ETranslations.swap_page_button_select_token);
     }
     if (!hasAddress) {
       return {
@@ -685,82 +725,56 @@ export const TwapActionSection = memo(function TwapActionSection({
         onPress: () => {
           void handleCreateAddress();
         },
+        state: 'noAddress' as const,
       };
     }
     if (fromToken.networkId !== toToken.networkId) {
-      return {
-        label: intl.formatMessage({
-          id: ETranslations.swap_page_alert_no_provider_supports_trade,
-        }),
-        disabled: true,
-        loading: false,
-        onPress: undefined,
-      };
+      return blocked(
+        ETranslations.swap_page_alert_no_provider_supports_trade,
+        'unsupportedPair',
+      );
     }
     if (formError === ESwapTwapFormError.ENTER_AMOUNT) {
-      return {
-        label: intl.formatMessage({
-          id: ETranslations.swap_page_button_enter_amount,
-        }),
-        disabled: true,
-        loading: false,
-        onPress: undefined,
-      };
+      return blocked(ETranslations.swap_page_button_enter_amount);
     }
     if (formError === ESwapTwapFormError.INSUFFICIENT_BALANCE) {
-      return {
-        label: intl.formatMessage({
-          id: ETranslations.swap_page_button_insufficient_balance,
-        }),
-        disabled: true,
-        loading: false,
-        onPress: undefined,
-      };
+      return blocked(
+        ETranslations.swap_page_button_insufficient_balance,
+        formError,
+      );
     }
     if (quoteLoading && !quote?.toAmount) {
-      return {
-        label: intl.formatMessage({
-          id: ETranslations.swap_page_button_fetching_quotes,
-        }),
-        disabled: true,
-        loading: true,
-        onPress: undefined,
-      };
+      return blocked(
+        ETranslations.swap_page_button_fetching_quotes,
+        undefined,
+        true,
+      );
     }
     if (formError === ESwapTwapFormError.PART_TOO_SMALL) {
-      return {
-        label: intl.formatMessage({
-          id: ETranslations.swap_twap_part_too_small__action,
-        }),
-        disabled: true,
-        loading: false,
-        onPress: undefined,
-      };
+      return blocked(ETranslations.swap_twap_part_too_small__action, formError);
+    }
+    const reviewLabel = ETranslations.swap_twap_review_order__action;
+    if (formError !== ESwapTwapFormError.NONE) {
+      return blocked(reviewLabel, formError);
     }
     if (
-      formError !== ESwapTwapFormError.NONE ||
       !quote?.toAmount ||
       !quote.quoteResultCtx?.cowTwap ||
-      Boolean(quote.errorMessage)
+      quote.errorMessage
     ) {
-      return {
-        label: intl.formatMessage({
-          id: ETranslations.swap_twap_review_order__action,
-        }),
-        disabled: true,
-        loading: false,
-        onPress: undefined,
-      };
+      if (quoteError || quote?.errorMessage)
+        return blocked(reviewLabel, 'quoteError');
+      return blocked(reviewLabel, awaitingQuote ? undefined : 'noQuote');
     }
     return {
-      label: intl.formatMessage({
-        id: ETranslations.swap_twap_review_order__action,
-      }),
+      label: intl.formatMessage({ id: reviewLabel }),
       disabled: false,
       loading: false,
       onPress: onReviewPress,
+      state: 'ready' as const,
     };
   }, [
+    awaitingQuote,
     creatingAddress,
     formError,
     fromToken,
@@ -770,10 +784,26 @@ export const TwapActionSection = memo(function TwapActionSection({
     intl,
     onReviewPress,
     quote,
+    quoteError,
     quoteLoading,
     handleConnectWallet,
     toToken,
   ]);
+
+  const { state, loading } = ctaConfig;
+  const payNetwork = fromToken?.networkId;
+  useEffect(() => {
+    if (!visit || !hasPositiveAmount) return undefined;
+    visit.form('start', payNetwork);
+    if (!state || loading) return undefined;
+    if (state === 'ready') {
+      if (!quoteExpired) visit.form(state, payNetwork);
+      return undefined;
+    }
+    // Only count a blocker once it remains visible for 500 ms.
+    const timer = setTimeout(() => visit.form(state, payNetwork), 500);
+    return () => clearTimeout(timer);
+  }, [hasPositiveAmount, loading, payNetwork, quoteExpired, state, visit]);
 
   const rawServerError = (quote?.errorMessage ?? quoteError ?? '').trim();
   // Hide raw untranslated server i18n keys (e.g. `twap__part_amount_too_small`).
@@ -837,6 +867,7 @@ export const TwapActionSection = memo(function TwapActionSection({
 // The quoted rate and who quoted it, under the main button as on the Swap &
 // Bridge tab. There is one provider, so it is named here and nothing expands.
 export const TwapRateProviderRow = memo(function TwapRateProviderRow({
+  visitId,
   fromToken,
   toToken,
   quote,
@@ -850,6 +881,7 @@ export const TwapRateProviderRow = memo(function TwapRateProviderRow({
   quoteLoading: boolean;
   autoRefreshActive: boolean;
   refreshAction: () => void;
+  visitId?: string;
 }) {
   const [rateInverted, setRateInverted] = useSwapTwapRateInvertedAtom();
   // Without a quoted amount the formatter falls back to token prices, which is
@@ -883,7 +915,13 @@ export const TwapRateProviderRow = memo(function TwapRateProviderRow({
           userSelect="none"
           cursor="pointer"
           hoverStyle={{ opacity: 0.5 }}
-          onPress={() => setRateInverted((prev) => !prev)}
+          onPress={() => {
+            logTwapInteraction(visitId, {
+              action: 'rateReverse',
+              layout: 'inline',
+            });
+            setRateInverted((prev) => !prev);
+          }}
         >
           <SizableText size="$bodyMd" flexShrink={1}>
             {rateText}

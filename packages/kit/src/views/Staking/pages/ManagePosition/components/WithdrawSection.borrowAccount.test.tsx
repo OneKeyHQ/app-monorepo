@@ -100,7 +100,10 @@ jest.mock(
   }),
 );
 jest.mock('../../../components/EarnProtocolForms/Withdraw', () => ({
-  EarnWithdrawForm: () => null,
+  EarnWithdrawForm: ({ offerSwitch }: { offerSwitch?: unknown }) => {
+    mockOfferSwitch(offerSwitch);
+    return null;
+  },
 }));
 // The jest components stub has no layout hooks: the form reads the phone
 // design, as a narrow window does
@@ -175,6 +178,31 @@ describe('Borrow withdraw protocol row', () => {
         borrowAction="withdraw"
         borrowMarketAddress="market"
         borrowReserveAddress="reserve"
+      />,
+    );
+    const row: unknown = mockOfferSwitch.mock.lastCall?.[0];
+    if (!isValidElement<{ name?: string; aprElement?: unknown }>(row)) {
+      throw new OneKeyLocalError('the withdraw form got no protocol row');
+    }
+    expect(row.props.name).toBe('Aave');
+    expect(row.props.aprElement).toBeNull();
+  });
+
+  it("names a deposit's protocol without its rate too (OK-69219)", () => {
+    // Lido, or a Pendle market: no offer card for the position, so the
+    // withdraw form makes its own
+    render(
+      <WithdrawSection
+        accountId="account-1"
+        networkId="evm--1"
+        tokenInfo={tokenInfo}
+        protocolInfo={
+          {
+            ...protocol,
+            apyDetail: { description: { text: '3.2%' } },
+          } as IProtocolInfo
+        }
+        isInModalContext
       />,
     );
     const row: unknown = mockOfferSwitch.mock.lastCall?.[0];

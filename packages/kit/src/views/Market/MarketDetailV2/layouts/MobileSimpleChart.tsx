@@ -115,8 +115,10 @@ export function MobileChartModeControl() {
 
 export function MobileSimpleChart({
   marketAssetId,
+  onChartShown,
 }: {
   marketAssetId?: string;
+  onChartShown?: (chart: { isKeptData: boolean; shownAt: number }) => void;
 }) {
   const intl = useIntl();
   const {
@@ -208,6 +210,7 @@ export function MobileSimpleChart({
           tradingHours={tradingHours}
           priceMode={priceMode}
           priceScaleFormat={stockId ? 'stock' : 'full'}
+          onChartShown={onChartShown}
         />
       </Stack>
     </YStack>
