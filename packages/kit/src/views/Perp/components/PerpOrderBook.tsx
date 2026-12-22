@@ -102,6 +102,7 @@ import {
   getPerpsOrderBookVisualSnapshotDelayMs,
 } from '../utils/orderBookVisualScheduler';
 import { PerpsCensusProfiler } from '../utils/PerpsCensusProfiler';
+import { getFundingRateTextColor } from '../utils/styleUtils';
 
 import {
   type IOrderBookSelection,
@@ -167,7 +168,7 @@ function FundingDialogContent({
   const weeklyFundingRate = (fundingRateNumber * 100 * 24 * 7).toFixed(4);
   const monthlyFundingRate = (fundingRateNumber * 100 * 24 * 30).toFixed(4);
   const annualizedFundingRate = (fundingRateNumber * 100 * 24 * 365).toFixed(4);
-  const fundingColor = fundingRateNumber >= 0 ? '$green11' : '$red11';
+  const fundingColor = getFundingRateTextColor(fundingRateNumber);
 
   const handleViewFundingHistory = useCallback(() => {
     void closeDialog();
@@ -397,12 +398,9 @@ function MobileHeader() {
   };
   const fundingRateNumber = parseFloat(fundingRate);
   const hasFundingValue = Number.isFinite(fundingRateNumber);
-  const fundingColor = useMemo(() => {
-    if (!hasFundingValue) {
-      return '$textSubdued';
-    }
-    return fundingRateNumber >= 0 ? '$green11' : '$red11';
-  }, [fundingRateNumber, hasFundingValue]);
+  const fundingColor = hasFundingValue
+    ? getFundingRateTextColor(fundingRateNumber)
+    : '$textSubdued';
 
   const fundingDisplay = hasFundingValue
     ? `${(fundingRateNumber * 100).toFixed(4)}%`

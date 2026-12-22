@@ -5,7 +5,6 @@ import { useIntl } from 'react-intl';
 import { useDebouncedCallback } from 'use-debounce';
 
 import {
-  Input,
   NumberSizeableText,
   SegmentControl,
   SizableText,
@@ -16,6 +15,7 @@ import {
 } from '@onekeyhq/components';
 import { getSharedInputStyles } from '@onekeyhq/components/src/forms/Input/sharedStyles';
 import { AmountInput as BaseAmountInput } from '@onekeyhq/kit/src/components/AmountInput';
+import { KeypadInput } from '@onekeyhq/kit/src/components/AmountInput/KeypadInput';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -170,6 +170,7 @@ export function SpecifiedAmountInput() {
   return (
     <YStack gap="$1.5" w="100%">
       <BaseAmountInput
+        keypad={amountKeypadField}
         value={
           isMaxMode
             ? intl.formatMessage({
@@ -184,7 +185,6 @@ export function SpecifiedAmountInput() {
           loading: isLoading,
           autoFocus: !isInPreviewMode && !isMaxMode,
           readonly: isMaxMode,
-          ...amountKeypadField,
         }}
         valueProps={{
           value: isMaxMode ? '-' : fiatValue,
@@ -441,14 +441,14 @@ export function RangeAmountInput() {
           overflow="hidden"
         >
           <XStack alignItems="center" px="$3.5" pt="$2.5" pb="$1">
-            <Input
+            <KeypadInput
               testID={BulkSendTestIDs.rangeMinInput}
-              {...minKeypadField}
               flex={1}
               value={localMin}
               onChangeText={handleMinChange}
               placeholder="0"
               keyboardType="decimal-pad"
+              keypad={minKeypadField}
               containerProps={{
                 width: '100%',
                 borderWidth: 0,
@@ -492,14 +492,14 @@ export function RangeAmountInput() {
           overflow="hidden"
         >
           <XStack alignItems="center" px="$3.5" pt="$2.5" pb="$1">
-            <Input
+            <KeypadInput
               testID={BulkSendTestIDs.rangeMaxInput}
-              {...maxKeypadField}
               flex={1}
               value={localMax}
               onChangeText={handleMaxChange}
               placeholder="0"
               keyboardType="decimal-pad"
+              keypad={maxKeypadField}
               containerProps={{
                 width: '100%',
                 borderWidth: 0,
