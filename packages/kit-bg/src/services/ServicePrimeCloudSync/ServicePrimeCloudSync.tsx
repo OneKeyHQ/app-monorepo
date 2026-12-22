@@ -121,11 +121,15 @@ import {
   isSupportedCloudSyncDataType,
 } from './cloudSyncCheckUtils';
 import {
+  extractSafeAccountSnapshotMetadata,
   extractSafeCloudSyncErrorInfo,
   extractSafeReconciliationContractFields,
+  formatCloudSyncItemFlags,
+  logCloudSyncAccountSnapshotUnsupported,
   logCloudSyncApplyTiming,
   logCloudSyncCheckFailed,
   logCloudSyncCheckSummary,
+  logCloudSyncLegacyCleanup,
   logCloudSyncReconciliationException,
   logCloudSyncReconciliationFinished,
   summarizeCloudSyncCheckResponse,
@@ -1189,17 +1193,17 @@ class ServicePrimeCloudSync extends ServiceBase {
     syncCredential: ICloudSyncCredential;
     updates: ICloudSyncAccountIssueUpdate[];
     counts?: ICloudSyncAccountStatusCounts;
-  }) {
+  }): Promise<boolean> {
     const spaceId = cloudSyncItemBuilder.getPwdHash(syncCredential);
     const generation = this.publicAccountSnapshotImportGeneration;
-    if (!spaceId) return;
+    if (!spaceId) return false;
     const selected = await this.getSyncCredentialSafe();
-    if (cloudSyncItemBuilder.getPwdHash(selected) !== spaceId) return;
+    if (cloudSyncItemBuilder.getPwdHash(selected) !== spaceId) return false;
     const issues = await simpleDb.cloudSyncAccountIssues.updateIssues({
       spaceId,
       updates,
     });
-    if (generation !== this.publicAccountSnapshotImportGeneration) return;
+    if (generation !== this.publicAccountSnapshotImportGeneration) return false;
     await primeCloudSyncPersistAtom.set((value) => {
       const status = {
         added: 0,
@@ -1223,6 +1227,7 @@ class ServicePrimeCloudSync extends ServiceBase {
             : state,
       };
     });
+    return true;
   }
 
   @backgroundMethod()
@@ -4425,56 +4430,203 @@ class ServicePrimeCloudSync extends ServiceBase {
     withWriteLock?: <T>(fn: () => Promise<T>) => Promise<T>;
   }) {
     const db = this.backgroundApi?.localDb ?? localDb;
-    if (typeof db.removeCloudSyncPoolItems !== 'function') return;
     const activePwdHash = cloudSyncItemBuilder.getPwdHash(syncCredential);
     const { items: poolItems } = await this.getAllLocalSyncItems();
     if (!isCurrent()) return;
-    const knownAccountSyncKeys = await this.collectKnownLocalAccountSyncKeys(
-      db,
-      poolItems,
-    );
-    if (!isCurrent()) return;
-    const legacyScatteredPrefix = `${EPrimeCloudSyncDataType.Account} >> ${PUBLIC_ACCOUNT_SNAPSHOT_PREFIX}`;
-    const obsoleteKeys: string[] = [];
-    for (const row of poolItems) {
-      if (
-        !row.serverUploaded ||
-        row.pendingPublicAccountDeletionAt ||
-        isInactiveHardwareWalletAccount(row, activePwdHash) ||
-        (row.pwdHash && activePwdHash && row.pwdHash !== activePwdHash)
-      ) {
-        continue;
-      }
-      if (
-        row.dataType === EPrimeCloudSyncDataType.QrWallet ||
-        row.dataType === EPrimeCloudSyncDataType.IndexedAccount
-      ) {
-        obsoleteKeys.push(row.id);
-        continue;
-      }
-      if (row.dataType === EPrimeCloudSyncDataType.Account) {
-        const isLegacyRawKey =
-          row.rawKey?.startsWith(legacyScatteredPrefix) &&
-          !row.rawKey.startsWith(WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX);
-        const isUnownedEmptyRawKey =
-          !row.rawKey &&
-          !row.localSceneUpdated &&
-          Boolean(knownAccountSyncKeys) &&
-          !knownAccountSyncKeys?.has(row.id);
-        if (isLegacyRawKey || isUnownedEmptyRawKey) {
+    const removedKeySet = new Set<string>();
+    let obsoletePoolCount = 0;
+    let removePoolFailed = false;
+    if (typeof db.removeCloudSyncPoolItems === 'function') {
+      const knownAccountSyncKeys = await this.collectKnownLocalAccountSyncKeys(
+        db,
+        poolItems,
+      );
+      if (!isCurrent()) return;
+      const legacyScatteredPrefix = `${EPrimeCloudSyncDataType.Account} >> ${PUBLIC_ACCOUNT_SNAPSHOT_PREFIX}`;
+      const obsoleteKeys: string[] = [];
+      for (const row of poolItems) {
+        if (
+          !row.serverUploaded ||
+          row.pendingPublicAccountDeletionAt ||
+          isInactiveHardwareWalletAccount(row, activePwdHash) ||
+          (row.pwdHash && activePwdHash && row.pwdHash !== activePwdHash)
+        ) {
+          continue;
+        }
+        if (
+          row.dataType === EPrimeCloudSyncDataType.QrWallet ||
+          row.dataType === EPrimeCloudSyncDataType.IndexedAccount
+        ) {
           obsoleteKeys.push(row.id);
+          continue;
+        }
+        if (row.dataType === EPrimeCloudSyncDataType.Account) {
+          const isLegacyRawKey =
+            row.rawKey?.startsWith(legacyScatteredPrefix) &&
+            !row.rawKey.startsWith(WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX);
+          const isUnownedEmptyRawKey =
+            !row.rawKey &&
+            !row.localSceneUpdated &&
+            Boolean(knownAccountSyncKeys) &&
+            !knownAccountSyncKeys?.has(row.id);
+          if (isLegacyRawKey || isUnownedEmptyRawKey) {
+            obsoleteKeys.push(row.id);
+          }
         }
       }
+      obsoletePoolCount = obsoleteKeys.length;
+      if (obsoleteKeys.length && isCurrent()) {
+        const removeObsolete = async () => {
+          try {
+            await db.removeCloudSyncPoolItems({
+              keys: obsoleteKeys,
+              receipt: {
+                isCurrent,
+                onCommitted: (committedKeys) => {
+                  for (const key of committedKeys) removedKeySet.add(key);
+                },
+              },
+            });
+          } catch (error) {
+            removePoolFailed = true;
+            errorUtils.autoPrintErrorIgnore(error);
+          }
+        };
+        if (withWriteLock) await withWriteLock(removeObsolete);
+        else await removeObsolete();
+        if (removedKeySet.size < obsoleteKeys.length) removePoolFailed = true;
+      }
     }
-    if (!obsoleteKeys.length || !isCurrent()) return;
-    const removeObsolete = () =>
-      db
-        .removeCloudSyncPoolItems({ keys: obsoleteKeys })
-        .catch((error) => errorUtils.autoPrintErrorIgnore(error));
-    if (withWriteLock) {
-      await withWriteLock(removeObsolete);
+    if (!activePwdHash || !isCurrent()) return;
+    const legacyScatteredPrefix = `${EPrimeCloudSyncDataType.Account} >> ${PUBLIC_ACCOUNT_SNAPSHOT_PREFIX}`;
+    const readIssueState = async () => {
+      const raw = await simpleDb.cloudSyncAccountIssues
+        ?.getRawData?.()
+        .catch(() => null);
+      const spaceMatches = Boolean(raw && raw.spaceId === activePwdHash);
+      const entries =
+        spaceMatches && raw?.issues ? Object.entries(raw.issues) : [];
+      const atomNeedsUpdate =
+        (await primeCloudSyncPersistAtom.get().catch(() => undefined))
+          ?.publicAccountSnapshotStatus?.needsUpdate ?? 0;
+      return { spaceMatches, entries, atomNeedsUpdate };
+    };
+    const initial = await readIssueState();
+    const runIssuePrune = async (recheckLocked: boolean) => {
+      if (!isCurrent()) return;
+      const latestPoolItems = recheckLocked
+        ? (await this.getAllLocalSyncItems()).items
+        : poolItems;
+      if (!isCurrent()) return;
+      const { spaceMatches, entries, atomNeedsUpdate } = recheckLocked
+        ? await readIssueState()
+        : initial;
+      const storedNeedsUpdate = entries.filter(
+        ([, v]) => v === 'needsUpdate',
+      ).length;
+      // Check across the full Account pool so retained foreign-pwdHash handoff rows keep their issues.
+      const remainingAccountById = new Map<string, IDBCloudSyncItem>();
+      for (const row of latestPoolItems) {
+        if (
+          row.dataType === EPrimeCloudSyncDataType.Account &&
+          (recheckLocked || !removedKeySet.has(row.id))
+        ) {
+          remainingAccountById.set(row.id, row);
+        }
+      }
+      const staleEntries = entries.filter(([id, issue]) => {
+        const row = remainingAccountById.get(id);
+        if (!row) return true;
+        return (
+          issue === 'needsUpdate' &&
+          Boolean(row.localSceneUpdated) &&
+          Boolean(
+            row.rawKey?.startsWith(WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX),
+          )
+        );
+      });
+      const attemptedPrunedNeedsUpdate = staleEntries.filter(
+        ([, v]) => v === 'needsUpdate',
+      ).length;
+      let prunedOk = false;
+      let atomRefreshed = false;
+      const publishCleanup = async (updates: { id: string }[]) => {
+        try {
+          return Boolean(
+            await this.publishPublicAccountSnapshotStatus({
+              syncCredential,
+              updates,
+            }),
+          );
+        } catch (error) {
+          errorUtils.autoPrintErrorIgnore(error);
+          return false;
+        }
+      };
+      if (staleEntries.length && isCurrent()) {
+        prunedOk = await publishCleanup(staleEntries.map(([id]) => ({ id })));
+      } else if (
+        atomNeedsUpdate > 0 &&
+        storedNeedsUpdate === 0 &&
+        isCurrent()
+      ) {
+        atomRefreshed = await publishCleanup([]);
+      }
+      const prunedCount = prunedOk ? staleEntries.length : 0;
+      const prunedNeedsUpdate = prunedOk ? attemptedPrunedNeedsUpdate : 0;
+      const remainingNeedsUpdate = Math.max(
+        0,
+        storedNeedsUpdate - prunedNeedsUpdate,
+      );
+      const remainingFlags = remainingNeedsUpdate
+        ? {
+            sceneUpdated: 0,
+            pendingDel: 0,
+            emptyKey: 0,
+            v4Key: 0,
+            legacyKey: 0,
+          }
+        : undefined;
+      if (remainingFlags) {
+        const prunedIds = prunedOk
+          ? new Set(staleEntries.map(([id]) => id))
+          : undefined;
+        for (const [id, v] of entries) {
+          if (v !== 'needsUpdate' || prunedIds?.has(id)) continue;
+          const row = remainingAccountById.get(id);
+          if (!row) continue;
+          if (row.localSceneUpdated) remainingFlags.sceneUpdated += 1;
+          if (row.pendingPublicAccountDeletionAt)
+            remainingFlags.pendingDel += 1;
+          if (!row.rawKey) remainingFlags.emptyKey += 1;
+          else if (
+            row.rawKey.startsWith(WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX)
+          )
+            remainingFlags.v4Key += 1;
+          else if (row.rawKey.startsWith(legacyScatteredPrefix))
+            remainingFlags.legacyKey += 1;
+        }
+      }
+      logCloudSyncLegacyCleanup({
+        poolCount: latestPoolItems.length,
+        obsoleteCount: obsoletePoolCount,
+        removedCount: removedKeySet.size,
+        removeFailed:
+          removePoolFailed || (staleEntries.length > 0 && !prunedOk),
+        spaceMatches,
+        storedNeedsUpdate,
+        atomNeedsUpdate,
+        ...(atomRefreshed ? { atomRefreshed } : {}),
+        prunedCount,
+        prunedNeedsUpdate,
+        remainingNeedsUpdate,
+        ...(remainingFlags ? { remainingFlags } : {}),
+      });
+    };
+    if (withWriteLock && (initial.entries.length || initial.atomNeedsUpdate)) {
+      await withWriteLock(() => runIssuePrune(true));
     } else {
-      await removeObsolete();
+      await runIssuePrune(false);
     }
   }
 
@@ -5603,6 +5755,20 @@ class ServicePrimeCloudSync extends ServiceBase {
           networkRequests,
         });
       const reconciliationFinishedAt = Date.now();
+      const partialReasons =
+        state.status === 'partial'
+          ? [
+              ...(hasPendingAccountWork ? ['pendingAccountWork'] : []),
+              ...(unknownTie ? ['unknownTie'] : []),
+              ...(Boolean(onManualResult) && reportOriginalPartial
+                ? ['deferredWalletName']
+                : []),
+              ...(unresolvedCrossSpaceKeys.size > 0
+                ? ['crossSpaceConflict']
+                : []),
+            ]
+          : [];
+      const iss = currentConfig.publicAccountSnapshotStatus;
       logCloudSyncReconciliationFinished({
         status: state.status,
         reason: state.reason ?? result.reason,
@@ -5624,6 +5790,17 @@ class ServicePrimeCloudSync extends ServiceBase {
         foreignLiveProbeCount: liveProbes.length,
         boundedCheckUnsupported: this.boundedCheckUnsupported,
         manualSync: Boolean(onManualResult),
+        ...(iss
+          ? {
+              accountIssues: {
+                needsUpdate: iss.needsUpdate,
+                pending: iss.pending,
+                conflicts: iss.conflicts,
+                rejected: iss.rejected,
+              },
+            }
+          : {}),
+        ...(partialReasons.length ? { partialReasons } : {}),
         ...(transportFailure ? { transportFailure } : {}),
         ...(state.unfinished &&
         state.nextRetryAt !== undefined &&
@@ -7544,6 +7721,12 @@ class ServicePrimeCloudSync extends ServiceBase {
             );
             issueUpdates.push({ id: item.id });
           } catch (error) {
+            if (error instanceof PublicAccountSnapshotUnsupportedError) {
+              logCloudSyncAccountSnapshotUnsupported({
+                source: 'pendingDeletion',
+                itemFlags: formatCloudSyncItemFlags(item),
+              });
+            }
             issueUpdates.push({
               id: item.id,
               issue:
@@ -7676,6 +7859,17 @@ class ServicePrimeCloudSync extends ServiceBase {
         }
       } catch (error) {
         if (error instanceof PublicAccountSnapshotUnsupportedError) {
+          let parsedRaw: unknown;
+          try {
+            parsedRaw = item.rawData ? JSON.parse(item.rawData) : undefined;
+          } catch {
+            parsedRaw = undefined;
+          }
+          logCloudSyncAccountSnapshotUnsupported({
+            source: 'fillingMissingData',
+            ...extractSafeAccountSnapshotMetadata(parsedRaw),
+            itemFlags: formatCloudSyncItemFlags(item),
+          });
           issueUpdates.push({ id: item.id, issue: 'needsUpdate' });
           continue;
         }
