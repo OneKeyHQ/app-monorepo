@@ -1177,7 +1177,7 @@ describe('QR public account snapshot v3 & CloudSyncFlowManagerAccount CRUD', () 
         }));
       const publishSpy = jest
         .spyOn(service, 'publishPublicAccountSnapshotStatus')
-        .mockResolvedValue(undefined);
+        .mockResolvedValue(true);
 
       const snapshotId = getPublicAccountSnapshotId(snapshot);
       const rawKey = `Account >> ${snapshotId}`;

@@ -1,6 +1,8 @@
 import ServiceToken from './ServiceToken';
 
 type IMockTokenInfo = {
+  price?: number;
+  currency?: string;
   info: {
     coingeckoId: string;
   };
@@ -57,6 +59,7 @@ describe('ServiceToken.fetchTokenInfoOnly', () => {
         data: {
           data: [
             {
+              price: 2,
               info: {
                 coingeckoId: `${networkId}:${contractList[0]}`,
               },
@@ -65,6 +68,31 @@ describe('ServiceToken.fetchTokenInfoOnly', () => {
         },
       }),
     }));
+  });
+
+  it('reads only fresh quotes for the requested currency without fetching', async () => {
+    const service = new ServiceToken({ backgroundApi: {} });
+    const params = {
+      networkId: 'evm--1',
+      tokenAddress: '0xaaa',
+      requestCurrency: 'usd',
+    };
+    expect(service.getCachedTokenQuote(params)).toBeUndefined();
+    await service.fetchTokenInfoOnly(params);
+    expect(service.getCachedTokenQuote(params)).toEqual({
+      currency: 'usd',
+      price: 2,
+    });
+    expect(
+      service.getCachedTokenQuote({ ...params, requestCurrency: 'eur' }),
+    ).toBeUndefined();
+    const now = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 180_000);
+    try {
+      expect(service.getCachedTokenQuote(params)).toBeUndefined();
+    } finally {
+      now.mockRestore();
+    }
+    expect(mockGetChainOnlyVault).toHaveBeenCalledTimes(1);
   });
 
   it('caches token info by network and token address', async () => {
@@ -79,14 +107,17 @@ describe('ServiceToken.fetchTokenInfoOnly', () => {
     };
 
     await expect(service.fetchTokenInfoOnly(firstParams)).resolves.toEqual({
+      price: 2,
       info: { coingeckoId: 'evm--1:0xaaa' },
     });
     await expect(service.fetchTokenInfoOnly(secondParams)).resolves.toEqual({
+      price: 2,
       info: { coingeckoId: 'evm--1:0xbbb' },
     });
     await expect(
       service.fetchTokenInfoOnly({ ...firstParams }),
     ).resolves.toEqual({
+      price: 2,
       info: { coingeckoId: 'evm--1:0xaaa' },
     });
     expect(mockGetChainOnlyVault).toHaveBeenCalledTimes(2);
