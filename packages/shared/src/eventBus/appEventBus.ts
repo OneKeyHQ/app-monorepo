@@ -764,6 +764,9 @@ export interface IAppEventBusPayload {
     // The resolved update decision (jsBundleUpgrade / appShellUpdate /
     // jsBundleRollback) — carried for foreground logging / diagnostics only.
     decision: string;
+    // Optional stage to resume instead of restarting from downloadPackage
+    // (e.g. jsBundle verifyASCFailed recovery retains downloadedEvent/fallback).
+    step?: 'downloadPackage' | 'verifyASC';
   };
   [EAppEventBusNames.OpenAppUpdateDetails]: undefined;
   [EAppEventBusNames.AppUpdateCompleted]: { version: string };
