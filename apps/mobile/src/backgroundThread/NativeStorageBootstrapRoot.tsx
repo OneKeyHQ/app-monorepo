@@ -61,7 +61,6 @@ type IActiveRecoveryCleanup = (
 let bootstrapRetryInProgress = false;
 let activeBootstrapRetryCleanup: IActiveRecoveryCleanup | undefined;
 let recoveryRestartInProgress = false;
-let activeRecoveryRestartCleanup: IActiveRecoveryCleanup | undefined;
 let storageRepairInProgress = false;
 let storageRepairCompleted = false;
 let storageEmergencyModeEnabled = false;
@@ -549,45 +548,13 @@ function restartAfterBootstrapFailure({
   const transferredEndOperation = activeBootstrapRetryCleanup?.(false, true);
   const restartGeneration = bootstrapGeneration;
   const endOperation = transferredEndOperation ?? beginRestartOperation?.();
-  let finalized = false;
   let restartScheduled = false;
-  const nextPromiseRef: { current?: Promise<void> } = {};
-  const finalizeRestart: IActiveRecoveryCleanup = (
-    shouldNotify = false,
-    transferLease = false,
-  ) => {
-    if (finalized) return undefined;
-    finalized = true;
-    if (activeRecoveryRestartCleanup === finalizeRestart) {
-      activeRecoveryRestartCleanup = undefined;
-    }
-    if (
-      nextPromiseRef.current &&
-      recoveryRestartPromise === nextPromiseRef.current
-    ) {
-      recoveryRestartPromise = undefined;
-    }
-    recoveryRestartInProgress = transferLease ? false : restartScheduled;
-    if (transferLease) {
-      return endOperation;
-    }
-    endOperation?.();
-    if (shouldNotify) {
-      notifySubscribers();
-    }
-    return undefined;
-  };
-  activeRecoveryRestartCleanup = finalizeRestart;
   recoveryRestartInProgress = true;
   notifySubscribers();
   const nextPromise = (async () => {
     if (!travelModeRecoveryCompleted) {
       await clearPendingTravelModeLaunchEpochForRecoveryBestEffort();
-      if (
-        finalized ||
-        restartGeneration !== bootstrapGeneration ||
-        storageRepairPromise
-      ) {
+      if (restartGeneration !== bootstrapGeneration || storageRepairPromise) {
         return;
       }
     }
@@ -598,7 +565,7 @@ function restartAfterBootstrapFailure({
     restartScheduled = true;
   })()
     .catch((error: unknown) => {
-      if (finalized || restartGeneration !== bootstrapGeneration) {
+      if (restartGeneration !== bootstrapGeneration) {
         return;
       }
       bootstrapError =
@@ -611,13 +578,15 @@ function restartAfterBootstrapFailure({
       hideNativeStorageBootstrapSplash();
     })
     .finally(() => {
-      finalizeRestart(true);
+      if (recoveryRestartPromise === nextPromise) {
+        recoveryRestartPromise = undefined;
+      }
+      recoveryRestartInProgress = restartScheduled;
+      endOperation?.();
+      notifySubscribers();
     });
-  nextPromiseRef.current = nextPromise;
-  if (!finalized) {
-    recoveryRestartPromise = nextPromise;
-  }
-  return nextPromise;
+  recoveryRestartPromise = nextPromise;
+  return recoveryRestartPromise;
 }
 
 function startStorageRepair(
@@ -632,16 +601,14 @@ function startStorageRepair(
   force = false,
   beginRepairOperation?: () => (() => void) | undefined,
 ) {
-  if (storageRepairPromise) {
-    return storageRepairPromise;
+  const activeOperationPromise =
+    storageRepairPromise ?? recoveryRestartPromise ?? bootstrapRetryPromise;
+  if (activeOperationPromise) {
+    return activeOperationPromise;
   }
   // Invalidate the old reconciliation loop before touching the storage owner.
   bootstrapGeneration += 1;
-  const transferredEndOperation =
-    activeBootstrapRetryCleanup?.(false, true) ??
-    activeRecoveryRestartCleanup?.(false, true);
-  activeRecoveryRestartCleanup?.(false);
-  const endOperation = transferredEndOperation ?? beginRepairOperation?.();
+  const endOperation = beginRepairOperation?.();
   recoveryRestartInProgress = false;
   storageRepairInProgress = true;
   if (action !== 'close') storageRepairCompleted = false;
