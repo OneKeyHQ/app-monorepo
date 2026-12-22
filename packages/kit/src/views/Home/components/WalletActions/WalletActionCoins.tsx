@@ -2,11 +2,12 @@ import { useCallback } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { ActionList } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EModalReceiveRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
+
+import { WalletMoreItem } from './WalletMoreItem';
 
 export function WalletActionCoins({ onClose }: { onClose: () => void }) {
   const intl = useIntl();
@@ -34,7 +35,7 @@ export function WalletActionCoins({ onClose }: { onClose: () => void }) {
   if (!enabled) return null;
 
   return (
-    <ActionList.Item
+    <WalletMoreItem
       trackID="wallet-coins"
       icon="CryptoCoinOutline"
       label={intl.formatMessage({ id: ETranslations.coins__action })}
