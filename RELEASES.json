@@ -52,5 +52,12 @@
     "date": "2026-12-17T03:28:07Z",
     "prs": ["#15183", "#15258", "#15233", "#15277"],
     "notes": "Fix mobile wallet connections to JustLend (#15183), update Stripe.js for Prime card payments (#15258), restrict Lightning payments to BOLT11 invoices (#15233), and delist Juno, Noble, Bifrost Kusama, Dynex and Cyber (#15277)."
+  },
+  {
+    "seq": 6,
+    "commit": "f7fea46f35163f54c440fdbb6bb27716b98240e9",
+    "date": "2026-12-21T05:40:20Z",
+    "prs": ["#15312", "#15311"],
+    "notes": "Restore the hardware PIN keypad after system dismissal on iOS and Android (#15312), and upgrade the Zcash SDK to 0.1.2 for NU8 compatibility and handle short SLIP-39 seeds (#15311)."
   }
 ]
