@@ -1152,9 +1152,40 @@ test('syncPinnedManifestPr paginates open PRs beyond 100, ignores non-8hex/fork 
       'retry B must perform zero write API calls',
     );
 
-    // 4b. Split-page recovery (5016258215) + replacement PR recheck (5016509771):
-    //     First verify that if a maintainer closes replacement PR #102 after the initial
-    //     open-PR listing (leaving its branch intact), closure of obsolete PR #101 aborts.
+    // 4b. Split-page recovery (5016258215) + replacement PR recheck after remote approval read (5016509771):
+    //     Verify that if a maintainer closes replacement PR #102 DURING the remote approval read
+    //     inside closeManagedPr (leaving its branch intact), closure of obsolete PR #101 aborts.
+    const splitApprovalPath = '.github/ota-base-approvals/v6.9.0-ios.json';
+    const splitSourceCommit = sim.git(['rev-parse', 'x']);
+    const recordBApproved = makePinnedRecord({
+      manifestDigest: recordB.manifestDigest,
+      buildId: recordB.buildId,
+      sourceCommit: splitSourceCommit,
+    });
+    // Sync PR #102's branch manifest to recordBApproved so it stays ready without branch mutation.
+    sim.commitFilesOnBranch(
+      'ota-base-manifest/v6.9.0-ios-bbbbbbbb',
+      {
+        '.github/ota-base-manifests/v6.9.0-ios.json': `${JSON.stringify(recordBApproved, null, 2)}\n`,
+      },
+      'chore(ota): pin ios v6.9.0 base manifest (refresh sourceCommit)',
+    );
+    sim.commitReviewedApprovalOnX(
+      splitApprovalPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        platform: 'ios',
+        appVersion: '6.9.0',
+        buildId: recordBApproved.buildId,
+        project: '@onekeyhq/onekey-wallet',
+        sourceCommit: recordBApproved.sourceCommit,
+        packageSha256: recordBApproved.packageSha256,
+        approvedBy: '@reviewer-alice',
+        approvedAt: '2026-12-22T00:00:00Z',
+        storeReleaseRef: `appstoreconnect://releases/${recordBApproved.buildId}`,
+      }),
+      'chore: approve B for split-page closure check',
+    );
     const pr101 = makeOtherPr(101, 'ota-base-manifest/v6.9.0-ios');
     pr101.body = pr102.body;
     sim.openPrs.splice(
@@ -1164,20 +1195,28 @@ test('syncPinnedManifestPr paginates open PRs beyond 100, ignores non-8hex/fork 
       ...page1Decoys.slice(0, 99),
       pr101,
     );
+    let seenCompareInSplit = false;
     let closedReplacementMidFlight = false;
     assert.throws(
       () =>
         syncPinnedManifestPr({
           repo: 'OneKeyHQ/app-monorepo',
-          pinnedRecord: recordB,
+          pinnedRecord: recordBApproved,
+          approvalRef: 'refs/heads/x',
+          approvalRecordPath: splitApprovalPath,
           execFileSyncImpl: (cmd, args, opts) => {
             const res = sim.execFileSyncImpl(cmd, args, opts);
+            const methodIdx = args.indexOf('--method');
+            const method = methodIdx >= 0 ? args[methodIdx + 1] : 'GET';
             const endpoint = String(
               args.find((a) => a.startsWith('repos/')) || '',
             );
+            if (endpoint.includes('/compare/x...')) seenCompareInSplit = true;
             if (
               !closedReplacementMidFlight &&
-              endpoint.includes('/compare/x...')
+              seenCompareInSplit &&
+              method === 'GET' &&
+              endpoint.includes(`/contents/${splitApprovalPath}`)
             ) {
               closedReplacementMidFlight = true;
               pr102.state = 'closed';
@@ -1187,13 +1226,16 @@ test('syncPinnedManifestPr paginates open PRs beyond 100, ignores non-8hex/fork 
         }),
       /Replacement PR #102 changed or closed before obsolete PR #101 closure/,
     );
+    assert.equal(closedReplacementMidFlight, true);
     assert.equal(pr101.state, 'open');
     pr102.state = 'open';
 
     //     With #102 still open on page 1 and #101 on page 2, retry keeps #102 and closes #101.
     const splitRecovery = syncPinnedManifestPr({
       repo: 'OneKeyHQ/app-monorepo',
-      pinnedRecord: recordB,
+      pinnedRecord: recordBApproved,
+      approvalRef: 'refs/heads/x',
+      approvalRecordPath: splitApprovalPath,
       execFileSyncImpl: sim.execFileSyncImpl,
     });
     assert.equal(splitRecovery.status, 'pr_already_up_to_date');
@@ -2294,6 +2336,7 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
       'same-ref-clear-approver-before-close',
       'same-ref-x-moves-during-final-approval-read-update',
       'same-ref-x-moves-during-final-approval-read-close',
+      'same-ref-human-push-during-final-approval-read-close',
     ]) {
       const simRel = createRealGitGhSimulator(path.join(tmpDir, mode));
       const relSrc = simRel.git(['rev-parse', 'x']);
@@ -2324,7 +2367,8 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
       if (
         mode === 'same-ref-delete-before-close' ||
         mode === 'same-ref-clear-approver-before-close' ||
-        mode === 'same-ref-x-moves-during-final-approval-read-close'
+        mode === 'same-ref-x-moves-during-final-approval-read-close' ||
+        mode === 'same-ref-human-push-during-final-approval-read-close'
       ) {
         simRel.commitFilesOnBranch(
           'x',
@@ -2367,8 +2411,17 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
         'refs/heads/ota-base-manifest/v6.9.0-ios',
       ]);
       const isLateBaseMove = mode.startsWith('same-ref-x-moves-during-final');
+      const isLateHumanPush =
+        mode === 'same-ref-human-push-during-final-approval-read-close';
       let seenPreWriteMilestone = false;
       let mutatedRelease = false;
+      let expectedErr =
+        /Approval on "refs\/heads\/release\/6\.9\.0" changed or is no longer current before/;
+      if (isLateHumanPush) {
+        expectedErr = /changed head SHA.*before automated closure/;
+      } else if (isLateBaseMove) {
+        expectedErr = /Base branch "x" moved.*before/;
+      }
       assert.throws(
         () =>
           syncPinnedManifestPr({
@@ -2387,17 +2440,19 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
               const isCloseMode =
                 mode === 'same-ref-delete-before-close' ||
                 mode === 'same-ref-clear-approver-before-close' ||
-                mode === 'same-ref-x-moves-during-final-approval-read-close';
+                mode === 'same-ref-x-moves-during-final-approval-read-close' ||
+                isLateHumanPush;
               const hitMilestone = isCloseMode
                 ? endpoint.includes('/compare/x...')
                 : method === 'PUT' && endpoint.includes('/contents/');
               if (hitMilestone) seenPreWriteMilestone = true;
-              const trigger = isLateBaseMove
-                ? !mutatedRelease &&
-                  seenPreWriteMilestone &&
-                  method === 'GET' &&
-                  endpoint.includes(`/contents/${approvalPath}`)
-                : !mutatedRelease && hitMilestone;
+              const trigger =
+                isLateBaseMove || isLateHumanPush
+                  ? !mutatedRelease &&
+                    seenPreWriteMilestone &&
+                    method === 'GET' &&
+                    endpoint.includes(`/contents/${approvalPath}`)
+                  : !mutatedRelease && hitMilestone;
               if (trigger) {
                 mutatedRelease = true;
                 if (isLateBaseMove) {
@@ -2407,6 +2462,12 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
                       '.github/ota-base-manifests/v6.9.0-ios.json': `${JSON.stringify(relC, null, 2)}\n`,
                     },
                     'chore: x switches pinned manifest to C during final release approval read',
+                  );
+                } else if (isLateHumanPush) {
+                  simRel.commitFilesOnBranch(
+                    'ota-base-manifest/v6.9.0-ios',
+                    { 'notes/human-during-approval.txt': 'do not close\n' },
+                    'chore: human push during final approval read',
                   );
                 } else if (
                   mode === 'same-ref-supersede-during-conflict-replace'
@@ -2444,17 +2505,17 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
               return res;
             },
           }),
-        isLateBaseMove
-          ? /Base branch "x" moved.*before/
-          : /Approval on "refs\/heads\/release\/6\.9\.0" changed or is no longer current before/,
+        expectedErr,
       );
       assert.equal(mutatedRelease, true);
       assert.equal(simRel.openPrs.length, 1);
       assert.equal(simRel.openPrs[0].state, 'open');
-      assert.equal(
-        simRel.git(['rev-parse', 'refs/heads/ota-base-manifest/v6.9.0-ios']),
-        beforeHeadSha,
-      );
+      if (!isLateHumanPush) {
+        assert.equal(
+          simRel.git(['rev-parse', 'refs/heads/ota-base-manifest/v6.9.0-ios']),
+          beforeHeadSha,
+        );
+      }
     }
   }));
 
