@@ -1634,13 +1634,22 @@ class ServiceReferralCode extends ServiceBase {
     const walletCreatedAt = resolveWalletCreatedAtForCreationRecord({
       deviceCreatedAt,
     });
+    if (!deviceCreatedAt) {
+      // Only a stand-in that reads as expired. Not cached: for a wallet still
+      // in setup, it would be kept over the real creation time.
+      return walletCreatedAt;
+    }
     await this.backgroundApi.simpleDb.referralCode.setWalletCreationRecordTimestamp(
       {
         walletId: wallet.id,
         walletCreatedAt,
       },
     );
-    return walletCreatedAt;
+    return (
+      (await this.backgroundApi.simpleDb.referralCode.getWalletCreationRecordTimestamp(
+        { walletId: wallet.id },
+      )) ?? walletCreatedAt
+    );
   }
 
   private async _doMigrateCreationRecords() {
@@ -1672,7 +1681,12 @@ class ServiceReferralCode extends ServiceBase {
       return;
     }
     const wallets = await this.getCreationRecordWallets();
-    if (wallets.length === 0) {
+    const { wallets: allWallets } =
+      await this.backgroundApi.serviceAccount.getAllWallets();
+    const mockedWalletIds = allWallets
+      .filter((w) => w.isMocked)
+      .map((w) => w.id);
+    if (wallets.length === 0 && mockedWalletIds.length === 0) {
       return;
     }
     // An earlier version that finished its migration sent every record except
@@ -1686,6 +1700,7 @@ class ServiceReferralCode extends ServiceBase {
             getVendorProfile(w.associatedDeviceInfo?.vendor).isThirdParty,
         )
         .map((w) => w.id),
+      mockedWalletIds,
     });
   }
 
@@ -1710,35 +1725,29 @@ class ServiceReferralCode extends ServiceBase {
       return;
     }
 
+    // A wallet still being set up is temporary and not listed yet. Read before
+    // the list, so one whose setup ends in between is not taken for removed.
+    const { wallets: allWallets } =
+      await this.backgroundApi.serviceAccount.getAllWallets();
+    const tempWalletIds = new Set(
+      allWallets.filter((w) => w.isTemp).map((w) => w.id),
+    );
     const wallets = (await this.getCreationRecordWallets()).filter((w) =>
       pendingWalletIds.includes(w.id),
     );
     if (!walletId && wallets.length < pendingWalletIds.length) {
-      // Removed since, or never able to take a code: no record to send. A
-      // wallet still being set up is temporary and not listed yet: it stays.
+      // Removed since, or never able to take a code: no record to send.
       const walletIds = new Set(wallets.map((w) => w.id));
-      const goneWalletIds: string[] = [];
-      for (const id of pendingWalletIds) {
-        if (
-          !walletIds.has(id) &&
-          !(
-            await this.backgroundApi.serviceAccount.getWalletSafe({
-              walletId: id,
-            })
-          )?.isTemp
-        ) {
-          goneWalletIds.push(id);
-        }
-      }
       await referralCode.updatePendingCreationRecordWalletIds({
-        remove: goneWalletIds,
+        remove: pendingWalletIds.filter(
+          (id) => !walletIds.has(id) && !tempWalletIds.has(id),
+        ),
       });
     }
 
     const records: { walletId: string; item: IWalletCreationRecordItem }[] = [];
     for (const wallet of wallets) {
       try {
-        // The creation time is fixed now, whether or not it can be sent.
         const walletCreatedAt = await this.resolveWalletCreatedAtForMigration({
           wallet,
         });
