@@ -17,6 +17,8 @@ let mockDetail: IMarketTokenDetail;
 let mockMissingDetail = false;
 let mockStockRoute = false;
 let mockCurrency = { id: 'usd', symbol: '$' };
+let mockRoute = { tokenAddress: '', isNative: false };
+const mockUseTokenSecurity = jest.fn();
 
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
@@ -73,11 +75,15 @@ jest.mock('../../hooks/useMarketDetailDisplayData', () => ({
   useMarketDetailDisplayData: () => ({
     tokenDetail: mockMissingDetail ? undefined : mockDetail,
     networkId: mockDetail?.networkId,
+    ...mockRoute,
     isStockToken: mockStockRoute || Boolean(mockDetail?.stock),
   }),
 }));
 jest.mock('../TokenSecurityAlert/hooks', () => ({
-  useTokenSecurity: () => ({ securityData: mockSecurityData }),
+  useTokenSecurity: (params: { tokenAddress: string }) => {
+    mockUseTokenSecurity(params);
+    return { securityData: mockSecurityData };
+  },
 }));
 jest.mock('../TokenSecurityAlert', () => ({
   TokenSecurityAlert: () => <span>risk result</span>,
@@ -92,6 +98,8 @@ beforeEach(() => {
   mockStockRoute = false;
   mockMissingDetail = false;
   mockCurrency = { id: 'usd', symbol: '$' };
+  mockRoute = { tokenAddress: '', isNative: false };
+  mockUseTokenSecurity.mockClear();
   mockDetail = {
     address: '0xabc',
     networkId: 'evm--1',
@@ -146,6 +154,26 @@ it.each([true, false])(
     expect(screen.queryByTestId('market-detail-converted-price')).toBeNull();
   },
 );
+
+it('requests the security report by the route address until the detail lands', () => {
+  const requestedAddress = () =>
+    (mockUseTokenSecurity.mock.lastCall?.[0] as { tokenAddress: string })
+      .tokenAddress;
+  mockMissingDetail = true;
+  mockRoute = { tokenAddress: '0xroute', isNative: false };
+  const { rerender } = render(<InformationPanel mobileDetailKind="trending" />);
+  expect(requestedAddress()).toBe('0xroute');
+
+  // A native coin has no contract to audit, whatever its route address is.
+  mockRoute = { tokenAddress: '0xroute', isNative: true };
+  rerender(<InformationPanel mobileDetailKind="trending" />);
+  expect(requestedAddress()).toBe('');
+
+  mockRoute = { tokenAddress: '0xroute', isNative: false };
+  mockMissingDetail = false;
+  rerender(<InformationPanel mobileDetailKind="trending" />);
+  expect(requestedAddress()).toBe('0xabc');
+});
 
 it('preserves the non-native converted price visibility', () => {
   jest.replaceProperty(platformEnv, 'isNative', false);
