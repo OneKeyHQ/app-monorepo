@@ -460,6 +460,26 @@ describe('convertHistoryTxsFiatCurrency', () => {
     };
   }
 
+  it('converts fee-only display rows and hides fees without rates', () => {
+    const tx = historyTx({ feeFiatCurrency: 'usd' });
+    const params = {
+      txs: [tx],
+      targetCurrency: 'cny',
+      hideUnconvertible: true,
+    };
+    const [converted] = convertHistoryTxsFiatCurrency({
+      ...params,
+      currencyMap,
+    });
+    expect(fiatOf(converted)).toMatchObject({
+      fiatCurrency: 'cny',
+      fee: '3.25',
+    });
+    const [hidden] = convertHistoryTxsFiatCurrency(params);
+    expect(hidden.decodedTx.totalFeeFiatValue).toBeUndefined();
+    expect(tx.decodedTx.totalFeeFiatValue).toBe('0.5');
+  });
+
   it('converts a row priced in another currency to the display currency', () => {
     const [converted] = convertHistoryTxsFiatCurrency({
       txs: [historyTx({ fiatCurrency: 'usd' })],
@@ -489,6 +509,23 @@ describe('convertHistoryTxsFiatCurrency', () => {
     expect(
       Number(converted.decodedTx.actions[0].assetTransfer?.sends[0].price),
     ).toBeCloseTo(2 / 6.5, 10);
+  });
+
+  it('keeps a CNY local fee when converting a USD private transfer quote', () => {
+    const tx = historyTx({ fiatCurrency: 'usd', feeFiatCurrency: 'cny' });
+    tx.decodedTx.totalFeeFiatValue = '7';
+    const [row] = convertHistoryTxsFiatCurrency({
+      txs: [tx],
+      targetCurrency: 'cny',
+      currencyMap,
+    });
+    expect(fiatOf(row)).toMatchObject({ fee: '7', send: '13' });
+    const [usd] = convertHistoryTxsFiatCurrency({
+      txs: [tx],
+      targetCurrency: 'usd',
+      currencyMap,
+    });
+    expect(Number(usd.decodedTx.totalFeeFiatValue)).toBeCloseTo(7 / 6.5);
   });
 
   it('returns rows already in the display currency untouched', () => {

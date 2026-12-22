@@ -509,7 +509,10 @@ function HistoryDetails() {
     !isLocalWalletHistory && hasIndexedTokenTransfers(routeHistoryTx);
   const historyTxParam = useMemo(
     () =>
-      routeHistoryTx && (refreshTransfer || routeHistoryTx.fiatCurrency)
+      routeHistoryTx &&
+      (refreshTransfer ||
+        routeHistoryTx.fiatCurrency ||
+        routeHistoryTx.feeFiatCurrency)
         ? convertHistoryTxFiatCurrency({
             tx: routeHistoryTx,
             targetCurrency: requestCurrency,
