@@ -1,6 +1,6 @@
 import type { IPerpsFrontendOrder } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
-import { getSimpleOrderSummary } from './simpleOrderSummary';
+import { getSimpleOrderSummary, getSimpleTpslPnl } from './simpleOrderSummary';
 import {
   applySimpleAmountKey,
   getSimpleLimitPricePreset,
@@ -107,6 +107,64 @@ it.each([
     expect(summary.price).toBe('10');
   },
 );
+
+describe('simple position TP/SL estimates', () => {
+  const position = { coin: 'BTC', entryPx: '100', szi: '-2' };
+  const stop = {
+    ...orderMetadata,
+    coin: 'BTC',
+    side: 'B',
+    orderType: 'Stop Market',
+    triggerPx: '95',
+    limitPx: '98',
+    isPositionTpsl: true,
+    isTrigger: true,
+    reduceOnly: true,
+    origSz: '0',
+    sz: '0',
+  } satisfies IPerpsFrontendOrder;
+
+  it('uses the side and current size even for a stop that locks in a profit', () => {
+    expect(getSimpleTpslPnl(stop, position)).toBe('10.00');
+    expect(getSimpleTpslPnl({ ...stop, triggerPx: '110' }, position)).toBe(
+      '-20.00',
+    );
+    expect(getSimpleTpslPnl({ ...stop, triggerPx: '100' }, position)).toBe(
+      '0.00',
+    );
+  });
+
+  it('uses the limit price and caps the remaining size at the position size', () => {
+    const partial = {
+      ...stop,
+      orderType: 'Stop Limit',
+      origSz: '3',
+      sz: '0.5',
+    } satisfies IPerpsFrontendOrder;
+    expect(getSimpleTpslPnl(partial, position)).toBe('1.00');
+    expect(getSimpleTpslPnl({ ...partial, sz: '3' }, position)).toBe('4.00');
+  });
+
+  it('does not invent PnL for missing, mismatched or invalid data', () => {
+    expect(getSimpleTpslPnl(stop)).toBeUndefined();
+    expect(
+      getSimpleTpslPnl({ ...stop, isPositionTpsl: false }, position),
+    ).toBeUndefined();
+    expect(
+      getSimpleTpslPnl(stop, { ...position, coin: 'xyz:BTC' }),
+    ).toBeUndefined();
+    expect(getSimpleTpslPnl(stop, { ...position, szi: '2' })).toBeUndefined();
+    expect(
+      getSimpleTpslPnl(stop, { ...position, entryPx: '' }),
+    ).toBeUndefined();
+    expect(
+      getSimpleTpslPnl({ ...stop, triggerPx: '0' }, position),
+    ).toBeUndefined();
+    expect(
+      getSimpleTpslPnl({ ...stop, origSz: '3', sz: '0' }, position),
+    ).toBeUndefined();
+  });
+});
 
 describe('simple limit price presets', () => {
   it.each([
