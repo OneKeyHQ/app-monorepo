@@ -1915,4 +1915,182 @@ describe('NativeStorageBootstrapRoot iOS boot recovery visibility', () => {
       screen.getByTestId('retained-app-surface').getAttribute('data-visible'),
     ).toBe('true');
   });
+
+  it('hands off a Start Repair click made after positive layout while generation is pending once generation resolves, and skips dispatch if repair finishes before resolve', async () => {
+    mockInteractiveOperationAvailable = true;
+    jest.useFakeTimers();
+    try {
+      // 1. Repair clicked while generation is pending -> generation resolves while repair runs ->
+      //    ordered reportMainUIReady + beginInteractiveOperation with remaining duration ->
+      //    on failure, revokes synthetic token + ends op before restoring fresh readiness.
+      const callOrder: string[] = [];
+      let resolveRecoveryGeneration!: (gen: number) => void;
+      const pendingGenerationPromise = new Promise<number>((resolve) => {
+        resolveRecoveryGeneration = resolve;
+      });
+      mockGetRuntimeGeneration.mockImplementation(
+        () => pendingGenerationPromise,
+      );
+      mockReportMainUIReady.mockImplementation(
+        async (source, _ready, _gen, token) => {
+          callOrder.push(`report:${source}:${token}`);
+        },
+      );
+      mockRevokeMainUIReady.mockImplementation(async (_gen, token) => {
+        callOrder.push(`revoke:${token}`);
+      });
+      mockBeginInteractiveOperation.mockImplementation(
+        async (_gen, _source, sourceToken, opToken) => {
+          callOrder.push(`begin:${sourceToken}->${opToken}`);
+          return true;
+        },
+      );
+      mockEndInteractiveOperation.mockImplementation(async (_gen, opToken) => {
+        callOrder.push(`end:${opToken}`);
+        return true;
+      });
+
+      mockBootstrapNativeStorage.mockRejectedValueOnce(
+        new Error('Initial storage bootstrap failed'),
+      );
+      let rejectRepair!: (error: Error) => void;
+      mockCallNativeStorage.mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectRepair = reject;
+          }),
+      );
+
+      const FreshRoot1 = loadFreshNativeStorageBootstrapRoot();
+      const view1 = render(<FreshRoot1 />);
+      await flushMicrotasks();
+
+      // Positive layout while ErrorScreen generation lookup is still pending.
+      act(() => {
+        fireEvent.click(
+          screen.getByTestId('storage-recovery-interactive-trigger-layout'),
+        );
+      });
+      expect(mockReportMainUIReady).not.toHaveBeenCalled();
+
+      // Click Start Repair immediately; storage repair starts without waiting for generation.
+      act(() => {
+        fireEvent.click(
+          screen.getByTestId('recovery-error-screen-start-repair'),
+        );
+      });
+      expect(mockCallNativeStorage).toHaveBeenCalledTimes(1);
+      expect(
+        screen
+          .getByTestId('recovery-error-screen')
+          .getAttribute('data-repair-in-progress'),
+      ).toBe('true');
+      expect(mockBeginInteractiveOperation).not.toHaveBeenCalled();
+
+      act(() => {
+        jest.advanceTimersByTime(3000);
+      });
+
+      await act(async () => {
+        resolveRecoveryGeneration(42);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(mockReportMainUIReady).toHaveBeenCalledTimes(1);
+      expect(mockBeginInteractiveOperation).toHaveBeenCalledTimes(1);
+      const syntheticToken = mockReportMainUIReady.mock.calls[0][3];
+      const [opGen, opSource, opSourceToken, opToken, opDuration] =
+        mockBeginInteractiveOperation.mock.calls[0];
+      expect(opGen).toBe(42);
+      expect(opSource).toBe('NativeStorageBootstrapErrorScreen');
+      expect(opSourceToken).toBe(syntheticToken);
+      expect(opToken).toMatch(/^NativeStorageBootstrapErrorScreen#op/);
+      expect(opDuration).toBe(87_000);
+      expect(callOrder).toEqual([
+        `report:NativeStorageBootstrapErrorScreen:${syntheticToken}`,
+        `begin:${syntheticToken}->${opToken}`,
+      ]);
+
+      // Repair failure synchronously revokes synthetic token + ends op BEFORE restoring fresh readiness.
+      callOrder.length = 0;
+      await act(async () => {
+        rejectRepair(new OneKeyLocalError('repair failed'));
+        for (let i = 0; i < 8; i += 1) {
+          await Promise.resolve();
+        }
+      });
+      expect(mockReportMainUIReady).toHaveBeenCalledTimes(2);
+      const freshToken = mockReportMainUIReady.mock.calls[1][3];
+      expect(freshToken).not.toBe(syntheticToken);
+      expect(callOrder).toEqual([
+        `revoke:${syntheticToken}`,
+        `end:${opToken}`,
+        `report:NativeStorageBootstrapErrorScreen:${freshToken}`,
+      ]);
+      view1.unmount();
+
+      // 2. Fast repair failure before generation resolves does NOT dispatch a stale lease;
+      //    once generation resolves after controls return, it reports normal readiness only.
+      mockReportMainUIReady.mockClear();
+      mockRevokeMainUIReady.mockClear();
+      mockBeginInteractiveOperation.mockClear();
+      mockEndInteractiveOperation.mockClear();
+      mockGetRuntimeGeneration.mockReset();
+
+      let resolveFastGen!: (gen: number) => void;
+      const fastGenerationPromise = new Promise<number>((resolve) => {
+        resolveFastGen = resolve;
+      });
+      mockGetRuntimeGeneration.mockImplementation(() => fastGenerationPromise);
+      mockBootstrapNativeStorage.mockRejectedValueOnce(
+        new Error('Initial storage bootstrap failed 2'),
+      );
+      mockCallNativeStorage.mockRejectedValueOnce(
+        new OneKeyLocalError('fast repair failed'),
+      );
+
+      const FreshRoot2 = loadFreshNativeStorageBootstrapRoot();
+      const view2 = render(<FreshRoot2 />);
+      await flushMicrotasks();
+
+      act(() => {
+        fireEvent.click(
+          screen.getByTestId('storage-recovery-interactive-trigger-layout'),
+        );
+      });
+
+      await act(async () => {
+        fireEvent.click(
+          screen.getByTestId('recovery-error-screen-start-repair'),
+        );
+        for (let i = 0; i < 8; i += 1) {
+          await Promise.resolve();
+        }
+      });
+      expect(
+        screen
+          .getByTestId('recovery-error-screen')
+          .getAttribute('data-repair-in-progress'),
+      ).toBe('false');
+
+      await act(async () => {
+        resolveFastGen(42);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(mockBeginInteractiveOperation).not.toHaveBeenCalled();
+      expect(mockEndInteractiveOperation).not.toHaveBeenCalled();
+      expect(mockReportMainUIReady).toHaveBeenCalledTimes(1);
+      expect(mockReportMainUIReady).toHaveBeenCalledWith(
+        'NativeStorageBootstrapErrorScreen',
+        true,
+        42,
+        expect.stringMatching(/^NativeStorageBootstrapErrorScreen#/),
+      );
+      view2.unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

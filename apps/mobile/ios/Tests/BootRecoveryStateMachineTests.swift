@@ -281,6 +281,7 @@ struct BootRecoveryStateMachineTests {
     testActiveSceneConnectionPreflightWatchdogAndCrashAccounting()
     testInteractiveStartupOperationLeaseBoundsAndLifecycle()
     testSettledHealthyTokenFastExitRearmAndPendingPersistRegressions()
+    try testNonPurgeableDurableFallbackAndPartialUnavailableLedgerPreservation()
     print("BootRecoveryStateMachineTests: ALL \(checks) checks passed")
   }
 
@@ -1139,8 +1140,8 @@ struct BootRecoveryStateMachineTests {
       .appendingPathComponent(BootRecoveryKeys.stateDirectoryName, isDirectory: true)
       .appendingPathComponent(BootRecoveryKeys.stateFileName)
     let fallbackURL = tmpDir
-      .appendingPathComponent("Caches", isDirectory: true)
-      .appendingPathComponent(BootRecoveryKeys.stateDirectoryName, isDirectory: true)
+      .appendingPathComponent("Library", isDirectory: true)
+      .appendingPathComponent(BootRecoveryKeys.fallbackStateDirectoryName, isDirectory: true)
       .appendingPathComponent(BootRecoveryKeys.stateFileName)
     let store = BootRecoveryAtomicFileStore(
       fileURL: primaryURL,
@@ -1171,7 +1172,7 @@ struct BootRecoveryStateMachineTests {
     _ = sm1.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
     _ = sm1.onForegroundIntent()
     expect(FileManager.default.fileExists(atPath: primaryURL.path), "primary state-v2.json written atomically")
-    expect(FileManager.default.fileExists(atPath: fallbackURL.path), "Caches fallback state-v2.json written atomically")
+    expect(FileManager.default.fileExists(atPath: fallbackURL.path), "non-purgeable fallback state-v2.json written atomically")
     expect(
       defaults.object(forKey: BootRecoveryKeys.legacyFallbackStateDefaultsKey) == nil,
       "legacy UserDefaults v2 key purged on successful save and never rewritten"
@@ -1560,8 +1561,8 @@ struct BootRecoveryStateMachineTests {
       .appendingPathComponent("AppSupport", isDirectory: true)
       .appendingPathComponent(BootRecoveryKeys.stateDirectoryName, isDirectory: true)
     let tmpFallbackDir = tmpRoot
-      .appendingPathComponent("Caches", isDirectory: true)
-      .appendingPathComponent(BootRecoveryKeys.stateDirectoryName, isDirectory: true)
+      .appendingPathComponent("Library", isDirectory: true)
+      .appendingPathComponent(BootRecoveryKeys.fallbackStateDirectoryName, isDirectory: true)
     defer { try? FileManager.default.removeItem(at: tmpRoot) }
     let suiteName = "so.onekey.bootrecovery.backup.\(UUID().uuidString)"
     guard let defaults = UserDefaults(suiteName: suiteName) else {
@@ -1586,8 +1587,8 @@ struct BootRecoveryStateMachineTests {
     let fallbackFileValues = try fallbackURL.resourceValues(forKeys: [.isExcludedFromBackupKey])
     expect(dirValues.isExcludedFromBackup == true, "primary OneKeyBootRecovery directory excluded from backup")
     expect(fileValues.isExcludedFromBackup == true, "primary state-v2.json excluded from backup")
-    expect(fallbackDirValues.isExcludedFromBackup == true, "fallback Caches OneKeyBootRecovery directory excluded from backup")
-    expect(fallbackFileValues.isExcludedFromBackup == true, "fallback Caches state-v2.json excluded from backup")
+    expect(fallbackDirValues.isExcludedFromBackup == true, "fallback OneKeyBootRecoveryFallback directory excluded from backup")
+    expect(fallbackFileValues.isExcludedFromBackup == true, "fallback state-v2.json excluded from backup")
     expect(defaults.object(forKey: BootRecoveryKeys.legacyFallbackStateDefaultsKey) == nil, "no v2 state written to UserDefaults")
 
     // P3-3: failed initial persist leaves hasSyncedLegacyMirror == false until a persist succeeds.
@@ -8320,6 +8321,437 @@ struct BootRecoveryStateMachineTests {
       store.saveRecordShouldSucceed = true
       clock.advance(2.0)
       expect(sm.evaluateTimers() != .becameHealthy && !sm.isSettledHealthy(forGeneration: 1), "pending-persist: invalidated proof cannot settle healthy on retry")
+    }
+  }
+
+  private final class EmptySearchPathFileManager: FileManager {
+    override func urls(
+      for directory: FileManager.SearchPathDirectory,
+      in domainMask: FileManager.SearchPathDomainMask
+    ) -> [URL] {
+      []
+    }
+  }
+
+  // 69. 5012085122 + 5012085190 regressions:
+  //     - Default fallback URL lives in non-purgeable Library/OneKeyBootRecoveryFallback
+  //       (never Library/Caches or temporaryDirectory, even when FileManager search paths fail).
+  //     - Fallback-only Quick Fix persists durably with backup exclusion and executes deferred
+  //       OTA cleanup on relaunch; dual unwritable storage fails and rolls back recovery action.
+  //     - Partial save where either copy is unreadable (e.g. target chmod 0o000 under writable
+  //       parent dir) preserves both files without settlement, OTA cleanup, mirror sync, or
+  //       overwrites when unlocked, and executes Quick Fix once permissions recover.
+  private static func testNonPurgeableDurableFallbackAndPartialUnavailableLedgerPreservation() throws {
+    let fm = FileManager.default
+
+    // 1. Default URLs never point to Caches or temporaryDirectory, including when FileManager
+    //    directory lookup returns empty.
+    do {
+      let defaultPrimary = BootRecoveryAtomicFileStore.defaultFileURL().standardizedFileURL
+      let defaultFallback = BootRecoveryAtomicFileStore.defaultFallbackFileURL().standardizedFileURL
+      let cachesPath = fm.urls(for: .cachesDirectory, in: .userDomainMask).first?.standardizedFileURL.path ?? ""
+      let tmpPath = fm.temporaryDirectory.standardizedFileURL.path
+
+      expect(
+        defaultPrimary.deletingLastPathComponent().lastPathComponent == BootRecoveryKeys.stateDirectoryName,
+        "default-urls: primary directory is OneKeyBootRecovery"
+      )
+      expect(
+        defaultFallback.deletingLastPathComponent().lastPathComponent == BootRecoveryKeys.fallbackStateDirectoryName,
+        "default-urls: fallback directory is OneKeyBootRecoveryFallback"
+      )
+      expect(
+        defaultPrimary.deletingLastPathComponent().deletingLastPathComponent() !=
+          defaultFallback.deletingLastPathComponent().deletingLastPathComponent(),
+        "default-urls: fallback uses independent parent directory from primary"
+      )
+      expect(
+        cachesPath.isEmpty || !defaultFallback.path.hasPrefix(cachesPath),
+        "default-urls: fallback must not live under Library/Caches"
+      )
+      expect(
+        !defaultPrimary.path.hasPrefix(tmpPath) && !defaultFallback.path.hasPrefix(tmpPath),
+        "default-urls: default URLs must not live under temporaryDirectory"
+      )
+
+      let emptyFM = EmptySearchPathFileManager()
+      let homeLibrary = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        .appendingPathComponent("Library", isDirectory: true)
+        .standardizedFileURL
+      let lookupFallbackPrimary = BootRecoveryAtomicFileStore.defaultFileURL(fileManager: emptyFM).standardizedFileURL
+      let lookupFallbackSecondary = BootRecoveryAtomicFileStore.defaultFallbackFileURL(fileManager: emptyFM).standardizedFileURL
+      expect(
+        !lookupFallbackPrimary.path.hasPrefix(tmpPath) && !lookupFallbackSecondary.path.hasPrefix(tmpPath),
+        "default-urls-empty-lookup: never degrades to temporaryDirectory"
+      )
+      expect(
+        lookupFallbackPrimary.path.hasPrefix(homeLibrary.appendingPathComponent("Application Support", isDirectory: true).path),
+        "default-urls-empty-lookup: primary falls back under NSHomeDirectory/Library/Application Support"
+      )
+      expect(
+        lookupFallbackSecondary.path.hasPrefix(homeLibrary.appendingPathComponent(BootRecoveryKeys.fallbackStateDirectoryName, isDirectory: true).path),
+        "default-urls-empty-lookup: fallback falls back under NSHomeDirectory/Library/OneKeyBootRecoveryFallback"
+      )
+    }
+
+    // 2. Fallback-only durable Quick Fix (primary blocked, non-purgeable fallback writable)
+    //    sets backup exclusion on fallback dir/file and executes deferred OTA cleanup on relaunch.
+    do {
+      let tempRoot = fm.temporaryDirectory.appendingPathComponent(
+        "boot-recovery-fallback-quickfix-\(UUID().uuidString)",
+        isDirectory: true
+      )
+      try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+      defer { try? fm.removeItem(at: tempRoot) }
+
+      let suiteName = "so.onekey.bootrecovery.fallback-qf.\(UUID().uuidString)"
+      guard let defaults = UserDefaults(suiteName: suiteName) else {
+        preconditionFailure("Unable to create isolated UserDefaults suite")
+      }
+      defer { defaults.removePersistentDomain(forName: suiteName) }
+
+      let blockedPrimaryDir = tempRoot.appendingPathComponent("BlockedPrimary")
+      try Data("blocker".utf8).write(to: blockedPrimaryDir)
+      let primaryURL = blockedPrimaryDir.appendingPathComponent(BootRecoveryKeys.stateFileName)
+      let fallbackDir = tempRoot
+        .appendingPathComponent("Library", isDirectory: true)
+        .appendingPathComponent(BootRecoveryKeys.fallbackStateDirectoryName, isDirectory: true)
+      let fallbackURL = fallbackDir.appendingPathComponent(BootRecoveryKeys.stateFileName)
+
+      let store = BootRecoveryAtomicFileStore(
+        fileURL: primaryURL,
+        fallbackFileURL: fallbackURL,
+        defaults: defaults
+      )
+      let clock = FakeClock()
+      let ota1 = MockOtaAdapter()
+      let sm1 = makeMachine(persistence: store, ota: ota1, clock: clock)
+      _ = sm1.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm1.onRequestForcedRecovery(source: "test_fallback_qf")
+      expect(sm1.onRecoveryUserAction(.autoRepair), "fallback-only-qf: autoRepair succeeds via non-purgeable fallback")
+
+      let fallbackDirValues = try fallbackDir.resourceValues(forKeys: [.isExcludedFromBackupKey])
+      let fallbackFileValues = try fallbackURL.resourceValues(forKeys: [.isExcludedFromBackupKey])
+      expect(fallbackDirValues.isExcludedFromBackup == true, "fallback-only-qf: fallback dir excluded from backup")
+      expect(fallbackFileValues.isExcludedFromBackup == true, "fallback-only-qf: fallback file excluded from backup")
+      expect(defaults.object(forKey: BootRecoveryKeys.legacyFallbackStateDefaultsKey) == nil, "fallback-only-qf: no UserDefaults v2 write")
+
+      // Next cold launch reads durable fallback record and runs deferred Quick Fix OTA cleanup.
+      let ota2 = MockOtaAdapter()
+      let sm2 = makeMachine(persistence: store, ota: ota2, clock: clock)
+      let launch2 = sm2.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      expect(!launch2.shouldLatchRecoveryGate, "fallback-only-qf: relaunch does not latch recovery after cleanup")
+      expect(ota2.deferredCleanupCalls == 1, "fallback-only-qf: relaunch executes deferred OTA cleanup")
+
+      // Dual unwritable (primary blocked + fallback dir read-only): recovery action fails and rolls back.
+      try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: fallbackDir.path)
+      defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fallbackDir.path) }
+      defaults.removeObject(forKey: BootRecoveryKeys.recoveryAction)
+      let sm3 = makeMachine(persistence: store, clock: clock)
+      _ = sm3.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      expect(!sm3.onRecoveryUserAction(.autoRepair), "dual-unwritable-qf: autoRepair fails when both primary and fallback fail")
+      expect(!sm3.recoveryCompletedAwaitingRestart, "dual-unwritable-qf: awaitingRestart rolled back")
+      expect(defaults.string(forKey: BootRecoveryKeys.recoveryAction) == nil, "dual-unwritable-qf: recoveryAction rolled back")
+
+      // Fallback backup-exclusion failure must fail closed (both record & harness provenance)
+      // rather than treating an un-excluded fallback write as durable.
+      let unexcludedFallbackDir = tempRoot
+        .appendingPathComponent("UnexcludedFallback", isDirectory: true)
+        .appendingPathComponent(BootRecoveryKeys.fallbackStateDirectoryName, isDirectory: true)
+      let unexcludedFallbackURL = unexcludedFallbackDir.appendingPathComponent(BootRecoveryKeys.stateFileName)
+      let unexcludedProvenanceFallbackURL = unexcludedFallbackDir.appendingPathComponent("fallback-harness-provenance-v1.json")
+      let backupFailStore = BootRecoveryAtomicFileStore(
+        fileURL: primaryURL,
+        fallbackFileURL: unexcludedFallbackURL,
+        defaults: defaults,
+        excludeFromBackup: { _ in
+          throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError)
+        }
+      )
+      let smBackupFail = makeMachine(persistence: backupFailStore, clock: clock)
+      _ = smBackupFail.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      expect(
+        !smBackupFail.onRecoveryUserAction(.autoRepair),
+        "fallback-backup-excl-fail: autoRepair fails closed when fallback parent cannot be excluded from backup"
+      )
+      expect(
+        !fm.fileExists(atPath: unexcludedFallbackURL.path),
+        "fallback-backup-excl-fail: state-v2.json not written when parent backup exclusion fails"
+      )
+      let provenance = BootRecoveryHarnessProvenanceRecord(
+        productionLaunchToken: "prod-token-backup-excl",
+        capturedCrashEvidence: .noNativeCrash,
+        isFinalized: true,
+        updatedAtEpochMs: clock.epochMs
+      )
+      expect(
+        !backupFailStore.saveHarnessProvenance(provenance),
+        "fallback-backup-excl-fail: harness provenance fails closed when fallback parent cannot be excluded from backup"
+      )
+      expect(
+        !fm.fileExists(atPath: unexcludedProvenanceFallbackURL.path),
+        "fallback-backup-excl-fail: fallback provenance file not written when parent backup exclusion fails"
+      )
+
+      // Harness provenance succeeds via non-purgeable fallback when primary is blocked and
+      // excludes fallback provenance directory & file from backup.
+      let provFallbackDir = tempRoot
+        .appendingPathComponent("ProvFallback", isDirectory: true)
+        .appendingPathComponent(BootRecoveryKeys.fallbackStateDirectoryName, isDirectory: true)
+      let provFallbackURL = provFallbackDir.appendingPathComponent(BootRecoveryKeys.stateFileName)
+      let provFallbackFileURL = provFallbackDir.appendingPathComponent("fallback-harness-provenance-v1.json")
+      let provStore = BootRecoveryAtomicFileStore(
+        fileURL: primaryURL,
+        fallbackFileURL: provFallbackURL,
+        defaults: defaults
+      )
+      expect(provStore.saveHarnessProvenance(provenance), "fallback-provenance: succeeds via non-purgeable fallback")
+      expect(provStore.loadHarnessProvenance() == provenance, "fallback-provenance: round-trips from fallback")
+      let provDirValues = try provFallbackDir.resourceValues(forKeys: [.isExcludedFromBackupKey])
+      let provFileValues = try provFallbackFileURL.resourceValues(forKeys: [.isExcludedFromBackupKey])
+      expect(provDirValues.isExcludedFromBackup == true, "fallback-provenance: fallback dir excluded from backup")
+      expect(provFileValues.isExcludedFromBackup == true, "fallback-provenance: fallback file excluded from backup")
+    }
+
+    // 3. Partial save + unreadable newer copy (target chmod 0o000 under writable parent dir)
+    //    while unlocked: MUST preserve both copies without settlement, OTA cleanup, mirror sync,
+    //    or overwrites, and execute original Quick Fix once permissions recover.
+    if geteuid() != 0 {
+      func verifyPartialUnavailablePreservesNewerQuickFix(makePrimaryNewerAndUnreadable: Bool) throws {
+        let label = makePrimaryNewerAndUnreadable ? "primary-unreadable" : "fallback-unreadable"
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent(
+          "boot-recovery-partial-unavail-\(label)-\(UUID().uuidString)",
+          isDirectory: true
+        )
+        try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let suiteName = "so.onekey.bootrecovery.partial.\(label).\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+          preconditionFailure("Unable to create isolated UserDefaults suite")
+        }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let primaryURL = tempRoot
+          .appendingPathComponent("AppSupport", isDirectory: true)
+          .appendingPathComponent(BootRecoveryKeys.stateDirectoryName, isDirectory: true)
+          .appendingPathComponent(BootRecoveryKeys.stateFileName)
+        let fallbackURL = tempRoot
+          .appendingPathComponent("Library", isDirectory: true)
+          .appendingPathComponent(BootRecoveryKeys.fallbackStateDirectoryName, isDirectory: true)
+          .appendingPathComponent(BootRecoveryKeys.stateFileName)
+        let store = BootRecoveryAtomicFileStore(
+          fileURL: primaryURL,
+          fallbackFileURL: fallbackURL,
+          defaults: defaults
+        )
+
+        let olderRecord = BootRecoveryRecord(
+          recordRevision: 5,
+          launchToken: "prev-older",
+          nativeAppVersion: builtinId.nativeAppVersion,
+          nativeBuildNumber: builtinId.nativeBuildNumber,
+          bundleIdentity: builtinId.bundleIdentity,
+          phase: .healthy,
+          confirmedFailureCount: 0,
+          attemptSettled: true,
+          forcedRecovery: false,
+          lastOutcome: .settledHealthy,
+          lastUpdatedAtEpochMs: 1_766_300_000_000
+        )
+        expect(store.saveRecord(olderRecord), "\(label): seed dual older record")
+
+        let newerQuickFixRecord = BootRecoveryRecord(
+          recordRevision: 6,
+          launchToken: "prev-quickfix",
+          nativeAppVersion: builtinId.nativeAppVersion,
+          nativeBuildNumber: builtinId.nativeBuildNumber,
+          bundleIdentity: builtinId.bundleIdentity,
+          phase: .interrupted,
+          confirmedFailureCount: 0,
+          attemptSettled: true,
+          forcedRecovery: false,
+          lastOutcome: .userAutoRepair,
+          lastUpdatedAtEpochMs: 1_766_300_005_000
+        )
+        let newerURL = makePrimaryNewerAndUnreadable ? primaryURL : fallbackURL
+        let olderURL = makePrimaryNewerAndUnreadable ? fallbackURL : primaryURL
+        try JSONEncoder().encode(newerQuickFixRecord).write(to: newerURL, options: [.atomic])
+
+        // Make ONLY the newer target file unreadable while its parent dir stays writable (0o755).
+        // Under the buggy code, atomic rename into the writable parent dir overwrites newerURL!
+        try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: newerURL.path)
+        defer { try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: newerURL.path) }
+
+        let clock = FakeClock()
+        let otaDuringUnreadable = MockOtaAdapter()
+        let smUnreadable = makeMachine(persistence: store, ota: otaDuringUnreadable, clock: clock)
+
+        // Pre-first-unlock (locked) still defers.
+        expect(
+          smUnreadable.shouldDeferLaunchForProtectedData(isProtectedDataAvailable: false),
+          "\(label): BFU still defers when one copy is unavailable"
+        )
+
+        // Unlocked launch must NOT settle from older readable copy, run OTA cleanup, sync mirror, or write.
+        defaults.set(99, forKey: BootRecoveryKeys.consecutiveBootFailCount)
+        let launchUnreadable = smUnreadable.onProcessLaunch(
+          identity: builtinId,
+          crashEvidence: .noNativeCrash,
+          isHarnessMode: false,
+          isProtectedDataAvailable: true
+        )
+        expect(!launchUnreadable.deferredForProtectedData, "\(label): unlocked does not defer")
+        expect(!launchUnreadable.shouldLatchRecoveryGate, "\(label): unlocked proceeds normally")
+        expect(otaDuringUnreadable.deferredCleanupCalls == 0, "\(label): no OTA cleanup while freshness undecidable")
+        expect(!smUnreadable.hasSyncedLegacyMirror, "\(label): does not sync legacy mirror")
+        expect(
+          defaults.integer(forKey: BootRecoveryKeys.consecutiveBootFailCount) == 99,
+          "\(label): legacy mirror untouched on disk"
+        )
+
+        // Lifecycle transitions, UI readiness (>5s), active hang (>25s), and legacy markBootSuccess
+        // must NOT arm in-memory watchdog/healthy-persist retries, mutate phase/count, or overwrite disk/mirror.
+        smUnreadable.onHostStarted(identity: builtinId)
+        smUnreadable.onBackgroundRuntimeReady(source: "main_storage_bootstrap", generation: 1)
+        smUnreadable.onBackgroundRuntimeReady(source: "background_entry", generation: 1)
+        expect(smUnreadable.onForegroundIntent() == .proceedNormal, "\(label): foregroundIntent proceeds normally")
+        expect(
+          smUnreadable.onForegroundActive(hasValidLayoutSurface: true) == .proceedNormal,
+          "\(label): foregroundActive proceeds normally"
+        )
+        expect(
+          !smUnreadable.onMainUIReady(
+            generation: smUnreadable.runtimeGeneration,
+            hasJSLayout: true,
+            hasNativeWindowSurface: true,
+            source: "BasicPage",
+            sourceToken: "BasicPage#unreadable"
+          ),
+          "\(label): onMainUIReady returns false while unreadable launch suppresses watchdog"
+        )
+        expect(
+          !smUnreadable.onLegacyMarkBootSuccessObserved(hasValidLayoutSurface: true),
+          "\(label): legacy markBootSuccess no-ops without mirror sync"
+        )
+        expect(!smUnreadable.needsNativeWindowSurfaceRecheck, "\(label): no native surface recheck timer")
+
+        // Past >5s healthy stability window: no challenge, no pending healthy persist retry, stays .idle.
+        clock.advance(6.0)
+        expect(smUnreadable.evaluateTimers() == .idle, "\(label): >5s evaluateTimers stays .idle")
+        expect(smUnreadable.pendingStabilityChallenge == nil, "\(label): >5s no stability challenge")
+        expect(
+          smUnreadable.currentRecord.phase == .initializing && smUnreadable.currentRecord.confirmedFailureCount == 0,
+          "\(label): >5s phase/count unchanged in memory"
+        )
+
+        // Past >25s foreground hang window (total 36s): no foregroundHang, no recovery, stays .idle.
+        clock.advance(30.0)
+        expect(smUnreadable.evaluateTimers() == .idle, "\(label): >25s evaluateTimers stays .idle without hang")
+        expect(
+          smUnreadable.currentRecord.phase == .initializing &&
+            smUnreadable.currentRecord.confirmedFailureCount == 0 &&
+            !smUnreadable.shouldHoldRecoveryWindow,
+          "\(label): >25s no in-memory hang or recovery window"
+        )
+
+        smUnreadable.onWillResignActive()
+        smUnreadable.onDidEnterBackground()
+        expect(
+          smUnreadable.onForegroundActive(hasValidLayoutSurface: true) == .proceedNormal,
+          "\(label): re-foreground after background still proceeds normally without recovery"
+        )
+        expect(
+          defaults.integer(forKey: BootRecoveryKeys.consecutiveBootFailCount) == 99,
+          "\(label): legacy mirror still untouched after >5s/>25s lifecycle transitions"
+        )
+
+        // Older readable copy must remain untouched at rev=5.
+        let olderAfter = try JSONDecoder().decode(BootRecoveryRecord.self, from: Data(contentsOf: olderURL))
+        expect(
+          olderAfter.recordRevision == 5 && olderAfter.lastOutcome == .settledHealthy,
+          "\(label): older readable copy untouched on disk"
+        )
+
+        // If BOTH copies become unreadable on a subsequent launch, both stay preserved too.
+        try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: olderURL.path)
+        let smBothUnreadable = makeMachine(persistence: store, clock: clock)
+        let launchBoth = smBothUnreadable.onProcessLaunch(
+          identity: builtinId,
+          crashEvidence: .noNativeCrash,
+          isHarnessMode: false,
+          isProtectedDataAvailable: true
+        )
+        expect(!launchBoth.deferredForProtectedData && !launchBoth.shouldLatchRecoveryGate, "\(label): both unreadable still proceeds")
+        smBothUnreadable.onHostStarted(identity: builtinId)
+        _ = smBothUnreadable.onForegroundActive(hasValidLayoutSurface: true)
+        smBothUnreadable.onDidEnterBackground()
+
+        // Restore permissions on both copies -> original rev=6 Quick Fix must still be intact
+        // and relaunch must execute deferred OTA cleanup via real OTA adapter mock.
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: newerURL.path)
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: olderURL.path)
+
+        let newerRecovered = try JSONDecoder().decode(BootRecoveryRecord.self, from: Data(contentsOf: newerURL))
+        expect(
+          newerRecovered.recordRevision == 6 && newerRecovered.lastOutcome == .userAutoRepair,
+          "\(label): newer Quick Fix record survived uncorrupted and un-overwritten"
+        )
+
+        let otaRecovered = MockOtaAdapter()
+        let smRecovered = makeMachine(persistence: store, ota: otaRecovered, clock: clock)
+        let launchRecovered = smRecovered.onProcessLaunch(
+          identity: builtinId,
+          crashEvidence: .noNativeCrash,
+          isHarnessMode: false,
+          isProtectedDataAvailable: true
+        )
+        expect(!launchRecovered.shouldLatchRecoveryGate, "\(label): recovered relaunch completes normally")
+        expect(otaRecovered.deferredCleanupCalls == 1, "\(label): recovered relaunch runs Quick Fix OTA cleanup")
+      }
+
+      try verifyPartialUnavailablePreservesNewerQuickFix(makePrimaryNewerAndUnreadable: true)
+      try verifyPartialUnavailablePreservesNewerQuickFix(makePrimaryNewerAndUnreadable: false)
+    }
+
+    // 4. Missing or corrupt copy + readable copy still selects the readable copy normally.
+    do {
+      let tempRoot = fm.temporaryDirectory.appendingPathComponent(
+        "boot-recovery-missing-corrupt-\(UUID().uuidString)",
+        isDirectory: true
+      )
+      try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+      defer { try? fm.removeItem(at: tempRoot) }
+
+      let primaryURL = tempRoot.appendingPathComponent("primary/state-v2.json")
+      let fallbackURL = tempRoot.appendingPathComponent("fallback/state-v2.json")
+      let store = BootRecoveryAtomicFileStore(fileURL: primaryURL, fallbackFileURL: fallbackURL)
+      let quickFixRec = BootRecoveryRecord(
+        recordRevision: 7,
+        launchToken: "qf-corrupt-other",
+        nativeAppVersion: builtinId.nativeAppVersion,
+        nativeBuildNumber: builtinId.nativeBuildNumber,
+        bundleIdentity: builtinId.bundleIdentity,
+        phase: .interrupted,
+        confirmedFailureCount: 0,
+        attemptSettled: true,
+        forcedRecovery: false,
+        lastOutcome: .userAutoRepair,
+        lastUpdatedAtEpochMs: 1_766_300_010_000
+      )
+      expect(store.saveRecord(quickFixRec), "missing-corrupt: seed dual record")
+      try Data("{corrupt-json".utf8).write(to: primaryURL, options: [.atomic])
+      let otaCorrupt = MockOtaAdapter()
+      let smCorrupt = makeMachine(persistence: store, ota: otaCorrupt, clock: FakeClock())
+      _ = smCorrupt.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      expect(otaCorrupt.deferredCleanupCalls == 1, "missing-corrupt: corrupt primary still uses readable fallback")
+
+      expect(store.saveRecord(quickFixRec), "missing-corrupt: re-seed dual record")
+      try fm.removeItem(at: fallbackURL)
+      let otaMissing = MockOtaAdapter()
+      let smMissing = makeMachine(persistence: store, ota: otaMissing, clock: FakeClock())
+      _ = smMissing.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      expect(otaMissing.deferredCleanupCalls == 1, "missing-corrupt: missing fallback still uses readable primary")
     }
   }
 }

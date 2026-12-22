@@ -669,10 +669,10 @@ extension BootRecoveryOtaRollbackAdapter {
   }
 }
 
-/// Atomic file-backed persistence with a backup-excluded Library/Caches fallback file
-/// and freshest-record selection. Never writes or reads v2 state from UserDefaults so
-/// iOS device backups cannot restore stale v2 ledgers and failed saves leave both
-/// existing on-disk records untouched.
+/// Atomic file-backed persistence with a non-purgeable, backup-excluded
+/// `Library/OneKeyBootRecoveryFallback` fallback file and freshest-record selection.
+/// Never writes or reads v2 state from UserDefaults so iOS device backups cannot restore
+/// stale v2 ledgers and failed saves leave both existing on-disk records untouched.
 final class BootRecoveryAtomicFileStore: BootRecoveryPersistence {
   private let fileURL: URL
   private let fallbackFileURL: URL
@@ -680,15 +680,23 @@ final class BootRecoveryAtomicFileStore: BootRecoveryPersistence {
   private let harnessProvenanceFallbackFileURL: URL
   private let defaults: UserDefaults
   private let legacyFallbackDefaultsKey: String
+  private let excludeFromBackup: (inout URL) throws -> Void
   private let log: (String) -> Void
   private let encoder: JSONEncoder
   private let decoder: JSONDecoder
+
+  static func defaultExcludeFromBackup(_ url: inout URL) throws {
+    var excludeBackup = URLResourceValues()
+    excludeBackup.isExcludedFromBackup = true
+    try url.setResourceValues(excludeBackup)
+  }
 
   init(
     fileURL: URL,
     fallbackFileURL: URL? = nil,
     defaults: UserDefaults = .standard,
     legacyFallbackDefaultsKey: String = BootRecoveryKeys.legacyFallbackStateDefaultsKey,
+    excludeFromBackup: @escaping (inout URL) throws -> Void = BootRecoveryAtomicFileStore.defaultExcludeFromBackup,
     log: @escaping (String) -> Void = { _ in }
   ) {
     self.fileURL = fileURL
@@ -706,6 +714,7 @@ final class BootRecoveryAtomicFileStore: BootRecoveryPersistence {
       .appendingPathComponent("fallback-harness-provenance-v1.json", isDirectory: false)
     self.defaults = defaults
     self.legacyFallbackDefaultsKey = legacyFallbackDefaultsKey
+    self.excludeFromBackup = excludeFromBackup
     self.log = log
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
@@ -713,21 +722,28 @@ final class BootRecoveryAtomicFileStore: BootRecoveryPersistence {
     self.decoder = JSONDecoder()
   }
 
+  private static func nonPurgeableLibraryBaseURL(fileManager: FileManager) -> URL {
+    if let libraryURL = fileManager.urls(for: .libraryDirectory, in: .userDomainMask).first {
+      return libraryURL
+    }
+    return URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+      .appendingPathComponent("Library", isDirectory: true)
+  }
+
   static func defaultFileURL(fileManager: FileManager = .default) -> URL {
     let baseDir =
       fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-      ?? fileManager.temporaryDirectory
+      ?? nonPurgeableLibraryBaseURL(fileManager: fileManager)
+        .appendingPathComponent("Application Support", isDirectory: true)
     return baseDir
       .appendingPathComponent(BootRecoveryKeys.stateDirectoryName, isDirectory: true)
       .appendingPathComponent(BootRecoveryKeys.stateFileName, isDirectory: false)
   }
 
   static func defaultFallbackFileURL(fileManager: FileManager = .default) -> URL {
-    let baseDir =
-      fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first
-      ?? fileManager.temporaryDirectory
+    let baseDir = nonPurgeableLibraryBaseURL(fileManager: fileManager)
     return baseDir
-      .appendingPathComponent(BootRecoveryKeys.stateDirectoryName, isDirectory: true)
+      .appendingPathComponent(BootRecoveryKeys.fallbackStateDirectoryName, isDirectory: true)
       .appendingPathComponent(BootRecoveryKeys.stateFileName, isDirectory: false)
   }
 
@@ -816,7 +832,7 @@ final class BootRecoveryAtomicFileStore: BootRecoveryPersistence {
   private func writeAtomicRecord(
     _ data: Data,
     to url: URL,
-    requireBackupExclusion: Bool
+    copyLabel: String
   ) -> Bool {
     let fm = FileManager.default
     var parentDir = url.deletingLastPathComponent()
@@ -839,17 +855,11 @@ final class BootRecoveryAtomicFileStore: BootRecoveryPersistence {
         )
         #endif
       }
-      var excludeBackup = URLResourceValues()
-      excludeBackup.isExcludedFromBackup = true
-      if requireBackupExclusion {
-        do {
-          try parentDir.setResourceValues(excludeBackup)
-        } catch {
-          log("atomic_store_primary_backup_exclusion_failed: stage=parent_dir")
-          return false
-        }
-      } else {
-        try? parentDir.setResourceValues(excludeBackup)
+      do {
+        try excludeFromBackup(&parentDir)
+      } catch {
+        log("atomic_store_backup_exclusion_failed: copy=\(copyLabel) stage=parent_dir")
+        return false
       }
       #if os(iOS)
       try data.write(
@@ -860,16 +870,12 @@ final class BootRecoveryAtomicFileStore: BootRecoveryPersistence {
       try data.write(to: url, options: [.atomic])
       #endif
       var fileURLForBackup = url
-      if requireBackupExclusion {
-        do {
-          try fileURLForBackup.setResourceValues(excludeBackup)
-        } catch {
-          // parentDir is already excluded from backup (covering children) and the atomic write
-          // already succeeded; log diagnostics without reporting a false write failure.
-          log("atomic_store_primary_backup_exclusion_failed: stage=file")
-        }
-      } else {
-        try? fileURLForBackup.setResourceValues(excludeBackup)
+      do {
+        try excludeFromBackup(&fileURLForBackup)
+      } catch {
+        // parentDir is already excluded from backup (covering children) and the atomic write
+        // already succeeded; log diagnostics without reporting a false write failure.
+        log("atomic_store_backup_exclusion_failed: copy=\(copyLabel) stage=file")
       }
       if let handle = try? FileHandle(forReadingFrom: url) {
         _ = fsync(handle.fileDescriptor)
@@ -909,8 +915,8 @@ final class BootRecoveryAtomicFileStore: BootRecoveryPersistence {
     guard let data = try? encoder.encode(record) else {
       return false
     }
-    let primaryPersisted = writeAtomicRecord(data, to: fileURL, requireBackupExclusion: true)
-    let fallbackPersisted = writeAtomicRecord(data, to: fallbackFileURL, requireBackupExclusion: false)
+    let primaryPersisted = writeAtomicRecord(data, to: fileURL, copyLabel: "primary")
+    let fallbackPersisted = writeAtomicRecord(data, to: fallbackFileURL, copyLabel: "fallback")
     if (primaryPersisted || fallbackPersisted) && defaults.object(forKey: legacyFallbackDefaultsKey) != nil {
       defaults.removeObject(forKey: legacyFallbackDefaultsKey)
       defaults.synchronize()
@@ -952,12 +958,12 @@ final class BootRecoveryAtomicFileStore: BootRecoveryPersistence {
     let primaryPersisted = writeAtomicRecord(
       data,
       to: harnessProvenanceFileURL,
-      requireBackupExclusion: true
+      copyLabel: "provenance_primary"
     )
     let fallbackPersisted = writeAtomicRecord(
       data,
       to: harnessProvenanceFallbackFileURL,
-      requireBackupExclusion: false
+      copyLabel: "provenance_fallback"
     )
     return primaryPersisted || fallbackPersisted
   }
@@ -1101,6 +1107,7 @@ final class BootRecoveryStateMachine {
   var needsNativeWindowSurfaceRecheck: Bool {
     !isHarnessMode
       && !isDeferredForProtectedData
+      && !suppressLedgerWritesForUnreadableLaunch
       && !recoveryGateLatched
       && !recoveryCompletedAwaitingRestart
       && isForegroundActive
@@ -1434,40 +1441,39 @@ final class BootRecoveryStateMachine {
     case .missing, .corrupt:
       previous = nil
     case .unavailable(let fallbackReadable):
-      if let fallbackReadable {
-        previous = fallbackReadable
-        log("launch read_warning: one_ledger_copy_unavailable_using_readable_fallback")
-      } else {
-        // Device is already unlocked (`isProtectedDataAvailable == true`), so waiting for an
-        // unlock notification would stall forever. Preserve the existing unreadable ledger on
-        // disk (never overwrite it with a fresh count=0 record) and allow launch to proceed.
-        suppressLedgerWritesForUnreadableLaunch = true
-        let identity = resolveIdentity()
-        self.currentIdentity = identity
-        recoveryGateLatched = false
-        recoveryGateResolved = true
-        currentRecord = BootRecoveryRecord(
-          schemaVersion: BootRecoveryRecord.currentSchemaVersion,
-          recordRevision: 0,
-          launchToken: launchToken,
-          nativeAppVersion: identity.nativeAppVersion,
-          nativeBuildNumber: identity.nativeBuildNumber,
-          bundleIdentity: identity.bundleIdentity,
-          phase: .initializing,
-          confirmedFailureCount: 0,
-          attemptSettled: false,
-          forcedRecovery: false,
-          lastOutcome: .none,
-          lastUpdatedAtEpochMs: nowMs
-        )
-        log("launch read_error: ledger_unavailable_while_unlocked preserving_existing_ledger")
-        return BootRecoveryLaunchResult(
-          record: currentRecord,
-          shouldLatchRecoveryGate: false,
-          rolledBackOtaBundleVersion: nil,
-          deferredForProtectedData: false
-        )
-      }
+      // Device is already unlocked (`isProtectedDataAvailable == true`), so waiting for an
+      // unlock notification would stall forever. Even if the other ledger copy is readable,
+      // the unavailable copy may hold a newer Quick Fix or failure record after a partial save,
+      // so freshness cannot be determined. Preserve both files on disk without settlement,
+      // OTA cleanup, legacy mirror sync, or writes, and allow launch to proceed.
+      suppressLedgerWritesForUnreadableLaunch = true
+      let identity = resolveIdentity()
+      self.currentIdentity = identity
+      recoveryGateLatched = false
+      recoveryGateResolved = true
+      currentRecord = BootRecoveryRecord(
+        schemaVersion: BootRecoveryRecord.currentSchemaVersion,
+        recordRevision: 0,
+        launchToken: launchToken,
+        nativeAppVersion: identity.nativeAppVersion,
+        nativeBuildNumber: identity.nativeBuildNumber,
+        bundleIdentity: identity.bundleIdentity,
+        phase: .initializing,
+        confirmedFailureCount: 0,
+        attemptSettled: false,
+        forcedRecovery: false,
+        lastOutcome: .none,
+        lastUpdatedAtEpochMs: nowMs
+      )
+      log(
+        "launch read_error: ledger_unavailable_while_unlocked preserving_existing_ledger readable_copy_present=\(fallbackReadable != nil)"
+      )
+      return BootRecoveryLaunchResult(
+        record: currentRecord,
+        shouldLatchRecoveryGate: false,
+        rolledBackOtaBundleVersion: nil,
+        deferredForProtectedData: false
+      )
     }
 
     let harnessProvenance: BootRecoveryHarnessProvenanceRecord?
@@ -1918,6 +1924,7 @@ final class BootRecoveryStateMachine {
     guard
       !isHarnessMode,
       !isDeferredForProtectedData,
+      !suppressLedgerWritesForUnreadableLaunch,
       !recoveryGateLatched,
       !recoveryCompletedAwaitingRestart,
       currentRecord.phase != .recoveryShown
@@ -1963,6 +1970,7 @@ final class BootRecoveryStateMachine {
     guard
       !isHarnessMode,
       !isDeferredForProtectedData,
+      !suppressLedgerWritesForUnreadableLaunch,
       !recoveryGateLatched,
       !recoveryCompletedAwaitingRestart,
       currentRecord.phase != .recoveryShown
@@ -2032,7 +2040,7 @@ final class BootRecoveryStateMachine {
   ///   rejects stale/delayed callbacks from replaced runtimes.
   /// - Never clears failures and never alters foreground/healthy/recovery phases.
   func onBackgroundRuntimeReady(source: String, generation: Int? = nil) {
-    guard !isHarnessMode, !recoveryGateLatched, !recoveryCompletedAwaitingRestart else {
+    guard !isHarnessMode, !suppressLedgerWritesForUnreadableLaunch, !recoveryGateLatched, !recoveryCompletedAwaitingRestart else {
       log("runtime_ready ignored: harness=\(isHarnessMode) gate=\(recoveryGateLatched) awaitingRestart=\(recoveryCompletedAwaitingRestart) source=\(source)")
       return
     }
@@ -2102,7 +2110,7 @@ final class BootRecoveryStateMachine {
   /// `.initializing` so a synchronous captured fatal counts as an early crash, while normal/unknown
   /// exits remain neutral (+0).
   func onBeginSceneSurfaceInitialization() {
-    guard !isHarnessMode, !recoveryGateLatched, !recoveryCompletedAwaitingRestart else { return }
+    guard !isHarnessMode, !suppressLedgerWritesForUnreadableLaunch, !recoveryGateLatched, !recoveryCompletedAwaitingRestart else { return }
     guard currentRecord.phase == .backgroundReady || currentRecord.phase == .initializing else {
       return
     }
@@ -2125,7 +2133,7 @@ final class BootRecoveryStateMachine {
   /// and required core runtime checkpoints are ready, transitions to `.backgroundReady` and
   /// persists once.
   func onEndSceneSurfaceInitialization() {
-    guard !isHarnessMode else { return }
+    guard !isHarnessMode, !suppressLedgerWritesForUnreadableLaunch else { return }
     guard isSceneSurfaceInitInProgress else { return }
     isSceneSurfaceInitInProgress = false
     guard !recoveryGateLatched, !recoveryCompletedAwaitingRestart else { return }
@@ -2157,7 +2165,7 @@ final class BootRecoveryStateMachine {
   }
 
   private func handleForegroundIntent(enteringActive: Bool) -> BootRecoveryForegroundResolution {
-    if isHarnessMode || isDeferredForProtectedData {
+    if isHarnessMode || isDeferredForProtectedData || suppressLedgerWritesForUnreadableLaunch {
       return .proceedNormal
     }
 
@@ -2239,7 +2247,7 @@ final class BootRecoveryStateMachine {
   /// resumes monotonic active hang accounting, and starts the stability window if UI is ready.
   @discardableResult
   func onForegroundActive(hasValidLayoutSurface: Bool) -> BootRecoveryForegroundResolution {
-    if isDeferredForProtectedData {
+    if isDeferredForProtectedData || suppressLedgerWritesForUnreadableLaunch {
       return .proceedNormal
     }
     let resolution = handleForegroundIntent(enteringActive: true)
@@ -2350,7 +2358,7 @@ final class BootRecoveryStateMachine {
   /// Called on `sceneWillResignActive`. Pauses monotonic hang timing and resets the
   /// stability window without creating a new attempt or marking `.interrupted`.
   func onWillResignActive() {
-    guard !isDeferredForProtectedData else {
+    guard !isDeferredForProtectedData, !suppressLedgerWritesForUnreadableLaunch else {
       return
     }
     pauseActiveForeground(persistInactiveMarker: true)
@@ -2361,7 +2369,7 @@ final class BootRecoveryStateMachine {
   ///   (preserving prior failure count without incrementing or clearing).
   /// - If `foregroundHang`, preserves the recorded hang failure!
   func onDidEnterBackground() {
-    guard !isDeferredForProtectedData else {
+    guard !isDeferredForProtectedData, !suppressLedgerWritesForUnreadableLaunch else {
       return
     }
     let hadCurrentHealthyProof = isPendingVerifiedHealthyProofCurrent()
@@ -2406,6 +2414,9 @@ final class BootRecoveryStateMachine {
 
   /// Updates whether the active foreground window/root surface is natively visible and laid out.
   func onNativeWindowSurfaceUpdated(hasValidNativeSurface: Bool) {
+    guard !isDeferredForProtectedData, !suppressLedgerWritesForUnreadableLaunch else {
+      return
+    }
     let now = monotonicNow()
     let hadCurrentHealthyProof = !hasValidNativeSurface && isPendingVerifiedHealthyProofCurrent()
     self.hasNativeWindowSurface = hasValidNativeSurface
@@ -2441,7 +2452,7 @@ final class BootRecoveryStateMachine {
     source: String,
     sourceToken: String? = nil
   ) -> Bool {
-    guard !isHarnessMode, !recoveryGateLatched, !recoveryCompletedAwaitingRestart else { return false }
+    guard !isHarnessMode, !suppressLedgerWritesForUnreadableLaunch, !recoveryGateLatched, !recoveryCompletedAwaitingRestart else { return false }
 
     guard generation == runtimeGeneration else {
       log(
@@ -2543,7 +2554,7 @@ final class BootRecoveryStateMachine {
     generation: Int,
     sourceToken: String
   ) -> Bool {
-    guard !isHarnessMode, !recoveryGateLatched, !recoveryCompletedAwaitingRestart else { return false }
+    guard !isHarnessMode, !suppressLedgerWritesForUnreadableLaunch, !recoveryGateLatched, !recoveryCompletedAwaitingRestart else { return false }
 
     guard generation == runtimeGeneration else {
       log(
@@ -2634,7 +2645,7 @@ final class BootRecoveryStateMachine {
     maxDurationSeconds: TimeInterval,
     hasNativeWindowSurface: Bool
   ) -> Bool {
-    guard !isHarnessMode, !isDeferredForProtectedData, !recoveryGateLatched, !recoveryCompletedAwaitingRestart else {
+    guard !isHarnessMode, !isDeferredForProtectedData, !suppressLedgerWritesForUnreadableLaunch, !recoveryGateLatched, !recoveryCompletedAwaitingRestart else {
       return false
     }
 
@@ -2767,7 +2778,7 @@ final class BootRecoveryStateMachine {
     generation: Int,
     operationToken: String
   ) -> Bool {
-    guard !isHarnessMode, !isDeferredForProtectedData, !recoveryGateLatched, !recoveryCompletedAwaitingRestart else {
+    guard !isHarnessMode, !isDeferredForProtectedData, !suppressLedgerWritesForUnreadableLaunch, !recoveryGateLatched, !recoveryCompletedAwaitingRestart else {
       return false
     }
 
@@ -2824,7 +2835,7 @@ final class BootRecoveryStateMachine {
     challenge: String,
     hasNativeWindowSurface: Bool
   ) -> Bool {
-    guard !isHarnessMode, !recoveryGateLatched, !recoveryCompletedAwaitingRestart else {
+    guard !isHarnessMode, !suppressLedgerWritesForUnreadableLaunch, !recoveryGateLatched, !recoveryCompletedAwaitingRestart else {
       return false
     }
 
@@ -2921,6 +2932,7 @@ final class BootRecoveryStateMachine {
     guard
       !isHarnessMode,
       !isDeferredForProtectedData,
+      !suppressLedgerWritesForUnreadableLaunch,
       !recoveryGateLatched,
       !recoveryCompletedAwaitingRestart,
       currentRecord.phase != .recoveryShown
@@ -2983,7 +2995,7 @@ final class BootRecoveryStateMachine {
   /// Evaluates stability and hang timers using monotonic active foreground time.
   @discardableResult
   func evaluateTimers() -> BootRecoveryTimerEvaluation {
-    guard !isHarnessMode, !isDeferredForProtectedData, !recoveryCompletedAwaitingRestart, isForegroundActive else {
+    guard !isHarnessMode, !isDeferredForProtectedData, !suppressLedgerWritesForUnreadableLaunch, !recoveryCompletedAwaitingRestart, isForegroundActive else {
       return .idle
     }
 
@@ -3161,6 +3173,7 @@ final class BootRecoveryStateMachine {
     guard
       !isHarnessMode,
       !isDeferredForProtectedData,
+      !suppressLedgerWritesForUnreadableLaunch,
       !recoveryGateLatched,
       !recoveryCompletedAwaitingRestart,
       currentRecord.phase != .recoveryShown
@@ -3182,6 +3195,7 @@ final class BootRecoveryStateMachine {
     guard
       !isHarnessMode,
       !isDeferredForProtectedData,
+      !suppressLedgerWritesForUnreadableLaunch,
       !recoveryGateLatched,
       !recoveryCompletedAwaitingRestart,
       currentRecord.phase != .recoveryShown

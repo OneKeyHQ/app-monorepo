@@ -17,13 +17,83 @@ function mintToken(source: string, prefix = ''): string {
   return `${source}#${prefix}${nextTokenSeq}`;
 }
 
+function monotonicNowMs(): number {
+  return typeof globalThis.performance?.now === 'function'
+    ? globalThis.performance.now()
+    : Date.now();
+}
+
+interface IPendingInteractiveOperation {
+  source: string;
+  sourceToken: string;
+  maxDurationMs: number;
+  startedAtMs: number;
+}
+
+interface IActiveInteractiveOperation {
+  token: string;
+  pending: IPendingInteractiveOperation | null;
+  cleanup: (() => void) | null;
+}
+
 interface ITrackingState {
   generation: number | null;
   hasLayout: boolean;
   token: string | null;
-  activeOperationToken: string | null;
+  activeOperation: IActiveInteractiveOperation | null;
   pendingGeneration: boolean;
   hasRetriedGeneration: boolean;
+}
+
+function dispatchInteractiveOperation(
+  generation: number,
+  source: string,
+  sourceToken: string,
+  operationToken: string,
+  maxDurationMs: number,
+  isSyntheticSource: boolean,
+): () => void {
+  let revokedSourceToken = false;
+  const revokeSourceTokenOnce = () => {
+    if (revokedSourceToken) return;
+    revokedSourceToken = true;
+    void BootRecovery.revokeMainUIReady(generation, sourceToken).catch(
+      () => undefined,
+    );
+  };
+
+  if (isSyntheticSource) {
+    // Queue reportMainUIReady and beginInteractiveOperation in the same JS turn
+    // so native queue->main->queue FIFO registers and atomically hands off the
+    // synthetic source token without awaiting readiness first.
+    void BootRecovery.reportMainUIReady(source, true, generation, sourceToken)
+      .catch(() => false)
+      .then((accepted) => {
+        if (accepted === false) revokeSourceTokenOnce();
+      });
+  }
+
+  void BootRecovery.beginInteractiveOperation(
+    generation,
+    source,
+    sourceToken,
+    operationToken,
+    maxDurationMs,
+  )
+    .catch(() => false)
+    .then((accepted) => {
+      if (accepted) return;
+      // Retain activeOperation until the same operation cleans up so
+      // fast/batched canReport transitions still republish on endOp.
+      revokeSourceTokenOnce();
+    });
+
+  return () => {
+    if (isSyntheticSource) revokeSourceTokenOnce();
+    void BootRecovery.endInteractiveOperation(generation, operationToken).catch(
+      () => undefined,
+    );
+  };
 }
 
 export function useIOSBootRecoveryMainUILayout({
@@ -59,15 +129,11 @@ export function useIOSBootRecoveryMainUILayout({
 
   const endActiveOperation = useCallback((shouldRepublish = false) => {
     const state = trackingRef.current;
-    if (!state?.activeOperationToken) return;
-    const { activeOperationToken, generation } = state;
-    state.activeOperationToken = null;
-    if (generation !== null) {
-      void BootRecovery.endInteractiveOperation(
-        generation,
-        activeOperationToken,
-      ).catch(() => undefined);
-    }
+    const activeOperation = state?.activeOperation;
+    if (!state || !activeOperation) return;
+    state.activeOperation = null;
+    activeOperation.pending = null;
+    activeOperation.cleanup?.();
     if (shouldRepublish) reportIfReadyRef.current();
   }, []);
 
@@ -78,41 +144,55 @@ export function useIOSBootRecoveryMainUILayout({
         !state ||
         !shouldReportRef.current ||
         !state.hasLayout ||
-        state.generation === null ||
-        !state.token ||
+        state.activeOperation ||
         !Number.isFinite(maxDurationMs) ||
         maxDurationMs <= 0 ||
         !BootRecovery.isIOSInteractiveOperationAvailable()
       ) {
         return () => undefined;
       }
-      endActiveOperation();
-      const { generation, token: sourceToken } = state;
-      // Transfer token ownership to native lease (which atomically revokes it)
-      // so the subsequent canReport=false commit cannot race revokeMainUIReady.
-      state.token = null;
+
+      if (state.generation !== null ? !state.token : !state.pendingGeneration) {
+        return () => undefined;
+      }
+
       const operationToken = mintToken(source, 'op');
-      state.activeOperationToken = operationToken;
-      void BootRecovery.beginInteractiveOperation(
-        generation,
-        source,
-        sourceToken,
-        operationToken,
-        maxDurationMs,
-      )
-        .catch(() => false)
-        .then((accepted) => {
-          if (accepted) return;
-          // Retain activeOperationToken until the same operation cleans up so
-          // fast/batched canReport transitions still republish on endOp.
-          void BootRecovery.revokeMainUIReady(generation, sourceToken).catch(
-            () => undefined,
-          );
-        });
+
+      if (state.generation !== null) {
+        const { generation, token: sourceToken } = state;
+        if (!sourceToken) return () => undefined;
+        // Transfer token ownership to native lease (which atomically revokes it)
+        // so the subsequent canReport=false commit cannot race revokeMainUIReady.
+        state.token = null;
+        state.activeOperation = {
+          token: operationToken,
+          pending: null,
+          cleanup: dispatchInteractiveOperation(
+            generation,
+            source,
+            sourceToken,
+            operationToken,
+            maxDurationMs,
+            false,
+          ),
+        };
+      } else {
+        state.activeOperation = {
+          token: operationToken,
+          pending: {
+            source,
+            sourceToken: mintToken(source),
+            maxDurationMs,
+            startedAtMs: monotonicNowMs(),
+          },
+          cleanup: null,
+        };
+      }
+
       return () => {
         if (
           trackingRef.current === state &&
-          state.activeOperationToken === operationToken
+          state.activeOperation?.token === operationToken
         ) {
           endActiveOperation(true);
         }
@@ -139,14 +219,42 @@ export function useIOSBootRecoveryMainUILayout({
         state.pendingGeneration = false;
         if (typeof gen === 'number' && gen > 0) {
           state.generation = gen;
+          const activeOperation = state.activeOperation;
+          const pending = activeOperation?.pending;
+          if (activeOperation && pending) {
+            activeOperation.pending = null;
+            if (
+              state.hasLayout &&
+              BootRecovery.isIOSInteractiveOperationAvailable()
+            ) {
+              const elapsedMs = Math.max(
+                0,
+                monotonicNowMs() - pending.startedAtMs,
+              );
+              const remainingDurationMs = pending.maxDurationMs - elapsedMs;
+              if (remainingDurationMs > 0) {
+                activeOperation.cleanup = dispatchInteractiveOperation(
+                  gen,
+                  pending.source,
+                  pending.sourceToken,
+                  activeOperation.token,
+                  remainingDurationMs,
+                  true,
+                );
+              }
+            }
+            return;
+          }
           reportIfReadyRef.current();
         } else if (
-          shouldReportRef.current &&
           state.hasLayout &&
-          !state.hasRetriedGeneration
+          !state.hasRetriedGeneration &&
+          (shouldReportRef.current || Boolean(state.activeOperation?.pending))
         ) {
           state.hasRetriedGeneration = true;
           fetchGeneration(state);
+        } else if (state.activeOperation?.pending) {
+          state.activeOperation.pending = null;
         }
       });
   }, []);
@@ -157,7 +265,7 @@ export function useIOSBootRecoveryMainUILayout({
       !state ||
       !shouldReportRef.current ||
       !state.hasLayout ||
-      state.activeOperationToken
+      state.activeOperation
     ) {
       return;
     }
@@ -184,7 +292,7 @@ export function useIOSBootRecoveryMainUILayout({
       generation: null,
       hasLayout: false,
       token: null,
-      activeOperationToken: null,
+      activeOperation: null,
       pendingGeneration: false,
       hasRetriedGeneration: false,
     };
@@ -260,11 +368,16 @@ export function useIOSBootRecoveryMainUILayout({
       return undefined;
     }
 
-    updateVisibility(Boolean(navigation.isFocused()));
+    const isFocused = Boolean(navigation.isFocused());
+    if (!isFocused) endActiveOperation();
+    updateVisibility(isFocused);
     const unsubscribeFocus = navigation.addListener('focus', () => {
-      updateVisibility(Boolean(navigation.isFocused?.()));
+      const nextFocused = Boolean(navigation.isFocused?.());
+      if (!nextFocused) endActiveOperation();
+      updateVisibility(nextFocused);
     });
     const unsubscribeBlur = navigation.addListener('blur', () => {
+      endActiveOperation();
       updateVisibility(false);
     });
 

@@ -1485,4 +1485,607 @@ describe('useIOSBootRecoveryMainUILayout', () => {
 
     unmount();
   });
+
+  describe('pending generation interactive operations', () => {
+    const POSITIVE_LAYOUT = {
+      nativeEvent: { layout: { width: 390, height: 844 } },
+    };
+    const ZERO_LAYOUT = {
+      nativeEvent: { layout: { width: 0, height: 0 } },
+    };
+
+    function createDeferredIOSModule(
+      options: {
+        includeInteractiveOperations?: boolean;
+        reportAccepted?: boolean;
+        beginAccepted?: boolean;
+      } = {},
+    ) {
+      const {
+        includeInteractiveOperations = true,
+        reportAccepted = true,
+        beginAccepted = true,
+      } = options;
+      const callOrder: string[] = [];
+      let resolveGeneration!: (value: number | null) => void;
+      let rejectGeneration!: (err: Error) => void;
+
+      const mod = {
+        markMainUIReady: jest.fn(async () => reportAccepted),
+        markMainUIReadyWithToken: jest.fn<
+          Promise<boolean>,
+          [number, string, boolean, string]
+        >(async (_gen, _source, _ready, token) => {
+          callOrder.push(`report:${token}`);
+          return reportAccepted;
+        }),
+        revokeMainUIReady: jest.fn<Promise<boolean>, [number, string]>(
+          async (_gen, token) => {
+            callOrder.push(`revoke:${token}`);
+            return true;
+          },
+        ),
+        ...(includeInteractiveOperations
+          ? {
+              beginInteractiveOperation: jest.fn<
+                Promise<boolean>,
+                [number, string, string, string, number]
+              >(async (_gen, _source, sourceToken, opToken) => {
+                callOrder.push(`begin:${sourceToken}->${opToken}`);
+                return beginAccepted;
+              }),
+              endInteractiveOperation: jest.fn<
+                Promise<boolean>,
+                [number, string]
+              >(async (_gen, opToken) => {
+                callOrder.push(`end:${opToken}`);
+                return true;
+              }),
+            }
+          : {}),
+        getRuntimeGeneration: jest.fn<Promise<number | null>, []>(
+          () =>
+            new Promise<number | null>((resolve, reject) => {
+              resolveGeneration = resolve;
+              rejectGeneration = reject;
+            }),
+        ),
+      };
+
+      return {
+        mod,
+        callOrder,
+        resolveGeneration: (value: number | null) => resolveGeneration(value),
+        rejectGeneration: (err: Error) => rejectGeneration(err),
+      };
+    }
+
+    function renderPendingOpHook(
+      mod: Record<string, jest.Mock>,
+      source = 'AppResetStartupGate',
+    ) {
+      mockState.nativeModules = { OneKeyBootRecovery: mod };
+      const controllerRef: MutableRefObject<IBootRecoveryInteractiveOperationController | null> =
+        { current: null };
+      let inheritedVisible = true;
+
+      const hook = renderHook(
+        ({ canReport }: { canReport: boolean }) =>
+          useIOSBootRecoveryMainUILayout({
+            source,
+            enabled: true,
+            canReport,
+            operationControllerRef: controllerRef,
+          }),
+        {
+          initialProps: { canReport: true },
+          wrapper: ({ children }: PropsWithChildren) =>
+            createElement(
+              IOSBootRecoveryMainUIVisibilityProvider,
+              { visible: inheritedVisible },
+              children,
+            ),
+        },
+      );
+
+      return {
+        ...hook,
+        controllerRef,
+        firePositiveLayout: () => hook.result.current?.(POSITIVE_LAYOUT),
+        fireZeroLayout: () => hook.result.current?.(ZERO_LAYOUT),
+        setVisible: (visible: boolean, canReport = false) => {
+          inheritedVisible = visible;
+          hook.rerender({ canReport });
+        },
+      };
+    }
+
+    async function flushMicrotasks(turns = 4) {
+      await act(async () => {
+        for (let i = 0; i < turns; i += 1) {
+          await Promise.resolve();
+        }
+      });
+    }
+
+    it('buffers a single pending click, deducts monotonic performance.now() elapsed time even if Date.now moves backward, dispatches FIFO report+begin, and handles cached-Promise microtask mounts', async () => {
+      jest.useFakeTimers();
+      try {
+        const { mod, callOrder, resolveGeneration } = createDeferredIOSModule();
+        const hook = renderPendingOpHook(mod);
+
+        act(() => {
+          hook.firePositiveLayout();
+        });
+        expect(mod.markMainUIReadyWithToken).not.toHaveBeenCalled();
+
+        // Duplicate click before commit is ignored (single pending intent).
+        let endOp1!: () => void;
+        let endOpDuplicate!: () => void;
+        act(() => {
+          endOp1 =
+            hook.controllerRef.current?.beginInteractiveOperation({
+              maxDurationMs: 60_000,
+            }) ?? (() => undefined);
+          endOpDuplicate =
+            hook.controllerRef.current?.beginInteractiveOperation({
+              maxDurationMs: 10_000,
+            }) ?? (() => undefined);
+          hook.rerender({ canReport: false });
+        });
+        expect(mod.markMainUIReadyWithToken).not.toHaveBeenCalled();
+        expect(mod.beginInteractiveOperation).not.toHaveBeenCalled();
+
+        // Advance monotonic clock by 4s while shifting wall-clock Date.now() backwards by 10s;
+        // remaining duration must reflect monotonic elapsed time (56_000), not extended wall time.
+        const wallClockNow = Date.now();
+        act(() => {
+          jest.advanceTimersByTime(4000);
+          jest.setSystemTime(wallClockNow - 10_000);
+        });
+
+        resolveGeneration(51);
+        await flushMicrotasks(2);
+
+        expect(mod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+        expect(mod.beginInteractiveOperation).toHaveBeenCalledTimes(1);
+        const syntheticToken = mod.markMainUIReadyWithToken.mock.calls[0][3];
+        const opToken = mod.beginInteractiveOperation!.mock.calls[0][3];
+        expect(mod.markMainUIReadyWithToken).toHaveBeenCalledWith(
+          51,
+          'AppResetStartupGate',
+          true,
+          syntheticToken,
+        );
+        expect(mod.beginInteractiveOperation).toHaveBeenCalledWith(
+          51,
+          'AppResetStartupGate',
+          syntheticToken,
+          opToken,
+          56_000,
+        );
+        expect(callOrder).toEqual([
+          `report:${syntheticToken}`,
+          `begin:${syntheticToken}->${opToken}`,
+        ]);
+        expect(mod.revokeMainUIReady).not.toHaveBeenCalled();
+
+        // Stale duplicate cleanup is a no-op; real cleanup revokes synthetic token + ends op before fresh report.
+        act(() => {
+          endOpDuplicate();
+          hook.rerender({ canReport: true });
+        });
+        expect(mod.endInteractiveOperation).not.toHaveBeenCalled();
+        expect(mod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+
+        callOrder.length = 0;
+        act(() => {
+          endOp1();
+        });
+        const freshToken = mod.markMainUIReadyWithToken.mock.calls[1][3];
+        expect(freshToken).not.toBe(syntheticToken);
+        expect(callOrder).toEqual([
+          `revoke:${syntheticToken}`,
+          `end:${opToken}`,
+          `report:${freshToken}`,
+        ]);
+        hook.unmount();
+
+        // Second mount reusing the same module hits cached resolved Promise microtask race:
+        // synchronous layout + click before microtasks flush still hands off via pending path.
+        callOrder.length = 0;
+        const cachedHook = renderPendingOpHook(mod);
+        let endCachedOp!: () => void;
+        act(() => {
+          cachedHook.firePositiveLayout();
+          endCachedOp =
+            cachedHook.controllerRef.current?.beginInteractiveOperation({
+              maxDurationMs: 30_000,
+            }) ?? (() => undefined);
+          cachedHook.rerender({ canReport: false });
+        });
+        await flushMicrotasks(2);
+
+        expect(mod.getRuntimeGeneration).toHaveBeenCalledTimes(1);
+        const cachedSyntheticToken =
+          mod.markMainUIReadyWithToken.mock.calls[2][3];
+        const cachedOpToken = mod.beginInteractiveOperation!.mock.calls[1][3];
+        expect(mod.beginInteractiveOperation).toHaveBeenLastCalledWith(
+          51,
+          'AppResetStartupGate',
+          cachedSyntheticToken,
+          cachedOpToken,
+          30_000,
+        );
+        expect(callOrder).toEqual([
+          `report:${cachedSyntheticToken}`,
+          `begin:${cachedSyntheticToken}->${cachedOpToken}`,
+        ]);
+
+        callOrder.length = 0;
+        cachedHook.unmount();
+        expect(callOrder).toEqual([
+          `revoke:${cachedSyntheticToken}`,
+          `end:${cachedOpToken}`,
+        ]);
+        endCachedOp();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it.each(['hide', 'zero-layout', 'unmount'] as const)(
+      'synchronously revokes synthetic token and ends op on post-dispatch %s',
+      async (trigger) => {
+        const { mod, callOrder, resolveGeneration } = createDeferredIOSModule();
+        const hook = renderPendingOpHook(
+          mod,
+          'NativeStorageBootstrapErrorScreen',
+        );
+
+        act(() => {
+          hook.firePositiveLayout();
+          hook.controllerRef.current?.beginInteractiveOperation({
+            maxDurationMs: 90_000,
+          });
+          hook.rerender({ canReport: false });
+        });
+        resolveGeneration(52);
+        await flushMicrotasks(2);
+
+        const syntheticToken = mod.markMainUIReadyWithToken.mock.calls[0][3];
+        const opToken = mod.beginInteractiveOperation!.mock.calls[0][3];
+        callOrder.length = 0;
+
+        act(() => {
+          if (trigger === 'hide') hook.setVisible(false, false);
+          else if (trigger === 'zero-layout') hook.fireZeroLayout();
+          else hook.unmount();
+        });
+
+        expect(callOrder).toEqual([
+          `revoke:${syntheticToken}`,
+          `end:${opToken}`,
+        ]);
+        if (trigger !== 'unmount') hook.unmount();
+      },
+    );
+
+    it.each([
+      'fast-end-disabled',
+      'fast-end-restored',
+      'hide',
+      'unmount',
+      'zero-layout',
+    ] as const)(
+      'does not dispatch a pending lease when %s happens before generation resolves',
+      async (trigger) => {
+        const { mod, resolveGeneration } = createDeferredIOSModule();
+        const hook = renderPendingOpHook(
+          mod,
+          'NativeStorageBootstrapErrorScreen',
+        );
+
+        let endOp!: () => void;
+        act(() => {
+          hook.firePositiveLayout();
+          endOp =
+            hook.controllerRef.current?.beginInteractiveOperation({
+              maxDurationMs: 90_000,
+            }) ?? (() => undefined);
+          hook.rerender({ canReport: false });
+        });
+
+        act(() => {
+          if (trigger === 'fast-end-disabled') {
+            endOp();
+          } else if (trigger === 'fast-end-restored') {
+            endOp();
+            hook.rerender({ canReport: true });
+          } else if (trigger === 'hide') {
+            hook.setVisible(false, false);
+          } else if (trigger === 'unmount') {
+            hook.unmount();
+          } else {
+            hook.fireZeroLayout();
+            // Regrowing while still working must not resurrect the cancelled pending intent.
+            hook.firePositiveLayout();
+          }
+        });
+
+        resolveGeneration(60);
+        await flushMicrotasks(2);
+
+        expect(mod.beginInteractiveOperation).not.toHaveBeenCalled();
+        expect(mod.revokeMainUIReady).not.toHaveBeenCalled();
+        expect(mod.endInteractiveOperation).not.toHaveBeenCalled();
+        expect(mod.markMainUIReadyWithToken).toHaveBeenCalledTimes(
+          trigger === 'fast-end-restored' ? 1 : 0,
+        );
+        if (trigger !== 'unmount') hook.unmount();
+      },
+    );
+
+    it('tombstones synthetic token + op on out-of-order end before native settlement, revokes once on report/begin refusal, and skips expired pending leases without minting readiness', async () => {
+      jest.useFakeTimers();
+      try {
+        // 1. Out-of-order end right after dispatch while report/begin promises are still unsettled.
+        {
+          let resolveReport!: (accepted: boolean) => void;
+          let resolveBegin!: (accepted: boolean) => void;
+          const { mod, callOrder, resolveGeneration } =
+            createDeferredIOSModule();
+          mod.markMainUIReadyWithToken.mockImplementationOnce(
+            () =>
+              new Promise<boolean>((resolve) => {
+                resolveReport = resolve;
+              }),
+          );
+          mod.beginInteractiveOperation!.mockImplementationOnce(
+            () =>
+              new Promise<boolean>((resolve) => {
+                resolveBegin = resolve;
+              }),
+          );
+
+          const hook = renderPendingOpHook(mod);
+          let endOp!: () => void;
+          act(() => {
+            hook.firePositiveLayout();
+            endOp =
+              hook.controllerRef.current?.beginInteractiveOperation({
+                maxDurationMs: 60_000,
+              }) ?? (() => undefined);
+            hook.rerender({ canReport: false });
+          });
+
+          resolveGeneration(70);
+          await flushMicrotasks(2);
+          const synToken = mod.markMainUIReadyWithToken.mock.calls[0][3];
+          const opToken = mod.beginInteractiveOperation!.mock.calls[0][3];
+
+          act(() => {
+            endOp();
+          });
+          expect(callOrder).toEqual([`revoke:${synToken}`, `end:${opToken}`]);
+
+          resolveReport(false);
+          resolveBegin(false);
+          await flushMicrotasks(2);
+          expect(mod.revokeMainUIReady).toHaveBeenCalledTimes(1);
+          expect(mod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+          hook.unmount();
+        }
+
+        // 2. Refused report + begin revokes synthetic token once and keeps readiness gated until endOp.
+        {
+          const { mod, resolveGeneration } = createDeferredIOSModule({
+            reportAccepted: false,
+            beginAccepted: false,
+          });
+          const hook = renderPendingOpHook(
+            mod,
+            'NativeStorageBootstrapErrorScreen',
+          );
+          let endOp!: () => void;
+          act(() => {
+            hook.firePositiveLayout();
+            endOp =
+              hook.controllerRef.current?.beginInteractiveOperation({
+                maxDurationMs: 60_000,
+              }) ?? (() => undefined);
+          });
+
+          resolveGeneration(71);
+          await flushMicrotasks();
+          const synToken = mod.markMainUIReadyWithToken.mock.calls[0][3];
+          expect(mod.revokeMainUIReady).toHaveBeenCalledTimes(1);
+          expect(mod.revokeMainUIReady).toHaveBeenCalledWith(71, synToken);
+
+          act(() => {
+            hook.firePositiveLayout();
+            emitAppState('active');
+          });
+          expect(mod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+
+          act(() => {
+            endOp();
+          });
+          expect(mod.endInteractiveOperation).toHaveBeenCalledTimes(1);
+          expect(mod.markMainUIReadyWithToken).toHaveBeenCalledTimes(2);
+          expect(mod.markMainUIReadyWithToken.mock.calls[1][3]).not.toBe(
+            synToken,
+          );
+          hook.unmount();
+        }
+
+        // 3. Expired pending lease before generation resolves dispatches nothing and does not mint readiness.
+        {
+          const { mod, resolveGeneration } = createDeferredIOSModule();
+          const hook = renderPendingOpHook(
+            mod,
+            'NativeStorageBootstrapErrorScreen',
+          );
+          let endOp!: () => void;
+          act(() => {
+            hook.firePositiveLayout();
+            endOp =
+              hook.controllerRef.current?.beginInteractiveOperation({
+                maxDurationMs: 15_000,
+              }) ?? (() => undefined);
+          });
+
+          act(() => {
+            jest.advanceTimersByTime(15_000);
+          });
+          resolveGeneration(72);
+          await flushMicrotasks(2);
+
+          expect(mod.markMainUIReadyWithToken).not.toHaveBeenCalled();
+          expect(mod.beginInteractiveOperation).not.toHaveBeenCalled();
+
+          act(() => {
+            hook.firePositiveLayout();
+            emitAppState('active');
+          });
+          expect(mod.markMainUIReadyWithToken).not.toHaveBeenCalled();
+
+          act(() => {
+            endOp();
+          });
+          expect(mod.endInteractiveOperation).not.toHaveBeenCalled();
+          expect(mod.revokeMainUIReady).not.toHaveBeenCalled();
+          expect(mod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+          hook.unmount();
+        }
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('retries a failed pending generation once even while canReport=false, bounds total failure, and preserves legacy / no-layout non-blocking behavior', async () => {
+      jest.useFakeTimers();
+      try {
+        // 1. Transient failure retries once while canReport=false and deducts full elapsed monotonic time.
+        {
+          let resolveRetry!: (value: number | null) => void;
+          const { mod, rejectGeneration } = createDeferredIOSModule();
+          const hook = renderPendingOpHook(mod);
+          mod.getRuntimeGeneration.mockImplementationOnce(
+            () =>
+              new Promise<number | null>((resolve) => {
+                resolveRetry = resolve;
+              }),
+          );
+          act(() => {
+            hook.firePositiveLayout();
+            hook.controllerRef.current?.beginInteractiveOperation({
+              maxDurationMs: 350_000,
+            });
+            hook.rerender({ canReport: false });
+            jest.advanceTimersByTime(1000);
+          });
+
+          rejectGeneration(new Error('transient generation error'));
+          await flushMicrotasks();
+          expect(mod.getRuntimeGeneration).toHaveBeenCalledTimes(2);
+          expect(mod.beginInteractiveOperation).not.toHaveBeenCalled();
+
+          act(() => {
+            jest.advanceTimersByTime(2000);
+          });
+          resolveRetry(81);
+          await flushMicrotasks();
+          expect(mod.beginInteractiveOperation).toHaveBeenCalledWith(
+            81,
+            'AppResetStartupGate',
+            mod.markMainUIReadyWithToken.mock.calls[0][3],
+            expect.stringMatching(/^AppResetStartupGate#op/),
+            347_000,
+          );
+          hook.unmount();
+        }
+
+        // 2. Total failure (null + 0) bounds to 2 calls and still allows later normal recovery.
+        {
+          const { mod, resolveGeneration } = createDeferredIOSModule();
+          const hook = renderPendingOpHook(mod);
+          mod.getRuntimeGeneration
+            .mockResolvedValueOnce(0)
+            .mockResolvedValueOnce(82);
+          let endOp!: () => void;
+          act(() => {
+            hook.firePositiveLayout();
+            endOp =
+              hook.controllerRef.current?.beginInteractiveOperation({
+                maxDurationMs: 60_000,
+              }) ?? (() => undefined);
+            hook.rerender({ canReport: false });
+          });
+
+          resolveGeneration(null);
+          await flushMicrotasks(6);
+          expect(mod.getRuntimeGeneration).toHaveBeenCalledTimes(2);
+          expect(mod.markMainUIReadyWithToken).not.toHaveBeenCalled();
+          expect(mod.beginInteractiveOperation).not.toHaveBeenCalled();
+
+          act(() => {
+            endOp();
+            hook.rerender({ canReport: true });
+          });
+          await flushMicrotasks(6);
+          expect(mod.endInteractiveOperation).not.toHaveBeenCalled();
+          expect(mod.getRuntimeGeneration).toHaveBeenCalledTimes(3);
+          expect(mod.markMainUIReadyWithToken).toHaveBeenLastCalledWith(
+            82,
+            'AppResetStartupGate',
+            true,
+            expect.stringMatching(/^AppResetStartupGate#/),
+          );
+          hook.unmount();
+        }
+
+        // 3. Old native (missing beginInteractiveOperation) and click-before-layout never buffer a lease.
+        {
+          const { mod: legacyMod, resolveGeneration } = createDeferredIOSModule(
+            { includeInteractiveOperations: false },
+          );
+          const legacyHook = renderPendingOpHook(legacyMod);
+          act(() => {
+            legacyHook.firePositiveLayout();
+            legacyHook.controllerRef.current?.beginInteractiveOperation({
+              maxDurationMs: 60_000,
+            });
+            legacyHook.rerender({ canReport: false });
+          });
+          resolveGeneration(83);
+          await flushMicrotasks(2);
+          expect(legacyMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
+          legacyHook.rerender({ canReport: true });
+          expect(legacyMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+          legacyHook.unmount();
+        }
+
+        {
+          const { mod: noLayoutMod, resolveGeneration } =
+            createDeferredIOSModule();
+          const noLayoutHook = renderPendingOpHook(noLayoutMod);
+          act(() => {
+            noLayoutHook.controllerRef.current?.beginInteractiveOperation({
+              maxDurationMs: 60_000,
+            });
+            noLayoutHook.rerender({ canReport: false });
+            noLayoutHook.firePositiveLayout();
+          });
+          resolveGeneration(84);
+          await flushMicrotasks(2);
+          expect(noLayoutMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
+          expect(noLayoutMod.beginInteractiveOperation).not.toHaveBeenCalled();
+          noLayoutHook.unmount();
+        }
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+  });
 });

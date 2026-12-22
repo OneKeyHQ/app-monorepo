@@ -7,6 +7,7 @@ enum BootRecoveryKeys {
   static let harnessMode = "onekey_harness_mode"
   static let failedOtaBundle = "onekey_failed_ota_bundle"
   static let stateDirectoryName = "OneKeyBootRecovery"
+  static let fallbackStateDirectoryName = "OneKeyBootRecoveryFallback"
   static let stateFileName = "state-v2.json"
   /// Legacy UserDefaults key removed from v2 persistence (never shipped); retained only
   /// so successful atomic file writes can purge any pre-release stale key.

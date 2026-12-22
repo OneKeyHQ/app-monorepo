@@ -33,7 +33,11 @@ const mockState: {
     selectedTokenVariant?: { networkId: string; contractAddress: string };
     isTokenVariantPending: boolean;
     stockPreview?: { symbol?: string; name?: string };
-    priceSource: { isPriceSourceReady: boolean };
+    priceSource: {
+      isPriceSourceReady: boolean;
+      sharePriceAvailable: boolean;
+      handlePriceModeChange?: (source: 'share' | 'token') => void;
+    };
   };
   routeParams: Record<string, unknown>;
 } = {
@@ -50,7 +54,11 @@ const mockState: {
     selectedTokenVariant: undefined,
     isTokenVariantPending: false,
     stockPreview: undefined,
-    priceSource: { isPriceSourceReady: true },
+    priceSource: {
+      isPriceSourceReady: true,
+      sharePriceAvailable: false,
+      handlePriceModeChange: undefined,
+    },
   },
   routeParams: {},
 };
@@ -415,7 +423,38 @@ jest.mock('./layouts/MarketDetailResponsiveLayout', () => ({
     ) {
       return <div data-testid="market-detail-initial-loading" />;
     }
-    return <div data-testid="market-detail-content" />;
+    return (
+      <div data-testid="market-detail-content">
+        {mockState.stockDetail.isStockRoute &&
+        !pendingMarketAsset &&
+        mockState.stockDetail.priceSource.sharePriceAvailable ? (
+          <div>
+            <button
+              type="button"
+              data-testid="stock-mobile-price-mode-share"
+              onClick={() =>
+                mockState.stockDetail.priceSource.handlePriceModeChange?.(
+                  'share',
+                )
+              }
+            >
+              Share
+            </button>
+            <button
+              type="button"
+              data-testid="stock-mobile-price-mode-token"
+              onClick={() =>
+                mockState.stockDetail.priceSource.handlePriceModeChange?.(
+                  'token',
+                )
+              }
+            >
+              Token
+            </button>
+          </div>
+        ) : null}
+      </div>
+    );
   },
 }));
 
@@ -498,11 +537,16 @@ describe('MarketDetailV2 iOS boot recovery readiness regression', () => {
       selectedTokenVariant: undefined,
       isTokenVariantPending: false,
       stockPreview: undefined,
-      priceSource: { isPriceSourceReady: true },
+      priceSource: {
+        isPriceSourceReady: true,
+        sharePriceAvailable: false,
+        handlePriceModeChange: undefined,
+      },
     };
   });
 
   afterEach(() => {
+    jest.useRealTimers();
     cleanup();
   });
 
@@ -720,17 +764,24 @@ describe('MarketDetailV2 iOS boot recovery readiness regression', () => {
     expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(2);
   });
 
-  it('gates cold stock detail without preview until price source or content settles, and reports immediately with stockPreview', async () => {
+  it('reports cold stock detail without preview immediately when stock price controls are usable and holds steady past 25s', async () => {
+    jest.useFakeTimers();
     const iosMod = createIOSNativeModuleMock(29);
     mockState.nativeModules = { OneKeyBootRecovery: iosMod };
     const navigation = createNavigation();
+    const handlePriceModeChange = jest.fn();
 
+    mockState.isInitialTokenDetailPending = true;
     mockState.stockDetail = {
       isStockRoute: true,
       selectedTokenVariant: undefined,
       isTokenVariantPending: true,
       stockPreview: undefined,
-      priceSource: { isPriceSourceReady: false },
+      priceSource: {
+        isPriceSourceReady: false,
+        sharePriceAvailable: true,
+        handlePriceModeChange,
+      },
     };
     const stockParams = { stockId: 'AAPL', network: '', tokenAddress: '' };
 
@@ -741,13 +792,125 @@ describe('MarketDetailV2 iOS boot recovery readiness regression', () => {
     );
     await flushMicrotasks();
 
+    expect(screen.getByTestId('market-detail-content')).toBeTruthy();
+    expect(screen.queryByTestId('market-detail-initial-loading')).toBeNull();
+    fireEvent.click(screen.getByTestId('stock-mobile-price-mode-share'));
+    expect(handlePriceModeChange).toHaveBeenCalledWith('share');
+    expect(mockState.layoutFireCount).toBe(1);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+    expect(iosMod.revokeMainUIReady).not.toHaveBeenCalled();
+
+    // Hold initial quote/token requests pending past the 25s startup hang window.
+    act(() => {
+      jest.advanceTimersByTime(30_000);
+    });
+    await flushMicrotasks();
+
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+    expect(iosMod.revokeMainUIReady).not.toHaveBeenCalled();
+
+    // Transitioning to error fallback (sharePriceAvailable=false, isPriceSourceReady=true)
+    // keeps readiness intact without revoking.
+    mockState.stockDetail = {
+      ...mockState.stockDetail,
+      priceSource: {
+        isPriceSourceReady: true,
+        sharePriceAvailable: false,
+        handlePriceModeChange,
+      },
+    };
+    rerender(
+      <NavigationContext.Provider value={navigation as never}>
+        <MarketDetailV2 {...buildProps(stockParams, navigation)} />
+      </NavigationContext.Provider>,
+    );
+    await flushMicrotasks();
+
+    expect(iosMod.revokeMainUIReady).not.toHaveBeenCalled();
+  });
+
+  it('keeps cold stock detail gated while body opacity is 0 even when stock price controls are available', async () => {
+    const iosMod = createIOSNativeModuleMock(31);
+    mockState.nativeModules = { OneKeyBootRecovery: iosMod };
+    const navigation = createNavigation();
+
+    mockState.isHeaderHeightSettled = false;
+    mockState.isInitialTokenDetailPending = true;
+    mockState.stockDetail = {
+      isStockRoute: true,
+      selectedTokenVariant: undefined,
+      isTokenVariantPending: true,
+      stockPreview: undefined,
+      priceSource: {
+        isPriceSourceReady: false,
+        sharePriceAvailable: true,
+      },
+    };
+    const stockParams = { stockId: 'AAPL', network: '', tokenAddress: '' };
+
+    const { rerender } = render(
+      <NavigationContext.Provider value={navigation as never}>
+        <MarketDetailV2 {...buildProps(stockParams, navigation)} />
+      </NavigationContext.Provider>,
+    );
+    await flushMicrotasks();
+
+    expect(
+      screen.getByTestId('market-detail-page').getAttribute('data-opacity'),
+    ).toBe('0');
+    expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
+
+    mockState.isHeaderHeightSettled = true;
+    rerender(
+      <NavigationContext.Provider value={navigation as never}>
+        <MarketDetailV2 {...buildProps(stockParams, navigation)} />
+      </NavigationContext.Provider>,
+    );
+    await flushMicrotasks();
+
+    expect(
+      screen.getByTestId('market-detail-page').getAttribute('data-opacity'),
+    ).toBe('1');
+    expect(mockState.layoutFireCount).toBe(1);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+  });
+
+  it('gates cold stock detail without preview or usable price controls until price source settles, and reports immediately with stockPreview', async () => {
+    const iosMod = createIOSNativeModuleMock(33);
+    mockState.nativeModules = { OneKeyBootRecovery: iosMod };
+    const navigation = createNavigation();
+
+    mockState.isInitialTokenDetailPending = true;
+    mockState.stockDetail = {
+      isStockRoute: true,
+      selectedTokenVariant: undefined,
+      isTokenVariantPending: true,
+      stockPreview: undefined,
+      priceSource: {
+        isPriceSourceReady: false,
+        sharePriceAvailable: false,
+      },
+    };
+    const stockParams = { stockId: 'AAPL', network: '', tokenAddress: '' };
+
+    const { rerender, unmount } = render(
+      <NavigationContext.Provider value={navigation as never}>
+        <MarketDetailV2 {...buildProps(stockParams, navigation)} />
+      </NavigationContext.Provider>,
+    );
+    await flushMicrotasks();
+
+    expect(screen.queryByTestId('stock-mobile-price-mode-share')).toBeNull();
     expect(mockState.layoutFireCount).toBe(1);
     expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
 
-    // Once stock price source resolves (or errors with retry), reports ready without new layout.
+    // Once stock price source resolves (or errors with fallback), reports ready without new layout.
     mockState.stockDetail = {
       ...mockState.stockDetail,
-      priceSource: { isPriceSourceReady: true },
+      priceSource: {
+        isPriceSourceReady: true,
+        sharePriceAvailable: false,
+      },
     };
     rerender(
       <NavigationContext.Provider value={navigation as never}>
@@ -758,5 +921,30 @@ describe('MarketDetailV2 iOS boot recovery readiness regression', () => {
 
     expect(mockState.layoutFireCount).toBe(1);
     expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+    unmount();
+
+    // With a valid stockPreview, reports ready immediately even while pending and without price controls.
+    mockState.stackMountCount = 0;
+    mockState.layoutFireCount = 0;
+    mockState.stockDetail = {
+      isStockRoute: true,
+      selectedTokenVariant: undefined,
+      isTokenVariantPending: true,
+      stockPreview: { symbol: 'AAPL', name: 'Apple' },
+      priceSource: {
+        isPriceSourceReady: false,
+        sharePriceAvailable: false,
+      },
+    };
+
+    render(
+      <NavigationContext.Provider value={navigation as never}>
+        <MarketDetailV2 {...buildProps(stockParams, navigation)} />
+      </NavigationContext.Provider>,
+    );
+    await flushMicrotasks();
+
+    expect(mockState.layoutFireCount).toBe(1);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(2);
   });
 });

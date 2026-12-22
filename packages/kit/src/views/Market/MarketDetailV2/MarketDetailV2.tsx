@@ -568,11 +568,20 @@ function MarketDetail({
   const isSwapAssetLookupError =
     isResolvingSwapAsset && lookupError === lookupScope;
   const isBodyVisible = usesInPageHeader || isHeaderHeightSettled;
+  // On mobile stock routes, MobileAssetLayout skips the initial spinner and
+  // StockMobilePriceHeader renders interactive Share/Token price controls
+  // whenever sharePriceAvailable is true (not blocked on initial quote/token
+  // requests), except while fullscreen chart hides inline header controls.
+  const hasUsableStockPriceControls =
+    isStockRoute &&
+    !isChartFullscreen &&
+    Boolean(priceSource?.sharePriceAvailable);
   const isMobileInitialLoading =
     !marketAssetLoadingPreview &&
     (isResolvingSwapAsset ||
       (isInitialContentPending &&
-        (!isStockRoute || !priceSource?.isPriceSourceReady)));
+        (!isStockRoute ||
+          (!priceSource?.isPriceSourceReady && !hasUsableStockPriceControls))));
   const isIOSBootRecoveryMainUIVisible =
     !platformEnv.isNativeIOS ||
     (isBodyVisible && (isSwapAssetLookupError || !isMobileInitialLoading));

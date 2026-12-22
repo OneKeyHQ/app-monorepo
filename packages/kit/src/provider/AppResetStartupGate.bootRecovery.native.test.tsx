@@ -182,7 +182,9 @@ function createIOSNativeModuleMock(
       Promise<boolean>,
       [number, string, boolean, string]
     >(async () => true),
-    revokeMainUIReady: jest.fn(async () => true),
+    revokeMainUIReady: jest.fn<Promise<boolean>, [number, string]>(
+      async () => true,
+    ),
     ...(includeInteractiveOperations
       ? {
           beginInteractiveOperation: jest.fn<
@@ -537,5 +539,183 @@ describe('AppResetStartupGate iOS boot recovery readiness', () => {
     expect(mockGetInterruptedAppResetId).not.toHaveBeenCalled();
     expect(screen.getByTestId('app-children')).toBeTruthy();
     expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
+  });
+
+  it('hands off a Continue click made after positive layout while generation is still pending once generation resolves, and skips dispatch if work completes before resolve', async () => {
+    jest.useFakeTimers();
+    try {
+      // 1. Click Continue after positive layout while generation is pending ->
+      //    generation resolves while working -> dispatches ordered report + begin with remaining duration ->
+      //    on failure, revokes synthetic token + ends op before restoring fresh readiness.
+      let resolveGeneration!: (gen: number) => void;
+      const callOrder: string[] = [];
+      const iosMod = createIOSNativeModuleMock(11);
+      iosMod.getRuntimeGeneration = jest.fn(
+        () =>
+          new Promise<number>((resolve) => {
+            resolveGeneration = resolve;
+          }),
+      );
+      iosMod.getRuntimeGenerationForRuntime = jest.fn(
+        () =>
+          new Promise<number>((resolve) => {
+            resolveGeneration = resolve;
+          }),
+      );
+      iosMod.markMainUIReadyWithToken.mockImplementation(
+        async (_gen, _source, _ready, token) => {
+          callOrder.push(`report:${token}`);
+          return true;
+        },
+      );
+      iosMod.revokeMainUIReady.mockImplementation(async (_gen, token) => {
+        callOrder.push(`revoke:${token}`);
+        return true;
+      });
+      iosMod.beginInteractiveOperation!.mockImplementation(
+        async (_gen, _source, sourceToken, opToken) => {
+          callOrder.push(`begin:${sourceToken}->${opToken}`);
+          return true;
+        },
+      );
+      iosMod.endInteractiveOperation!.mockImplementation(
+        async (_gen, opToken) => {
+          callOrder.push(`end:${opToken}`);
+          return true;
+        },
+      );
+      mockState.nativeModules = { OneKeyBootRecovery: iosMod };
+      mockGetInterruptedAppResetId.mockResolvedValue('reset-op-pending-gen');
+
+      let rejectResume!: (err: Error) => void;
+      mockResumeInterruptedAppReset.mockImplementation(
+        () =>
+          new Promise<boolean>((_resolve, reject) => {
+            rejectResume = reject;
+          }),
+      );
+
+      const view1 = render(
+        <AppResetStartupGate>
+          <div data-testid="app-children" />
+        </AppResetStartupGate>,
+      );
+      await flushMicrotasks();
+
+      const continueBtn = screen.getByTestId(
+        'interrupted-reset-continue',
+      ) as HTMLButtonElement;
+      expect(continueBtn.disabled).toBe(false);
+
+      // Positive layout while generation is still pending.
+      act(() => {
+        mockState.lastGateOnLayout?.({
+          nativeEvent: { layout: { width: 390, height: 844 } },
+        });
+      });
+      expect(iosMod.markMainUIReadyWithToken).not.toHaveBeenCalled();
+
+      // Click Continue immediately without blocking on generation.
+      act(() => {
+        fireEvent.click(continueBtn);
+      });
+      expect(continueBtn.disabled).toBe(true);
+      expect(mockResumeInterruptedAppReset).toHaveBeenCalledWith(
+        'reset-op-pending-gen',
+      );
+      expect(iosMod.beginInteractiveOperation).not.toHaveBeenCalled();
+
+      act(() => {
+        jest.advanceTimersByTime(2000);
+      });
+
+      await act(async () => {
+        resolveGeneration(11);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+      expect(iosMod.beginInteractiveOperation).toHaveBeenCalledTimes(1);
+      const syntheticToken = iosMod.markMainUIReadyWithToken.mock.calls[0][3];
+      const [opGen, opSource, opSourceToken, opToken, opMaxMs] =
+        iosMod.beginInteractiveOperation!.mock.calls[0];
+      expect(opGen).toBe(11);
+      expect(opSource).toBe('AppResetStartupGate');
+      expect(opSourceToken).toBe(syntheticToken);
+      expect(opToken).toMatch(/^AppResetStartupGate#op/);
+      expect(opMaxMs).toBe(348_000);
+      expect(callOrder).toEqual([
+        `report:${syntheticToken}`,
+        `begin:${syntheticToken}->${opToken}`,
+      ]);
+
+      // Failure ends the lease, revokes the synthetic token, and restores fresh readiness.
+      callOrder.length = 0;
+      await act(async () => {
+        rejectResume(new Error('reset failed'));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const freshToken = iosMod.markMainUIReadyWithToken.mock.calls[1][3];
+      expect(freshToken).not.toBe(syntheticToken);
+      expect(callOrder).toEqual([
+        `revoke:${syntheticToken}`,
+        `end:${opToken}`,
+        `report:${freshToken}`,
+      ]);
+      view1.unmount();
+
+      // 2. Fast completion (restarting === true) before generation resolves:
+      //    never dispatches stale beginInteractiveOperation or reports disabled UI.
+      let resolveFastGen!: (gen: number) => void;
+      const iosMod2 = createIOSNativeModuleMock(12);
+      iosMod2.getRuntimeGeneration = jest.fn(
+        () =>
+          new Promise<number>((resolve) => {
+            resolveFastGen = resolve;
+          }),
+      );
+      iosMod2.getRuntimeGenerationForRuntime = jest.fn(
+        () =>
+          new Promise<number>((resolve) => {
+            resolveFastGen = resolve;
+          }),
+      );
+      mockState.nativeModules = { OneKeyBootRecovery: iosMod2 };
+      mockGetInterruptedAppResetId.mockResolvedValue('reset-op-fast-end');
+      mockResumeInterruptedAppReset.mockResolvedValue(true);
+
+      const view2 = render(
+        <AppResetStartupGate>
+          <div data-testid="app-children" />
+        </AppResetStartupGate>,
+      );
+      await flushMicrotasks();
+
+      act(() => {
+        mockState.lastGateOnLayout?.({
+          nativeEvent: { layout: { width: 390, height: 844 } },
+        });
+      });
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('interrupted-reset-continue'));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      await act(async () => {
+        resolveFastGen(12);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(iosMod2.markMainUIReadyWithToken).not.toHaveBeenCalled();
+      expect(iosMod2.beginInteractiveOperation).not.toHaveBeenCalled();
+      expect(iosMod2.endInteractiveOperation).not.toHaveBeenCalled();
+      view2.unmount();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
