@@ -94,6 +94,7 @@ export const exportLogs = async (filename: string) => {
     dialogTitle: 'OneKey Logs',
     mimeType: 'application/zip',
     UTI: 'public.zip-archive',
+    ...(platformEnv.isNativeAndroid ? { launchInNewTask: true } : {}),
   }).catch(() => {
     /** ignore */
   });

@@ -1,0 +1,77 @@
+diff --git a/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/SharingModule.kt b/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/SharingModule.kt
+index 69ccba6..0ff9a76 100644
+--- a/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/SharingModule.kt
++++ b/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/SharingModule.kt
+@@ -36,10 +36,12 @@ class SharingModule : Module() {
+         val mimeType = params.mimeType
+           ?: URLConnection.guessContentTypeFromName(fileToShare.name)
+           ?: "*/*"
+-        val intent = Intent.createChooser(
+-          createSharingIntent(contentUri, mimeType),
+-          params.dialogTitle
+-        )
++        val sharingIntent = createSharingIntent(contentUri, mimeType)
++        // OneKey patch: keep opt-in file sharing out of the caller's task.
++        if (params.launchInNewTask == true) {
++          sharingIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
++        }
++        val intent = Intent.createChooser(sharingIntent, params.dialogTitle)
+         val resInfoList = context.packageManager.queryIntentActivities(
+           intent,
+           PackageManager.MATCH_DEFAULT_ONLY
+@@ -48,8 +50,14 @@ class SharingModule : Module() {
+           val packageName = it.activityInfo.packageName
+           context.grantUriPermission(packageName, contentUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+         }
+-        pendingPromise = promise
+-        appContext.throwingActivity.startActivityForResult(intent, REQUEST_CODE)
++        // OneKey patch: avoid forwarding a result to the caller for an independent task.
++        if (params.launchInNewTask == true) {
++          appContext.throwingActivity.startActivity(intent)
++          promise.resolve(null)
++        } else {
++          pendingPromise = promise
++          appContext.throwingActivity.startActivityForResult(intent, REQUEST_CODE)
++        }
+       } catch (e: InvalidArgumentException) {
+         throw SharingInvalidArgsException(e.message, e)
+       } catch (e: Exception) {
+diff --git a/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/SharingOptions.kt b/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/SharingOptions.kt
+index 99926bf..fd2f05e 100644
+--- a/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/SharingOptions.kt
++++ b/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/SharingOptions.kt
+@@ -8,5 +8,7 @@ import expo.modules.kotlin.types.OptimizedRecord
+ data class SharingOptions(
+   @Field val mimeType: String?,
+   @Field val UTI: String?,
+-  @Field val dialogTitle: String?
++  @Field val dialogTitle: String?,
++  // OneKey patch: opt in to independent Android sharing without an activity result.
++  @Field val launchInNewTask: Boolean? = null
+ ) : Record
+diff --git a/node_modules/expo-sharing/build/Sharing.types.d.ts b/node_modules/expo-sharing/build/Sharing.types.d.ts
+index 74544e0..21d2145 100644
+--- a/node_modules/expo-sharing/build/Sharing.types.d.ts
++++ b/node_modules/expo-sharing/build/Sharing.types.d.ts
+@@ -39,6 +39,8 @@ export type SharingOptions = {
+      * @platform web
+      */
+     dialogTitle?: string;
++    /** OneKey patch: launch the share target in a separate task on Android. */
++    launchInNewTask?: boolean;
+     /**
+      * Sets the anchor point for iPad
+      * @platform ios
+diff --git a/node_modules/expo-sharing/src/Sharing.types.ts b/node_modules/expo-sharing/src/Sharing.types.ts
+index 18af320..60fcd82 100644
+--- a/node_modules/expo-sharing/src/Sharing.types.ts
++++ b/node_modules/expo-sharing/src/Sharing.types.ts
+@@ -40,6 +40,8 @@ export type SharingOptions = {
+    * @platform web
+    */
+   dialogTitle?: string;
++  /** OneKey patch: launch the share target in a separate task on Android. */
++  launchInNewTask?: boolean;
+   /**
+    * Sets the anchor point for iPad
+    * @platform ios

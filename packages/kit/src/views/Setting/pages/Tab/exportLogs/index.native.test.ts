@@ -4,13 +4,16 @@ import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusName
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { ELogUploadStage } from '@onekeyhq/shared/src/logger/types';
 import type { ILogDigest } from '@onekeyhq/shared/src/logger/types';
+import utils from '@onekeyhq/shared/src/logger/utils';
+import Sharing from '@onekeyhq/shared/src/modules3rdParty/expo-sharing';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   createApiAvailabilityTiming,
   reportApiAvailabilityError,
   reportApiAvailabilityResponse,
 } from '@onekeyhq/shared/src/request/availabilityMetrics';
 
-import { uploadLogBundle } from './index.native';
+import { exportLogs, uploadLogBundle } from './index.native';
 import { LOG_UPLOAD_TIMEOUT_MS } from './logUploadUtils';
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
@@ -45,15 +48,24 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
     ipTable: { request: { info: jest.fn(), warn: jest.fn() } },
   },
 }));
-jest.mock('@onekeyhq/shared/src/logger/exportSupport', () => ({}));
-jest.mock('@onekeyhq/shared/src/logger/utils', () => ({}));
+jest.mock('@onekeyhq/shared/src/logger/exportSupport', () => ({
+  prepareLoggerExport: jest.fn(),
+}));
+jest.mock('@onekeyhq/shared/src/logger/utils', () => ({
+  __esModule: true,
+  default: { getLogFilePath: jest.fn() },
+}));
+jest.mock('@onekeyhq/shared/src/modules3rdParty/expo-sharing', () => ({
+  __esModule: true,
+  default: { shareAsync: jest.fn(() => Promise.resolve()) },
+}));
 jest.mock(
   '@onekeyhq/shared/src/modules3rdParty/react-native-file-logger',
-  () => ({ NativeLogger: {} }),
+  () => ({ NativeLogger: { getLogFilePaths: jest.fn() } }),
 );
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isNative: true },
+  default: { isNative: true, isNativeAndroid: false },
 }));
 jest.mock('@onekeyhq/shared/src/request/availabilityMetrics', () => ({
   createApiAvailabilityTiming: jest.fn(),
@@ -109,6 +121,44 @@ function nativeDigest(): ILogDigest {
     },
   };
 }
+
+describe('native log export', () => {
+  const logFilePath = 'file:///cache/logs_zip/OneKeyLogs.zip';
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.mocked(utils.getLogFilePath).mockResolvedValue(logFilePath);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test('launches Android log sharing in a separate task', async () => {
+    jest.replaceProperty(platformEnv, 'isNativeAndroid', true);
+
+    await exportLogs('OneKeyLogs');
+
+    expect(Sharing.shareAsync).toHaveBeenCalledWith(logFilePath, {
+      dialogTitle: 'OneKey Logs',
+      mimeType: 'application/zip',
+      UTI: 'public.zip-archive',
+      launchInNewTask: true,
+    });
+  });
+
+  test('preserves the existing iOS sharing options', async () => {
+    jest.replaceProperty(platformEnv, 'isNativeAndroid', false);
+
+    await exportLogs('OneKeyLogs');
+
+    expect(Sharing.shareAsync).toHaveBeenCalledWith(logFilePath, {
+      dialogTitle: 'OneKey Logs',
+      mimeType: 'application/zip',
+      UTI: 'public.zip-archive',
+    });
+  });
+});
 
 describe('native log upload transport', () => {
   beforeEach(() => {
