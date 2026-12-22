@@ -1489,13 +1489,16 @@ export const TradingViewNativeChart = memo(
     );
     // A split view's divider lies over the edges it resizes, where a bar of a
     // map can be shorter than the divider reaches: the map follows it there.
+    // It listens without a map too, or a pointer that leaves meanwhile stays.
     const dividerPointerListeners = controlsSlot?.dividerPointerListeners;
     useEffect(() => {
-      if (!dividerPointerListeners || !hasLiquidationMap) return;
+      if (!dividerPointerListeners) return;
       const followDividerPointer: ITradingViewNativeDividerPointerListener = (
         pointer,
       ) => {
-        const canvasRect = canvasRef.current?.getBoundingClientRect();
+        const canvasRect = hasLiquidationMap
+          ? canvasRef.current?.getBoundingClientRect()
+          : undefined;
         if (
           pointer &&
           canvasRect &&

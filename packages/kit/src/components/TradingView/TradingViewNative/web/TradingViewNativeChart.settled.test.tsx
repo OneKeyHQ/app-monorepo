@@ -304,16 +304,19 @@ describe('when the web chart is settled', () => {
       });
     const onHover = jest.fn();
     const map = { groups: [], longColor: 'red', shortColor: 'green' };
-    const view = render(
+    const renderPanel = (hasMap: boolean) => (
       <TradingViewNativeMultiChartControlsContext.Provider
         value={SPLIT_VIEW_SLOT}
       >
         <Chart
-          chartComponents={[{ id: 'map', type: 'liquidationMap', props: map }]}
+          chartComponents={
+            hasMap ? [{ id: 'map', type: 'liquidationMap', props: map }] : []
+          }
           onLiquidationMapHover={onHover}
         />
-      </TradingViewNativeMultiChartControlsContext.Provider>,
+      </TradingViewNativeMultiChartControlsContext.Provider>
     );
+    const view = render(renderPanel(true));
     await act(async () => undefined);
     const hoverAt = (pointer: { clientX: number; clientY: number } | null) => {
       act(() => {
@@ -331,6 +334,13 @@ describe('when the web chart is settled', () => {
     expect(hoverAt({ clientX: 563, clientY: 200 })).toBeUndefined();
     expect(hoverAt({ clientX: 564, clientY: 200 })).toBe(564);
     expect(hoverAt(null)).toBeUndefined();
+    // The pointer leaves while the map has no data: no card comes back with it.
+    hoverAt({ clientX: 566, clientY: 200 });
+    view.rerender(renderPanel(false));
+    hoverAt(null);
+    view.rerender(renderPanel(true));
+    act(() => jest.advanceTimersByTime(32));
+    expect(onHover).toHaveBeenLastCalledWith(null);
     view.unmount();
     expect(SPLIT_VIEW_SLOT.dividerPointerListeners.size).toBe(0);
   });
