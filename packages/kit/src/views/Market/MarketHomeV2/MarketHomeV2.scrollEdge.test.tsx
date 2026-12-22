@@ -394,11 +394,16 @@ it('keeps the native loading fallback on Watchlist tab until watchlist storage i
   expect(screen.getByTestId('loading')).toBeTruthy();
   expect(screen.queryByTestId('pager')).toBeNull();
   expect(mockActions.current.refreshWatchListV2).toHaveBeenCalledTimes(1);
+  expect(mockActions.current.refreshWatchListV2).toHaveBeenCalledWith({
+    reuseInFlightInitialRead: true,
+  });
 
   mockWatchlistStorageReady = true;
   screen.rerender(<MarketHomeV2 />);
   expect(screen.queryByTestId('loading')).toBeNull();
   expect(screen.getByTestId('pager')).toBeTruthy();
+  // Flipping storage readiness while still focused must not fire a second read.
+  expect(mockActions.current.refreshWatchListV2).toHaveBeenCalledTimes(1);
 });
 
 it('does not block non-Watchlist native tabs while watchlist storage is still hydrating', () => {

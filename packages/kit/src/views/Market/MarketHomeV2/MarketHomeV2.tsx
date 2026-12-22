@@ -82,14 +82,21 @@ function useRefreshWatchListV2OnFocus(
   shouldEnsureWatchlistReady = false,
 ) {
   const actions = useWatchListV2Actions();
+  const shouldRefresh = isFocused || shouldEnsureWatchlistReady;
+  const shouldReuseInFlightInitialReadRef = useRef(shouldEnsureWatchlistReady);
+  shouldReuseInFlightInitialReadRef.current = shouldEnsureWatchlistReady;
 
   useEffect(() => {
-    if (isFocused || shouldEnsureWatchlistReady) {
-      void Promise.resolve(actions.current.refreshWatchListV2()).catch(
-        () => undefined,
-      );
+    if (shouldRefresh) {
+      void Promise.resolve(
+        actions.current.refreshWatchListV2(
+          shouldReuseInFlightInitialReadRef.current
+            ? { reuseInFlightInitialRead: true }
+            : undefined,
+        ),
+      ).catch(() => undefined);
     }
-  }, [actions, isFocused, shouldEnsureWatchlistReady]);
+  }, [actions, shouldRefresh]);
 }
 
 const useMarketHomeLayoutProps = () => {

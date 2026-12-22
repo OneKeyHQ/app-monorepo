@@ -45,10 +45,19 @@ export const {
 export const { atom: marketWatchListV2RefreshRequestIdAtom } =
   contextAtom<number>(0);
 
-export const { atom: marketWatchListV2InFlightReadAtom } = contextAtom<{
-  requestId: number;
-  promise: Promise<IMarketWatchListDataV2>;
-} | null>(null);
+export interface IMarketWatchListV2HydrationState {
+  inFlight: {
+    requestId: number;
+    promise: Promise<IMarketWatchListDataV2>;
+  } | null;
+  needsResyncOnMount: boolean;
+}
+
+export const { atom: marketWatchListV2HydrationAtom } =
+  contextAtom<IMarketWatchListV2HydrationState>({
+    inFlight: null,
+    needsResyncOnMount: false,
+  });
 
 // Token Detail Atoms
 export const { atom: tokenDetailAtom, use: useTokenDetailAtom } = contextAtom<
@@ -190,6 +199,7 @@ export const { atom: swapAnalyticsAtom, use: useSwapAnalyticsAtom } =
   contextAtom<ISwapAnalyticsState>(initialSwapAnalyticsState);
 
 const INIT = Symbol('INIT');
+const UNMOUNT = Symbol('UNMOUNT');
 export const marketWatchListV2Atom = memoizee(() =>
   atom(
     (get) => ({
@@ -197,38 +207,79 @@ export const marketWatchListV2Atom = memoizee(() =>
       isMounted: get(marketV2StorageReadyAtom()),
     }),
     (get, set, arg: any) => {
+      if (arg === UNMOUNT) {
+        const hydration = get(marketWatchListV2HydrationAtom());
+        if (!hydration.needsResyncOnMount) {
+          set(marketWatchListV2HydrationAtom(), {
+            ...hydration,
+            needsResyncOnMount: true,
+          });
+        }
+        return;
+      }
       if (arg === INIT) {
-        if (get(marketV2StorageReadyAtom())) {
+        const hydration = get(marketWatchListV2HydrationAtom());
+        const isReady = get(marketV2StorageReadyAtom());
+        if (isReady && !hydration.needsResyncOnMount) {
           return;
         }
-        const requestId = get(marketWatchListV2RefreshRequestIdAtom());
-        const inFlight = get(marketWatchListV2InFlightReadAtom());
-        if (inFlight && inFlight.requestId === requestId) {
-          void inFlight.promise.catch(() => {
-            if (!get(marketV2StorageReadyAtom())) {
+        const currentRequestId = get(marketWatchListV2RefreshRequestIdAtom());
+        if (
+          hydration.inFlight &&
+          hydration.inFlight.requestId === currentRequestId
+        ) {
+          if (hydration.needsResyncOnMount) {
+            set(marketWatchListV2HydrationAtom(), {
+              ...hydration,
+              needsResyncOnMount: false,
+            });
+          }
+          void hydration.inFlight.promise.catch(() => {
+            if (
+              !get(marketV2StorageReadyAtom()) &&
+              get(marketWatchListV2RefreshRequestIdAtom()) === currentRequestId
+            ) {
               set(marketV2StorageReadyAtom(), true);
             }
           });
           return;
         }
+        const requestId = isReady ? currentRequestId + 1 : currentRequestId;
+        if (requestId !== currentRequestId) {
+          set(marketWatchListV2RefreshRequestIdAtom(), requestId);
+        }
         const promise =
           backgroundApiProxy.serviceMarketV2.getMarketWatchListV2();
-        set(marketWatchListV2InFlightReadAtom(), { requestId, promise });
+        set(marketWatchListV2HydrationAtom(), {
+          inFlight: { requestId, promise },
+          needsResyncOnMount: false,
+        });
         void promise
           .then((data) => {
             if (get(marketWatchListV2RefreshRequestIdAtom()) === requestId) {
               set(basicMarketWatchListV2Atom(), data);
+              if (!get(marketV2StorageReadyAtom())) {
+                set(marketV2StorageReadyAtom(), true);
+              }
             }
-            set(marketV2StorageReadyAtom(), true);
           })
           .catch((error) => {
             console.error('Failed to fetch initial watchlist data:', error);
             // Still set as ready even if failed, to avoid hanging the UI
-            set(marketV2StorageReadyAtom(), true);
+            if (
+              !get(marketV2StorageReadyAtom()) &&
+              get(marketWatchListV2RefreshRequestIdAtom()) === requestId
+            ) {
+              set(marketV2StorageReadyAtom(), true);
+            }
           })
           .finally(() => {
-            if (get(marketWatchListV2InFlightReadAtom())?.promise === promise) {
-              set(marketWatchListV2InFlightReadAtom(), null);
+            const latestHydration = get(marketWatchListV2HydrationAtom());
+            if (latestHydration.inFlight?.promise === promise) {
+              set(marketWatchListV2HydrationAtom(), {
+                ...latestHydration,
+                inFlight: null,
+              });
             }
           });
       } else {
@@ -240,6 +291,9 @@ export const marketWatchListV2Atom = memoizee(() =>
 
 marketWatchListV2Atom().onMount = (setAtom) => {
   setAtom(INIT);
+  return () => {
+    setAtom(UNMOUNT);
+  };
 };
 
 export const useMarketWatchListV2Atom = () =>
