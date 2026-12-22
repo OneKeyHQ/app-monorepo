@@ -16,6 +16,9 @@ type IKeypadProps = {
 let mockKeypadProps: IKeypadProps | undefined;
 let mockOnEscape: (() => void) | undefined;
 
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+}));
 jest.mock('react-native', () => ({
   View: ({
     children,
@@ -51,15 +54,18 @@ jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
     testID,
     onPress,
     disabled,
+    'aria-label': label,
   }: {
     children?: ReactNode;
     testID: string;
     onPress: () => void;
     disabled?: boolean;
+    'aria-label'?: string;
   }) => (
     <button
       type="button"
       data-testid={testID}
+      aria-label={label}
       disabled={disabled}
       onClick={onPress}
     >
@@ -130,6 +136,22 @@ it('stops with the form', () => {
   });
   expect(mockKeypadProps?.disabled).toBe(true);
 });
+
+// Without it, only a tap beside the form brought the button back (OK-70031)
+it.each([false, true])(
+  'ends the row with a key that puts it away, the form disabled: %s',
+  (disabled) => {
+    const blur = jest.fn();
+    const view = renderKeypad({
+      disabled,
+      editor: { applyKey: jest.fn(), decimalSelected: false, blur },
+    });
+    const key = view.getByRole('button', { name: 'global.done' });
+    expect(view.getAllByRole('button').at(-1)).toBe(key);
+    fireEvent.click(key);
+    expect(blur).toHaveBeenCalledTimes(1);
+  },
+);
 
 // VoiceOver can't reach the button under the keypad (OK-70031)
 it("puts itself away on VoiceOver's go-back gesture", () => {
