@@ -1089,14 +1089,16 @@ export function getTradingViewNativeLiquidationMapScene({
               if (!column.isRail) {
                 (scene.plotTotals ??= []).push({
                   commands: totalCommands,
+                  // The other side's corner stays free also while that side
+                  // has no total: it comes and goes with the price.
                   limitY:
                     path.side === 'short'
                       ? Math.min(
                           (column.direction === 1 && cornerControl?.top) ||
                             paneBottom,
                           paneBottom,
-                        )
-                      : paneTop - TOTAL_LABEL_HEIGHT,
+                        ) - TOTAL_LABEL_SPACE
+                      : paneTop + TOTAL_LABEL_INSET,
                   rect: {
                     height: TOTAL_LABEL_HEIGHT,
                     width: boxWidth,
