@@ -2,10 +2,11 @@ import { useCallback } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { ActionList } from '@onekeyhq/components';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+
+import { WalletMoreItem } from './WalletMoreItem';
 
 import type { IActionCustomization } from './types';
 
@@ -37,7 +38,7 @@ export function WalletActionVote({
   }, [wallet?.type, network?.id, customization, onClose]);
 
   return (
-    <ActionList.Item
+    <WalletMoreItem
       trackID="wallet-vote"
       icon={customization?.icon ?? 'ArchiveBoxOutline'}
       label={intl.formatMessage({
