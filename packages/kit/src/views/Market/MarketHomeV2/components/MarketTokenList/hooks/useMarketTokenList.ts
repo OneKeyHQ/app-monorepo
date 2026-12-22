@@ -121,6 +121,11 @@ const MARKET_TOKEN_PRIMITIVE_REUSE_FIELDS = [
   'perpsCoin',
   'maxLeverage',
   'perpsSubtitle',
+  // The 24h quote Market detail opens with; the list columns do not show it.
+  'metricsTimeRange',
+  'priceChange24hPercent',
+  'price24hAgo',
+  'volume24h',
 ] satisfies readonly (keyof Omit<
   IMarketToken,
   'tokenImageUris' | 'walletInfo' | 'stock'

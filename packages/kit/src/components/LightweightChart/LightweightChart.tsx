@@ -2,6 +2,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Ref } from 'react';
 
+import { isEqual } from 'lodash';
+
 import { Stack } from '@onekeyhq/components';
 import type { IElement } from '@onekeyhq/components';
 import { createLazySdkLoader } from '@onekeyhq/shared/src/utils/lazySdkLoader';
@@ -295,6 +297,9 @@ export function LightweightChart({
     locale,
   });
   const syncReferenceLineRef = useRef<(() => void) | undefined>(undefined);
+  const lastHoverRef = useRef<
+    Parameters<NonNullable<typeof onHover>>[0] | undefined
+  >(undefined);
   const chartConfigRef = useRef(chartConfig);
   chartConfigRef.current = chartConfig;
   const lastPointPositionUpdaterRef = useRef<(() => void) | undefined>(
@@ -502,6 +507,17 @@ export function LightweightChart({
         let hoverZone:
           | ReturnType<typeof createReferenceLineHoverZone>
           | undefined;
+        lastHoverRef.current = undefined;
+        // A stationary crosshair can emit before a data or size change is painted.
+        const syncHoverLabel = () => {
+          const currentHover = lastHoverRef.current;
+          if (cancelled || !currentHover) return;
+          const zoneLabels = hoverZone?.getZoneLabels();
+          if (isEqual(currentHover.zoneLabels, zoneLabels)) return;
+          const nextHover = { ...currentHover, zoneLabels };
+          lastHoverRef.current = nextHover;
+          onHover?.(nextHover);
+        };
         let priceLine: IPriceLine | undefined;
         const syncReferenceLine = () => {
           const { referenceLine: line, priceZone: zone } =
@@ -517,6 +533,7 @@ export function LightweightChart({
                 : defaultAutoscale,
             });
           }
+          if (!line?.hoverZone && !line?.inlineLabel) syncHoverLabel();
           if (!line) {
             if (priceLine) series.removePriceLine(priceLine);
             priceLine = undefined;
@@ -538,6 +555,7 @@ export function LightweightChart({
               color: line.color,
               layout: activeChart.options().layout,
               getPointerY: () => pointerY,
+              onLayout: syncHoverLabel,
               getLineY: () => series.priceToCoordinate(line.price),
               getTailX: () => {
                 const tail = chartConfigRef.current.data.at(-1);
@@ -797,18 +815,21 @@ export function LightweightChart({
                       ? rawSecondary
                       : Number(rawSecondary);
                 }
-                onHover({
+                const nextHover = {
                   time:
                     typeof param.time === 'number'
                       ? param.time
                       : Number(param.time),
                   price: typeof price === 'number' ? price : Number(price),
                   secondaryPrice,
-                  zoneLabel: hoverZone?.getZoneLabel(),
+                  zoneLabels: hoverZone?.getZoneLabels(),
                   x: param.point.x,
                   y: param.point.y,
-                });
+                };
+                lastHoverRef.current = nextHover;
+                onHover(nextHover);
               } else if (clearHoverWhenPrimaryMissingRef.current) {
+                lastHoverRef.current = undefined;
                 onHover({
                   time: undefined,
                   price: undefined,
@@ -818,6 +839,7 @@ export function LightweightChart({
                 });
               }
             } else {
+              lastHoverRef.current = undefined;
               onHover({
                 time: undefined,
                 price: undefined,
@@ -875,6 +897,7 @@ export function LightweightChart({
       seriesRef.current = null;
       syncPulseCrosshairRef.current = undefined;
       syncReferenceLineRef.current = undefined;
+      lastHoverRef.current = undefined;
       secondarySeriesRef.current = null;
       curvedOverlaySeriesRef.current = null;
       secondaryPointSeriesRef.current = null;
@@ -988,6 +1011,7 @@ export function LightweightChart({
       lastPointPositionGenerationRef.current + 1;
     lastPointPositionGenerationRef.current = lastPointPositionGeneration;
     canPublishLastPointPositionRef.current = false;
+    lastHoverRef.current = undefined;
     setLastPointPosition(null);
 
     // A new range can sit at a different magnitude, so the tick step follows.
