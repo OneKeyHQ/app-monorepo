@@ -2,9 +2,16 @@ import { presetNetworksMap } from '@onekeyhq/shared/src/config/presetNetworks';
 import { BaseScene } from '@onekeyhq/shared/src/logger/base/baseScene';
 import type { IAddressValidation } from '@onekeyhq/shared/types/address';
 
+import VaultAptos from '../vaults/impls/aptos/Vault';
+import VaultBfc from '../vaults/impls/bfc/Vault';
+import VaultNear from '../vaults/impls/near/Vault';
+import VaultStarknet from '../vaults/impls/starknet/Vault';
+import VaultSui from '../vaults/impls/sui/Vault';
 import { getVaultSettings } from '../vaults/settings';
 
 import ServiceUniversalSearch from './ServiceUniversalSearch';
+
+import type { VaultBaseChainOnly } from '../vaults/base/VaultBase';
 
 jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
   backgroundClass: () => (target: unknown) => target,
@@ -33,6 +40,12 @@ const NEO = { id: 'neo--860833102', impl: 'neo', backendIndex: false };
 const ETH = { id: 'evm--1', impl: 'evm', backendIndex: true };
 const OTHER_EVM = { id: 'evm--204', impl: 'evm', backendIndex: false };
 const TRON_ADDRESS = 'TPJkcqRHFfuE2xfgVzs6AA6tbJowz9pmH1';
+// Public contracts: LayerZero USDC on Aptos, a value over the Starknet field,
+// and the ETH token on Starknet, a value inside it.
+const APTOS_USDC =
+  'f22bede237a07e121b56d91a491eb7bcdfd1f5907926a9e58338f964a01b17fa';
+const STARKNET_ETH =
+  '049d36570d4e46f48e99674bd3fcc84644ddd6b96f7c741b1562b82f9e004dc7';
 
 function makeService({
   networks,
@@ -190,9 +203,8 @@ describe('universal address search', () => {
     const { service, validateAddressBatch } = makeService({
       networks: [ETH, ...rows.toReversed(), TRON],
     });
-    // A well-known Aptos contract (LayerZero USDC), typed in upper case.
-    const hex =
-      'f22bede237a07e121b56d91a491eb7bcdfd1f5907926a9e58338f964a01b17fa';
+    // A value that each of these chain types takes, typed in upper case.
+    const hex = STARKNET_ETH;
     const lookup = {
       input: ` 0X${hex.toUpperCase()} `,
       isHex64AddressLookup: true,
@@ -218,13 +230,50 @@ describe('universal address search', () => {
     await expect(service.searchUrlAccount(lookup)).rejects.toThrow('chunk');
   });
 
+  test('lists what each chain type\'s own address check takes for a "Look up by address" press', async () => {
+    const vaults = {
+      aptos: VaultAptos,
+      near: VaultNear,
+      sui: VaultSui,
+      bfc: VaultBfc,
+      starknet: VaultStarknet,
+    };
+    const { service } = makeService({
+      networks: Object.keys(vaults).map((impl) => ({ id: `${impl}--1`, impl })),
+    });
+    // The real checks, in place of the one above that takes everything.
+    jest
+      .spyOn(
+        service.backgroundApi.serviceValidator,
+        'localValidateWatchingAddress',
+      )
+      .mockImplementation(async ({ networkId, address }) => {
+        const impl = networkId.split('--')[0] as keyof typeof vaults;
+        const vault = Object.create(
+          vaults[impl].prototype,
+        ) as VaultBaseChainOnly;
+        return vault.validateWatchingAddress(address);
+      });
+    const expectRows = async (hex: string, impls: string[]) => {
+      for (const input of [`0x${hex}`, hex, `0X${hex.toUpperCase()}`]) {
+        const { items } = await service.searchUrlAccount({
+          input,
+          isHex64AddressLookup: true,
+        });
+        expect(items).toMatchObject(
+          impls.map((impl) => ({ payload: { network: { impl } } })),
+        );
+      }
+    };
+    await expectRows(APTOS_USDC, ['aptos', 'near', 'sui', 'bfc']);
+    await expectRows(STARKNET_ETH, ['aptos', 'near', 'sui', 'bfc', 'starknet']);
+  });
+
   test('writes nothing with the text of a "Look up by address" press to the console or the log', async () => {
     const { service } = makeService({
       networks: [{ id: 'aptos--1', impl: 'aptos' }],
     });
-    // A well-known Aptos contract (LayerZero USDC).
-    const hex =
-      'f22bede237a07e121b56d91a491eb7bcdfd1f5907926a9e58338f964a01b17fa';
+    const hex = APTOS_USDC;
     const written: unknown[][] = [];
     const keep = (...args: unknown[]) => {
       written.push(args);

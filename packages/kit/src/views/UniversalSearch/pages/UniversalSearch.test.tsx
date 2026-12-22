@@ -41,7 +41,7 @@ const mockHelpCenterSearch = jest.fn<
   []
 >(async () => ({ items: [] }));
 const mockLookUp = jest.fn<Promise<unknown>, [unknown]>();
-const mockToastError = jest.fn<void, []>();
+const mockToastError = jest.fn<void, [unknown]>();
 const mockFetchAssetDetail = jest.fn<
   Promise<unknown>,
   [{ assetId: string; autoHandleError: boolean }]
@@ -111,7 +111,7 @@ jest.mock('@onekeyhq/components', () => {
     Skeleton: () => null,
     Icon: () => null,
     Spinner: () => <div data-testid="spinner" />,
-    Toast: { error: () => mockToastError() },
+    Toast: { error: (props: unknown) => mockToastError(props) },
     Button: ({
       children,
       onPress,
@@ -1030,6 +1030,10 @@ describe('look up by address', () => {
     await press();
     expect(row()?.disabled).toBe(true);
     await waitFor(() => expect(mockToastError).toHaveBeenCalledTimes(1));
+    // The check runs on the device: the toast names no network request.
+    expect(mockToastError).toHaveBeenCalledWith({
+      title: ETranslations.token_selector_search_failed__title,
+    });
     expect(row()?.disabled).toBe(false);
     expect(error.autoToast).toBe(false);
   });

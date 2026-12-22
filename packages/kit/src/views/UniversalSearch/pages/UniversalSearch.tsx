@@ -1131,16 +1131,14 @@ export function UniversalSearch({
       );
       setAddressLookup({ run, isEmpty: true });
     } catch (error) {
-      // The failure is shown here, once, and not for a stale answer.
+      // The failure is shown here, once, and not for a stale answer. The check
+      // runs on the device, so the toast names no network request.
       errorToastUtils.toastIfErrorDisable(error);
       if (isStale()) return;
       setAddressLookup(undefined);
       Toast.error({
         title: intl.formatMessage({
           id: ETranslations.token_selector_search_failed__title,
-        }),
-        message: intl.formatMessage({
-          id: ETranslations.token_selector_search_failed__desc,
         }),
       });
     }
