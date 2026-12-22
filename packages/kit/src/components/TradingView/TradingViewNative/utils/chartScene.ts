@@ -108,8 +108,8 @@ import {
   type ITradingViewNativePriceRange,
   type ITradingViewNativeVisiblePointRange,
   clampTradingViewNativePanOffset,
-  clampTradingViewNativeZoomScale,
   getTradingViewNativeCandleX,
+  getTradingViewNativeDrawnZoomScale,
   getTradingViewNativePointIndexAtX,
   getTradingViewNativePriceExtrema,
   getTradingViewNativeVisiblePointRange,
@@ -1019,7 +1019,7 @@ export function buildTradingViewNativeChartScene({
     width,
     resolvedPriceAxisWidth,
   );
-  const zoomScale = clampTradingViewNativeZoomScale(viewport.zoomScale);
+  const zoomScale = getTradingViewNativeDrawnZoomScale(viewport.zoomScale);
   const offset = clampTradingViewNativePanOffset({
     chartWidth,
     initialRightOffset: viewport.initialRightOffset,

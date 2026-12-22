@@ -36,6 +36,7 @@ const mockReads = new Map<string, (saved: string) => void>();
 let mockCanvas:
   | { candles: number; drawings?: string[]; panes: string[] }
   | undefined;
+let mockViewport = { offset: 0, zoomScale: 1 };
 // What else a draw returns, for the test that needs it.
 let mockScene: object | undefined;
 
@@ -62,13 +63,16 @@ jest.mock('./drawTradingViewNativeCanvasChart', () => ({
     chartDrawings,
     liquidationMapPointer,
     points,
+    runtimeState,
     subIndicatorPanes,
   }: {
     chartDrawings?: { id: string }[];
     liquidationMapPointer: { x: number; y: number } | null;
     points: unknown[];
+    runtimeState: { viewport: typeof mockViewport };
     subIndicatorPanes: IPanes;
   }) => {
+    mockViewport = runtimeState.viewport;
     mockCanvas = {
       candles: points.length,
       drawings: chartDrawings?.map(({ id }) => id),
@@ -374,6 +378,68 @@ describe('when the web chart is settled', () => {
     // The plot pans, and a split view gets the press once.
     expect(setPointerCapture.mock.contexts).toEqual([getByTestId('chart')]);
     expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the candles in view beside a rail on the left', async () => {
+    const rect = { x: 0, y: 0, top: 0, right: 800, height: 300, bottom: 300 };
+    jest
+      .spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(() => {
+        const strip = document.querySelector('[data-testid="chart-strip"]');
+        const left = strip ? 64 : 0;
+        return { ...rect, left, width: 800 - left, toJSON: () => ({}) };
+      });
+    const map = { groups: [], longColor: '', shortColor: '' };
+    const props = { ...map, layout: 'rail', side: 'left' } as const;
+    const rail = [{ id: 'map', type: 'liquidationMap', props }] as const;
+    const { getByTestId, rerender } = await renderChart({ testID: 'chart' });
+    const drawWith = (chartComponents: typeof rail | []) => {
+      rerender(<Chart testID="chart" chartComponents={[...chartComponents]} />);
+      act(() => jest.advanceTimersByTime(32));
+      return mockViewport;
+    };
+    const plain = drawWith([]);
+    const beside = drawWith(rail);
+    // Narrower candles, as many as before, and none of it is kept.
+    expect(beside.zoomScale).toBeLessThan(1);
+    expect(beside.zoomScale).toBeGreaterThan(0.9);
+    expect([drawWith([]), drawWith(rail)]).toEqual([plain, beside]);
+    // What is drawn follows the pointer.
+    HTMLCanvasElement.prototype.setPointerCapture = jest.fn();
+    for (const [type, clientX] of [
+      ['pointerdown', 300],
+      ['pointermove', 340],
+    ] as const) {
+      const init = { bubbles: true, clientX, clientY: 100 };
+      fireEvent(getByTestId('chart'), new MouseEvent(type, init));
+    }
+    act(() => jest.advanceTimersByTime(32));
+    expect(mockViewport.offset - beside.offset).toBeCloseTo(40);
+  });
+
+  it('draws nothing for a shortcut on the strip of a rail', async () => {
+    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    const prices = { minPrice: 99, maxPrice: 101, priceChartHeight: 300 };
+    const layout = { ...prices, mainChartBottom: 300, priceAxisX: 400 };
+    mockScene = { layout, viewport: { offset: 0, zoomScale: 1 } };
+    const map = { groups: [], longColor: '', shortColor: '' };
+    const props = { ...map, layout: 'rail', side: 'left' } as const;
+    const { getByTestId } = await renderChart({
+      testID: 'chart',
+      chartComponents: [{ id: 'map', type: 'liquidationMap', props }],
+    });
+    await answerRead(SAVED_DRAWINGS);
+    act(() => jest.advanceTimersByTime(32));
+    const drawAt = async (testID: string, clientX: number) => {
+      const point = { bubbles: true, clientX, clientY: 100 };
+      fireEvent(getByTestId(testID), new MouseEvent('pointermove', point));
+      fireEvent.keyDown(getByTestId('chart'), { altKey: true, code: 'KeyH' });
+      await act(async () => jest.advanceTimersByTime(32));
+      return mockCanvas?.drawings?.length;
+    };
+    expect(await drawAt('chart', 200)).toBe(2);
+    // The pointer has left the plot, where the line before was drawn.
+    expect(await drawAt('chart-strip', -30)).toBe(2);
   });
 
   it('does not follow the pointer for the text of a map without data', async () => {
