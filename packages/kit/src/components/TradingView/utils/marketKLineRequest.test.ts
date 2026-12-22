@@ -1,3 +1,5 @@
+import { OneKeyServerApiError } from '@onekeyhq/shared/src/errors';
+import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import type { IMarketTokenKLineResponse } from '@onekeyhq/shared/types/marketV2';
 
 import {
@@ -37,8 +39,13 @@ const response = (close: number): IMarketTokenKLineResponse => ({
   total: 1,
 });
 
+const showToast = jest
+  .spyOn(errorToastUtils, 'showToastOfError')
+  .mockImplementation(() => undefined);
+
 beforeEach(() => {
   mockFetch.mockReset();
+  showToast.mockClear();
   clearMarketKLineEarlyRequest();
 });
 
@@ -124,4 +131,54 @@ it('fails the chart request when the early one fails while the chart waits', asy
   await expect(chartResponse).rejects.toThrow('timeout');
   // Not a second wait of the same length: the chart's own retry comes next.
   expect(mockFetch).toHaveBeenCalledTimes(1);
+});
+
+// What the background service rejects with when it was asked for no toast.
+const createSilentError = (httpStatusCode: number) =>
+  new OneKeyServerApiError({
+    autoToast: false,
+    code: httpStatusCode,
+    httpStatusCode,
+    message: 'failed',
+  });
+
+it.each([
+  ['shows the 403 toast of a request the chart waits for', 403, {}, 1],
+  [
+    'leaves out the toast the chart asked not to show',
+    403,
+    { autoToast: false },
+    0,
+  ],
+  ['shows no toast for a failure that raises none', 500, {}, 0],
+])('%s', async (_name, httpStatusCode, chartOptions, toastCount) => {
+  const error = createSilentError(httpStatusCode);
+  let fail: () => void = () => undefined;
+  mockFetch.mockReturnValueOnce(
+    new Promise((_resolve, reject) => {
+      fail = () => reject(error);
+    }),
+  );
+  sendMarketKLineRequestEarly(request);
+  const chartResponse = fetchMarketTokenKLine({
+    ...requestAfter(1),
+    autoHandleError: false,
+    ...chartOptions,
+  });
+  fail();
+  await expect(chartResponse).rejects.toBe(error);
+  expect(showToast).toHaveBeenCalledTimes(toastCount);
+  // `showToastOfError` shows nothing for an error without it.
+  expect(error.autoToast).toBe(toastCount > 0);
+});
+
+it('shows no toast for an early request that fails before the chart asks', async () => {
+  mockFetch
+    .mockRejectedValueOnce(createSilentError(403))
+    .mockResolvedValue(response(2));
+  sendMarketKLineRequestEarly(request);
+  await Promise.resolve();
+  await Promise.resolve();
+  await fetchMarketTokenKLine(requestAfter(1));
+  expect(showToast).not.toHaveBeenCalled();
 });

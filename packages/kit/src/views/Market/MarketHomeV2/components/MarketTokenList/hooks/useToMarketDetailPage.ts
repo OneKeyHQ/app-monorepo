@@ -301,6 +301,7 @@ export function useToDetailPage(hookOptions?: IUseToDetailPageOptions) {
       if (!stockId && !marketTokenId) {
         openMarketDetailChart({
           isNative: Boolean(resolvedItem.isNative),
+          marketTokenCategory,
           networkId: resolvedItem.networkId,
           symbol: resolvedItem.symbol,
           tokenAddress: navigationPreview?.address ?? resolvedItem.tokenAddress,

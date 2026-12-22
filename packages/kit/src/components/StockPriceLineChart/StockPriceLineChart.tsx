@@ -325,6 +325,7 @@ export function StockPriceLineChart({
   priceScaleMinimumWidth = 0,
   compactPriceAxis,
   onPlotWidthChange,
+  onChartDrawn,
   valueFormatter,
   showCurrentPriceLabel,
   priceScaleFormat,
@@ -364,6 +365,8 @@ export function StockPriceLineChart({
   priceScaleMinimumWidth?: number;
   compactPriceAxis?: boolean;
   onPlotWidthChange?: (width: number) => void;
+  // Native only: the first frame with a line is drawn, with its time.
+  onChartDrawn?: (drawnAt: number) => void;
   // A pair is denominated in its quote asset on both the axis and the tooltip.
   valueFormatter?: (value: number) => string;
   // Pins the latest price to the price axis on the line's full-strength color,
@@ -917,6 +920,7 @@ export function StockPriceLineChart({
           compactPriceAxis && useNativeScrub && hoverLabelShowsPrice
         }
         onPlotWidthChange={onPlotWidthChange}
+        onChartDrawn={onChartDrawn}
         timeScaleRightOffsetPixels={timeScaleRightOffsetPixels}
         priceFormatter={priceFormatter}
         priceTickFormatter={priceTickFormatter}

@@ -1,4 +1,6 @@
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
+import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import type { IMarketTokenKLineResponse } from '@onekeyhq/shared/types/marketV2';
 
 export interface IMarketKLineRequest {
@@ -65,9 +67,20 @@ export function sendMarketKLineRequestEarly(request: IMarketKLineRequest) {
   });
 }
 
+// The early request asked for no toast. With `autoHandleError` off, the only
+// failure that raises one is an HTTP 403.
+function showErrorToast(error: unknown) {
+  const requestError = error as IOneKeyError | undefined;
+  if (requestError?.httpStatusCode === 403) {
+    requestError.autoToast = true;
+    errorToastUtils.showToastOfError(requestError);
+  }
+}
+
 /**
  * Takes over the matching early request, once, or sends the request. A chart
- * that took one over handles its failure like that of its own request.
+ * that took one over handles its failure like that of its own request, with
+ * the toast unless it asked for none.
  */
 export function fetchMarketTokenKLine({
   autoHandleError,
@@ -83,6 +96,9 @@ export function fetchMarketTokenKLine({
   ) {
     const { response } = earlyRequest;
     earlyRequest = undefined;
+    if (autoToast !== false) {
+      response.catch(showErrorToast);
+    }
     return response;
   }
   return backgroundApiProxy.serviceMarketV2.fetchMarketTokenKline({

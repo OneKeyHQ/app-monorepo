@@ -486,10 +486,10 @@ export function MobileLayout({
       priceMode === 'token',
   });
   const handleChartShown = useCallback(
-    ({ isKeptData }: { isKeptData: boolean }) =>
+    (chart: { isKeptData: boolean; shownAt: number }) =>
       finishMarketDetailChartOpen({
+        ...chart,
         chart: isSimpleChart ? 'line' : 'candles',
-        isKeptData,
         networkId,
         tokenAddress,
       }),

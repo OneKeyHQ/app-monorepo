@@ -131,6 +131,8 @@ export interface ITradingViewNativeChartProps {
   timeAxisBorderWidth?: number;
   onChartWidthChange?: (width: number) => void;
   onChartUnavailable?: () => void;
+  /** Native only: the first frame with candles is drawn, with its time. */
+  onChartDrawn?: (drawnAt: number) => void;
   /**
    * A press on an indicator pane's legend. `instanceId` names the pane, which
    * tells the panes of an indicator shown more than once apart.

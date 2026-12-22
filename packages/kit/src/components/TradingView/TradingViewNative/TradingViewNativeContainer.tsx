@@ -61,7 +61,7 @@ import {
 import { resolveTradingViewNativeIndicatorQuickBarState } from '../TradingViewChartControls/indicatorSelector/nativeIndicatorQuickBarState';
 import { TradingViewNativeIntervalDropdown } from '../TradingViewChartControls/intervalSelector/NativeIntervalDropdown';
 import { TradingViewChartLoadingMask } from '../TradingViewChartLoadingMask';
-import { useOnChartShown } from '../utils/useOnChartShown';
+import { useChartDrawnHandler } from '../utils/useChartDrawnHandler';
 
 import {
   TRADING_VIEW_NATIVE_COMPACT_PRICE_AXIS_TICK_COUNT,
@@ -1561,10 +1561,6 @@ const TradingViewNativeContent = memo(
     const showChartLoadingMask =
       isPricePrecisionLoading ||
       (points.length === 0 && dataState.status !== 'error');
-    useOnChartShown(
-      !showChartLoadingMask && points.length > 0 ? dataProviderKey : undefined,
-      () => onChartShown?.({ isKeptData: isShowingRecentChartData }),
-    );
     const priceAxisWidth =
       chartWidth > 0 ? Math.max(chartAreaWidth - chartWidth, 0) : 0;
     const mobileSettingsControl = useMemo(
@@ -1627,6 +1623,14 @@ const TradingViewNativeContent = memo(
       () => setChartAvailability({ key: chartSessionKey, unavailable: true }),
       [chartSessionKey],
     );
+    const handleChartDrawn = useChartDrawnHandler((drawnAt) => {
+      if (!isChartUnavailable) {
+        onChartShown?.({
+          isKeptData: isShowingRecentChartData,
+          shownAt: drawnAt,
+        });
+      }
+    });
     const chartRuntimeRef = useMemo<ITradingViewNativeChartProps['runtimeRef']>(
       () => ({ current: null }),
       // Native interval changes reset the viewport without remounting the canvas.
@@ -1757,6 +1761,9 @@ const TradingViewNativeContent = memo(
           }
           onChartWidthChange={setChartWidth}
           onChartUnavailable={handleChartUnavailable}
+          onChartDrawn={
+            onChartShown && !showChartLoadingMask ? handleChartDrawn : undefined
+          }
           onCrosshairVisibleChange={setIsCrosshairVisible}
           onSubIndicatorSettingsPress={handleIndicatorSettingsPress}
           onViewportRequestApplied={handleViewportRequestApplied}

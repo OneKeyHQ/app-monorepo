@@ -62,10 +62,18 @@ jest.mock('./stockSimpleChartData', () => ({
   ),
   fetchStockSimpleChartPoints: jest.fn(),
 }));
+let mockOnChartDrawn: ((drawnAt: number) => void) | undefined;
 jest.mock('@onekeyhq/kit/src/components/StockPriceLineChart', () => ({
-  StockPriceLineChart: ({ data }: { data: IMarketTokenChart }) => (
-    <div data-testid="drawn-series">{JSON.stringify(data)}</div>
-  ),
+  StockPriceLineChart: ({
+    data,
+    onChartDrawn,
+  }: {
+    data: IMarketTokenChart;
+    onChartDrawn?: (drawnAt: number) => void;
+  }) => {
+    mockOnChartDrawn = onChartDrawn;
+    return <div data-testid="drawn-series">{JSON.stringify(data)}</div>;
+  },
 }));
 
 const mockFetchPoints = jest.mocked(fetchStockSimpleChartPoints);
@@ -150,37 +158,42 @@ it('replays a loaded series on remount while a slow refresh is pending', async (
   );
 });
 
-it('reports the first frame with a line, and whether an earlier open loaded it', async () => {
-  jest.useFakeTimers({ now: 1_800_000_600_000 });
-  try {
-    const onChartShown = jest.fn();
-    const chart = (
-      <StockSimpleChartContent
-        {...base}
-        stockId="SHOWN"
-        onChartShown={onChartShown}
-      />
-    );
-    const request = deferred<IMarketTokenChart>();
-    mockFetchPoints.mockReturnValueOnce(request.promise);
-    const first = render(chart);
-    await act(async () => jest.advanceTimersByTimeAsync(400));
-    expect(onChartShown).not.toHaveBeenCalled();
-    await act(async () => request.resolve(points));
-    await act(async () => jest.advanceTimersByTimeAsync(50));
-    expect(onChartShown.mock.calls).toEqual([[{ isKeptData: false }]]);
-    first.unmount();
+it('reports the frame its line was drawn in, and whether an earlier open loaded it', async () => {
+  let now = 1_800_000_600_000;
+  jest.spyOn(Date, 'now').mockImplementation(() => now);
+  jest.replaceProperty(platformEnv, 'isNative', true);
+  const onChartShown = jest.fn();
+  const chart = (
+    <StockSimpleChartContent
+      {...base}
+      stockId="SHOWN"
+      onChartShown={onChartShown}
+    />
+  );
+  const request = deferred<IMarketTokenChart>();
+  mockFetchPoints.mockReturnValueOnce(request.promise);
+  const first = render(chart);
+  // The native canvas is there from the start, empty under the loading state.
+  expect(screen.getByTestId('drawn-series').textContent).toBe('[]');
+  expect(mockOnChartDrawn).toBeUndefined();
+  now += 400;
+  await act(async () => request.resolve(points));
+  await waitFor(() => expect(mockOnChartDrawn).toBeDefined());
+  expect(onChartShown).not.toHaveBeenCalled();
+  mockOnChartDrawn?.(1234);
+  expect(onChartShown.mock.calls).toEqual([
+    [{ isKeptData: false, shownAt: 1234 }],
+  ]);
+  first.unmount();
 
-    await act(async () => jest.advanceTimersByTimeAsync(61_000));
-    mockFetchPoints.mockReturnValueOnce(deferred<IMarketTokenChart>().promise);
-    const second = render(chart);
-    await act(async () => jest.advanceTimersByTimeAsync(50));
-    expect(onChartShown).toHaveBeenCalledTimes(2);
-    expect(onChartShown).toHaveBeenLastCalledWith({ isKeptData: true });
-    second.unmount();
-  } finally {
-    jest.useRealTimers();
-  }
+  now += 61_000;
+  mockFetchPoints.mockReturnValueOnce(deferred<IMarketTokenChart>().promise);
+  render(chart);
+  mockOnChartDrawn?.(1300);
+  expect(onChartShown).toHaveBeenLastCalledWith({
+    isKeptData: true,
+    shownAt: 1300,
+  });
 });
 
 it.each(['stock', 'range', 'price mode'])(

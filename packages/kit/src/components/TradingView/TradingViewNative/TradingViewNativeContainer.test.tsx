@@ -2040,48 +2040,60 @@ describe('TradingViewNativeContainer', () => {
     expect(handlePriceUpdate).not.toHaveBeenCalled();
   });
 
-  it('reports the first frame with candles, and whether they are kept ones', () => {
-    jest.useFakeTimers();
-    try {
-      const handleChartShown = jest.fn();
-      const renderChart = () => (
-        <TradingViewNativeContainer
-          source={{
-            kind: 'market',
-            networkId: 'evm--1',
-            tokenAddress: '0xabc',
-            symbol: 'TOKEN',
-            realtime: 'disabled',
-          }}
-          onChartShown={handleChartShown}
-        />
-      );
-      mockDataState = { status: 'loading' };
-      mockPoints = [];
-      const { rerender, unmount } = render(renderChart());
-      jest.advanceTimersByTime(100);
-      expect(handleChartShown).not.toHaveBeenCalled();
+  it('reports the frame its chart drew candles in, and whether they are kept ones', () => {
+    const handleChartShown = jest.fn();
+    const renderChart = (onChartShown?: typeof handleChartShown) => (
+      <TradingViewNativeContainer
+        source={{
+          kind: 'market',
+          networkId: 'evm--1',
+          tokenAddress: '0xabc',
+          symbol: 'TOKEN',
+          realtime: 'disabled',
+        }}
+        onChartShown={onChartShown}
+      />
+    );
+    const getChartProps = () =>
+      mockTradingViewNativeChart.mock.lastCall?.[0] as Pick<
+        ITradingViewNativeChartProps,
+        'onChartDrawn' | 'onChartUnavailable'
+      >;
+    // The loading state covers what the chart draws.
+    mockDataState = { status: 'loading' };
+    mockPoints = [];
+    const { rerender, unmount } = render(renderChart(handleChartShown));
+    expect(getChartProps().onChartDrawn).toBeUndefined();
 
-      mockDataState = { status: 'live' };
-      mockPoints = [{ c: 100, h: 101, l: 99, o: 100, t: 1, v: 10 }];
-      rerender(renderChart());
-      expect(handleChartShown).not.toHaveBeenCalled();
-      jest.advanceTimersByTime(100);
-      expect(handleChartShown.mock.calls).toEqual([[{ isKeptData: false }]]);
-      // The next candles are not a new chart.
-      mockPoints = [{ ...mockPoints[0], c: 101 }];
-      rerender(renderChart());
-      jest.advanceTimersByTime(100);
-      expect(handleChartShown).toHaveBeenCalledTimes(1);
-      unmount();
+    mockDataState = { status: 'live' };
+    mockPoints = [{ c: 100, h: 101, l: 99, o: 100, t: 1, v: 10 }];
+    rerender(renderChart(handleChartShown));
+    const { onChartDrawn } = getChartProps();
+    expect(handleChartShown).not.toHaveBeenCalled();
+    onChartDrawn?.(1234);
+    expect(handleChartShown.mock.calls).toEqual([
+      [{ isKeptData: false, shownAt: 1234 }],
+    ]);
+    // The next candles are not a new chart: another handler would report again.
+    mockPoints = [{ ...mockPoints[0], c: 101 }];
+    rerender(renderChart(handleChartShown));
+    expect(getChartProps().onChartDrawn).toBe(onChartDrawn);
 
-      mockIsShowingRecentChartData = true;
-      render(renderChart());
-      jest.advanceTimersByTime(100);
-      expect(handleChartShown).toHaveBeenLastCalledWith({ isKeptData: true });
-    } finally {
-      jest.useRealTimers();
-    }
+    // A chart that failed to draw shows a text in its place.
+    act(() => getChartProps().onChartUnavailable?.());
+    onChartDrawn?.(1300);
+    expect(handleChartShown).toHaveBeenCalledTimes(1);
+    unmount();
+
+    mockIsShowingRecentChartData = true;
+    const kept = render(renderChart(handleChartShown));
+    getChartProps().onChartDrawn?.(1400);
+    expect(handleChartShown).toHaveBeenLastCalledWith({
+      isKeptData: true,
+      shownAt: 1400,
+    });
+    kept.rerender(renderChart());
+    expect(getChartProps().onChartDrawn).toBeUndefined();
   });
 
   it('reports the close of kept Perps candles as it did', () => {

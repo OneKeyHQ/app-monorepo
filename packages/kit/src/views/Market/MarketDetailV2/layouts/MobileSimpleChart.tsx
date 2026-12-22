@@ -118,7 +118,7 @@ export function MobileSimpleChart({
   onChartShown,
 }: {
   marketAssetId?: string;
-  onChartShown?: (chart: { isKeptData: boolean }) => void;
+  onChartShown?: (chart: { isKeptData: boolean; shownAt: number }) => void;
 }) {
   const intl = useIntl();
   const {

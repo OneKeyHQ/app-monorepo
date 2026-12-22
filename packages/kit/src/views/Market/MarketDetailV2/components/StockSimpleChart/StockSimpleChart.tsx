@@ -12,7 +12,7 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import { StockPriceLineChart } from '@onekeyhq/kit/src/components/StockPriceLineChart';
-import { useOnChartShown } from '@onekeyhq/kit/src/components/TradingView/utils/useOnChartShown';
+import { useChartDrawnHandler } from '@onekeyhq/kit/src/components/TradingView/utils/useChartDrawnHandler';
 import { useIsMounted } from '@onekeyhq/kit/src/hooks/useIsMounted';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import type { IMarketPriceSource } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -113,9 +113,10 @@ type IStockSimpleChartProps = {
   priceScaleFormat?: 'stock' | 'full';
   onPriceUpdate?: (price: number | undefined) => void;
   onRangeChange?: (change: IStockSimpleChartRangeChange | undefined) => void;
-  // On the first frame with a line. `isKeptData`: it was loaded by an earlier
-  // open and shows until this open's response arrives.
-  onChartShown?: (chart: { isKeptData: boolean }) => void;
+  // Native only: once the first frame with a line is drawn, at `shownAt`.
+  // `isKeptData`: it was loaded by an earlier open and shows until this open's
+  // response arrives.
+  onChartShown?: (chart: { isKeptData: boolean; shownAt: number }) => void;
   onRequestRetry?: () => void;
   requestError?: boolean;
 };
@@ -819,12 +820,11 @@ export function StockSimpleChartContent({
     onRangeChange?.(active ? rangeChange : undefined);
   }, [active, onRangeChange, rangeChange]);
   const [mountedAt] = useState(() => Date.now());
-  useOnChartShown(
-    hasChartPlaceholder ? undefined : displayedChartState.scopeKey,
-    () =>
-      onChartShown?.({
-        isKeptData: seriesLoadedAt !== undefined && seriesLoadedAt < mountedAt,
-      }),
+  const handleChartDrawn = useChartDrawnHandler((drawnAt) =>
+    onChartShown?.({
+      isKeptData: seriesLoadedAt !== undefined && seriesLoadedAt < mountedAt,
+      shownAt: drawnAt,
+    }),
   );
   // Unmounting (Pro mode, leaving the page) hands the header back to 24h.
   useEffect(() => () => reportRangeChange(undefined), [reportRangeChange]);
@@ -888,6 +888,9 @@ export function StockSimpleChartContent({
           priceScaleFormat={priceScaleFormat}
           hoverLabelLargePrice
           areaSegments={chartPlaceholder ? undefined : areaSegments}
+          onChartDrawn={
+            onChartShown && !chartPlaceholder ? handleChartDrawn : undefined
+          }
         />
       ) : null}
       {placeholder}

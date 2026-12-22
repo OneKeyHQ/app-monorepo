@@ -247,7 +247,10 @@ describe('useToDetailPage', () => {
     platformEnv.isExtensionUiPopup = false;
     platformEnv.isNative = true;
     const { result } = renderHook(() =>
-      useToDetailPage({ from: EEnterWay.MarketList }),
+      useToDetailPage({
+        from: EEnterWay.MarketList,
+        marketTokenCategory: 'trending',
+      }),
     );
     await act(async () => {
       const opening = result.current({
@@ -260,6 +263,7 @@ describe('useToDetailPage', () => {
         [
           {
             isNative: false,
+            marketTokenCategory: 'trending',
             networkId: 'evm--1',
             symbol: 'TOKEN',
             tokenAddress: '0xtoken',

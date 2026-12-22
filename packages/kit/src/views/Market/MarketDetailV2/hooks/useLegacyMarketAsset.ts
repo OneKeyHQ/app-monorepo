@@ -5,10 +5,10 @@ import { useIsFocused } from '@react-navigation/native';
 import { useNetInfo } from '@onekeyhq/components';
 import { useMarketWatchListV2Atom } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
 import { MARKET_TOP_COINS_CATEGORY_ID } from '@onekeyhq/shared/src/consts/marketConsts';
-import { findLegacyMarketWatchlistItem } from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 
 import { resolveSwapMarketAsset } from '../../utils/resolveSwapMarketAsset';
+import { canResolveLegacyMarketAsset } from '../utils/canResolveLegacyMarketAsset';
 import { resolveMarketTopCoinNavigationTarget } from '../utils/resolveMarketTopCoinNavigationTarget';
 
 type IAssetParams = NonNullable<
@@ -47,9 +47,6 @@ export function useLegacyMarketAsset({
     params: IAssetParams | undefined;
   }>();
   const network = networkUtils.getLocalNetworkInfo(networkId);
-  const isLegacyFavorite = Boolean(
-    findLegacyMarketWatchlistItem(watchlist.data, identity),
-  );
   // Native detail loading releases its preview before asset resolution completes.
   const retainedSymbol = useRef<{ identity: typeof identity; symbol?: string }>(
     undefined,
@@ -65,12 +62,15 @@ export function useLegacyMarketAsset({
   // Token widgets read the chain quote under their pinned token identity.
   const usesAssetResolution =
     !preserveTokenQuote && !isStockRoute && !marketTokenCategory;
-  const shouldResolve = Boolean(
+  const shouldResolve =
     usesAssetResolution &&
-    network &&
-    !network.isTestnet &&
-    (isNative || isLegacyFavorite),
-  );
+    canResolveLegacyMarketAsset({
+      isNative,
+      marketTokenCategory,
+      networkId,
+      tokenAddress,
+      watchlistItems: watchlist.data,
+    });
   const assetParams =
     usesAssetResolution && resolved?.identity === identity
       ? resolved.params

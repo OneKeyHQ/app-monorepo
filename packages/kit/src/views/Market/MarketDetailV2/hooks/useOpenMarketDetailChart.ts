@@ -1,5 +1,6 @@
 export interface IOpenMarketDetailChartToken {
   isNative: boolean;
+  marketTokenCategory: string | undefined;
   networkId: string;
   symbol: string;
   tokenAddress: string;

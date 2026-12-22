@@ -567,6 +567,34 @@ it('reports the current plot width when a protection label moves off scale', () 
   expect(reportWidth).toHaveBeenCalledTimes(2);
 });
 
+it('reports the frame after its first line is drawn, once', () => {
+  const frames: (() => void)[] = [];
+  const originalRequestAnimationFrame = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (callback) =>
+    frames.push(() => callback(0));
+  jest.spyOn(Date, 'now').mockReturnValue(1234);
+  try {
+    const onChartDrawn = jest.fn();
+    const chart = (data: typeof chartData) => (
+      <LightweightChart data={data} height={280} onChartDrawn={onChartDrawn} />
+    );
+    const { rerender } = render(chart([]));
+    flush();
+    expect(frames).toHaveLength(0);
+    rerender(chart(chartData));
+    flush();
+    expect(onChartDrawn).not.toHaveBeenCalled();
+    frames.forEach((run) => run());
+    expect(onChartDrawn.mock.calls).toEqual([[1234]]);
+    rerender(chart([...chartData]));
+    flush();
+    expect(frames).toHaveLength(1);
+  } finally {
+    globalThis.requestAnimationFrame = originalRequestAnimationFrame;
+    jest.restoreAllMocks();
+  }
+});
+
 it('splits dotted-area lines by priceZone, draws hoverZone on scrub, widens tooltip for long prices, and reports plot width', () => {
   const onPlotWidthChange = jest.fn();
   const options: NonNullable<ILightweightChartProps['nativeScrubOptions']> = {

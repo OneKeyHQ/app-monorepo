@@ -7,6 +7,10 @@ import {
   readTradingViewNativeActiveInterval,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/tradingViewNativeIntervalStorage';
 import {
+  basicMarketWatchListV2Atom,
+  useMarketV2ContextData,
+} from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
+import {
   getDevSettingsMarketChartEarlyRequestEnabled,
   useDevSettingsPersistAtom,
   useMarketDetailChartDisplayModePersistAtom,
@@ -14,6 +18,7 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 
 import { sendTokenSimpleChartRequestEarly } from '../components/StockSimpleChart/stockSimpleChartData';
+import { canResolveLegacyMarketAsset } from '../utils/canResolveLegacyMarketAsset';
 import { getMarketDetailTradingViewNativeSource } from '../utils/getMarketDetailTradingViewNativeSource';
 import { startMarketDetailChartOpen } from '../utils/marketDetailChartOpenTiming';
 
@@ -51,6 +56,7 @@ export function useOpenMarketDetailChart() {
   const [{ mode }] = useMarketDetailChartDisplayModePersistAtom();
   const [{ chartMode }] = useMarketDetailChartModePersistAtom();
   const [devSettings] = useDevSettingsPersistAtom();
+  const { store } = useMarketV2ContextData();
   const isEarlyRequestEnabled =
     getDevSettingsMarketChartEarlyRequestEnabled(devSettings);
 
@@ -63,7 +69,13 @@ export function useOpenMarketDetailChart() {
       }
       const openedAt = Date.now();
       let isRequestedEarly = false;
-      if (isEarlyRequestEnabled) {
+      // The page can find the asset of such a token before its chart asks for
+      // data, and then charts the asset: the early request would be wasted.
+      const canChartAsset = canResolveLegacyMarketAsset({
+        ...token,
+        watchlistItems: store?.get(basicMarketWatchListV2Atom()).data ?? [],
+      });
+      if (isEarlyRequestEnabled && !canChartAsset) {
         isRequestedEarly = isLineChart
           ? sendTokenSimpleChartRequestEarly(token)
           : sendCandlesRequestEarly(token);
@@ -75,6 +87,6 @@ export function useOpenMarketDetailChart() {
         tokenAddress: token.tokenAddress,
       });
     },
-    [chartMode, isEarlyRequestEnabled, mode],
+    [chartMode, isEarlyRequestEnabled, mode, store],
   );
 }

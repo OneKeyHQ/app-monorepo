@@ -109,6 +109,7 @@ import { useMarketDetailTabBarVisibility } from './hooks/useMarketDetailTabBarVi
 import { usePendingMarketAsset } from './hooks/usePendingMarketAsset';
 import { useSyncMarketWidgetQuote } from './hooks/useSyncMarketWidgetQuote';
 import { MarketDetailResponsiveLayout } from './layouts/MarketDetailResponsiveLayout';
+import { useMarketDetailChartOpenVisit } from './utils/marketDetailChartOpenTiming';
 import { shouldReplayFullscreenNavigationAction } from './utils/marketDetailFullscreenNavigation';
 import { preloadMarketDetailV2BodyModules } from './utils/marketDetailPagePreload';
 import {
@@ -306,6 +307,11 @@ function MarketDetail({
   const networkId = selectedTokenVariant?.networkId ?? routeNetworkId;
   const isNativeBoolean = routeIsNative;
   const disableTrade = params.disableTrade;
+  useMarketDetailChartOpenVisit({
+    isFocused: isVisitFocused,
+    networkId: routeNetworkId,
+    tokenAddress: routeTokenAddress,
+  });
   const routeMarketTokenId =
     'marketTokenId' in params ? params.marketTokenId : undefined;
   const routeMarketVariantId =
