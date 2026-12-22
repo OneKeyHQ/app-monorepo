@@ -123,7 +123,7 @@ export function initTrayManager(
   tray.setToolTip('OneKey');
 
   const handleClick = () => {
-    if (!tray) return;
+    if (!tray || !getMainWindow()) return;
     if (getTrayWindow()) {
       sendCachedDataToTrayWindow();
     } else {

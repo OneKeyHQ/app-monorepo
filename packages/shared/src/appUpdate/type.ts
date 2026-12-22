@@ -72,6 +72,8 @@ export type IUpdateDecision =
   | 'invalidLocal'
   | 'invalidRemote';
 
+export const PLACEHOLDER_SIGNATURE = 'dev-no-signature';
+
 export enum EPendingInstallTaskType {
   jsBundleSwitch = 'jsbundle-switch',
   appInstall = 'app-install',
@@ -150,6 +152,7 @@ export interface IResolvedUpdateDecision {
 
 export interface IIgnoredUpdateTargetInfo {
   reason: string;
+  nativeBuildNumber?: string;
   createdAt: number;
   expiresAt: number;
 }

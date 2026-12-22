@@ -67,3 +67,78 @@ describe('DesktopApiSystem subscription management', () => {
     );
   });
 });
+
+describe('DesktopApiSystem reload', () => {
+  it('passes operation IDs and pauses before reset reloads', async () => {
+    const previous = globalThis.$desktopMainAppFunctions;
+    const isolate = jest.fn(() => 42);
+    const reload = jest.fn(() => {
+      // An ordinary reload does not change the reset state.
+      if (isolate.mock.calls.length) {
+        expect(isolate).toHaveBeenLastCalledWith('reset-fixture', true);
+      }
+    });
+    globalThis.$desktopMainAppFunctions = {
+      ...previous,
+      setAppResetDeepLinkIsolation: isolate,
+      getSafelyBrowserWindow: () =>
+        ({ reload }) as unknown as ReturnType<
+          typeof previous.getSafelyBrowserWindow
+        >,
+    };
+    try {
+      const system = new DesktopApiSystem({ desktopApi: {} as IDesktopApi });
+      await system.reload();
+      expect(isolate).not.toHaveBeenCalled();
+      await system.reload('reset-fixture');
+      expect(reload).toHaveBeenCalledTimes(2);
+      expect(isolate).toHaveBeenCalledTimes(1);
+      await expect(
+        system.setAppResetDeepLinkIsolation('reset-fixture', false),
+      ).resolves.toBe(42);
+      await expect(
+        system.discardAppResetDeepLinks('legacy-fixture'),
+      ).resolves.toBe(42);
+      expect(isolate.mock.calls).toEqual([
+        ['reset-fixture', true],
+        ['reset-fixture', false],
+        ['legacy-fixture', true],
+      ]);
+      await expect(
+        system.setAppResetDeepLinkIsolation('', true),
+      ).resolves.toBeUndefined();
+      expect(isolate).toHaveBeenCalledTimes(3);
+    } finally {
+      globalThis.$desktopMainAppFunctions = previous;
+    }
+  });
+
+  it('discards the reset inbox before reload and preserves it for a plain reload', async () => {
+    const previous = globalThis.$desktopMainAppFunctions;
+    const calls: string[] = [];
+    globalThis.$desktopMainAppFunctions = {
+      ...previous,
+      setAppResetDeepLinkIsolation: undefined,
+      discardAppResetDeepLinks: () => {
+        calls.push('discard');
+        return 42;
+      },
+      getSafelyBrowserWindow: () =>
+        ({ reload: () => calls.push('reload') }) as unknown as ReturnType<
+          typeof previous.getSafelyBrowserWindow
+        >,
+    };
+    try {
+      const system = new DesktopApiSystem({ desktopApi: {} as IDesktopApi });
+      await system.reload();
+      await system.reload('reset-fixture');
+      expect(calls).toEqual(['reload', 'discard', 'reload']);
+      await expect(
+        system.discardAppResetDeepLinks('sweep-fixture'),
+      ).resolves.toBe(42);
+      expect(calls.at(-1)).toBe('discard');
+    } finally {
+      globalThis.$desktopMainAppFunctions = previous;
+    }
+  });
+});

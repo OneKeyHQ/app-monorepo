@@ -212,8 +212,12 @@ async function closeReferralBlockingOverlays({
 export function showReferralBlockingOverlayToast({
   onContinue,
   shouldContinue,
+  onComplete,
+  onFailure,
 }: {
   shouldContinue?: () => boolean;
+  onComplete?: () => void;
+  onFailure?: (error: unknown) => void;
   onContinue: (
     params: IReferralBlockingOverlayContinueParams,
   ) => void | Promise<void>;
@@ -264,14 +268,13 @@ export function showReferralBlockingOverlayToast({
               shouldContinue: canContinue,
             })
           : canContinue() && !hasReferralBlockingOverlayOpen();
-        if (!isReady) {
-          return;
+        if (isReady) {
+          await onContinue({ shouldContinue: canContinue });
         }
-        await onContinue({ shouldContinue: canContinue });
+        onComplete?.();
       } catch (error) {
-        defaultLogger.app.error.log(
-          `Failed to continue referral binding: ${String(error)}`,
-        );
+        onFailure?.(error);
+        defaultLogger.app.error.log('Failed to continue referral binding');
       } finally {
         isHandlingContinue = false;
       }
@@ -291,6 +294,7 @@ export function showReferralBlockingOverlayToast({
     onClose: () => {
       // Dismissed, replaced by a newer referral, or closed to continue.
       stopOverlayWatch();
+      if (!isHandlingContinue) onComplete?.();
       if (
         currentToken === referralBlockingToastToken &&
         referralBlockingToast === currentToastRef.current

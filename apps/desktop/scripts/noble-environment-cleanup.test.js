@@ -101,10 +101,13 @@ describeMac('Noble SDK process cleanup', () => {
       const logger = { info() {}, warn: () => events.push('dispose-timeout'), error() {} };
       const selectedOta = { appVersion: '6.7.0', bundleVersion: '2' };
       let count = 2;
+      let initializationAttempts = 0;
       const store = {
-        getUpdateBundleData: () => selectedOta,
+        getBootAttempt: () => ({ ...selectedOta, buildNumber: '100', count }),
         getConsecutiveBootFailCount: () => count,
         resetConsecutiveBootFailCount: () => { count = 0; },
+        getWindowInitializationAttempts: () => initializationAttempts,
+        resetWindowInitializationAttempts: () => { initializationAttempts = 0; },
       };
       let bleQuitStarted = false, bleQuitReady = false;
       let recoveryWindow;
@@ -321,10 +324,17 @@ guard let pid = Int32(CommandLine.arguments[1]),
       });
       expect({
         error: result.error?.message,
+        signal: result.signal,
         status: result.status,
         stdout: result.status === 0 ? '' : result.stdout,
         stderr: result.status === 0 ? '' : result.stderr,
-      }).toEqual({ error: undefined, status: 0, stdout: '', stderr: '' });
+      }).toEqual({
+        error: undefined,
+        signal: null,
+        status: 0,
+        stdout: '',
+        stderr: '',
+      });
       expect(result.stdout).toContain(
         `QUIT-EVENTS:${JSON.stringify([
           'before-quit',

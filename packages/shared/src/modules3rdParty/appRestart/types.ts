@@ -42,6 +42,7 @@ export interface IAppRestartOptions {
    * `'setting.language'`, `'ota.installBundle'`, `'auth.resetData'`.
    */
   reason: string;
+  appResetOperationId?: string;
 }
 
 export type IAppRestart = (options: IAppRestartOptions) => Promise<void>;

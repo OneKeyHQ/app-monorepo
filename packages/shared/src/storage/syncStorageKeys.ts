@@ -15,6 +15,7 @@ export enum EAppSyncStorageKeys {
   // pick the first route without waiting for bg (OK-46368).
   onekey_wallet_presence_hint = 'onekey_wallet_presence_hint',
   onekey_failed_ota_bundle = 'onekey_failed_ota_bundle',
+  onekey_failed_ota_bundles = 'onekey_failed_ota_bundles',
   last_onekey_id_login_email = 'last_onekey_id_login_email',
   last_scan_qr_code_text = 'last_scan_qr_code_text',
   last_scan_camera_id = 'last_scan_camera_id',

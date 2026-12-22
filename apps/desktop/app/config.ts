@@ -79,7 +79,7 @@ export const ipcMessageKeys = {
   EVENT_OPEN_URL: 'event-open-url',
 
   // DeepLink
-  OPEN_DEEP_LINK_URL: 'deepLink/openUrl',
+  ACK_DEEP_LINK_URL: 'deepLink/ackUrl',
 
   SET_ONEKEY_DESKTOP_GLOBALS: 'onekey/setDesktopGlobals',
 
@@ -102,6 +102,14 @@ export const ipcMessageKeys = {
 
   // Boot Recovery
   MARK_BOOT_SUCCESS: 'recovery/markBootSuccess',
+  BOOT_DOCUMENT_READY: 'recovery/bootDocumentReady',
+  BOOT_DOCUMENT_REQUEST: 'recovery/bootDocumentRequest',
+  BOOT_DEEP_LINKS_READY: 'recovery/bootDeepLinksReady',
+  BOOT_DEEP_LINKS_ACCEPTED: 'recovery/bootDeepLinksAccepted',
+  BOOT_DEEP_LINKS_RESET: 'recovery/bootDeepLinksReset',
+  BOOT_DEEP_LINK_DIAGNOSTIC: 'recovery/bootDeepLinkDiagnostic',
+  BOOT_RESET_DOCUMENT_WAIT_TIMEOUT: 'recovery/bootResetDocumentWaitTimeout',
+  BOOT_RESET_PROMPT_WAITING: 'recovery/bootResetPromptWaiting',
   SET_CONSECUTIVE_BOOT_FAIL_COUNT: 'recovery/setConsecutiveBootFailCount',
   RECOVERY_EXPORT_LOGS: 'recovery/exportLogs',
   RECOVERY_TRY_AGAIN: 'recovery/tryAgain',

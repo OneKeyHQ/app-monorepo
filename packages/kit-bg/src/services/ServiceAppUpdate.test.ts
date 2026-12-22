@@ -22,6 +22,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { BundleUpdate as bundleUpdateApi } from '@onekeyhq/shared/src/modules3rdParty/auto-update';
 import { EUpdateErrorCode } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 import { EAppUpdatePackageAvailabilityStatus } from '@onekeyhq/shared/src/modules3rdParty/auto-update/type';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -47,6 +48,7 @@ let pendingInstallTaskValue: any;
 // The Map lets tests prove that stored values no longer drive the gate.
 const DOWNLOAD_ATTEMPT_BUDGET_KEY = 'onekey_app_update_download_attempt_budget';
 const FAILED_OTA_BUNDLE_KEY = 'onekey_failed_ota_bundle';
+const FAILED_OTA_BUNDLES_KEY = 'onekey_failed_ota_bundles';
 const syncStorageBackingMap = new Map<string, any>();
 function resetSyncStorageBackingMap() {
   syncStorageBackingMap.clear();
@@ -89,13 +91,25 @@ const appStorageMock = {
     // backing Map; every other key keeps the legacy single-slot behavior used
     // by the pending-install-task tests.
     getObject: jest.fn((key: string) => {
-      if ([DOWNLOAD_ATTEMPT_BUDGET_KEY, FAILED_OTA_BUNDLE_KEY].includes(key)) {
+      if (
+        [
+          DOWNLOAD_ATTEMPT_BUDGET_KEY,
+          FAILED_OTA_BUNDLE_KEY,
+          FAILED_OTA_BUNDLES_KEY,
+        ].includes(key)
+      ) {
         return syncStorageBackingMap.get(key);
       }
       return pendingInstallTaskValue;
     }),
     setObject: jest.fn((key: string, value: any) => {
-      if ([DOWNLOAD_ATTEMPT_BUDGET_KEY, FAILED_OTA_BUNDLE_KEY].includes(key)) {
+      if (
+        [
+          DOWNLOAD_ATTEMPT_BUDGET_KEY,
+          FAILED_OTA_BUNDLE_KEY,
+          FAILED_OTA_BUNDLES_KEY,
+        ].includes(key)
+      ) {
         syncStorageBackingMap.set(key, value);
         return value;
       }
@@ -103,7 +117,13 @@ const appStorageMock = {
       return pendingInstallTaskValue;
     }),
     delete: jest.fn((key: string) => {
-      if ([DOWNLOAD_ATTEMPT_BUDGET_KEY, FAILED_OTA_BUNDLE_KEY].includes(key)) {
+      if (
+        [
+          DOWNLOAD_ATTEMPT_BUDGET_KEY,
+          FAILED_OTA_BUNDLE_KEY,
+          FAILED_OTA_BUNDLES_KEY,
+        ].includes(key)
+      ) {
         syncStorageBackingMap.delete(key);
         return;
       }
@@ -377,6 +397,65 @@ describe('ServiceAppUpdate state transitions', () => {
           1,
         ),
       ).toBe(false);
+    });
+
+    test('clears a still-offered force update when it is the earlier of two failed OTAs', async () => {
+      const previousPlatform = {
+        isDesktop: platformEnv.isDesktop,
+        buildNumber: platformEnv.buildNumber,
+      };
+      Object.assign(platformEnv, { isDesktop: true, buildNumber: '99' });
+      const nativeBuild = jest
+        .spyOn(bundleUpdateApi, 'getNativeBuildNumber')
+        .mockResolvedValue('100');
+      try {
+        syncStorageBackingMap.set(FAILED_OTA_BUNDLES_KEY, {
+          appVersion: '1.0.0',
+          buildNumber: '100',
+          bundleVersions: ['5', '6', '5', null, '../invalid'],
+        });
+        syncStorageBackingMap.set(FAILED_OTA_BUNDLE_KEY, {
+          ...failedTarget,
+          bundleVersion: '6',
+          buildNumber: '100',
+        });
+        resetAtom({
+          latestVersion: '1.0.0',
+          jsBundleVersion: '5',
+          status: EAppUpdateStatus.ready,
+          updateStrategy: EUpdateStrategy.force,
+          downloadedEvent: { latestVersion: '1.0.0', bundleVersion: '5' },
+        });
+        const info = await service.reconcileAppShellPackage();
+        expect(info.status).toBe(EAppUpdateStatus.done);
+        expect(info.updateStrategy).toBe(EUpdateStrategy.manual);
+        expect(info.downloadedEvent).toBeUndefined();
+        expect(Object.keys(info.ignoredTargets ?? {}).toSorted()).toEqual([
+          '1.0.0:5',
+          '1.0.0:6',
+        ]);
+
+        const pending = service.backgroundApi.servicePendingInstallTask;
+        for (const version of ['5', '6']) {
+          await expect(
+            pending.shouldSkipTargetByControl(
+              `1.0.0:${version}`,
+              'fixture',
+              1,
+              false,
+              { isForceUpdate: true },
+            ),
+          ).resolves.toBe(true);
+        }
+        await expect(
+          pending.shouldSkipTargetByControl('1.0.0:7', 'fixture', 1, false, {
+            isForceUpdate: true,
+          }),
+        ).resolves.toBe(false);
+      } finally {
+        nativeBuild.mockRestore();
+        Object.assign(platformEnv, previousPlatform);
+      }
     });
 
     test('preserves a different ready target and downloaded package', async () => {
@@ -6057,30 +6136,46 @@ describe('OTA funnel telemetry reporting', () => {
     expect(telemetryBodies()).toEqual([]);
   });
 
-  test('reports STARTUP_ROLLBACK once per quarantined target', async () => {
-    syncStorageBackingMap.set(FAILED_OTA_BUNDLE_KEY, {
-      appVersion: '1.0.0',
-      bundleVersion: '5',
-    });
-    const pendingTaskService = (service as any).backgroundApi
-      .servicePendingInstallTask;
+  test('reports STARTUP_ROLLBACK once per distinct target across repeated cleanup', async () => {
+    const previousDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    const nativeBuild = jest
+      .spyOn(bundleUpdateApi, 'getNativeBuildNumber')
+      .mockResolvedValue('100');
+    try {
+      syncStorageBackingMap.set(FAILED_OTA_BUNDLES_KEY, {
+        appVersion: '1.0.0',
+        buildNumber: '100',
+        bundleVersions: ['5', '6', '5', {}],
+      });
+      syncStorageBackingMap.set(FAILED_OTA_BUNDLE_KEY, {
+        appVersion: '1.0.0',
+        bundleVersion: '6',
+        buildNumber: '100',
+      });
+      const pendingTaskService =
+        service.backgroundApi.servicePendingInstallTask;
+      await pendingTaskService.cleanupUpdateControlState();
+      await flushTelemetry();
+      await pendingTaskService.cleanupUpdateControlState();
+      await flushTelemetry();
 
-    await pendingTaskService.cleanupUpdateControlState();
-    await flushTelemetry();
-    // The native marker persists, so later launches must not re-report it
-    await pendingTaskService.cleanupUpdateControlState();
-    await flushTelemetry();
-
-    expect(telemetryBodies()).toEqual([
-      expect.objectContaining({
-        category: 'hotUpdate',
-        targetVersion: '1.0.0',
-        bundleVersion: 5,
-        event: 'INSTALL_FAILED',
-        errorCode: 'STARTUP_ROLLBACK',
-        errorSample: 'BOOT_FAILED',
-      }),
-    ]);
+      expect(telemetryBodies()).toEqual(
+        [6, 5].map((bundleVersion) =>
+          expect.objectContaining({
+            category: 'hotUpdate',
+            targetVersion: '1.0.0',
+            bundleVersion,
+            event: 'INSTALL_FAILED',
+            errorCode: 'STARTUP_ROLLBACK',
+            errorSample: 'BOOT_FAILED',
+          }),
+        ),
+      );
+    } finally {
+      nativeBuild.mockRestore();
+      platformEnv.isDesktop = previousDesktop;
+    }
   });
 
   test('reports STARTUP_ROLLBACK for a target already ignored for another reason', async () => {

@@ -17,6 +17,15 @@ jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
       descriptor,
 }));
 
+jest.mock('./appResetState', () => {
+  const actual =
+    jest.requireActual<typeof import('./appResetState')>('./appResetState');
+  return {
+    ...actual,
+    writeAppResetMarker: jest.fn(actual.writeAppResetMarker),
+  };
+});
+
 jest.mock('../dbs/local/localDb', () => ({
   __esModule: true,
   default: {
@@ -163,6 +172,8 @@ import ServiceCloudBackupV2 from './ServiceCloudBackupV2/ServiceCloudBackupV2';
 import { resetIdentityRecoveryStateForTest } from './ServiceIdentityExit/identityLifecycleMutex';
 import { biologyAuthUtils } from './ServicePassword/biologyAuthUtils';
 import { walletConnectStorageResetFence } from './ServiceWalletConnect/walletConnectStorageReset';
+
+import type { IAppResetMarker } from './appResetState';
 
 afterEach(() => {
   resetUtils.endResetting();
@@ -822,6 +833,7 @@ describe('ServiceApp.resetApp', () => {
     };
     const descriptors = Object.getOwnPropertyDescriptors(globalThis);
     const wasDesktop = platformEnv.isDesktop;
+    const previousDesktopApi = globalThis.desktopApi;
     Object.assign(globalThis, globals);
     platformEnv.isDesktop = true;
     const databaseName = 'desktop-held-third-party';
@@ -834,6 +846,10 @@ describe('ServiceApp.resetApp', () => {
       openRequest.onsuccess = () => resolve(openRequest.result);
       openRequest.onerror = () => reject(openRequest.error);
     });
+    globalThis.desktopApi = {
+      ...previousDesktopApi,
+      setAppResetDeepLinkIsolation: jest.fn(async () => undefined),
+    };
     try {
       const backgroundApi = {
         serviceCloudBackupV2: { prepareLocalRecoveryForReset: jest.fn() },
@@ -890,6 +906,7 @@ describe('ServiceApp.resetApp', () => {
     } finally {
       heldConnection.close();
       platformEnv.isDesktop = wasDesktop;
+      globalThis.desktopApi = previousDesktopApi;
       for (const key of Object.keys(globals)) {
         if (descriptors[key]) {
           Object.defineProperty(globalThis, key, descriptors[key]);
@@ -1518,12 +1535,18 @@ describe('ServiceApp privacy database reset ordering', () => {
     IDBCursor,
   };
   const descriptors = Object.getOwnPropertyDescriptors(globalThis);
+  const originalDesktopApi = globalThis.desktopApi;
 
   beforeEach(() => {
     Object.assign(globalThis, { ...globals, indexedDB: new IDBFactory() });
+    globalThis.desktopApi = {
+      ...originalDesktopApi,
+      setAppResetDeepLinkIsolation: jest.fn(async () => undefined),
+    };
   });
 
   afterEach(() => {
+    globalThis.desktopApi = originalDesktopApi;
     jest.restoreAllMocks();
     for (const key of Object.keys(globals)) {
       if (descriptors[key]) {
@@ -2677,6 +2700,10 @@ describe('ServiceApp privacy database reset ordering', () => {
     await jest.advanceTimersByTimeAsync(5000);
     await request;
     expect(restart).toHaveBeenCalledTimes(1);
+    expect(restart).toHaveBeenCalledWith({
+      mode: EAppRestartMode.All,
+      reason: 'auth.resetData',
+    });
     await expect(readAppResetMarker()).resolves.toMatchObject({
       walletConnectRuntimeRestarted: true,
     });
@@ -2837,39 +2864,91 @@ describe('ServiceApp privacy database reset ordering', () => {
     },
   );
 
-  it('cancels recovery without retrying local cleanup on the next startup', async () => {
-    const service = new ServiceApp({ backgroundApi: {} });
-    const restart = jest
-      .spyOn(service, 'restartApp')
-      .mockResolvedValue(undefined);
-    await writeAppResetMarker(
-      {
-        operationId: 'cancel-reset',
-        preserveBackupRecovery: false,
-      },
-      true,
-    );
+  it.each(['succeeds', 'rejects', 'hangs'])(
+    'cancels recovery and restarts once when release %s',
+    async (release) => {
+      jest.replaceProperty(platformEnv, 'isDesktop', true);
+      const service = new ServiceApp({ backgroundApi: {} });
+      const restart = jest
+        .spyOn(service, 'restartApp')
+        .mockResolvedValue(undefined);
+      await writeAppResetMarker(
+        {
+          operationId: 'cancel-reset',
+          preserveBackupRecovery: false,
+        },
+        true,
+      );
 
-    const startup = service.waitForAppResetDecision();
-    await expect(service.getInterruptedAppResetId()).resolves.toBe(
-      'cancel-reset',
-    );
-    await expect(service.cancelInterruptedAppReset('stale')).resolves.toBe(
-      false,
-    );
-    await expect(
-      service.cancelInterruptedAppReset('cancel-reset'),
-    ).resolves.toBe(true);
-    await expect(startup).resolves.toBe(true);
-    expect(restart).toHaveBeenCalledTimes(1);
-    await expect(readAppResetMarker()).resolves.toBeUndefined();
-    await expect(isWalletMigrationBlockedByReset()).resolves.toBe(false);
-    const fresh = new ServiceApp({ backgroundApi: {} });
-    await expect(fresh.resumeInterruptedAppReset('cancel-reset')).resolves.toBe(
-      false,
-    );
-    await expect(fresh.waitForAppResetDecision()).resolves.toBe(false);
-  });
+      const previousDesktopApi = globalThis.desktopApi;
+      const releaseStarted = Promise.withResolvers<
+        IAppResetMarker | undefined
+      >();
+      const pendingRelease = Promise.withResolvers<void>();
+      const isolationStarted = Promise.withResolvers<void>();
+      const isolationReceipt = Promise.withResolvers<void>();
+      const isolate = jest.fn(async (_operationId: string, active: boolean) => {
+        if (active) {
+          isolationStarted.resolve();
+          await isolationReceipt.promise;
+          return;
+        }
+        releaseStarted.resolve(await readAppResetMarker());
+        if (release === 'rejects') {
+          throw new OneKeyLocalError('Release unavailable');
+        }
+        if (release === 'hangs') await pendingRelease.promise;
+      });
+      globalThis.desktopApi = {
+        ...previousDesktopApi,
+        setAppResetDeepLinkIsolation: isolate,
+      };
+      try {
+        const startup = service.waitForAppResetDecision();
+        const startupSettled = jest.fn();
+        const markerVisible = jest.fn((id: string | undefined) => id);
+        const checkedStartup = startup.then(startupSettled);
+        const interrupted = service
+          .getInterruptedAppResetId()
+          .then(markerVisible);
+        await isolationStarted.promise;
+        await expect(readAppResetMarker()).resolves.toMatchObject({
+          operationId: 'cancel-reset',
+        });
+        expect(startupSettled).not.toHaveBeenCalled();
+        expect(markerVisible).not.toHaveBeenCalled();
+        isolationReceipt.resolve();
+        await expect(interrupted).resolves.toBe('cancel-reset');
+        await expect(service.cancelInterruptedAppReset('stale')).resolves.toBe(
+          false,
+        );
+        expect(isolate.mock.calls).toEqual([['cancel-reset', true]]);
+        await expect(
+          service.cancelInterruptedAppReset('cancel-reset'),
+        ).resolves.toBe(true);
+        await expect(startup).resolves.toBe(true);
+        await checkedStartup;
+        await expect(releaseStarted.promise).resolves.toBeUndefined();
+        expect(isolate).toHaveBeenLastCalledWith('cancel-reset', false);
+        expect(restart).toHaveBeenCalledTimes(1);
+        expect(restart).toHaveBeenCalledWith({
+          mode: EAppRestartMode.All,
+          reason: 'auth.resetData',
+        });
+        await expect(readAppResetMarker()).resolves.toBeUndefined();
+        await expect(isWalletMigrationBlockedByReset()).resolves.toBe(false);
+        const fresh = new ServiceApp({ backgroundApi: {} });
+        await expect(
+          fresh.resumeInterruptedAppReset('cancel-reset'),
+        ).resolves.toBe(false);
+        await expect(fresh.waitForAppResetDecision()).resolves.toBe(false);
+      } finally {
+        isolationReceipt.resolve();
+        pendingRelease.resolve();
+        globalThis.desktopApi = previousDesktopApi;
+      }
+    },
+  );
 
   it('unblocks wallet migration after required credential stores clear even when a non-credential bucket fails', async () => {
     jest.replaceProperty(platformEnv, 'isWeb', true);
@@ -2980,6 +3059,13 @@ describe('ServiceApp privacy database reset ordering', () => {
       });
     await service.resetApp();
     expect(restart).toHaveBeenCalledTimes(1);
+    const marker = await readAppResetMarker();
+    expect(marker?.operationId).toBeTruthy();
+    expect(restart).toHaveBeenCalledWith({
+      mode: EAppRestartMode.All,
+      reason: 'auth.resetData',
+      appResetOperationId: marker?.operationId,
+    });
   });
 
   it.each([
@@ -3040,15 +3126,249 @@ describe('ServiceApp privacy database reset ordering', () => {
       .spyOn(service, 'restartApp')
       .mockResolvedValue(undefined);
 
-    const [decision, interruptedId] = await Promise.all([
-      service.waitForAppResetDecision(),
-      service.getInterruptedAppResetId(),
-    ]);
-    expect(decision).toBe(false);
-    expect(interruptedId).toBeUndefined();
-    expect(restart).not.toHaveBeenCalled();
-    await expect(readAppResetMarker()).resolves.toBeUndefined();
+    const previousDesktopApi = globalThis.desktopApi;
+    const discard = jest.fn(async () => {
+      await expect(readAppResetMarker()).resolves.toMatchObject({
+        operationId: 'desktop-auto-sweep-ok',
+      });
+    });
+    globalThis.desktopApi = {
+      ...previousDesktopApi,
+      setAppResetDeepLinkIsolation: undefined,
+      discardAppResetDeepLinks: discard,
+    };
+    try {
+      const [decision, interruptedId] = await Promise.all([
+        service.waitForAppResetDecision(),
+        service.getInterruptedAppResetId(),
+      ]);
+      expect(decision).toBe(false);
+      expect(interruptedId).toBeUndefined();
+      expect(restart).not.toHaveBeenCalled();
+      expect(discard).toHaveBeenCalledWith('desktop-auto-sweep-ok');
+      await expect(readAppResetMarker()).resolves.toBeUndefined();
+    } finally {
+      globalThis.desktopApi = previousDesktopApi;
+    }
   });
+
+  it.each([
+    [false, 'succeeds'],
+    [true, 'succeeds'],
+    [false, 'rejects'],
+    [false, 'hangs'],
+    [true, 'rejects'],
+    [true, 'hangs'],
+  ])(
+    'isolates desktop links while deleting the marker (failed first deletion: %s, release: %s)',
+    async (failDelete, release) => {
+      jest.replaceProperty(platformEnv, 'isDesktop', true);
+      jest.spyOn(globalThis.indexedDB, 'databases').mockResolvedValue([]);
+      const operationId = 'desktop-delete-in-progress';
+      await writeAppResetMarker({
+        operationId,
+        preserveBackupRecovery: false,
+        desktopIndexedDBCleanup: true,
+      });
+      const actual =
+        jest.requireActual<typeof import('./appResetState')>('./appResetState');
+      const deletionStarted = Promise.withResolvers<void>();
+      const releaseDeletion = Promise.withResolvers<void>();
+      jest.mocked(writeAppResetMarker).mockImplementation(async (...args) => {
+        if (!args[0]) {
+          deletionStarted.resolve();
+          await releaseDeletion.promise;
+          if (failDelete) throw new OneKeyLocalError('Reset marker busy');
+        }
+        await actual.writeAppResetMarker(...args);
+      });
+
+      const releaseStarted = Promise.withResolvers<{
+        marker: IAppResetMarker | undefined;
+        resetting: boolean;
+      }>();
+      const pendingRelease = Promise.withResolvers<void>();
+      const isolate = jest.fn(async (_id: string, active: boolean) => {
+        if (active) return;
+        releaseStarted.resolve({
+          marker: await readAppResetMarker(),
+          resetting: resetUtils.getIsResetting(),
+        });
+        if (release === 'rejects')
+          throw new OneKeyLocalError('Release unavailable');
+        if (release === 'hangs') await pendingRelease.promise;
+      });
+      const previousDesktopApi = globalThis.desktopApi;
+      globalThis.desktopApi = {
+        ...previousDesktopApi,
+        setAppResetDeepLinkIsolation: isolate,
+      };
+      const service = new ServiceApp({ backgroundApi: {} });
+      const startup = service.waitForAppResetDecision();
+      try {
+        await deletionStarted.promise;
+        expect(isolate).toHaveBeenCalledWith(operationId, true);
+        expect(isolate).not.toHaveBeenCalledWith(operationId, false);
+        await expect(readAppResetMarker()).resolves.toMatchObject({
+          operationId,
+        });
+        releaseDeletion.resolve();
+        if (failDelete) {
+          await expect(service.getInterruptedAppResetId()).resolves.toBe(
+            operationId,
+          );
+          expect(isolate).not.toHaveBeenCalledWith(operationId, false);
+          jest
+            .mocked(writeAppResetMarker)
+            .mockImplementation(actual.writeAppResetMarker);
+          await expect(
+            service.resumeInterruptedAppReset(operationId),
+          ).resolves.toBe(false);
+        }
+        await expect(startup).resolves.toBe(false);
+        await expect(releaseStarted.promise).resolves.toEqual({
+          marker: undefined,
+          resetting: false,
+        });
+        expect(isolate.mock.calls.filter(([, active]) => !active)).toEqual([
+          [operationId, false],
+        ]);
+      } finally {
+        releaseDeletion.resolve();
+        pendingRelease.resolve();
+        jest
+          .mocked(writeAppResetMarker)
+          .mockImplementation(actual.writeAppResetMarker);
+        globalThis.desktopApi = previousDesktopApi;
+      }
+    },
+  );
+
+  it.each([
+    ['rejects', 'continue'],
+    ['hangs', 'continue'],
+    ['invalid', 'continue'],
+    ['legacy hangs', 'cancel'],
+    ['missing', 'cancel'],
+  ] as const)(
+    'exposes the pending reset when isolation %s and retries before %s',
+    async (failure, action) => {
+      jest.replaceProperty(platformEnv, 'isDesktop', true);
+      jest.spyOn(globalThis.indexedDB, 'databases').mockResolvedValue([]);
+      const clear = jest
+        .spyOn(IndexedDBPromised, 'clearDatabaseForReset')
+        .mockResolvedValue(undefined);
+      const service = new ServiceApp({ backgroundApi: {} });
+      const restart = jest
+        .spyOn(service, 'restartApp')
+        .mockResolvedValue(undefined);
+      const operationId = 'desktop-isolation-retry';
+      const marker = {
+        operationId,
+        preserveBackupRecovery: false,
+        desktopIndexedDBCleanup: true,
+      } as const;
+      await writeAppResetMarker(marker);
+      jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+      const started = Promise.withResolvers<void>();
+      const receipt = Promise.withResolvers<void>();
+      const unavailable = jest.fn(async () => {
+        started.resolve();
+        if (failure === 'rejects')
+          throw new OneKeyLocalError('Bridge rejected isolation');
+        if (failure === 'invalid') return false as unknown as void;
+        await receipt.promise;
+      });
+      const ready = jest.fn<Promise<void>, [string, boolean]>(
+        async () => undefined,
+      );
+      globalThis.desktopApi = {
+        ...globalThis.desktopApi,
+        setAppResetDeepLinkIsolation:
+          failure === 'missing' || failure === 'legacy hangs'
+            ? undefined
+            : unavailable,
+        discardAppResetDeepLinks:
+          failure === 'legacy hangs' ? unavailable : undefined,
+      };
+      try {
+        const decided = jest.fn();
+        const startup = service.waitForAppResetDecision().then(decided);
+        const interrupted = service.getInterruptedAppResetId();
+        if (failure !== 'missing') {
+          await started.promise;
+          await jest.advanceTimersByTimeAsync(25_000);
+        }
+        await expect(interrupted).resolves.toBe(operationId);
+        expect(decided).not.toHaveBeenCalled();
+        expect(clear).not.toHaveBeenCalled();
+        expect(restart).not.toHaveBeenCalled();
+        await expect(readAppResetMarker()).resolves.toEqual(marker);
+        expect(resetUtils.getIsResetting()).toBe(true);
+
+        if (failure === 'legacy hangs') {
+          const retryStarted = Promise.withResolvers<void>();
+          unavailable.mockImplementationOnce(() => {
+            retryStarted.resolve();
+            return receipt.promise;
+          });
+          const cancel = service.cancelInterruptedAppReset(operationId);
+          await retryStarted.promise;
+          await Promise.all([
+            expect(cancel).rejects.toThrow(
+              'Desktop reset isolation was not confirmed',
+            ),
+            jest.advanceTimersByTimeAsync(25_000),
+          ]);
+          await expect(readAppResetMarker()).resolves.toEqual(marker);
+          expect(restart).not.toHaveBeenCalled();
+          expect(decided).not.toHaveBeenCalled();
+        }
+
+        globalThis.desktopApi.setAppResetDeepLinkIsolation = ready;
+        if (failure === 'missing') {
+          const replacement = { ...marker, operationId: 'replacement-fixture' };
+          await writeAppResetMarker(replacement);
+          await expect(
+            service.cancelInterruptedAppReset(operationId),
+          ).resolves.toBe(false);
+          await expect(
+            service.resumeInterruptedAppReset(operationId),
+          ).resolves.toBe(false);
+          await expect(service.getInterruptedAppResetId()).resolves.toBe(
+            replacement.operationId,
+          );
+          await expect(readAppResetMarker()).resolves.toEqual(replacement);
+          expect(ready).not.toHaveBeenCalled();
+          expect(clear).not.toHaveBeenCalled();
+          expect(restart).not.toHaveBeenCalled();
+          await writeAppResetMarker(marker);
+        }
+        if (action === 'continue') {
+          await expect(
+            service.resumeInterruptedAppReset(operationId),
+          ).resolves.toBe(false);
+          expect(clear).toHaveBeenCalled();
+          expect(restart).not.toHaveBeenCalled();
+        } else {
+          await expect(
+            service.cancelInterruptedAppReset(operationId),
+          ).resolves.toBe(true);
+          expect(clear).not.toHaveBeenCalled();
+          expect(restart).toHaveBeenCalledTimes(1);
+        }
+        await startup;
+        expect(decided.mock.calls).toEqual([[action === 'cancel']]);
+        expect(ready.mock.calls).toEqual([
+          [operationId, true],
+          [operationId, false],
+        ]);
+        await expect(readAppResetMarker()).resolves.toBeUndefined();
+      } finally {
+        receipt.resolve();
+      }
+    },
+  );
 
   it('falls back to manual continuation without looping when the automatic Desktop sweep fails', async () => {
     jest.replaceProperty(platformEnv, 'isDesktop', true);

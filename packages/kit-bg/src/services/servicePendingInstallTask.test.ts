@@ -16,6 +16,7 @@ let appUpdateState: IAppUpdateInfo = {
   updateStrategy: EUpdateStrategy.manual,
 };
 let pendingTaskValue: any;
+let failedOtaTargets: unknown;
 
 const appUpdatePersistAtom = {
   get: jest.fn(async () => appUpdateState),
@@ -39,7 +40,11 @@ jest.mock('../states/jotai/atoms', () => ({
 
 const appStorageMock = {
   syncStorage: {
-    getObject: jest.fn(async () => pendingTaskValue),
+    getObject: jest.fn((key: string) => {
+      if (key === 'onekey_failed_ota_bundles') return failedOtaTargets;
+      if (key === 'onekey_pending_install_task') return pendingTaskValue;
+      return undefined;
+    }),
     setObject: jest.fn(async (_key: string, task: any) => {
       pendingTaskValue = task;
       return pendingTaskValue;
@@ -226,6 +231,8 @@ describe('servicePendingInstallTask', () => {
     const platformEnvMock = require('@onekeyhq/shared/src/platformEnv').default;
     platformEnvMock.version = '1.0.0';
     platformEnvMock.bundleVersion = '1';
+    platformEnvMock.buildNumber = '99';
+    failedOtaTargets = undefined;
     pendingTaskValue = undefined;
     setState({});
     Object.defineProperty(globalThis, 'desktopApi', {
@@ -745,6 +752,32 @@ describe('servicePendingInstallTask', () => {
       } finally {
         jest.useRealTimers();
       }
+    },
+  );
+
+  test.each([false, true])(
+    'handles an uninstalled downgrade through built-in fallback (already built-in: %s)',
+    async (alreadyBuiltin) => {
+      const service = createService();
+      const platform = require('@onekeyhq/shared/src/platformEnv').default;
+      const {
+        BundleUpdate,
+      } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      platform.bundleVersion = '3';
+      pendingTaskValue = makeSwitchTask({ scheduledEnvBundleVersion: '3' });
+      BundleUpdate.isBundleExists.mockResolvedValueOnce(false);
+      BundleUpdate.getBuiltinBundleVersion.mockResolvedValueOnce(
+        alreadyBuiltin ? '3' : '1',
+      );
+
+      await service.processPendingInstallTask();
+
+      expect(pendingTaskValue).toBeUndefined();
+      expect(BundleUpdate.resetToBuiltInBundle).toHaveBeenCalledTimes(1);
+      expect(BundleUpdate.restart).toHaveBeenCalledTimes(
+        alreadyBuiltin ? 0 : 1,
+      );
+      expect(BundleUpdate.switchBundle).not.toHaveBeenCalled();
     },
   );
 
@@ -2050,6 +2083,79 @@ describe('servicePendingInstallTask', () => {
       expect.anything(),
     );
     expect(appUpdateState.freezeUntil).toBeGreaterThan(Date.now());
+  });
+
+  test('retains all native-build quarantines through cleanup and freezing until the native build changes', async () => {
+    const service = createService();
+    const autoUpdate = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const now = Date.now();
+    const versions = Array.from({ length: 52 }, (_value, n) => String(n + 5));
+    failedOtaTargets = {
+      appVersion: '1.0.0',
+      buildNumber: '100',
+      bundleVersions: versions,
+    };
+    setState({
+      ignoredTargets: {
+        '1.0.0:4': {
+          reason: 'BOOT_FAILED',
+          createdAt: 1,
+          expiresAt: Number.MAX_SAFE_INTEGER,
+        },
+        '1.0.0:999': {
+          reason: 'BOOT_FAILED',
+          createdAt: 1,
+          expiresAt: Number.MAX_SAFE_INTEGER,
+          nativeBuildNumber: '99',
+        },
+        ...Object.fromEntries(
+          Array.from({ length: 51 }, (_value, n) => [
+            `2.0.0:${n}`,
+            { reason: 'fixture', createdAt: now + n, expiresAt: now + 60_000 },
+          ]),
+        ),
+      },
+    });
+    const skip = (version: string) =>
+      service.shouldSkipTargetByControl(
+        `1.0.0:${version}`,
+        'fixture',
+        1,
+        false,
+        { isForceUpdate: true },
+      );
+    await service.cleanupUpdateControlState();
+    // Remove the input marker to exercise the atom's retention independently.
+    failedOtaTargets = undefined;
+    autoUpdate.BundleUpdate.getNativeBuildNumber.mockRejectedValueOnce(
+      new Error('fixture IPC failure'),
+    );
+    await service.cleanupUpdateControlState();
+    await service['freezeAndIgnoreTarget']('2.0.0:99', 'fixture', 'fixture');
+    await service['freezeAndIgnoreTarget']('1.0.0:5', 'fixture', 'fixture');
+    expect(
+      Object.values(appUpdateState.ignoredTargets ?? {}).filter(
+        ({ reason }) => reason === 'BOOT_FAILED',
+      ),
+    ).toHaveLength(53);
+    expect(
+      Object.values(appUpdateState.ignoredTargets ?? {}).filter(
+        ({ reason }) => reason === 'fixture',
+      ),
+    ).toHaveLength(50);
+    expect(appUpdateState.ignoredTargets?.['1.0.0:999']).toBeUndefined();
+    autoUpdate.BundleUpdate.getNativeBuildNumber.mockRejectedValueOnce(
+      new Error('fixture IPC failure'),
+    );
+    await expect(skip('5')).resolves.toBe(true);
+    autoUpdate.BundleUpdate.getNativeBuildNumber.mockResolvedValue('101');
+    try {
+      await service.cleanupUpdateControlState();
+      await expect(skip('5')).resolves.toBe(false);
+      await expect(skip('4')).resolves.toBe(true);
+    } finally {
+      autoUpdate.BundleUpdate.getNativeBuildNumber.mockResolvedValue('100');
+    }
   });
 
   test('shouldSkipTargetByControl allows mandatory force updates through freezeUntil while keeping BOOT_FAILED blocked', async () => {

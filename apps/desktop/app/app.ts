@@ -1,6 +1,5 @@
 /* eslint-disable dot-notation */
 /* eslint-disable @typescript-eslint/no-unsafe-member-access */
-import { EventEmitter } from 'events';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -66,20 +65,12 @@ import { resolveDesktopCustomUAHeaders } from '@onekeyhq/shared/src/request/cust
 import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import { isAllowedWebViewUrl } from '@onekeyhq/shared/src/utils/webViewUrlSafety';
 
-import {
-  getBundleDirPath,
-  getBundleIndexHtmlPath,
-  getDriveLetter,
-  getMetadata,
-  readVerifiedBundleFile,
-  readVerifiedFileSha512,
-  verifyBundleDirectoryStructure,
-} from './bundle';
+import { getDriveLetter, readVerifiedBundleFile } from './bundle';
 import { WALLET_SHELL_PRELOAD_ARGUMENT, ipcMessageKeys } from './config';
 import { ElectronTranslations, i18nText, initLocale } from './i18n';
 import { createBeforeQuitHandler } from './libs/appQuitHandlers';
 import {
-  applyBootFailThresholds,
+  DESKTOP_BOOT_FAIL_THRESHOLD,
   resetBootFailCountOnGracefulQuit,
 } from './libs/bootFailRecovery';
 import {
@@ -100,6 +91,7 @@ import {
   findAllowedDeepLinkArg,
   resolveDesktopRuntimeFlags,
 } from './libs/deepLink';
+import { registerDeepLinkBootIpc } from './libs/deepLinkBootIpc';
 import {
   createDeepLinkHandler,
   createSecondInstanceHandler,
@@ -122,7 +114,10 @@ import {
   setMainWindow,
   showMainWindow,
 } from './libs/mainWindowAccess';
-import { createMainWindowFactory } from './libs/mainWindowFactory';
+import {
+  createMainWindowFactory,
+  replaceFailedOtaWindow,
+} from './libs/mainWindowFactory';
 import {
   createMainWindowSenderTrustPredicate,
   createShellDocumentTrustState,
@@ -135,6 +130,15 @@ import {
   applyDesktopNetworkThrottleToWebContents,
 } from './libs/networkThrottle';
 import { openExternalUrl } from './libs/openExternalUrl';
+import { createOtaBootWatchdog } from './libs/otaBootWatchdog';
+import {
+  builtInDesktopShellUrl,
+  createOtaRecoveryState,
+  handleOtaVerificationFailure,
+  prepareDesktopWindowBoot,
+  rejectOtaBundle,
+  shouldRecoverOtaAssetFailure,
+} from './libs/otaStartup';
 import { createPrimeStripeRequestMonitor } from './libs/primeStripeRequestMonitor';
 import {
   PROTOCOL,
@@ -150,6 +154,8 @@ import {
   createDidFailLoadHandler,
   createMainRendererRecoveryState,
   createRenderProcessGoneHandler,
+  isNativeRendererFailure,
+  isOtaStartupRendererFailure,
 } from './libs/rendererRecoveryHandlers';
 import { registerShortcuts, unregisterShortcuts } from './libs/shortcuts';
 import { createSoftRestartRenderer } from './libs/softRestart';
@@ -166,7 +172,7 @@ import {
 import { shouldGrantMainWindowDevicePermission } from './libs/webUsbDeviceSelection';
 import { createWillAttachWebviewHandler } from './libs/webviewAttachGuard';
 // Logger initialization (file rotation, sanitization, rate limiting)
-import './logger';
+import { logDeepLinkDiagnostic } from './logger';
 import initProcess from './process';
 import { setMainWindowForHttpServer } from './process/HttpServer';
 import { createWindowsBlePairingOptions } from './process/windowsBlePairing';
@@ -184,7 +190,9 @@ import { setMainWindowForOAuthServer } from './service/oauthLocalServer/oauthLoc
 import { destroyTrayManager, initTrayManager } from './tray/TrayManager';
 import { destroyTrayWindow, getTrayWindow } from './tray/trayWindow';
 
+import type { IRecoveryBootSource } from './libs/bootFailRecovery';
 import type { ICpuWatchdogReason } from './libs/cpuWatchdog';
+import type { IOtaRecoveryState, IVerifiedDesktopOta } from './libs/otaStartup';
 import type { IpcMainLike } from '@onekeyfe/hwk-desktop-noble-ble';
 
 export type { IDesktopOpenUrlEventData } from './libs/deepLinkHandler';
@@ -264,28 +272,14 @@ if (isPerfCiMode) {
 // https://github.com/sindresorhus/electron-context-menu
 let disposeContextMenu: ReturnType<typeof contextMenu> | undefined;
 
+let desktopOta: IVerifiedDesktopOta | undefined;
+
+const getBundleIndexHtmlPath = () => desktopOta?.indexHtmlPath;
+const useJsBundle = () => desktopOta !== undefined;
+
 globalThis.$desktopMainAppFunctions = {
-  getBundleIndexHtmlPath: () => {
-    const bundleData = store.getUpdateBundleData();
-    logger.info('bundleData >>>> ', bundleData);
-    if (!bundleData) {
-      return undefined;
-    }
-    return getBundleIndexHtmlPath({
-      appVersion: bundleData.appVersion,
-      bundleVersion: bundleData.bundleVersion,
-    });
-  },
-  useJsBundle: () => {
-    const bundleData = store.getUpdateBundleData();
-    if (!bundleData) {
-      return false;
-    }
-    return !!getBundleIndexHtmlPath({
-      appVersion: bundleData.appVersion,
-      bundleVersion: bundleData.bundleVersion,
-    });
-  },
+  getBundleIndexHtmlPath,
+  useJsBundle,
 } as typeof globalThis.$desktopMainAppFunctions;
 
 // WARNING: This name cannot be changed as it affects Electron data storage.
@@ -296,16 +290,6 @@ app.name = APP_NAME;
 let isAppReady = false;
 
 const appStaticResourcesPath = getAppStaticResourcesPath();
-const staticPath = getStaticPath();
-const resourcesPath = getResourcesPath();
-// static path
-// const preloadJsUrl = path.join(staticPath, 'preload.js');
-// const preloadJsUrl = path.join(staticPath, 'preload-webview-test.js');
-
-const sdkConnectSrc = isLocalUnpacked
-  ? `file://${path.join(staticPath, 'js-sdk/')}`
-  : path.join('/static', 'js-sdk/');
-
 const isMac = process.platform === 'darwin';
 
 const TRADING_VIEW_ORIGINS = new Set([
@@ -721,18 +705,25 @@ function quitOrMinimizeApp() {
   }
 }
 
-const emitter = new EventEmitter();
-const handleDeepLinkUrl = createDeepLinkHandler({
+const deepLinkReadyWindows = new WeakSet<BrowserWindow>();
+const deepLinks = createDeepLinkHandler({
   logger,
-  getSafelyMainWindow,
-  showMainWindow,
-  getIsAppReady: () => isAppReady,
-  setAppReady: (ready) => {
-    isAppReady = ready;
+  getReadyWindow: () => {
+    const window = isAppReady ? getWalletShellWindow() : undefined;
+    if (!window || !deepLinkReadyWindows.has(window)) return undefined;
+    const contents = window.webContents;
+    const frame = contents.mainFrame;
+    return globalThis.$desktopMainAppFunctions.isTrustedMainWindowSender?.(
+      contents.id,
+      frame,
+      frame,
+    )
+      ? window
+      : undefined;
   },
-  hasMainWindow: () => Boolean(getMainWindow()),
-  emitter,
+  showMainWindow,
 });
+const { handleDeepLinkUrl } = deepLinks;
 
 function systemIdleHandler(setIdleTime: number, event: Electron.IpcMainEvent) {
   if (systemIdleInterval) {
@@ -769,6 +760,7 @@ const minHeight = 800;
 let bleQuitStarted = false;
 let bleQuitReady = false;
 let appQuitStarted = false;
+let replacingFailedOtaWindow = false;
 const mainRendererRecoveryState = createMainRendererRecoveryState();
 let nobleBleInitialization = Promise.resolve();
 let trezorBleWindowCleanup = Promise.resolve();
@@ -793,56 +785,47 @@ const { softRestartRenderer, isSoftRestarting } = createSoftRestartRenderer({
   getProcessMas: () => process.mas,
 });
 
+let mainRecoveryWindow: BrowserWindow | undefined;
 function setRecoveryAsMainWindow(recoveryWindow: BrowserWindow) {
+  mainRecoveryWindow = recoveryWindow;
   setMainWindow(recoveryWindow);
   recoveryWindow.once('closed', () => {
+    if (mainRecoveryWindow === recoveryWindow) mainRecoveryWindow = undefined;
     if (getMainWindow() === recoveryWindow) {
       setMainWindow(null);
     }
   });
 }
 
-async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
+async function createMainWindowImpl(opts?: {
+  isSoftRestart?: boolean;
+  otaRecoveryCount?: number;
+  otaRecovery?: IOtaRecoveryState;
+}) {
   await trezorBleWindowCleanup;
-  if (bleQuitStarted) return null;
+  if (bleQuitStarted || appQuitStarted) return null;
   const isSoftRestart = opts?.isSoftRestart ?? false;
-  // === Boot Recovery Check (must be first) ===
-  // Runs for BOTH cold boots AND MAS soft restarts: a soft restart is a real
-  // attempt to bring up the (newly installed) bundle, so it MUST count toward
-  // crash detection — otherwise a bundle that crashes the renderer on init
-  // would, on MAS (no app.relaunch()), leave a dead white window with no path
-  // to the recovery page / auto-rollback. softRestartRenderer resets the
-  // counter to 0 right before calling this (the bundle-version analog of the
-  // app-version-change reset below — a new bundle deserves a fresh budget), so
-  // a soft restart starts the new bundle at count 1: repeated SUCCESSFUL soft
-  // restarts can't accumulate (each resets, then markBootSuccess clears it),
-  // while a new bundle that keeps crashing accumulates across subsequent
-  // launches and reaches the recovery page at 3, exactly like a cold boot.
-  const currentAppVersion = app.getVersion();
-  const storedFailVersion = store.getBootFailAppVersion();
-  if (storedFailVersion && storedFailVersion !== currentAppVersion) {
-    store.resetConsecutiveBootFailCount();
-    logger.info(
-      'Boot fail counter reset due to version change',
-      storedFailVersion,
-      '→',
-      currentAppVersion,
-    );
-  }
-  store.setBootFailAppVersion(currentAppVersion);
-  let bootFailCount = store.incrementConsecutiveBootFailCount();
+  const otaRecoveryCount = opts?.otaRecoveryCount ?? 0;
+  const otaRecovery = opts?.otaRecovery ?? createOtaRecoveryState();
+  desktopOta = undefined;
+  const { ota, bootFailCount, initializationFailed } =
+    await prepareDesktopWindowBoot({
+      useOta: !isLocalUnpacked && !isDev && !isPerfCiMode,
+      skipPending: otaRecoveryCount > 0,
+      sameLaunch: otaRecoveryCount > 0,
+      recovery: otaRecovery,
+      forceBuiltin: otaRecoveryCount > store.MAX_OTA_HISTORY,
+    });
+  if (bleQuitStarted || appQuitStarted) return null;
+
   logger.info('Boot fail count:', bootFailCount, { isSoftRestart });
-  const bootFailRecovery = applyBootFailThresholds<BrowserWindow>({
-    store,
-    logger,
-    appVersion: currentAppVersion,
-    bootFailCount,
-    createRecoveryWindow: () =>
-      createRecoveryWindow({ reason: 'boot-threshold' }),
-  });
-  bootFailCount = bootFailRecovery.bootFailCount;
-  const recoveryWin = bootFailRecovery.recoveryWindow;
-  if (recoveryWin) {
+  if (bootFailCount >= DESKTOP_BOOT_FAIL_THRESHOLD) {
+    if (!initializationFailed) store.recordBootAttempt(null, bootFailCount);
+    logger.error('Recovery page triggered', {
+      crashCount: bootFailCount,
+      initializationFailed,
+    });
+    const recoveryWin = createRecoveryWindow({ reason: 'boot-threshold' });
     setRecoveryAsMainWindow(recoveryWin);
     return recoveryWin;
   }
@@ -924,32 +907,32 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
     () => browserWindow,
   );
 
-  store.processPreLaunchPendingTask();
-  const bundleData = store.getUpdateBundleData();
-  logger.info('bundleData >>>> ', bundleData);
-  let bundleIndexHtmlPath = getBundleIndexHtmlPath(bundleData);
-  logger.info('bundleIndexHtmlPath >>>> ', bundleIndexHtmlPath);
+  desktopOta = ota;
+  const staticPath = getStaticPath();
+  const resourcesPath = getResourcesPath();
+  const sdkConnectSrc = isLocalUnpacked
+    ? `file://${path.join(staticPath, 'js-sdk/')}`
+    : path.join('/static', 'js-sdk/');
 
   globalThis.$desktopMainAppFunctions = {
     getSafelyMainWindow,
     getSafelyBrowserWindow,
+    discardAppResetDeepLinks: deepLinks.discardForAppReset,
+    setAppResetDeepLinkIsolation: (operationId, active) =>
+      active
+        ? deepLinks.beginAppReset(operationId)
+        : deepLinks.finishAppReset(operationId),
     getBackgroundColor,
     quitOrMinimizeApp,
     showMainWindow,
     refreshMenu,
     getAppName: () => APP_NAME,
-    getBundleIndexHtmlPath: () => bundleIndexHtmlPath,
-    useJsBundle: () => !!bundleIndexHtmlPath,
+    getBundleIndexHtmlPath,
+    useJsBundle,
     softRestartRenderer,
     getRevenueCat: async () =>
       (await import('./service/revenueCat/revenueCat')).default,
   };
-
-  if (isMac) {
-    browserWindow.once('ready-to-show', () => {
-      showMainWindow();
-    });
-  }
 
   const perfIndexHtmlPath =
     process.env.PERF_DESKTOP_INDEX_HTML ||
@@ -1014,7 +997,7 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
   }
 
   /* eslint-disable no-nested-ternary */
-  let src = isPerfCiMode
+  const src = isPerfCiMode
     ? formatUrl({
         pathname: perfIndexHtmlPath,
         protocol: PROTOCOL,
@@ -1022,12 +1005,143 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
       })
     : isDev
       ? process.env.DESKTOP_E2E_RENDERER_URL || 'http://localhost:3001/'
-      : formatUrl({
-          pathname: bundleIndexHtmlPath || 'index.html',
-          protocol: PROTOCOL,
-          slashes: true,
-        });
+      : ota
+        ? formatUrl({
+            pathname: ota.indexHtmlPath,
+            protocol: PROTOCOL,
+            slashes: true,
+          })
+        : builtInDesktopShellUrl;
   /* eslint-enable no-nested-ternary */
+
+  let otaWindowRetiring = false;
+  let rendererExitReason: string | undefined;
+  const otaBoot = createOtaBootWatchdog({
+    enabled: Boolean(ota),
+    onTimeout: () => {
+      if (
+        rendererExitReason === 'clean-exit' ||
+        (rendererExitReason && isNativeRendererFailure(rendererExitReason))
+      ) {
+        openRendererRecovery(browserWindow, {
+          reason: 'native-renderer-failure',
+        });
+      } else {
+        recoverOta('main document boot timed out');
+      }
+    },
+  });
+  function recoverOta(
+    reason: string,
+    assetFailure?: { error: unknown },
+  ): boolean {
+    if (
+      !ota ||
+      getMainWindow() !== browserWindow ||
+      desktopOta !== ota ||
+      appQuitStarted ||
+      bleQuitStarted ||
+      isSoftRestarting()
+    ) {
+      return false;
+    }
+    if (otaWindowRetiring) return true;
+    if (
+      assetFailure &&
+      !shouldRecoverOtaAssetFailure(assetFailure.error, otaBoot.hasSucceeded())
+    ) {
+      return false;
+    }
+    otaWindowRetiring = true;
+    isAppReady = false;
+    otaBoot.stop();
+    logger.warn('[OTA startup] retiring failed bundle', {
+      bundleVersion: ota.bundle.bundleVersion,
+      reason,
+    });
+    if (assetFailure) {
+      handleOtaVerificationFailure(ota.bundle, assetFailure.error, otaRecovery);
+    } else {
+      rejectOtaBundle(ota.bundle);
+    }
+    setImmediate(() => {
+      if (
+        getMainWindow() !== browserWindow ||
+        appQuitStarted ||
+        bleQuitStarted ||
+        isSoftRestarting() ||
+        replacingFailedOtaWindow
+      ) {
+        return;
+      }
+      void replaceFailedOtaWindow({
+        setReplacing: (replacing) => {
+          replacingFailedOtaWindow = replacing;
+        },
+        destroyWindow: () => {
+          isAppReady = false;
+          mainRendererRecoveryState.bootFailed = false;
+          destroyTrayWindow();
+          browserWindow.destroy();
+          desktopOta = undefined;
+        },
+        createReplacement: () =>
+          createMainWindow({
+            isSoftRestart: true,
+            otaRecoveryCount: otaRecoveryCount + 1,
+            otaRecovery,
+          }),
+        canExit: () =>
+          !appQuitStarted &&
+          !bleQuitStarted &&
+          !isSoftRestarting() &&
+          !(
+            mainRecoveryWindow && getSafelyMainWindow() === mainRecoveryWindow
+          ) &&
+          !(isAppReady && getSafelyMainWindow()),
+        exit: () => app.exit(0),
+        logFailure: (error) => {
+          logger.error('[OTA startup] failed to recreate main window:', error);
+        },
+      });
+    });
+    return true;
+  }
+
+  const walletContentsId = browserWindow.webContents.id;
+  let deepLinkDocumentId: number | undefined;
+  const resetDeepLinkDocument = () => {
+    deepLinkDocumentId = undefined;
+    deepLinkReadyWindows.delete(browserWindow);
+    deepLinks.resetWindowDocument(walletContentsId);
+  };
+  const beginMainDocument = () => {
+    if (otaWindowRetiring || getMainWindow() !== browserWindow) return;
+    isAppReady = false;
+    resetDeepLinkDocument();
+    if (otaBoot.hasSucceeded()) {
+      store.recordBootAttempt(ota?.bundle.bundleVersion ?? null, 1);
+    }
+    otaBoot.beginDocument();
+  };
+  const stopOtaBoot = () => otaBoot.stop();
+  app.once('before-quit', stopOtaBoot);
+  browserWindow.once('closed', () => {
+    app.removeListener('before-quit', stopOtaBoot);
+    stopOtaBoot();
+    deepLinks.retireWindow(
+      walletContentsId,
+      otaWindowRetiring || isSoftRestarting(),
+    );
+  });
+
+  if (isMac) {
+    browserWindow.once('ready-to-show', () => {
+      if (!otaWindowRetiring && getMainWindow() === browserWindow) {
+        showMainWindow();
+      }
+    });
+  }
 
   const shellTrustState = createShellDocumentTrustState();
   globalThis.$desktopMainAppFunctions.isTrustedMainWindowSender =
@@ -1046,6 +1160,7 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
     isDevServer,
     getSafelyBrowserWindow,
     logger,
+    onMainDocumentNavigation: beginMainDocument,
   });
 
   installNativeQrScanner(
@@ -1106,35 +1221,63 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
     markCpuWatchdogResponsive(pid);
   });
 
-  browserWindow.webContents.on(
-    'render-process-gone',
-    createRenderProcessGoneHandler({
-      state: mainRendererRecoveryState,
-      getSafelyBrowserWindow,
-      getAppShellUrl: () => src,
-      isAppQuitStarted: () => appQuitStarted,
-      isBleQuitStarted: () => bleQuitStarted,
-      isSoftRestarting,
-      setAppReady: (ready) => {
-        isAppReady = ready;
-      },
-      onReloadLimitReached: (crashedWindow) => {
-        if (getMainWindow() !== crashedWindow) return;
-        const recoveryWindow = createRecoveryWindow({
-          reason: 'renderer-crash',
-          selectedOta:
-            !isLocalUnpacked && !isDev && !isPerfCiMode && bundleIndexHtmlPath
-              ? bundleData
-              : undefined,
-        });
-        setRecoveryAsMainWindow(recoveryWindow);
-        crashedWindow.destroy();
-        showMainWindow();
-      },
-    }),
-  );
+  function openRendererRecovery(
+    crashedWindow: BrowserWindow,
+    source: IRecoveryBootSource,
+  ) {
+    if (
+      getMainWindow() !== crashedWindow ||
+      appQuitStarted ||
+      bleQuitStarted ||
+      isSoftRestarting()
+    )
+      return;
+    const recoveryWindow = createRecoveryWindow(source);
+    setRecoveryAsMainWindow(recoveryWindow);
+    deepLinks.retireWindow(walletContentsId, true);
+    crashedWindow.destroy();
+    showMainWindow();
+  }
+
+  const handleRenderProcessGone = createRenderProcessGoneHandler({
+    state: mainRendererRecoveryState,
+    selectedOta: ota?.bundle,
+    getSafelyBrowserWindow: () =>
+      getMainWindow() === browserWindow ? getSafelyBrowserWindow() : undefined,
+    getAppShellUrl: () => src,
+    isAppQuitStarted: () => appQuitStarted,
+    isBleQuitStarted: () => bleQuitStarted,
+    isSoftRestarting,
+    setAppReady: (ready) => {
+      isAppReady = ready;
+    },
+    onRendererGone: ({ reason }) => {
+      rendererExitReason = reason;
+      otaBoot.invalidateDocument();
+      return (
+        !otaBoot.hasSucceeded() &&
+        isOtaStartupRendererFailure(reason) &&
+        recoverOta(`renderer gone: ${reason}`)
+      );
+    },
+    shouldReloadAfterCleanExit: () => Boolean(ota) && !otaBoot.hasSucceeded(),
+    onBeforeReload: beginMainDocument,
+    onReloadLimitReached: openRendererRecovery,
+  });
+  browserWindow.webContents.on('render-process-gone', (event, details) => {
+    if (getMainWindow() !== browserWindow || otaWindowRetiring) return;
+    shellTrustState.selectedShellDocumentCommitted = false;
+    isAppReady = false;
+    resetDeepLinkDocument();
+    if (appQuitStarted || bleQuitStarted || isSoftRestarting()) {
+      otaBoot.stop();
+      return;
+    }
+    handleRenderProcessGone(event, details);
+  });
 
   browserWindow.webContents.on('did-finish-load', () => {
+    if (otaWindowRetiring || getMainWindow() !== browserWindow) return;
     logger.info('browserWindow >>>> did-finish-load');
     // fix white flicker on Windows & Linux
     if (!isMac) {
@@ -1146,7 +1289,6 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
       {
         resourcesPath,
         staticPath: `file://${staticPath}`,
-        // preloadJsUrl: `file://${preloadJsUrl}?timestamp=${Date.now()}`,
         sdkConnectSrc,
       },
     );
@@ -1180,15 +1322,6 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
     });
   });
 
-  // dom-ready is fired after ipcMain:app/ready
-  browserWindow.webContents.on('dom-ready', () => {
-    logger.info('set isAppReady on browserWindow dom-ready', isAppReady);
-    // Emit ready event first, so pending deep link handlers can execute
-    // before isAppReady is set to true (which affects the cache logic)
-    emitter.emit('ready');
-    isAppReady = true;
-  });
-
   browserWindow.webContents.setWindowOpenHandler((details) => {
     if (isFloatingChartWindowRequest(details)) {
       return {
@@ -1211,7 +1344,7 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
     event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent,
   ): boolean => {
     try {
-      if (!event?.sender || event.sender.isDestroyed()) {
+      if (otaWindowRetiring || !event?.sender || event.sender.isDestroyed()) {
         return false;
       }
       return Boolean(
@@ -1238,6 +1371,65 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
     },
   );
 
+  browserWindow.webContents.ipc.on(
+    ipcMessageKeys.ACK_DEEP_LINK_URL,
+    (event, deliveryId: unknown, kind: unknown) => {
+      if (
+        event.sender === browserWindow.webContents &&
+        isTrustedMainSender(event)
+      ) {
+        deepLinks.acknowledge(
+          walletContentsId,
+          deliveryId,
+          kind,
+          otaBoot.hasSucceeded(),
+        );
+      }
+    },
+  );
+
+  const sendBootDocumentReady = registerDeepLinkBootIpc({
+    contents: browserWindow.webContents,
+    isTrustedSender: isTrustedMainSender,
+    getDocumentId: () => (appQuitStarted ? undefined : deepLinkDocumentId),
+    isOta: Boolean(ota),
+    setResetPromptWaiting: (id, waiting) =>
+      otaBoot.setResetPromptWaiting(id, waiting),
+    setDeliveryReady: () => deepLinkReadyWindows.add(browserWindow),
+    isDeliveryReady: () =>
+      isAppReady && deepLinkReadyWindows.has(browserWindow),
+    deepLinks,
+    logDiagnostic: logDeepLinkDiagnostic,
+  });
+
+  // dom-ready is fired after ipcMain:app/ready
+  browserWindow.webContents.on('dom-ready', () => {
+    if (
+      otaWindowRetiring ||
+      appQuitStarted ||
+      getMainWindow() !== browserWindow
+    )
+      return;
+    const contents = browserWindow.webContents;
+    const frame = contents.mainFrame;
+    if (
+      !globalThis.$desktopMainAppFunctions.isTrustedMainWindowSender?.(
+        contents.id,
+        frame,
+        frame,
+      )
+    )
+      return;
+    const documentId = otaBoot.connectDocument();
+    if (documentId === undefined) return;
+    deepLinkDocumentId = documentId;
+    rendererExitReason = undefined;
+    sendBootDocumentReady(frame);
+    logger.info('set isAppReady on browserWindow dom-ready', isAppReady);
+    isAppReady = true;
+    deepLinks.deliver();
+  });
+
   ipcMain.removeAllListeners(ipcMessageKeys.APP_READY);
   ipcMain.on(ipcMessageKeys.APP_READY, (event) => {
     if (!isTrustedMainSender(event)) {
@@ -1246,7 +1438,7 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
     }
     isAppReady = true;
     logger.info('set isAppReady on ipcMain app/ready', isAppReady);
-    emitter.emit('ready');
+    deepLinks.deliver();
   });
 
   registerInfoHandlers(isDevServer, () => {
@@ -1387,11 +1579,13 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
 
   // === Boot Recovery IPC Handlers ===
   ipcMain.removeAllListeners(ipcMessageKeys.MARK_BOOT_SUCCESS);
-  ipcMain.on(ipcMessageKeys.MARK_BOOT_SUCCESS, (event) => {
+  ipcMain.on(ipcMessageKeys.MARK_BOOT_SUCCESS, (event, documentId: unknown) => {
     if (!isTrustedMainSender(event)) {
       logger.warn('[MARK_BOOT_SUCCESS] Rejected call from non-main renderer');
       return;
     }
+    if (!otaBoot.markSucceeded(documentId)) return;
+    deepLinks.completeLegacyHandoffs(walletContentsId);
     store.resetConsecutiveBootFailCount();
     mainRendererRecoveryState.bootFailed = false;
     logger.info('Boot success confirmed, crash counter reset');
@@ -1428,7 +1622,7 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
       let isTrustedSender = false;
       let senderId = -1;
       try {
-        if (!event.sender.isDestroyed()) {
+        if (!otaWindowRetiring && !event.sender.isDestroyed()) {
           senderId = event.sender.id;
           isTrustedSender = Boolean(
             globalThis.$desktopMainAppFunctions.isTrustedMainWindowSender?.(
@@ -1770,53 +1964,6 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
     // Get Windows drive letter for security validation
     const driveLetter = getDriveLetter();
     logger.info('driveLetter >>>> ', driveLetter);
-    const indexHtmlPath =
-      globalThis.$desktopMainAppFunctions?.getBundleIndexHtmlPath?.();
-    let useJsBundle = globalThis.$desktopMainAppFunctions?.useJsBundle?.();
-    const bundleDirPath = getBundleDirPath();
-    let metadata: Record<string, string> = {};
-    if (bundleDirPath) {
-      try {
-        metadata = await getMetadata({
-          bundleDir: bundleDirPath,
-          appVersion: bundleData.appVersion,
-          bundleVersion: bundleData.bundleVersion,
-          signature: bundleData.signature,
-        });
-        verifyBundleDirectoryStructure(
-          path.resolve(bundleDirPath, '..'),
-          metadata,
-        );
-      } catch (e) {
-        // GPG verification failed, unexpected files/symlinks detected, or
-        // metadata unreadable — clear broken OTA bundle pointer and disable
-        // JS bundle so the handler falls back to the builtin bundle in asar.
-        logger.error(
-          'OTA bundle verification failed, falling back to builtin bundle:',
-          e,
-        );
-        store.clearUpdateBundleData();
-        bundleIndexHtmlPath = undefined;
-        useJsBundle = false;
-        /* eslint-disable no-nested-ternary */
-        src = isPerfCiMode
-          ? formatUrl({
-              pathname: perfIndexHtmlPath,
-              protocol: PROTOCOL,
-              slashes: true,
-            })
-          : isDev
-            ? process.env.DESKTOP_E2E_RENDERER_URL || 'http://localhost:3001/'
-            : formatUrl({
-                pathname: 'index.html',
-                protocol: PROTOCOL,
-                slashes: true,
-              });
-        /* eslint-enable no-nested-ternary */
-        shellTrustState.selectedShellDocumentCommitted = false;
-        shellTrustState.trustedSameDocumentRouteUrl = undefined;
-      }
-    }
     uninterceptFileProtocolIfNeeded();
     // Media elements re-fetch their source as Range requests on every play;
     // reuse the already read/verified bytes instead of re-reading and
@@ -1824,40 +1971,19 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
     // re-registration (new bundle / soft restart) starts empty.
     const rangeRequestFileCache = createVerifiedFileCache();
     session.defaultSession.protocol.handle(PROTOCOL, (request) => {
+      if (otaWindowRetiring || getMainWindow() !== browserWindow) {
+        return Response.error();
+      }
       try {
         const rangeCache = isRangeRequest(request)
           ? rangeRequestFileCache
           : undefined;
         const cleanUrl = request.url.split(/[?#]/, 1)[0];
         const isJsSdkFile = cleanUrl.indexOf('/static/js-sdk') > -1;
-        const isIFrameHtml = cleanUrl.endsWith('/static/js-sdk/iframe.html');
+        const isSdkIframe =
+          isJsSdkFile && cleanUrl.endsWith('/static/js-sdk/iframe.html');
 
-        // resolve iframe path
-        if (isJsSdkFile && isIFrameHtml) {
-          if (useJsBundle && indexHtmlPath && bundleDirPath) {
-            let key = path.join('static', 'js-sdk', 'iframe.html');
-            const filePath = path.join(bundleDirPath, key);
-            if (isWin) {
-              key = key.replace(/\\/g, '/');
-            }
-            const sha512 =
-              Object.prototype.hasOwnProperty.call(metadata, key) &&
-              typeof metadata[key] === 'string'
-                ? metadata[key]
-                : undefined;
-            const buffer = sha512
-              ? readVerifiedFileSha512(filePath, sha512)
-              : undefined;
-            if (!buffer) {
-              logger.info(
-                'checkFileHash error in js-sdk:',
-                `${key}:  ${filePath} not matched ${sha512 ?? ''}`,
-              );
-              store.clearUpdateBundleData();
-              throw new OneKeyLocalError(`File ${key} sha512 mismatch`);
-            }
-            return createBufferResponse(buffer, filePath, request);
-          }
+        if (!ota && isSdkIframe) {
           const builtinIframePath = path.join(
             __dirname,
             '..',
@@ -1874,7 +2000,7 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
         }
 
         const url = cleanUrl.substring(PROTOCOL.length + 1);
-        if (useJsBundle && indexHtmlPath && bundleDirPath) {
+        if (ota) {
           let decodedUrl: string;
           try {
             decodedUrl = decodeURIComponent(url);
@@ -1882,27 +2008,53 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
             return Response.error();
           }
           const normalizedDecodedUrl = decodedUrl.replace(/\\/g, '/');
-          const normalizedBundleDirPath = bundleDirPath.replace(/\\/g, '/');
-          const matchIndex = isWin
-            ? normalizedDecodedUrl
-                .toLowerCase()
-                .indexOf(normalizedBundleDirPath.toLowerCase())
-            : normalizedDecodedUrl.indexOf(normalizedBundleDirPath);
+          const normalizedBundleDirPath = ota.bundleDirPath.replace(/\\/g, '/');
+          const bundleRoot = path
+            .dirname(path.dirname(ota.bundleDirPath))
+            .replace(/\\/g, '/');
+          const comparableUrl = isWin
+            ? normalizedDecodedUrl.toLowerCase()
+            : normalizedDecodedUrl;
+          const comparableDir = isWin
+            ? normalizedBundleDirPath.toLowerCase()
+            : normalizedBundleDirPath;
+          const comparableRoot = isWin ? bundleRoot.toLowerCase() : bundleRoot;
+          const matchIndex = comparableUrl.indexOf(`${comparableDir}/`);
+          if (
+            matchIndex === -1 &&
+            comparableUrl.includes(`${comparableRoot}/`)
+          ) {
+            return Response.error();
+          }
           const targetUrl =
             matchIndex >= 0
-              ? normalizedDecodedUrl.slice(0, matchIndex) +
-                normalizedDecodedUrl.slice(
+              ? normalizedDecodedUrl.slice(
                   matchIndex + normalizedBundleDirPath.length,
                 )
               : decodedUrl;
-          const { filePath, buffer } = readVerifiedBundleFile({
-            bundleDirPath,
-            metadata,
-            driveLetter,
-            url: targetUrl,
-            verifiedCache: rangeCache,
-          });
-          return createBufferResponse(buffer, filePath, request);
+          let verified;
+          try {
+            verified = readVerifiedBundleFile({
+              bundleDirPath: ota.bundleDirPath,
+              metadata: ota.metadata,
+              driveLetter,
+              url: isSdkIframe ? 'static/js-sdk/iframe.html' : targetUrl,
+              verifiedCache: rangeCache,
+              allowIndexFallback: !isSdkIframe,
+            });
+          } catch (error) {
+            logger.error(
+              '[OTA startup] could not verify requested asset:',
+              error,
+            );
+            recoverOta('asset verification failed', { error });
+            return Response.error();
+          }
+          return createBufferResponse(
+            verified.buffer,
+            verified.filePath,
+            request,
+          );
         }
 
         const buildDir = path.resolve(__dirname, '..', 'build');
@@ -1941,19 +2093,34 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
         return Response.error();
       }
     });
-    const safelyBrowserWindow = getSafelyBrowserWindow();
-    safelyBrowserWindow?.webContents.on(
-      'did-fail-load',
-      createDidFailLoadHandler({
-        state: mainRendererRecoveryState,
-        getSafelyBrowserWindow,
-        getAppShellUrl: () => src,
-        isAppQuitStarted: () => appQuitStarted,
-      }),
-    );
+    const handleDidFailLoad = createDidFailLoadHandler({
+      state: mainRendererRecoveryState,
+      getSafelyBrowserWindow,
+      getAppShellUrl: () => src,
+      isAppQuitStarted: () => appQuitStarted || bleQuitStarted,
+      shouldIgnoreEvent: () =>
+        getMainWindow() !== browserWindow ||
+        otaWindowRetiring ||
+        browserWindow.webContents.isCrashed(),
+      ota: ota && {
+        isRetryingRenderer: () =>
+          rendererExitReason !== undefined &&
+          isNativeRendererFailure(rendererExitReason),
+        recover: recoverOta,
+      },
+    });
+    browserWindow.webContents.on('did-fail-load', handleDidFailLoad);
   }
 
-  void getSafelyBrowserWindow()?.loadURL(src);
+  if (appQuitStarted || bleQuitStarted || getMainWindow() !== browserWindow) {
+    return null;
+  }
+  mainRendererRecoveryState.bootFailed = false;
+  beginMainDocument();
+  store.recordBootAttempt(ota?.bundle.bundleVersion ?? null, bootFailCount);
+  void browserWindow.loadURL(src).catch((error) => {
+    logger.warn('Main renderer loadURL rejected:', error);
+  });
 
   // @ts-expect-error
   browserWindow.on('close', (event: Event) => {
@@ -2107,9 +2274,7 @@ if (!singleInstance && !process.mas) {
     initMenu();
 
     // In recovery mode, skip heavy app initialization.
-    // createMainWindow() increments bootFailCount; if >= 3 it returned
-    // a standalone recovery window that doesn't need these services.
-    if (store.getConsecutiveBootFailCount() >= 3) {
+    if (mainRecoveryWindow && getSafelyMainWindow() === mainRecoveryWindow) {
       return;
     }
 
@@ -2120,18 +2285,18 @@ if (!singleInstance && !process.mas) {
           void win.loadURL(`http://localhost:${port}?render=tray`);
           return;
         }
-        // Mirror createMainWindow's URL builder — the interceptFileProtocol
-        // handler only resolves the relative `file://index.html` form.
-        const bundleData = store.getUpdateBundleData();
-        const bundleIndexHtmlPath = getBundleIndexHtmlPath(bundleData);
-        void win.loadURL(
-          formatUrl({
-            pathname: bundleIndexHtmlPath || 'index.html',
-            protocol: 'file',
-            slashes: true,
-            query: { render: 'tray' },
-          }),
-        );
+        void win
+          .loadURL(
+            formatUrl({
+              pathname: getBundleIndexHtmlPath() || 'index.html',
+              protocol: 'file',
+              slashes: true,
+              query: { render: 'tray' },
+            }),
+          )
+          .catch((error) => {
+            logger.warn('Tray renderer loadURL rejected:', error);
+          });
       };
 
       // Default to on; renderer sends TRAY_TOGGLE(false) on startup if
@@ -2173,7 +2338,7 @@ app.on('activate', async () => {
   // otherwise a dock-icon click would spawn a SECOND main window (without
   // isSoftRestart, so it would also bump the boot-fail counter). softRestart's
   // own showMainWindow() will surface the recreated window.
-  if (!getMainWindow() && !isSoftRestarting()) {
+  if (!getMainWindow() && !isSoftRestarting() && !replacingFailedOtaWindow) {
     setMainWindow(await createMainWindow());
   }
   showMainWindow();
@@ -2222,7 +2387,9 @@ app.on(
 
 // Quit when all windows are closed.
 app.on('window-all-closed', () => {
-  quitOrMinimizeApp();
+  if (!replacingFailedOtaWindow && !isSoftRestarting()) {
+    quitOrMinimizeApp();
+  }
 });
 
 // ==================== GPU Process Protection System ====================

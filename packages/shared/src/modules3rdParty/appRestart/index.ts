@@ -34,7 +34,13 @@ export const appRestart: IAppRestart = async (opts: IAppRestartOptions) => {
   }
 
   if (platformEnv.isDesktop) {
-    await globalThis.desktopApiProxy?.system?.reload?.();
+    if (opts.appResetOperationId) {
+      await globalThis.desktopApiProxy?.system?.reload?.(
+        opts.appResetOperationId,
+      );
+    } else {
+      await globalThis.desktopApiProxy?.system?.reload?.();
+    }
     return;
   }
   if (platformEnv.isExtensionBackground) {

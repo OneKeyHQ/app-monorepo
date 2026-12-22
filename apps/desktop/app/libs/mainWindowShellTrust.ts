@@ -68,9 +68,27 @@ export function installMainWindowShellNavigationHandlers(params: {
   isDevServer: boolean;
   getSafelyBrowserWindow: () => BrowserWindow | undefined;
   logger: ILoggerLike;
+  onMainDocumentNavigation?: () => void;
 }): void {
   const { browserWindow, state, isDevServer, getSafelyBrowserWindow, logger } =
     params;
+
+  browserWindow.webContents.on('did-start-navigation', (details) => {
+    if (
+      !details.isMainFrame ||
+      details.isSameDocument ||
+      !isTrustedMainWindowUrl(
+        params.getAppShellUrl(),
+        details.url,
+        state.trustedSameDocumentRouteUrl,
+        isDevServer,
+      )
+    ) {
+      return;
+    }
+    state.selectedShellDocumentCommitted = false;
+    params.onMainDocumentNavigation?.();
+  });
 
   browserWindow.webContents.on('did-navigate', (_event, url) => {
     state.selectedShellDocumentCommitted = isTrustedMainWindowUrl(
@@ -82,6 +100,7 @@ export function installMainWindowShellNavigationHandlers(params: {
     state.trustedSameDocumentRouteUrl =
       isDevServer && state.selectedShellDocumentCommitted ? url : undefined;
     if (!state.selectedShellDocumentCommitted) {
+      params.onMainDocumentNavigation?.();
       try {
         if (
           new URL(params.getAppShellUrl()).protocol === 'file:' &&

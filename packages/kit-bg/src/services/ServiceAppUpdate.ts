@@ -18,6 +18,7 @@ import {
   EPendingInstallTaskType,
   EUpdateFileType,
   EUpdateStrategy,
+  PLACEHOLDER_SIGNATURE,
   getUpdateFileType,
   isAutoUpdateStrategy,
   isFirstLaunchAfterUpdated,
@@ -82,7 +83,6 @@ import ServiceBase from './ServiceBase';
 import {
   APP_SHELL_PACKAGE_RECOVERY_RETRY_KEY_PREFIX,
   MAX_FULL_FLOW_RETRY,
-  PLACEHOLDER_SIGNATURE,
   clearPendingInstallTask,
   getPendingInstallTask,
   isMatchingDownloadedRelease,
@@ -748,14 +748,17 @@ class ServiceAppUpdate extends ServiceBase {
               ...p,
               downloadRetryExhausted: true,
               freezeUntil: now + FAILED_RECOVERY_FREEZE_MS,
-              ignoredTargets: {
-                ...p.ignoredTargets,
-                [targetKey]: {
-                  reason: 'DOWNLOAD_RETRY_EXHAUSTED',
-                  createdAt: now,
-                  expiresAt: now + FAILED_RECOVERY_IGNORE_TTL_MS,
-                },
-              },
+              ignoredTargets:
+                p.ignoredTargets?.[targetKey]?.reason === 'BOOT_FAILED'
+                  ? p.ignoredTargets
+                  : {
+                      ...p.ignoredTargets,
+                      [targetKey]: {
+                        reason: 'DOWNLOAD_RETRY_EXHAUSTED',
+                        createdAt: now,
+                        expiresAt: now + FAILED_RECOVERY_IGNORE_TTL_MS,
+                      },
+                    },
             }));
             return;
           }
