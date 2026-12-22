@@ -5,12 +5,27 @@ import { act, fireEvent, render } from '@testing-library/react';
 import { createTradingViewNativeChartSettings } from '@onekeyhq/shared/types/tradingViewNative';
 
 import { TradingViewNativeLayoutsContext } from '../layouts/TradingViewNativeLayoutsContext';
+import { TradingViewNativeMultiChartControlsContext } from '../multiChart/TradingViewNativeMultiChartPanelContext';
 import { createTradingViewNativeSubIndicatorRenderSnapshots } from '../utils/subIndicatorRender';
 
 import { TradingViewNativeChart } from './TradingViewNativeChart';
 
 import type { ITradingViewNativeLayoutsController } from '../layouts/TradingViewNativeLayoutsContext';
+import type { ITradingViewNativeDividerPointerListener } from '../multiChart/TradingViewNativeMultiChartPanelContext';
 import type { ITradingViewNativeChartProps } from '../TradingViewNativeChart.types';
+
+const SPLIT_VIEW_SLOT = {
+  dividerPointerListeners: new Set<ITradingViewNativeDividerPointerListener>(),
+  drawingTools: {
+    container: null,
+    getCollapseGain: () => 0,
+    isCollapsed: true,
+    isToggleOver: false,
+    onCollapsedChange: () => undefined,
+  },
+  renderControls: () => null,
+  renderIntervalControl: () => null,
+};
 
 type IPanes = NonNullable<ITradingViewNativeChartProps['subIndicatorPanes']>;
 
@@ -271,6 +286,54 @@ describe('when the web chart is settled', () => {
       );
     },
   );
+
+  // OK-70081: a bar shorter than the divider reaches had no spot to hover.
+  it('follows the pointer over a divider of a split view on its edge', async () => {
+    jest
+      .spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect')
+      .mockReturnValue({
+        x: 564,
+        y: 100,
+        left: 564,
+        top: 100,
+        width: 400,
+        right: 964,
+        height: 300,
+        bottom: 400,
+        toJSON: () => ({}),
+      });
+    const onHover = jest.fn();
+    const map = { groups: [], longColor: 'red', shortColor: 'green' };
+    const view = render(
+      <TradingViewNativeMultiChartControlsContext.Provider
+        value={SPLIT_VIEW_SLOT}
+      >
+        <Chart
+          chartComponents={[{ id: 'map', type: 'liquidationMap', props: map }]}
+          onLiquidationMapHover={onHover}
+        />
+      </TradingViewNativeMultiChartControlsContext.Provider>,
+    );
+    await act(async () => undefined);
+    const hoverAt = (pointer: { clientX: number; clientY: number } | null) => {
+      act(() => {
+        SPLIT_VIEW_SLOT.dividerPointerListeners.forEach((listener) =>
+          listener(pointer),
+        );
+        jest.advanceTimersByTime(32);
+      });
+      return (
+        onHover.mock.calls.at(-1)?.[0] as { anchor: { x: number } } | null
+      )?.anchor.x;
+    };
+    // The chart starts in the middle of the divider, at 564.
+    expect(hoverAt({ clientX: 566, clientY: 200 })).toBe(564 + 2);
+    expect(hoverAt({ clientX: 563, clientY: 200 })).toBeUndefined();
+    expect(hoverAt({ clientX: 564, clientY: 200 })).toBe(564);
+    expect(hoverAt(null)).toBeUndefined();
+    view.unmount();
+    expect(SPLIT_VIEW_SLOT.dividerPointerListeners.size).toBe(0);
+  });
 
   it('does not follow the pointer for the text of a map without data', async () => {
     const emptyNote = { text: '-', color: 'gray', backgroundColor: 'white' };

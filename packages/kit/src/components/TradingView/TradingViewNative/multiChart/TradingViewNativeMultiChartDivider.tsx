@@ -6,6 +6,7 @@ import type {
   ITradingViewNativeMultiChartAxis,
   ITradingViewNativeMultiChartDivider,
 } from './multiChartLayout';
+import type { ITradingViewNativeDividerPointerListener } from './TradingViewNativeMultiChartPanelContext';
 
 const HIT_SIZE = 9;
 
@@ -13,6 +14,7 @@ export function TradingViewNativeMultiChartDivider({
   divider,
   label,
   onEnd,
+  onHover,
   onMove,
   onStart,
 }: {
@@ -21,6 +23,8 @@ export function TradingViewNativeMultiChartDivider({
   onStart: (axis: ITradingViewNativeMultiChartAxis, index: number) => void;
   onMove: (delta: number) => void;
   onEnd: (commit: boolean) => void;
+  /** The pointer over the divider while it is not dragged. */
+  onHover: ITradingViewNativeDividerPointerListener;
 }) {
   const theme = useTheme();
   const start = useRef<number | null>(null);
@@ -65,7 +69,10 @@ export function TradingViewNativeMultiChartDivider({
             }),
       }}
       onPointerEnter={() => setIsHovered(true)}
-      onPointerLeave={() => setIsHovered(false)}
+      onPointerLeave={() => {
+        setIsHovered(false);
+        onHover(null);
+      }}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         event.preventDefault();
@@ -73,11 +80,14 @@ export function TradingViewNativeMultiChartDivider({
         event.currentTarget.setPointerCapture(event.pointerId);
         start.current = isColumn ? event.clientX : event.clientY;
         setIsDragging(true);
+        onHover(null);
         onStart(axis, index);
       }}
       onPointerMove={(event) => {
         if (start.current !== null) {
           onMove((isColumn ? event.clientX : event.clientY) - start.current);
+        } else {
+          onHover({ clientX: event.clientX, clientY: event.clientY });
         }
       }}
       onPointerUp={(event) => {

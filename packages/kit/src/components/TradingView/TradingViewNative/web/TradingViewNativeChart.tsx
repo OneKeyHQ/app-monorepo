@@ -150,6 +150,7 @@ import {
 import type { IDrawingProjection } from './drawings/model';
 import type { ITradingViewNativeWebPriceScaleModel } from './useTradingViewNativePriceScale';
 import type { ITradingViewNativeCompareLegendAction } from '../compare/types';
+import type { ITradingViewNativeDividerPointerListener } from '../multiChart/TradingViewNativeMultiChartPanelContext';
 import type { ITradingViewNativeChartProps } from '../TradingViewNativeChart.types';
 import type { ITradingViewNativeLiquidationMapHover } from '../types';
 import type { ITradingViewNativeReferenceLineHitRegion } from '../utils/chartComponentScene';
@@ -1476,6 +1477,52 @@ export const TradingViewNativeChart = memo(
       liquidationMapPointerRef.current = null;
       renderChart();
     }, [renderChart]);
+    const moveLiquidationMapPointer = useCallback(
+      (canvasRect: DOMRect, clientX: number, clientY: number) => {
+        liquidationMapPointerRef.current = {
+          x: clientX - canvasRect.left,
+          y: clientY - canvasRect.top,
+        };
+        renderChart();
+      },
+      [renderChart],
+    );
+    // A split view's divider lies over the edges it resizes, where a bar of a
+    // map can be shorter than the divider reaches: the map follows it there.
+    const dividerPointerListeners = controlsSlot?.dividerPointerListeners;
+    useEffect(() => {
+      if (!dividerPointerListeners || !hasLiquidationMap) return;
+      const followDividerPointer: ITradingViewNativeDividerPointerListener = (
+        pointer,
+      ) => {
+        const canvasRect = canvasRef.current?.getBoundingClientRect();
+        if (
+          pointer &&
+          canvasRect &&
+          pointer.clientX >= canvasRect.left &&
+          pointer.clientX < canvasRect.right &&
+          pointer.clientY >= canvasRect.top &&
+          pointer.clientY < canvasRect.bottom
+        ) {
+          moveLiquidationMapPointer(
+            canvasRect,
+            pointer.clientX,
+            pointer.clientY,
+          );
+        } else {
+          clearLiquidationMapPointer();
+        }
+      };
+      dividerPointerListeners.add(followDividerPointer);
+      return () => {
+        dividerPointerListeners.delete(followDividerPointer);
+      };
+    }, [
+      clearLiquidationMapPointer,
+      dividerPointerListeners,
+      hasLiquidationMap,
+      moveLiquidationMapPointer,
+    ]);
     // A liquidation map can sit on the price axis, under the axis's own
     // pointer layer: it follows the pointer there too.
     const handlePriceAxisPointerMove = useCallback(
@@ -1488,19 +1535,18 @@ export const TradingViewNativeChart = memo(
           clearLiquidationMapPointer();
           return;
         }
-        const canvasRect = canvas.getBoundingClientRect();
-        liquidationMapPointerRef.current = {
-          x: event.clientX - canvasRect.left,
-          y: event.clientY - canvasRect.top,
-        };
-        renderChart();
+        moveLiquidationMapPointer(
+          canvas.getBoundingClientRect(),
+          event.clientX,
+          event.clientY,
+        );
       },
       [
         clearLiquidationMapPointer,
         handlePriceScalePointerMove,
         hasLiquidationMap,
         isPriceScalePointerDragging,
-        renderChart,
+        moveLiquidationMapPointer,
       ],
     );
     // A rail beside the price labels takes no part in scaling the axis.
