@@ -1126,6 +1126,15 @@ function pushBaseManifest({
         const existingBuildId = String(
           existing.baseRelease?.buildId || '',
         ).trim();
+        const existingBuildNumber = String(
+          existing.baseRelease?.buildNumber || '',
+        ).trim();
+        const existingProfile = String(
+          existing.baseRelease?.profile || '',
+        ).trim();
+        const existingProject = String(
+          existing.baseRelease?.project || '',
+        ).trim();
         const existingSourceCommit = String(
           existing.baseRelease?.sourceCommit || '',
         )
@@ -1145,31 +1154,43 @@ function pushBaseManifest({
             `Conflict: existing OTA base manifest at ${reference} (${resolvedExisting.digest}) has metadataSha256=${existingSha256} baseBundleSha256=${existingArchiveSha256} assetIndexSha256=${existingAssetIndexSha256 || '(none)'}, refusing to overwrite`,
           );
         }
-        if (
-          trimmedBuildId &&
-          existingBuildId &&
-          existingBuildId !== trimmedBuildId
-        ) {
+        if (trimmedBuildId && existingBuildId !== trimmedBuildId) {
           throw new Error(
-            `Conflict: existing OTA base manifest at ${reference} (${resolvedExisting.digest}) belongs to buildId=${existingBuildId}, refusing to overwrite with buildId=${trimmedBuildId}`,
+            `Conflict: existing OTA base manifest at ${reference} (${resolvedExisting.digest}) has buildId=${existingBuildId || '(missing)'}, refusing to treat as idempotent for buildId=${trimmedBuildId}`,
           );
         }
         if (
           baseRelease.sourceCommit &&
-          existingSourceCommit &&
           existingSourceCommit !== baseRelease.sourceCommit.toLowerCase()
         ) {
           throw new Error(
-            `Conflict: existing OTA base manifest at ${reference} (${resolvedExisting.digest}) belongs to sourceCommit=${existingSourceCommit}, refusing to overwrite with sourceCommit=${baseRelease.sourceCommit}`,
+            `Conflict: existing OTA base manifest at ${reference} (${resolvedExisting.digest}) has sourceCommit=${existingSourceCommit || '(missing)'}, refusing to treat as idempotent for sourceCommit=${baseRelease.sourceCommit}`,
           );
         }
         if (
           trimmedPackageSha256 &&
-          existingPackageSha256 &&
           existingPackageSha256 !== trimmedPackageSha256
         ) {
           throw new Error(
-            `Conflict: existing OTA base manifest at ${reference} (${resolvedExisting.digest}) belongs to packageSha256=${existingPackageSha256}, refusing to overwrite with packageSha256=${trimmedPackageSha256}`,
+            `Conflict: existing OTA base manifest at ${reference} (${resolvedExisting.digest}) has packageSha256=${existingPackageSha256 || '(missing)'}, refusing to treat as idempotent for packageSha256=${trimmedPackageSha256}`,
+          );
+        }
+        if (trimmedBuildNumber && existingBuildNumber !== trimmedBuildNumber) {
+          throw new Error(
+            `Conflict: existing OTA base manifest at ${reference} (${resolvedExisting.digest}) has buildNumber=${existingBuildNumber || '(missing)'}, refusing to treat as idempotent for buildNumber=${trimmedBuildNumber}`,
+          );
+        }
+        if (trimmedProfile && existingProfile !== trimmedProfile) {
+          throw new Error(
+            `Conflict: existing OTA base manifest at ${reference} (${resolvedExisting.digest}) has profile=${existingProfile || '(missing)'}, refusing to treat as idempotent for profile=${trimmedProfile}`,
+          );
+        }
+        if (
+          trimmedProject &&
+          existingProject.toLowerCase() !== trimmedProject.toLowerCase()
+        ) {
+          throw new Error(
+            `Conflict: existing OTA base manifest at ${reference} (${resolvedExisting.digest}) has project=${existingProject || '(missing)'}, refusing to treat as idempotent for project=${trimmedProject}`,
           );
         }
         const existingRelease = existing.baseRelease || baseRelease;

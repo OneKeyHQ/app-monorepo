@@ -1,16 +1,27 @@
-# Mobile Official OTA Base Approval Records
+# Official OTA Base Release Approval Records (iOS, Android & Desktop)
 
-Live publication of official iOS and Android OTA base bundles to GHCR
+Live publication of official iOS, Android, and Desktop OTA base bundles to GHCR
 (`ghcr.io/onekeyhq/ota-base-bundle:v<appVersion>-<platform>-<12hex>`, pinned by
 immutable `@sha256:...` manifest digest) via
 [release-ota-base-archive.yml](../workflows/release-ota-base-archive.yml)
-is **rejected fail-closed** unless dispatched from a protected release branch
+is triggered automatically when a merged, PR/CODEOWNERS-reviewed formal release
+confirmation record is pushed onto a protected release branch
 (`refs/heads/x` or `refs/heads/release/*` — **never `v*` tags or `hotfix/*`**)
-containing a merged, PR-reviewed release approval record at:
+at:
 
 ```text
 .github/ota-base-approvals/v<appVersion>-<platform>.json
 ```
+
+Supported `<platform>` values: `ios`, `android`, `desktop`.
+
+> [!IMPORTANT]
+> Desktop archival is **never** triggered automatically by `daily-build`,
+> `daily-build-dev`, or `release-desktop-all.yml` build completion alone.
+> Merging `.github/ota-base-approvals/v<appVersion>-desktop.json` (binding the
+> exact confirmed `desktopReleaseRunId`, `sourceCommit`, and optional
+> `buildNumber` / `rendererPackageSha256`) is the explicit formal release
+> confirmation signal for Desktop.
 
 ## Trust Boundary & Enforced Controls
 
@@ -41,12 +52,36 @@ containing a merged, PR-reviewed release approval record at:
     override inputs. They fetch `development/scripts/ota-base-bundle-oci.js` and
     `.github/ota-base-manifests/v<appVersion>-<platform>.json` strictly from
     protected branch `x` and pull exclusively by immutable `@sha256:...` digest.
-  - Recommended environment setup (Repository Settings → Environments →
-    `ota-base-archive-publish`):
-    - **Deployment branches and tags**: _Selected branches and tags_ allowing
-      only `x` and `release/*` (disallow all tags including `v*`, and disallow
-      `hotfix/*`).
-    - **Required reviewers**: `@OneKeyHQ/big-fe-reviewer` or release admins.
+  - **Automated digest-pin PR identity (required because repository Actions
+    `can_approve_pull_request_reviews=false`)**:
+    - Default `GITHUB_TOKEN` is rejected by GitHub when creating PRs
+      (`can_approve_pull_request_reviews=false`) and does not trigger required
+      `pull_request` CI checks on `x`.
+    - After GHCR archival succeeds, `archive-base` mints a short-lived
+      installation token via `actions/create-github-app-token` scoped strictly
+      to this repository with minimal permissions (`contents: write`,
+      `pull-requests: write`) and runs `development/scripts/ota-base-pin-pr.js`
+      to open or idempotently update a single-file PR targeting `x`
+      (`.github/ota-base-manifests/v<appVersion>-<platform>.json`) using
+      GitHub-signed commits and strict fast-forward updates (`force: false`).
+    - If the GitHub App credentials are not configured on
+      `ota-base-archive-publish`, the step **fails loudly** (`exit 1`) with an
+      actionable error instead of silently skipping PR creation.
+    - Required one-time setup on Repository Settings → Environments →
+      `ota-base-archive-publish`:
+      - **Deployment branches and tags**: _Selected branches and tags_ allowing
+        only `x` and `release/*` (disallow all tags including `v*`, and disallow
+        `hotfix/*`).
+      - **Required reviewers**: `@OneKeyHQ/big-fe-reviewer` or release admins.
+      - **Dedicated GitHub App** installed only on `OneKeyHQ/app-monorepo` with
+        minimal permissions: `Contents: Read and write`,
+        `Pull requests: Read and write` (no workflows, packages, or admin).
+      - **Environment variable**: `OTA_BASE_PIN_PR_APP_CLIENT_ID` (GitHub App
+        Client ID).
+      - **Environment secret**: `OTA_BASE_PIN_PR_APP_PRIVATE_KEY` (GitHub App
+        PEM private key).
+    - Automated PRs **never** enable auto-merge and always require human
+      `@OneKeyHQ/big-fe-reviewer` CODEOWNERS approval and manual merge on `x`.
 - Active GitHub branch protection rules on `x` and `release/*` enforce
   `requiresCodeOwnerReviews: true` (matching `/.github/ @OneKeyHQ/big-fe-reviewer`
   in [CODEOWNERS](../CODEOWNERS)), `dismissesStaleReviews: true`,
@@ -83,25 +118,30 @@ containing a merged, PR-reviewed release approval record at:
 
 ## Publication Flow
 
-1. Run `release-ota-base-archive.yml` on `x` or `release/*` with `dry_run: true`
-   for the target `platform`, `app_version`, `source_commit`, and
-   `eas_build_id`. Record the verified `packageSha256` printed in the summary.
-   (If a superseded approval record for an earlier `buildId` already exists on
-   the branch, dry-run automatically runs hash-only for the replacement
-   `eas_build_id` without requiring the old record to be deleted first; live
-   publication still requires merging an updated reviewed approval record.)
-2. Once the store build has passed release approval, open a PR targeting `x` or
-   `release/*` adding `.github/ota-base-approvals/v<appVersion>-<platform>.json`
-   with `approvedBy` set to the reviewing approver's GitHub handle, obtain
-   `@OneKeyHQ/big-fe-reviewer` approval on the final PR head, and merge.
-3. Dispatch `release-ota-base-archive.yml` on that protected branch with
-   `dry_run: false` and approve the `ota-base-archive-publish` environment gate.
-4. Copy the emitted `pinnedRecord` JSON from the `archive-base` job summary into
-   `.github/ota-base-manifests/v<appVersion>-<platform>.json`, open a PR
-   targeting `x`, obtain `@OneKeyHQ/big-fe-reviewer` approval, and merge (see
-   [../ota-base-manifests/README.md](../ota-base-manifests/README.md)).
+1. **Dry-run verification** (optional pre-check): Run
+   `release-ota-base-archive.yml` manually on `x` or `release/*` with
+   `dry_run: true` for the target `platform`, `app_version`, `source_commit`,
+   and `eas_build_id` (mobile) or `desktop_release_run_id` (desktop). Record the
+   verified `packageSha256` printed in the summary.
+2. **Formal release confirmation PR**: Once the release build has been confirmed
+   for production, open a PR targeting `x` or `release/*` adding
+   `.github/ota-base-approvals/v<appVersion>-<platform>.json` (one or all three
+   platforms may be merged together) with `approvedBy` set to the reviewing
+   approver's GitHub handle, obtain `@OneKeyHQ/big-fe-reviewer` approval on the
+   final PR head, and merge.
+3. **Automatic archival & digest-pin PR**: Merging onto `x` or `release/*`
+   automatically triggers `release-ota-base-archive.yml`, resolves the added or
+   modified approval target(s), pauses for `ota-base-archive-publish`
+   environment approval, verifies provenance + builds/extracts the base bundle,
+   pushes to GHCR via `GITHUB_TOKEN`, and opens/updates the single-file
+   digest-pin PR to `x` for `.github/ota-base-manifests/v<appVersion>-<platform>.json`.
+4. **Human CODEOWNERS review & merge**: Review and manually merge the generated
+   digest-pin PR on `x` (see [../ota-base-manifests/README.md](../ota-base-manifests/README.md)).
+   Manual `workflow_dispatch` remains available for retries and dry-runs.
 
-## Record Schema (`schemaVersion: 1`)
+## Record Schemas (`schemaVersion: 1`)
+
+### Mobile (`v<appVersion>-ios.json` / `v<appVersion>-android.json`)
 
 ```json
 {
@@ -116,5 +156,22 @@ containing a merged, PR-reviewed release approval record at:
   "approvedBy": "@release-approver",
   "approvedAt": "2026-12-21T00:00:00Z",
   "storeReleaseRef": "https://appstoreconnect.apple.com/..."
+}
+```
+
+### Desktop (`v<appVersion>-desktop.json`)
+
+```json
+{
+  "schemaVersion": 1,
+  "platform": "desktop",
+  "appVersion": "6.9.0",
+  "desktopReleaseRunId": "12345678901",
+  "sourceCommit": "0123456789abcdef0123456789abcdef01234567",
+  "buildNumber": "2026122001",
+  "rendererPackageSha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "approvedBy": "@release-approver",
+  "approvedAt": "2026-12-21T00:00:00Z",
+  "releaseRef": "https://github.com/OneKeyHQ/app-monorepo/releases/tag/v6.9.0"
 }
 ```

@@ -56,6 +56,7 @@ import {
   rotateUpdateAttemptId,
 } from './updateAnalytics';
 import {
+  claimQueuedSettlementCallbackForCurrentSlot,
   hasPendingNativeOperation,
   retainDownloadMutexUntil,
   scheduleAfterPendingNativeOperation,
@@ -1035,6 +1036,7 @@ const useDownloadPackageImpl = () => {
             snapshotEvent,
           );
           if (!hasPendingNativeOperation()) {
+            claimQueuedSettlementCallbackForCurrentSlot();
             await verifyASCInternal();
             return;
           }

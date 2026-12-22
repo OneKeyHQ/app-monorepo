@@ -22,6 +22,7 @@ const {
   OCI_REPOSITORY,
   isIncrementalSupported,
   pushBaseManifest,
+  validatePinnedBaseRecord,
 } = require('./ota-base-bundle-oci');
 const { readHbcHeader } = require('./ota-hermes-optimize');
 
@@ -633,6 +634,13 @@ function finalizeArchive({
         `Official OTA base archival succeeded for ${pushResult.reference} but did not return an immutable manifestDigest and pinnedRecord`,
       );
     }
+    // Validate the generated pin against the reader schema before reporting success.
+    validatePinnedBaseRecord(pushResult.pinnedRecord, {
+      appVersion: provenance.appVersion,
+      platform: provenance.platform,
+      registry,
+      repository,
+    });
     return {
       ...pushResult,
       fileCount,
@@ -824,6 +832,205 @@ function validateMobileReleaseApprovalRecord(
     approvedAt,
     storeReleaseRef,
   };
+}
+
+function validateDesktopReleaseApprovalRecord(
+  approval,
+  { appVersion = '', runId = '', sourceCommit = '', buildNumber = '' } = {},
+) {
+  if (!approval || typeof approval !== 'object' || Array.isArray(approval)) {
+    throw new Error('Desktop release approval record must be a JSON object');
+  }
+  if (approval.schemaVersion !== 1) {
+    throw new Error(
+      `Desktop release approval record schemaVersion must be 1 (got ${String(approval.schemaVersion)})`,
+    );
+  }
+  const recPlatform = String(approval.platform || '')
+    .trim()
+    .toLowerCase();
+  if (recPlatform !== 'desktop') {
+    throw new Error(
+      `Desktop release approval platform mismatch: expected "desktop", got "${recPlatform}"`,
+    );
+  }
+  const recVersion = assertSupportedVersion(
+    String(approval.appVersion || '')
+      .trim()
+      .replace(/^v/, ''),
+  );
+  if (appVersion) {
+    const validVersion = assertSupportedVersion(appVersion);
+    if (recVersion !== validVersion) {
+      throw new Error(
+        `Desktop release approval appVersion mismatch: expected "${validVersion}", got "${recVersion}"`,
+      );
+    }
+  }
+  const recRunId = String(approval.desktopReleaseRunId || '').trim();
+  if (!/^\d+$/.test(recRunId) || Number(recRunId) <= 0) {
+    throw new Error(
+      `Desktop release approval desktopReleaseRunId is invalid: "${String(approval.desktopReleaseRunId || '')}"`,
+    );
+  }
+  if (runId) {
+    const normalizedRunId = String(runId)
+      .trim()
+      .replace(/^gh-run-/, '');
+    if (recRunId !== normalizedRunId) {
+      throw new Error(
+        `Desktop release approval desktopReleaseRunId mismatch: expected "${normalizedRunId}", got "${recRunId}"`,
+      );
+    }
+  }
+  const recCommit = assertCommitSha(
+    approval.sourceCommit,
+    'desktop approval sourceCommit',
+  );
+  if (sourceCommit) {
+    const validCommit = assertCommitSha(sourceCommit);
+    if (recCommit !== validCommit) {
+      throw new Error(
+        `Desktop release approval sourceCommit mismatch: expected "${validCommit}", got "${recCommit}"`,
+      );
+    }
+  }
+  const recBuildNumber = String(approval.buildNumber || '').trim();
+  if (recBuildNumber && !/^\d+$/.test(recBuildNumber)) {
+    throw new Error(
+      `Desktop release approval buildNumber must be numeric: "${recBuildNumber}"`,
+    );
+  }
+  if (
+    buildNumber &&
+    recBuildNumber &&
+    recBuildNumber !== String(buildNumber).trim()
+  ) {
+    throw new Error(
+      `Desktop release approval buildNumber mismatch: expected "${String(buildNumber).trim()}", got "${recBuildNumber}"`,
+    );
+  }
+  const recRendererPackageSha256 = approval.rendererPackageSha256
+    ? String(approval.rendererPackageSha256).trim().toLowerCase()
+    : '';
+  if (
+    recRendererPackageSha256 &&
+    !SHA256_HEX_RE.test(recRendererPackageSha256)
+  ) {
+    throw new Error(
+      `Desktop release approval rendererPackageSha256 is invalid: "${String(approval.rendererPackageSha256)}"`,
+    );
+  }
+  const approvedBy = String(approval.approvedBy || '').trim();
+  if (!approvedBy) {
+    throw new Error('Desktop release approval record is missing approvedBy');
+  }
+  const approvedAt = String(approval.approvedAt || '').trim();
+  if (
+    !approvedAt ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(
+      approvedAt,
+    ) ||
+    Number.isNaN(Date.parse(approvedAt))
+  ) {
+    throw new Error(
+      `Desktop release approval record has invalid ISO-8601 approvedAt: "${approvedAt}"`,
+    );
+  }
+  const releaseRef = String(
+    approval.releaseRef || approval.storeReleaseRef || '',
+  ).trim();
+  if (!releaseRef) {
+    throw new Error('Desktop release approval record is missing releaseRef');
+  }
+
+  return {
+    schemaVersion: 1,
+    platform: 'desktop',
+    appVersion: recVersion,
+    desktopReleaseRunId: recRunId,
+    sourceCommit: recCommit,
+    buildNumber: recBuildNumber,
+    ...(recRendererPackageSha256
+      ? { rendererPackageSha256: recRendererPackageSha256 }
+      : {}),
+    approvedBy,
+    approvedAt,
+    releaseRef,
+  };
+}
+
+const APPROVAL_RECORD_FILENAME_RE =
+  /^\.github\/ota-base-approvals\/v(\d+\.\d+\.\d+)-(ios|android|desktop)\.json$/;
+
+function resolveApprovalTargets({ files = [], repoRoot = process.cwd() } = {}) {
+  const normalizedList = Array.isArray(files) ? files : [];
+  const seen = new Set();
+  const targets = [];
+
+  for (const rawFile of normalizedList) {
+    const relPath = String(rawFile || '')
+      .trim()
+      .replace(/\\/g, '/')
+      .replace(/^\.\//, '');
+    const match =
+      relPath && !seen.has(relPath)
+        ? relPath.match(APPROVAL_RECORD_FILENAME_RE)
+        : null;
+    if (match) {
+      seen.add(relPath);
+
+      const [, fileVersion, filePlatform] = match;
+      const absPath = path.resolve(repoRoot, relPath);
+      const parsed = loadMobileReleaseApprovalRecord(absPath);
+
+      if (filePlatform === 'desktop') {
+        const validated = validateDesktopReleaseApprovalRecord(parsed, {
+          appVersion: fileVersion,
+        });
+        targets.push({
+          platform: 'desktop',
+          app_version: validated.appVersion,
+          source_commit: validated.sourceCommit,
+          build_number: validated.buildNumber || '',
+          eas_build_id: '',
+          expected_eas_project: '',
+          desktop_release_run_id: validated.desktopReleaseRunId,
+          approval_record_path: relPath,
+          trigger_source: 'push',
+          skip_pin_pr: 'false',
+        });
+      } else {
+        const validated = validateMobileReleaseApprovalRecord(parsed, {
+          platform: filePlatform,
+          appVersion: fileVersion,
+          buildId: parsed?.buildId,
+          sourceCommit: parsed?.sourceCommit,
+          buildNumber: parsed?.buildNumber || '',
+          expectedProject: parsed?.project || '',
+        });
+        targets.push({
+          platform: validated.platform,
+          app_version: validated.appVersion,
+          source_commit: validated.sourceCommit,
+          build_number: validated.buildNumber || '',
+          eas_build_id: validated.buildId,
+          expected_eas_project: validated.project,
+          desktop_release_run_id: '',
+          approval_record_path: relPath,
+          trigger_source: 'push',
+          skip_pin_pr: 'false',
+        });
+      }
+    }
+  }
+
+  targets.sort((a, b) =>
+    `${a.app_version}:${a.platform}`.localeCompare(
+      `${b.app_version}:${b.platform}`,
+    ),
+  );
+  return targets;
 }
 
 function archiveMobileBase({
@@ -1200,6 +1407,231 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {
   }
 }`.trim();
 
+function checkApprovalStillCurrent({
+  repo,
+  ref,
+  approvalRecordPath,
+  expectedBuildId = '',
+  expectedRunId = '',
+  expectedSourceCommit = '',
+  expectedPackageSha256 = '',
+  execFileSyncImpl = execFileSync,
+}) {
+  const expectedRepo = String(repo || '').trim();
+  if (!/^[^/\s]+\/[^/\s]+$/.test(expectedRepo)) {
+    throw new Error(`Invalid GitHub repository: "${repo}"`);
+  }
+  const normalizedRef = String(ref || '').trim();
+  if (!APPROVED_MOBILE_APPROVAL_REF_RE.test(normalizedRef)) {
+    throw new Error(
+      `Disallowed approval ref "${normalizedRef}": expected refs/heads/x or refs/heads/release/*`,
+    );
+  }
+  const headBranch = normalizedRef.slice('refs/heads/'.length);
+  const normalizedRelPath = String(approvalRecordPath || '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\.\//, '');
+  const match = normalizedRelPath.match(APPROVAL_RECORD_FILENAME_RE);
+  if (!match) {
+    throw new Error(
+      `Invalid release approval record path "${approvalRecordPath}"`,
+    );
+  }
+  const [, fileVersion, filePlatform] = match;
+  const { ghApiJson } = createGhApiHelpers(execFileSyncImpl);
+  const branchInfo = ghApiJson(
+    `repos/${expectedRepo}/branches/${encodeURIComponent(headBranch)}`,
+  );
+  if (branchInfo?.protected !== true) {
+    throw new Error(`Approval branch "${headBranch}" is not protected`);
+  }
+  const branchHeadSha = assertCommitSha(
+    branchInfo?.commit?.sha || '',
+    `protected branch "${headBranch}" tip commit`,
+  );
+
+  let contentsPayload;
+  try {
+    contentsPayload = ghApiJson(
+      `repos/${expectedRepo}/contents/${normalizedRelPath}?ref=${branchHeadSha}`,
+    );
+  } catch (error) {
+    const errText = [
+      error?.stderr ? String(error.stderr) : '',
+      error?.stdout ? String(error.stdout) : '',
+      error?.message ? String(error.message) : '',
+    ].join('\n');
+    if (/\b404\b|not found/i.test(errText)) {
+      return {
+        current: false,
+        superseded: true,
+        deleted: true,
+        branch: headBranch,
+        branchHeadSha,
+        approvalRecordPath: normalizedRelPath,
+        reason: `Approval record ${normalizedRelPath} no longer exists on live branch "${headBranch}" (${branchHeadSha})`,
+      };
+    }
+    throw error;
+  }
+
+  if (
+    !contentsPayload ||
+    contentsPayload.type !== 'file' ||
+    contentsPayload.encoding !== 'base64' ||
+    typeof contentsPayload.content !== 'string'
+  ) {
+    return {
+      current: false,
+      superseded: true,
+      deleted: false,
+      branch: headBranch,
+      branchHeadSha,
+      approvalRecordPath: normalizedRelPath,
+      reason: `Unexpected GitHub Contents payload for ${normalizedRelPath} on "${headBranch}" (${branchHeadSha})`,
+    };
+  }
+
+  let latest;
+  try {
+    latest = JSON.parse(
+      Buffer.from(
+        contentsPayload.content.replace(/\s+/g, ''),
+        'base64',
+      ).toString('utf8'),
+    );
+  } catch (error) {
+    return {
+      current: false,
+      superseded: true,
+      deleted: false,
+      branch: headBranch,
+      branchHeadSha,
+      approvalRecordPath: normalizedRelPath,
+      reason: `Unreadable JSON in ${normalizedRelPath} on "${headBranch}" (${branchHeadSha}): ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+
+  const latestVersion = String(latest?.appVersion || '')
+    .trim()
+    .replace(/^v/, '');
+  const latestPlatform = String(latest?.platform || '')
+    .trim()
+    .toLowerCase();
+  const latestCommit = String(latest?.sourceCommit || '')
+    .trim()
+    .toLowerCase();
+  const normExpectedCommit = String(expectedSourceCommit || '')
+    .trim()
+    .toLowerCase();
+
+  if (latestVersion !== fileVersion || latestPlatform !== filePlatform) {
+    return {
+      current: false,
+      superseded: true,
+      deleted: false,
+      branch: headBranch,
+      branchHeadSha,
+      approvalRecordPath: normalizedRelPath,
+      reason: `Live approval record on "${headBranch}" changed version/platform to ${latestVersion}/${latestPlatform}`,
+    };
+  }
+  if (normExpectedCommit && latestCommit !== normExpectedCommit) {
+    return {
+      current: false,
+      superseded: true,
+      deleted: false,
+      branch: headBranch,
+      branchHeadSha,
+      approvalRecordPath: normalizedRelPath,
+      reason: `Live approval record on "${headBranch}" superseded sourceCommit (${normExpectedCommit} -> ${latestCommit})`,
+    };
+  }
+
+  if (filePlatform === 'desktop') {
+    const latestRunId = String(latest?.desktopReleaseRunId || '').trim();
+    const normExpectedRunId = String(expectedRunId || expectedBuildId || '')
+      .trim()
+      .replace(/^gh-run-/, '');
+    if (normExpectedRunId && latestRunId !== normExpectedRunId) {
+      return {
+        current: false,
+        superseded: true,
+        deleted: false,
+        branch: headBranch,
+        branchHeadSha,
+        approvalRecordPath: normalizedRelPath,
+        latestRunId,
+        reason: `Live desktop approval record on "${headBranch}" was superseded (desktopReleaseRunId ${normExpectedRunId} -> ${latestRunId})`,
+      };
+    }
+    const latestPkgSha = String(latest?.rendererPackageSha256 || '')
+      .trim()
+      .toLowerCase();
+    const normExpectedPkgSha = String(expectedPackageSha256 || '')
+      .trim()
+      .toLowerCase();
+    if (
+      normExpectedPkgSha &&
+      latestPkgSha &&
+      latestPkgSha !== normExpectedPkgSha
+    ) {
+      return {
+        current: false,
+        superseded: true,
+        deleted: false,
+        branch: headBranch,
+        branchHeadSha,
+        approvalRecordPath: normalizedRelPath,
+        reason: `Live desktop approval record on "${headBranch}" superseded rendererPackageSha256 (${normExpectedPkgSha} -> ${latestPkgSha})`,
+      };
+    }
+  } else {
+    const latestBuildId = String(latest?.buildId || '').trim();
+    const normExpectedBuildId = String(expectedBuildId || '').trim();
+    if (normExpectedBuildId && latestBuildId !== normExpectedBuildId) {
+      return {
+        current: false,
+        superseded: true,
+        deleted: false,
+        branch: headBranch,
+        branchHeadSha,
+        approvalRecordPath: normalizedRelPath,
+        latestBuildId,
+        reason: `Live mobile approval record on "${headBranch}" was superseded (buildId ${normExpectedBuildId} -> ${latestBuildId})`,
+      };
+    }
+    const latestPkgSha = String(latest?.packageSha256 || '')
+      .trim()
+      .toLowerCase();
+    const normExpectedPkgSha = String(expectedPackageSha256 || '')
+      .trim()
+      .toLowerCase();
+    if (normExpectedPkgSha && latestPkgSha !== normExpectedPkgSha) {
+      return {
+        current: false,
+        superseded: true,
+        deleted: false,
+        branch: headBranch,
+        branchHeadSha,
+        approvalRecordPath: normalizedRelPath,
+        reason: `Live mobile approval record on "${headBranch}" superseded packageSha256 (${normExpectedPkgSha} -> ${latestPkgSha})`,
+      };
+    }
+  }
+
+  return {
+    current: true,
+    superseded: false,
+    deleted: false,
+    branch: headBranch,
+    branchHeadSha,
+    approvalRecordPath: normalizedRelPath,
+    latestApproval: latest,
+  };
+}
+
 function verifyMobileApprovalProvenance({
   repo,
   ref,
@@ -1228,13 +1660,9 @@ function verifyMobileApprovalProvenance({
     .trim()
     .replace(/\\/g, '/')
     .replace(/^\.\//, '');
-  if (
-    !/^\.github\/ota-base-approvals\/v\d+\.\d+\.\d+-(?:ios|android)\.json$/.test(
-      normalizedApprovalRelPath,
-    )
-  ) {
+  if (!APPROVAL_RECORD_FILENAME_RE.test(normalizedApprovalRelPath)) {
     throw new Error(
-      `Invalid mobile approval record path "${approvalRecordPath}": must match .github/ota-base-approvals/vX.Y.Z-<ios|android>.json`,
+      `Invalid release approval record path "${approvalRecordPath}": must match .github/ota-base-approvals/vX.Y.Z-<ios|android|desktop>.json`,
     );
   }
   const rawApproval =
@@ -1284,6 +1712,21 @@ function verifyMobileApprovalProvenance({
       throw new Error(
         `Checked-out commit ${validHeadSha} is not on protected branch "${headBranch}" tip ${branchHeadSha} (compare status: ${headCompareStatus})`,
       );
+    }
+    const liveStatus = checkApprovalStillCurrent({
+      repo: expectedRepo,
+      ref: normalizedRef,
+      approvalRecordPath: normalizedApprovalRelPath,
+      expectedBuildId: String(rawApproval?.buildId || ''),
+      expectedRunId: String(rawApproval?.desktopReleaseRunId || ''),
+      expectedSourceCommit: validSourceCommit,
+      expectedPackageSha256: String(
+        rawApproval?.packageSha256 || rawApproval?.rendererPackageSha256 || '',
+      ),
+      execFileSyncImpl,
+    });
+    if (!liveStatus.current) {
+      throw new Error(`Superseded approval record: ${liveStatus.reason}`);
     }
   }
   if (validSourceCommit !== branchHeadSha) {
@@ -1758,6 +2201,9 @@ function archiveDesktopBase({
   sourceCommit,
   buildId,
   buildNumber = '',
+  approvalRecordPath = '',
+  approvalRecord = null,
+  requireApprovalRecord = false,
   allowSkipGpg = false,
   requireProtectedProvenance = false,
   registry = OCI_REGISTRY,
@@ -1775,6 +2221,21 @@ function archiveDesktopBase({
   const trimmedBuildId = typeof buildId === 'string' ? buildId.trim() : '';
   if (!trimmedBuildId)
     throw new Error('Desktop base archival requires buildId');
+  let verifiedApproval = null;
+  if (approvalRecord || approvalRecordPath) {
+    const rawApproval =
+      approvalRecord || loadMobileReleaseApprovalRecord(approvalRecordPath);
+    verifiedApproval = validateDesktopReleaseApprovalRecord(rawApproval, {
+      appVersion: validVersion,
+      runId: trimmedBuildId,
+      sourceCommit: validCommit,
+      buildNumber,
+    });
+  } else if (requireApprovalRecord) {
+    throw new Error(
+      'Live desktop OTA base archival requires a verified release approval record (.github/ota-base-approvals/v<appVersion>-desktop.json)',
+    );
+  }
   let expectedRendererPackageSha256 = '';
   if (provenancePath) {
     if (
@@ -1862,6 +2323,14 @@ function archiveDesktopBase({
         `Desktop renderer content digest mismatch: provenance recorded ${expectedRendererPackageSha256}, computed ${packageSha256}`,
       );
     }
+    if (
+      verifiedApproval?.rendererPackageSha256 &&
+      packageSha256 !== verifiedApproval.rendererPackageSha256
+    ) {
+      throw new Error(
+        `Desktop renderer content digest mismatch against approval record: expected ${verifiedApproval.rendererPackageSha256}, computed ${packageSha256}`,
+      );
+    }
     return finalizeArchive({
       metadata,
       bundleStageDir,
@@ -1903,8 +2372,12 @@ function runCli(argv = process.argv.slice(2)) {
     '--repo': 'repo',
     '--ref': 'ref',
     '--head-sha': 'headSha',
+    '--files-json': 'filesJson',
+    '--repo-root': 'repoRoot',
+    '--package-sha256': 'packageSha256',
   };
   const options = {};
+  const fileArgs = [];
   for (let i = 1; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--dry-run') {
@@ -1913,6 +2386,10 @@ function runCli(argv = process.argv.slice(2)) {
       options.requireApprovalRecord = true;
     } else if (arg === '--require-protected-provenance') {
       options.requireProtectedProvenance = true;
+    } else if (arg === '--file') {
+      fileArgs.push(argv[(i += 1)]);
+    } else if (arg.startsWith('--file=')) {
+      fileArgs.push(arg.slice('--file='.length));
     } else {
       const eq = arg.indexOf('=');
       const flag = eq >= 0 ? arg.slice(0, eq) : arg;
@@ -1933,14 +2410,44 @@ function runCli(argv = process.argv.slice(2)) {
     console.log(JSON.stringify(verifyDesktopReleaseRun(options), null, 2));
     return 0;
   }
-  if (command === 'verify-mobile-approval') {
+  if (command === 'verify-mobile-approval' || command === 'verify-approval') {
     console.log(
       JSON.stringify(verifyMobileApprovalProvenance(options), null, 2),
     );
     return 0;
   }
+  if (command === 'check-approval-current') {
+    console.log(
+      JSON.stringify(
+        checkApprovalStillCurrent({
+          repo: options.repo,
+          ref: options.ref,
+          approvalRecordPath: options.approvalRecordPath,
+          expectedBuildId: options.buildId || '',
+          expectedRunId: options.runId || '',
+          expectedSourceCommit: options.sourceCommit || '',
+          expectedPackageSha256: options.packageSha256 || '',
+        }),
+        null,
+        2,
+      ),
+    );
+    return 0;
+  }
+  if (command === 'resolve-approval-targets') {
+    const files = options.filesJson ? JSON.parse(options.filesJson) : fileArgs;
+    console.log(
+      JSON.stringify(
+        resolveApprovalTargets({
+          files,
+          repoRoot: options.repoRoot || process.cwd(),
+        }),
+      ),
+    );
+    return 0;
+  }
   console.log(
-    'Usage: node development/scripts/archive-ota-base-bundle.js <mobile|desktop|verify-desktop-run|verify-mobile-approval> [options]',
+    'Usage: node development/scripts/archive-ota-base-bundle.js <mobile|desktop|verify-desktop-run|verify-approval|verify-mobile-approval|resolve-approval-targets> [options]',
   );
   return 0;
 }
@@ -1960,14 +2467,18 @@ module.exports = {
   archiveDesktopBase,
   archiveMobileBase,
   buildDesktopBaseMetadataFromDir,
+  checkApprovalStillCurrent,
   computeDesktopRendererPackageSha256,
   extractMobileBaseMetadataFromArchive,
   loadMobileReleaseApprovalRecord,
   mapAndroidAabEntryToMetadataKey,
   mapIosEntryToMetadataKey,
+  resolveApprovalTargets,
   resolveCodeownersForPath,
+  validateDesktopReleaseApprovalRecord,
   validateEasBuildRecord,
   validateMobileReleaseApprovalRecord,
   verifyDesktopReleaseRun,
   verifyMobileApprovalProvenance,
+  verifyReleaseApprovalProvenance: verifyMobileApprovalProvenance,
 };

@@ -1202,3 +1202,87 @@ test('pullPinnedBaseManifest reads strictly from trusted ref x, pulls only by im
       false,
     );
   }));
+
+test('pushBaseManifest rejects incomplete remote provenance (missing packageSha256 or sourceCommit) instead of returning an invalid idempotent pin', () =>
+  withTempDir((tmpDir) => {
+    const fixture = createBaseBundleTarFixture(tmpDir, 'ios', {
+      'main.jsbundle.hbc': 'incomplete-remote-provenance-test',
+    });
+    const metaPath = path.join(tmpDir, 'meta.json');
+    fs.writeFileSync(metaPath, fixture.metadataBytes);
+    const digest = `sha256:${'d'.repeat(64)}`;
+
+    const makeIncompleteRemoteOras = (remoteRelease) => (cmd, args) => {
+      assert.equal(cmd, 'oras');
+      if (args[0] === 'resolve') {
+        return `${digest}\n`;
+      }
+      assert.equal(args[0], 'pull');
+      const outDir = args[2];
+      fs.writeFileSync(
+        path.join(outDir, 'base-metadata.json'),
+        fixture.metadataBytes,
+      );
+      fs.writeFileSync(
+        path.join(outDir, 'base-release.json'),
+        JSON.stringify(remoteRelease),
+      );
+      fs.copyFileSync(
+        fixture.archivePath,
+        path.join(outDir, 'base-bundle.tar.gz'),
+      );
+      return '';
+    };
+
+    // Remote has matching metadataSha256, baseBundleSha256, buildId, sourceCommit, but OMITS packageSha256.
+    assert.throws(
+      () =>
+        pushBaseManifest({
+          appVersion: '6.9.0',
+          platform: 'ios',
+          metadataPath: metaPath,
+          baseBundleArchivePath: fixture.archivePath,
+          sourceCommit: 'a'.repeat(40),
+          buildId: 'eas-ios-1',
+          packageSha256: '1'.repeat(64),
+          checkConflict: true,
+          uniqueTag: true,
+          execFileSyncImpl: makeIncompleteRemoteOras({
+            schemaVersion: 1,
+            appVersion: '6.9.0',
+            platform: 'ios',
+            metadataSha256: fixture.metadataSha256,
+            baseBundleSha256: fixture.archiveSha256,
+            sourceCommit: 'a'.repeat(40),
+            buildId: 'eas-ios-1',
+          }),
+        }),
+      /Conflict:.*packageSha256=\(missing\)/,
+    );
+
+    // Remote omits sourceCommit while local archival provides it.
+    assert.throws(
+      () =>
+        pushBaseManifest({
+          appVersion: '6.9.0',
+          platform: 'ios',
+          metadataPath: metaPath,
+          baseBundleArchivePath: fixture.archivePath,
+          sourceCommit: 'a'.repeat(40),
+          buildId: 'eas-ios-1',
+          packageSha256: '1'.repeat(64),
+          checkConflict: true,
+          uniqueTag: true,
+          execFileSyncImpl: makeIncompleteRemoteOras({
+            schemaVersion: 1,
+            appVersion: '6.9.0',
+            platform: 'ios',
+            metadataSha256: fixture.metadataSha256,
+            baseBundleSha256: fixture.archiveSha256,
+            buildId: 'eas-ios-1',
+            packageSha256: '1'.repeat(64),
+          }),
+        }),
+      /Conflict:.*sourceCommit=\(missing\)/,
+    );
+  }));

@@ -58,6 +58,10 @@ let inFlightDeferredOutcome: Promise<TDownloadMutexRunResult> | null = null;
 let hasActiveWaiterForPending = false;
 let pendingNativeOperation: Promise<void> | null = null;
 let pendingSettlementCallback: (() => void) | null = null;
+let queuedExitingSettlementCallback: {
+  slot: Promise<void>;
+  invalidated: boolean;
+} | null = null;
 
 function waitForPromiseWithTimeout(
   promise: Promise<void>,
@@ -113,8 +117,15 @@ export function retainDownloadMutexUntil(pending: Promise<unknown>): void {
       }
       const exitingSlot = inFlightDownloadPackage;
       if (exitingSlot) {
+        const entry = { slot: exitingSlot, invalidated: false };
+        queuedExitingSettlementCallback = entry;
         void exitingSlot.finally(() => {
-          callback();
+          if (queuedExitingSettlementCallback === entry) {
+            queuedExitingSettlementCallback = null;
+          }
+          if (!entry.invalidated) {
+            callback();
+          }
         });
       } else {
         callback();
@@ -136,6 +147,25 @@ export function scheduleAfterPendingNativeOperation(
     return;
   }
   pendingSettlementCallback = callback;
+}
+
+/**
+ * Claims and invalidates any earlier deferred settlement callback that was
+ * queued behind the currently executing mutex slot (for example, when a second
+ * timed-out waiter observes that the pending native operation settled during
+ * its snapshot read and resumes inline). Preserves any new callback registered
+ * later for a subsequent pending native operation.
+ */
+export function claimQueuedSettlementCallbackForCurrentSlot(): boolean {
+  if (
+    queuedExitingSettlementCallback &&
+    queuedExitingSettlementCallback.slot === inFlightDownloadPackage
+  ) {
+    queuedExitingSettlementCallback.invalidated = true;
+    queuedExitingSettlementCallback = null;
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -235,4 +265,5 @@ export function __resetDownloadMutexForTests() {
   hasActiveWaiterForPending = false;
   pendingNativeOperation = null;
   pendingSettlementCallback = null;
+  queuedExitingSettlementCallback = null;
 }

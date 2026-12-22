@@ -14,6 +14,7 @@ import {
   DEFAULT_PENDING_NATIVE_WAIT_TIMEOUT_MS,
   DownloadMutexBlockedError,
   __resetDownloadMutexForTests,
+  claimQueuedSettlementCallbackForCurrentSlot,
   getInFlightDownloadPackage,
   hasPendingNativeOperation,
   retainDownloadMutexUntil,
@@ -356,5 +357,78 @@ describe('retainDownloadMutexUntil bounded recovery', () => {
     await joined;
 
     expect(newTargetDownload).toHaveBeenCalledTimes(1);
+  });
+
+  test('claimQueuedSettlementCallbackForCurrentSlot invalidates earlier callback when second waiter resumes inline while preserving callbacks registered later', async () => {
+    jest.useFakeTimers();
+    try {
+      let resolveFirstNative!: () => void;
+      retainDownloadMutexUntil(
+        new Promise<void>((resolve) => {
+          resolveFirstNative = resolve;
+        }),
+      );
+
+      const firstCallback = jest.fn();
+      const firstWaiter = withDownloadMutex(
+        jest.fn(() => Promise.resolve()),
+        {
+          pendingWaitTimeoutMs: 100,
+          onPendingTimeout: () => {
+            scheduleAfterPendingNativeOperation(firstCallback);
+          },
+        },
+      );
+      await jest.advanceTimersByTimeAsync(150);
+      await firstWaiter;
+
+      // Second waiter times out; while reading snapshot in onPendingTimeout,
+      // the first native operation settles (queuing firstCallback behind slot2).
+      // Second waiter observes !hasPendingNativeOperation(), claims the queued
+      // callback, runs inline, and even if inline hits a new hung native op and
+      // registers a second callback, only the second callback runs when that settles.
+      const secondCallback = jest.fn();
+      let resolveSecondNative!: () => void;
+      let inlineRan = 0;
+      const secondWaiter = withDownloadMutex(
+        jest.fn(() => Promise.resolve()),
+        {
+          pendingWaitTimeoutMs: 100,
+          onPendingTimeout: async () => {
+            resolveFirstNative();
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(hasPendingNativeOperation()).toBe(false);
+            expect(claimQueuedSettlementCallbackForCurrentSlot()).toBe(true);
+            inlineRan += 1;
+            retainDownloadMutexUntil(
+              new Promise<void>((resolve) => {
+                resolveSecondNative = resolve;
+              }),
+            );
+            scheduleAfterPendingNativeOperation(secondCallback);
+          },
+        },
+      );
+      await jest.advanceTimersByTimeAsync(150);
+      await secondWaiter;
+      for (let i = 0; i < 6; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await Promise.resolve();
+      }
+
+      expect(inlineRan).toBe(1);
+      expect(firstCallback).not.toHaveBeenCalled();
+
+      // When the second pending native op settles, secondCallback MUST still fire.
+      resolveSecondNative();
+      for (let i = 0; i < 6; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await Promise.resolve();
+      }
+      expect(secondCallback).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

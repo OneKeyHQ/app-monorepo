@@ -5802,6 +5802,120 @@ describe('useDownloadPackage incremental diff orchestration', () => {
     }
   });
 
+  test('second timed-out verifyASC waiter settling during snapshot read consumes earlier callback so failed inline verification does not trigger a duplicate verify', async () => {
+    jest.useFakeTimers();
+    mockPlatformEnv.isNative = true;
+    mockPlatformEnv.isDesktop = false;
+    try {
+      const targetInfo = {
+        latestVersion: '1.0.0',
+        jsBundleVersion: '60',
+        jsBundle: {
+          downloadUrl: 'https://cdn.onekey.so/full-60.zip',
+          fileSize: 1024,
+          sha256: 'a'.repeat(64),
+          signature: 'sig-60',
+        },
+        status: EAppUpdateStatus.verifyASCFailed,
+        updateStrategy: EUpdateStrategy.manual,
+      };
+      const targetEvent = {
+        latestVersion: '1.0.0',
+        bundleVersion: '60',
+        downloadUrl: targetInfo.jsBundle.downloadUrl,
+        fileSize: targetInfo.jsBundle.fileSize,
+        sha256: targetInfo.jsBundle.sha256,
+        signature: targetInfo.jsBundle.signature,
+      };
+
+      svc.getUpdateInfo.mockResolvedValue(targetInfo);
+      svc.getDownloadEvent.mockResolvedValue(targetEvent);
+      let finishHungVerify!: () => void;
+      bundleUpd.verifyBundleASC.mockReset();
+      bundleUpd.verifyBundleASC
+        .mockImplementationOnce(
+          () =>
+            new Promise<void>((resolve) => {
+              finishHungVerify = resolve;
+            }),
+        )
+        // Inline recovery fails with a non-retryable GPG error; status remains verifyASCFailed.
+        .mockRejectedValueOnce(new Error('Invalid GPG signature'));
+
+      const { result } = renderHook(() => useDownloadPackage());
+
+      // 1. Initial verifyASC hangs and times out, retaining pendingNativeOperation.
+      let initPromise!: Promise<void>;
+      act(() => {
+        initPromise = result.current.verifyASC();
+      });
+      await act(async () => {
+        for (let i = 0; i < 8; i += 1) {
+          // eslint-disable-next-line no-await-in-loop
+          await Promise.resolve();
+        }
+        await jest.advanceTimersByTimeAsync(60 * 60 * 1000 + 6000);
+        await initPromise;
+      });
+      expect(bundleUpd.verifyBundleASC).toHaveBeenCalledTimes(1);
+
+      // 2. First recovery waiter times out after 5s and registers deferred callback #1.
+      let waiter1!: Promise<void>;
+      act(() => {
+        waiter1 = result.current.verifyASC();
+      });
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(5500);
+        await waiter1;
+      });
+      expect(bundleUpd.verifyBundleASC).toHaveBeenCalledTimes(1);
+
+      // 3. Second recovery waiter also times out after 5s; while its onPendingTimeout
+      //    is awaiting getUpdateInfo(), the original hung native call settles!
+      let releaseWaiter2Snapshot!: (value: unknown) => void;
+      svc.getUpdateInfo.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            releaseWaiter2Snapshot = resolve;
+          }),
+      );
+
+      let waiter2!: Promise<void>;
+      act(() => {
+        waiter2 = result.current.verifyASC();
+      });
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(5500);
+        for (let i = 0; i < 4; i += 1) {
+          // eslint-disable-next-line no-await-in-loop
+          await Promise.resolve();
+        }
+      });
+
+      // Native settles during waiter2's snapshot read, then snapshot resolves and
+      // waiter2 resumes verifyASCInternal inline (which fails and stays verifyASCFailed).
+      finishHungVerify();
+      await act(async () => {
+        for (let i = 0; i < 6; i += 1) {
+          // eslint-disable-next-line no-await-in-loop
+          await Promise.resolve();
+        }
+        releaseWaiter2Snapshot(targetInfo);
+        await jest.advanceTimersByTimeAsync(7000);
+        await waiter2;
+        for (let i = 0; i < 10; i += 1) {
+          // eslint-disable-next-line no-await-in-loop
+          await Promise.resolve();
+        }
+      });
+
+      // Must run ONLY once for the inline recovery (total 2: hung + inline), never 3!
+      expect(bundleUpd.verifyBundleASC).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test('withForegroundStageTimeout bounds a stalled onTimeout callback so it rejects within grace window', async () => {
     jest.useFakeTimers();
     try {

@@ -1,0 +1,698 @@
+/* cspell:words oras */
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { test } = require('node:test');
+
+const {
+  PIN_PR_BASE_BRANCH,
+  buildManagedCommitMessagePrefix,
+  getPinPrBranchName,
+  getTempStagingBranchName,
+  syncPinnedManifestPr,
+} = require('../ota-base-pin-pr');
+
+function withTempDir(fn) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ota-pin-pr-test-'));
+  try {
+    return fn(dir);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function makePinnedRecord(overrides = {}) {
+  const digest = overrides.manifestDigest || `sha256:${'a'.repeat(64)}`;
+  return {
+    schemaVersion: 1,
+    appVersion: '6.9.0',
+    platform: 'ios',
+    registry: 'ghcr.io',
+    repository: 'onekeyhq/ota-base-bundle',
+    manifestDigest: digest,
+    publishedReference: `ghcr.io/onekeyhq/ota-base-bundle@${digest}`,
+    metadataSha256: '1'.repeat(64),
+    baseBundleSha256: '2'.repeat(64),
+    sourceCommit: '3'.repeat(40),
+    buildId: 'eas-ios-001',
+    buildNumber: '2026122201',
+    profile: 'production-store',
+    project: '@onekeyhq/onekey-wallet',
+    packageSha256: '4'.repeat(64),
+    ...overrides,
+  };
+}
+
+/**
+ * Real local Git repository + GitHub REST API simulator enforcing real
+ * fast-forward checks, real ref-name validation (`git check-ref-format`),
+ * real three-dot compare diffs, and injectable concurrency hooks.
+ */
+function createRealGitGhSimulator(tmpDir, { hooks = {} } = {}) {
+  const repoDir = path.join(tmpDir, 'sim-repo');
+  fs.mkdirSync(repoDir, { recursive: true });
+  const git = (args, opts = {}) =>
+    execFileSync('git', args, {
+      cwd: repoDir,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      ...opts,
+    }).trim();
+
+  git(['init', '-b', 'x']);
+  git(['config', 'user.name', 'Test Bot']);
+  git(['config', 'user.email', 'test-bot@example.com']);
+  fs.writeFileSync(path.join(repoDir, 'README.md'), '# test\n', 'utf8');
+  git(['add', 'README.md']);
+  git(['commit', '-m', 'chore: initial commit']);
+
+  const openPrs = [];
+  let nextPrNumber = 100;
+  const apiLog = [];
+
+  const commitFilesOnBranch = (branch, filesMap, message) => {
+    git(['checkout', branch]);
+    for (const [relPath, content] of Object.entries(filesMap)) {
+      const fullPath = path.join(repoDir, relPath);
+      fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+      fs.writeFileSync(fullPath, content, 'utf8');
+      git(['add', relPath]);
+    }
+    git(['commit', '-m', message]);
+    const sha = git(['rev-parse', 'HEAD']);
+    git(['checkout', 'x']);
+    return sha;
+  };
+
+  const makeGhError = (status, message) => {
+    const err = new Error(`gh: ${message} (HTTP ${status})`);
+    err.stderr = `gh: ${message} (HTTP ${status})`;
+    return err;
+  };
+
+  const execFileSyncImpl = (cmd, args, opts = {}) => {
+    assert.equal(cmd, 'gh');
+    assert.equal(args[0], 'api');
+    let method = 'GET';
+    let endpoint = '';
+    for (let i = 1; i < args.length; i += 1) {
+      if (args[i] === '--method') {
+        method = args[(i += 1)];
+      } else if (args[i] === '--jq' || args[i] === '--input') {
+        i += 1;
+      } else if (!endpoint) {
+        endpoint = args[i];
+      }
+    }
+    const body = opts.input ? JSON.parse(opts.input) : null;
+    apiLog.push({ method, endpoint, body });
+
+    const repoPrefix = 'repos/OneKeyHQ/app-monorepo/';
+    assert.ok(
+      endpoint.startsWith(repoPrefix),
+      `unexpected endpoint: ${endpoint}`,
+    );
+    const sub = endpoint.slice(repoPrefix.length);
+
+    // GET branches/<branch>
+    if (sub.startsWith('branches/') && method === 'GET') {
+      const branch = decodeURIComponent(sub.slice('branches/'.length));
+      try {
+        const sha = git(['rev-parse', `refs/heads/${branch}`]);
+        return JSON.stringify({
+          name: branch,
+          protected: true,
+          commit: { sha },
+        });
+      } catch {
+        throw makeGhError(404, 'Not Found');
+      }
+    }
+
+    // GET/PUT contents/<path>
+    if (sub.startsWith('contents/')) {
+      const [rawPath, query = ''] = sub.split('?');
+      const filePath = rawPath.slice('contents/'.length);
+      if (method === 'GET') {
+        const ref = decodeURIComponent(
+          new URLSearchParams(query).get('ref') || 'x',
+        );
+        try {
+          const content = git(['show', `${ref}:${filePath}`]);
+          const blobSha = git(['rev-parse', `${ref}:${filePath}`]);
+          return JSON.stringify({
+            type: 'file',
+            path: filePath,
+            sha: blobSha,
+            encoding: 'base64',
+            content: Buffer.from(`${content}\n`, 'utf8')
+              .toString('base64')
+              .replace(/\n$/, ''),
+          });
+        } catch {
+          throw makeGhError(404, 'Not Found');
+        }
+      }
+      if (method === 'PUT') {
+        const decoded = Buffer.from(body.content, 'base64').toString('utf8');
+        const sha = commitFilesOnBranch(
+          body.branch,
+          { [filePath]: decoded },
+          body.message,
+        );
+        return JSON.stringify({ commit: { sha } });
+      }
+    }
+
+    // GET/PATCH/DELETE git/ref(s)
+    if (sub.startsWith('git/ref/heads/')) {
+      const branch = decodeURIComponent(sub.slice('git/ref/heads/'.length));
+      try {
+        const sha = git(['rev-parse', `refs/heads/${branch}`]);
+        return JSON.stringify({
+          ref: `refs/heads/${branch}`,
+          object: { sha },
+        });
+      } catch {
+        throw makeGhError(404, 'Not Found');
+      }
+    }
+
+    if (sub === 'git/refs' && method === 'POST') {
+      const fullRef = String(body.ref || '');
+      assert.ok(fullRef.startsWith('refs/heads/'));
+      const branch = fullRef.slice('refs/heads/'.length);
+      // Enforce REAL git ref-format validation!
+      git(['check-ref-format', fullRef]);
+      if (hooks.beforeCreateRef) {
+        hooks.beforeCreateRef({
+          branch,
+          sha: body.sha,
+          git,
+          commitFilesOnBranch,
+        });
+      }
+      let exists = false;
+      try {
+        git(['rev-parse', fullRef]);
+        exists = true;
+      } catch {
+        exists = false;
+      }
+      if (exists) {
+        throw makeGhError(422, 'Reference already exists');
+      }
+      git(['branch', branch, body.sha]);
+      return JSON.stringify({ ref: fullRef, object: { sha: body.sha } });
+    }
+
+    if (sub.startsWith('git/refs/heads/') && method === 'PATCH') {
+      const branch = decodeURIComponent(sub.slice('git/refs/heads/'.length));
+      if (hooks.beforePatchRef) {
+        hooks.beforePatchRef({
+          branch,
+          sha: body.sha,
+          force: body.force,
+          git,
+          commitFilesOnBranch,
+        });
+      }
+      const currentSha = git(['rev-parse', `refs/heads/${branch}`]);
+      if (!body.force) {
+        // Real fast-forward check: currentSha MUST be an ancestor of body.sha.
+        try {
+          git(['merge-base', '--is-ancestor', currentSha, body.sha]);
+        } catch {
+          throw makeGhError(422, 'Update is not a fast forward');
+        }
+      }
+      git(['update-ref', `refs/heads/${branch}`, body.sha]);
+      return JSON.stringify({
+        ref: `refs/heads/${branch}`,
+        object: { sha: body.sha },
+      });
+    }
+
+    if (sub.startsWith('git/refs/heads/') && method === 'DELETE') {
+      const branch = decodeURIComponent(sub.slice('git/refs/heads/'.length));
+      git(['branch', '-D', branch]);
+      return '';
+    }
+
+    // GET compare/<base>...<head>
+    if (sub.startsWith('compare/')) {
+      const spec = sub.slice('compare/'.length);
+      const [rawBase, rawHead] = spec.split('...');
+      const baseRef = decodeURIComponent(rawBase);
+      const headRef = decodeURIComponent(rawHead);
+      const mergeBase = git(['merge-base', baseRef, headRef]);
+      const baseSha = git(['rev-parse', baseRef]);
+      const headSha = git(['rev-parse', headRef]);
+      const filesRaw = git(['diff', '--name-only', `${mergeBase}..${headSha}`]);
+      const files = filesRaw ? filesRaw.split('\n').filter(Boolean) : [];
+      const msgsRaw = git(['log', '--format=%s', `${mergeBase}..${headSha}`]);
+      const commitMessages = msgsRaw ? msgsRaw.split('\n').filter(Boolean) : [];
+      let status = 'diverged';
+      if (baseSha === headSha) status = 'identical';
+      else if (mergeBase === baseSha) status = 'ahead';
+      else if (mergeBase === headSha) status = 'behind';
+      return JSON.stringify({
+        status,
+        total_commits: commitMessages.length,
+        files,
+        commitMessages,
+      });
+    }
+
+    // Pull requests
+    if (sub.startsWith('pulls?') && method === 'GET') {
+      const params = new URLSearchParams(sub.slice('pulls?'.length));
+      const headFilter = params.get('head');
+      const baseFilter = params.get('base');
+      const matched = openPrs.filter(
+        (pr) =>
+          pr.state === 'open' &&
+          `OneKeyHQ:${pr.head}` === headFilter &&
+          pr.base === baseFilter,
+      );
+      return JSON.stringify(matched);
+    }
+    if (sub === 'pulls' && method === 'POST') {
+      const dup = openPrs.find(
+        (pr) =>
+          pr.state === 'open' && pr.head === body.head && pr.base === body.base,
+      );
+      if (dup) {
+        throw makeGhError(422, 'A pull request already exists');
+      }
+      const num = (nextPrNumber += 1);
+      const pr = {
+        number: num,
+        state: 'open',
+        title: body.title,
+        body: body.body,
+        head: body.head,
+        base: body.base,
+        html_url: `https://github.com/OneKeyHQ/app-monorepo/pull/${num}`,
+      };
+      openPrs.push(pr);
+      return JSON.stringify(pr);
+    }
+    if (sub.startsWith('pulls/') && method === 'PATCH') {
+      const num = Number(sub.slice('pulls/'.length));
+      const pr = openPrs.find((p) => p.number === num);
+      assert.ok(pr, `PR #${num} not found`);
+      pr.title = body.title ?? pr.title;
+      pr.body = body.body ?? pr.body;
+      return JSON.stringify(pr);
+    }
+
+    throw new Error(`Unhandled mock gh API call: ${method} ${endpoint}`);
+  };
+
+  return {
+    repoDir,
+    git,
+    commitFilesOnBranch,
+    openPrs,
+    apiLog,
+    execFileSyncImpl,
+  };
+}
+
+test('getPinPrBranchName and getTempStagingBranchName pass real git check-ref-format', () => {
+  for (const platform of ['ios', 'android', 'desktop']) {
+    const head = getPinPrBranchName({ appVersion: '6.9.0', platform });
+    const tmp = getTempStagingBranchName({
+      appVersion: '6.9.0',
+      platform,
+      suffix: 'abcd1234ef56',
+    });
+    assert.doesNotMatch(tmp, /\/\./, 'no path segment may start with a dot');
+    execFileSync('git', ['check-ref-format', `refs/heads/${head}`]);
+    execFileSync('git', ['check-ref-format', `refs/heads/${tmp}`]);
+  }
+});
+
+test('syncPinnedManifestPr: create -> idempotent retry -> same-version fast-forward update -> already_pinned_on_base (zero force push)', () =>
+  withTempDir((tmpDir) => {
+    const sim = createRealGitGhSimulator(tmpDir);
+    const recordV1 = makePinnedRecord({
+      manifestDigest: `sha256:${'a'.repeat(64)}`,
+      buildId: 'eas-ios-001',
+    });
+
+    // 1. First run creates branch + PR with strictly 1 file and cleans up tmp staging branch.
+    const r1 = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: recordV1,
+      workflowRunUrl: 'https://github.com/OneKeyHQ/app-monorepo/actions/runs/1',
+      triggerSource: 'push',
+      randomSuffix: '112233445566',
+      execFileSyncImpl: sim.execFileSyncImpl,
+    });
+    assert.equal(r1.status, 'pr_created');
+    assert.equal(r1.baseBranch, PIN_PR_BASE_BRANCH);
+    assert.equal(r1.headBranch, 'ota-base-manifest/v6.9.0-ios');
+    assert.equal(r1.prNumber, 101);
+    assert.equal(
+      sim.git(['branch', '--list', 'ota-base-manifest/tmp-*']),
+      '',
+      'temporary staging branch must be deleted',
+    );
+    assert.equal(
+      sim.git(['diff', '--name-only', 'x..ota-base-manifest/v6.9.0-ios']),
+      '.github/ota-base-manifests/v6.9.0-ios.json',
+    );
+
+    // 2. Duplicate retry while PR is open does NOT push a new commit or call PATCH ref.
+    const logLenBeforeRetry = sim.apiLog.length;
+    const r2 = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: recordV1,
+      workflowRunUrl: 'https://github.com/OneKeyHQ/app-monorepo/actions/runs/1',
+      triggerSource: 'push',
+      execFileSyncImpl: sim.execFileSyncImpl,
+    });
+    assert.equal(r2.status, 'pr_already_up_to_date');
+    assert.equal(r2.prNumber, 101);
+    const retryCalls = sim.apiLog.slice(logLenBeforeRetry);
+    assert.equal(
+      retryCalls.some(
+        (c) =>
+          c.method === 'PUT' || c.method === 'PATCH' || c.method === 'POST',
+      ),
+      false,
+      'idempotent retry must not mutate refs or PR when unchanged',
+    );
+
+    // 3. Same-version re-issue (new buildId + digest) updates open PR via strict fast-forward (force: false).
+    const recordV2 = makePinnedRecord({
+      manifestDigest: `sha256:${'b'.repeat(64)}`,
+      buildId: 'eas-ios-002',
+    });
+    const r3 = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: recordV2,
+      workflowRunUrl: 'https://github.com/OneKeyHQ/app-monorepo/actions/runs/2',
+      triggerSource: 'push',
+      randomSuffix: 'aabbccddeeff',
+      execFileSyncImpl: sim.execFileSyncImpl,
+    });
+    assert.equal(r3.status, 'pr_updated');
+    assert.equal(r3.prNumber, 101);
+    assert.equal(
+      sim.git(['diff', '--name-only', 'x..ota-base-manifest/v6.9.0-ios']),
+      '.github/ota-base-manifests/v6.9.0-ios.json',
+    );
+    const patchCalls = sim.apiLog.filter(
+      (c) => c.method === 'PATCH' && c.endpoint.includes('git/refs/heads/'),
+    );
+    assert.equal(patchCalls.length, 1);
+    assert.equal(patchCalls[0].body.force, false);
+
+    // 4. Once merged onto x, re-running returns already_pinned_on_base with zero writes.
+    sim.commitFilesOnBranch(
+      'x',
+      {
+        '.github/ota-base-manifests/v6.9.0-ios.json': `${JSON.stringify(recordV2, null, 2)}\n`,
+      },
+      'Merge PR #101',
+    );
+    const r4 = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: recordV2,
+      execFileSyncImpl: sim.execFileSyncImpl,
+    });
+    assert.equal(r4.status, 'already_pinned_on_base');
+    assert.equal(r4.prNumber, null);
+  }));
+
+test('syncPinnedManifestPr preserves concurrent commits on TOCTOU race between compare and PATCH ref', () =>
+  withTempDir((tmpDir) => {
+    let injectedRaceCommit = '';
+    const sim = createRealGitGhSimulator(tmpDir, {
+      hooks: {
+        beforePatchRef: ({ branch, commitFilesOnBranch }) => {
+          // Simulate another commit adding an unrelated file AFTER compare and BEFORE PATCH!
+          injectedRaceCommit = commitFilesOnBranch(
+            branch,
+            { 'notes/manual-extra.txt': 'important human work\n' },
+            'chore: human commit landed mid-flight',
+          );
+        },
+      },
+    });
+
+    // Seed initial automated PR branch
+    const recordV1 = makePinnedRecord({
+      manifestDigest: `sha256:${'a'.repeat(64)}`,
+      buildId: 'eas-ios-001',
+    });
+    const r1 = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: recordV1,
+      randomSuffix: '1234567890ab',
+      execFileSyncImpl: sim.execFileSyncImpl,
+    });
+    assert.equal(r1.status, 'pr_created');
+
+    // Attempt same-version re-issue while race hook injects a commit before PATCH.
+    const recordV2 = makePinnedRecord({
+      manifestDigest: `sha256:${'c'.repeat(64)}`,
+      buildId: 'eas-ios-002',
+    });
+    assert.throws(
+      () =>
+        syncPinnedManifestPr({
+          repo: 'OneKeyHQ/app-monorepo',
+          pinnedRecord: recordV2,
+          randomSuffix: 'fedcba098765',
+          execFileSyncImpl: sim.execFileSyncImpl,
+        }),
+      /Refusing non-fast-forward update.*preserved untouched/,
+    );
+
+    // Concurrent commit and its file MUST still be intact on the branch, and tmp branch cleaned up!
+    assert.ok(injectedRaceCommit);
+    assert.equal(
+      sim.git(['rev-parse', 'refs/heads/ota-base-manifest/v6.9.0-ios']),
+      injectedRaceCommit,
+    );
+    assert.equal(
+      sim.git(['show', 'ota-base-manifest/v6.9.0-ios:notes/manual-extra.txt']),
+      'important human work',
+    );
+    assert.equal(sim.git(['branch', '--list', 'ota-base-manifest/tmp-*']), '');
+  }));
+
+test('syncPinnedManifestPr refuses to overwrite non-automated/multi-file branch or concurrently created branch, and rejects non-x base', () =>
+  withTempDir((tmpDir) => {
+    // 1. Pre-existing branch with unrelated file is preserved untouched
+    const sim1 = createRealGitGhSimulator(tmpDir);
+    sim1.git(['branch', 'ota-base-manifest/v6.9.0-desktop', 'x']);
+    const manualSha = sim1.commitFilesOnBranch(
+      'ota-base-manifest/v6.9.0-desktop',
+      { 'unrelated.txt': 'keep me\n' },
+      'feat: unrelated manual branch',
+    );
+    const desktopRecord = makePinnedRecord({
+      platform: 'desktop',
+      buildId: 'gh-run-555',
+      profile: 'desktop-release',
+    });
+    assert.throws(
+      () =>
+        syncPinnedManifestPr({
+          repo: 'OneKeyHQ/app-monorepo',
+          pinnedRecord: desktopRecord,
+          execFileSyncImpl: sim1.execFileSyncImpl,
+        }),
+      /non-automated or out-of-scope changes/,
+    );
+    assert.equal(
+      sim1.git(['rev-parse', 'refs/heads/ota-base-manifest/v6.9.0-desktop']),
+      manualSha,
+    );
+
+    // 2. Concurrent branch creation race during POST /git/refs fails closed without force-overwriting
+    const tmpDir2 = path.join(tmpDir, 'race-create');
+    let racedSha = '';
+    const sim2 = createRealGitGhSimulator(tmpDir2, {
+      hooks: {
+        beforeCreateRef: ({ branch, git, commitFilesOnBranch }) => {
+          if (branch === 'ota-base-manifest/v6.9.0-android') {
+            git(['branch', branch, 'x']);
+            racedSha = commitFilesOnBranch(
+              branch,
+              { 'concurrent.txt': 'raced\n' },
+              `${buildManagedCommitMessagePrefix({ appVersion: '6.9.0', platform: 'android' })} (other)`,
+            );
+          }
+        },
+      },
+    });
+    const androidRecord = makePinnedRecord({
+      platform: 'android',
+      buildId: 'eas-android-001',
+    });
+    assert.throws(
+      () =>
+        syncPinnedManifestPr({
+          repo: 'OneKeyHQ/app-monorepo',
+          pinnedRecord: androidRecord,
+          randomSuffix: 'abcdef012345',
+          execFileSyncImpl: sim2.execFileSyncImpl,
+        }),
+      /Concurrent branch creation detected/,
+    );
+    assert.equal(
+      sim2.git(['rev-parse', 'refs/heads/ota-base-manifest/v6.9.0-android']),
+      racedSha,
+    );
+
+    // 3. Refuses non-x baseBranch
+    assert.throws(
+      () =>
+        syncPinnedManifestPr({
+          repo: 'OneKeyHQ/app-monorepo',
+          pinnedRecord: androidRecord,
+          baseBranch: 'release/6.9.0',
+          execFileSyncImpl: () => {
+            throw new Error('must not call gh');
+          },
+        }),
+      /only protected base branch "x" is allowed/,
+    );
+  }));
+
+test('A -> B -> rerun A: stale rerun detects superseded or deleted approval on live branch and leaves B pin PR untouched', () =>
+  withTempDir((tmpDir) => {
+    const sim = createRealGitGhSimulator(tmpDir);
+    const approvalPath = '.github/ota-base-approvals/v6.9.0-ios.json';
+    const recordA = makePinnedRecord({
+      manifestDigest: `sha256:${'a'.repeat(64)}`,
+      buildId: 'eas-ios-A',
+      packageSha256: '4'.repeat(64),
+    });
+    const recordB = makePinnedRecord({
+      manifestDigest: `sha256:${'b'.repeat(64)}`,
+      buildId: 'eas-ios-B',
+      packageSha256: '5'.repeat(64),
+    });
+
+    // 1. Approval A lands on x -> Run A creates PR #101 with A.
+    sim.commitFilesOnBranch(
+      'x',
+      {
+        [approvalPath]: JSON.stringify({
+          schemaVersion: 1,
+          platform: 'ios',
+          appVersion: '6.9.0',
+          buildId: 'eas-ios-A',
+          project: '@onekeyhq/onekey-wallet',
+          sourceCommit: recordA.sourceCommit,
+          packageSha256: recordA.packageSha256,
+          approvedBy: '@reviewer-alice',
+          approvedAt: '2026-12-22T00:00:00Z',
+          storeReleaseRef: 'appstoreconnect://releases/6.9.0-A',
+        }),
+      },
+      'chore: approve ios 6.9.0 build A',
+    );
+    const runA = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: recordA,
+      approvalRef: 'refs/heads/x',
+      approvalRecordPath: approvalPath,
+      randomSuffix: '111111111111',
+      execFileSyncImpl: sim.execFileSyncImpl,
+    });
+    assert.equal(runA.status, 'pr_created');
+    assert.equal(runA.prNumber, 101);
+
+    // 2. Approval B replaces A on x -> Run B updates PR #101 to B.
+    sim.commitFilesOnBranch(
+      'x',
+      {
+        [approvalPath]: JSON.stringify({
+          schemaVersion: 1,
+          platform: 'ios',
+          appVersion: '6.9.0',
+          buildId: 'eas-ios-B',
+          project: '@onekeyhq/onekey-wallet',
+          sourceCommit: recordB.sourceCommit,
+          packageSha256: recordB.packageSha256,
+          approvedBy: '@reviewer-alice',
+          approvedAt: '2026-12-22T01:00:00Z',
+          storeReleaseRef: 'appstoreconnect://releases/6.9.0-B',
+        }),
+      },
+      'chore: supersede ios 6.9.0 approval with build B',
+    );
+    const runB = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: recordB,
+      approvalRef: 'refs/heads/x',
+      approvalRecordPath: approvalPath,
+      randomSuffix: '222222222222',
+      execFileSyncImpl: sim.execFileSyncImpl,
+    });
+    assert.equal(runB.status, 'pr_updated');
+    const branchShaAtB = sim.git([
+      'rev-parse',
+      'refs/heads/ota-base-manifest/v6.9.0-ios',
+    ]);
+
+    // 3. Re-running stale Run A MUST skip as superseded and leave B's branch & PR untouched!
+    const logBeforeRerunA = sim.apiLog.length;
+    const rerunA = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: recordA,
+      approvalRef: 'refs/heads/x',
+      approvalRecordPath: approvalPath,
+      randomSuffix: '333333333333',
+      execFileSyncImpl: sim.execFileSyncImpl,
+    });
+    assert.equal(rerunA.status, 'skipped_superseded');
+    assert.equal(rerunA.superseded, true);
+    assert.match(rerunA.reason, /superseded.*eas-ios-A -> eas-ios-B/);
+    assert.equal(
+      sim.git(['rev-parse', 'refs/heads/ota-base-manifest/v6.9.0-ios']),
+      branchShaAtB,
+      'stale rerun A must never revert branch from B back to A',
+    );
+    const pinnedOnBranch = JSON.parse(
+      sim.git([
+        'show',
+        'ota-base-manifest/v6.9.0-ios:.github/ota-base-manifests/v6.9.0-ios.json',
+      ]),
+    );
+    assert.equal(pinnedOnBranch.buildId, 'eas-ios-B');
+    assert.equal(pinnedOnBranch.manifestDigest, recordB.manifestDigest);
+    assert.equal(
+      sim.apiLog
+        .slice(logBeforeRerunA)
+        .some((c) => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(c.method)),
+      false,
+      'superseded rerun must perform zero write API calls',
+    );
+
+    // 4. Deleting approval file on x causes rerun B to skip cleanly as deleted/superseded.
+    sim.git(['checkout', 'x']);
+    fs.rmSync(path.join(sim.repoDir, approvalPath));
+    sim.git(['add', approvalPath]);
+    sim.git(['commit', '-m', 'chore: revoke approval']);
+    const rerunAfterDelete = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: recordB,
+      approvalRef: 'refs/heads/x',
+      approvalRecordPath: approvalPath,
+      execFileSyncImpl: sim.execFileSyncImpl,
+    });
+    assert.equal(rerunAfterDelete.status, 'skipped_superseded');
+    assert.equal(rerunAfterDelete.superseded, true);
+    assert.equal(rerunAfterDelete.deleted, true);
+  }));

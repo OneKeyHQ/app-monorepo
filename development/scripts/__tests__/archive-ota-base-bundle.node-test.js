@@ -12,11 +12,15 @@ const YAML = require('yaml');
 const {
   archiveDesktopBase,
   archiveMobileBase,
+  checkApprovalStillCurrent,
   computeDesktopRendererPackageSha256,
+  resolveApprovalTargets,
   resolveCodeownersForPath,
+  validateDesktopReleaseApprovalRecord,
   validateEasBuildRecord,
   verifyDesktopReleaseRun,
   verifyMobileApprovalProvenance,
+  verifyReleaseApprovalProvenance,
 } = require('../archive-ota-base-bundle');
 
 const REPO_ROOT = path.resolve(__dirname, '../../..');
@@ -424,7 +428,25 @@ test('workflow separation of privilege: only live archive-base grants GITHUB_TOK
     );
   }
 
-  assert.deepEqual(Object.keys(archiveWf.on), ['workflow_dispatch']);
+  assert.deepEqual(Object.keys(archiveWf.on).toSorted(), [
+    'push',
+    'workflow_dispatch',
+  ]);
+  assert.deepEqual(archiveWf.on.push.branches, ['x', 'release/*']);
+  assert.deepEqual(archiveWf.on.push.paths, [
+    '.github/ota-base-approvals/v*.json',
+  ]);
+  assert.equal(
+    archiveWf.on.workflow_run,
+    undefined,
+    'release-ota-base-archive.yml must never auto-trigger on release-desktop-all or daily-build workflow_run completion',
+  );
+  assert.equal(archiveWf.jobs['resolve-targets'].permissions.contents, 'read');
+  assert.equal(archiveWf.jobs['resolve-targets'].environment, undefined);
+  assert.doesNotMatch(
+    YAML.stringify(archiveWf.jobs['resolve-targets']),
+    /secrets\./u,
+  );
   assert.equal(
     archiveWf.jobs['archive-base-dry-run'].permissions.packages,
     'read',
@@ -443,6 +465,14 @@ test('workflow separation of privilege: only live archive-base grants GITHUB_TOK
   assert.equal(
     archiveWf.jobs['archive-base'].environment,
     'ota-base-archive-publish',
+  );
+  assert.match(
+    String(archiveWf.jobs['archive-base'].concurrency.group),
+    /^ota-base-archive-live-\$\{\{ matrix\.platform \}\}-\$\{\{ matrix\.app_version \}\}$/,
+  );
+  assert.equal(
+    archiveWf.jobs['archive-base'].concurrency['cancel-in-progress'],
+    false,
   );
   assert.match(
     String(archiveWf.jobs['archive-base'].if),
@@ -488,21 +518,51 @@ test('workflow separation of privilege: only live archive-base grants GITHUB_TOK
   assert.match(ghcrLoginYaml, /secrets\.GITHUB_TOKEN/);
   assert.doesNotMatch(ghcrLoginYaml, /OTA_BASE_GHCR_PUBLISH_TOKEN/);
   assert.doesNotMatch(ghcrLoginYaml, /OTA_BASE_GHCR_PUBLISH_USERNAME/);
+  const pinPrAppStep = archiveWf.jobs['archive-base'].steps.find(
+    (s) => s.id === 'pin-pr-app-token',
+  );
+  assert.ok(pinPrAppStep, 'missing pin-pr-app-token step in archive-base');
+  assert.match(
+    String(pinPrAppStep.uses),
+    /^actions\/create-github-app-token@[0-9a-f]{40}$/,
+  );
+  assert.equal(pinPrAppStep.with['permission-contents'], 'write');
+  assert.equal(pinPrAppStep.with['permission-pull-requests'], 'write');
+  assert.match(
+    String(pinPrAppStep.with['client-id']),
+    /^\$\{\{ vars\.OTA_BASE_PIN_PR_APP_CLIENT_ID \}\}$/,
+  );
+  assert.match(
+    String(pinPrAppStep.with['private-key']),
+    /^\$\{\{ secrets\.OTA_BASE_PIN_PR_APP_PRIVATE_KEY \}\}$/,
+  );
   const liveArchiveYaml = YAML.stringify(archiveWf.jobs['archive-base']);
   assert.match(
     liveArchiveYaml,
     /\.github\/ota-base-approvals\/v\$\{APP_VERSION\}-\$\{PLATFORM\}\.json/,
   );
-  assert.match(liveArchiveYaml, /git ls-files --error-unmatch/);
-  assert.equal(
-    (liveArchiveYaml.match(/--approval-record-path/g) || []).length,
-    2,
-    'live mobile archival must pass --approval-record-path once to verify-mobile-approval and once to mobile archive',
+  assert.match(
+    liveArchiveYaml,
+    /\.github\/ota-base-approvals\/v\$\{APP_VERSION\}-desktop\.json/,
   );
-  assert.match(liveArchiveYaml, /verify-mobile-approval/);
+  assert.match(liveArchiveYaml, /git ls-files --error-unmatch/);
+  assert.match(liveArchiveYaml, /check-approval-current/);
+  assert.match(liveArchiveYaml, /verify-approval/);
   assert.match(liveArchiveYaml, /--require-approval-record/);
+  assert.match(liveArchiveYaml, /ota-base-pin-pr\.js sync/);
+  assert.match(liveArchiveYaml, /--approval-ref "\$GITHUB_REF"/);
+  assert.match(liveArchiveYaml, /can_approve_pull_request_reviews=false/);
   assert.match(liveArchiveYaml, /pinnedRecordPath/);
   assert.match(liveArchiveYaml, /manifestDigest/);
+  const desktopLiveStep = archiveWf.jobs['archive-base'].steps.find((s) =>
+    String(s.name || '').includes('Archive desktop official OTA base'),
+  );
+  assert.ok(desktopLiveStep, 'missing desktop live archive step');
+  assert.match(
+    String(desktopLiveStep.run),
+    /--approval-record-path "\$APPROVAL_RECORD_PATH"\s+--require-approval-record/,
+    'all live desktop archival paths (push and manual workflow_dispatch) must require a matching approval record',
+  );
   assert.doesNotMatch(liveArchiveYaml, /refs\/tags\/v\*/);
   assert.doesNotMatch(liveArchiveYaml, /dry-run will compute packageSha256/);
   assert.doesNotMatch(liveArchiveYaml, /--dry-run/);
@@ -1656,6 +1716,20 @@ test('verifyMobileApprovalProvenance verifies CODEOWNERS authority, rejects bypa
           overrides.files || [{ filename: approvalPath, status: 'added' }],
         );
       }
+      if (endpoint.startsWith(`repos/${repo}/contents/${approvalPath}?ref=`)) {
+        const liveObj =
+          overrides.liveApproval !== undefined
+            ? overrides.liveApproval
+            : baseApproval;
+        return JSON.stringify({
+          type: 'file',
+          path: approvalPath,
+          encoding: 'base64',
+          content: Buffer.from(JSON.stringify(liveObj), 'utf8').toString(
+            'base64',
+          ),
+        });
+      }
       throw new Error(`Unexpected gh api endpoint: ${endpoint}`);
     };
 
@@ -1676,6 +1750,24 @@ test('verifyMobileApprovalProvenance verifies CODEOWNERS authority, rejects bypa
     type: 'onBehalfOf',
     owner: '@onekeyhq/big-fe-reviewer',
   });
+
+  // 1a. Stale rerun where live protected branch tip replaced buildId A with B is REJECTED fail-closed
+  assert.throws(
+    () =>
+      verifyMobileApprovalProvenance({
+        repo,
+        ref: 'refs/heads/release/6.9.0',
+        headSha: approvalCommitSha,
+        sourceCommit: sourceCommitSha,
+        approvalRecordPath: approvalPath,
+        approvalRecord: baseApproval,
+        codeownersContent: sampleCodeowners,
+        execFileSyncImpl: makeMockGh({
+          liveApproval: { ...baseApproval, buildId: 'eas-ios-superseded-B' },
+        }),
+      }),
+    /Superseded approval record/,
+  );
 
   // 1b. Non-CODEOWNER human approver (e.g. merged via bypass, only @OneKeyHQ/big-fe) is REJECTED fail-closed
   assert.throws(
@@ -2093,4 +2185,468 @@ test('verifyMobileApprovalProvenance verifies CODEOWNERS authority, rejects bypa
       assert.equal(res.stdout, tc.expected);
     }
   }
+});
+
+test('desktop approval records and resolveApprovalTargets validate all 3 platforms, bind rendererPackageSha256, and reject malformed or mismatched records', () =>
+  withTempDir((tmpDir) => {
+    const approvalsDir = path.join(tmpDir, '.github/ota-base-approvals');
+    fs.mkdirSync(approvalsDir, { recursive: true });
+    fs.writeFileSync(path.join(approvalsDir, 'README.md'), '# docs\n', 'utf8');
+
+    const rendererDir = path.join(tmpDir, 'desktop-renderer');
+    fs.mkdirSync(rendererDir, { recursive: true });
+    fs.writeFileSync(path.join(rendererDir, 'index.html'), '<html>690</html>');
+    const rendererSha = computeDesktopRendererPackageSha256(rendererDir);
+
+    const iosRecord = {
+      schemaVersion: 1,
+      platform: 'ios',
+      appVersion: '6.9.0',
+      buildId: 'eas-ios-store-1',
+      project: '@onekeyhq/onekey-wallet',
+      sourceCommit: VALID_COMMIT,
+      buildNumber: '2026122201',
+      packageSha256: '1'.repeat(64),
+      approvedBy: '@reviewer-alice',
+      approvedAt: '2026-12-22T00:00:00Z',
+      storeReleaseRef: 'appstoreconnect://releases/6.9.0',
+    };
+    const androidRecord = {
+      ...iosRecord,
+      platform: 'android',
+      buildId: 'eas-android-store-1',
+      storeReleaseRef: 'play-console://releases/6.9.0',
+    };
+    const desktopRecord = {
+      schemaVersion: 1,
+      platform: 'desktop',
+      appVersion: '6.9.0',
+      desktopReleaseRunId: '987654321',
+      sourceCommit: VALID_COMMIT,
+      buildNumber: '2026122201',
+      rendererPackageSha256: rendererSha,
+      approvedBy: '@reviewer-alice',
+      approvedAt: '2026-12-22T00:00:00Z',
+      releaseRef:
+        'https://github.com/OneKeyHQ/app-monorepo/releases/tag/v6.9.0',
+    };
+
+    fs.writeFileSync(
+      path.join(approvalsDir, 'v6.9.0-ios.json'),
+      JSON.stringify(iosRecord),
+    );
+    fs.writeFileSync(
+      path.join(approvalsDir, 'v6.9.0-android.json'),
+      JSON.stringify(androidRecord),
+    );
+    const desktopApprovalPath = path.join(approvalsDir, 'v6.9.0-desktop.json');
+    fs.writeFileSync(desktopApprovalPath, JSON.stringify(desktopRecord));
+
+    // 1. Multi-platform push resolves all 3 targets deterministically and ignores README.md.
+    const targets = resolveApprovalTargets({
+      repoRoot: tmpDir,
+      files: [
+        '.github/ota-base-approvals/README.md',
+        '.github/ota-base-approvals/v6.9.0-ios.json',
+        '.github/ota-base-approvals/v6.9.0-desktop.json',
+        '.github/ota-base-approvals/v6.9.0-android.json',
+      ],
+    });
+    assert.deepEqual(
+      targets.map((t) => `${t.app_version}:${t.platform}`),
+      ['6.9.0:android', '6.9.0:desktop', '6.9.0:ios'],
+    );
+    assert.equal(targets[1].desktop_release_run_id, '987654321');
+    assert.equal(targets[2].eas_build_id, 'eas-ios-store-1');
+
+    // 2. archiveDesktopBase enforces requireApprovalRecord and rendererPackageSha256 match.
+    assert.throws(
+      () =>
+        archiveDesktopBase({
+          appVersion: '6.9.0',
+          rendererDir,
+          sourceCommit: VALID_COMMIT,
+          buildId: 'gh-run-987654321',
+          requireApprovalRecord: true,
+          dryRun: true,
+        }),
+      /requires a verified release approval record/,
+    );
+    assert.throws(
+      () =>
+        archiveDesktopBase({
+          appVersion: '6.9.0',
+          rendererDir,
+          sourceCommit: VALID_COMMIT,
+          buildId: 'gh-run-987654321',
+          approvalRecord: { ...desktopRecord, desktopReleaseRunId: '111111' },
+          requireApprovalRecord: true,
+          dryRun: true,
+        }),
+      /desktopReleaseRunId mismatch/,
+    );
+    assert.throws(
+      () =>
+        archiveDesktopBase({
+          appVersion: '6.9.0',
+          rendererDir,
+          sourceCommit: VALID_COMMIT,
+          buildId: 'gh-run-987654321',
+          approvalRecord: {
+            ...desktopRecord,
+            rendererPackageSha256: '0'.repeat(64),
+          },
+          requireApprovalRecord: true,
+          dryRun: true,
+        }),
+      /digest mismatch against approval record/,
+    );
+
+    const desktopOk = archiveDesktopBase({
+      appVersion: '6.9.0',
+      rendererDir,
+      sourceCommit: VALID_COMMIT,
+      buildId: 'gh-run-987654321',
+      buildNumber: '2026122201',
+      approvalRecordPath: desktopApprovalPath,
+      requireApprovalRecord: true,
+      dryRun: true,
+    });
+    assert.equal(desktopOk.dryRun, true);
+    assert.equal(
+      validateDesktopReleaseApprovalRecord(desktopRecord, {
+        appVersion: '6.9.0',
+        runId: 'gh-run-987654321',
+        sourceCommit: VALID_COMMIT,
+      }).desktopReleaseRunId,
+      '987654321',
+    );
+    assert.equal(typeof verifyReleaseApprovalProvenance, 'function');
+
+    // 3. Filename/payload mismatch fails closed in resolveApprovalTargets.
+    fs.writeFileSync(
+      path.join(approvalsDir, 'v6.9.1-desktop.json'),
+      JSON.stringify(desktopRecord),
+    );
+    assert.throws(
+      () =>
+        resolveApprovalTargets({
+          repoRoot: tmpDir,
+          files: ['.github/ota-base-approvals/v6.9.1-desktop.json'],
+        }),
+      /appVersion mismatch/,
+    );
+  }));
+
+test('release-ota-base-archive resolve-targets YAML script resolves 3-platform merge commits, fails loudly when shallow PUSH_BEFORE fetch fails, and skips historical approvals on newly created release branch', () =>
+  withTempDir((tmpDir) => {
+    const archiveWf = YAML.parse(
+      fs.readFileSync(
+        path.join(REPO_ROOT, '.github/workflows/release-ota-base-archive.yml'),
+        'utf8',
+      ),
+    );
+    const resolveStep = archiveWf.jobs['resolve-targets'].steps.find(
+      (s) => s.id === 'resolve',
+    );
+    assert.ok(resolveStep, 'missing resolve step in resolve-targets');
+
+    const originDir = path.join(tmpDir, 'origin.git');
+    execFileSync('git', ['init', '--bare', '-b', 'x', originDir], {
+      stdio: 'pipe',
+    });
+
+    const workDir = path.join(tmpDir, 'work');
+    fs.mkdirSync(workDir, { recursive: true });
+    const gitIn = (dir, args) =>
+      execFileSync('git', args, {
+        cwd: dir,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }).trim();
+
+    gitIn(workDir, ['init', '-b', 'x']);
+    gitIn(workDir, ['config', 'user.name', 'Test']);
+    gitIn(workDir, ['config', 'user.email', 'test@example.com']);
+    gitIn(workDir, ['remote', 'add', 'origin', originDir]);
+
+    // Copy needed scripts into the simulated repo so the extracted YAML step runs verbatim.
+    fs.mkdirSync(path.join(workDir, 'development/scripts'), {
+      recursive: true,
+    });
+    for (const scriptName of [
+      'archive-ota-base-bundle.js',
+      'ota-base-bundle-oci.js',
+      'ota-hermes-optimize.js',
+      'generate-ota-diff-bundle.js',
+      'bsdiff.js',
+    ]) {
+      fs.copyFileSync(
+        path.join(REPO_ROOT, 'development/scripts', scriptName),
+        path.join(workDir, 'development/scripts', scriptName),
+      );
+    }
+    fs.mkdirSync(path.join(workDir, '.github/ota-base-approvals'), {
+      recursive: true,
+    });
+    // Historical approval already on x (6.8.0) must NOT be re-triggered on new release branch!
+    const historical680 = {
+      schemaVersion: 1,
+      platform: 'desktop',
+      appVersion: '6.8.0',
+      desktopReleaseRunId: '888888',
+      sourceCommit: VALID_COMMIT,
+      approvedBy: '@reviewer-alice',
+      approvedAt: '2026-12-01T00:00:00Z',
+      releaseRef:
+        'https://github.com/OneKeyHQ/app-monorepo/releases/tag/v6.8.0',
+    };
+    fs.writeFileSync(
+      path.join(workDir, '.github/ota-base-approvals/v6.8.0-desktop.json'),
+      JSON.stringify(historical680),
+    );
+    gitIn(workDir, ['add', '.']);
+    gitIn(workDir, [
+      'commit',
+      '-m',
+      'chore: initial base with historical 6.8.0',
+    ]);
+    const beforeSha = gitIn(workDir, ['rev-parse', 'HEAD']);
+    gitIn(workDir, ['push', 'origin', 'x']);
+
+    // Create a PR branch adding all 3 platforms for 6.9.0, then merge with --no-ff (true merge commit).
+    gitIn(workDir, ['checkout', '-b', 'pr/approve-690']);
+    const ios690 = {
+      schemaVersion: 1,
+      platform: 'ios',
+      appVersion: '6.9.0',
+      buildId: 'eas-ios-690',
+      project: '@onekeyhq/onekey-wallet',
+      sourceCommit: VALID_COMMIT,
+      packageSha256: '1'.repeat(64),
+      approvedBy: '@reviewer-alice',
+      approvedAt: '2026-12-22T00:00:00Z',
+      storeReleaseRef: 'appstoreconnect://releases/6.9.0',
+    };
+    const android690 = {
+      ...ios690,
+      platform: 'android',
+      buildId: 'eas-android-690',
+      storeReleaseRef: 'play-console://releases/6.9.0',
+    };
+    const desktop690 = {
+      schemaVersion: 1,
+      platform: 'desktop',
+      appVersion: '6.9.0',
+      desktopReleaseRunId: '999999',
+      sourceCommit: VALID_COMMIT,
+      approvedBy: '@reviewer-alice',
+      approvedAt: '2026-12-22T00:00:00Z',
+      releaseRef:
+        'https://github.com/OneKeyHQ/app-monorepo/releases/tag/v6.9.0',
+    };
+    fs.writeFileSync(
+      path.join(workDir, '.github/ota-base-approvals/v6.9.0-ios.json'),
+      JSON.stringify(ios690),
+    );
+    fs.writeFileSync(
+      path.join(workDir, '.github/ota-base-approvals/v6.9.0-android.json'),
+      JSON.stringify(android690),
+    );
+    fs.writeFileSync(
+      path.join(workDir, '.github/ota-base-approvals/v6.9.0-desktop.json'),
+      JSON.stringify(desktop690),
+    );
+    gitIn(workDir, ['add', '.']);
+    gitIn(workDir, ['commit', '-m', 'chore: add 6.9.0 approvals']);
+    gitIn(workDir, ['checkout', 'x']);
+    gitIn(workDir, [
+      'merge',
+      '--no-ff',
+      'pr/approve-690',
+      '-m',
+      'Merge pull request #16000',
+    ]);
+    const mergeSha = gitIn(workDir, ['rev-parse', 'HEAD']);
+    gitIn(workDir, ['push', 'origin', 'x']);
+
+    // Shallow clone at depth=1 (matching actions/checkout fetch-depth: 1).
+    const shallowDir = path.join(tmpDir, 'shallow');
+    execFileSync(
+      'git',
+      [
+        'clone',
+        '--depth=1',
+        '--branch',
+        'x',
+        `file://${originDir}`,
+        shallowDir,
+      ],
+      { stdio: 'pipe' },
+    );
+
+    const runResolve = (cwd, envOverrides) => {
+      const ghOutput = path.join(
+        tmpDir,
+        `gh-out-${Math.random().toString(16).slice(2)}`,
+      );
+      fs.writeFileSync(ghOutput, '', 'utf8');
+      const res = spawnSync('bash', ['-c', String(resolveStep.run)], {
+        cwd,
+        env: {
+          ...process.env,
+          GITHUB_OUTPUT: ghOutput,
+          EVENT_NAME: 'push',
+          GITHUB_REF: 'refs/heads/x',
+          PUSH_BEFORE: beforeSha,
+          PUSH_AFTER: mergeSha,
+          ...envOverrides,
+        },
+        encoding: 'utf8',
+      });
+      const outText = fs.readFileSync(ghOutput, 'utf8');
+      return { ...res, outText };
+    };
+
+    // 1. Shallow clone with reachable origin fetches PUSH_BEFORE and resolves ALL 3 platforms (never 0!).
+    const okShallow = runResolve(shallowDir, {});
+    assert.equal(okShallow.status, 0, okShallow.stderr);
+    assert.match(okShallow.outText, /has_targets=true/);
+    const targetsLine = okShallow.outText
+      .split('\n')
+      .find((l) => l.startsWith('targets='));
+    assert.ok(targetsLine);
+    const parsedTargets = JSON.parse(targetsLine.slice('targets='.length));
+    assert.deepEqual(
+      parsedTargets.map((t) => `${t.app_version}:${t.platform}`),
+      ['6.9.0:android', '6.9.0:desktop', '6.9.0:ios'],
+    );
+
+    // 2. Shallow clone where PUSH_BEFORE cannot be fetched MUST FAIL LOUDLY (exit != 0, never silently 0 targets!).
+    const brokenShallow = path.join(tmpDir, 'shallow-broken');
+    execFileSync(
+      'git',
+      [
+        'clone',
+        '--depth=1',
+        '--branch',
+        'x',
+        `file://${originDir}`,
+        brokenShallow,
+      ],
+      { stdio: 'pipe' },
+    );
+    gitIn(brokenShallow, [
+      'remote',
+      'set-url',
+      'origin',
+      '/nonexistent/origin.git',
+    ]);
+    const failShallow = runResolve(brokenShallow, {});
+    assert.notEqual(failShallow.status, 0);
+    assert.match(
+      failShallow.stdout + failShallow.stderr,
+      /Failed to fetch push base commit/,
+    );
+
+    // 3. Brand-new release/6.9.0 branch created from x (PUSH_BEFORE = 0000...) must NOT re-trigger historical approvals!
+    gitIn(workDir, ['checkout', '-b', 'release/6.9.0', 'x']);
+    gitIn(workDir, ['push', 'origin', 'release/6.9.0']);
+    const newBranchShallow = path.join(tmpDir, 'shallow-new-branch');
+    execFileSync(
+      'git',
+      [
+        'clone',
+        '--depth=1',
+        '--branch',
+        'release/6.9.0',
+        `file://${originDir}`,
+        newBranchShallow,
+      ],
+      { stdio: 'pipe' },
+    );
+    const newBranchRes = runResolve(newBranchShallow, {
+      GITHUB_REF: 'refs/heads/release/6.9.0',
+      PUSH_BEFORE: '0'.repeat(40),
+      PUSH_AFTER: mergeSha,
+    });
+    assert.equal(newBranchRes.status, 0, newBranchRes.stderr);
+    assert.match(newBranchRes.outText, /has_targets=false/);
+    assert.match(newBranchRes.outText, /targets=\[\]/);
+  }));
+
+test('checkApprovalStillCurrent detects current, superseded, and deleted approval records on live protected branch', () => {
+  const repo = 'OneKeyHQ/app-monorepo';
+  const branchSha = '9'.repeat(40);
+  const approvalPath = '.github/ota-base-approvals/v6.9.0-desktop.json';
+
+  const makeMockGh = (fileObj) => (_cmd, args) => {
+    const endpoint = args[1];
+    if (endpoint === `repos/${repo}/branches/x`) {
+      return JSON.stringify({ protected: true, commit: { sha: branchSha } });
+    }
+    if (
+      endpoint === `repos/${repo}/contents/${approvalPath}?ref=${branchSha}`
+    ) {
+      if (!fileObj) {
+        const err = new Error('gh: Not Found (HTTP 404)');
+        err.stderr = 'gh: Not Found (HTTP 404)';
+        throw err;
+      }
+      return JSON.stringify({
+        type: 'file',
+        encoding: 'base64',
+        content: Buffer.from(JSON.stringify(fileObj), 'utf8').toString(
+          'base64',
+        ),
+      });
+    }
+    throw new Error(`Unexpected endpoint: ${endpoint}`);
+  };
+
+  const liveB = {
+    schemaVersion: 1,
+    platform: 'desktop',
+    appVersion: '6.9.0',
+    desktopReleaseRunId: '20002',
+    sourceCommit: VALID_COMMIT,
+    approvedBy: '@reviewer-alice',
+    approvedAt: '2026-12-22T01:00:00Z',
+    releaseRef: 'https://github.com/OneKeyHQ/app-monorepo/releases/tag/v6.9.0',
+  };
+
+  const okB = checkApprovalStillCurrent({
+    repo,
+    ref: 'refs/heads/x',
+    approvalRecordPath: approvalPath,
+    expectedRunId: '20002',
+    expectedSourceCommit: VALID_COMMIT,
+    execFileSyncImpl: makeMockGh(liveB),
+  });
+  assert.equal(okB.current, true);
+  assert.equal(okB.superseded, false);
+
+  const staleA = checkApprovalStillCurrent({
+    repo,
+    ref: 'refs/heads/x',
+    approvalRecordPath: approvalPath,
+    expectedRunId: '10001',
+    expectedSourceCommit: VALID_COMMIT,
+    execFileSyncImpl: makeMockGh(liveB),
+  });
+  assert.equal(staleA.current, false);
+  assert.equal(staleA.superseded, true);
+  assert.match(staleA.reason, /10001 -> 20002/);
+
+  const deleted = checkApprovalStillCurrent({
+    repo,
+    ref: 'refs/heads/x',
+    approvalRecordPath: approvalPath,
+    expectedRunId: '20002',
+    expectedSourceCommit: VALID_COMMIT,
+    execFileSyncImpl: makeMockGh(null),
+  });
+  assert.equal(deleted.current, false);
+  assert.equal(deleted.superseded, true);
+  assert.equal(deleted.deleted, true);
 });
