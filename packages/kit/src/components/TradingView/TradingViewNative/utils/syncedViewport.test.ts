@@ -5,6 +5,7 @@ import {
   TRADING_VIEW_NATIVE_MIN_ZOOM_SCALE,
 } from '../chartConstants';
 
+import { scaleTradingViewNativeViewport } from './chartRuntime';
 import { getTradingViewNativeCandleX } from './chartViewport';
 import {
   getTradingViewNativeFollowedViewport,
@@ -108,6 +109,27 @@ describe('lining a chart up with another one', () => {
     expect(toTime).toBe(START + 10 * DAY);
     expect(rightGap).toBeGreaterThan(0);
     expect(gapOf(leader, leader.viewport, toTime)).toBeCloseTo(rightGap);
+  });
+
+  it.each([
+    { offset: 0, zoomScale: 1 },
+    { offset: -60, zoomScale: 1 },
+    { offset: 200, zoomScale: 2 },
+    { offset: 10, zoomScale: TRADING_VIEW_NATIVE_MIN_ZOOM_SCALE },
+  ])('is the same in the plot a rail makes narrower (%o)', (viewport) => {
+    const wide = chart(MINUTE, DAY, viewport);
+    const scale = 1 - 64 / wide.chartWidth;
+    const beside = getTradingViewNativeSyncedViewport({
+      ...wide,
+      chartWidth: wide.chartWidth * scale,
+      viewport: scaleTradingViewNativeViewport(viewport, scale),
+    })!;
+    const { fromTime, rightGap, span, toTime } =
+      getTradingViewNativeSyncedViewport(wide)!;
+    expect(beside.fromTime).toBeCloseTo(fromTime);
+    expect(beside.toTime).toBeCloseTo(toTime);
+    expect(beside.rightGap).toBeCloseTo(rightGap);
+    expect(beside.span).toBeCloseTo(span);
   });
 
   it('reproduces the viewport on a chart with the same candles', () => {

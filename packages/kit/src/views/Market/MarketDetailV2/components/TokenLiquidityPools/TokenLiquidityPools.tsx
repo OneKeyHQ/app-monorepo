@@ -259,6 +259,9 @@ const TOKEN_FIELD_GROUPS = [
   },
 ] as const;
 
+const MOBILE_FEE_RATE_GAP = '$1';
+const MOBILE_FEE_RATE_CHEVRON_SIZE = '$5';
+
 const MOBILE_COLUMN_STYLE = {
   pool: { flex: 1, flexBasis: 0, minWidth: 0, overflow: 'hidden' },
   liquidity: { flex: 1, flexBasis: 0, minWidth: 0 },
@@ -1004,13 +1007,27 @@ function TokenLiquidityPoolsMobileHeader() {
       >
         {intl.formatMessage({ id: ETranslations.dexmarket_liquidity })}
       </SizableText>
-      <SizableText
-        {...MOBILE_HEADER_TEXT_PROPS}
-        textAlign="right"
+      <XStack
+        ai="center"
+        jc="flex-end"
+        gap={MOBILE_FEE_RATE_GAP}
         {...MOBILE_COLUMN_STYLE.feeRate}
       >
-        {labels.feeRate}
-      </SizableText>
+        <SizableText
+          {...MOBILE_HEADER_TEXT_PROPS}
+          textAlign="right"
+          flexShrink={1}
+          minWidth={0}
+        >
+          {labels.feeRate}
+        </SizableText>
+        {/* Reserve the trailing chevron width so the header aligns with the fee value (OK-54877). */}
+        <YStack
+          testID="liquidity-pool-mobile-header-fee-spacer"
+          w={MOBILE_FEE_RATE_CHEVRON_SIZE}
+          flexShrink={0}
+        />
+      </XStack>
     </XStack>
   );
 }
@@ -1228,7 +1245,7 @@ function MobilePoolRow({ item }: { item: IDisplayPool }) {
       <XStack
         ai="center"
         jc="flex-end"
-        gap="$1"
+        gap={MOBILE_FEE_RATE_GAP}
         {...MOBILE_COLUMN_STYLE.feeRate}
       >
         <SizableText
@@ -1239,7 +1256,11 @@ function MobilePoolRow({ item }: { item: IDisplayPool }) {
         >
           {item.feeRate}
         </SizableText>
-        <Icon name="ChevronRightSmallOutline" color="$iconSubdued" size="$5" />
+        <Icon
+          name="ChevronRightSmallOutline"
+          color="$iconSubdued"
+          size={MOBILE_FEE_RATE_CHEVRON_SIZE}
+        />
       </XStack>
     </XStack>
   );
