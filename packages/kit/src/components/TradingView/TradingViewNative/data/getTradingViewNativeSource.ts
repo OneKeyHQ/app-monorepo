@@ -26,6 +26,22 @@ export function getTradingViewNativeMarketTokenKey({
   )}`;
 }
 
+/**
+ * Tells the tokens of two requests apart. Folds the case of a hex address, but
+ * not of the type name after it on Move chains (`0x42::pool::USD`), where
+ * another case is another token. The key above folds both and has to stay as it
+ * is: saved drawings are stored under it.
+ */
+export function getTradingViewNativeMarketRequestTokenKey({
+  networkId,
+  tokenAddress,
+}: Parameters<typeof getTradingViewNativeMarketTokenKey>[0]) {
+  const address = tokenAddress
+    .trim()
+    .replace(/^0x[0-9a-f]+/i, (hex) => hex.toLowerCase());
+  return `${networkId.trim()}:${address}`;
+}
+
 export function getTradingViewNativeSourceKey(
   source: ITradingViewNativeSource,
 ) {

@@ -87,16 +87,38 @@ it.each([
   });
 });
 
-it('matches an EVM address in another case, and no other address', async () => {
-  mockFetch.mockResolvedValue(response(1));
-  const evmRequest = { ...request, networkId: 'evm--1', tokenAddress: '0xAbC' };
-  sendMarketKLineRequestEarly(evmRequest);
-  await fetchMarketTokenKLine({ ...evmRequest, tokenAddress: '0xabc' });
-  expect(mockFetch).toHaveBeenCalledTimes(1);
-  sendMarketKLineRequestEarly(request);
-  await fetchMarketTokenKLine({ ...request, tokenAddress: 'tokena' });
-  expect(mockFetch).toHaveBeenCalledTimes(3);
-});
+it.each([
+  ['an EVM address', 'evm--1', '0xAbC', '0xabc'],
+  ['a Move address', 'sui--mainnet', '0xAbC::pool::USD', '0xabc::pool::USD'],
+])(
+  'matches %s in another case',
+  async (_name, networkId, tapped, tokenAddress) => {
+    mockFetch.mockResolvedValue(response(1));
+    sendMarketKLineRequestEarly({
+      ...request,
+      networkId,
+      tokenAddress: tapped,
+    });
+    await fetchMarketTokenKLine({ ...request, networkId, tokenAddress });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  },
+);
+
+it.each([
+  ['a base58 address', 'sol--101', 'TokenA', 'tokena'],
+  ['a Move type', 'sui--mainnet', '0x42::pool::USD', '0x42::pool::Usd'],
+])(
+  'keeps the tokens apart when %s differs only in case',
+  async (_name, networkId, tapped, tokenAddress) => {
+    mockFetch.mockResolvedValueOnce(response(1)).mockResolvedValue(response(2));
+    const other = { ...request, networkId, tokenAddress };
+    sendMarketKLineRequestEarly({ ...other, tokenAddress: tapped });
+    await expect(fetchMarketTokenKLine(other)).resolves.toEqual(response(2));
+    // A tap on the other token sends its own request.
+    sendMarketKLineRequestEarly(other);
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+  },
+);
 
 it('answers a range that starts at 0 for the longest interval', async () => {
   mockFetch.mockResolvedValue(response(1));
