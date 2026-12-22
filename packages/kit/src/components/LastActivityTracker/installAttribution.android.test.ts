@@ -2,6 +2,8 @@ import type { IDirectInstallAttributionSource } from '@onekeyhq/shared/src/modul
 
 const mockPlatformEnv = {
   appChannel: 'googlePlay' as string | undefined,
+  bundleVersion: '9197881',
+  isDev: false,
   isE2E: false,
   isNativeAndroid: true,
   isNativeAndroidGooglePlay: true,
@@ -42,7 +44,7 @@ const mockReportDirect = jest.fn(
 const mockRetryPendingDirect = jest.fn(
   async (_source: IDirectInstallAttributionSource) => {},
 );
-const mockConsumePostResetSuppression = jest.fn(async () => false);
+const mockHasPostResetSuppression = jest.fn(async () => false);
 const mockGetInstallationTimeAsync = jest.fn(
   async () => new Date('2026-10-01T00:00:00.000Z'),
 );
@@ -51,6 +53,9 @@ const mockGetLastUpdateTimeAsync = jest.fn(
 );
 const mockIsFirstLaunch = jest.fn(() => true);
 const mockGetInstallerPackageName = jest.fn(() => 'other');
+const mockGetJsBundlePath = jest.fn(async () => '');
+const mockGetBuiltinBundleVersion = jest.fn(async () => '9197881');
+const mockRnfsExists = jest.fn(async () => false);
 
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
@@ -61,9 +66,23 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceApp: {
-      consumeInstallAttributionSuppressedAfterReset:
-        mockConsumePostResetSuppression,
+      hasInstallAttributionResetSuppression: mockHasPostResetSuppression,
     },
+  },
+}));
+
+jest.mock('@onekeyhq/shared/src/modules3rdParty/auto-update', () => ({
+  BundleUpdate: {
+    getJsBundlePath: mockGetJsBundlePath,
+    getBuiltinBundleVersion: mockGetBuiltinBundleVersion,
+  },
+}));
+
+jest.mock('@onekeyhq/shared/src/modules3rdParty/react-native-fs', () => ({
+  __esModule: true,
+  default: {
+    DocumentDirectoryPath: '/data/user/0/so.onekey.app.wallet/files',
+    exists: mockRnfsExists,
   },
 }));
 
@@ -119,6 +138,8 @@ describe('Android install attribution startup', () => {
     jest.clearAllMocks();
     Object.assign(mockPlatformEnv, {
       appChannel: 'googlePlay',
+      bundleVersion: '9197881',
+      isDev: false,
       isE2E: false,
       isNativeAndroid: true,
       isNativeAndroidGooglePlay: true,
@@ -167,13 +188,18 @@ describe('Android install attribution startup', () => {
 
     const source = mockReportDirect.mock.calls[0][0];
     expect(source.channel).toBe('apk');
-    await expect(source.consumePostResetSuppression()).resolves.toBe(false);
-    expect(mockConsumePostResetSuppression).toHaveBeenCalledTimes(1);
+    await expect(source.hasPostResetSuppression()).resolves.toBe(false);
+    expect(mockHasPostResetSuppression).toHaveBeenCalledTimes(1);
     await expect(source.evaluateFreshInstall()).resolves.toEqual({
       eligible: true,
       installedAt: new Date('2026-10-01T00:00:00.000Z').getTime(),
     });
     expect(mockGetInstallerPackageName).toHaveBeenCalledTimes(1);
+    expect(mockGetJsBundlePath).toHaveBeenCalledTimes(1);
+    expect(mockGetBuiltinBundleVersion).toHaveBeenCalledTimes(1);
+    expect(mockRnfsExists).toHaveBeenCalledWith(
+      '/data/user/0/so.onekey.app.wallet/files/.onekey_first_launch_reset',
+    );
 
     await retryPendingInstallAttribution();
     expect(mockRetryPendingDirect).toHaveBeenCalledTimes(1);

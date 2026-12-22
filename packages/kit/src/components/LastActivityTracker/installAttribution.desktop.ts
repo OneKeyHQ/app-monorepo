@@ -39,8 +39,8 @@ async function getDirectDesktopContext(): Promise<
           isFirstLaunchFn: isFirstLaunch,
           getLaunchTimes: () => backgroundApiProxy.serviceApp.getLaunchTimes(),
         }),
-      consumePostResetSuppression: () =>
-        backgroundApiProxy.serviceApp.consumeInstallAttributionSuppressedAfterReset(),
+      hasPostResetSuppression: () =>
+        backgroundApiProxy.serviceApp.hasInstallAttributionResetSuppression(),
     },
   };
 }

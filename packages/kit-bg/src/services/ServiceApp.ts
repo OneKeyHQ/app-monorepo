@@ -71,7 +71,7 @@ import {
   APP_RESET_CONTROL_NAME,
   beginAppResetSummary,
   broadcastAppReset,
-  consumeInstallAttributionSuppressedAfterReset,
+  hasInstallAttributionResetSuppression,
   listenForAppReset,
   markInstallAttributionSuppressedAfterReset,
   readAppResetMarker,
@@ -378,12 +378,12 @@ class ServiceApp extends ServiceBase {
         await clearNativeJotaiStorageForReset();
       });
       await runCleanup('firstLaunchState', async () => {
+        await this.markInstallAttributionSuppressedForReset();
         if (!(await resetFirstLaunchState())) {
           throw new OneKeyLocalError(
             'Failed to reset native first-launch state',
           );
         }
-        await this.markInstallAttributionSuppressedForReset();
       });
     }
     await this.runOptionalResetCleanup(
@@ -436,9 +436,9 @@ class ServiceApp extends ServiceBase {
     if (!platformEnv.isNative) {
       if (platformEnv.isRuntimeBrowser) {
         await runCleanup('browserStorage', async () => {
+          await this.markInstallAttributionSuppressedForReset();
           globalThis.localStorage.clear();
           await resetFirstLaunchState();
-          await this.markInstallAttributionSuppressedForReset();
         });
         await runCleanup('browserSessionStorage', () =>
           globalThis.sessionStorage.clear(),
@@ -1250,9 +1250,9 @@ class ServiceApp extends ServiceBase {
   }
 
   @backgroundMethod()
-  async consumeInstallAttributionSuppressedAfterReset(): Promise<boolean> {
+  async hasInstallAttributionResetSuppression(): Promise<boolean> {
     await this.startupResetCheckPromise;
-    return consumeInstallAttributionSuppressedAfterReset();
+    return hasInstallAttributionResetSuppression();
   }
 
   @backgroundMethod()

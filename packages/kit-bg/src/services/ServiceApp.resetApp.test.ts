@@ -3240,7 +3240,7 @@ describe('ServiceApp install attribution post-reset suppression', () => {
     }
   });
 
-  it('awaits startupResetCheckPromise and consumes the pure-boolean suppression flag exactly once', async () => {
+  it('awaits startupResetCheckPromise and keeps the pure-boolean suppression flag durable', async () => {
     const service = new ServiceApp({ backgroundApi: {} as never });
     let releaseStartupCheck!: () => void;
     (
@@ -3250,8 +3250,8 @@ describe('ServiceApp install attribution post-reset suppression', () => {
     });
 
     let settled = false;
-    const consumePromise = service
-      .consumeInstallAttributionSuppressedAfterReset()
+    const checkPromise = service
+      .hasInstallAttributionResetSuppression()
       .then((value) => {
         settled = true;
         return value;
@@ -3264,10 +3264,10 @@ describe('ServiceApp install attribution post-reset suppression', () => {
     await markInstallAttributionSuppressedAfterReset();
     releaseStartupCheck();
 
-    await expect(consumePromise).resolves.toBe(true);
-    // Consumed immediately; second call sees false and leaves no persisted marker.
-    await expect(
-      service.consumeInstallAttributionSuppressedAfterReset(),
-    ).resolves.toBe(false);
+    await expect(checkPromise).resolves.toBe(true);
+    // Durable across repeated checks / interrupted boots until OS clears app data.
+    await expect(service.hasInstallAttributionResetSuppression()).resolves.toBe(
+      true,
+    );
   });
 });

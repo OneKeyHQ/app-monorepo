@@ -54,7 +54,7 @@ function createSource(
       eligible: true as const,
       installedAt: 1_760_000_000_000,
     })),
-    consumePostResetSuppression: jest.fn(async () => false),
+    hasPostResetSuppression: jest.fn(async () => false),
     now: () => 1_760_000_005_000,
     generateId: jest.fn(() => 'uuid-1'),
     isMasked: jest.fn(() => false),
@@ -205,10 +205,19 @@ describe('evaluateDesktopDirectFreshInstall', () => {
 });
 
 describe('evaluateAndroidApkDirectFreshInstall', () => {
-  it('accepts a fresh direct APK install when timestamps match and native first launch is true', async () => {
+  const defaultBuiltinBundleOptions = {
+    getActiveOtaBundlePath: async () => '',
+    getBuiltinBundleVersion: async () => '9197881',
+    currentBundleVersion: '9197881',
+    hasFirstLaunchResetMarker: async () => false,
+    isDev: false,
+  };
+
+  it('accepts a fresh direct APK install running its builtin bundle when timestamps match and native first launch is true', async () => {
     const t = new Date('2026-10-01T00:00:00.000Z');
     await expect(
       evaluateAndroidApkDirectFreshInstall({
+        ...defaultBuiltinBundleOptions,
         getInstallationTime: async () => t,
         getLastUpdateTime: async () => new Date(t.getTime()),
         isFirstLaunchFn: () => true,
@@ -217,14 +226,76 @@ describe('evaluateAndroidApkDirectFreshInstall', () => {
     ).resolves.toEqual({ eligible: true, installedAt: t.getTime() });
   });
 
-  it('rejects APK upgrades (forward or backward clock skew), OTA existing installs, legacy native shells, and store installers', async () => {
+  it('rejects APK upgrades, pre-feature Android Reset + OTA, active OTA bundles, residual reset marker, legacy shells, and store installers', async () => {
     const t1 = new Date('2026-10-01T00:00:00.000Z');
     const t2 = new Date('2026-10-02T00:00:00.000Z');
     const t0 = new Date('2026-09-20T00:00:00.000Z');
 
+    // Pre-feature Android Reset followed by OTA: even with isFirstLaunch=true
+    // and matching install timestamps, active OTA bundle path fails closed.
+    await expect(
+      evaluateAndroidApkDirectFreshInstall({
+        ...defaultBuiltinBundleOptions,
+        getInstallationTime: async () => t1,
+        getLastUpdateTime: async () => t1,
+        isFirstLaunchFn: () => true,
+        getActiveOtaBundlePath: async () =>
+          '/data/user/0/so.onekey.app.wallet/files/bundles/9199999/main.bundle',
+      }),
+    ).resolves.toEqual({ eligible: false });
+
+    // Bundle version mismatch between running JS and APK builtin version -> fail closed.
+    await expect(
+      evaluateAndroidApkDirectFreshInstall({
+        ...defaultBuiltinBundleOptions,
+        getInstallationTime: async () => t1,
+        getLastUpdateTime: async () => t1,
+        isFirstLaunchFn: () => true,
+        getBuiltinBundleVersion: async () => '9000000',
+        currentBundleVersion: '9197881',
+      }),
+    ).resolves.toEqual({ eligible: false });
+
+    // Empty builtin bundle version on non-dev build -> fail closed.
+    await expect(
+      evaluateAndroidApkDirectFreshInstall({
+        ...defaultBuiltinBundleOptions,
+        getInstallationTime: async () => t1,
+        getLastUpdateTime: async () => t1,
+        isFirstLaunchFn: () => true,
+        getBuiltinBundleVersion: async () => '',
+        isDev: false,
+      }),
+    ).resolves.toEqual({ eligible: false });
+
+    // Residual .onekey_first_launch_reset marker (same-process reload / interrupted restart) -> fail closed.
+    await expect(
+      evaluateAndroidApkDirectFreshInstall({
+        ...defaultBuiltinBundleOptions,
+        getInstallationTime: async () => t1,
+        getLastUpdateTime: async () => t1,
+        isFirstLaunchFn: () => true,
+        hasFirstLaunchResetMarker: async () => true,
+      }),
+    ).resolves.toEqual({ eligible: false });
+
+    // BundleUpdate / RNFS read errors -> fail closed.
+    await expect(
+      evaluateAndroidApkDirectFreshInstall({
+        ...defaultBuiltinBundleOptions,
+        getInstallationTime: async () => t1,
+        getLastUpdateTime: async () => t1,
+        isFirstLaunchFn: () => true,
+        getActiveOtaBundlePath: async () => {
+          throw new OneKeyLocalError('bundle probe unavailable');
+        },
+      }),
+    ).resolves.toEqual({ eligible: false });
+
     // APK upgrade (lastUpdateTime > firstInstallTime)
     await expect(
       evaluateAndroidApkDirectFreshInstall({
+        ...defaultBuiltinBundleOptions,
         getInstallationTime: async () => t1,
         getLastUpdateTime: async () => t2,
         isFirstLaunchFn: () => true,
@@ -234,6 +305,7 @@ describe('evaluateAndroidApkDirectFreshInstall', () => {
     // APK upgrade with backward clock skew (lastUpdateTime < firstInstallTime)
     await expect(
       evaluateAndroidApkDirectFreshInstall({
+        ...defaultBuiltinBundleOptions,
         getInstallationTime: async () => t1,
         getLastUpdateTime: async () => t0,
         isFirstLaunchFn: () => true,
@@ -243,6 +315,7 @@ describe('evaluateAndroidApkDirectFreshInstall', () => {
     // Existing install receiving OTA (isFirstLaunch === false)
     await expect(
       evaluateAndroidApkDirectFreshInstall({
+        ...defaultBuiltinBundleOptions,
         getInstallationTime: async () => t1,
         getLastUpdateTime: async () => t1,
         isFirstLaunchFn: () => false,
@@ -252,6 +325,7 @@ describe('evaluateAndroidApkDirectFreshInstall', () => {
     // Legacy native host without native isFirstLaunch -> fail closed
     await expect(
       evaluateAndroidApkDirectFreshInstall({
+        ...defaultBuiltinBundleOptions,
         getInstallationTime: async () => t1,
         getLastUpdateTime: async () => t1,
         isFirstLaunchFn: () => {
@@ -263,6 +337,7 @@ describe('evaluateAndroidApkDirectFreshInstall', () => {
     // Store installer package guard
     await expect(
       evaluateAndroidApkDirectFreshInstall({
+        ...defaultBuiltinBundleOptions,
         getInstallationTime: async () => t1,
         getLastUpdateTime: async () => t1,
         isFirstLaunchFn: () => true,
@@ -272,6 +347,7 @@ describe('evaluateAndroidApkDirectFreshInstall', () => {
 
     await expect(
       evaluateAndroidApkDirectFreshInstall({
+        ...defaultBuiltinBundleOptions,
         getInstallationTime: async () => t1,
         getLastUpdateTime: async () => t1,
         isFirstLaunchFn: () => true,
@@ -330,7 +406,7 @@ describe('direct install attribution state machine', () => {
     // Repeated launches do not re-evaluate or re-send.
     const repeatSource = createSource({ channel: 'win' });
     await reportDirectInstallAttribution(repeatSource);
-    expect(repeatSource.consumePostResetSuppression).not.toHaveBeenCalled();
+    expect(repeatSource.hasPostResetSuppression).not.toHaveBeenCalled();
     expect(repeatSource.evaluateFreshInstall).not.toHaveBeenCalled();
     expect(repeatSource.sendReport).not.toHaveBeenCalled();
   });
@@ -385,7 +461,7 @@ describe('direct install attribution state machine', () => {
   it('suppresses attribution after app reset and never counts reset as a fresh install', async () => {
     const source = createSource({
       channel: 'macosARM',
-      consumePostResetSuppression: jest.fn(async () => true),
+      hasPostResetSuppression: jest.fn(async () => true),
     });
 
     await reportDirectInstallAttribution(source);
@@ -432,7 +508,7 @@ describe('direct install attribution state machine', () => {
     });
     await reportDirectInstallAttribution(maskedSource);
 
-    expect(maskedSource.consumePostResetSuppression).not.toHaveBeenCalled();
+    expect(maskedSource.hasPostResetSuppression).not.toHaveBeenCalled();
     expect(maskedSource.evaluateFreshInstall).not.toHaveBeenCalled();
     expect(maskedSource.sendReport).not.toHaveBeenCalled();
     expect(mockStorage.has(DIRECT_INSTALL_STORAGE_KEY)).toBe(false);
@@ -510,7 +586,7 @@ describe('direct install attribution state machine', () => {
 
     mockStorage.clear();
     const resetErrSource = createSource({
-      consumePostResetSuppression: async () => {
+      hasPostResetSuppression: async () => {
         throw new OneKeyLocalError('idb unavailable');
       },
     });
@@ -531,7 +607,7 @@ describe('direct install attribution state machine', () => {
   it('coalesces concurrent calls into a single in-flight delivery and ignores pending-only retry when storage is empty', async () => {
     const emptyRetrySource = createSource();
     await retryPendingDirectInstallAttribution(emptyRetrySource);
-    expect(emptyRetrySource.consumePostResetSuppression).not.toHaveBeenCalled();
+    expect(emptyRetrySource.hasPostResetSuppression).not.toHaveBeenCalled();
     expect(emptyRetrySource.evaluateFreshInstall).not.toHaveBeenCalled();
     expect(emptyRetrySource.sendReport).not.toHaveBeenCalled();
 

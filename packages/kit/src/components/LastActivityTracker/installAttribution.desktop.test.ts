@@ -13,7 +13,7 @@ const mockPlatformEnv = {
 
 const mockIsFirstLaunch = jest.fn(() => true);
 const mockGetLaunchTimes = jest.fn(async () => 1);
-const mockConsumePostResetSuppression = jest.fn(async () => false);
+const mockHasPostResetSuppression = jest.fn(async () => false);
 const mockReportDirect = jest.fn(
   async (_source: IDirectInstallAttributionSource) => {},
 );
@@ -35,8 +35,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   default: {
     serviceApp: {
       getLaunchTimes: mockGetLaunchTimes,
-      consumeInstallAttributionSuppressedAfterReset:
-        mockConsumePostResetSuppression,
+      hasInstallAttributionResetSuppression: mockHasPostResetSuppression,
     },
   },
 }));
@@ -85,8 +84,8 @@ describe('desktop direct install attribution entrypoint', () => {
     expect(mockReportDirect).toHaveBeenCalledTimes(1);
     const source = mockReportDirect.mock.calls[0][0];
     expect(source.channel).toBe('macosARM');
-    await expect(source.consumePostResetSuppression()).resolves.toBe(false);
-    expect(mockConsumePostResetSuppression).toHaveBeenCalledTimes(1);
+    await expect(source.hasPostResetSuppression()).resolves.toBe(false);
+    expect(mockHasPostResetSuppression).toHaveBeenCalledTimes(1);
     const evaluation = await source.evaluateFreshInstall();
     expect(evaluation.eligible).toBe(true);
     expect(mockIsFirstLaunch).toHaveBeenCalledTimes(1);

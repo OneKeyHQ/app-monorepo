@@ -51,7 +51,7 @@ export type IDirectInstallAttributionRecord =
 export interface IDirectInstallAttributionSource {
   channel: IDirectInstallChannel;
   evaluateFreshInstall: () => Promise<IDirectInstallFreshEvaluation>;
-  consumePostResetSuppression: () => Promise<boolean>;
+  hasPostResetSuppression: () => Promise<boolean>;
   now?: () => number;
   generateId?: () => string;
   isMasked?: () => boolean;
@@ -254,7 +254,7 @@ async function runDirectInstallAttribution(
 
   let suppressedAfterReset: boolean;
   try {
-    suppressedAfterReset = await source.consumePostResetSuppression();
+    suppressedAfterReset = await source.hasPostResetSuppression();
   } catch {
     // Fail closed if post-reset suppression state cannot be verified.
     return;
@@ -362,19 +362,33 @@ export async function evaluateDesktopDirectFreshInstall({
 /**
  * Evaluates Android direct APK fresh-install proof using:
  * 1. Installer package guard (rejects Google Play & Huawei AppGallery installers)
- * 2. `firstInstallTime === lastUpdateTime` from PackageManager (`expo-application`)
- * 3. Native `isFirstLaunch()` (fails closed on legacy native shells lacking the API)
+ * 2. Builtin-bundle proof (rejects active OTA bundles or bundle-version mismatch,
+ *    closing both OTA upgrades and pre-feature Android Reset App followed by OTA)
+ * 3. Residual `.onekey_first_launch_reset` marker guard (catches same-process
+ *    reloads or interrupted restarts before `Application.onCreate()` runs)
+ * 4. Native `isFirstLaunch()` (fails closed on legacy native shells lacking the API)
+ * 5. `firstInstallTime === lastUpdateTime` from PackageManager (`expo-application`)
  */
 export async function evaluateAndroidApkDirectFreshInstall({
   getInstallationTime,
   getLastUpdateTime,
   isFirstLaunchFn,
   getInstallerPackageName,
+  getActiveOtaBundlePath,
+  getBuiltinBundleVersion,
+  currentBundleVersion = platformEnv.bundleVersion,
+  hasFirstLaunchResetMarker,
+  isDev = Boolean(platformEnv.isDev),
 }: {
   getInstallationTime: () => Promise<Date>;
   getLastUpdateTime: () => Promise<Date>;
   isFirstLaunchFn: () => boolean;
   getInstallerPackageName?: () => string | undefined;
+  getActiveOtaBundlePath: () => Promise<string>;
+  getBuiltinBundleVersion: () => Promise<string>;
+  currentBundleVersion?: string;
+  hasFirstLaunchResetMarker: () => Promise<boolean>;
+  isDev?: boolean;
 }): Promise<IDirectInstallFreshEvaluation> {
   let installer: string | undefined;
   try {
@@ -383,6 +397,43 @@ export async function evaluateAndroidApkDirectFreshInstall({
     installer = undefined;
   }
   if (installer === 'playStore' || installer === 'huaweiAppGallery') {
+    return { eligible: false };
+  }
+
+  // Fail closed when an OTA bundle is active or builtin bundle proof cannot be
+  // established: a genuine fresh APK launch runs its builtin bundle, whereas an
+  // existing install (including one that ran a pre-feature Reset App) receiving
+  // this feature over OTA runs an active OTA bundle.
+  let activeOtaBundlePath: string;
+  let builtinBundleVersion: string;
+  let hasResetMarker: boolean;
+  try {
+    [activeOtaBundlePath, builtinBundleVersion, hasResetMarker] =
+      await Promise.all([
+        getActiveOtaBundlePath(),
+        getBuiltinBundleVersion(),
+        hasFirstLaunchResetMarker(),
+      ]);
+  } catch {
+    return { eligible: false };
+  }
+  if (hasResetMarker) {
+    return { eligible: false };
+  }
+  if (activeOtaBundlePath.trim().length > 0) {
+    return { eligible: false };
+  }
+  const normalizedBuiltinVersion = builtinBundleVersion.trim();
+  const normalizedCurrentVersion = (currentBundleVersion ?? '').trim();
+  if (!isDev && !normalizedBuiltinVersion) {
+    return { eligible: false };
+  }
+  if (
+    normalizedBuiltinVersion &&
+    normalizedBuiltinVersion !== '0' &&
+    normalizedCurrentVersion &&
+    normalizedCurrentVersion !== normalizedBuiltinVersion
+  ) {
     return { eligible: false };
   }
 

@@ -20,18 +20,19 @@ describe('native app reset state', () => {
     await expect(nativeState.getAppResetSummaryLog()).resolves.toBe('');
   });
 
-  it('stores and consumes one-shot install attribution reset suppression as a pure boolean', async () => {
+  it('persists durable boolean install attribution reset suppression until OS data removal', async () => {
     await expect(
-      nativeState.consumeInstallAttributionSuppressedAfterReset(),
+      nativeState.hasInstallAttributionResetSuppression(),
     ).resolves.toBe(false);
 
     await nativeState.markInstallAttributionSuppressedAfterReset();
 
+    // Durable across repeated checks (never deleted before OS uninstall).
     await expect(
-      nativeState.consumeInstallAttributionSuppressedAfterReset(),
+      nativeState.hasInstallAttributionResetSuppression(),
     ).resolves.toBe(true);
     await expect(
-      nativeState.consumeInstallAttributionSuppressedAfterReset(),
-    ).resolves.toBe(false);
+      nativeState.hasInstallAttributionResetSuppression(),
+    ).resolves.toBe(true);
   });
 });

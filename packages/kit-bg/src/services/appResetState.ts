@@ -14,6 +14,7 @@ const KEY = 'pending';
 const WALLET_CONNECT_RESET_GENERATION_KEY = 'wallet-connect-reset-generation';
 const WALLET_MIGRATION_BLOCK_KEY = 'wallet-migration-block';
 const PRIVACY_CLEANUP_KEY = 'privacy-chain-cleanup';
+const LAST_RESET_SUMMARY_KEY = 'last-reset-summary';
 const INSTALL_ATTRIBUTION_RESET_SUPPRESS_KEY =
   'suppress-install-attribution-after-reset';
 
@@ -200,9 +201,9 @@ export async function consumeAppRecoveryTestFault(
   });
 }
 
-// Pure boolean suppression flag (no identifiers, no timestamps) consumed once
-// on the next boot after an explicit app reset so reset is never miscounted
-// as a fresh installation.
+// Pure non-identifying boolean suppression flag (no identifiers, no timestamps)
+// persisted until OS removes app data so reset is never miscounted as a fresh
+// installation even across interrupted boots or failed storage writes.
 export async function markInstallAttributionSuppressedAfterReset(): Promise<void> {
   if (!globalThis.indexedDB) return;
   return withResetControl(async (db) => {
@@ -210,17 +211,39 @@ export async function markInstallAttributionSuppressedAfterReset(): Promise<void
   });
 }
 
-export async function consumeInstallAttributionSuppressedAfterReset(): Promise<boolean> {
-  if (!globalThis.indexedDB) return false;
+// Fail-closed, read-only boolean check for both current reset suppression and
+// pre-feature historical reset evidence (boolean key presence only — never
+// reads, copies, returns, or transmits any stored generation or marker value).
+export async function hasInstallAttributionResetSuppression(): Promise<boolean> {
+  if (!globalThis.indexedDB) {
+    throw new OneKeyLocalError('Reset control storage is unavailable');
+  }
   return withResetControl(async (db) => {
-    const tx = db.transaction(STORE, 'readwrite');
-    const suppressed =
-      (await tx.store.get(INSTALL_ATTRIBUTION_RESET_SUPPRESS_KEY)) === true;
-    if (suppressed) {
-      await tx.store.delete(INSTALL_ATTRIBUTION_RESET_SUPPRESS_KEY);
-    }
+    const tx = db.transaction(STORE, 'readonly');
+    const [
+      suppressed,
+      hasWalletConnectResetGeneration,
+      hasPendingMarker,
+      hasWalletMigrationBlock,
+      hasPrivacyCleanup,
+      hasResetSummary,
+    ] = await Promise.all([
+      tx.store.get(INSTALL_ATTRIBUTION_RESET_SUPPRESS_KEY),
+      tx.store.getKey(WALLET_CONNECT_RESET_GENERATION_KEY),
+      tx.store.getKey(KEY),
+      tx.store.getKey(WALLET_MIGRATION_BLOCK_KEY),
+      tx.store.getKey(PRIVACY_CLEANUP_KEY),
+      tx.store.getKey(LAST_RESET_SUMMARY_KEY),
+    ]);
     await tx.done;
-    return suppressed;
+    return (
+      suppressed === true ||
+      hasWalletConnectResetGeneration !== undefined ||
+      hasPendingMarker !== undefined ||
+      hasWalletMigrationBlock !== undefined ||
+      hasPrivacyCleanup !== undefined ||
+      hasResetSummary !== undefined
+    );
   });
 }
 

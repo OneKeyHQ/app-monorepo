@@ -90,20 +90,23 @@ export async function consumeAppRecoveryTestFault(
   return true;
 }
 
-// Pure boolean suppression flag (no identifiers, no timestamps) consumed once
-// on the next boot after an explicit app reset so reset is never miscounted
-// as a fresh installation.
+// Pure non-identifying boolean suppression flag (no identifiers, no timestamps)
+// persisted until OS uninstalls the app so reset is never miscounted as a fresh
+// installation even across interrupted boots or failed storage writes.
 export async function markInstallAttributionSuppressedAfterReset(): Promise<void> {
   getStore().set(INSTALL_ATTRIBUTION_RESET_SUPPRESS_KEY, true);
 }
 
-export async function consumeInstallAttributionSuppressedAfterReset(): Promise<boolean> {
+// Fail-closed, read-only boolean check for both current reset suppression and
+// residual reset-control keys (boolean presence only — never reads or returns
+// marker payloads; propagates storage errors so callers fail closed).
+export async function hasInstallAttributionResetSuppression(): Promise<boolean> {
   const control = getStore();
-  if (control.getBoolean(INSTALL_ATTRIBUTION_RESET_SUPPRESS_KEY) !== true) {
-    return false;
-  }
-  control.remove(INSTALL_ATTRIBUTION_RESET_SUPPRESS_KEY);
-  return true;
+  return (
+    control.getBoolean(INSTALL_ATTRIBUTION_RESET_SUPPRESS_KEY) === true ||
+    control.contains(KEY) ||
+    control.contains(PRIVACY_CLEANUP_KEY)
+  );
 }
 
 // Native reset diagnostics use the existing file logger.

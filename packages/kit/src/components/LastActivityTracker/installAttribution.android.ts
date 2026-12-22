@@ -1,9 +1,12 @@
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type { IDirectInstallAttributionSource } from '@onekeyhq/shared/src/modules/InstallAttribution/directInstall';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EInviteCodeAttributionSource } from '@onekeyhq/shared/src/referralCode/installReferrerUtils';
 
 import { captureInstallInviteCode } from './installInviteCodeCapture';
+
+const FIRST_LAUNCH_RESET_MARKER = '.onekey_first_launch_reset';
 
 type IGooglePlayAttributionModule =
   typeof import('@onekeyhq/shared/src/modules/InstallAttribution/googlePlay');
@@ -62,13 +65,21 @@ async function getDirectApkContext(): Promise<
   if (!isDirectApkMainRuntime()) {
     return undefined;
   }
-  const [directInstall, expoApplication, freshInstallDetector, deviceUtils] =
-    await Promise.all([
-      import('@onekeyhq/shared/src/modules/InstallAttribution/directInstall'),
-      import('expo-application'),
-      import('@onekeyhq/shared/src/utils/freshInstallDetector'),
-      import('@onekeyfe/react-native-device-utils'),
-    ]);
+  const [
+    directInstall,
+    expoApplication,
+    freshInstallDetector,
+    deviceUtils,
+    autoUpdate,
+    rnfsModule,
+  ] = await Promise.all([
+    import('@onekeyhq/shared/src/modules/InstallAttribution/directInstall'),
+    import('expo-application'),
+    import('@onekeyhq/shared/src/utils/freshInstallDetector'),
+    import('@onekeyfe/react-native-device-utils'),
+    import('@onekeyhq/shared/src/modules3rdParty/auto-update'),
+    import('@onekeyhq/shared/src/modules3rdParty/react-native-fs'),
+  ]);
   const channel = directInstall.resolveDirectInstallChannel();
   if (channel !== 'apk') {
     return undefined;
@@ -84,9 +95,23 @@ async function getDirectApkContext(): Promise<
           isFirstLaunchFn: freshInstallDetector.isFirstLaunch,
           getInstallerPackageName: () =>
             deviceUtils.ReactNativeDeviceUtils.getInstallerPackageName(),
+          getActiveOtaBundlePath: () =>
+            autoUpdate.BundleUpdate.getJsBundlePath(),
+          getBuiltinBundleVersion: () =>
+            autoUpdate.BundleUpdate.getBuiltinBundleVersion(),
+          currentBundleVersion: platformEnv.bundleVersion,
+          hasFirstLaunchResetMarker: async () => {
+            const rnfs = rnfsModule.default;
+            if (!rnfs?.DocumentDirectoryPath) {
+              throw new OneKeyLocalError('DocumentDirectoryPath unavailable');
+            }
+            return rnfs.exists(
+              `${rnfs.DocumentDirectoryPath}/${FIRST_LAUNCH_RESET_MARKER}`,
+            );
+          },
         }),
-      consumePostResetSuppression: () =>
-        backgroundApiProxy.serviceApp.consumeInstallAttributionSuppressedAfterReset(),
+      hasPostResetSuppression: () =>
+        backgroundApiProxy.serviceApp.hasInstallAttributionResetSuppression(),
     },
   };
 }
