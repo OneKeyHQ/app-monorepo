@@ -2236,6 +2236,9 @@ function archiveDesktopBase({
       'Live desktop OTA base archival requires a verified release approval record (.github/ota-base-approvals/v<appVersion>-desktop.json)',
     );
   }
+  let effectiveBuildNumber = String(
+    buildNumber || verifiedApproval?.buildNumber || '',
+  ).trim();
   let expectedRendererPackageSha256 = '';
   if (provenancePath) {
     if (
@@ -2269,13 +2272,14 @@ function archiveDesktopBase({
         `Desktop provenance sourceCommit mismatch: expected "${validCommit}", got "${provCommit}"`,
       );
     }
-    if (
-      buildNumber &&
-      String(prov?.buildNumber || '').trim() !== String(buildNumber).trim()
-    ) {
+    const provBuildNumber = String(prov?.buildNumber || '').trim();
+    if (effectiveBuildNumber && provBuildNumber !== effectiveBuildNumber) {
       throw new Error(
-        `Desktop provenance buildNumber mismatch: expected "${String(buildNumber).trim()}", got "${String(prov?.buildNumber || '').trim()}"`,
+        `Desktop provenance buildNumber mismatch: expected "${effectiveBuildNumber}", got "${provBuildNumber}"`,
       );
+    }
+    if (!effectiveBuildNumber && provBuildNumber) {
+      effectiveBuildNumber = provBuildNumber;
     }
     if (requireProtectedProvenance) {
       if (prov?.refProtected !== true) {
@@ -2342,7 +2346,7 @@ function archiveDesktopBase({
       platform: 'desktop',
       sourceCommit: validCommit,
       buildId: trimmedBuildId,
-      buildNumber: String(buildNumber || '').trim(),
+      buildNumber: effectiveBuildNumber,
       profile: OFFICIAL_DESKTOP_PROFILE,
       packageSha256,
     });

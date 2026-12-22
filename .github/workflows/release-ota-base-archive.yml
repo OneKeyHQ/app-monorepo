@@ -431,7 +431,7 @@ jobs:
               process.stdout.write(JSON.stringify([target]));
             ')"
             echo "has_targets=true" >> "$GITHUB_OUTPUT"
-            echo "targets=${TARGETS_JSON}" >> "$GITHUB_OUTPUT"
+            printf 'targets<<OTA_TARGETS_EOF\n%s\nOTA_TARGETS_EOF\n' "$TARGETS_JSON" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -480,7 +480,7 @@ jobs:
           echo "Resolved ${TARGET_COUNT} official OTA base approval target(s) from push ${PUSH_AFTER}: ${TARGETS_JSON}"
           if [ "$TARGET_COUNT" -gt 0 ]; then
             echo "has_targets=true" >> "$GITHUB_OUTPUT"
-            echo "targets=${TARGETS_JSON}" >> "$GITHUB_OUTPUT"
+            printf 'targets<<OTA_TARGETS_EOF\n%s\nOTA_TARGETS_EOF\n' "$TARGETS_JSON" >> "$GITHUB_OUTPUT"
           else
             echo "has_targets=false" >> "$GITHUB_OUTPUT"
             echo "targets=[]" >> "$GITHUB_OUTPUT"

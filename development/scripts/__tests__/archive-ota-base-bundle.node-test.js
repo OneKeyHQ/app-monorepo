@@ -2307,12 +2307,17 @@ test('desktop approval records and resolveApprovalTargets validate all 3 platfor
       rendererDir,
       sourceCommit: VALID_COMMIT,
       buildId: 'gh-run-987654321',
-      buildNumber: '2026122201',
+      // Intentionally omit optional buildNumber to verify it inherits from verifiedApproval.buildNumber.
       approvalRecordPath: desktopApprovalPath,
       requireApprovalRecord: true,
       dryRun: true,
     });
     assert.equal(desktopOk.dryRun, true);
+    assert.equal(
+      desktopOk.buildNumber,
+      '2026122201',
+      'desktop archive must inherit buildNumber from reviewed approval record when optional input is blank',
+    );
     assert.equal(
       validateDesktopReleaseApprovalRecord(desktopRecord, {
         appVersion: '6.9.0',
@@ -2512,11 +2517,14 @@ test('release-ota-base-archive resolve-targets YAML script resolves 3-platform m
     const okShallow = runResolve(shallowDir, {});
     assert.equal(okShallow.status, 0, okShallow.stderr);
     assert.match(okShallow.outText, /has_targets=true/);
-    const targetsLine = okShallow.outText
-      .split('\n')
-      .find((l) => l.startsWith('targets='));
-    assert.ok(targetsLine);
-    const parsedTargets = JSON.parse(targetsLine.slice('targets='.length));
+    const heredocMatch = okShallow.outText.match(
+      /targets<<OTA_TARGETS_EOF\n([\s\S]*?)\nOTA_TARGETS_EOF/,
+    );
+    assert.ok(
+      heredocMatch,
+      `resolve-targets must emit multiline-safe heredoc output, got:\n${okShallow.outText}`,
+    );
+    const parsedTargets = JSON.parse(heredocMatch[1]);
     assert.deepEqual(
       parsedTargets.map((t) => `${t.app_version}:${t.platform}`),
       ['6.9.0:android', '6.9.0:desktop', '6.9.0:ios'],

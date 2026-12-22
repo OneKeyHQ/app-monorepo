@@ -234,7 +234,23 @@ function createGhClient(execFileSyncImpl) {
     return Array.isArray(list) ? list : [];
   };
 
-  return { api, getFileAtRef, getBranchRef, listOpenPrs };
+  const listOpenPrsForPrefix = (repo, branchPrefix, baseBranch) => {
+    const baseParam = encodeURIComponent(baseBranch);
+    const list = api(
+      `repos/${repo}/pulls?state=open&base=${baseParam}&per_page=100`,
+    );
+    if (!Array.isArray(list)) return [];
+    return list.filter((pr) => {
+      const headRef = String(pr?.head?.ref || '');
+      const headRepo = String(pr?.head?.repo?.full_name || repo);
+      return (
+        headRepo.toLowerCase() === repo.toLowerCase() &&
+        (headRef === branchPrefix || headRef.startsWith(`${branchPrefix}-`))
+      );
+    });
+  };
+
+  return { api, getFileAtRef, getBranchRef, listOpenPrs, listOpenPrsForPrefix };
 }
 
 function syncPinnedManifestPr({
@@ -274,10 +290,11 @@ function syncPinnedManifestPr({
   if (!PINNED_MANIFEST_PATH_RE.test(recordPath)) {
     throw new Error(`Unsafe pinned manifest path: ${recordPath}`);
   }
-  const headBranch = getPinPrBranchName({
+  const defaultHeadBranch = getPinPrBranchName({
     appVersion: validated.appVersion,
     platform: validated.platform,
   });
+  let headBranch = defaultHeadBranch;
 
   // 0. If bound to a live approval record on a protected branch, confirm the approval
   //    has not been superseded or deleted (e.g. stale rerun of A after B landed).
@@ -353,10 +370,18 @@ function syncPinnedManifestPr({
     };
   }
 
-  // 2. Inspect existing deterministic head branch and open PR(s).
-  const existingHead = gh.getBranchRef(expectedRepo, headBranch);
-  const existingPrs = gh.listOpenPrs(expectedRepo, headBranch, normalizedBase);
-  const existingPr = existingPrs[0] || null;
+  // 2. Inspect open PR(s) for this target (including replacement suffix branches
+  //    created after a prior squash-merge) and inspect the selected head branch.
+  const openTargetPrs = gh.listOpenPrsForPrefix(
+    expectedRepo,
+    defaultHeadBranch,
+    normalizedBase,
+  );
+  const existingPr = openTargetPrs[0] || null;
+  if (existingPr?.head?.ref) {
+    headBranch = String(existingPr.head.ref);
+  }
+  let existingHead = gh.getBranchRef(expectedRepo, headBranch);
 
   const ensureOpenPr = (commitSha, mutatedBranch) => {
     if (existingPr) {
@@ -470,7 +495,8 @@ function syncPinnedManifestPr({
     if (
       headFile.exists &&
       headFile.content === recordContent &&
-      isSingleTargetFile
+      isSingleTargetFile &&
+      (!baseFile.exists || existingPr)
     ) {
       // Branch already has the exact target record and touches ONLY recordPath.
       // Avoid pushing a new commit so any in-progress human CODEOWNERS review is preserved.
@@ -486,6 +512,59 @@ function syncPinnedManifestPr({
       throw new Error(
         `Refusing to update existing branch "${headBranch}": branch contains non-automated or out-of-scope changes (files=[${changedFiles.join(', ')}], commits=${commitMessages.length}). Preserve or delete "${headBranch}" manually before retrying.`,
       );
+    }
+
+    // After a prior pin PR is squash-merged into `x` and its branch is retained,
+    // `headBranch` is diverged from `x` while `x` already carries `recordPath`.
+    // Parenting a replacement on that stale branch causes an add/add merge conflict.
+    // Instead, leave the retained branch untouched and open the replacement PR from
+    // a fresh branch based directly on current `x`.
+    if (
+      !existingPr &&
+      !existingIsEmptyAncestor &&
+      baseFile.exists &&
+      headCompare?.status === 'diverged'
+    ) {
+      const shortDigestHex = validated.manifestDigest
+        .slice('sha256:'.length, 'sha256:'.length + 8)
+        .toLowerCase();
+      headBranch = `${defaultHeadBranch}-${shortDigestHex}`;
+      existingHead = gh.getBranchRef(expectedRepo, headBranch);
+      if (existingHead.exists) {
+        const replacementCompare = gh.api(
+          `repos/${expectedRepo}/compare/${encodeURIComponent(normalizedBase)}...${existingHead.sha}`,
+          {
+            jq: '{status: .status, total_commits: .total_commits, files: [.files[].filename], commitMessages: [.commits[].commit.message]}',
+          },
+        );
+        const repFiles = Array.isArray(replacementCompare?.files)
+          ? replacementCompare.files
+          : [];
+        const repMessages = Array.isArray(replacementCompare?.commitMessages)
+          ? replacementCompare.commitMessages
+          : [];
+        const repSingle = repFiles.length === 1 && repFiles[0] === recordPath;
+        const repManaged =
+          repMessages.length > 0 &&
+          repMessages.every((msg) =>
+            String(msg || '')
+              .trim()
+              .startsWith(managedPrefix),
+          );
+        const repFile = gh.getFileAtRef(
+          expectedRepo,
+          recordPath,
+          existingHead.sha,
+        );
+        if (repFile.exists && repFile.content === recordContent && repSingle) {
+          return ensureOpenPr(existingHead.sha, false);
+        }
+        if (!repSingle || !repManaged) {
+          throw new Error(
+            `Refusing to update existing replacement branch "${headBranch}": branch contains non-automated or out-of-scope changes.`,
+          );
+        }
+      }
     }
   }
 

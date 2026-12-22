@@ -274,7 +274,7 @@ function createRealGitGhSimulator(tmpDir, { hooks = {} } = {}) {
       const matched = openPrs.filter(
         (pr) =>
           pr.state === 'open' &&
-          `OneKeyHQ:${pr.head}` === headFilter &&
+          (!headFilter || `OneKeyHQ:${pr.head.ref}` === headFilter) &&
           pr.base === baseFilter,
       );
       return JSON.stringify(matched);
@@ -282,7 +282,9 @@ function createRealGitGhSimulator(tmpDir, { hooks = {} } = {}) {
     if (sub === 'pulls' && method === 'POST') {
       const dup = openPrs.find(
         (pr) =>
-          pr.state === 'open' && pr.head === body.head && pr.base === body.base,
+          pr.state === 'open' &&
+          pr.head.ref === body.head &&
+          pr.base === body.base,
       );
       if (dup) {
         throw makeGhError(422, 'A pull request already exists');
@@ -293,7 +295,7 @@ function createRealGitGhSimulator(tmpDir, { hooks = {} } = {}) {
         state: 'open',
         title: body.title,
         body: body.body,
-        head: body.head,
+        head: { ref: body.head, repo: { full_name: 'OneKeyHQ/app-monorepo' } },
         base: body.base,
         html_url: `https://github.com/OneKeyHQ/app-monorepo/pull/${num}`,
       };
@@ -732,4 +734,91 @@ test('syncPinnedManifestPr emits diagnostic warning to stderr if temporary stagi
     } finally {
       console.warn = origWarn;
     }
+  }));
+
+test('replacement pin after squash-merge with retained branch creates conflict-free branch from current x and reuses open replacement PR without duplicates', () =>
+  withTempDir((tmpDir) => {
+    const sim = createRealGitGhSimulator(tmpDir);
+    const recordA = makePinnedRecord({
+      manifestDigest: `sha256:${'a'.repeat(64)}`,
+      buildId: 'eas-ios-squash-A',
+    });
+
+    // 1. First pin A opens PR #101 on ota-base-manifest/v6.9.0-ios.
+    const rA = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: recordA,
+      randomSuffix: '111111111111',
+      execFileSyncImpl: sim.execFileSyncImpl,
+    });
+    assert.equal(rA.status, 'pr_created');
+    assert.equal(rA.prNumber, 101);
+    const retainedShaA = sim.git([
+      'rev-parse',
+      'refs/heads/ota-base-manifest/v6.9.0-ios',
+    ]);
+
+    // 2. Simulate GitHub squash-merge of PR #101 onto x while RETAINING branch ota-base-manifest/v6.9.0-ios.
+    sim.commitFilesOnBranch(
+      'x',
+      {
+        '.github/ota-base-manifests/v6.9.0-ios.json': `${JSON.stringify(recordA, null, 2)}\n`,
+      },
+      'chore(ota): pin ios v6.9.0 base manifest (#101)',
+    );
+    sim.openPrs[0].state = 'closed';
+
+    // 3. Replacement build B arrives -> must NOT parent on retained diverged branch (would cause add/add conflict).
+    //    Must branch cleanly from current x onto ota-base-manifest/v6.9.0-ios-bbbbbbbb and merge conflict-free!
+    const recordB = makePinnedRecord({
+      manifestDigest: `sha256:${'b'.repeat(64)}`,
+      buildId: 'eas-ios-squash-B',
+    });
+    const rB = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: recordB,
+      randomSuffix: '222222222222',
+      execFileSyncImpl: sim.execFileSyncImpl,
+    });
+    assert.equal(rB.status, 'pr_created');
+    assert.equal(rB.prNumber, 102);
+    assert.equal(rB.headBranch, 'ota-base-manifest/v6.9.0-ios-bbbbbbbb');
+    // Retained original branch is preserved untouched.
+    assert.equal(
+      sim.git(['rev-parse', 'refs/heads/ota-base-manifest/v6.9.0-ios']),
+      retainedShaA,
+    );
+    // Verify with REAL git merge that merging replacement PR #102 into x has ZERO merge conflicts!
+    sim.git(['checkout', 'x']);
+    sim.git([
+      'merge',
+      '--no-commit',
+      '--no-ff',
+      'ota-base-manifest/v6.9.0-ios-bbbbbbbb',
+    ]);
+    sim.git(['merge', '--abort']);
+
+    // 4. Retrying B while PR #102 is open reuses PR #102 (no duplicate PR!).
+    const rBRetry = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: recordB,
+      execFileSyncImpl: sim.execFileSyncImpl,
+    });
+    assert.equal(rBRetry.status, 'pr_already_up_to_date');
+    assert.equal(rBRetry.prNumber, 102);
+
+    // 5. Re-issue C while PR #102 is open fast-forward updates PR #102 in place (still only 1 open PR!).
+    const recordC = makePinnedRecord({
+      manifestDigest: `sha256:${'c'.repeat(64)}`,
+      buildId: 'eas-ios-squash-C',
+    });
+    const rC = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: recordC,
+      randomSuffix: '333333333333',
+      execFileSyncImpl: sim.execFileSyncImpl,
+    });
+    assert.equal(rC.status, 'pr_updated');
+    assert.equal(rC.prNumber, 102);
+    assert.equal(sim.openPrs.filter((p) => p.state === 'open').length, 1);
   }));
