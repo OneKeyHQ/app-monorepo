@@ -661,6 +661,8 @@ describe('TradingViewNative liquidation map scene', () => {
       expect(clear(marks, [rect(20, 200)])).toEqual([206, 38]);
       expect(clear(marks, [rect(20, 230)], buckets.slice(0, 2))).toEqual([38]);
       expect(clear([rect(24, 200)])).toEqual([206, 27]);
+      // The other corner is not free either while that side has no total.
+      expect(clear([rect(24, 200)], [], buckets.slice(0, 2))).toEqual([27]);
     });
 
     it('leaves out ranges already traded through', () => {

@@ -2272,7 +2272,14 @@ export function buildTradingViewNativeChartScene({
       return rects;
     },
     lines: chartComponentCommandLayers.lineRects,
-    marks: [...liquidationMapTotalMarks, ...tradeMarkRects],
+    marks: [
+      ...liquidationMapTotalMarks,
+      ...tradeMarkRects,
+      // The labels of lines. A line itself leaves a total readable.
+      ...chartComponentCommandLayers.hitRegions.flatMap(({ isLine, rect }) =>
+        isLine ? [] : [rect],
+      ),
+    ],
     totals: liquidationMap.plotTotals,
   });
 
