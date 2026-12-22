@@ -31,7 +31,6 @@ import {
   marketPerpsResolutionAtom,
   marketV2StorageReadyAtom,
   marketWatchListV2Atom,
-  marketWatchListV2HydrationAtom,
   marketWatchListV2RefreshRequestIdAtom,
   networkIdAtom,
   perpsInfoAtom,
@@ -768,84 +767,35 @@ class ContextJotaiActionsMarketV2 extends ContextJotaiActionsBase {
   });
 
   // ------------------------------------------------------------
-  refreshWatchListV2 = contextAtomMethod(
-    async (
-      get,
-      set,
-      options?: {
-        reuseInFlightInitialRead?: boolean;
-      },
-    ) => {
-      const reuseInFlightInitialRead = Boolean(
-        options?.reuseInFlightInitialRead,
-      );
-      while (watchOps.size) {
-        if (get(marketV2StorageReadyAtom())) {
-          return;
-        }
-        await watchQueue;
-      }
-      const currentRequestId = get(marketWatchListV2RefreshRequestIdAtom());
-      const hydration = get(marketWatchListV2HydrationAtom());
+  refreshWatchListV2 = contextAtomMethod(async (get, set) => {
+    if (watchOps.size) {
+      return;
+    }
+    const requestId = get(marketWatchListV2RefreshRequestIdAtom()) + 1;
+    set(marketWatchListV2RefreshRequestIdAtom(), requestId);
+    let data;
+    try {
+      data = await backgroundApiProxy.serviceMarketV2.getMarketWatchListV2();
+    } catch (error) {
       if (
-        reuseInFlightInitialRead &&
         !get(marketV2StorageReadyAtom()) &&
-        hydration.inFlight &&
-        hydration.inFlight.requestId === currentRequestId
+        get(marketWatchListV2RefreshRequestIdAtom()) === requestId
       ) {
-        await hydration.inFlight.promise;
-        return;
-      }
-      const requestId = currentRequestId + 1;
-      set(marketWatchListV2RefreshRequestIdAtom(), requestId);
-      const promise = backgroundApiProxy.serviceMarketV2.getMarketWatchListV2();
-      set(marketWatchListV2HydrationAtom(), {
-        ...get(marketWatchListV2HydrationAtom()),
-        inFlight: { requestId, promise },
-      });
-      let data;
-      try {
-        data = await promise;
-      } catch (error) {
-        if (
-          !get(marketV2StorageReadyAtom()) &&
-          get(marketWatchListV2RefreshRequestIdAtom()) === requestId
-        ) {
-          set(marketV2StorageReadyAtom(), true);
-        }
-        throw error;
-      } finally {
-        const latestHydration = get(marketWatchListV2HydrationAtom());
-        if (latestHydration.inFlight?.promise === promise) {
-          set(marketWatchListV2HydrationAtom(), {
-            ...latestHydration,
-            inFlight: null,
-          });
-        }
-      }
-      if (watchOps.size) {
-        if (!get(marketV2StorageReadyAtom())) {
-          await watchQueue;
-          await this.refreshWatchListV2.call(set, options);
-        }
-        return;
-      }
-      if (get(marketWatchListV2RefreshRequestIdAtom()) !== requestId) {
-        return;
-      }
-      this.flushWatchListV2Atom.call(set, data.data);
-      const latestHydration = get(marketWatchListV2HydrationAtom());
-      if (latestHydration.needsResyncOnMount) {
-        set(marketWatchListV2HydrationAtom(), {
-          ...latestHydration,
-          needsResyncOnMount: false,
-        });
-      }
-      if (!get(marketV2StorageReadyAtom())) {
         set(marketV2StorageReadyAtom(), true);
       }
-    },
-  );
+      throw error;
+    }
+    if (
+      watchOps.size ||
+      get(marketWatchListV2RefreshRequestIdAtom()) !== requestId
+    ) {
+      return;
+    }
+    this.flushWatchListV2Atom.call(set, data.data);
+    if (!get(marketV2StorageReadyAtom())) {
+      set(marketV2StorageReadyAtom(), true);
+    }
+  });
 
   isInWatchListV2 = contextAtomMethod(
     (get, _set, chainId: string, contractAddress: string) => {

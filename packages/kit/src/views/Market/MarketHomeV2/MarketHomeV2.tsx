@@ -40,7 +40,8 @@ import {
 } from '../../../components/TabPageHeader/headerLayout';
 import { LegacyUniversalSearchInput } from '../../../components/TabPageHeader/LegacyUniversalSearchInput';
 import {
-  useMarketV2StorageReadyAtom,
+  useMarketWatchListV2MountedAtom,
+  useRefreshWatchListV2OnEvents,
   useWatchListV2Actions,
 } from '../../../states/jotai/contexts/marketV2';
 import { useMarketBasicConfig } from '../hooks';
@@ -77,26 +78,32 @@ import type { ILiquidityFilter, IMarketCategoryItem } from './types';
 markMarketPerf('market-home-module-eval');
 preloadMarketHomeTokenListSeed();
 
+function MarketWatchListFallbackSync() {
+  const actions = useWatchListV2Actions();
+  useRefreshWatchListV2OnEvents(actions);
+  return null;
+}
+
 function useRefreshWatchListV2OnFocus(
   isFocused: boolean,
-  shouldEnsureWatchlistReady = false,
+  isWatchlistReady: boolean,
 ) {
   const actions = useWatchListV2Actions();
-  const shouldRefresh = isFocused || shouldEnsureWatchlistReady;
-  const shouldReuseInFlightInitialReadRef = useRef(shouldEnsureWatchlistReady);
-  shouldReuseInFlightInitialReadRef.current = shouldEnsureWatchlistReady;
+  const isWatchlistReadyRef = useRef(isWatchlistReady);
+  isWatchlistReadyRef.current = isWatchlistReady;
 
   useEffect(() => {
-    if (shouldRefresh) {
-      void Promise.resolve(
-        actions.current.refreshWatchListV2(
-          shouldReuseInFlightInitialReadRef.current
-            ? { reuseInFlightInitialRead: true }
-            : undefined,
-        ),
-      ).catch(() => undefined);
+    // Initial hydration is owned by marketWatchListV2Atom's onMount; skip the
+    // redundant focus read until storage has mounted once.
+    if (!isFocused || !isWatchlistReadyRef.current) {
+      return;
     }
-  }, [actions, shouldRefresh]);
+    void Promise.resolve(actions.current.refreshWatchListV2()).catch(
+      (error) => {
+        console.error('Failed to refresh watchlist data:', error);
+      },
+    );
+  }, [actions, isFocused]);
 }
 
 const useMarketHomeLayoutProps = () => {
@@ -131,7 +138,7 @@ const useMarketHomeLayoutProps = () => {
     { tab: selectedMarketTab, selectedSpotCategory, spotCategoryToSelect },
     setMarketSelectedTab,
   ] = useMarketSelectedTabAtom();
-  const [isWatchlistStorageReady] = useMarketV2StorageReadyAtom();
+  const [isWatchlistStorageReady] = useMarketWatchListV2MountedAtom();
 
   // Track market entry analytics
   useMarketHomePageEnterAnalytics();
@@ -382,12 +389,14 @@ const useMarketHomeLayoutProps = () => {
     () => ({
       md,
       layoutProps,
+      isWatchlistStorageReady,
       shouldWaitForSpotCategoryReady,
       shouldWaitForWatchlistReady,
     }),
     [
       md,
       layoutProps,
+      isWatchlistStorageReady,
       shouldWaitForSpotCategoryReady,
       shouldWaitForWatchlistReady,
     ],
@@ -435,19 +444,24 @@ function MarketHomeLayoutContent({
   const {
     md,
     layoutProps,
+    isWatchlistStorageReady,
     shouldWaitForSpotCategoryReady,
     shouldWaitForWatchlistReady,
   } = useMarketHomeLayoutProps();
   const isFocused = useRouteIsFocused();
-  useRefreshWatchListV2OnFocus(isFocused, shouldWaitForWatchlistReady);
+  useRefreshWatchListV2OnFocus(isFocused, isWatchlistStorageReady);
+  const hasRenderedLayoutRef = useRef(false);
+  const shouldGateInitialWatchlist =
+    !hasRenderedLayoutRef.current && shouldWaitForWatchlistReady;
 
   if (
     shouldWaitForSpotCategoryReady ||
-    shouldWaitForWatchlistReady ||
+    shouldGateInitialWatchlist ||
     (platformEnv.isNative && isBannerPending)
   ) {
     return (
       <LazyPageContainer eager={platformEnv.isWeb}>
+        <MarketWatchListFallbackSync />
         {md || platformEnv.isNative ? (
           <YStack flex={1}>
             {searchHeader}
@@ -457,6 +471,7 @@ function MarketHomeLayoutContent({
       </LazyPageContainer>
     );
   }
+  hasRenderedLayoutRef.current = true;
 
   return (
     <LazyPageContainer eager={platformEnv.isWeb}>
@@ -624,22 +639,28 @@ function BaseMarketHomeWithProvider({
 }) {
   const {
     layoutProps,
+    isWatchlistStorageReady,
     shouldWaitForSpotCategoryReady,
     shouldWaitForWatchlistReady,
   } = useMarketHomeLayoutProps();
-  useRefreshWatchListV2OnFocus(isFocused, shouldWaitForWatchlistReady);
+  useRefreshWatchListV2OnFocus(isFocused, isWatchlistStorageReady);
   const { isLoading: isBannerPending } = useMarketBannerState();
+  const hasRenderedLayoutRef = useRef(false);
+  const shouldGateInitialWatchlist =
+    !hasRenderedLayoutRef.current && shouldWaitForWatchlistReady;
   if (
     shouldWaitForSpotCategoryReady ||
-    shouldWaitForWatchlistReady ||
+    shouldGateInitialWatchlist ||
     (platformEnv.isNative && isBannerPending)
   ) {
     return platformEnv.isNative ? (
       <YStack flex={1}>
+        <MarketWatchListFallbackSync />
         <MarketHomeLoadingFallback />
       </YStack>
     ) : null;
   }
+  hasRenderedLayoutRef.current = true;
   // In nested outer pagers (Discovery: Market/Earn/Browser), keep Market mounted
   // and let Freeze control inactive-page performance. Unmounting here causes
   // visible flashes when the outer pager finishes settling.

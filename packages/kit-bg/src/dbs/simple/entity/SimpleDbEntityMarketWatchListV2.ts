@@ -67,7 +67,7 @@ export class SimpleDbEntityMarketWatchListV2 extends SimpleDbEntityBase<IMarketW
         this.getRawData(),
         this.listingDb.getRawData(),
       ]);
-      const migrated = await this.migrateListings(rawLegacy);
+      const migrated = await this.migrateListings(rawLegacy ?? null);
       const [legacy, listings] = migrated
         ? await Promise.all([this.getRawData(), this.listingDb.getRawData()])
         : [rawLegacy, initialListings];

@@ -24,6 +24,7 @@ let mockRootRoutersLength = 1;
 let mockRouteName: string = ETabMarketRoutes.TabMarket;
 const mockSetSelection = jest.fn();
 const mockActions = { current: { refreshWatchListV2: jest.fn() } };
+const mockUseRefreshWatchListV2OnEvents = jest.fn();
 let mockWindowControlsOffset = 0;
 let mockLayoutProps:
   | {
@@ -148,7 +149,10 @@ jest.mock(
   }),
 );
 jest.mock('../../../states/jotai/contexts/marketV2', () => ({
-  useMarketV2StorageReadyAtom: () => [mockWatchlistStorageReady],
+  useMarketWatchListV2MountedAtom: () => [mockWatchlistStorageReady],
+  useRefreshWatchListV2OnEvents: (...args: unknown[]) => {
+    mockUseRefreshWatchListV2OnEvents(...args);
+  },
   useWatchListV2Actions: () => mockActions,
 }));
 jest.mock('../hooks', () => ({
@@ -218,6 +222,7 @@ beforeEach(() => {
   mockRouteName = ETabMarketRoutes.TabMarket;
   mockWindowControlsOffset = 0;
   mockActions.current.refreshWatchListV2.mockClear();
+  mockUseRefreshWatchListV2OnEvents.mockClear();
 });
 
 it.each([false, true])(
@@ -384,7 +389,7 @@ it('keeps the native search row pinned beside the window controls', () => {
   expect(mockLayoutProps?.searchHeader).toBeUndefined();
 });
 
-it('keeps the native loading fallback on Watchlist tab until watchlist storage is ready', () => {
+it('keeps the native loading fallback on Watchlist tab until watchlist storage is ready without duplicate startup reads', () => {
   mockBannerLoading = false;
   mockCategoryLoading = false;
   mockSelectedMarketTab = 'watchlist';
@@ -393,26 +398,37 @@ it('keeps the native loading fallback on Watchlist tab until watchlist storage i
   const screen = render(<MarketHomeV2 />);
   expect(screen.getByTestId('loading')).toBeTruthy();
   expect(screen.queryByTestId('pager')).toBeNull();
-  expect(mockActions.current.refreshWatchListV2).toHaveBeenCalledTimes(1);
-  expect(mockActions.current.refreshWatchListV2).toHaveBeenCalledWith({
-    reuseInFlightInitialRead: true,
-  });
+  // Keeps event invalidation active while fallback is rendered.
+  expect(mockUseRefreshWatchListV2OnEvents).toHaveBeenCalledTimes(1);
+  // Initial hydration is owned by marketWatchListV2Atom's onMount.
+  expect(mockActions.current.refreshWatchListV2).not.toHaveBeenCalled();
 
   mockWatchlistStorageReady = true;
   screen.rerender(<MarketHomeV2 />);
   expect(screen.queryByTestId('loading')).toBeNull();
   expect(screen.getByTestId('pager')).toBeTruthy();
   // Flipping storage readiness while still focused must not fire a second read.
+  expect(mockActions.current.refreshWatchListV2).not.toHaveBeenCalled();
+
+  mockIsFocused = false;
+  screen.rerender(<MarketHomeV2 />);
+  mockIsFocused = true;
+  screen.rerender(<MarketHomeV2 />);
   expect(mockActions.current.refreshWatchListV2).toHaveBeenCalledTimes(1);
 });
 
-it('does not block non-Watchlist native tabs while watchlist storage is still hydrating', () => {
+it('does not block non-Watchlist native tabs or unmount the layout when switching to Watchlist before storage is ready', () => {
   mockBannerLoading = false;
   mockCategoryLoading = false;
   mockSelectedMarketTab = 'trending';
   mockWatchlistStorageReady = false;
 
   const screen = render(<MarketHomeV2 />);
+  expect(screen.queryByTestId('loading')).toBeNull();
+  expect(screen.getByTestId('pager')).toBeTruthy();
+
+  mockSelectedMarketTab = 'watchlist';
+  screen.rerender(<MarketHomeV2 />);
   expect(screen.queryByTestId('loading')).toBeNull();
   expect(screen.getByTestId('pager')).toBeTruthy();
 });

@@ -45,20 +45,6 @@ export const {
 export const { atom: marketWatchListV2RefreshRequestIdAtom } =
   contextAtom<number>(0);
 
-export interface IMarketWatchListV2HydrationState {
-  inFlight: {
-    requestId: number;
-    promise: Promise<IMarketWatchListDataV2>;
-  } | null;
-  needsResyncOnMount: boolean;
-}
-
-export const { atom: marketWatchListV2HydrationAtom } =
-  contextAtom<IMarketWatchListV2HydrationState>({
-    inFlight: null,
-    needsResyncOnMount: false,
-  });
-
 // Token Detail Atoms
 export const { atom: tokenDetailAtom, use: useTokenDetailAtom } = contextAtom<
   IMarketTokenDetail | undefined
@@ -199,7 +185,6 @@ export const { atom: swapAnalyticsAtom, use: useSwapAnalyticsAtom } =
   contextAtom<ISwapAnalyticsState>(initialSwapAnalyticsState);
 
 const INIT = Symbol('INIT');
-const UNMOUNT = Symbol('UNMOUNT');
 export const marketWatchListV2Atom = memoizee(() =>
   atom(
     (get) => ({
@@ -207,54 +192,10 @@ export const marketWatchListV2Atom = memoizee(() =>
       isMounted: get(marketV2StorageReadyAtom()),
     }),
     (get, set, arg: any) => {
-      if (arg === UNMOUNT) {
-        const hydration = get(marketWatchListV2HydrationAtom());
-        if (!hydration.needsResyncOnMount) {
-          set(marketWatchListV2HydrationAtom(), {
-            ...hydration,
-            needsResyncOnMount: true,
-          });
-        }
-        return;
-      }
       if (arg === INIT) {
-        const hydration = get(marketWatchListV2HydrationAtom());
-        const isReady = get(marketV2StorageReadyAtom());
-        if (isReady && !hydration.needsResyncOnMount) {
-          return;
-        }
-        const currentRequestId = get(marketWatchListV2RefreshRequestIdAtom());
-        if (
-          hydration.inFlight &&
-          hydration.inFlight.requestId === currentRequestId
-        ) {
-          if (hydration.needsResyncOnMount) {
-            set(marketWatchListV2HydrationAtom(), {
-              ...hydration,
-              needsResyncOnMount: false,
-            });
-          }
-          void hydration.inFlight.promise.catch(() => {
-            if (
-              !get(marketV2StorageReadyAtom()) &&
-              get(marketWatchListV2RefreshRequestIdAtom()) === currentRequestId
-            ) {
-              set(marketV2StorageReadyAtom(), true);
-            }
-          });
-          return;
-        }
-        const requestId = isReady ? currentRequestId + 1 : currentRequestId;
-        if (requestId !== currentRequestId) {
-          set(marketWatchListV2RefreshRequestIdAtom(), requestId);
-        }
-        const promise =
-          backgroundApiProxy.serviceMarketV2.getMarketWatchListV2();
-        set(marketWatchListV2HydrationAtom(), {
-          inFlight: { requestId, promise },
-          needsResyncOnMount: false,
-        });
-        void promise
+        const requestId = get(marketWatchListV2RefreshRequestIdAtom());
+        void backgroundApiProxy.serviceMarketV2
+          .getMarketWatchListV2()
           .then((data) => {
             if (get(marketWatchListV2RefreshRequestIdAtom()) === requestId) {
               set(basicMarketWatchListV2Atom(), data);
@@ -272,15 +213,6 @@ export const marketWatchListV2Atom = memoizee(() =>
             ) {
               set(marketV2StorageReadyAtom(), true);
             }
-          })
-          .finally(() => {
-            const latestHydration = get(marketWatchListV2HydrationAtom());
-            if (latestHydration.inFlight?.promise === promise) {
-              set(marketWatchListV2HydrationAtom(), {
-                ...latestHydration,
-                inFlight: null,
-              });
-            }
           });
       } else {
         set(basicMarketWatchListV2Atom(), arg);
@@ -291,10 +223,14 @@ export const marketWatchListV2Atom = memoizee(() =>
 
 marketWatchListV2Atom().onMount = (setAtom) => {
   setAtom(INIT);
-  return () => {
-    setAtom(UNMOUNT);
-  };
 };
+
+// Subscribing to this primitive boolean keeps marketWatchListV2Atom mounted so
+// Jotai's standard onMount(INIT) runs, without re-rendering callers on data edits.
+export const {
+  atom: marketWatchListV2MountedAtom,
+  use: useMarketWatchListV2MountedAtom,
+} = contextAtomComputed((get) => get(marketWatchListV2Atom()).isMounted);
 
 export const useMarketWatchListV2Atom = () =>
   useContextAtom(marketWatchListV2Atom());
