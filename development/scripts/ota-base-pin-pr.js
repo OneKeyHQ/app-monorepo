@@ -475,14 +475,24 @@ function syncPinnedManifestPr({
         `Canonical approval package SHA-256 mismatch: expected "${validated.packageSha256}", got "${approvedPkgSha}"`,
       );
     }
-    const codeownersFile = gh.getFileAtRef(
-      expectedRepo,
-      '.github/CODEOWNERS',
-      canonicalCheck.branchHeadSha,
+    const approvalCommits = gh.api(
+      `repos/${expectedRepo}/commits?sha=${canonicalCheck.branchHeadSha}&path=${encodeURIComponent(resolvedApprovalPath)}&per_page=1`,
     );
-    if (!codeownersFile.exists || !codeownersFile.content.trim()) {
+    const governingBaseSha = String(
+      approvalCommits?.[0]?.parents?.[0]?.sha || '',
+    )
+      .trim()
+      .toLowerCase();
+    const codeownersFile =
+      COMMIT_SHA_RE.test(governingBaseSha) &&
+      gh.getFileAtRef(expectedRepo, '.github/CODEOWNERS', governingBaseSha);
+    if (
+      !codeownersFile ||
+      !codeownersFile.exists ||
+      !codeownersFile.content.trim()
+    ) {
       throw new Error(
-        `Missing .github/CODEOWNERS at canonical ${canonicalBaseRef} revision ${canonicalCheck.branchHeadSha}; refusing cross-ref override`,
+        `Missing .github/CODEOWNERS at governing approval base revision ${governingBaseSha || 'unknown'}; refusing cross-ref override`,
       );
     }
     const provenance = verifyReleaseApprovalProvenance({
@@ -508,19 +518,33 @@ function syncPinnedManifestPr({
         `Base branch "${normalizedBase}" moved (${baseRef.sha} -> ${liveBaseRef.sha}) before ${actionLabel}; aborting reconciliation so existing managed branches and PRs remain untouched.`,
       );
     }
-    if (!verifiedCanonicalOverride) return;
-    const latest = checkApprovalStillCurrent({
-      ...expectedApprovalCheck,
-      ref: canonicalBaseRef,
-      checkCanonicalBase: false,
-    });
-    if (
-      !latest.current ||
-      latest.branchHeadSha !== verifiedCanonicalOverride.branchHeadSha
-    ) {
+    const liveCallerApproval =
+      resolvedApprovalRef &&
+      checkApprovalStillCurrent({
+        ...expectedApprovalCheck,
+        ref: resolvedApprovalRef,
+      });
+    if (liveCallerApproval && !liveCallerApproval.current) {
       throw new Error(
-        `Canonical ${canonicalBaseRef} approval revision changed before ${actionLabel} (${verifiedCanonicalOverride.branchHeadSha} -> ${latest.branchHeadSha || 'unverified'}; ${latest.reason || 'changed'}); aborting reconciliation so existing managed PRs remain untouched.`,
+        `Approval on "${resolvedApprovalRef}" is no longer current before ${actionLabel} (${liveCallerApproval.reason || 'changed'}); aborting reconciliation so existing managed branches and PRs remain untouched.`,
       );
+    }
+    if (verifiedCanonicalOverride) {
+      const latest =
+        (resolvedApprovalRef === canonicalBaseRef && liveCallerApproval) ||
+        checkApprovalStillCurrent({
+          ...expectedApprovalCheck,
+          ref: canonicalBaseRef,
+          checkCanonicalBase: false,
+        });
+      if (
+        !latest?.current ||
+        latest.branchHeadSha !== verifiedCanonicalOverride.branchHeadSha
+      ) {
+        throw new Error(
+          `Canonical ${canonicalBaseRef} approval revision changed before ${actionLabel} (${verifiedCanonicalOverride.branchHeadSha} -> ${latest?.branchHeadSha || 'unverified'}; ${latest?.reason || 'changed'}); aborting reconciliation so existing managed PRs remain untouched.`,
+        );
+      }
     }
   };
 
