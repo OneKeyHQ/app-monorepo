@@ -103,7 +103,9 @@ export function validatePrizeField(
   switch (field.type) {
     case 'email': {
       const email = String(value).trim();
-      return stringUtils.isValidEmail(email)
+      // Not isValidEmail: that one also rejects non-ASCII domains, a limit of
+      // the login email provider.
+      return stringUtils.validator.isEmail(email)
         ? validateLength(field, email, intl)
         : intl.formatMessage({
             id: ETranslations.redemption_prize_email_invalid__msg,

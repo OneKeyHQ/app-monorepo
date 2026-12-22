@@ -144,12 +144,13 @@ const type = (key: string, value: string) =>
 function open(
   fields: IPrizeClaimField[],
   kind: IPrizeClaimConfig['prize']['kind'] = 'physical',
+  prize: Partial<IPrizeClaimConfig['prize']> = {},
 ) {
   mockConfig = {
     campaignId: 'c',
     configVersion: 1,
     title: 'Campaign',
-    prize: { prizeId: 'p', kind, name: 'Mug' },
+    prize: { prizeId: 'p', kind, name: 'Mug', ...prize },
     fields,
     privacyNotice: '',
     successTitle: '',
@@ -204,6 +205,20 @@ describe('confirm dialog title', () => {
     const { container } = render(mockDialog?.renderContent as ReactElement);
     expect(container.textContent).toBe('Mug');
   });
+});
+
+it('names the campaign when the prize has no name', async () => {
+  open([], 'physical', { name: undefined });
+  await submitForm();
+  const { container } = render(mockDialog?.renderContent as ReactElement);
+  expect(container.textContent).toBe('Campaign');
+});
+
+it('accepts an email with a non-ASCII domain', async () => {
+  open([EMAIL], 'infoOnly');
+  type('email', 'user@m\u00fcnchen.de');
+  await submitForm();
+  expect(mockDialog).toBeDefined();
 });
 
 it('blocks an email whose domain has an empty part', async () => {
@@ -262,6 +277,21 @@ describe('form changed on the server', () => {
     expect(mockReplace).toHaveBeenCalledTimes(1);
     expect(mockToast).not.toHaveBeenCalled();
   });
+});
+
+it.each([
+  ['the form changed', 100_707],
+  ['the code is used', 100_703],
+])('keeps the reason when %s and the reload rejects', async (_name, code) => {
+  mockSubmit.mockResolvedValue({
+    success: false,
+    error: { code, message: 'Server reason.' },
+  });
+  mockResolve.mockRejectedValue(new Error('call timeout'));
+  open([]);
+  await submitForm();
+  await confirm();
+  expect(mockToast.mock.calls).toEqual([[{ title: 'Server reason.' }]]);
 });
 
 it('shows the generic message when the submit itself times out', async () => {

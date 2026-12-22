@@ -126,6 +126,8 @@ describe('isValidPrizePhone', () => {
     ['US area code starting with 0', 'US', '+1', '0000000001'],
     ['US area code starting with 1', 'US', '+1', '1111111111'],
     ['US exchange starting with 1', 'US', '+1', '2021550147'],
+    ['US reserved area code 211', 'US', '+1', '2115550147'],
+    ['US reserved area code 911', 'US', '+1', '9115550147'],
     ['HK number of the right length only', 'HK', '+852', '00000001'],
     ['GB number of the right length only', 'GB', '+44', '1111111111'],
   ])('rejects %s', (_name, country, dialCode, typed) => {

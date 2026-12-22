@@ -209,7 +209,10 @@ function showConfirmDialog({
     renderContent: rows.length ? (
       <ConfirmSummary rows={rows} />
     ) : (
-      <PrizeSummary prize={config.prize} />
+      // A prize may come without a name; the campaign title always exists.
+      <PrizeSummary
+        prize={{ ...config.prize, name: config.prize.name || config.title }}
+      />
     ),
     onConfirmText: intl.formatMessage({
       id: ETranslations.redemption_prize_submit__action,
@@ -248,15 +251,26 @@ function PrizeClaimPage() {
     return idempotencyRef.current.key;
   }, []);
 
+  // The code's current state, or null when it could not be loaded. The call can
+  // also reject (e.g. a background call timeout); the server message of the
+  // failed submit must still be shown then.
+  const loadCampaign = useCallback(async () => {
+    try {
+      const result =
+        await backgroundApiProxy.serviceReferralCode.resolveRedemptionCode({
+          code,
+        });
+      return result.success ? result.data.prizeCampaign : null;
+    } catch {
+      return null;
+    }
+  }, [code]);
+
   // Load the new form. Answers carry over only where the field did not
   // change (see carryOverAnswer). A claim already on this device opens its
   // detail instead; only then the result is true.
   const reloadConfig = useCallback(async (): Promise<boolean> => {
-    const result =
-      await backgroundApiProxy.serviceReferralCode.resolveRedemptionCode({
-        code,
-      });
-    const next = result.success ? result.data.prizeCampaign : null;
+    const next = await loadCampaign();
     if (!next || !isMounted.current) return false;
     const { myClaim, ...nextConfig } = next;
     if (myClaim) {
@@ -288,23 +302,17 @@ function PrizeClaimPage() {
     );
     setConfig(nextConfig);
     return false;
-  }, [code, config, form, intl.locale, isMounted, navigation]);
+  }, [config, form, intl.locale, isMounted, loadCampaign, navigation]);
 
   // A code this device already claimed opens its detail instead of an error.
   const openExistingClaim = useCallback(async () => {
-    const result =
-      await backgroundApiProxy.serviceReferralCode.resolveRedemptionCode({
-        code,
-      });
-    const myClaim = result.success
-      ? result.data.prizeCampaign?.myClaim
-      : undefined;
+    const myClaim = (await loadCampaign())?.myClaim;
     if (!myClaim || !isMounted.current) return false;
     navigation.replace(EModalReferFriendsRoutes.PrizeClaimDetail, {
       record: myClaim,
     });
     return true;
-  }, [code, isMounted, navigation]);
+  }, [isMounted, loadCampaign, navigation]);
 
   const submit = useCallback(
     // Runs after the confirm dialog has closed: the page owns the request,

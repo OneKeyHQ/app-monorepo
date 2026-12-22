@@ -76,8 +76,9 @@ export function parsePrizePhone(
   return parsed.number.length <= 16 ? parsed : undefined;
 }
 
-// Fixed shape of every +1 number: area code and exchange both start with 2-9.
-const NORTH_AMERICAN_NUMBER = /^[2-9]\d{2}[2-9]\d{6}$/;
+// Fixed shape of every +1 number: area code and exchange both start with 2-9,
+// and N11 (211, 911…) is reserved for services, never an area code.
+const NORTH_AMERICAN_NUMBER = /^[2-9](?!11)\d{2}[2-9]\d{6}$/;
 
 /**
  * Whether the number fits its country's numbering plan, not just its length.
