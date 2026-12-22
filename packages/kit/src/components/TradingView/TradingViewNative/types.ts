@@ -464,6 +464,12 @@ export interface ITradingViewNativeProps {
   isChartSwitchDisabled?: boolean;
   onChartSwitch?: () => void;
   onDataStateChange?: (state: ITradingViewNativeDataState) => void;
+  /**
+   * Native only: once the first frame with candles is drawn, at `shownAt`.
+   * `isKeptData`: they are the ones kept from an earlier open, shown until this
+   * open's history arrives.
+   */
+  onChartShown?: (chart: { isKeptData: boolean; shownAt: number }) => void;
   onIntervalChange?: (data: ITradingViewNativeIntervalChangeData) => void;
   // Only an interval the user picks in the chart controls, never a synced,
   // restored or calendar-driven change.
