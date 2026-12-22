@@ -1,0 +1,135 @@
+name: release-web-bundle
+
+on:
+  workflow_call:
+    inputs:
+      build_number:
+        type: string
+        required: false
+        default: ''
+      build_bundle_version:
+        type: string
+        required: false
+        default: ''
+      build_source:
+        type: string
+        required: false
+        default: 'daily-build'
+      branch:
+        type: string
+        required: false
+      commit:
+        type: string
+        required: false
+      checkout_ref:
+        type: string
+        required: false
+      test_endpoint:
+        type: string
+        required: false
+        default: ''
+    outputs:
+      test_artifact_name:
+        description: Uploaded preview artifact name for Bundle verification.
+        value: ${{ jobs.build.outputs.test_artifact_name }}
+    secrets:
+      PRIVATE_FONTS_TOKEN:
+        required: false
+      PRIVATE_FONTS_ARTIFACT_KEY:
+        required: false
+      COVALENT_KEY:
+        required: false
+      ONEKEY_AUTOMATION_TOKEN:
+        required: false
+      SENTRY_TOKEN:
+        required: false
+      SENTRY_DSN_REACT_NATIVE:
+        required: false
+      SENTRY_DSN_WEB:
+        required: false
+      SENTRY_DSN_DESKTOP:
+        required: false
+      SENTRY_DSN_MAS:
+        required: false
+      SENTRY_DSN_SNAP:
+        required: false
+      SENTRY_DSN_WINMS:
+        required: false
+      SENTRY_DSN_EXT:
+        required: false
+      SLACK_NOTIFICATION_WEBHOOK:
+        required: false
+      ACTION_SIGN_SECERT_KEY:
+        required: false
+
+permissions:
+  actions: read
+  contents: read
+  packages: read
+
+jobs:
+  source:
+    uses: ./.github/workflows/release-build-source.yml
+    with:
+      checkout_ref: ${{ inputs.checkout_ref }}
+      commit: ${{ inputs.commit }}
+      branch: ${{ inputs.branch }}
+
+  fonts:
+    needs: source
+    if: needs.source.outputs.sha != ''
+    uses: ./.github/workflows/release-build-fonts.yml
+    with:
+      source_sha: ${{ needs.source.outputs.sha }}
+    secrets:
+      PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
+      PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
+
+  build:
+    needs: [source, fonts]
+    uses: ./.github/workflows/release-web-build.yml
+    with:
+      target: both
+      source_sha: ${{ needs.source.outputs.sha }}
+      source_branch: ${{ needs.source.outputs.branch }}
+      font_artifact: ${{ needs.fonts.outputs.artifact }}
+      font_upstream_run_id: ${{ needs.fonts.outputs.upstream_run_id }}
+      build_number: ${{ inputs.build_number }}
+      build_bundle_version: ${{ inputs.build_bundle_version }}
+      test_endpoint: ${{ inputs.test_endpoint }}
+    secrets:
+      PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
+      ONEKEY_AUTOMATION_TOKEN: ${{ secrets.ONEKEY_AUTOMATION_TOKEN }}
+      COVALENT_KEY: ${{ secrets.COVALENT_KEY }}
+      SENTRY_TOKEN: ${{ secrets.SENTRY_TOKEN }}
+      SENTRY_DSN_REACT_NATIVE: ${{ secrets.SENTRY_DSN_REACT_NATIVE }}
+      SENTRY_DSN_WEB: ${{ secrets.SENTRY_DSN_WEB }}
+      SENTRY_DSN_DESKTOP: ${{ secrets.SENTRY_DSN_DESKTOP }}
+      SENTRY_DSN_MAS: ${{ secrets.SENTRY_DSN_MAS }}
+      SENTRY_DSN_SNAP: ${{ secrets.SENTRY_DSN_SNAP }}
+      SENTRY_DSN_WINMS: ${{ secrets.SENTRY_DSN_WINMS }}
+      SENTRY_DSN_EXT: ${{ secrets.SENTRY_DSN_EXT }}
+
+  notify:
+    needs: [source, build]
+    if: ${{ always() && (github.event.workflow_run || inputs.build_number) && needs.source.result == 'success' && needs.source.outputs.sha != '' }}
+    uses: ./.github/workflows/release-web-build.yml
+    with:
+      target: notify
+      source_sha: ${{ needs.source.outputs.sha }}
+      source_branch: ${{ needs.source.outputs.branch }}
+      build_number: ${{ inputs.build_number }}
+      build_bundle_version: ${{ inputs.build_bundle_version }}
+      build_source: ${{ inputs.build_source }}
+    secrets:
+      SLACK_NOTIFICATION_WEBHOOK: ${{ secrets.SLACK_NOTIFICATION_WEBHOOK }}
+      ACTION_SIGN_SECERT_KEY: ${{ secrets.ACTION_SIGN_SECERT_KEY }}
+      COVALENT_KEY: ${{ secrets.COVALENT_KEY }}
+      SENTRY_TOKEN: ${{ secrets.SENTRY_TOKEN }}
+      SENTRY_DSN_REACT_NATIVE: ${{ secrets.SENTRY_DSN_REACT_NATIVE }}
+      SENTRY_DSN_WEB: ${{ secrets.SENTRY_DSN_WEB }}
+      SENTRY_DSN_DESKTOP: ${{ secrets.SENTRY_DSN_DESKTOP }}
+      SENTRY_DSN_MAS: ${{ secrets.SENTRY_DSN_MAS }}
+      SENTRY_DSN_SNAP: ${{ secrets.SENTRY_DSN_SNAP }}
+      SENTRY_DSN_WINMS: ${{ secrets.SENTRY_DSN_WINMS }}
+      SENTRY_DSN_EXT: ${{ secrets.SENTRY_DSN_EXT }}

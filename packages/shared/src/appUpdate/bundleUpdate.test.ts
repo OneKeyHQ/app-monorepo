@@ -73,20 +73,26 @@ describe('resolveUpdateDecision', () => {
     });
   });
 
-  test('staleRemote when remote app version is lower', () => {
-    const { resolveUpdateDecision } = loadAppUpdate('2.0.0', '1');
-    expect(
-      resolveUpdateDecision({
-        currentAppVersion: '2.0.0',
-        currentBundleVersion: '1',
-        remoteAppVersion: '1.0.0',
-        remoteBundleVersion: '9',
-      }),
-    ).toMatchObject({
-      decision: 'staleRemote',
-      isValid: true,
-    });
-  });
+  test.each([
+    ['2.0.0', '1.0.0'],
+    ['9906.17.2', '6.9.0'],
+  ])(
+    'staleRemote when installed app %s is newer than remote app %s',
+    (currentAppVersion, remoteAppVersion) => {
+      const { resolveUpdateDecision } = loadAppUpdate(currentAppVersion, '1');
+      expect(
+        resolveUpdateDecision({
+          currentAppVersion,
+          currentBundleVersion: '1',
+          remoteAppVersion,
+          remoteBundleVersion: '9',
+        }),
+      ).toMatchObject({
+        decision: 'staleRemote',
+        isValid: true,
+      });
+    },
+  );
 
   test('staleRemote when app versions are equal, remote bundle is lower and allowRollback=false', () => {
     const { resolveUpdateDecision } = loadAppUpdate('1.0.0', '3');

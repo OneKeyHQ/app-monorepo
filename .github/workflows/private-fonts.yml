@@ -20,6 +20,11 @@ name: Private fonts
 
 on:
   workflow_call:
+    inputs:
+      daily_staging:
+        description: Stage fonts for daily releases without blocking daily-build on failure.
+        type: boolean
+        default: false
     secrets:
       PRIVATE_FONTS_TOKEN:
         required: false
@@ -27,7 +32,7 @@ on:
         required: false
     outputs:
       artifact:
-        description: Encrypted font artifact name; empty when not configured.
+        description: Encrypted font artifact name when uploaded.
         value: ${{ jobs.fetch.outputs.artifact }}
 
 permissions:
@@ -37,10 +42,12 @@ jobs:
   fetch:
     runs-on: ubuntu-24.04
     outputs:
-      artifact: ${{ steps.download.outputs.artifact }}
+      artifact: ${{ steps.upload.outcome == 'success' && steps.download.outputs.artifact || '' }}
     steps:
       # Only the lock file is read, as data. No repository code runs here.
       - name: Checkout brand.lock.json
+        id: checkout
+        continue-on-error: ${{ inputs.daily_staging }}
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
@@ -49,6 +56,8 @@ jobs:
 
       - name: Check configuration
         id: config
+        if: steps.checkout.outcome == 'success'
+        continue-on-error: ${{ inputs.daily_staging }}
         env:
           HAS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN != '' }}
           HAS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY != '' }}
@@ -61,7 +70,10 @@ jobs:
 
       - name: Download and encrypt private fonts
         id: download
-        if: steps.config.outputs.enabled == 'true'
+        if: steps.config.outcome == 'success' && steps.config.outputs.enabled == 'true'
+        continue-on-error: ${{ inputs.daily_staging }}
+        # Four downloads, each with up to 90s of retries plus one final 30s transfer.
+        timeout-minutes: 10
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
           FONTS_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
@@ -78,7 +90,8 @@ jobs:
             sha="$(jq -r --arg s "$slot" '.files[$s].sha256' "$LOCK")"
             # Only font files under fonts/ may be read from the private repo.
             [[ "$file" =~ ^fonts/[A-Za-z0-9._-]+\.ttf$ && "$file" != *..* ]] || { echo "::error::invalid font path for $slot"; exit 1; }
-            curl -fsSL --retry 3 --retry-all-errors -H "Authorization: Bearer ${GH_TOKEN}" \
+            curl -fsSL --retry 3 --retry-all-errors --connect-timeout 10 --max-time 30 --retry-max-time 90 \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
               -H "Accept: application/vnd.github.raw+json" -o "$dir/$slot.ttf" \
               "https://api.github.com/repos/OneKeyHQ/app-private-fonts/contents/${file}?ref=${commit}"
             actual="$(sha256sum "$dir/$slot.ttf" | cut -d' ' -f1)"
@@ -104,10 +117,17 @@ jobs:
           echo "artifact=private-fonts-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${suffix}" >> "$GITHUB_OUTPUT"
 
       - name: Upload encrypted fonts
-        if: steps.download.outputs.artifact != ''
+        id: upload
+        if: steps.download.outcome == 'success' && steps.download.outputs.artifact != ''
+        continue-on-error: ${{ inputs.daily_staging }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ steps.download.outputs.artifact }}
           path: ${{ runner.temp }}/private-fonts.enc
-          retention-days: 1
+          # Match the retention of the daily workflow parameters for release reruns.
+          retention-days: ${{ inputs.daily_staging && 7 || 1 }}
           if-no-files-found: error
+
+      - name: Warn about daily font staging failure
+        if: ${{ !cancelled() && inputs.daily_staging && contains(steps.*.outcome, 'failure') }}
+        run: echo '::warning::Daily private font staging failed. Releases with different font digests require an available artifact from this run attempt.'

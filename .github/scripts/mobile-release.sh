@@ -35,14 +35,21 @@ if [[ "${ONEKEY_ALLOW_SKIP_GPG_VERIFICATION:-false}" == true ]]; then
   STORE_PROFILE=qa-internal-store
 fi
 PROFILE="$INTERNAL_PROFILE"
-if [[ "${IS_WORKFLOW_RUN:-false}" == true ]]; then
-  if [[ -n "${WORKFLOW_BUILD_NUMBER:-}" && "$WORKFLOW_BUILD_NUMBER" == 1000* ]]; then
-    PROFILE="$INTERNAL_PROFILE"
-  else
-    PROFILE="$STORE_PROFILE"
-  fi
-elif [[ "${ENABLE_STARTUP_PROFILE:-false}" == true ]]; then
+if [[ "${MOBILE_RELEASE_SOURCE:-}" == manual && "${ENABLE_STARTUP_PROFILE:-false}" == true ]]; then
   PROFILE=qa-internal-startup-profile
+fi
+if [[ "${MOBILE_STORE_ELIGIBLE:-false}" == true &&
+      "${WORKFLOW_BUILD_NUMBER:-}" =~ ^20[0-9]{6}(0[1-9]|[1-9][0-9])$ &&
+      "${BUILD_NUMBER:-}" == "$WORKFLOW_BUILD_NUMBER" ]]; then
+  case "${MOBILE_RELEASE_SOURCE:-}" in
+    daily) PROFILE="$STORE_PROFILE" ;;
+    mobile-upgrade)
+      if [[ "${UPGRADE_TEST_BUILD_NUMBER:-}" == "$WORKFLOW_BUILD_NUMBER" &&
+            "${ONEKEY_ALLOW_SKIP_GPG_VERIFICATION:-}" == false ]]; then
+        PROFILE="$STORE_PROFILE"
+      fi
+      ;;
+  esac
 fi
 
 if [[ "$PLATFORM" == ios ]]; then

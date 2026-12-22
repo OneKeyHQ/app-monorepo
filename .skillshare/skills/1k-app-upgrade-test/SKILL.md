@@ -7,7 +7,7 @@ disable-model-invocation: true
 
 # Test Version Creation
 
-Automates creation of test version branches with hardcoded build configurations for testing app upgrade functionality and version migration flows.
+Use the mobile release workflows to build the fixed upgrade-test version for app upgrade and version migration testing.
 
 ## Version and Build Number
 
@@ -15,72 +15,28 @@ Use `9906.17.2` as the app version for every upgrade-test build. Do not derive i
 
 Because in-app update detection (`resolveUpdateDecision`) only treats a strictly higher app semver as a full app-shell update (equal app versions only compare JS bundle versions), start in-app full-package upgrade tests from a lower app version (such as a production release or `6.x` daily build). To re-test an in-app full upgrade, reinstall a lower starting version rather than bumping `9906.17.2`. Increasing only `BUILD_NUMBER` on `9906.17.2` still covers store/overwrite installs (Google Play, TestFlight) and JS bundle updates.
 
-Use `YYYYMMDDNN` for the build number. Keep today's UTC date (`date -u +%Y%m%d`, matching daily CI) and increase only the last two digits (`01–99`). Check the build being upgraded from, today's `daily-build` runs (including queued/in-progress runs), and the latest build on each target store track. Choose the lowest unused same-day build number higher than those builds.
+Use the build number that CI will allocate to the next `daily-build` run. It has the format `YYYYMMDDNN`, using today's UTC date (`date -u +%Y%m%d`) and the daily sequence (`01–99`). Check today's runs, including queued and in-progress runs, and verify that the next number is higher than the starting build and each target store's latest build.
 
-If no higher number is available today, stop and report the blocker; never use a future date to make the build number higher. A future-dated Android `versionCode` can block later daily builds from being accepted by Google Play.
+If the next allocation is too low or the sequence has reached `99`, wait for later daily allocations or the next UTC day. A future-dated Android `versionCode` can block later daily builds from being accepted by Google Play.
 
 Because `.github/workflows/daily-build.yml` allocates `YYYYMMDD01..99` sequentially from UTC daily runs (including the scheduled `19:30 UTC` build and manual dispatches), prepare the test branch right before triggering the build and avoid running across the `19:30 UTC` window.
 
 ## Workflow
 
-### Step 1: Select the Build Number
-
-Follow the [verification commands and re-check steps](references/rules/upgrade-test-version.md#step-1-select-the-build-number) to choose `BUILD_NUMBER`.
-
-Re-check today's `daily-build` runs and target store tracks immediately before triggering the build. If the UTC date changed or a new/in-progress build claimed the chosen suffix after the branch was prepared, select the new lowest unused same-day number and update the branch name and hardcoded configuration files before running the workflow.
-
-### Step 2: Create Branch
-
-```bash
-TEST_BRANCH="v9906.17.2-${BUILD_NUMBER}"
-git switch -c "$TEST_BRANCH"
-```
-
-### Step 3: Modify Configuration Files
-
-Update these files in order:
-
-1. **`.env.version`**
-   - Set `VERSION=9906.17.2`
-
-2. **`.github/actions/shared-env/action.yml`**
-   - Set `BUILD_NUMBER` to the selected build number
-
-3. **`.github/workflows/release-android.yml`**
-   - Hardcode BUILD_NUMBER in "Write .env.version" step
-
-4. **`.github/workflows/release-ios.yml`**
-   - Hardcode BUILD_NUMBER in "Write .env.version" step
-
-5. **`.github/workflows/daily-build.yml`**
-   - Hardcode BUILD_NUMBER in "Setup ENV" step
-
-6. **`apps/mobile/android/app/build.gradle`**
-   - Set `versionCode` to the selected build number and `versionName` to `9906.17.2`
-
-### Step 4: Commit and Push
-
-Follow the [validation and push steps](references/rules/upgrade-test-version.md#step-4-commit-and-push) for the test branch.
-
-## Files to Modify
-
-| File | What to Update |
-|------|----------------|
-| `.env.version` | VERSION |
-| `.github/actions/shared-env/action.yml` | Hardcode BUILD_NUMBER, remove conditionals |
-| `.github/workflows/release-android.yml` | Hardcode BUILD_NUMBER in .env.version write |
-| `.github/workflows/release-ios.yml` | Hardcode BUILD_NUMBER in .env.version write |
-| `.github/workflows/daily-build.yml` | Hardcode BUILD_NUMBER in Setup ENV step |
-| `apps/mobile/android/app/build.gradle` | versionCode, versionName |
+1. Select a build number and recheck today's daily runs and the relevant store tracks. Follow the [build number checks](references/rules/upgrade-test-version.md#step-1-select-the-build-number).
+2. Create `v9906.17.2-${BUILD_NUMBER}` at the current default-branch commit after the upgrade workflow changes are deployed. Push the branch at that commit with no additional commits. The mobile workflows verify that the upstream commit is equal to or an ancestor of their event commit.
+3. Trigger `daily-build` on the test branch with GPG verification enabled. CI requires the branch suffix to match its allocated build number, and the mobile workflows apply `9906.17.2` when building their event commit. This path generates internal mobile builds.
+4. For a store overwrite test, use the [explicit mobile store submission](references/rules/upgrade-test-version.md#step-3-approve-a-store-overwrite-test). Check the target store build number again and prepare dedicated devices, test data backups and lower-version packages before confirming recovery.
 
 ## Detailed Guide
 
 For comprehensive test version creation workflow with examples, see [upgrade-test-version.md](references/rules/upgrade-test-version.md).
 
 Topics covered:
+
 - Version number format and conventions
 - Build number selection
-- Step-by-step file modification instructions
+- Protected mobile store submission and device recovery
 - Configuration file examples
 - Git workflow for test versions
 - QA testing considerations

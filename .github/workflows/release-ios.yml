@@ -10,13 +10,24 @@ on:
   workflow_dispatch:
     inputs:
       ONEKEY_ALLOW_SKIP_GPG_VERIFICATION:
-        description: "Allow skipping GPG verification for bundle updates (default: false)"
+        description: 'Allow skipping GPG verification for bundle updates (default: false)'
         required: false
         type: boolean
         default: false
       ENABLE_STARTUP_PROFILE:
-        description: "Build with ONEKEY_STARTUP_PROFILE=1 (forces qa-internal-startup-profile, no store submit, skips simulator). See skill 1k-startup-profile."
+        description: 'Build with ONEKEY_STARTUP_PROFILE=1 (forces qa-internal-startup-profile, no store submit, skips simulator). See skill 1k-startup-profile.'
         required: false
+        type: boolean
+        default: false
+
+      upgrade_run_id:
+        description: 'Successful daily-build run ID for the mobile upgrade test. Set all three upgrade submission inputs together.'
+        type: string
+      upgrade_store_build_number:
+        description: 'Exact build number from the upgrade branch for store submission.'
+        type: string
+      upgrade_recovery_confirmed:
+        description: 'Confirm dedicated test devices, data backup, and recovery to a lower app version are ready.'
         type: boolean
         default: false
 
@@ -35,49 +46,63 @@ env:
   ENABLE_STARTUP_PROFILE: ${{ github.event.inputs.ENABLE_STARTUP_PROFILE || 'false' }}
 
 jobs:
-  # Fetches the licensed brand font without running repository code; build
-  # jobs below restore it from an encrypted artifact.
-  private-fonts:
-    if: ${{ !github.event.workflow_run || github.event.workflow_run.conclusion == 'success' }}
-    uses: ./.github/workflows/private-fonts.yml
+  source:
+    if: >-
+      ${{
+        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'workflow_run' &&
+          github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.head_repository.full_name == github.repository &&
+          github.event.repository.default_branch != '' &&
+          (github.event.workflow_run.path == '.github/workflows/daily-build-dev.yml' ||
+            startsWith(github.event.workflow_run.path, '.github/workflows/daily-build-dev.yml@') ||
+            ((github.event.workflow_run.path == '.github/workflows/daily-build.yml' ||
+                startsWith(github.event.workflow_run.path, '.github/workflows/daily-build.yml@')) &&
+              (github.event.workflow_run.head_branch == github.event.repository.default_branch ||
+                (github.event.workflow_run.event == 'workflow_dispatch' &&
+                  startsWith(github.event.workflow_run.head_branch, 'v9906.17.2-'))))))
+      }}
+    uses: ./.github/workflows/release-build-source.yml
+    with:
+      skip_non_default_branch: true
+      mobile_release: true
+
+  fonts:
+    needs: source
+    if: needs.source.outputs.sha != ''
+    uses: ./.github/workflows/release-build-fonts.yml
+    with:
+      source_sha: ${{ needs.source.outputs.sha }}
     secrets:
       PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
       PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
 
   release-ios:
-    needs: private-fonts
+    needs: [source, fonts]
     runs-on: ubuntu-24.04
-    if: ${{ !github.event.workflow_run || (github.event.workflow_run && github.event.workflow_run.conclusion == 'success') }}
     steps:
       - name: Show executed time
         run: |
           echo "Executed at: $(date '+%Y-%m-%d %H:%M:%S')"
 
-      - name: Validate workflow_run source
-        if: github.event_name == 'workflow_run'
-        run: |
-          if [ "${{ github.event.workflow_run.head_repository.full_name }}" != "${{ github.repository }}" ]; then
-            echo "::error::Rejecting workflow_run from fork repository"
-            exit 1
-          fi
-
       - name: Checkout Source Code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           lfs: true
+          ref: ${{ needs.source.outputs.sha }}
 
-      # Restore the private brand font fetched by the trusted `private-fonts` job
-      # (no App key here; the artifact key only decrypts fonts). fonts:sync
-# verifies the result against this checkout's brand.lock.json.
+      # fonts:sync verifies decrypted fonts against this checkout's brand.lock.json.
       - name: Restore private fonts
-        if: needs.private-fonts.outputs.artifact != ''
+        if: needs.fonts.outputs.artifact != ''
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: ${{ needs.private-fonts.outputs.artifact }}
+          name: ${{ needs.fonts.outputs.artifact }}
+          github-token: ${{ needs.fonts.outputs.upstream_run_id != '' && github.token || '' }}
+          run-id: ${{ needs.fonts.outputs.upstream_run_id || github.run_id }}
           path: ${{ runner.temp }}/private-fonts-artifact
 
       - name: Decrypt private fonts
-        if: needs.private-fonts.outputs.artifact != ''
+        if: needs.fonts.outputs.artifact != ''
         shell: bash
         env:
           FONTS_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
@@ -106,6 +131,10 @@ jobs:
       - name: Run Shared Env Setup
         uses: ./.github/actions/shared-env
         with:
+          source_sha: ${{ needs.source.outputs.sha }}
+          source_ref_name: ${{ needs.source.outputs.branch }}
+          verified_upstream_run_id: ${{ needs.source.outputs.upstream_run_id }}
+          upgrade_test_build_number: ${{ needs.source.outputs.upgrade_test_build_number }}
           additional_env: |
             NO_FLIPPER=1
             SENTRY_DISABLE_AUTO_UPLOAD=false
@@ -242,9 +271,13 @@ jobs:
         run: node ../../../.yarn/releases/yarn-4.18.1.cjs install --immutable
 
       - name: Build on EAS
+        shell: bash
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-          IS_WORKFLOW_RUN: ${{ github.event_name == 'workflow_run' }}
+          MOBILE_RELEASE_SOURCE: ${{ needs.source.outputs.source_kind }}
+          MOBILE_STORE_ELIGIBLE: ${{ needs.source.outputs.mobile_store_eligible }}
+          UPGRADE_TEST_BUILD_NUMBER: ${{ needs.source.outputs.upgrade_test_build_number }}
+          IS_WORKFLOW_RUN: ${{ github.event_name == 'workflow_run' && needs.source.outputs.source_kind == 'daily' && needs.source.outputs.mobile_store_eligible == 'true' }}
           ASC_API_KEY: ${{ secrets.ASC_API_KEY }}
           CREDENTIALS_JSON: ${{ secrets.CREDENTIALS_JSON }}
           DIST_CERT_P12: ${{ secrets.DIST_CERT_P12 }}
@@ -258,7 +291,13 @@ jobs:
           APPSTORE_APP_CLIP_PROFILE: ${{ secrets.APPSTORE_APP_CLIP_PROFILE }}
           APPSTORE_MARKET_WIDGET_PROFILE: ${{ secrets.APPSTORE_MARKET_WIDGET_PROFILE }}
           APPSTORE_LIVE_ACTIVITY_PROFILE: ${{ secrets.APPSTORE_LIVE_ACTIVITY_PROFILE }}
-        run: bash .github/scripts/mobile-release.sh ios
+        run: |
+          # Pinned daily commits can still use the legacy store switch.
+          if [[ ! "${WORKFLOW_BUILD_NUMBER:-}" =~ ^20[0-9]{6}(0[1-9]|[1-9][0-9])$ ||
+                "${BUILD_NUMBER:-}" != "$WORKFLOW_BUILD_NUMBER" ]]; then
+            export IS_WORKFLOW_RUN=false
+          fi
+          exec bash .github/scripts/mobile-release.sh ios
 
       - name: Clean up signing credentials
         if: always()

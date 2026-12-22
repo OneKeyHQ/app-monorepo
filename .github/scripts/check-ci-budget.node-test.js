@@ -55,6 +55,36 @@ test('passes on the real repository workflows', () => {
   assert.deepEqual(errors, []);
 });
 
+test('lint runs both branch-specific workflow suites and keeps tool version checks separate', () => {
+  const workflow = YAML.parse(
+    fs.readFileSync(path.join(__dirname, '../workflows/lint.yml'), 'utf8'),
+  );
+  const step = workflow.jobs.lint.steps.find(
+    ({ name }) => name === 'Check release supply chain and CI budget policy',
+  );
+  assert.ok(step);
+  const commands = step.run
+    .replaceAll(/\\\r?\n/gu, '')
+    .trim()
+    .split('\n')
+    .map((line) => line.trim());
+  const testCommand = commands.find((command) =>
+    command.startsWith('node --test '),
+  );
+  assert.ok(testCommand);
+  const args = testCommand.split(/\s+/u);
+  for (const suite of ['release-web-workflow', 'resolve-mobile-dev-shell']) {
+    const file = `.github/scripts/${suite}.node-test.js`;
+    assert.equal(args.filter((arg) => arg === file).length, 1, file);
+  }
+  assert.ok(commands.includes('node_modules/.bin/sentry-cli --version'));
+  assert.ok(
+    commands.includes(
+      'yarn workspace @onekeyhq/desktop exec electron-builder --version',
+    ),
+  );
+});
+
 for (const platform of ['ios-simulator', 'android']) {
   test(`protects ${platform} dev shell queues and requires a successful exact-tag miss before building`, (t) => {
     const relPath = `.github/workflows/mobile-dev-shell-${platform}.yml`;
