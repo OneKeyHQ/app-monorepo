@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -12,6 +12,10 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/settings';
 import { getLocalSecretEnvelopeCredentialIssue } from '@onekeyhq/shared/src/errors/utils/localSecretEnvelopeErrorData';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EPasswordMode } from '@onekeyhq/shared/types/password';
@@ -29,6 +33,7 @@ const PasswordUpdateContainer = ({
   onUpdateRes,
 }: IPasswordUpdateContainerProps) => {
   const [loading, setLoading] = useState(false);
+  const updatingRef = useRef(false);
   const intl = useIntl();
   const [passwordMode] = usePasswordModeAtom();
   const [{ webAuthCredentialId }, setPasswordPersist] =
@@ -36,21 +41,39 @@ const PasswordUpdateContainer = ({
   const [{ isBiologyAuthSwitchOn }] = useSettingsPersistAtom();
   const onUpdatePassword = useCallback(
     async (data: IPasswordSetupForm) => {
+      // PIN completion and the submit button can arrive before React rerenders.
+      if (updatingRef.current) {
+        return;
+      }
+      updatingRef.current = true;
       const { confirmPassword, confirmPassCode, passwordMode: mode } = data;
       const finalPassword =
         mode === EPasswordMode.PASSCODE ? confirmPassCode : confirmPassword;
       setLoading(true);
       try {
-        const encodeNewPassword =
-          await backgroundApiProxy.servicePassword.encodeSensitiveText({
-            text: finalPassword,
-          });
-        const updatedPassword =
-          await backgroundApiProxy.servicePassword.updatePassword(
-            oldEncodedPassword,
-            encodeNewPassword,
-            mode,
-          );
+        let updatedPassword: string;
+        try {
+          if (platformEnv.isNative) {
+            appEventBus.emit(EAppEventBusNames.ShowDialogLoading, {
+              title: intl.formatMessage({ id: ETranslations.global_processing }),
+              showExitButton: false,
+            });
+          }
+          const encodeNewPassword =
+            await backgroundApiProxy.servicePassword.encodeSensitiveText({
+              text: finalPassword,
+            });
+          updatedPassword =
+            await backgroundApiProxy.servicePassword.updatePassword(
+              oldEncodedPassword,
+              encodeNewPassword,
+              mode,
+            );
+        } finally {
+          if (platformEnv.isNative) {
+            appEventBus.emit(EAppEventBusNames.HideDialogLoading, undefined);
+          }
+        }
         onUpdateRes(updatedPassword);
         // Save new password to secure storage for biometric unlock on extension.
         // Clear skipPrfCache to avoid an unexpected WebAuthn prompt if this
@@ -85,6 +108,7 @@ const PasswordUpdateContainer = ({
           });
         }
       } finally {
+        updatingRef.current = false;
         setLoading(false);
       }
     },
