@@ -162,6 +162,27 @@ describe('local account transaction marks', () => {
     }
   });
 
+  it.each([
+    ['0x42::pool::USD', '0x42::pool::Usd', 0],
+    ['0xAB::pool::USD', '0xab::pool::USD', 1],
+  ])(
+    'matches a Move token by its names in their case: %s on the chart of %s',
+    (contractAddress, tokenAddress, count) => {
+      const networkId = 'sui--mainnet';
+      const history = createHistory();
+      history.baseInfo.fromToken.networkId = networkId;
+      Object.assign(history.baseInfo.toToken, { networkId, contractAddress });
+      expect(
+        buildLocalAccountTransactionMarks({
+          ...params,
+          histories: [history],
+          networkId,
+          tokenAddress,
+        }),
+      ).toHaveLength(count);
+    },
+  );
+
   it('excludes legacy private transfers identified only by their provider', () => {
     const history = createHistory();
     history.protocol = undefined;
