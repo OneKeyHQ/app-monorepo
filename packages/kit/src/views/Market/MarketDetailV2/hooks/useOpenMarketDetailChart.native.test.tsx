@@ -8,7 +8,6 @@ import {
   useTradingViewNativeKLine,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/useTradingViewNativeKLine';
 import { clearMarketKLineEarlyRequest } from '@onekeyhq/kit/src/components/TradingView/utils/marketKLineRequest';
-import type { IMarketWatchListItemV2 } from '@onekeyhq/shared/types/market';
 
 import {
   buildStockSimpleChartScopeKey,
@@ -31,7 +30,6 @@ let mockMode: 'pro' | 'simple' = 'simple';
 let mockChartMode: 'native' | 'tradingView' = 'native';
 let mockIsEnabled = true;
 let mockIntervals: Record<string, unknown> | undefined;
-let mockWatchlist: IMarketWatchListItemV2[] = [];
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -46,12 +44,6 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useDevSettingsPersistAtom: () => [{ enabled: false }],
   useMarketDetailChartDisplayModePersistAtom: () => [{ mode: mockMode }],
   useMarketDetailChartModePersistAtom: () => [{ chartMode: mockChartMode }],
-}));
-jest.mock('@onekeyhq/kit/src/states/jotai/contexts/marketV2', () => ({
-  basicMarketWatchListV2Atom: () => 'watchlist',
-  useMarketV2ContextData: () => ({
-    store: { get: () => ({ data: mockWatchlist }) },
-  }),
 }));
 jest.mock('../utils/marketDetailChartOpenTiming', () => ({
   startMarketDetailChartOpen: (params: unknown) => {
@@ -118,7 +110,6 @@ beforeEach(() => {
   mockChartMode = 'native';
   mockIsEnabled = true;
   mockIntervals = undefined;
-  mockWatchlist = [];
   clearMarketKLineEarlyRequest();
   clearTradingViewNativeRecentCharts();
   clearTradingViewNativeDataProviderCache();
@@ -238,7 +229,7 @@ it('only times the chart while the developer switch is off', () => {
   );
 });
 
-describe('a token whose page can switch to the chart of its asset', () => {
+it('only times a native token whose page looks up its asset', () => {
   const nativeToken = {
     ...token,
     isNative: true,
@@ -246,43 +237,12 @@ describe('a token whose page can switch to the chart of its asset', () => {
     symbol: 'BNB',
     tokenAddress: '',
   };
-  const favorite = {
-    chainId: token.networkId,
-    contractAddress: token.tokenAddress,
-    sortIndex: 1,
-  };
-
-  it.each([
-    ['a native token', nativeToken, []],
-    ['a favorite without an asset ID', token, [favorite]],
-  ])('is only timed: %s', (_name, tapped, watchlist) => {
-    mockWatchlist = watchlist;
-    tap(tapped);
-    expect(mockFetch).not.toHaveBeenCalled();
-    expect(mockStart).toHaveBeenCalledWith(
-      expect.objectContaining({ isRequestedEarly: false }),
-    );
-  });
-
-  it.each([
-    [
-      'a list with a category opens it',
-      { ...nativeToken, marketTokenCategory: 'trending' },
-      [],
-    ],
-    [
-      'another token is the favorite',
-      token,
-      [{ ...favorite, contractAddress: 'TokenB' }],
-    ],
-    [
-      'the favorite is of another network',
-      token,
-      [{ ...favorite, chainId: 'evm--1' }],
-    ],
-  ])('does not switch when %s', (_name, tapped, watchlist) => {
-    mockWatchlist = watchlist;
-    tap(tapped);
-    expect(mockFetch).toHaveBeenCalledTimes(1);
-  });
+  tap(nativeToken);
+  expect(mockFetch).not.toHaveBeenCalled();
+  expect(mockStart).toHaveBeenCalledWith(
+    expect.objectContaining({ isRequestedEarly: false }),
+  );
+  // A list with a category opens the token itself.
+  tap({ ...nativeToken, marketTokenCategory: 'trending' });
+  expect(mockFetch).toHaveBeenCalledTimes(1);
 });

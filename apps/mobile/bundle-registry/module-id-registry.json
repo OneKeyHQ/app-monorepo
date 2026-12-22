@@ -26520,7 +26520,6 @@
     "packages/kit/src/views/Market/MarketDetailV2/layouts/mobileChartVisibility.ts": 13631,
     "packages/kit/src/views/Market/MarketDetailV2/layouts/stockDesktopLayoutConstants.ts": 15277,
     "packages/kit/src/views/Market/MarketDetailV2/testIDs.ts": 5971,
-    "packages/kit/src/views/Market/MarketDetailV2/utils/canResolveLegacyMarketAsset.ts": 12204,
     "packages/kit/src/views/Market/MarketDetailV2/utils/fetchCoinGeckoKLineFallback.ts": 23383,
     "packages/kit/src/views/Market/MarketDetailV2/utils/formatNextHalving.ts": 20720,
     "packages/kit/src/views/Market/MarketDetailV2/utils/getMarketDetailTradingViewNativeSource.ts": 15440,

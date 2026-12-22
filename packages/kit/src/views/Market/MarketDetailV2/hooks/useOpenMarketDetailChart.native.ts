@@ -7,10 +7,6 @@ import {
   readTradingViewNativeActiveInterval,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/tradingViewNativeIntervalStorage';
 import {
-  basicMarketWatchListV2Atom,
-  useMarketV2ContextData,
-} from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
-import {
   getDevSettingsMarketChartEarlyRequestEnabled,
   useDevSettingsPersistAtom,
   useMarketDetailChartDisplayModePersistAtom,
@@ -18,7 +14,6 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 
 import { sendTokenSimpleChartRequestEarly } from '../components/StockSimpleChart/stockSimpleChartData';
-import { canResolveLegacyMarketAsset } from '../utils/canResolveLegacyMarketAsset';
 import { getMarketDetailTradingViewNativeSource } from '../utils/getMarketDetailTradingViewNativeSource';
 import { startMarketDetailChartOpen } from '../utils/marketDetailChartOpenTiming';
 
@@ -56,7 +51,6 @@ export function useOpenMarketDetailChart() {
   const [{ mode }] = useMarketDetailChartDisplayModePersistAtom();
   const [{ chartMode }] = useMarketDetailChartModePersistAtom();
   const [devSettings] = useDevSettingsPersistAtom();
-  const { store } = useMarketV2ContextData();
   const isEarlyRequestEnabled =
     getDevSettingsMarketChartEarlyRequestEnabled(devSettings);
 
@@ -69,12 +63,12 @@ export function useOpenMarketDetailChart() {
       }
       const openedAt = Date.now();
       let isRequestedEarly = false;
-      // The page can find the asset of such a token before its chart asks for
-      // data, and then charts the asset: the early request would be wasted.
-      const canChartAsset = canResolveLegacyMarketAsset({
-        ...token,
-        watchlistItems: store?.get(basicMarketWatchListV2Atom()).data ?? [],
-      });
+      // The page looks up the asset of a native token opened without a list
+      // category, and then charts the asset (see `useLegacyMarketAsset`). It
+      // does the same for favorites without an asset ID, but the lookup only
+      // starts with the page, so their chart normally asks for data first and
+      // uses the early request.
+      const canChartAsset = token.isNative && !token.marketTokenCategory;
       if (isEarlyRequestEnabled && !canChartAsset) {
         isRequestedEarly = isLineChart
           ? sendTokenSimpleChartRequestEarly(token)
@@ -87,6 +81,6 @@ export function useOpenMarketDetailChart() {
         tokenAddress: token.tokenAddress,
       });
     },
-    [chartMode, isEarlyRequestEnabled, mode, store],
+    [chartMode, isEarlyRequestEnabled, mode],
   );
 }
