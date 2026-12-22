@@ -9,6 +9,7 @@ import { LightweightChart } from './index.native';
 let mockIsCatalyst = true;
 let mockSkiaModuleFails = false;
 let mockOnSkiaError: (() => void) | undefined;
+let mockOnChartDrawn: ((drawnAt: number) => void) | undefined;
 const mockLoadSkiaModule = jest.fn();
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
@@ -35,10 +36,13 @@ jest.mock('./LightweightChart.native', () => {
   }
   return {
     LightweightChart: function MockSkiaChart({
+      onChartDrawn,
       onSkiaError,
     }: {
+      onChartDrawn?: (drawnAt: number) => void;
       onSkiaError: () => void;
     }) {
+      mockOnChartDrawn = onChartDrawn;
       mockOnSkiaError = onSkiaError;
       return <div data-testid="skia-chart" />;
     },
@@ -93,11 +97,24 @@ test('displays text when the Skia module throws during initialization', () => {
 test('replaces Skia with text after a mapper fails', () => {
   mockIsCatalyst = false;
   mockSkiaModuleFails = false;
-  render(<LightweightChart data={[[100, 1]]} height={200} />);
+  const onChartDrawn = jest.fn();
+  render(
+    <LightweightChart
+      data={[[100, 1]]}
+      height={200}
+      onChartDrawn={onChartDrawn}
+    />,
+  );
   expect(screen.getByTestId('skia-chart')).toBeTruthy();
+  mockOnChartDrawn?.(1200);
 
-  act(() => mockOnSkiaError?.());
+  act(() => {
+    mockOnSkiaError?.();
+    // The report of the frame that failed, before the text replaces the chart.
+    mockOnChartDrawn?.(1300);
+  });
 
+  expect(onChartDrawn.mock.calls).toEqual([[1200]]);
   expect(screen.queryByTestId('skia-chart')).toBeNull();
   expect(screen.getByText(fallbackText)).toBeTruthy();
 });
