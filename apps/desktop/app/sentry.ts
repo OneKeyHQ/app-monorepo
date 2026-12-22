@@ -5,7 +5,9 @@ import logger from 'electron-log/main';
 import {
   buildBasicOptions,
   buildSentryReleaseName,
+  sanitizeSensitiveHttpBreadcrumb,
 } from '@onekeyhq/shared/src/modules3rdParty/sentry/basicOptions';
+import { keepBreadcrumbAddressOriginAndPath } from '@onekeyhq/shared/src/modules3rdParty/sentry/breadcrumbAddress';
 
 const isDev = !app?.isPackaged && electronIsDev;
 
@@ -42,6 +44,13 @@ export const initSentry = () => {
         );
       },
     }),
+    // After the shared rule, a breadcrumb of this process keeps the scheme,
+    // host and path of an address, and no page title: the rest may hold what
+    // a person typed.
+    beforeBreadcrumb: (breadcrumb) =>
+      keepBreadcrumbAddressOriginAndPath(
+        sanitizeSensitiveHttpBreadcrumb(breadcrumb),
+      ),
     transportOptions: {
       maxAgeDays: 30,
       maxQueueSize: 60,
