@@ -1486,6 +1486,111 @@ describe('ServiceHyperliquidExchange account guard', () => {
     },
   );
 
+  it('binds the referral code for the wallet of the checked account', async () => {
+    // Addresses no other test uses: the check caches activation and binding
+    // per address for the session.
+    const hd1 = {
+      accountId: "hd-1--m/44'/60'/0'/0/1",
+      accountAddress: '0x5555555555555555555555555555555555555555',
+    };
+    const hd2 = {
+      accountId: "hd-2--m/44'/60'/0'/0/1",
+      accountAddress: '0x6666666666666666666666666666666666666666',
+    };
+    const noAccountId = {
+      accountAddress: '0x7777777777777777777777777777777777777777',
+    };
+    // Each wallet's first EVM account, the one its invite is bound with.
+    const inviteAddresses: Record<string, string> = {
+      "hd-1--m/44'/60'/0'/0/0": '0x8888888888888888888888888888888888888888',
+      "hd-2--m/44'/60'/0'/0/0": '0x9999999999999999999999999999999999999999',
+    };
+    const setReferrerCode = jest
+      .spyOn(service, 'setReferrerCode')
+      .mockResolvedValue({ status: 'ok', response: { type: 'default' } });
+    const getAcceptedPerpsInviteCode = jest.fn(
+      async ({ address }: { address: string }) =>
+        address === inviteAddresses["hd-1--m/44'/60'/0'/0/0"]
+          ? 'R7EKUT'
+          : undefined,
+    );
+    const api = {
+      ...backgroundApi,
+      serviceHyperliquidExchange: service,
+      serviceHyperliquidReferral: { invalidateBannerCache: jest.fn() },
+      serviceAccount: {
+        getAccountDeviceSafe: async () => undefined,
+        getWalletSafe: async ({ walletId }: { walletId: string }) => ({
+          id: walletId,
+          firstEvmAddress: inviteAddresses[`${walletId}--m/44'/60'/0'/0/0`],
+        }),
+        getHyperLiquidAgentCredentialInfo: async ({
+          userAddress,
+        }: {
+          userAddress: string;
+        }) => credentialFor(userAddress),
+      },
+      simpleDb: {
+        ...backgroundApi.simpleDb,
+        perp: {
+          ...backgroundApi.simpleDb.perp,
+          // LEGACY stands for a link code an older build kept there.
+          getPerpData: jest.fn().mockResolvedValue({
+            referralCode: 'LEGACY',
+            serverReferralCode: 'SERVER',
+          }),
+          getReferralBannerCache: jest.fn().mockResolvedValue(undefined),
+        },
+        referralCode: { getAcceptedPerpsInviteCode },
+      },
+    };
+    const checker = createAccountChecker(api);
+    mockTradingPrerequisites(checker);
+    mockExtraAgents.mockImplementation(async ({ user }) => {
+      const credential = credentialFor(user);
+      return [{ name: credential.agentName, address: credential.agentAddress }];
+    });
+    const checkAndBind = async (account: {
+      accountId?: string;
+      accountAddress: string;
+    }) => {
+      const calls = setReferrerCode.mock.calls.length;
+      mockActiveAccountState.value = account;
+      await checker.checkPerpsAccountStatus();
+      for (
+        let i = 0;
+        i < 10 && setReferrerCode.mock.calls.length === calls;
+        i += 1
+      ) {
+        await flush();
+      }
+      expect(setReferrerCode).toHaveBeenCalledTimes(calls + 1);
+      return setReferrerCode.mock.lastCall;
+    };
+
+    expect(await checkAndBind(hd1)).toEqual([
+      { code: 'R7EKUT' },
+      {
+        expectedAccountAddress: hd1.accountAddress,
+        expectedAgentAddress: credentialFor(hd1.accountAddress).agentAddress,
+      },
+    ]);
+    expect(await checkAndBind(hd2)).toEqual([
+      { code: 'SERVER' },
+      {
+        expectedAccountAddress: hd2.accountAddress,
+        expectedAgentAddress: credentialFor(hd2.accountAddress).agentAddress,
+      },
+    ]);
+    // The agent credential loads by address, so the binder also runs for an
+    // account without an id. With no wallet it binds the server code.
+    expect((await checkAndBind(noAccountId))?.[0]).toEqual({ code: 'SERVER' });
+    expect(getAcceptedPerpsInviteCode.mock.calls).toEqual([
+      [{ address: inviteAddresses["hd-1--m/44'/60'/0'/0/0"] }],
+      [{ address: inviteAddresses["hd-2--m/44'/60'/0'/0/0"] }],
+    ]);
+  });
+
   it('saves either mode before the first deposit without signing or creating an agent', async () => {
     const address = '0xcccccccccccccccccccccccccccccccccccccccc';
     selectAccount(address);
