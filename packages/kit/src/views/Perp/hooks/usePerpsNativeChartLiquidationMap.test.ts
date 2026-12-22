@@ -323,10 +323,13 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     { status: 'noMarket', coin: 'BTC', snapshot: SNAPSHOT },
     { ...READY, map: { ...MAP, groups: {} } },
   ])('says a read without a map has no data ($status)', (live) => {
-    mockSettings = { layout: 'rail', side: 'left', whatIf: true };
+    mockSettings = { whatIf: true };
     mockLive = { status: 'loading', coin: 'BTC' };
     const { result, rerender } = renderMap(BTC);
-    // The rail's strip is there before the map, so the candles do not move.
+    expect(result.current.chartComponents).toEqual([]);
+    // The strip of a rail is there before the map, so the candles do not move.
+    mockSettings = { layout: 'rail', side: 'left', whatIf: true };
+    rerender(BTC);
     const strip = { emptyNote: undefined, groups: [], layout: 'rail' };
     expect(result.current.chartComponents).toMatchObject([{ props: strip }]);
 
@@ -341,7 +344,6 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     });
 
     // Another market waits for an answer of its own.
-    mockLive = { status: 'loading', coin: 'ETH' };
     rerender(ETH);
     expect(result.current.chartComponents).toMatchObject([{ props: strip }]);
     mockShowLiquidationMap = false;

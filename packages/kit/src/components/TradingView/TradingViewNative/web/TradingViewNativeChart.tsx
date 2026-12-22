@@ -990,7 +990,7 @@ export const TradingViewNativeChart = memo(
                 ...sceneLiquidationMapHover,
                 pane: pane
                   ? {
-                      left: canvasBounds.left - stripWidth + pane.left,
+                      left: canvasBounds.left + pane.left,
                       right: canvasBounds.left + pane.right,
                       top: canvasBounds.top + pane.top,
                       bottom: canvasBounds.top + pane.bottom,
@@ -1541,12 +1541,11 @@ export const TradingViewNativeChart = memo(
       moveLiquidationMapPointer,
       stripWidth,
     ]);
-    // The plot's canvas shows the bars on the strip and pans from there too.
-    const forwardStripPointer = ({ nativeEvent }: ReactPointerEvent) => {
-      canvasRef.current?.dispatchEvent(
-        new PointerEvent(nativeEvent.type, nativeEvent),
-      );
-    };
+    // The plot's canvas takes the pointer on the strip, for the card and to pan.
+    const toPlotEvent = (event: ReactPointerEvent<HTMLCanvasElement>) =>
+      Object.create(event, {
+        currentTarget: { value: canvasRef.current },
+      }) as typeof event;
     // A liquidation map can sit on the price axis, under the axis's own
     // pointer layer: it follows the pointer there too.
     const handlePriceAxisPointerMove = useCallback(
@@ -1656,6 +1655,8 @@ export const TradingViewNativeChart = memo(
         // An order or position line that takes no press, e.g. a PnL label or
         // a pending order, is still no part of the plot.
         plotPressesRef.current[1] =
+          // Below 0 on the strip.
+          x >= 0 &&
           subIndicatorSettingsTarget === null &&
           !referenceLineRectsRef.current.some((rect) =>
             containsPoint(rect, x, y),
@@ -2381,14 +2382,13 @@ export const TradingViewNativeChart = memo(
               ref={stripCanvasRef}
               data-testid={`${testID ?? 'trading-view-native-canvas'}-strip`}
               data-chart-axis=""
-              onPointerDown={forwardStripPointer}
-              onPointerMove={forwardStripPointer}
+              onPointerDown={(event) => handlePointerDown(toPlotEvent(event))}
+              onPointerMove={(event) => handlePointerMove(toPlotEvent(event))}
               style={{
-                background: `linear-gradient(${background}, ${
+                background:
                   chartSettings.background.style === 'gradient'
-                    ? chartSettings.background.colors[1]
-                    : background
-                })`,
+                    ? `linear-gradient(${chartSettings.background.colors.join()})`
+                    : background,
                 height: '100%',
                 left: -stripWidth,
                 position: 'absolute',

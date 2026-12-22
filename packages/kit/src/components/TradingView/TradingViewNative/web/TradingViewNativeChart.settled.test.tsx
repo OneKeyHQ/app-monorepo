@@ -346,17 +346,18 @@ describe('when the web chart is settled', () => {
   });
 
   it('takes the pointer on the strip of a rail on the left', async () => {
-    globalThis.PointerEvent ??= MouseEvent as typeof PointerEvent;
+    const setPointerCapture = jest.fn();
+    HTMLCanvasElement.prototype.setPointerCapture = setPointerCapture;
     const map = { groups: [], longColor: '', shortColor: '' };
     const props = { ...map, layout: 'rail', side: 'left' } as const;
     const onHover = jest.fn();
     const onPress = jest.fn();
-    const { getByTestId } = await renderChart({
+    const { container, getByTestId } = await renderChart({
       testID: 'chart',
       chartComponents: [{ id: 'map', type: 'liquidationMap', props }],
       onLiquidationMapHover: onHover,
     });
-    getByTestId('chart').addEventListener('pointerdown', onPress);
+    container.addEventListener('pointerdown', onPress);
     for (const type of ['pointermove', 'pointerdown']) {
       const point = { bubbles: true, clientX: -30, clientY: 100 };
       fireEvent(getByTestId('chart-strip'), new MouseEvent(type, point));
@@ -365,6 +366,8 @@ describe('when the web chart is settled', () => {
     expect(onHover).toHaveBeenLastCalledWith(
       expect.objectContaining({ anchor: { x: -30, y: 100 } }),
     );
+    // The plot pans, and a split view gets the press once.
+    expect(setPointerCapture.mock.contexts).toEqual([getByTestId('chart')]);
     expect(onPress).toHaveBeenCalledTimes(1);
   });
 
