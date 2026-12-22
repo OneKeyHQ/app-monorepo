@@ -76,8 +76,8 @@ const PasswordUpdateContainer = ({
           if (platformEnv.isNative) {
             try {
               await backgroundApiProxy.serviceApp.hideDialogLoading();
-            } catch (e) {
-              console.error('Failed to hide password update loading:', e);
+            } catch {
+              // Native fallback: closing loading must not mask the update result.
               appEventBus.emit(EAppEventBusNames.HideDialogLoading, undefined);
             }
           }
