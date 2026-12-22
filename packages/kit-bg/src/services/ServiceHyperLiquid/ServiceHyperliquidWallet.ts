@@ -1,5 +1,6 @@
 /* eslint-disable max-classes-per-file */
 
+import { errorCodes } from '@onekeyfe/cross-inpage-provider-errors';
 import { ethers } from 'ethers';
 
 import type {
@@ -14,13 +15,24 @@ import { PERPS_NETWORK_ID } from '@onekeyhq/shared/src/consts/perp';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import type {
+  IWalletConnectEventSessionDeleteParams,
+  IWalletConnectSignClient,
+} from '@onekeyhq/shared/src/walletConnect/types';
+import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import type { IHex } from '@onekeyhq/shared/types/hyperliquid/sdk';
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 
 import localDb from '../../dbs/local/localDb';
+import { externalWalletDisconnectedAccountIdsAtom } from '../../states/jotai/atoms/account';
+import { jotaiDefaultStore } from '../../states/jotai/utils/jotaiDefaultStore';
 import ServiceBase from '../ServiceBase';
 
 import type { IBackgroundApi } from '../../apis/IBackgroundApi';
+
+const EXTERNAL_SIGN_TIMEOUT_MS = 120_000;
+const WALLET_CONNECT_USER_DISCONNECTED = 6000;
 
 type IHyperLiquidAgentCredentialInfo = Omit<
   ICoreHyperLiquidAgentCredential,
@@ -173,7 +185,8 @@ export class WalletHyperliquidOnekey implements IAbstractEthersV6Signer {
       message: value,
     };
 
-    const address = await this.getAddress();
+    const account = await this.getSignerAccount();
+    const { address } = account;
     this.assertBeforeSign?.(address);
     if (!address) {
       throw new OneKeyLocalError({
@@ -196,12 +209,16 @@ export class WalletHyperliquidOnekey implements IAbstractEthersV6Signer {
       payload: [address, JSON.stringify(typedDataPayload)],
     };
 
-    const result = await this.backgroundApi.serviceSend.signMessage({
-      unsignedMessage,
-      accountId: this.accountId,
-      networkId: PERPS_NETWORK_ID,
-      useNonBlockingKdf: true,
-    });
+    const sign = () =>
+      this.backgroundApi.serviceSend.signMessage({
+        unsignedMessage,
+        accountId: this.accountId,
+        networkId: PERPS_NETWORK_ID,
+        useNonBlockingKdf: true,
+      });
+    const result = accountUtils.isExternalAccount({ accountId: this.accountId })
+      ? await this.signWithExternalWallet(sign, account)
+      : await sign();
 
     if (!result || typeof result !== 'string') {
       throw new OneKeyLocalError({
@@ -213,18 +230,101 @@ export class WalletHyperliquidOnekey implements IAbstractEthersV6Signer {
 
     // A hardware prompt may outlive the selected account or signing mode.
     this.assertBeforeSign?.(address);
-    if (
-      primaryType === 'HyperliquidTransaction:ApproveAgent' &&
-      this.verifyAgentApproval
-    ) {
+    const isAgentApproval =
+      primaryType === 'HyperliquidTransaction:ApproveAgent';
+    if (isAgentApproval && this.verifyAgentApproval) {
       await this.verifyAgentApproval(String(value.agentName ?? ''));
       this.assertBeforeSign?.(address);
     }
-    this._tempSignature =
-      primaryType === 'HyperliquidTransaction:ApproveAgent'
-        ? { value, signatureHex: result, signerAddress: address }
-        : undefined;
+    this._tempSignature = isAgentApproval
+      ? { value, signatureHex: result, signerAddress: address }
+      : undefined;
     return result;
+  }
+
+  private async signWithExternalWallet(
+    sign: () => Promise<string>,
+    account: INetworkAccount,
+  ) {
+    const topic =
+      'connectionInfo' in account
+        ? account.connectionInfo?.walletConnect?.topic
+        : undefined;
+    const disconnected = () =>
+      new OneKeyLocalError(
+        appLocale.intl.formatMessage({
+          id: topic
+            ? ETranslations.feedback_walletconnect_session_disconnected
+            : ETranslations.global_connet_error_try_again,
+        }),
+      );
+    const timedOut = () =>
+      new OneKeyLocalError(
+        appLocale.intl.formatMessage({
+          id: ETranslations.communication_timeout,
+        }),
+      );
+    const interrupted = Promise.withResolvers<never>();
+    const deadline = Date.now() + EXTERNAL_SIGN_TIMEOUT_MS;
+    const timer = setTimeout(
+      () => interrupted.reject(timedOut()),
+      EXTERNAL_SIGN_TIMEOUT_MS,
+    );
+    let client: IWalletConnectSignClient | undefined;
+    const isDisconnected = () => {
+      const disconnectedAccounts = jotaiDefaultStore.get(
+        externalWalletDisconnectedAccountIdsAtom.atom(),
+      );
+      return (
+        disconnectedAccounts[this.accountId] ||
+        (client && topic && !client.session.keys.includes(topic))
+      );
+    };
+    const onDelete = (event: IWalletConnectEventSessionDeleteParams) => {
+      if (event.topic === topic) interrupted.reject(disconnected());
+    };
+    const checkSession = () => {
+      if (isDisconnected()) interrupted.reject(disconnected());
+    };
+    const unsubscribe =
+      externalWalletDisconnectedAccountIdsAtom.sub(checkSession);
+    try {
+      if (isDisconnected()) throw disconnected();
+      if (topic) {
+        client = await Promise.race([
+          this.backgroundApi.serviceWalletConnect.dappSide.getSharedClient(),
+          interrupted.promise,
+        ]);
+        this.assertBeforeSign?.(account.address);
+        if (isDisconnected()) throw disconnected();
+        if (Date.now() >= deadline) throw timedOut();
+        client.on('session_delete', onDelete);
+        // Local disconnect removes the session without emitting session_delete.
+        client.core.expirer.on('expirer_deleted', checkSession);
+      }
+      // Only the winning signature can reach the SDK's submit step.
+      const signature = await Promise.race([sign(), interrupted.promise]);
+      if (isDisconnected()) throw disconnected();
+      // Native timers may have been suspended while the wallet was open.
+      if (Date.now() >= deadline) throw timedOut();
+      return signature;
+    } catch (error) {
+      // Providers may reject before the disconnect event reaches the app.
+      const code = (error as { code?: number } | undefined)?.code;
+      if (
+        code === errorCodes.provider.disconnected ||
+        (topic && code === WALLET_CONNECT_USER_DISCONNECTED)
+      ) {
+        throw disconnected();
+      }
+      if (code === errorCodes.provider.requestTimeout) throw timedOut();
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      client?.off('session_delete', onDelete);
+      client?.core.expirer.off('expirer_deleted', checkSession);
+      unsubscribe();
+    }
   }
 
   getTempSignatureAndClear() {
@@ -233,12 +333,15 @@ export class WalletHyperliquidOnekey implements IAbstractEthersV6Signer {
     return temp;
   }
 
-  async getAddress(): Promise<string> {
-    const account = await this.backgroundApi.serviceAccount.getAccount({
+  private getSignerAccount() {
+    return this.backgroundApi.serviceAccount.getAccount({
       accountId: this.accountId,
       networkId: PERPS_NETWORK_ID,
     });
-    return account.address;
+  }
+
+  async getAddress(): Promise<string> {
+    return (await this.getSignerAccount()).address;
   }
 
   provider = null;

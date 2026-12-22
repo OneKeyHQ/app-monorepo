@@ -39,6 +39,7 @@ import type {
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import {
   convertHyperLiquidResponse,
+  isPlainWalletError,
   markLeverageUpdateNotApplied,
 } from '@onekeyhq/shared/src/utils/hyperLiquidErrorResolver';
 import { isUnifiedPortfolioMode } from '@onekeyhq/shared/src/utils/hyperliquidPortfolioUtils';
@@ -945,6 +946,21 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         error: serializeHyperLiquidError(error),
         ...buildHyperLiquidLogResult({ startedAt, error }),
       });
+      // Preserve the external signer's localized failure inside the SDK wrapper.
+      const walletError = error as
+        | { name?: string; cause?: unknown }
+        | undefined;
+      if (
+        selectedAccount.accountId &&
+        accountUtils.isExternalAccount({
+          accountId: selectedAccount.accountId,
+        }) &&
+        walletError?.name === 'AbstractWalletError' &&
+        (walletError.cause instanceof OneKeyLocalError ||
+          isPlainWalletError(walletError.cause))
+      ) {
+        throw walletError.cause;
+      }
       const errStr = String(error);
       // Abstract Wallet Error
       if (errStr.includes('Failed to sign typed data')) {

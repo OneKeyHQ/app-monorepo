@@ -138,6 +138,11 @@ function hasSpotVolumeData(
 }
 
 const TOKEN_SELECTOR_ROW_HEIGHT = 60;
+// Keep filtering and sorting from anchoring a recycled FlashList row.
+const NATIVE_LIST_PROPS = {
+  maintainVisibleContentPosition: { disabled: true, minIndexForVisible: 0 },
+  overrideProps: { initialDrawBatchSize: 12 },
+};
 const EMPTY_SPOT_SORT_SNAPSHOT: ISpotAssetCtxsMap = {};
 
 function usePageSortSnapshot(
@@ -256,11 +261,7 @@ function MobileTokenSelectorModal({
     perps: createRef<IListViewRef<ITokenSelectorListItem>>(),
     spot: createRef<IListViewRef<ITokenSelectorListItem>>(),
   }));
-  const [nativeListRefs] = useState(() => ({
-    favorites: createRef<NativeListRef>(),
-    perps: createRef<NativeListRef>(),
-    spot: createRef<NativeListRef>(),
-  }));
+  const nativeSpotListRef = useRef<NativeListRef>(null);
   const cachedInitialListRef = useRef<ITokenSelectorListItem[]>(
     getCachedPerpsTokenSelectorInitialList(),
   );
@@ -483,10 +484,6 @@ function MobileTokenSelectorModal({
         previousTab: displayActiveTab,
         walletType: account.walletType ?? 'unknown',
       });
-      nativeListRefs.perps.current?.scrollToOffset({
-        offset: 0,
-        animated: false,
-      });
       listRefs.perps.current?.scrollToOffset?.({ offset: 0, animated: false });
       setActiveTab(tab);
     },
@@ -494,7 +491,6 @@ function MobileTokenSelectorModal({
       account.walletType,
       displayActiveTab,
       listRefs,
-      nativeListRefs,
       setActiveTab,
       tradingUiMode,
     ],
@@ -1017,7 +1013,9 @@ function MobileTokenSelectorModal({
       } else {
         const offset = { offset: 0, animated: false };
         listRefs[displayPrimaryTab].current?.scrollToOffset?.(offset);
-        nativeListRefs[displayPrimaryTab].current?.scrollToOffset(offset);
+        if (displayPrimaryTab === 'spot') {
+          nativeSpotListRef.current?.scrollToOffset(offset);
+        }
       }
       const nextConfig = getNextPerpTokenSelectorSortConfig({
         prev: selectorConfig,
@@ -1041,7 +1039,6 @@ function MobileTokenSelectorModal({
       displayActiveTab,
       displayPrimaryTab,
       listRefs,
-      nativeListRefs,
       selectorConfig,
       setSelectorConfig,
       tradingUiMode,
@@ -1213,11 +1210,13 @@ function MobileTokenSelectorModal({
                   </XStack>
                 </XStack>
                 <YStack flex={1}>
-                  {platformEnv.isNative ? (
+                  {/* Native identity rows merge badges. Perps and favorites
+                      need separate leverage and interactive DEX badges. */}
+                  {platformEnv.isNative && primary === 'spot' ? (
                     <PerpNativeTokenSelectorList
                       visible={visible}
                       key={adapterKeys[primary]}
-                      listRef={nativeListRefs[primary]}
+                      listRef={nativeSpotListRef}
                       items={items}
                       onSelect={handleSelectToken}
                       listEmpty={listEmpty}
@@ -1225,16 +1224,21 @@ function MobileTokenSelectorModal({
                     />
                   ) : (
                     <ListView
+                      key={adapterKeys[primary]}
                       useFlashList
                       ref={listRefs[primary]}
                       keyExtractor={keyExtractor}
                       estimatedItemSize={TOKEN_SELECTOR_ROW_HEIGHT}
-                      windowSize={3}
-                      initialNumToRender={5}
+                      windowSize={platformEnv.isNativeIOS ? 1 : 3}
+                      initialNumToRender={platformEnv.isNativeIOS ? 9 : 5}
+                      nestedScrollEnabled={platformEnv.isNativeAndroid}
+                      {...(platformEnv.isNative ? NATIVE_LIST_PROPS : {})}
                       decelerationRate="normal"
                       showsVerticalScrollIndicator={false}
                       contentContainerStyle={{
-                        paddingBottom: Math.max(bottom, 10),
+                        paddingBottom: platformEnv.isNative
+                          ? Math.max(bottom, tabBarOffset, 10)
+                          : Math.max(bottom, 10),
                       }}
                       data={items}
                       renderItem={renderItem}
