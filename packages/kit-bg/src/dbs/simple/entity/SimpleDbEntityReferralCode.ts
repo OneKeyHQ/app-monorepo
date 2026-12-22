@@ -253,6 +253,30 @@ export class SimpleDbEntityReferralCode extends SimpleDbEntityBase<IReferralCode
     return rawData?.pendingCreationRecordWalletIds ?? [];
   }
 
+  // A wallet whose creation time changed while its record was being sent stays
+  // queued: the server has the old time.
+  async removeSentCreationRecords(
+    records: { walletId: string; walletCreatedAt: string }[],
+  ) {
+    return this.setRawData((rawData) => {
+      const sentWalletIds = new Set(
+        records
+          .filter(
+            ({ walletId, walletCreatedAt }) =>
+              rawData?.walletCreationRecordTimestamps?.[walletId] ===
+              walletCreatedAt,
+          )
+          .map(({ walletId }) => walletId),
+      );
+      return {
+        ...rawData,
+        pendingCreationRecordWalletIds: (
+          rawData?.pendingCreationRecordWalletIds ?? []
+        ).filter((id) => !sentWalletIds.has(id)),
+      } as IReferralCodeData;
+    });
+  }
+
   async updatePendingCreationRecordWalletIds({
     add = [],
     remove = [],

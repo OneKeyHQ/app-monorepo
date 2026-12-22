@@ -1060,6 +1060,25 @@ describe('ServiceReferralCode wallet creation records', () => {
     expect(queue()).toEqual([]);
   });
 
+  // Setup stores the real time while a launch is still sending an older one.
+  test('keeps a wallet queued if its creation time changed while sending', async () => {
+    const { service, send, queue } = setup({ wallets: [hd] });
+    const now = '2026-05-01T00:00:00.000Z';
+    send.mockImplementationOnce(async () => {
+      await service.cacheWalletCreationRecordTimestamp({
+        walletId: 'hd-1',
+        walletCreatedAt: now,
+      });
+    });
+
+    await service.migrateCreationRecordsIfNeeded();
+    expect(queue()).toEqual(['hd-1']);
+
+    await service.migrateCreationRecordsIfNeeded();
+    expect(send).toHaveBeenLastCalledWith([recordOf('hd-1', now)]);
+    expect(queue()).toEqual([]);
+  });
+
   test('drops wallets that can no longer have a record', async () => {
     const { service, send, queue } = setup({
       wallets: [ledger, trezorHidden],

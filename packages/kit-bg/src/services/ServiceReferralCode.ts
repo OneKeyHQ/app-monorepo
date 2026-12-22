@@ -1741,7 +1741,10 @@ class ServiceReferralCode extends ServiceBase {
       });
     }
 
-    const records: { walletId: string; item: IWalletCreationRecordItem }[] = [];
+    const records: {
+      walletId: string;
+      item: IWalletCreationRecordItem & { walletCreatedAt: string };
+    }[] = [];
     for (const wallet of wallets) {
       try {
         const walletCreatedAt = await this.resolveWalletCreatedAtForMigration({
@@ -1769,9 +1772,12 @@ class ServiceReferralCode extends ServiceBase {
     for (let i = 0; i < records.length; i += 100) {
       const chunk = records.slice(i, i + 100);
       await this.recordWalletCreation(chunk.map(({ item }) => item));
-      await referralCode.updatePendingCreationRecordWalletIds({
-        remove: chunk.map((record) => record.walletId),
-      });
+      await referralCode.removeSentCreationRecords(
+        chunk.map(({ walletId: id, item }) => ({
+          walletId: id,
+          walletCreatedAt: item.walletCreatedAt,
+        })),
+      );
     }
   }
 
