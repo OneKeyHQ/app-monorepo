@@ -11,6 +11,7 @@ const {
   buildManagedCommitMessagePrefix,
   getPinPrBranchName,
   getTempStagingBranchName,
+  isManagedPinPrBranchName,
   syncPinnedManifestPr,
 } = require('../ota-base-pin-pr');
 
@@ -266,18 +267,24 @@ function createRealGitGhSimulator(tmpDir, { hooks = {} } = {}) {
       });
     }
 
-    // Pull requests
+    // Pull requests (honoring per_page / page pagination like GitHub REST API)
     if (sub.startsWith('pulls?') && method === 'GET') {
       const params = new URLSearchParams(sub.slice('pulls?'.length));
       const headFilter = params.get('head');
       const baseFilter = params.get('base');
+      const perPage = Math.max(
+        1,
+        Math.min(100, Number(params.get('per_page') || 30)),
+      );
+      const page = Math.max(1, Number(params.get('page') || 1));
       const matched = openPrs.filter(
         (pr) =>
           pr.state === 'open' &&
           (!headFilter || `OneKeyHQ:${pr.head.ref}` === headFilter) &&
           pr.base === baseFilter,
       );
-      return JSON.stringify(matched);
+      const start = (page - 1) * perPage;
+      return JSON.stringify(matched.slice(start, start + perPage));
     }
     if (sub === 'pulls' && method === 'POST') {
       const dup = openPrs.find(
@@ -821,4 +828,197 @@ test('replacement pin after squash-merge with retained branch creates conflict-f
     assert.equal(rC.status, 'pr_updated');
     assert.equal(rC.prNumber, 102);
     assert.equal(sim.openPrs.filter((p) => p.state === 'open').length, 1);
+  }));
+
+test('isManagedPinPrBranchName accepts only exact default branch or lowercase -8hex suffix', () => {
+  const base = 'ota-base-manifest/v6.9.0-ios';
+  assert.equal(isManagedPinPrBranchName(base, base), true);
+  assert.equal(isManagedPinPrBranchName(`${base}-0123abcd`, base), true);
+  assert.equal(isManagedPinPrBranchName(`${base}-ffffffff`, base), true);
+
+  assert.equal(isManagedPinPrBranchName(`${base}-custom`, base), false);
+  assert.equal(isManagedPinPrBranchName(`${base}-1234567`, base), false);
+  assert.equal(isManagedPinPrBranchName(`${base}-123456789`, base), false);
+  assert.equal(isManagedPinPrBranchName(`${base}-0123ABCD`, base), false);
+  assert.equal(isManagedPinPrBranchName(`${base}-0123456z`, base), false);
+  assert.equal(isManagedPinPrBranchName(`${base}-0123abcd-extra`, base), false);
+  assert.equal(
+    isManagedPinPrBranchName('ota-base-manifest/v6.9.0-android', base),
+    false,
+  );
+  assert.equal(isManagedPinPrBranchName('', base), false);
+});
+
+test('syncPinnedManifestPr paginates open PRs beyond 100, ignores non-8hex/fork decoys, and reuses page-2 replacement PR without duplicates', () =>
+  withTempDir((tmpDir) => {
+    const sim = createRealGitGhSimulator(tmpDir);
+    const recordA = makePinnedRecord({
+      manifestDigest: `sha256:${'a'.repeat(64)}`,
+      buildId: 'eas-ios-page-A',
+    });
+
+    // 1. Pin A opens PR #101 -> squash-merged onto x retaining branch.
+    const rA = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: recordA,
+      randomSuffix: '111111111111',
+      execFileSyncImpl: sim.execFileSyncImpl,
+    });
+    assert.equal(rA.prNumber, 101);
+    sim.commitFilesOnBranch(
+      'x',
+      {
+        '.github/ota-base-manifests/v6.9.0-ios.json': `${JSON.stringify(recordA, null, 2)}\n`,
+      },
+      'chore(ota): pin ios v6.9.0 base manifest (#101)',
+    );
+    sim.openPrs[0].state = 'closed';
+
+    // 2. Replacement B opens PR #102 on ota-base-manifest/v6.9.0-ios-bbbbbbbb.
+    const recordB = makePinnedRecord({
+      manifestDigest: `sha256:${'b'.repeat(64)}`,
+      buildId: 'eas-ios-page-B',
+    });
+    const rB = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: recordB,
+      randomSuffix: '222222222222',
+      execFileSyncImpl: sim.execFileSyncImpl,
+    });
+    assert.equal(rB.status, 'pr_created');
+    assert.equal(rB.prNumber, 102);
+    assert.equal(rB.headBranch, 'ota-base-manifest/v6.9.0-ios-bbbbbbbb');
+
+    // 3. Inject 100 unrelated/decoy open PRs ahead of #102 (filling page 1 completely)
+    //    and 150 more after #102 (pushing into pages 2 and 3), so #102 sits on page 2.
+    const makeOtherPr = (num, ref, repoFullName = 'OneKeyHQ/app-monorepo') => ({
+      number: num,
+      state: 'open',
+      title: `unrelated PR #${num}`,
+      body: '',
+      head: {
+        ref,
+        repo: repoFullName === null ? null : { full_name: repoFullName },
+      },
+      base: 'x',
+      html_url: `https://github.com/OneKeyHQ/app-monorepo/pull/${num}`,
+    });
+    const page1Decoys = [
+      makeOtherPr(1001, 'ota-base-manifest/v6.9.0-ios-manual-test'),
+      makeOtherPr(1002, 'ota-base-manifest/v6.9.0-ios-1234567'),
+      makeOtherPr(1003, 'ota-base-manifest/v6.9.0-ios-123456789'),
+      makeOtherPr(1004, 'ota-base-manifest/v6.9.0-ios-BBBBBBBB'),
+      makeOtherPr(
+        1005,
+        'ota-base-manifest/v6.9.0-ios',
+        'external-fork/app-monorepo',
+      ),
+      makeOtherPr(
+        1006,
+        'ota-base-manifest/v6.9.0-ios-bbbbbbbb',
+        'external-fork/app-monorepo',
+      ),
+      makeOtherPr(1007, 'ota-base-manifest/v6.9.0-ios', null),
+    ];
+    for (let i = page1Decoys.length; i < 100; i += 1) {
+      page1Decoys.push(makeOtherPr(2000 + i, `feat/other-pr-${i}`));
+    }
+    const trailingOtherPrs = [];
+    for (let i = 0; i < 120; i += 1) {
+      trailingOtherPrs.push(makeOtherPr(3000 + i, `feat/trailing-pr-${i}`));
+    }
+    const pr102 = sim.openPrs.find((p) => p.number === 102);
+    sim.openPrs.splice(
+      0,
+      sim.openPrs.length,
+      ...page1Decoys,
+      pr102,
+      ...trailingOtherPrs,
+    );
+
+    // 4. Retry B: MUST paginate page 1 -> page 2, stop before page 3, ignore all decoys,
+    //    and return pr_already_up_to_date for PR #102 with zero writes.
+    const logBeforeRetryB = sim.apiLog.length;
+    const rBRetry = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: recordB,
+      execFileSyncImpl: sim.execFileSyncImpl,
+    });
+    assert.equal(rBRetry.status, 'pr_already_up_to_date');
+    assert.equal(rBRetry.prNumber, 102);
+    assert.equal(rBRetry.headBranch, 'ota-base-manifest/v6.9.0-ios-bbbbbbbb');
+    const retryCalls = sim.apiLog.slice(logBeforeRetryB);
+    const retryPullPages = retryCalls
+      .filter((c) => c.method === 'GET' && c.endpoint.includes('/pulls?'))
+      .map((c) => new URLSearchParams(c.endpoint.split('?')[1]).get('page'));
+    assert.deepEqual(
+      retryPullPages,
+      ['1', '2'],
+      'must stop paginating as soon as page 2 yields the matching PR',
+    );
+    assert.equal(
+      retryCalls.some((c) =>
+        ['POST', 'PUT', 'PATCH', 'DELETE'].includes(c.method),
+      ),
+      false,
+      'retry B must perform zero write API calls',
+    );
+
+    // 5. Re-issue C: MUST find PR #102 on page 2 and fast-forward update it in place (NO PR #103!).
+    const recordC = makePinnedRecord({
+      manifestDigest: `sha256:${'c'.repeat(64)}`,
+      buildId: 'eas-ios-page-C',
+    });
+    const rC = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: recordC,
+      randomSuffix: '333333333333',
+      execFileSyncImpl: sim.execFileSyncImpl,
+    });
+    assert.equal(rC.status, 'pr_updated');
+    assert.equal(rC.prNumber, 102);
+    assert.equal(rC.headBranch, 'ota-base-manifest/v6.9.0-ios-bbbbbbbb');
+    const managedOpenPrs = sim.openPrs.filter(
+      (p) =>
+        p.state === 'open' &&
+        p.head?.repo?.full_name === 'OneKeyHQ/app-monorepo' &&
+        isManagedPinPrBranchName(p.head?.ref, 'ota-base-manifest/v6.9.0-ios'),
+    );
+    assert.deepEqual(
+      managedOpenPrs.map((p) => p.number),
+      [102],
+      'must keep only #102 open without creating duplicate #103',
+    );
+
+    // 6. Paginating to the end when no managed PR exists (123 unrelated/decoy PRs across 2 pages)
+    //    must stop cleanly after page 2 and create a fresh PR for another target.
+    sim.openPrs.splice(
+      0,
+      sim.openPrs.length,
+      ...page1Decoys,
+      ...trailingOtherPrs.slice(0, 23),
+    );
+    const logBeforeAndroid = sim.apiLog.length;
+    const androidRecord = makePinnedRecord({
+      platform: 'android',
+      manifestDigest: `sha256:${'d'.repeat(64)}`,
+      buildId: 'eas-android-page-1',
+    });
+    const rAndroid = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: androidRecord,
+      randomSuffix: '444444444444',
+      execFileSyncImpl: sim.execFileSyncImpl,
+    });
+    assert.equal(rAndroid.status, 'pr_created');
+    assert.equal(rAndroid.headBranch, 'ota-base-manifest/v6.9.0-android');
+    const androidPullPages = sim.apiLog
+      .slice(logBeforeAndroid)
+      .filter((c) => c.method === 'GET' && c.endpoint.includes('/pulls?'))
+      .map((c) => new URLSearchParams(c.endpoint.split('?')[1]).get('page'));
+    assert.deepEqual(
+      androidPullPages,
+      ['1', '2'],
+      '123 open PRs (100 + 23) must scan page 1 and page 2 then stop',
+    );
   }));

@@ -17,10 +17,25 @@ const {
 
 const PIN_PR_BASE_BRANCH = 'x';
 const PIN_PR_BRANCH_PREFIX = 'ota-base-manifest';
+const OPEN_PR_PAGE_SIZE = 100;
+const MAX_OPEN_PR_PAGES = 50;
 const GITHUB_REPO_RE = /^[^/\s]+\/[^/\s]+$/;
 const COMMIT_SHA_RE = /^[0-9a-f]{40}$/i;
 const PINNED_MANIFEST_PATH_RE =
   /^\.github\/ota-base-manifests\/v\d+\.\d+\.\d+-(?:ios|android|desktop)\.json$/;
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function isManagedPinPrBranchName(headRef, defaultBranch) {
+  const ref = String(headRef || '');
+  const base = String(defaultBranch || '');
+  if (!ref || !base) return false;
+  if (ref === base) return true;
+  const suffixRe = new RegExp(`^${escapeRegExp(base)}-[0-9a-f]{8}$`);
+  return suffixRe.test(ref);
+}
 
 function buildManagedCommitMessagePrefix({ appVersion, platform }) {
   return `chore(ota): pin ${platform} v${appVersion} base manifest`;
@@ -236,18 +251,34 @@ function createGhClient(execFileSyncImpl) {
 
   const listOpenPrsForPrefix = (repo, branchPrefix, baseBranch) => {
     const baseParam = encodeURIComponent(baseBranch);
-    const list = api(
-      `repos/${repo}/pulls?state=open&base=${baseParam}&per_page=100`,
-    );
-    if (!Array.isArray(list)) return [];
-    return list.filter((pr) => {
-      const headRef = String(pr?.head?.ref || '');
-      const headRepo = String(pr?.head?.repo?.full_name || repo);
-      return (
-        headRepo.toLowerCase() === repo.toLowerCase() &&
-        (headRef === branchPrefix || headRef.startsWith(`${branchPrefix}-`))
+    const expectedRepoLower = repo.toLowerCase();
+    for (let page = 1; page <= MAX_OPEN_PR_PAGES; page += 1) {
+      const list = api(
+        `repos/${repo}/pulls?state=open&base=${baseParam}&per_page=${OPEN_PR_PAGE_SIZE}&page=${page}`,
       );
-    });
+      if (!Array.isArray(list)) {
+        throw new Error(
+          `Unexpected GitHub pulls response on page ${page} for ${repo} (base=${baseBranch})`,
+        );
+      }
+      const matches = list.filter((pr) => {
+        const headRef = String(pr?.head?.ref || '');
+        const headRepo = String(pr?.head?.repo?.full_name || '');
+        return (
+          headRepo.toLowerCase() === expectedRepoLower &&
+          isManagedPinPrBranchName(headRef, branchPrefix)
+        );
+      });
+      if (matches.length > 0) {
+        return matches;
+      }
+      if (list.length < OPEN_PR_PAGE_SIZE) {
+        return [];
+      }
+    }
+    throw new Error(
+      `Exceeded ${MAX_OPEN_PR_PAGES} pages (${MAX_OPEN_PR_PAGES * OPEN_PR_PAGE_SIZE} PRs) scanning open PRs targeting "${baseBranch}" in ${repo}; refusing to risk duplicate OTA pin PR creation`,
+    );
   };
 
   return { api, getFileAtRef, getBranchRef, listOpenPrs, listOpenPrsForPrefix };
@@ -811,6 +842,7 @@ module.exports = {
   formatPinnedRecordJson,
   getPinPrBranchName,
   getTempStagingBranchName,
+  isManagedPinPrBranchName,
   runCli,
   syncPinnedManifestPr,
 };
