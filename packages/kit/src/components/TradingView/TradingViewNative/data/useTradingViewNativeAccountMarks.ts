@@ -9,10 +9,10 @@ import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
 
 import { fetchAccountTransactionMarks } from '../../utils/accountTransactionMarks';
 
+import { normalizeTradingViewNativeAddress } from './getTradingViewNativeSource';
 import {
   fetchLocalAccountTransactionMarks,
   mergeAccountTransactionMarks,
-  normalizeAccountTransactionAddress,
 } from './localAccountTransactionMarks';
 
 import type { IAccountTransactionMark } from '../../utils/accountTransactionMarks';
@@ -120,9 +120,9 @@ export function useTradingViewNativeAccountMarks({
             | undefined,
         ) =>
           token?.networkId === networkId &&
-          normalizeAccountTransactionAddress(
+          normalizeTradingViewNativeAddress(
             token.contractAddress || token.address || '',
-          ) === normalizeAccountTransactionAddress(tokenAddress),
+          ) === normalizeTradingViewNativeAddress(tokenAddress),
       );
       if (!matchesToken) {
         return;
