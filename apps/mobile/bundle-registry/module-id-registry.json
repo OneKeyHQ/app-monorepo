@@ -23298,6 +23298,8 @@
     "packages/kit/assets/referral_invite_hero.png": 23780,
     "packages/kit/assets/referral_invite_hero_dark.png": 10917,
     "packages/kit/assets/sifu_bg.jpg": 22095,
+    "packages/kit/assets/sifu_bg.webp": 22666,
+    "packages/kit/assets/sifu_bg_dark.webp": 5795,
     "packages/kit/assets/travel_mode_app_icon.png": 1727,
     "packages/kit/assets/web3_quiz_challange_bg.jpg": 992,
     "packages/kit/src/background/instance/backgroundApiInit.native-ui.ts": 20617,

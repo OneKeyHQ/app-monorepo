@@ -100,24 +100,10 @@ const SIFU_URL = appendUtmSourceToUrl({
   utmSource: 'app_support_hub',
 });
 
-// sifu_bg.jpg is 1600 x 686.
-const SIFU_PHOTO_RATIO = 1600 / 686;
-// How much of the card's surface covers the photo, across the card's width:
-// all of it under most of the text, then less in ease-in-out steps up to the
-// coach. In the light theme the white card meets a wall that is nearly white.
-const SIFU_FADE_AT = [0, 0.5, 0.55, 0.6, 0.64, 0.68, 0.72, 0.76] as const;
-const SIFU_FADE_ALPHA = [1, 1, 0.94, 0.8, 0.62, 0.4, 0.18, 0] as const;
-// The dark card meets the bright wall, and a fade that is even in opacity
-// brightens almost linearly with sharp turns at both ends, which read as the
-// edges of a grey band. This one follows a smoothstep in perceived lightness
-// (CIE L*) between the card and the wall, so both ends ease in. It starts
-// after the text, which keeps at least 4.5:1 against what is behind it.
-const SIFU_DARK_FADE_AT = [
-  0, 0.55, 0.581, 0.613, 0.644, 0.675, 0.706, 0.738, 0.769, 0.8,
-] as const;
-const SIFU_DARK_FADE_ALPHA = [
-  1, 1, 0.965, 0.867, 0.719, 0.539, 0.348, 0.175, 0.049, 0,
-] as const;
+// Both photos are 820 x 360: the same scene, fading at the left into the color
+// of the theme's card ($bg). The fade is part of the photo because a
+// transparent one shows as stripes on the dark card.
+const SIFU_PHOTO_RATIO = 820 / 360;
 
 const openSifu = () => openUrlExternal(SIFU_URL);
 // On web a Stack with a press is left out of the tab order, and Enter and
@@ -133,23 +119,12 @@ const openSifuByKey = (event: {
   if (!event.repeat) openSifu();
 };
 
-// A 6-digit hex color, such as the card's surface, at an opacity.
-function withAlpha(color: string, alpha: number) {
-  const rgb = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(color);
-  if (!rgb) return color;
-  const [r, g, b] = rgb.slice(1).map((part) => parseInt(part, 16));
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-}
-
 // The Sifu banner from the wallet's support hub, as a home card: the photo is
-// as tall as the card and sits on its right, so the coach and the desk stay
-// whole, and the card's own surface fades over it under the text, so the
-// text keeps the theme's colors. The photo hides the card's hover and press
-// backgrounds, so a layer over it draws them. It opens like the other links
-// on this screen and leaves support open.
+// as tall as the card and sits on its right. The photo hides the card's hover
+// and press backgrounds, so a layer over it draws them. It opens like the
+// other links on this screen and leaves support open.
 function SupportSifuBanner() {
   const intl = useIntl();
-  const theme = useTheme();
   const dark = useThemeVariant() === 'dark';
   const [hovered, setHovered] = useState(false);
   const [pressed, setPressed] = useState(false);
@@ -170,6 +145,8 @@ function SupportSifuBanner() {
       // must not highlight its text.
       userSelect="none"
       {...CARD_STYLE}
+      // Drawn over the photo instead, below.
+      borderWidth={0}
       focusable
       focusVisibleStyle={CARD_PRESS_STYLE.focusVisibleStyle}
       {...(platformEnv.isNative
@@ -182,26 +159,15 @@ function SupportSifuBanner() {
         top={0}
         bottom={0}
         // Past the card's edge: the photo's right margin is empty wall.
-        right={-7}
+        right={-12}
         aspectRatio={SIFU_PHOTO_RATIO}
-        source={require('@onekeyhq/kit/assets/sifu_bg.jpg')}
+        source={
+          dark
+            ? require('@onekeyhq/kit/assets/sifu_bg_dark.webp')
+            : require('@onekeyhq/kit/assets/sifu_bg.webp')
+        }
         resizeMode="cover"
-        opacity={dark ? 0.85 : 1}
         aria-hidden
-      />
-      <LinearGradient
-        pointerEvents="none"
-        position="absolute"
-        top={0}
-        left={0}
-        right={0}
-        bottom={0}
-        start={[0, 0]}
-        end={[1, 0]}
-        colors={(dark ? SIFU_DARK_FADE_ALPHA : SIFU_FADE_ALPHA).map((alpha) =>
-          withAlpha(theme.bg.val, alpha),
-        )}
-        locations={dark ? SIFU_DARK_FADE_AT : SIFU_FADE_AT}
       />
       <YStack
         pointerEvents="none"
@@ -213,8 +179,20 @@ function SupportSifuBanner() {
         bg={tint}
       />
       {/* The text sets the card's height, with the 16 px above and below
-          that "Send us a message" has; the photo follows that height. */}
-      <YStack width="62%" pl="$5" py="$4" gap="$1">
+          that "Send us a message" has; the photo follows that height. The
+          right padding ends the text before the device on the desk. The
+          card's edge is this box's, over the photo: around the photo, it
+          looked like a pale rim next to the darker desk. */}
+      <YStack
+        pl="$5"
+        pr="$20"
+        py="$4"
+        gap="$1"
+        borderWidth={CARD_STYLE.borderWidth}
+        borderColor={CARD_STYLE.borderColor}
+        borderRadius={CARD_STYLE.borderRadius}
+        borderCurve={CARD_STYLE.borderCurve}
+      >
         {/* The weight of the other cards' labels, so starting a conversation
             stays the strongest line; the arrow marks a page that opens in
             the browser, as on the other link card. */}
@@ -224,7 +202,9 @@ function SupportSifuBanner() {
           </SizableText>
           <Icon name="OpenOutline" size="$4" color="$iconSubdued" />
         </XStack>
-        <SizableText size="$bodyMd" color="$textSubdued">
+        {/* Two lines in English and Chinese from a 360 px wide screen up. The
+            limit keeps "1-on-1" from breaking at a hyphen in wider cards. */}
+        <SizableText size="$bodyMd" color="$textSubdued" maxWidth={252}>
           {intl.formatMessage({
             id: ETranslations.wallet_get_one_on_one_hardware_wallet_setup_help,
           })}
