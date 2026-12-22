@@ -134,6 +134,34 @@ function createRealGitGhSimulator(tmpDir, { hooks = {} } = {}) {
     return pr;
   };
 
+  const commitReviewedApprovalOnX = (
+    approvalPath,
+    approvalContent,
+    message,
+    { extraFiles = {}, ...reviewOpts } = {},
+  ) => {
+    if (!fs.existsSync(path.join(repoDir, '.github/CODEOWNERS'))) {
+      commitFilesOnBranch(
+        'x',
+        {
+          '.github/CODEOWNERS': '.github/ota-base-approvals/ @reviewer-alice\n',
+        },
+        'chore: add CODEOWNERS',
+      );
+    }
+    const sha = commitFilesOnBranch(
+      'x',
+      { ...extraFiles, [approvalPath]: approvalContent },
+      message,
+    );
+    recordMergedApprovalPr(sha, {
+      baseRef: 'x',
+      files: [approvalPath],
+      ...reviewOpts,
+    });
+    return sha;
+  };
+
   const makeGhError = (status, message) => {
     const err = new Error(`gh: ${message} (HTTP ${status})`);
     err.stderr = `gh: ${message} (HTTP ${status})`;
@@ -441,6 +469,7 @@ function createRealGitGhSimulator(tmpDir, { hooks = {} } = {}) {
     repoDir,
     git,
     commitFilesOnBranch,
+    commitReviewedApprovalOnX,
     recordMergedApprovalPr,
     openPrs,
     apiLog,
@@ -699,34 +728,35 @@ test('A -> B -> rerun A: stale rerun detects superseded or deleted approval on l
   withTempDir((tmpDir) => {
     const sim = createRealGitGhSimulator(tmpDir);
     const approvalPath = '.github/ota-base-approvals/v6.9.0-ios.json';
+    const sourceCommit = sim.git(['rev-parse', 'x']);
     const recordA = makePinnedRecord({
       manifestDigest: `sha256:${'a'.repeat(64)}`,
       buildId: 'eas-ios-A',
+      sourceCommit,
       packageSha256: '4'.repeat(64),
     });
     const recordB = makePinnedRecord({
       manifestDigest: `sha256:${'b'.repeat(64)}`,
       buildId: 'eas-ios-B',
+      sourceCommit,
       packageSha256: '5'.repeat(64),
     });
 
     // 1. Approval A lands on x -> Run A creates PR #101 with A.
-    sim.commitFilesOnBranch(
-      'x',
-      {
-        [approvalPath]: JSON.stringify({
-          schemaVersion: 1,
-          platform: 'ios',
-          appVersion: '6.9.0',
-          buildId: 'eas-ios-A',
-          project: '@onekeyhq/onekey-wallet',
-          sourceCommit: recordA.sourceCommit,
-          packageSha256: recordA.packageSha256,
-          approvedBy: '@reviewer-alice',
-          approvedAt: '2026-12-22T00:00:00Z',
-          storeReleaseRef: 'appstoreconnect://releases/6.9.0-A',
-        }),
-      },
+    sim.commitReviewedApprovalOnX(
+      approvalPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        platform: 'ios',
+        appVersion: '6.9.0',
+        buildId: 'eas-ios-A',
+        project: '@onekeyhq/onekey-wallet',
+        sourceCommit: recordA.sourceCommit,
+        packageSha256: recordA.packageSha256,
+        approvedBy: '@reviewer-alice',
+        approvedAt: '2026-12-22T00:00:00Z',
+        storeReleaseRef: 'appstoreconnect://releases/6.9.0-A',
+      }),
       'chore: approve ios 6.9.0 build A',
     );
     const runA = syncPinnedManifestPr({
@@ -741,22 +771,20 @@ test('A -> B -> rerun A: stale rerun detects superseded or deleted approval on l
     assert.equal(runA.prNumber, 101);
 
     // 2. Approval B replaces A on x -> Run B updates PR #101 to B.
-    sim.commitFilesOnBranch(
-      'x',
-      {
-        [approvalPath]: JSON.stringify({
-          schemaVersion: 1,
-          platform: 'ios',
-          appVersion: '6.9.0',
-          buildId: 'eas-ios-B',
-          project: '@onekeyhq/onekey-wallet',
-          sourceCommit: recordB.sourceCommit,
-          packageSha256: recordB.packageSha256,
-          approvedBy: '@reviewer-alice',
-          approvedAt: '2026-12-22T01:00:00Z',
-          storeReleaseRef: 'appstoreconnect://releases/6.9.0-B',
-        }),
-      },
+    sim.commitReviewedApprovalOnX(
+      approvalPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        platform: 'ios',
+        appVersion: '6.9.0',
+        buildId: 'eas-ios-B',
+        project: '@onekeyhq/onekey-wallet',
+        sourceCommit: recordB.sourceCommit,
+        packageSha256: recordB.packageSha256,
+        approvedBy: '@reviewer-alice',
+        approvedAt: '2026-12-22T01:00:00Z',
+        storeReleaseRef: 'appstoreconnect://releases/6.9.0-B',
+      }),
       'chore: supersede ios 6.9.0 approval with build B',
     );
     const runB = syncPinnedManifestPr({
@@ -1219,14 +1247,17 @@ test('syncPinnedManifestPr prevents older release branch approvals from revertin
   withTempDir((tmpDir) => {
     const sim = createRealGitGhSimulator(tmpDir);
     const approvalPath = '.github/ota-base-approvals/v6.9.0-ios.json';
+    const sourceCommit = sim.git(['rev-parse', 'x']);
     const recordA = makePinnedRecord({
       manifestDigest: `sha256:${'a'.repeat(64)}`,
       buildId: 'eas-ios-branch-A',
+      sourceCommit,
       packageSha256: '4'.repeat(64),
     });
     const recordB = makePinnedRecord({
       manifestDigest: `sha256:${'b'.repeat(64)}`,
       buildId: 'eas-ios-branch-B',
+      sourceCommit,
       packageSha256: '5'.repeat(64),
     });
     const makeApproval = (record) =>
@@ -1251,9 +1282,9 @@ test('syncPinnedManifestPr prevents older release branch approvals from revertin
       { [approvalPath]: makeApproval(recordA) },
       'chore: approve A on release/6.9.0',
     );
-    sim.commitFilesOnBranch(
-      'x',
-      { [approvalPath]: makeApproval(recordB) },
+    sim.commitReviewedApprovalOnX(
+      approvalPath,
+      makeApproval(recordB),
       'chore: approve B on x',
     );
     const prFromX = syncPinnedManifestPr({
@@ -1350,14 +1381,17 @@ test('syncPinnedManifestPr reconciles open replacement PR when approval reverts 
   withTempDir((tmpDir) => {
     const sim = createRealGitGhSimulator(tmpDir);
     const approvalPath = '.github/ota-base-approvals/v6.9.0-ios.json';
+    const sourceCommit = sim.git(['rev-parse', 'x']);
     const recordA = makePinnedRecord({
       manifestDigest: `sha256:${'a'.repeat(64)}`,
       buildId: 'eas-ios-pinned-A',
+      sourceCommit,
       packageSha256: '4'.repeat(64),
     });
     const recordB = makePinnedRecord({
       manifestDigest: `sha256:${'b'.repeat(64)}`,
       buildId: 'eas-ios-reverted-B',
+      sourceCommit,
       packageSha256: '5'.repeat(64),
     });
     const makeApproval = (record) =>
@@ -1375,13 +1409,15 @@ test('syncPinnedManifestPr reconciles open replacement PR when approval reverts 
       });
 
     // 1. x already pins A, then approval on x switches to B -> opens replacement PR #101 for B.
-    sim.commitFilesOnBranch(
-      'x',
-      {
-        '.github/ota-base-manifests/v6.9.0-ios.json': `${JSON.stringify(recordA, null, 2)}\n`,
-        [approvalPath]: makeApproval(recordB),
-      },
+    sim.commitReviewedApprovalOnX(
+      approvalPath,
+      makeApproval(recordB),
       'chore: pin A and approve replacement B',
+      {
+        extraFiles: {
+          '.github/ota-base-manifests/v6.9.0-ios.json': `${JSON.stringify(recordA, null, 2)}\n`,
+        },
+      },
     );
     const prB = syncPinnedManifestPr({
       repo: 'OneKeyHQ/app-monorepo',
@@ -1399,9 +1435,9 @@ test('syncPinnedManifestPr reconciles open replacement PR when approval reverts 
 
     // 2. Approval on x reverts back to A -> sync MUST NOT leave obsolete replacement PR #101 open!
     //    It automatically closes verified automated PR #101 with a clear warning banner.
-    sim.commitFilesOnBranch(
-      'x',
-      { [approvalPath]: makeApproval(recordA) },
+    sim.commitReviewedApprovalOnX(
+      approvalPath,
+      makeApproval(recordA),
       'chore: revert approval back to A',
     );
     const revertRes = syncPinnedManifestPr({
@@ -2192,5 +2228,259 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
         simRel.git(['rev-parse', 'refs/heads/ota-base-manifest/v6.9.0-ios']),
         beforeHeadSha,
       );
+    }
+  }));
+
+test('direct x and approvalRecordPath-only callers enforce full schema/CODEOWNERS provenance, and canonical validation covers Android and Desktop', () =>
+  withTempDir((tmpDir) => {
+    // 5016074525: direct refs/heads/x and approvalRecordPath-only callers (no conflicting release PR)
+    // must reject malformed, non-PR, or unauthorized-reviewer approvals on x.
+    const iosPath = '.github/ota-base-approvals/v6.9.0-ios.json';
+    for (const callerMode of ['direct-x', 'path-only']) {
+      for (const bad of [
+        {
+          tag: 'bad-schema',
+          overrides: { schemaVersion: 2 },
+          recordPr: true,
+          pattern: /schemaVersion must be 1/,
+        },
+        {
+          tag: 'no-pr',
+          overrides: {},
+          recordPr: false,
+          pattern: /was not merged via a pull request/,
+        },
+        {
+          tag: 'unauthorized',
+          overrides: { approvedBy: '@outsider-bob' },
+          recordPr: true,
+          reviewer: 'outsider-bob',
+          pattern: /lacks verified time-of-approval CODEOWNERS authority/,
+        },
+      ]) {
+        const sim = createRealGitGhSimulator(
+          path.join(tmpDir, `${callerMode}-${bad.tag}`),
+        );
+        sim.commitFilesOnBranch(
+          'x',
+          {
+            '.github/CODEOWNERS':
+              '.github/ota-base-approvals/ @reviewer-alice\n',
+          },
+          'chore: add CODEOWNERS',
+        );
+        const rec = makePinnedRecord({
+          sourceCommit: sim.git(['rev-parse', 'x']),
+        });
+        const sha = sim.commitFilesOnBranch(
+          'x',
+          {
+            [iosPath]: JSON.stringify({
+              schemaVersion: 1,
+              platform: 'ios',
+              appVersion: '6.9.0',
+              buildId: rec.buildId,
+              project: '@onekeyhq/onekey-wallet',
+              sourceCommit: rec.sourceCommit,
+              packageSha256: rec.packageSha256,
+              approvedBy: '@reviewer-alice',
+              approvedAt: '2026-12-22T00:00:00Z',
+              storeReleaseRef: `appstoreconnect://releases/${rec.buildId}`,
+              ...bad.overrides,
+            }),
+          },
+          'chore: unverified x approval',
+        );
+        if (bad.recordPr) {
+          sim.recordMergedApprovalPr(sha, {
+            baseRef: 'x',
+            files: [iosPath],
+            ...(bad.reviewer ? { reviewer: bad.reviewer } : {}),
+          });
+        }
+        const logStart = sim.apiLog.length;
+        assert.throws(
+          () =>
+            syncPinnedManifestPr({
+              repo: 'OneKeyHQ/app-monorepo',
+              pinnedRecord: rec,
+              ...(callerMode === 'direct-x'
+                ? { approvalRef: 'refs/heads/x' }
+                : {}),
+              approvalRecordPath: iosPath,
+              execFileSyncImpl: sim.execFileSyncImpl,
+            }),
+          bad.pattern,
+        );
+        assert.equal(sim.openPrs.length, 0);
+        assert.equal(
+          sim.apiLog
+            .slice(logStart)
+            .some((c) => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(c.method)),
+          false,
+        );
+      }
+    }
+    // Valid CODEOWNERS-reviewed PR with approvalRecordPath-only succeeds.
+    const simPathOk = createRealGitGhSimulator(path.join(tmpDir, 'path-ok'));
+    const pathOkRec = makePinnedRecord({
+      sourceCommit: simPathOk.git(['rev-parse', 'x']),
+    });
+    simPathOk.commitReviewedApprovalOnX(
+      iosPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        platform: 'ios',
+        appVersion: '6.9.0',
+        buildId: pathOkRec.buildId,
+        project: '@onekeyhq/onekey-wallet',
+        sourceCommit: pathOkRec.sourceCommit,
+        packageSha256: pathOkRec.packageSha256,
+        approvedBy: '@reviewer-alice',
+        approvedAt: '2026-12-22T00:00:00Z',
+        storeReleaseRef: `appstoreconnect://releases/${pathOkRec.buildId}`,
+      }),
+      'chore: valid reviewed x approval',
+    );
+    const pathOkRes = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: pathOkRec,
+      approvalRecordPath: iosPath,
+      execFileSyncImpl: simPathOk.execFileSyncImpl,
+    });
+    assert.equal(pathOkRes.status, 'pr_created');
+
+    // 5016074583: exercise Android and Desktop approval validators through canonical override.
+    for (const target of [
+      {
+        platform: 'android',
+        approvalPath: '.github/ota-base-approvals/v6.9.0-android.json',
+        recordA: (sourceCommit) =>
+          makePinnedRecord({
+            platform: 'android',
+            manifestDigest: `sha256:${'a'.repeat(64)}`,
+            buildId: 'eas-android-canon-A',
+            sourceCommit,
+            packageSha256: '4'.repeat(64),
+          }),
+        recordB: (sourceCommit) =>
+          makePinnedRecord({
+            platform: 'android',
+            manifestDigest: `sha256:${'b'.repeat(64)}`,
+            buildId: 'eas-android-release-B',
+            sourceCommit,
+            packageSha256: '5'.repeat(64),
+          }),
+        makeApproval: (rec, overrides = {}) =>
+          JSON.stringify({
+            schemaVersion: 1,
+            platform: 'android',
+            appVersion: '6.9.0',
+            buildId: rec.buildId,
+            project: '@onekeyhq/onekey-wallet',
+            sourceCommit: rec.sourceCommit,
+            packageSha256: rec.packageSha256,
+            approvedBy: '@reviewer-alice',
+            approvedAt: '2026-12-22T00:00:00Z',
+            storeReleaseRef: `https://play.google.com/console/releases/${rec.buildId}`,
+            ...overrides,
+          }),
+        badOverrides: { schemaVersion: 2 },
+        badPattern: /schemaVersion must be 1/,
+      },
+      {
+        platform: 'desktop',
+        approvalPath: '.github/ota-base-approvals/v6.9.0-desktop.json',
+        recordA: (sourceCommit) =>
+          makePinnedRecord({
+            platform: 'desktop',
+            manifestDigest: `sha256:${'a'.repeat(64)}`,
+            buildId: 'gh-run-123456',
+            profile: 'desktop-release',
+            project: undefined,
+            sourceCommit,
+            packageSha256: '4'.repeat(64),
+          }),
+        recordB: (sourceCommit) =>
+          makePinnedRecord({
+            platform: 'desktop',
+            manifestDigest: `sha256:${'b'.repeat(64)}`,
+            buildId: 'gh-run-654321',
+            profile: 'desktop-release',
+            project: undefined,
+            sourceCommit,
+            packageSha256: '5'.repeat(64),
+          }),
+        makeApproval: (rec, overrides = {}) =>
+          JSON.stringify({
+            schemaVersion: 1,
+            platform: 'desktop',
+            appVersion: '6.9.0',
+            desktopReleaseRunId: rec.buildId.replace(/^gh-run-/, ''),
+            sourceCommit: rec.sourceCommit,
+            rendererPackageSha256: rec.packageSha256,
+            approvedBy: '@reviewer-alice',
+            approvedAt: '2026-12-22T00:00:00Z',
+            releaseRef: 'github://releases/v6.9.0',
+            ...overrides,
+          }),
+        badOverrides: { releaseRef: '' },
+        badPattern: /missing releaseRef/,
+      },
+    ]) {
+      for (const isBad of [false, true]) {
+        const sim = createRealGitGhSimulator(
+          path.join(tmpDir, `${target.platform}-${isBad ? 'bad' : 'ok'}`),
+        );
+        const src = sim.git(['rev-parse', 'x']);
+        const recA = target.recordA(src);
+        const recB = target.recordB(src);
+        sim.git(['branch', 'release/6.9.0', 'x']);
+        sim.commitFilesOnBranch(
+          'release/6.9.0',
+          { [target.approvalPath]: target.makeApproval(recB) },
+          `chore: approve ${target.platform} B on release/6.9.0`,
+        );
+        syncPinnedManifestPr({
+          repo: 'OneKeyHQ/app-monorepo',
+          pinnedRecord: recB,
+          approvalRef: 'refs/heads/release/6.9.0',
+          approvalRecordPath: target.approvalPath,
+          randomSuffix: 'ddddddddddd1',
+          execFileSyncImpl: sim.execFileSyncImpl,
+        });
+        sim.commitReviewedApprovalOnX(
+          target.approvalPath,
+          target.makeApproval(recA, isBad ? target.badOverrides : {}),
+          `chore: approve ${target.platform} A on x`,
+        );
+        sim.git(['branch', 'release/6.9.0-rc', 'x']);
+        if (isBad) {
+          assert.throws(
+            () =>
+              syncPinnedManifestPr({
+                repo: 'OneKeyHQ/app-monorepo',
+                pinnedRecord: recA,
+                approvalRef: 'refs/heads/release/6.9.0-rc',
+                approvalRecordPath: target.approvalPath,
+                randomSuffix: 'ddddddddddd2',
+                execFileSyncImpl: sim.execFileSyncImpl,
+              }),
+            target.badPattern,
+          );
+          assert.equal(sim.openPrs[0].state, 'open');
+        } else {
+          const res = syncPinnedManifestPr({
+            repo: 'OneKeyHQ/app-monorepo',
+            pinnedRecord: recA,
+            approvalRef: 'refs/heads/release/6.9.0-rc',
+            approvalRecordPath: target.approvalPath,
+            randomSuffix: 'ddddddddddd2',
+            execFileSyncImpl: sim.execFileSyncImpl,
+          });
+          assert.equal(res.status, 'pr_updated');
+          assert.equal(res.prNumber, 101);
+        }
+      }
     }
   }));

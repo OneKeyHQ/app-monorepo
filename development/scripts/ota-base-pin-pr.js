@@ -511,6 +511,15 @@ function syncPinnedManifestPr({
     };
   };
 
+  if (resolvedApprovalRef === canonicalBaseRef) {
+    verifiedCanonicalOverride = verifyCanonicalApprovalAtBase();
+    if (!verifiedCanonicalOverride) {
+      throw new Error(
+        `Unable to verify canonical ${canonicalBaseRef} approval at ${baseRef.sha}; aborting reconciliation.`,
+      );
+    }
+  }
+
   const assertBaseAndCanonicalUnchanged = (actionLabel) => {
     const liveBaseRef = requireBaseRef();
     if (liveBaseRef.sha !== baseRef.sha) {
