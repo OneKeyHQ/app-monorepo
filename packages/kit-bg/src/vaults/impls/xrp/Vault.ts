@@ -289,7 +289,10 @@ export default class Vault extends VaultBase {
   // - no ledger of the range holds the tx, and `searched_all` is the node
   //   saying it holds every one of them.
   // The range is the life this vault gives a tx it stamps. A tx that spends
-  // a ticket has no Sequence to judge by and stays pending.
+  // a ticket has no Sequence to judge by and stays pending. So does a tx
+  // whose payload names an account other than its signer: a hardware keyring
+  // signs with the wallet path whatever Account a caller-supplied payload
+  // carries, and the Sequence of another account proves nothing.
   override async getDroppedPendingTxs({
     pendingTxs,
   }: {
@@ -306,6 +309,7 @@ export default class Vault extends VaultBase {
       return tx.decodedTx.txid &&
         lastLedgerSequence !== undefined &&
         account &&
+        account === tx.decodedTx.signer &&
         sequence
         ? [{ tx, lastLedgerSequence, account, sequence }]
         : [];

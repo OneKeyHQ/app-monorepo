@@ -50,6 +50,11 @@ function buildVault(...proxyAnswers: (unknown[] | Error)[]) {
   }
   vault.backgroundApi = {
     serviceAccountProfile: { sendProxyRequest },
+    // The wallet account a history tx is saved for.
+    serviceAccount: {
+      getAccountAddressForApi: async () => SENDER,
+      getAccountXpub: async () => undefined,
+    },
   } as unknown as XrpVault['backgroundApi'];
   return { vault, sendProxyRequest };
 }
@@ -85,12 +90,16 @@ function buildCallerSuppliedUnsignedTx(
   return { encodedTx, uuid: 'uuid-1', swapInfo: {} } as IUnsignedTxPro;
 }
 
+// `signer` is the wallet account the send was saved for, which is the
+// account whose key signed it.
 function buildPendingTx({
   txid,
   encodedTx = buildEncodedTx(),
+  signer = SENDER,
 }: {
   txid: string;
   encodedTx?: IEncodedTxXrp;
+  signer?: string;
 }): IAccountHistoryTx {
   return {
     id: `${NETWORK_ID}_${txid}`,
@@ -98,6 +107,7 @@ function buildPendingTx({
     decodedTx: {
       txid,
       encodedTx,
+      signer,
       status: EDecodedTxStatus.Pending,
       networkId: NETWORK_ID,
       accountId: 'hd-1--0',
@@ -331,6 +341,28 @@ describe('XrpVault.buildHistoryTx', () => {
 
     expect(historyTx.decodedTx.encodedTx).toBe(original);
   });
+
+  // getDroppedPendingTxs only judges a tx whose payload account is the saved
+  // signer, so a send saved here has to carry the wallet account as signer.
+  it('saves a send that getDroppedPendingTxs can judge', async () => {
+    const { vault } = buildVault(
+      [VALIDATED_LEDGER_INDEX],
+      [sequenceUnused, neverIncluded],
+    );
+    const encodedTx = buildEncodedTx();
+
+    const historyTx = await vault.buildHistoryTx({
+      decodedTx: buildDecodedTx(encodedTx),
+      signedTx: { txid: 'TX-HISTORY', rawTx: '1200', encodedTx },
+      isSigner: true,
+      isLocalCreated: true,
+    });
+
+    expect(historyTx.decodedTx.signer).toBe(SENDER);
+    expect(
+      await vault.getDroppedPendingTxs({ pendingTxs: [historyTx] }),
+    ).toEqual([historyTx]);
+  });
 });
 
 describe('XrpVault.getDroppedPendingTxs', () => {
@@ -497,6 +529,29 @@ describe('XrpVault.getDroppedPendingTxs', () => {
           txid: 'TX-NO-PAYLOAD',
           encodedTx: null as unknown as IEncodedTxXrp,
         }),
+      ],
+    });
+
+    expect(dropped).toEqual([]);
+    expect(sendProxyRequest).not.toHaveBeenCalled();
+  });
+
+  // A hardware keyring signs with the wallet path whatever Account a
+  // caller-supplied payload names, so the Sequence of that account says
+  // nothing about the tx that was signed.
+  it('asks nothing for a pending tx whose payload names an account other than its signer', async () => {
+    const { vault, sendProxyRequest } = buildVault(
+      [VALIDATED_LEDGER_INDEX],
+      [sequenceUnused, neverIncluded, sequenceUnused, neverIncluded],
+    );
+
+    const dropped = await vault.getDroppedPendingTxs({
+      pendingTxs: [
+        buildPendingTx({
+          txid: 'TX-OTHER-ACCOUNT',
+          encodedTx: buildEncodedTx({ Account: RECIPIENT }),
+        }),
+        buildPendingTx({ txid: 'TX-NO-SIGNER', signer: '' }),
       ],
     });
 
