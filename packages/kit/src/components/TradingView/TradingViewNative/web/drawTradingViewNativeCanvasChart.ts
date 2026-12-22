@@ -1,3 +1,5 @@
+import { isEqual } from 'lodash';
+
 import type { IMarketTokenKLineDataPoint } from '@onekeyhq/shared/types/marketV2';
 import type { ITradingViewNativeChartSettings } from '@onekeyhq/shared/types/tradingViewNative';
 
@@ -77,6 +79,8 @@ interface IDrawTradingViewNativeCanvasChartOptions {
   compactPriceLabels?: boolean;
   showLegend: boolean;
   showPriceLegend: boolean;
+  /** The canvas before the plot, for a liquidation map rail on the left. */
+  stripCanvas?: HTMLCanvasElement | null;
   subIndicatorPanes: readonly ITradingViewNativeSubIndicatorRenderPane[];
   syncedCrosshair?: ITradingViewNativeCrosshairPosition | null;
   fonts?: IChartCanvasFonts;
@@ -104,6 +108,9 @@ function getCoveredBox(canvas: HTMLCanvasElement, control?: Element | null) {
     bottom: Math.max(...rects.map((rect) => rect.bottom)) - origin.top,
   };
 }
+
+// What each strip shows now.
+const drawnStrips = new WeakMap<HTMLCanvasElement, object>();
 
 export function drawTradingViewNativeCanvasChart({
   autoScalePointRange,
@@ -144,6 +151,7 @@ export function drawTradingViewNativeCanvasChart({
   compactPriceLabels,
   showLegend,
   showPriceLegend,
+  stripCanvas,
   subIndicatorPanes,
   syncedCrosshair,
   fonts,
@@ -246,18 +254,41 @@ export function drawTradingViewNativeCanvasChart({
     timeAxisBorderWidth,
     watermarkImage,
   });
+  if (stripCanvas) {
+    const strip = {
+      colors,
+      commands: scene.stripCommands ?? [],
+      customPaintStyles: scene.customPaintStyles,
+      fonts,
+      height,
+      pixelRatio,
+      priceAxisFontSize,
+      timeAxisFontSize,
+    };
+    // Most draws follow the crosshair or a candle and change nothing here.
+    if (!isEqual(drawnStrips.get(stripCanvas), strip)) {
+      drawnStrips.set(stripCanvas, strip);
+      drawTradingViewNativeCanvasCompareAxis({
+        ...strip,
+        canvas: stripCanvas,
+        originX: stripCanvas.clientWidth,
+      });
+    }
+  }
   return scene;
 }
 
 /**
  * The price scales of symbols compared on a scale of their own, on a canvas
  * of its own right of the main axis, from the scene's compare axis commands.
+ * The strip before the plot is drawn the same way.
  */
 export function drawTradingViewNativeCanvasCompareAxis({
   canvas,
   colors,
   commands,
   customPaintStyles,
+  originX = 0,
   priceAxisFontSize,
   timeAxisFontSize,
   fonts,
@@ -269,6 +300,8 @@ export function drawTradingViewNativeCanvasCompareAxis({
   customPaintStyles: Parameters<
     typeof drawTradingViewNativeCanvasScene
   >[0]['customPaintStyles'];
+  /** Where x 0 of the commands is on the canvas. */
+  originX?: number;
   priceAxisFontSize: number;
   fonts?: IChartCanvasFonts;
   timeAxisFontSize: number;
@@ -289,8 +322,8 @@ export function drawTradingViewNativeCanvasCompareAxis({
     canvas.width = pixelWidth;
     canvas.height = pixelHeight;
   }
-  context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
-  context.clearRect(0, 0, width, height);
+  context.setTransform(pixelRatio, 0, 0, pixelRatio, originX * pixelRatio, 0);
+  context.clearRect(-originX, 0, width, height);
   drawTradingViewNativeCanvasScene({
     colors,
     commands,
