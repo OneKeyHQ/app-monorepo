@@ -71,7 +71,9 @@ import {
   APP_RESET_CONTROL_NAME,
   beginAppResetSummary,
   broadcastAppReset,
+  consumeInstallAttributionSuppressedAfterReset,
   listenForAppReset,
+  markInstallAttributionSuppressedAfterReset,
   readAppResetMarker,
   readWalletConnectResetState,
   runWithAppResetLock,
@@ -381,6 +383,7 @@ class ServiceApp extends ServiceBase {
             'Failed to reset native first-launch state',
           );
         }
+        await this.markInstallAttributionSuppressedForReset();
       });
     }
     await this.runOptionalResetCleanup(
@@ -435,6 +438,7 @@ class ServiceApp extends ServiceBase {
         await runCleanup('browserStorage', async () => {
           globalThis.localStorage.clear();
           await resetFirstLaunchState();
+          await this.markInstallAttributionSuppressedForReset();
         });
         await runCleanup('browserSessionStorage', () =>
           globalThis.sessionStorage.clear(),
@@ -1246,6 +1250,12 @@ class ServiceApp extends ServiceBase {
   }
 
   @backgroundMethod()
+  async consumeInstallAttributionSuppressedAfterReset(): Promise<boolean> {
+    await this.startupResetCheckPromise;
+    return consumeInstallAttributionSuppressedAfterReset();
+  }
+
+  @backgroundMethod()
   async cancelInterruptedAppReset(operationId: string): Promise<boolean> {
     return runWithAppResetLock(async () => {
       if ((await readAppResetMarker())?.operationId !== operationId) {
@@ -1337,7 +1347,16 @@ class ServiceApp extends ServiceBase {
     };
   }
 
+  private async markInstallAttributionSuppressedForReset(): Promise<void> {
+    try {
+      await markInstallAttributionSuppressedAfterReset();
+    } catch {
+      // Best-effort: never block or fail app reset.
+    }
+  }
+
   private async finishAppReset(log: IResetStageLogger) {
+    await this.markInstallAttributionSuppressedForReset();
     await this.runResetStage(log, 'clearResetMarker', () =>
       writeAppResetMarker(),
     );
@@ -1911,6 +1930,12 @@ class ServiceApp extends ServiceBase {
   async getLaunchTimesLastReset() {
     const v = await simpleDb.appStatus.getRawData();
     return v?.launchTimesLastReset ?? 0;
+  }
+
+  @backgroundMethod()
+  async getLaunchTimes() {
+    const v = await simpleDb.appStatus.getRawData();
+    return v?.launchTimes ?? 0;
   }
 
   @backgroundMethod()

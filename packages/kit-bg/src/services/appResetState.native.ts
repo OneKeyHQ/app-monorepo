@@ -9,6 +9,8 @@ import type {
 export const APP_RESET_CONTROL_NAME = 'onekey-app-reset-control';
 const KEY = 'pending';
 const PRIVACY_CLEANUP_KEY = 'privacy-chain-cleanup';
+const INSTALL_ATTRIBUTION_RESET_SUPPRESS_KEY =
+  'suppress-install-attribution-after-reset';
 
 let store: ReturnType<typeof createMMKV> | undefined;
 
@@ -85,6 +87,22 @@ export async function consumeAppRecoveryTestFault(
   const control = getStore();
   if (control.getBoolean(fault) !== true) return false;
   control.remove(fault);
+  return true;
+}
+
+// Pure boolean suppression flag (no identifiers, no timestamps) consumed once
+// on the next boot after an explicit app reset so reset is never miscounted
+// as a fresh installation.
+export async function markInstallAttributionSuppressedAfterReset(): Promise<void> {
+  getStore().set(INSTALL_ATTRIBUTION_RESET_SUPPRESS_KEY, true);
+}
+
+export async function consumeInstallAttributionSuppressedAfterReset(): Promise<boolean> {
+  const control = getStore();
+  if (control.getBoolean(INSTALL_ATTRIBUTION_RESET_SUPPRESS_KEY) !== true) {
+    return false;
+  }
+  control.remove(INSTALL_ATTRIBUTION_RESET_SUPPRESS_KEY);
   return true;
 }
 

@@ -14,6 +14,8 @@ const KEY = 'pending';
 const WALLET_CONNECT_RESET_GENERATION_KEY = 'wallet-connect-reset-generation';
 const WALLET_MIGRATION_BLOCK_KEY = 'wallet-migration-block';
 const PRIVACY_CLEANUP_KEY = 'privacy-chain-cleanup';
+const INSTALL_ATTRIBUTION_RESET_SUPPRESS_KEY =
+  'suppress-install-attribution-after-reset';
 
 export { broadcastAppReset };
 export const {
@@ -195,6 +197,30 @@ export async function consumeAppRecoveryTestFault(
     if (armed) await tx.store.delete(fault);
     await tx.done;
     return armed;
+  });
+}
+
+// Pure boolean suppression flag (no identifiers, no timestamps) consumed once
+// on the next boot after an explicit app reset so reset is never miscounted
+// as a fresh installation.
+export async function markInstallAttributionSuppressedAfterReset(): Promise<void> {
+  if (!globalThis.indexedDB) return;
+  return withResetControl(async (db) => {
+    await db.put(STORE, true, INSTALL_ATTRIBUTION_RESET_SUPPRESS_KEY);
+  });
+}
+
+export async function consumeInstallAttributionSuppressedAfterReset(): Promise<boolean> {
+  if (!globalThis.indexedDB) return false;
+  return withResetControl(async (db) => {
+    const tx = db.transaction(STORE, 'readwrite');
+    const suppressed =
+      (await tx.store.get(INSTALL_ATTRIBUTION_RESET_SUPPRESS_KEY)) === true;
+    if (suppressed) {
+      await tx.store.delete(INSTALL_ATTRIBUTION_RESET_SUPPRESS_KEY);
+    }
+    await tx.done;
+    return suppressed;
   });
 }
 
