@@ -25,6 +25,7 @@ let mockRootRoutersLength = 1;
 let mockRouteName: string = ETabMarketRoutes.TabMarket;
 const mockSetSelection = jest.fn();
 const mockActions = { current: { refreshWatchListV2: jest.fn() } };
+const mockUseMarketWatchListV2MountedAtom = jest.fn();
 const mockUseRefreshWatchListV2OnEvents = jest.fn();
 const mockAppErrorLog = jest.fn();
 let mockWindowControlsOffset = 0;
@@ -163,7 +164,11 @@ jest.mock(
   }),
 );
 jest.mock('../../../states/jotai/contexts/marketV2', () => ({
-  useMarketWatchListV2MountedAtom: () => [mockWatchlistStorageReady],
+  useMarketV2StorageReadyAtom: () => [mockWatchlistStorageReady],
+  useMarketWatchListV2MountedAtom: () => {
+    mockUseMarketWatchListV2MountedAtom();
+    return [mockWatchlistStorageReady];
+  },
   useRefreshWatchListV2OnEvents: (...args: unknown[]) => {
     mockUseRefreshWatchListV2OnEvents(...args);
   },
@@ -237,6 +242,7 @@ beforeEach(() => {
   mockRouteName = ETabMarketRoutes.TabMarket;
   mockWindowControlsOffset = 0;
   mockActions.current.refreshWatchListV2.mockClear();
+  mockUseMarketWatchListV2MountedAtom.mockClear();
   mockUseRefreshWatchListV2OnEvents.mockClear();
   mockAppErrorLog.mockClear();
 });
@@ -415,7 +421,8 @@ it('keeps the Android loading fallback on Watchlist tab until watchlist storage 
   const screen = render(<MarketHomeV2 />);
   expect(screen.getByTestId('loading')).toBeTruthy();
   expect(screen.queryByTestId('pager')).toBeNull();
-  // Keeps event invalidation active while fallback is rendered.
+  // Keeps watchlist atom mounted and event invalidation active while Android fallback is rendered.
+  expect(mockUseMarketWatchListV2MountedAtom).toHaveBeenCalledTimes(1);
   expect(mockUseRefreshWatchListV2OnEvents).toHaveBeenCalledTimes(1);
   // Initial hydration is owned by marketWatchListV2Atom's onMount.
   expect(mockActions.current.refreshWatchListV2).not.toHaveBeenCalled();
@@ -434,16 +441,29 @@ it('keeps the Android loading fallback on Watchlist tab until watchlist storage 
   expect(mockActions.current.refreshWatchListV2).toHaveBeenCalledTimes(1);
 });
 
-it('does not block iOS or non-Watchlist Android tabs or unmount the layout when switching to Watchlist before storage is ready', () => {
+it('does not block or prematurely mount watchlist on desktop/iOS, and does not unmount Android layout when switching to Watchlist', () => {
   mockBannerLoading = false;
   mockCategoryLoading = false;
-  mockSelectedMarketTab = 'watchlist';
+  mockSelectedMarketTab = 'trending';
   mockWatchlistStorageReady = false;
 
-  // iOS does not use the Android-only full-page watchlist gate.
+  // Desktop must not mount marketWatchListV2Atom before Watchlist tab mounts its own listener.
+  mockIsNative = false;
+  platformEnv.isDesktop = true;
+  const desktopScreen = render(<MarketHomeV2 />);
+  expect(desktopScreen.getByTestId('desktop-layout')).toBeTruthy();
+  expect(mockUseMarketWatchListV2MountedAtom).not.toHaveBeenCalled();
+  expect(mockUseRefreshWatchListV2OnEvents).not.toHaveBeenCalled();
+  desktopScreen.unmount();
+
+  // iOS does not use the Android-only full-page watchlist gate or mount helper.
+  platformEnv.isDesktop = false;
+  mockIsNative = true;
+  mockSelectedMarketTab = 'watchlist';
   const iosScreen = render(<MarketHomeV2 />);
   expect(iosScreen.queryByTestId('loading')).toBeNull();
   expect(iosScreen.getByTestId('pager')).toBeTruthy();
+  expect(mockUseMarketWatchListV2MountedAtom).not.toHaveBeenCalled();
   iosScreen.unmount();
 
   mockIsNativeAndroid = true;

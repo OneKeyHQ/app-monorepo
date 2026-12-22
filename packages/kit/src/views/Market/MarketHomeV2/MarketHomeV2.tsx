@@ -40,6 +40,7 @@ import {
 } from '../../../components/TabPageHeader/headerLayout';
 import { LegacyUniversalSearchInput } from '../../../components/TabPageHeader/LegacyUniversalSearchInput';
 import {
+  useMarketV2StorageReadyAtom,
   useMarketWatchListV2MountedAtom,
   useRefreshWatchListV2OnEvents,
   useWatchListV2Actions,
@@ -77,6 +78,11 @@ import type { ILiquidityFilter, IMarketCategoryItem } from './types';
 
 markMarketPerf('market-home-module-eval');
 preloadMarketHomeTokenListSeed();
+
+function AndroidWatchListAtomMount() {
+  useMarketWatchListV2MountedAtom();
+  return null;
+}
 
 function MarketWatchListFallbackSync() {
   const actions = useWatchListV2Actions();
@@ -142,7 +148,7 @@ const useMarketHomeLayoutProps = () => {
     { tab: selectedMarketTab, selectedSpotCategory, spotCategoryToSelect },
     setMarketSelectedTab,
   ] = useMarketSelectedTabAtom();
-  const [isWatchlistStorageReady] = useMarketWatchListV2MountedAtom();
+  const [isWatchlistStorageReady] = useMarketV2StorageReadyAtom();
 
   // Track market entry analytics
   useMarketHomePageEnterAnalytics();
@@ -465,7 +471,8 @@ function MarketHomeLayoutContent({
   ) {
     return (
       <LazyPageContainer eager={platformEnv.isWeb}>
-        <MarketWatchListFallbackSync />
+        {platformEnv.isNativeAndroid ? <AndroidWatchListAtomMount /> : null}
+        {platformEnv.isNativeAndroid ? <MarketWatchListFallbackSync /> : null}
         {md || platformEnv.isNative ? (
           <YStack flex={1}>
             {searchHeader}
@@ -479,6 +486,7 @@ function MarketHomeLayoutContent({
 
   return (
     <LazyPageContainer eager={platformEnv.isWeb}>
+      {platformEnv.isNativeAndroid ? <AndroidWatchListAtomMount /> : null}
       {md || platformEnv.isNative ? (
         <MobileLayout
           {...layoutProps}
@@ -652,32 +660,40 @@ function BaseMarketHomeWithProvider({
   const hasRenderedLayoutRef = useRef(false);
   const shouldGateInitialWatchlist =
     !hasRenderedLayoutRef.current && shouldWaitForWatchlistReady;
+  let content: ReactNode;
   if (
     shouldWaitForSpotCategoryReady ||
     shouldGateInitialWatchlist ||
     (platformEnv.isNative && isBannerPending)
   ) {
-    return platformEnv.isNative ? (
+    content = platformEnv.isNative ? (
       <YStack flex={1}>
-        <MarketWatchListFallbackSync />
+        {platformEnv.isNativeAndroid ? <MarketWatchListFallbackSync /> : null}
         <MarketHomeLoadingFallback />
       </YStack>
     ) : null;
-  }
-  hasRenderedLayoutRef.current = true;
-  // In nested outer pagers (Discovery: Market/Earn/Browser), keep Market mounted
-  // and let Freeze control inactive-page performance. Unmounting here causes
-  // visible flashes when the outer pager finishes settling.
-  if (!isFocused && !nestedPager) {
-    return null;
+  } else {
+    hasRenderedLayoutRef.current = true;
+    // In nested outer pagers (Discovery: Market/Earn/Browser), keep Market mounted
+    // and let Freeze control inactive-page performance. Unmounting here causes
+    // visible flashes when the outer pager finishes settling.
+    content =
+      !isFocused && !nestedPager ? null : (
+        <MobileLayout
+          {...layoutProps}
+          isFocused={isFocused}
+          tabsRef={tabsRef}
+          nestedPager={nestedPager}
+        />
+      );
   }
   return (
-    <MobileLayout
-      {...layoutProps}
-      isFocused={isFocused}
-      tabsRef={tabsRef}
-      nestedPager={nestedPager}
-    />
+    <>
+      {platformEnv.isNativeAndroid && content ? (
+        <AndroidWatchListAtomMount />
+      ) : null}
+      {content}
+    </>
   );
 }
 
