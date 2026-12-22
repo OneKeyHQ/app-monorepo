@@ -100,6 +100,8 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => {
   };
 });
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+
 import { useWalletBoundReferralCode } from './useWalletBoundReferralCode';
 
 function createWalletInfo() {
@@ -454,5 +456,83 @@ describe('useWalletBoundReferralCode', () => {
     expect(
       globalMockBag.__referralBg?.serviceReferralCode.checkWalletBindStatus,
     ).not.toHaveBeenCalled();
+  });
+});
+
+describe('useWalletBoundReferralCode.confirmBindReferralCode', () => {
+  const bg = () => {
+    const service = globalMockBag.__referralBg?.serviceReferralCode;
+    if (!service) {
+      throw new OneKeyLocalError('backgroundApiProxy mock is missing');
+    }
+    return service;
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    bg().getBoundReferralCodeUnsignedMessage.mockResolvedValue('bind message');
+    bg().autoSignBoundReferralCodeMessageByHDWallet.mockResolvedValue('0xsig');
+    bg().boundReferralCodeWithSignedMessage.mockResolvedValue(true);
+    bg().setWalletReferralCode.mockResolvedValue(undefined);
+    bg().setCachedInviteCode.mockResolvedValue(undefined);
+  });
+
+  async function confirmBind({
+    onBound,
+    onSuccess,
+  }: {
+    onBound: () => Promise<void>;
+    onSuccess: () => void;
+  }) {
+    const { result } = renderHook(() => useWalletBoundReferralCode());
+    let error: unknown;
+    await act(async () => {
+      try {
+        await result.current.confirmBindReferralCode({
+          referralCode: 'R7EKUT',
+          walletInfo: createWalletInfo(),
+          navigationToMessageConfirmAsync: jest.fn(),
+          suppressErrorToast: true,
+          onBound,
+          onSuccess,
+        });
+      } catch (e) {
+        error = e;
+      }
+    });
+    return { error };
+  }
+
+  it('runs onBound before the local bookkeeping, even when a local write fails', async () => {
+    const calls: string[] = [];
+    const localWriteError = new OneKeyLocalError('local write failed');
+    bg().setWalletReferralCode.mockImplementation(async () => {
+      calls.push('setWalletReferralCode');
+      throw localWriteError;
+    });
+    const onBound = jest.fn(async () => {
+      calls.push('onBound');
+    });
+    const onSuccess = jest.fn();
+
+    const { error } = await confirmBind({ onBound, onSuccess });
+
+    expect(error).toBe(localWriteError);
+    expect(calls).toEqual(['onBound', 'setWalletReferralCode']);
+    expect(onBound).toHaveBeenCalledTimes(1);
+    expect(onSuccess).not.toHaveBeenCalled();
+  });
+
+  it('does not run onBound when the server does not bind', async () => {
+    bg().boundReferralCodeWithSignedMessage.mockResolvedValue(false);
+    const onBound = jest.fn(async () => undefined);
+    const onSuccess = jest.fn();
+
+    const { error } = await confirmBind({ onBound, onSuccess });
+
+    expect(error).toBeUndefined();
+    expect(onBound).not.toHaveBeenCalled();
+    expect(onSuccess).not.toHaveBeenCalled();
+    expect(bg().setWalletReferralCode).not.toHaveBeenCalled();
   });
 });

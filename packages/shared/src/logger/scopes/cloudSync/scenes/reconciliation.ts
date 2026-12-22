@@ -78,8 +78,37 @@ export type ICloudSyncReconciliationFinishedLog = {
   foreignLiveProbeCount: number;
   boundedCheckUnsupported: boolean;
   manualSync: boolean;
+  accountIssues?: Record<string, number>;
+  partialReasons?: string[];
   transportFailure?: string;
   nextRetryDelayMs?: number;
+  suppressedCount?: number;
+};
+
+export type ICloudSyncLegacyCleanupLog = {
+  poolCount: number;
+  obsoleteCount: number;
+  removedCount: number;
+  removeFailed: boolean;
+  spaceMatches: boolean;
+  storedNeedsUpdate: number;
+  atomNeedsUpdate: number;
+  atomRefreshed?: boolean;
+  prunedCount: number;
+  prunedNeedsUpdate: number;
+  remainingNeedsUpdate: number;
+  remainingFlags?: Record<string, number>;
+  suppressedCount?: number;
+};
+
+export type ICloudSyncAccountSnapshotUnsupportedLog = {
+  source: 'syncToScene' | 'fillingMissingData' | 'pendingDeletion';
+  schema?: string;
+  version?: number;
+  cap?: string;
+  walletKind?: string;
+  impl?: string;
+  itemFlags: string;
   suppressedCount?: number;
 };
 
@@ -117,6 +146,18 @@ export class ReconciliationScene extends BaseScene {
 
   @LogToLocal({ level: 'error' })
   public reconciliationException(params: ICloudSyncReconciliationExceptionLog) {
+    return params;
+  }
+
+  @LogToLocal({ level: 'info' })
+  public legacyCleanup(params: ICloudSyncLegacyCleanupLog) {
+    return params;
+  }
+
+  @LogToLocal({ level: 'warn' })
+  public accountSnapshotUnsupported(
+    params: ICloudSyncAccountSnapshotUnsupportedLog,
+  ) {
     return params;
   }
 }
