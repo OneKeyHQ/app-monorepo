@@ -208,7 +208,18 @@ jobs:
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           IS_WORKFLOW_RUN: ${{ github.event_name == 'workflow_run' }}
+          WORKFLOW_GITHUB_SHA: ${{ github.sha }}
+          EAS_BUILD_RECORD_PATH: ${{ runner.temp }}/eas-build-records-android.json
         run: bash .github/scripts/mobile-release.sh android
+
+      - name: Upload EAS build records
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: eas-build-records-android-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ github.sha }}
+          path: ${{ runner.temp }}/eas-build-records-android.json
+          if-no-files-found: ignore
+          retention-days: 30
 
       - name: Unmount dependency image
         if: always() && steps.dependencies.outcome != 'skipped'
