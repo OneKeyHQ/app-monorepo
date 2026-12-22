@@ -1,5 +1,5 @@
 /* eslint-disable onekey/no-raw-error */
-/* cspell:ignore debugid */
+/* cspell:ignore debugid aapt pngs */
 const { execFileSync } = require('child_process');
 const path = require('path');
 
@@ -16,6 +16,7 @@ const {
   buildZipOutputAssetPath,
   cleanBundleOutput,
   cleanupSourceMapsUnder,
+  compileHbcWithOptionalBaseOptimizationSync,
   composeSourceMaps,
   copyDebugIdToSourceMap,
   copyModuleIdMapToPlatformDist,
@@ -26,7 +27,9 @@ const {
   generateMetadataJson,
   getSegmentsDir,
   indexFilePath,
+  loadVerifiedHermesBaseContext,
   log,
+  optimizeAndroidDrawablePngs,
   runReactNativeBundle,
   runUnionBuild,
   uploadDirectoryToSentry,
@@ -71,21 +74,21 @@ const buildAndroidBundle = async () => {
     bundlePath: buildAndroidOutputAssetPath('main.jsbundle'),
   });
 
-  log('build android bundle compress to hbc');
-  execFileSync(
-    HERMES_COMMAND,
-    [
-      '-O',
-      '-emit-binary',
-      '-output-source-map',
-      `-out=${buildAndroidOutputAssetPath('main.jsbundle.hbc')}`,
-      buildAndroidOutputAssetPath('main.jsbundle'),
-    ],
-    {
-      stdio: 'inherit',
-    },
+  const hermesBaseContext = loadVerifiedHermesBaseContext({
+    platform: 'android',
+    hermescPath: HERMES_COMMAND,
+  });
+  log(
+    `build android bundle compress to hbc (hermesBaseOpt=${hermesBaseContext.enabled})`,
   );
-  log('build android bundle compress to hbc done');
+  const mainCompile = compileHbcWithOptionalBaseOptimizationSync({
+    hermescPath: HERMES_COMMAND,
+    inputPath: buildAndroidOutputAssetPath('main.jsbundle'),
+    outPath: buildAndroidOutputAssetPath('main.jsbundle.hbc'),
+    logicalKey: 'main.jsbundle.hbc',
+    baseContext: hermesBaseContext,
+  });
+  log(`build android bundle compress to hbc done (mode=${mainCompile.mode})`);
 
   log('build android main bundle: rename packager source map');
   fs.moveSync(
@@ -129,18 +132,16 @@ const buildAndroidBundle = async () => {
     );
 
     log('build android common bundle compress to hbc');
-    execFileSync(
-      HERMES_COMMAND,
-      [
-        '-O',
-        '-emit-binary',
-        '-output-source-map',
-        `-out=${commonBundleHbcPath}`,
-        commonBundleJsPath,
-      ],
-      { stdio: 'inherit' },
+    const commonCompile = compileHbcWithOptionalBaseOptimizationSync({
+      hermescPath: HERMES_COMMAND,
+      inputPath: commonBundleJsPath,
+      outPath: commonBundleHbcPath,
+      logicalKey: 'common.bundle',
+      baseContext: hermesBaseContext,
+    });
+    log(
+      `build android common bundle compress to hbc done (mode=${commonCompile.mode})`,
     );
-    log('build android common bundle compress to hbc done');
 
     // The union build writes the source map directly to common.jsbundle.map;
     // rename it to .packager.map so we can compose with the hermesc map.
@@ -170,6 +171,7 @@ const buildAndroidBundle = async () => {
       platform: 'android',
       buildOutputAssetPath: buildAndroidOutputAssetPath,
       assetsOutputPath: buildAndroidOutputAssetPath('assets'),
+      hermesBaseContext,
     });
   } else {
     assertSplitBundleOutputs({
@@ -193,18 +195,16 @@ const buildAndroidBundle = async () => {
     );
 
     log('build android background bundle compress to hbc');
-    execFileSync(
-      HERMES_COMMAND,
-      [
-        '-O',
-        '-emit-binary',
-        '-output-source-map',
-        `-out=${backgroundBundleHbcPath}`,
-        backgroundBundleJsPath,
-      ],
-      { stdio: 'inherit' },
+    const bgCompile = compileHbcWithOptionalBaseOptimizationSync({
+      hermescPath: HERMES_COMMAND,
+      inputPath: backgroundBundleJsPath,
+      outPath: backgroundBundleHbcPath,
+      logicalKey: 'background.bundle',
+      baseContext: hermesBaseContext,
+    });
+    log(
+      `build android background bundle compress to hbc done (mode=${bgCompile.mode})`,
     );
-    log('build android background bundle compress to hbc done');
 
     composeSourceMaps({
       packagerMapPath: backgroundBundlePackagerMapPath,
@@ -232,6 +232,7 @@ const buildAndroidBundle = async () => {
   await buildSegments({
     platform: 'android',
     buildOutputAssetPath: buildAndroidOutputAssetPath,
+    hermesBaseContext,
   });
 
   // Build background segments (Phase 3)
@@ -240,6 +241,7 @@ const buildAndroidBundle = async () => {
     buildOutputAssetPath: buildAndroidOutputAssetPath,
     inputDir: getSegmentsDir('background'),
     outputSubdir: 'segments-background',
+    hermesBaseContext,
   });
 
   // Single batch upload of every .hbc/.bundle/.jsbundle + sibling .map under
@@ -263,6 +265,14 @@ const buildAndroidBundle = async () => {
     buildAndroidOutputAssetPath('assets'),
     buildAndroidOutputAssetPath('dist/assets'),
   );
+  // Align Android drawable PNG encoding with release AAPT2 crunching BEFORE
+  // generating metadata.json so full ZIP, diff ZIP, and installed release
+  // APK/AAB share exact byte-level SHA-256 hashes (gracefully falls back to
+  // raw Metro PNGs if aapt2 is unavailable or fails).
+  optimizeAndroidDrawablePngs({
+    assetsDir: buildAndroidOutputAssetPath('dist/assets'),
+    log,
+  });
   fs.moveSync(
     buildAndroidOutputAssetPath('main.jsbundle.hbc'),
     buildAndroidOutputAssetPath('dist/main.jsbundle.hbc'),

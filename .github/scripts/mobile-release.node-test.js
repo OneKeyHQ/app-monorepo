@@ -52,6 +52,8 @@ function runRelease(t, platform, overrides = {}) {
     const fs = require('node:fs');
     const files = ${JSON.stringify(SIGNING_FILES)};
     const inputs = ${JSON.stringify(SIGNING_INPUTS)};
+    const profileArg = process.argv.find(arg => arg.startsWith('--profile='));
+    const profile = profileArg ? profileArg.slice('--profile='.length) : '';
     const record = {
       args: process.argv.slice(2),
       expoTokenPresent: Boolean(process.env.EXPO_TOKEN),
@@ -61,6 +63,12 @@ function runRelease(t, platform, overrides = {}) {
       }])),
     };
     fs.appendFileSync(process.env.RECORD, JSON.stringify(record) + '\\n');
+    if (process.env.EMIT_EAS_JSON === 'true' && process.env.FAIL_EAS !== 'true') {
+      process.stdout.write(JSON.stringify([{
+        id: 'eas-build-' + profile,
+        project: { fullName: '@onekeyhq/onekey-wallet', slug: 'onekey-wallet' },
+      }]) + '\\n');
+    }
     process.exitCode = process.env.FAIL_EAS === 'true' ? 17 : 0;
   `,
   );
@@ -175,6 +183,7 @@ for (const [name, env, profiles] of releaseCases) {
           platform === 'android',
         );
         assert.equal(call.args.includes('--no-wait'), true);
+        assert.equal(call.args.includes('--json'), true);
         if (platform === 'ios') {
           assert.deepEqual(Object.keys(call.files), SIGNING_FILES);
           for (const file of Object.values(call.files))
@@ -244,6 +253,80 @@ test('does not submit Android after the internal build fails', (t) => {
   assert.equal(result.status, 17);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].args.includes('--auto-submit'), false);
+});
+
+test('records per-invocation EAS build IDs and marks only production-store without skip-GPG as eligible for official OTA base', (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onekey-eas-rec-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const androidRecordPath = path.join(tmpDir, 'android-records.json');
+  const { result: androidRes } = runRelease(t, 'android', {
+    IS_WORKFLOW_RUN: 'true',
+    WORKFLOW_BUILD_NUMBER: '2026110901',
+    BUILD_APP_VERSION: '6.9.0',
+    WORKFLOW_GITHUB_SHA: 'a'.repeat(40),
+    EMIT_EAS_JSON: 'true',
+    EAS_BUILD_RECORD_PATH: androidRecordPath,
+  });
+  assert.equal(androidRes.status, 0, androidRes.stderr);
+  const androidRecords = JSON.parse(fs.readFileSync(androidRecordPath, 'utf8'));
+  assert.equal(androidRecords.length, 2);
+  assert.deepEqual(androidRecords[0], {
+    project: '@onekeyhq/onekey-wallet',
+    buildId: 'eas-build-production',
+    platform: 'android',
+    profile: 'production',
+    sourceCommit: 'a'.repeat(40),
+    appVersion: '6.9.0',
+    buildNumber: '2026110901',
+    autoSubmit: false,
+    eligibleForOfficialOtaBase: false,
+  });
+  assert.deepEqual(androidRecords[1], {
+    project: '@onekeyhq/onekey-wallet',
+    buildId: 'eas-build-production-store',
+    platform: 'android',
+    profile: 'production-store',
+    sourceCommit: 'a'.repeat(40),
+    appVersion: '6.9.0',
+    buildNumber: '2026110901',
+    autoSubmit: true,
+    eligibleForOfficialOtaBase: true,
+  });
+
+  const qaRecordPath = path.join(tmpDir, 'qa-records.json');
+  const { result: qaRes } = runRelease(t, 'ios', {
+    IS_WORKFLOW_RUN: 'true',
+    ONEKEY_ALLOW_SKIP_GPG_VERIFICATION: 'true',
+    BUILD_APP_VERSION: '6.9.0',
+    WORKFLOW_GITHUB_SHA: 'b'.repeat(40),
+    EMIT_EAS_JSON: 'true',
+    EAS_BUILD_RECORD_PATH: qaRecordPath,
+  });
+  assert.equal(qaRes.status, 0, qaRes.stderr);
+  const qaRecords = JSON.parse(fs.readFileSync(qaRecordPath, 'utf8'));
+  assert.equal(qaRecords.length, 1);
+  assert.equal(qaRecords[0].profile, 'qa-internal-store');
+  assert.equal(qaRecords[0].eligibleForOfficialOtaBase, false);
+});
+
+test('warns instead of aborting Android store release when recording EAS build metadata fails', (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onekey-eas-rec-err-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  // Point EAS_BUILD_RECORD_PATH to an existing directory so writeFileSync fails with EISDIR
+  const { result, calls } = runRelease(t, 'android', {
+    IS_WORKFLOW_RUN: 'true',
+    WORKFLOW_BUILD_NUMBER: '2026110901',
+    BUILD_APP_VERSION: '6.9.0',
+    WORKFLOW_GITHUB_SHA: 'a'.repeat(40),
+    EMIT_EAS_JSON: 'true',
+    EAS_BUILD_RECORD_PATH: tmpDir,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /::warning::Failed to record EAS build metadata/);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].args.includes('--profile=production'), true);
+  assert.equal(calls[1].args.includes('--profile=production-store'), true);
+  assert.equal(calls[1].args.includes('--auto-submit'), true);
 });
 
 for (const platform of ['ios', 'android']) {

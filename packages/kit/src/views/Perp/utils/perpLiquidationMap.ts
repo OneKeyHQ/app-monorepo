@@ -582,6 +582,25 @@ export function formatPerpLiquidationMapWhatIfLabel(
   );
 }
 
+/**
+ * The what-if label, then what it shrinks to where it does not fit: first
+ * without the price and its distance, which the axis shows beside the line,
+ * then without the position count, and last the amount alone. Every language
+ * writes the label as `price → amount · count`, so the side stays with the
+ * whole amount until only the amount is left.
+ */
+export function formatPerpLiquidationMapWhatIfLabels(
+  intl: IntlShape,
+  price: number,
+  whatIf: IPerpLiquidationMapWhatIf,
+) {
+  const label = formatPerpLiquidationMapWhatIfLabel(intl, price, whatIf);
+  const withCount = label.split('→')[1]?.trim() || label;
+  const [withoutCount] = withCount.split(' · ');
+  const amount = formatPerpLiquidationMapUsd(whatIf.notionalUsd);
+  return [...new Set([label, withCount, withoutCount, amount])];
+}
+
 /** Whole minutes between two snapshots, and from `now` to the next one. */
 export function getPerpLiquidationMapSnapshotMinutes(
   snapshot: IHydromancerLiquidationMapSnapshot,

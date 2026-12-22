@@ -3,6 +3,7 @@ import { createIntl } from 'react-intl';
 import type { ITradingViewNativeLiquidationMapBucket } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import enMessages from '@onekeyhq/shared/src/locale/json/en_US.json';
 import zhMessages from '@onekeyhq/shared/src/locale/json/zh_CN.json';
+import { LOCALES } from '@onekeyhq/shared/src/locale/localeJsonMap';
 
 import {
   PERP_LIQUIDATION_MAP_DEFAULT_SETTINGS,
@@ -12,6 +13,7 @@ import {
   formatPerpLiquidationMapPrice,
   formatPerpLiquidationMapUsd,
   formatPerpLiquidationMapWhatIfLabel,
+  formatPerpLiquidationMapWhatIfLabels,
   getPerpLiquidationMapBucketGroups,
   getPerpLiquidationMapCardData,
   getPerpLiquidationMapSettings,
@@ -757,6 +759,51 @@ describe('getPerpLiquidationMapWhatIf', () => {
       }),
     ).toBe('60,263（+1.0%）→ 空头清算 $2.05M · 29 个仓位');
   });
+
+  // OK-70082: a label that did not fit was cut, and `$4.6M` read `$4.6`.
+  const WHAT_IF = {
+    side: 'short' as const,
+    distancePercent: 1.004,
+    notionalUsd: 4_600_000,
+    positionCount: 199,
+  };
+
+  it('shrinks the label by whole parts, the amount last', () => {
+    const intl = createIntl({ locale: 'en', messages: enTranslations });
+    expect(formatPerpLiquidationMapWhatIfLabels(intl, 60_263, WHAT_IF)).toEqual(
+      [
+        '60,263 (+1.0%) → $4.6M shorts liquidated · 199 positions',
+        '$4.6M shorts liquidated · 199 positions',
+        '$4.6M shorts liquidated',
+        '$4.6M',
+      ],
+    );
+  });
+
+  it.each(Object.keys(LOCALES) as (keyof typeof LOCALES)[])(
+    'keeps the side with the whole amount in %s',
+    async (locale) => {
+      const source = LOCALES[locale];
+      const messages: Record<string, string> =
+        typeof source === 'function' ? (await source()).default : source;
+      const intl = createIntl({ locale, messages });
+      for (const side of ['long', 'short'] as const) {
+        const [label, withCount, withoutCount, amount, ...rest] =
+          formatPerpLiquidationMapWhatIfLabels(intl, 60_263, {
+            ...WHAT_IF,
+            side,
+          });
+        expect(label.endsWith(withCount)).toBe(true);
+        expect(withCount).not.toContain('60,263');
+        expect(withCount).toContain('199');
+        expect(withCount.startsWith(withoutCount)).toBe(true);
+        expect(withoutCount).not.toContain('199');
+        expect(withoutCount).toContain('$4.6M');
+        expect(withoutCount).not.toBe(amount);
+        expect([amount, rest]).toEqual(['$4.6M', []]);
+      }
+    },
+  );
 });
 
 describe('extendPerpLiquidationMapTradedRange', () => {
