@@ -18,11 +18,7 @@ import {
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import {
-  useSwapActions,
-  useSwapFromTokenAmountAtom,
-  useSwapToTokenAmountAtom,
-} from '@onekeyhq/kit/src/states/jotai/contexts/swap';
+import { useSwapActions } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import type { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
@@ -87,6 +83,10 @@ import type { ScrollViewInstance } from 'react-native';
 import type { KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller';
 
 interface ISwapTwapContainerProps {
+  captureReviewInput: (receivingAddress: string) => {
+    isCurrent: () => boolean;
+    consumeInput: () => void;
+  };
   pageType?: EPageType;
   storeName: EJotaiContextStoreNames;
   onSelectToken: (type: ESwapDirectionType) => void;
@@ -108,6 +108,7 @@ interface ISwapTwapContainerProps {
 }
 
 const SwapTwapContainer = memo(function SwapTwapContainer({
+  captureReviewInput,
   pageType,
   storeName,
   onSelectToken,
@@ -142,8 +143,6 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
 
   const fromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
   const toAddressInfo = useSwapAddressInfo(ESwapDirectionType.TO);
-  const [, setFromTokenAmount] = useSwapFromTokenAmountAtom();
-  const [, setToTokenAmount] = useSwapToTokenAmountAtom();
   const {
     applyTwapProtectionPrefill,
     selectFromToken,
@@ -268,6 +267,10 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
       return;
     }
     const receivingAddress = toAddressInfo.address || userAddress;
+    const { isCurrent, consumeInput } = captureReviewInput(receivingAddress);
+    const closeReview = () => {
+      if (isCurrent()) setReviewOpen(false);
+    };
     dismissKeyboard();
     setReviewOpen(true);
     showTwapReviewDialog({
@@ -287,13 +290,10 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         priceProtectionPercent,
         quote,
       },
-      onClose: () => {
-        setReviewOpen(false);
-      },
+      onClose: closeReview,
       onOrderCreated: (createdOrder) => {
-        setReviewOpen(false);
-        setFromTokenAmount({ value: '', isInput: false });
-        setToTokenAmount({ value: '', isInput: false });
+        closeReview();
+        consumeInput();
         appEventBus.emit(
           EAppEventBusNames.SwapLimitOrderBuildSuccess,
           undefined,
@@ -302,6 +302,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
       },
     });
   }, [
+    captureReviewInput,
     fromAddressInfo.accountInfo?.account?.id,
     fromAddressInfo.address,
     fromAmount,
@@ -314,8 +315,6 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     quote,
     refreshExpiredQuote,
     refreshOrders,
-    setFromTokenAmount,
-    setToTokenAmount,
     storeName,
     toAddressInfo.address,
     toToken,
@@ -358,6 +357,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   const formControls = (
     <YStack gap="$3">
       <SwapQuoteInput
+        fromAmount={fromAmount}
         autoFocusFromInput={autoFocusFromInput}
         onSelectToken={onSelectToken}
         selectLoading={fetchLoading}
