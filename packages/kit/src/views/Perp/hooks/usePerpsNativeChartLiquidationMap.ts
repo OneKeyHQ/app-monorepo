@@ -358,7 +358,9 @@ export function usePerpsNativeChartLiquidationMap(
   const chartComponents =
     useMemo((): ITradingViewNativeChartComponentNode[] => {
       const id = `perp-liquidation-map-${coin}`;
-      if (hasNoData) {
+      // Also while the map is on its way, for the strip of a rail on the left:
+      // the candles beside it stay in place when the map arrives.
+      if (isEnabled && groups.length === 0) {
         const text = intl.formatMessage({
           id: ETranslations.perp_liquidation_map_no_data__desc,
         });
@@ -367,9 +369,12 @@ export function usePerpsNativeChartLiquidationMap(
             id,
             type: 'liquidationMap',
             props: {
-              emptyNote: { backgroundColor, color: noDataColor, text },
+              emptyNote: hasNoData
+                ? { backgroundColor, color: noDataColor, text }
+                : undefined,
               groups,
-              layout: settings.layout,
+              // No strip for a market without a map.
+              layout: live.status === 'noMarket' ? undefined : settings.layout,
               longColor,
               shortColor,
               side: settings.side,
@@ -431,11 +436,6 @@ export function usePerpsNativeChartLiquidationMap(
             label: {
               backgroundColor,
               color: guideColor,
-              // A rail on the left is drawn over the start of the plot.
-              inset:
-                settings.layout === 'rail' && settings.side === 'left'
-                  ? TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RAIL_WIDTH
-                  : undefined,
               offset: WHAT_IF_LABEL_OFFSET,
               shorterTitles: whatIfLabels?.slice(1),
               withoutPriceAxis: {
@@ -463,6 +463,8 @@ export function usePerpsNativeChartLiquidationMap(
       guideColor,
       hasNoData,
       intl,
+      isEnabled,
+      live.status,
       longColor,
       noDataColor,
       settings.changes,

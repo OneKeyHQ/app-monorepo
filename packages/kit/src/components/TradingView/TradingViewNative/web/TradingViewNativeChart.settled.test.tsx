@@ -345,6 +345,29 @@ describe('when the web chart is settled', () => {
     expect(SPLIT_VIEW_SLOT.dividerPointerListeners.size).toBe(0);
   });
 
+  it('takes the pointer on the strip of a rail on the left', async () => {
+    globalThis.PointerEvent ??= MouseEvent as typeof PointerEvent;
+    const map = { groups: [], longColor: '', shortColor: '' };
+    const props = { ...map, layout: 'rail', side: 'left' } as const;
+    const onHover = jest.fn();
+    const onPress = jest.fn();
+    const { getByTestId } = await renderChart({
+      testID: 'chart',
+      chartComponents: [{ id: 'map', type: 'liquidationMap', props }],
+      onLiquidationMapHover: onHover,
+    });
+    getByTestId('chart').addEventListener('pointerdown', onPress);
+    for (const type of ['pointermove', 'pointerdown']) {
+      const point = { bubbles: true, clientX: -30, clientY: 100 };
+      fireEvent(getByTestId('chart-strip'), new MouseEvent(type, point));
+      act(() => jest.advanceTimersByTime(32));
+    }
+    expect(onHover).toHaveBeenLastCalledWith(
+      expect.objectContaining({ anchor: { x: -30, y: 100 } }),
+    );
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
   it('does not follow the pointer for the text of a map without data', async () => {
     const emptyNote = { text: '-', color: 'gray', backgroundColor: 'white' };
     const props = { emptyNote, groups: [], longColor: '', shortColor: '' };

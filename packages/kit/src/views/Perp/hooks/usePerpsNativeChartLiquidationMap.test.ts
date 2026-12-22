@@ -326,7 +326,9 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     mockSettings = { layout: 'rail', side: 'left', whatIf: true };
     mockLive = { status: 'loading', coin: 'BTC' };
     const { result, rerender } = renderMap(BTC);
-    expect(result.current.chartComponents).toEqual([]);
+    // The rail's strip is there before the map, so the candles do not move.
+    const strip = { emptyNote: undefined, groups: [], layout: 'rail' };
+    expect(result.current.chartComponents).toMatchObject([{ props: strip }]);
 
     mockLive = live;
     rerender(BTC);
@@ -334,13 +336,14 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     expect(findMap(result.current.chartComponents)?.props).toMatchObject({
       emptyNote: { color: '#777', text: 'No liquidation data available' },
       groups: [],
-      layout: 'rail',
+      layout: live.status === 'noMarket' ? undefined : 'rail',
       side: 'left',
     });
 
     // Another market waits for an answer of its own.
+    mockLive = { status: 'loading', coin: 'ETH' };
     rerender(ETH);
-    expect(result.current.chartComponents).toEqual([]);
+    expect(result.current.chartComponents).toMatchObject([{ props: strip }]);
     mockShowLiquidationMap = false;
     rerender(BTC);
     expect(result.current.chartComponents).toEqual([]);
@@ -546,7 +549,7 @@ describe('usePerpsNativeChartLiquidationMap', () => {
       const label = findWhatIfLine(result.current.chartComponents)?.props.label;
       return [label?.inset, label?.withoutPriceAxis?.endInset];
     };
-    expect(getInsets({ layout: 'rail', side: 'left' })).toEqual([64, 0]);
+    expect(getInsets({ layout: 'rail', side: 'left' })).toEqual([undefined, 0]);
     // Beside the price axis, and on the plot where the axis is hidden.
     expect(getInsets({ layout: 'rail', side: 'right' })).toEqual([
       undefined,
