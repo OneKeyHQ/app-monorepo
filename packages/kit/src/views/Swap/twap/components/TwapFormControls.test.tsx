@@ -10,6 +10,7 @@ import mockMessages from '@onekeyhq/shared/src/locale/json/zh_CN.json';
 import {
   ESwapTwapFormError,
   getSwapTwapProtectionTier,
+  parseSwapTwapQuote,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapQuoteResult } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
@@ -218,8 +219,19 @@ jest.mock('@onekeyhq/components', () => {
     Spinner: () => <span role="progressbar" />,
     Image: () => null,
     Input: MockInput,
-    Notice: ({ description }: { description?: string }) => (
-      <span>{description}</span>
+    Notice: ({
+      type,
+      title,
+      description,
+    }: {
+      type: string;
+      title: string;
+      description?: string;
+    }) => (
+      <div role="alert" data-type={type}>
+        <span>{title}</span>
+        <span>{description}</span>
+      </div>
     ),
     DashText: MockDashText,
     getFontSize: (token?: string) => (token === '$headingLg' ? 18 : 20),
@@ -244,11 +256,14 @@ jest.mock('react-intl', () => {
       locale: intl.locale,
       formatMessage: (
         { id }: { id: ETranslations },
-        values?: { percent: number | string },
+        values?: Record<string, number | string>,
       ) => {
         if (id === 'swap_twap_price_protection__title') return mockMessages[id];
         if (
           id === ETranslations.global_switch ||
+          id === ETranslations.provider_min_amount_required ||
+          id === ETranslations.swap_twap_min_sell_per_part__desc ||
+          id === ETranslations.swap_twap_min_sell_size__title ||
           id === 'swap_twap_price_protection_high__desc' ||
           id === 'swap_twap_min_rate_protection__msg' ||
           id === 'swap_twap_max_rate_protection__msg' ||
@@ -281,7 +296,7 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
 
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
   useActiveAccount: () => ({
-    activeAccount: { account: undefined, wallet: undefined },
+    activeAccount: { wallet: { id: 'wallet-1' } },
   }),
 }));
 
@@ -305,7 +320,7 @@ const mockRecipientInfo = jest.fn<
   []
 >(() => undefined);
 jest.mock('../../hooks/useSwapAccount', () => ({
-  useSwapAddressInfo: () => ({ address: undefined }),
+  useSwapAddressInfo: () => ({ address: '0x1234' }),
   useSwapRecipientAddressInfo: () => mockRecipientInfo(),
 }));
 
@@ -1353,7 +1368,7 @@ describe('TwapRateProviderRow', () => {
   });
 });
 
-describe('TwapActionSection recipient row', () => {
+describe('TwapActionSection', () => {
   const usdc = {
     networkId: 'evm--1',
     contractAddress: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
@@ -1368,6 +1383,91 @@ describe('TwapActionSection recipient row', () => {
     isNative: true,
   } as ISwapToken;
   const recipient = { showAddress: '0xd8da...a96045', isExtAccount: true };
+
+  it('keeps the minimum-size warning when the amount also exceeds the balance', () => {
+    const message = '最低金额要求 1.000194 USDC';
+    const quote = parseSwapTwapQuote({
+      info: { provider: 'TwapCow' },
+      fromTokenInfo: usdc,
+      toTokenInfo: eth,
+      errorMessage: message,
+    });
+    const props = {
+      fromToken: usdc,
+      toToken: eth,
+      fromAmount: '10',
+      quoteLoading: false,
+      onReviewPress: jest.fn(),
+    };
+    const overBalance = {
+      ...props,
+      formError: ESwapTwapFormError.INSUFFICIENT_BALANCE,
+    };
+    const { rerender } = render(
+      <TwapActionSection
+        {...props}
+        quote={quote}
+        formError={ESwapTwapFormError.PART_TOO_SMALL}
+      />,
+    );
+    expect(screen.getByRole('alert').dataset.type).toBe('warning');
+    expect(screen.getByText('swap_twap_part_too_small__action')).toBeTruthy();
+
+    rerender(<TwapActionSection {...overBalance} quote={quote} />);
+    expect(screen.getByRole('alert').dataset.type).toBe('warning');
+    expect(screen.getByText('Sell amount too low')).toBeTruthy();
+    expect(
+      screen.getByText('Sell at least 1.000194 USDC per part.'),
+    ).toBeTruthy();
+    expect(screen.queryByText(message)).toBeNull();
+    expect(
+      screen.getByText('swap_page.button_insufficient_balance'),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText('swap_page.provider.rate_unavailable'),
+    ).toBeNull();
+
+    rerender(
+      <TwapActionSection {...overBalance} quoteError="Pair not supported" />,
+    );
+    expect(screen.getByRole('alert').dataset.type).toBe('critical');
+    expect(
+      screen.getByText('swap_page.provider.rate_unavailable'),
+    ).toBeTruthy();
+    expect(screen.queryByText('Sell amount too low')).toBeNull();
+    expect(screen.queryByText(/per part/)).toBeNull();
+  });
+
+  it.each([
+    'Min amount requires 0 USDC',
+    'Min amount requires 1.07 USDT',
+    'Min amount requires 1,000 USDC',
+    'Sell amount does not cover fee (2 USDC)',
+  ])(
+    'preserves the warning without guessing a minimum for %s',
+    (errorMessage) => {
+      render(
+        <TwapActionSection
+          fromToken={usdc}
+          toToken={eth}
+          fromAmount="6"
+          quote={parseSwapTwapQuote({
+            info: { provider: 'TwapCow' },
+            fromTokenInfo: usdc,
+            toTokenInfo: eth,
+            errorMessage,
+          })}
+          quoteLoading={false}
+          formError={ESwapTwapFormError.PART_TOO_SMALL}
+          onReviewPress={jest.fn()}
+        />,
+      );
+      expect(screen.getByRole('alert').dataset.type).toBe('warning');
+      expect(screen.getByText(errorMessage)).toBeTruthy();
+      expect(screen.queryByText(/per part/)).toBeNull();
+    },
+  );
+
   const renderRow = (
     settingOn: boolean,
     info: typeof recipient | undefined,

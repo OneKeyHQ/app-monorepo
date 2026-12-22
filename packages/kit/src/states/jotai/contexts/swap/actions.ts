@@ -5847,56 +5847,47 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         this.cleanManualSelectQuoteProviders.call(set);
         return finishTokenSwitch();
       }
+      const swapSupportNetworks = get(swapNetworksIncludeAllNetworkAtom());
+      // Restore the destination tab's pair before matching its input. Only
+      // Swap can restore an incomplete pair or tokens on different networks.
+      let savedPair: Partial<ISwapTokenPair> | undefined;
       if (
         (oldType === ESwapTabSwitchType.LIMIT ||
           oldType === ESwapTabSwitchType.TWAP) &&
         normalizedType === ESwapTabSwitchType.SWAP
       ) {
-        const lastNonLimitSelectedTokens = get(
-          swapLastNonLimitSelectedTokensAtom(),
-        );
-        const shouldRestoreLastNonLimitSelectedTokens =
-          lastNonLimitSelectedTokens &&
-          (!lastNonLimitSelectedTokens.sourceSwapType ||
-            lastNonLimitSelectedTokens.sourceSwapType === normalizedType);
-        const swapSupportNetworks = get(swapNetworksIncludeAllNetworkAtom());
-        const isFromTokenSupported =
-          !lastNonLimitSelectedTokens?.fromToken ||
-          swapSupportNetworks.some(
-            (net) =>
-              net.networkId === lastNonLimitSelectedTokens.fromToken?.networkId,
-          );
-        const isToTokenSupported =
-          !lastNonLimitSelectedTokens?.toToken ||
-          swapSupportNetworks.some(
-            (net) =>
-              net.networkId === lastNonLimitSelectedTokens.toToken?.networkId,
-          );
+        const marketPair = get(swapLastNonLimitSelectedTokensAtom());
         if (
-          shouldRestoreLastNonLimitSelectedTokens &&
-          (lastNonLimitSelectedTokens.fromToken ||
-            lastNonLimitSelectedTokens.toToken) &&
-          isFromTokenSupported &&
-          isToTokenSupported
+          !marketPair?.sourceSwapType ||
+          marketPair.sourceSwapType === normalizedType
         ) {
+          savedPair = marketPair;
+        }
+      } else if (
+        (normalizedType === ESwapTabSwitchType.TWAP ||
+          normalizedType === ESwapTabSwitchType.LIMIT) &&
+        targetInputAmountDraft?.fromToken?.networkId &&
+        targetInputAmountDraft.fromToken.networkId ===
+          targetInputAmountDraft.toToken?.networkId
+      ) {
+        savedPair = targetInputAmountDraft;
+      }
+      if (savedPair?.fromToken || savedPair?.toToken) {
+        const { fromToken, toToken } = savedPair;
+        const supports = (token?: ISwapToken) =>
+          !token ||
+          swapSupportNetworks.some((net) => net.networkId === token.networkId);
+        if (supports(fromToken) && supports(toToken)) {
           this.cleanManualSelectQuoteProviders.call(set);
           set(
             swapSelectFromTokenAtom(),
-            restoreSwapToken(
-              lastNonLimitSelectedTokens.fromToken,
-              currentFromToken,
-            ),
+            restoreSwapToken(fromToken, currentFromToken),
           );
           set(
             swapSelectToTokenAtom(),
-            restoreSwapToken(
-              lastNonLimitSelectedTokens.toToken,
-              currentToToken,
-            ),
+            restoreSwapToken(toToken, currentToToken),
           );
-          const sortNetworkId =
-            lastNonLimitSelectedTokens.fromToken?.networkId ??
-            lastNonLimitSelectedTokens.toToken?.networkId;
+          const sortNetworkId = fromToken?.networkId ?? toToken?.networkId;
           if (sortNetworkId) {
             void this.syncNetworksSort.call(set, sortNetworkId);
           }
@@ -5913,7 +5904,6 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         set(swapFromTokenAmountAtom(), (o) => ({ ...o, isInput: true }));
       }
       this.cleanManualSelectQuoteProviders.call(set);
-      const swapSupportNetworks = get(swapNetworksIncludeAllNetworkAtom());
       let fromToken = get(swapSelectFromTokenAtom());
       let toToken = get(swapSelectToTokenAtom());
       const isStockExitDefaultToken = (token?: ISwapToken) =>
