@@ -492,6 +492,8 @@ function syncPinnedManifestPr({
         `Canonical approval package SHA-256 mismatch: expected "${validated.packageSha256}", got "${approvedPkgSha}"`,
       );
     }
+    const normalizedApprovalPath =
+      canonicalCheck.approvalRecordPath || resolvedApprovalPath;
     const lastCommitForPath = (sha, filePath) => {
       const list = gh.api(
         `repos/${expectedRepo}/commits?sha=${sha}&path=${encodeURIComponent(filePath)}&per_page=1`,
@@ -499,7 +501,7 @@ function syncPinnedManifestPr({
       return Array.isArray(list) ? list[0] : null;
     };
     const governingBaseSha = String(
-      lastCommitForPath(canonicalCheck.branchHeadSha, resolvedApprovalPath)
+      lastCommitForPath(canonicalCheck.branchHeadSha, normalizedApprovalPath)
         ?.parents?.[0]?.sha || '',
     )
       .trim()
@@ -518,20 +520,20 @@ function syncPinnedManifestPr({
     }
     const resolvedOwners = resolveCodeownersForPath(
       codeownersFile.content,
-      resolvedApprovalPath,
+      normalizedApprovalPath,
     );
     if (resolvedOwners.teamOwners.length === 0) {
       throw new Error(
-        `CODEOWNERS rule for ${resolvedApprovalPath} at governing approval base revision ${governingBaseSha} lacks a team owner; refusing canonical pin write without submission-time onBehalfOf team attestation`,
+        `CODEOWNERS rule for ${normalizedApprovalPath} at governing approval base revision ${governingBaseSha} lacks a team owner; refusing canonical pin write without submission-time onBehalfOf team attestation`,
       );
     }
-    const teamOnlyCodeowners = `${resolvedApprovalPath} ${resolvedOwners.teamOwners.map((t) => `@${t}`).join(' ')}\n`;
+    const teamOnlyCodeowners = `${normalizedApprovalPath} ${resolvedOwners.teamOwners.map((t) => `@${t}`).join(' ')}\n`;
     const provenance = verifyReleaseApprovalProvenance({
       repo: expectedRepo,
       ref: canonicalBaseRef,
       headSha: canonicalCheck.branchHeadSha,
       sourceCommit: validated.sourceCommit,
-      approvalRecordPath: resolvedApprovalPath,
+      approvalRecordPath: normalizedApprovalPath,
       approvalRecord: canonicalCheck.latestApproval,
       codeownersContent: teamOnlyCodeowners,
       execFileSyncImpl,
@@ -860,6 +862,22 @@ function syncPinnedManifestPr({
   const finalizePrResult = (result) => {
     if (conflictedPrsToClose.length === 0) return result;
     const closed = conflictedPrsToClose.map(({ pr: oldPr, headSha }) => {
+      const liveReplacement =
+        result.prNumber &&
+        gh.api(`repos/${expectedRepo}/pulls/${result.prNumber}`);
+      if (
+        String(liveReplacement?.state || '').toLowerCase() !== 'open' ||
+        String(liveReplacement?.base?.ref || '') !== normalizedBase ||
+        String(liveReplacement?.head?.repo?.full_name || '').toLowerCase() !==
+          expectedRepo.toLowerCase() ||
+        String(liveReplacement?.head?.ref || '') !== result.headBranch ||
+        String(liveReplacement?.head?.sha || '').toLowerCase() !==
+          String(result.commitSha || '').toLowerCase()
+      ) {
+        throw new Error(
+          `Replacement PR #${result.prNumber} changed or closed before obsolete PR #${oldPr.number} closure; aborting closure.`,
+        );
+      }
       closeManagedPr(
         oldPr,
         headSha,

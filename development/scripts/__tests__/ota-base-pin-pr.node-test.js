@@ -276,6 +276,28 @@ function createRealGitGhSimulator(tmpDir, { hooks = {} } = {}) {
       return JSON.stringify(pr ? pr.files : []);
     }
 
+    // GET pulls/<num>
+    if (/^pulls\/\d+$/.test(sub) && method === 'GET') {
+      const num = Number(sub.slice('pulls/'.length));
+      const openOrClosed = openPrs.find((p) => p.number === num);
+      if (openOrClosed) {
+        let headSha = '';
+        try {
+          headSha = git(['rev-parse', `refs/heads/${openOrClosed.head.ref}`]);
+        } catch {
+          headSha = '';
+        }
+        return JSON.stringify({
+          ...openOrClosed,
+          base: { ref: openOrClosed.base },
+          head: { ...openOrClosed.head, sha: headSha },
+        });
+      }
+      const mergedPr = mergedPrsByNumber.get(num);
+      if (mergedPr) return JSON.stringify(mergedPr);
+      throw makeGhError(404, 'Not Found');
+    }
+
     // GET branches/<branch>
     if (sub.startsWith('branches/') && method === 'GET') {
       const branch = decodeURIComponent(sub.slice('branches/'.length));
@@ -1130,9 +1152,9 @@ test('syncPinnedManifestPr paginates open PRs beyond 100, ignores non-8hex/fork 
       'retry B must perform zero write API calls',
     );
 
-    // 4b. Split-page recovery (5016258215): clean replacement PR #102 on page 1 and
-    //     superseded conflicted PR #101 (re-opened to simulate interrupted close) on page 2 ->
-    //     retry MUST keep #102 up to date AND close #101 across page boundaries.
+    // 4b. Split-page recovery (5016258215) + replacement PR recheck (5016509771):
+    //     First verify that if a maintainer closes replacement PR #102 after the initial
+    //     open-PR listing (leaving its branch intact), closure of obsolete PR #101 aborts.
     const pr101 = makeOtherPr(101, 'ota-base-manifest/v6.9.0-ios');
     pr101.body = pr102.body;
     sim.openPrs.splice(
@@ -1142,6 +1164,33 @@ test('syncPinnedManifestPr paginates open PRs beyond 100, ignores non-8hex/fork 
       ...page1Decoys.slice(0, 99),
       pr101,
     );
+    let closedReplacementMidFlight = false;
+    assert.throws(
+      () =>
+        syncPinnedManifestPr({
+          repo: 'OneKeyHQ/app-monorepo',
+          pinnedRecord: recordB,
+          execFileSyncImpl: (cmd, args, opts) => {
+            const res = sim.execFileSyncImpl(cmd, args, opts);
+            const endpoint = String(
+              args.find((a) => a.startsWith('repos/')) || '',
+            );
+            if (
+              !closedReplacementMidFlight &&
+              endpoint.includes('/compare/x...')
+            ) {
+              closedReplacementMidFlight = true;
+              pr102.state = 'closed';
+            }
+            return res;
+          },
+        }),
+      /Replacement PR #102 changed or closed before obsolete PR #101 closure/,
+    );
+    assert.equal(pr101.state, 'open');
+    pr102.state = 'open';
+
+    //     With #102 still open on page 1 and #101 on page 2, retry keeps #102 and closes #101.
     const splitRecovery = syncPinnedManifestPr({
       repo: 'OneKeyHQ/app-monorepo',
       pinnedRecord: recordB,
@@ -2498,7 +2547,7 @@ test('direct x and approvalRecordPath-only callers enforce full schema/CODEOWNER
         );
       }
     }
-    // Valid CODEOWNERS-reviewed PR with approvalRecordPath-only succeeds.
+    // Valid CODEOWNERS-reviewed PR with ./-prefixed approvalRecordPath-only succeeds (5016510372).
     const simPathOk = createRealGitGhSimulator(path.join(tmpDir, 'path-ok'));
     const pathOkRec = makePinnedRecord({
       sourceCommit: simPathOk.git(['rev-parse', 'x']),
@@ -2522,7 +2571,7 @@ test('direct x and approvalRecordPath-only callers enforce full schema/CODEOWNER
     const pathOkRes = syncPinnedManifestPr({
       repo: 'OneKeyHQ/app-monorepo',
       pinnedRecord: pathOkRec,
-      approvalRecordPath: iosPath,
+      approvalRecordPath: `./${iosPath}`,
       execFileSyncImpl: simPathOk.execFileSyncImpl,
     });
     assert.equal(pathOkRes.status, 'pr_created');
