@@ -547,4 +547,62 @@ describe('preserveMarketDetailPreviewImage', () => {
       logoUrls: [renderedPreviewUrl, detailUrl],
     });
   });
+
+  it('retains preview icon sources when full detail returns empty logos (OK-61878)', () => {
+    const emptyLogoDetail: IMarketTokenDetail = {
+      ...tokenDetail,
+      logoUrl: '',
+      logoUrls: [],
+    };
+
+    expect(
+      preserveMarketDetailPreviewImage({
+        previewTokenDetail,
+        tokenDetail: emptyLogoDetail,
+      }),
+    ).toEqual({
+      ...emptyLogoDetail,
+      logoUrl: previewTokenDetail.logoUrl,
+      logoUrls: undefined,
+    });
+  });
+
+  it('keeps the list preview icon via useMarketDetailDisplayData when detail arrives without a logo', () => {
+    const address = '0x06e64ed98daf37bf1c552baa77cecbcfe6c90d41';
+    const previewLogoUrl = 'https://example.com/butthole-list.png';
+    mockTokenDetailData.tokenAddress = address;
+    mockTokenDetailData.networkId = 'evm--4663';
+    mockTokenDetailData.tokenDetailPreview = {
+      address,
+      networkId: 'evm--4663',
+      name: 'butthole',
+      symbol: 'butthole',
+      decimals: 18,
+      tokenImageUri: previewLogoUrl,
+      price: 0.001_029,
+      selectedAt: 1,
+    };
+
+    const { result, rerender } = renderHook(useMarketDetailDisplayData);
+    expect(result.current.tokenDetail?.logoUrl).toBe(previewLogoUrl);
+    expect(result.current.tokenDetail?.logoUrls).toEqual([previewLogoUrl]);
+
+    // Full detail clears the preview atom and omits logoUrl/logoUrls.
+    mockTokenDetailData.tokenDetail = {
+      address,
+      networkId: 'evm--4663',
+      name: 'butthole',
+      symbol: 'butthole',
+      decimals: 18,
+      logoUrl: '',
+      logoUrls: [],
+      price: '0.0008604',
+    };
+    mockTokenDetailData.tokenDetailPreview = undefined;
+    rerender();
+
+    expect(result.current.isPreviewTokenDetail).toBe(false);
+    expect(result.current.tokenDetail?.logoUrl).toBe(previewLogoUrl);
+    expect(result.current.tokenDetail?.logoUrls).toEqual([previewLogoUrl]);
+  });
 });
