@@ -1,3 +1,4 @@
+import { markDesktopInstallAttributionReset } from '@onekeyhq/desktop/app/libs/installAttribution';
 import * as store from '@onekeyhq/desktop/app/libs/store';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { EDesktopStoreKeys } from '@onekeyhq/shared/types/desktop';
@@ -41,6 +42,7 @@ class DesktopApiStorage {
   }
 
   async resetAppConfiguration(): Promise<void> {
+    markDesktopInstallAttributionReset();
     store.clear();
   }
 

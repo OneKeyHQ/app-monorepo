@@ -437,6 +437,13 @@ class ServiceApp extends ServiceBase {
       if (platformEnv.isRuntimeBrowser) {
         await runCleanup('browserStorage', async () => {
           await this.markInstallAttributionSuppressedForReset();
+          if (platformEnv.isDesktop) {
+            try {
+              await globalThis.desktopApiProxy?.installAttribution?.markReset?.();
+            } catch {
+              // Best-effort: older Main binaries lack installAttribution IPC.
+            }
+          }
           globalThis.localStorage.clear();
           await resetFirstLaunchState();
         });

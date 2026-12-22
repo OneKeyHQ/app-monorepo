@@ -17,6 +17,7 @@ import type DesktopApiCloudKit from '../DesktopApiCloudKit';
 import type DesktopApiDev from '../DesktopApiDev';
 import type DesktopApiFirmwareArtifact from '../DesktopApiFirmwareArtifact';
 import type DesktopApiInAppPurchase from '../DesktopApiInAppPurchase';
+import type DesktopApiInstallAttribution from '../DesktopApiInstallAttribution';
 import type DesktopApiKeychain from '../DesktopApiKeychain';
 import type DesktopApiNotification from '../DesktopApiNotification';
 import type DesktopApiOAuthLocalServer from '../DesktopApiOAuthLocalServer';
@@ -86,6 +87,9 @@ export class DesktopApiProxy extends RemoteApiProxyBase implements IDesktopApi {
 
   inAppPurchase: DesktopApiInAppPurchase =
     this._createProxyModule<IDesktopApiKeys>('inAppPurchase');
+
+  installAttribution: DesktopApiInstallAttribution =
+    this._createProxyModule<IDesktopApiKeys>('installAttribution');
 
   bluetooth: DesktopApiBluetooth =
     this._createProxyModule<IDesktopApiKeys>('bluetooth');

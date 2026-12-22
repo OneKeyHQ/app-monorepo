@@ -31,6 +31,13 @@ if (harnessOutputFile) {
   if (app?.isPackaged) {
     delete process.env.ELECTRON_IS_DEV;
   }
+  // Probe existing userData migration evidence and lock Main-process install
+  // attribution state synchronously BEFORE `./app` loads store.ts, logger.ts,
+  // or Chromium initializes profile files inside userData.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { initDesktopInstallAttribution } =
+    require('./libs/installAttribution') as typeof import('./libs/installAttribution');
+  initDesktopInstallAttribution();
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   require('./app');
 }

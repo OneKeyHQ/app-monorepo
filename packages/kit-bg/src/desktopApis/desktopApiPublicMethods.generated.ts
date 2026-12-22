@@ -20,6 +20,11 @@ export const desktopApiPublicMethods: Readonly<
     'revenueCatSetAttributes',
     'revenueCatSupportsVerifiedIdentity',
   ]),
+  'installAttribution': Object.freeze([
+    'getPendingAttribution',
+    'markAttributionDelivered',
+    'markReset',
+  ]),
   'system': Object.freeze([
     'changeLanguage',
     'changeTheme',
