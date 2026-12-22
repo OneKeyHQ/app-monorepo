@@ -10547,6 +10547,17 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@onekeyfe/react-native-sharing@npm:6.9.0-alpha.626":
+  version: 6.9.0-alpha.626
+  resolution: "@onekeyfe/react-native-sharing@npm:6.9.0-alpha.626"
+  peerDependencies:
+    react: "*"
+    react-native: "*"
+    react-native-nitro-modules: 0.37.0
+  checksum: 10/1927fd293eb37617448b1249b2fb9263cf13cdb7cdf955c1fd2f577bafd39c97d709256778112fe1369f28b90d6d5b71f2e6407b2e4f1802dde5c32de6c68058
+  languageName: node
+  linkType: hard
+
 "@onekeyfe/react-native-skeleton@npm:6.9.0-22":
   version: 6.9.0-22
   resolution: "@onekeyfe/react-native-skeleton@npm:6.9.0-22"
@@ -11189,6 +11200,7 @@ __metadata:
     "@onekeyfe/react-native-range-downloader": "npm:6.9.0-22"
     "@onekeyfe/react-native-scroll-guard": "npm:6.9.0-22"
     "@onekeyfe/react-native-segment-slider": "npm:6.9.0-22"
+    "@onekeyfe/react-native-sharing": "npm:6.9.0-alpha.626"
     "@onekeyfe/react-native-skeleton": "npm:6.9.0-22"
     "@onekeyfe/react-native-sni-connect": "npm:6.9.0-22"
     "@onekeyfe/react-native-splash-screen": "npm:6.9.0-22"
@@ -11243,7 +11255,6 @@ __metadata:
     expo-notifications: "npm:~58.1.5"
     expo-screen-orientation: "npm:~58.0.3"
     expo-secure-store: "npm:~58.0.2"
-    expo-sharing: "npm:~58.0.19"
     expo-splash-screen: "npm:~58.0.10"
     expo-web-browser: "npm:~58.0.6"
     hermes-compiler: "npm:260318099.0.4"
@@ -32412,21 +32423,6 @@ __metadata:
   version: 58.0.5
   resolution: "expo-server@npm:58.0.5"
   checksum: 10/f29ff28e70ff5263803d7fc7bcf6735016a8ef490c1c8fa0581839b53af99e26567e9b2ae6283199ef3815f8b59a351596328dce20c93a7c40cd562e2e5e6e6d
-  languageName: node
-  linkType: hard
-
-"expo-sharing@npm:58.0.19":
-  version: 58.0.19
-  resolution: "expo-sharing@npm:58.0.19"
-  dependencies:
-    "@expo/config-plugins": "npm:^58.0.9"
-    "@expo/config-types": "npm:^58.0.3"
-    "@expo/plist": "npm:^0.10.1"
-  peerDependencies:
-    expo: "*"
-    react: "*"
-    react-native: "*"
-  checksum: 10/eb2cc2a6ab1d259030b828c94c2827b8a547a6253bd383c384d9023cea38cafff36b0dd437eb457037fb98f13b17ce5f684ea6a1a6d69d147f778dc141222f80
   languageName: node
   linkType: hard
 

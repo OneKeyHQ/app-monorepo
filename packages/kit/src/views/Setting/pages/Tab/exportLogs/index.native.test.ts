@@ -4,13 +4,15 @@ import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusName
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { ELogUploadStage } from '@onekeyhq/shared/src/logger/types';
 import type { ILogDigest } from '@onekeyhq/shared/src/logger/types';
+import utils from '@onekeyhq/shared/src/logger/utils';
+import Sharing from '@onekeyhq/shared/src/modules3rdParty/sharing';
 import {
   createApiAvailabilityTiming,
   reportApiAvailabilityError,
   reportApiAvailabilityResponse,
 } from '@onekeyhq/shared/src/request/availabilityMetrics';
 
-import { uploadLogBundle } from './index.native';
+import { exportLogs, uploadLogBundle } from './index.native';
 import { LOG_UPLOAD_TIMEOUT_MS } from './logUploadUtils';
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
@@ -45,11 +47,23 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
     ipTable: { request: { info: jest.fn(), warn: jest.fn() } },
   },
 }));
-jest.mock('@onekeyhq/shared/src/logger/exportSupport', () => ({}));
-jest.mock('@onekeyhq/shared/src/logger/utils', () => ({}));
+jest.mock('@onekeyhq/shared/src/logger/exportSupport', () => ({
+  prepareLoggerExport: jest.fn(async () => {}),
+}));
+jest.mock('@onekeyhq/shared/src/logger/utils', () => ({
+  __esModule: true,
+  default: {
+    getLogFilePath: jest.fn(),
+    removeLogFilePath: jest.fn(async () => {}),
+  },
+}));
+jest.mock('@onekeyhq/shared/src/modules3rdParty/sharing', () => ({
+  __esModule: true,
+  default: { shareAsync: jest.fn(async () => {}) },
+}));
 jest.mock(
   '@onekeyhq/shared/src/modules3rdParty/react-native-file-logger',
-  () => ({ NativeLogger: {} }),
+  () => ({ NativeLogger: { getLogFilePaths: jest.fn(async () => []) } }),
 );
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
@@ -109,6 +123,59 @@ function nativeDigest(): ILogDigest {
     },
   };
 }
+
+describe('native log export', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  test.each([
+    'file:///cache/logs_zip/OneKeyLogs.zip',
+    '/cache/logs_zip/OneKeyLogs.zip',
+  ])(
+    'hands the generated log archive to the native sharing module: %s',
+    async (filePath) => {
+      jest.mocked(utils.getLogFilePath).mockResolvedValueOnce(filePath);
+
+      await exportLogs('OneKeyLogs');
+
+      expect(utils.getLogFilePath).toHaveBeenCalledWith('OneKeyLogs');
+      expect(Sharing.shareAsync).toHaveBeenCalledWith(filePath, {
+        dialogTitle: 'OneKey Logs',
+        mimeType: 'application/zip',
+        UTI: 'public.zip-archive',
+      });
+      expect(utils.removeLogFilePath).toHaveBeenCalledWith(filePath);
+      expect(
+        jest.mocked(utils.removeLogFilePath).mock.invocationCallOrder[0],
+      ).toBeGreaterThan(
+        jest.mocked(Sharing.shareAsync).mock.invocationCallOrder[0],
+      );
+    },
+  );
+
+  test('keeps the original archive until the SDK finishes staging', async () => {
+    const filePath = 'file:///cache/logs_zip/OneKeyLogs.zip';
+    jest.mocked(utils.getLogFilePath).mockResolvedValueOnce(filePath);
+    jest.mocked(Sharing.shareAsync).mockImplementationOnce(async () => {
+      expect(utils.removeLogFilePath).not.toHaveBeenCalled();
+    });
+
+    await exportLogs('OneKeyLogs');
+
+    expect(utils.removeLogFilePath).toHaveBeenCalledWith(filePath);
+  });
+
+  test('cleans up the generated archive when the share handoff fails', async () => {
+    const filePath = 'file:///cache/logs_zip/OneKeyLogs.zip';
+    jest.mocked(utils.getLogFilePath).mockResolvedValueOnce(filePath);
+    jest
+      .mocked(Sharing.shareAsync)
+      .mockRejectedValueOnce(new Error('Share failed'));
+
+    await exportLogs('OneKeyLogs');
+
+    expect(utils.removeLogFilePath).toHaveBeenCalledWith(filePath);
+  });
+});
 
 describe('native log upload transport', () => {
   beforeEach(() => {
