@@ -3,7 +3,6 @@ import { useCallback, useRef } from 'react';
 import { useIntl } from 'react-intl';
 
 import { SizableText, XStack } from '@onekeyhq/components';
-import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { useAccountSelectorCreateAddress } from '@onekeyhq/kit/src/components/AccountSelector/hooks/useAccountSelectorCreateAddress';
 import { useIsMounted } from '@onekeyhq/kit/src/hooks/useIsMounted';
@@ -70,11 +69,6 @@ function NoEvmAddressHintView({ wallet, onCreated }: INoEvmAddressHintProps) {
         },
       }).catch(() => undefined);
       if (!created?.accounts.length) return;
-      // The server learns when this wallet was created before its bind
-      // window is read again.
-      await backgroundApiProxy.serviceReferralCode
-        .recordPendingWalletCreations({ walletId: wallet.id })
-        .catch(() => undefined);
       // Held until the list is re-read, so a second tap cannot run it again.
       await onCreated();
     } finally {

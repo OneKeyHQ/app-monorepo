@@ -188,6 +188,36 @@ export class SimpleDbEntityReferralCode extends SimpleDbEntityBase<IReferralCode
     );
   }
 
+  // One write, so a wallet with a creation time is never left unqueued. The
+  // first time is kept: a standard wallet removed and added back has the same
+  // id, and must not get a new bind window.
+  async queueWalletCreationRecord({
+    walletId,
+    walletCreatedAt,
+  }: {
+    walletId: string;
+    walletCreatedAt: string;
+  }) {
+    return this.setRawData(
+      (rawData) =>
+        ({
+          ...rawData,
+          walletCreationRecordTimestamps: {
+            ...rawData?.walletCreationRecordTimestamps,
+            [walletId]:
+              rawData?.walletCreationRecordTimestamps?.[walletId] ??
+              walletCreatedAt,
+          },
+          pendingCreationRecordWalletIds: [
+            ...new Set([
+              ...(rawData?.pendingCreationRecordWalletIds ?? []),
+              walletId,
+            ]),
+          ],
+        }) as IReferralCodeData,
+    );
+  }
+
   async isCreationRecordsMigrationDone(): Promise<boolean> {
     const rawData = await this.getRawData();
     return rawData?.creationRecordsMigrationDone ?? false;

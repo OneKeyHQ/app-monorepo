@@ -216,7 +216,7 @@ function FinalizeWalletSetupPage({
     const referralWalletId = referralWallet?.id;
     // Report wallet creation time to server before checking bind status
     // so the server has the record when evaluating the 14-day window
-    if (referralWalletId) {
+    if (referralWalletId && !referralWallet.isMocked) {
       const walletCreatedAt = buildWalletCreatedAtISOString();
       try {
         await backgroundApiProxy.serviceReferralCode.cacheWalletCreationRecordTimestamp(

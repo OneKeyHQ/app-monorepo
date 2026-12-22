@@ -128,6 +128,7 @@ function createService() {
         async ({ indexedAccountId }: { indexedAccountId: string }) =>
           `${indexedAccountId.split('--')[0]}--m/44'/60'/0'/0/0--LedgerLive`,
       ),
+      getWalletSafe: jest.fn(async () => undefined),
       getDevice: jest.fn(),
       getDBAccountSafe: jest.fn(
         async ({ accountId }: { accountId: string }) => ({
@@ -1078,11 +1079,47 @@ describe('ServiceReferralCode wallet creation records', () => {
     expect(queue()).toEqual(['hw-ledger']);
   });
 
+  // Hardware wallets are temporary, and not listed, until setup ends.
+  test('keeps a wallet that is still being set up', async () => {
+    const { service, serviceAccount, queue } = setup({
+      wallets: [hd],
+      stored: {
+        existingCreationRecordsQueued: true,
+        pendingCreationRecordWalletIds: ['hw-ledger', 'hw-removed'],
+      },
+    });
+    serviceAccount.getWalletSafe.mockImplementation(
+      async ({ walletId }: { walletId: string }) =>
+        walletId === 'hw-ledger' ? { ...ledger, isTemp: true } : undefined,
+    );
+
+    await service.migrateCreationRecordsIfNeeded();
+
+    expect(queue()).toEqual(['hw-ledger']);
+  });
+
+  // Removing a standard wallet and adding it back keeps its id.
+  test('keeps the first creation time of a wallet', async () => {
+    const { service, getStored } = setup();
+
+    await service.cacheWalletCreationRecordTimestamp({
+      walletId: 'hw-ledger',
+      walletCreatedAt: '2026-05-01T00:00:00.000Z',
+    });
+
+    expect(getStored()?.walletCreationRecordTimestamps?.['hw-ledger']).toBe(
+      CREATED_AT,
+    );
+  });
+
   // Any vendor: once the migration is done, only the queue is retried.
   test('retries a new wallet whose record could not be sent', async () => {
     const { service, send, queue } = setup({
       wallets: [hd],
-      stored: { existingCreationRecordsQueued: true },
+      stored: {
+        existingCreationRecordsQueued: true,
+        walletCreationRecordTimestamps: {},
+      },
     });
     send.mockRejectedValueOnce(new OneKeyLocalError('offline'));
 
@@ -1151,13 +1188,14 @@ describe('ServiceReferralCode wallet creation records', () => {
     send.mockRestore();
     const post = jest
       .fn()
-      .mockResolvedValueOnce({ data: { code: 500, message: 'rejected' } })
+      .mockResolvedValueOnce({ data: { code: 500, message: 'bad 0xabc' } })
       .mockResolvedValue({ data: { code: 0 } });
     jest.spyOn(service, 'getClient').mockResolvedValue({ post } as any);
 
     await expect(
       service.recordPendingWalletCreations({ walletId: 'hw-ledger' }),
-    ).rejects.toThrow('rejected');
+      // The server's text may hold an address: kept out of logged errors.
+    ).rejects.toThrow(/^Wallet creation records were rejected$/);
     expect(queue()).toEqual(['hw-ledger']);
 
     await service.migrateCreationRecordsIfNeeded();

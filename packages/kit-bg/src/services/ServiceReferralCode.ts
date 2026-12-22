@@ -1328,17 +1328,16 @@ class ServiceReferralCode extends ServiceBase {
       return;
     }
     const client = await this.getClient(EServiceEndpointEnum.Rebate);
-    const response = await client.post<{ code: number; message?: string }>(
+    const response = await client.post<{ code: number }>(
       '/rebate/v1/wallet/creation-records',
       { items },
       SILENT_IN_PROD,
     );
     // SILENT_IN_PROD also turns off the interceptor's own code check: without
-    // this, a rejected record would count as sent.
+    // this, a rejected record would count as sent. The server's message stays
+    // out of the error: it may hold an address, and errors reach the logs.
     if (response.data?.code !== 0) {
-      throw new OneKeyLocalError(
-        response.data?.message || 'Wallet creation records were rejected',
-      );
+      throw new OneKeyLocalError('Wallet creation records were rejected');
     }
   }
 
@@ -1350,16 +1349,11 @@ class ServiceReferralCode extends ServiceBase {
     walletId: string;
     walletCreatedAt: string;
   }) {
-    await this.backgroundApi.simpleDb.referralCode.setWalletCreationRecordTimestamp(
-      {
-        walletId,
-        walletCreatedAt,
-      },
-    );
     // Queued until the server has it, see recordPendingWalletCreations.
-    await this.backgroundApi.simpleDb.referralCode.updatePendingCreationRecordWalletIds(
-      { add: [walletId] },
-    );
+    await this.backgroundApi.simpleDb.referralCode.queueWalletCreationRecord({
+      walletId,
+      walletCreatedAt,
+    });
   }
 
   @backgroundMethodForDev()
@@ -1699,8 +1693,7 @@ class ServiceReferralCode extends ServiceBase {
    * Sends the queued wallet creation records. A wallet leaves the queue only
    * once the server took its record, so one without its first address yet, or
    * whose read or request failed, is tried again on the next launch. With
-   * `walletId`, queues and sends that wallet alone: right after setup, or
-   * after its address was added and before its bind window is read again.
+   * `walletId`, queues and sends that wallet alone, right after setup.
    */
   @backgroundMethod()
   async recordPendingWalletCreations({ walletId }: { walletId?: string } = {}) {
@@ -1721,10 +1714,24 @@ class ServiceReferralCode extends ServiceBase {
       pendingWalletIds.includes(w.id),
     );
     if (!walletId && wallets.length < pendingWalletIds.length) {
-      // Removed since, or never able to take a code: no record to send.
+      // Removed since, or never able to take a code: no record to send. A
+      // wallet still being set up is temporary and not listed yet: it stays.
       const walletIds = new Set(wallets.map((w) => w.id));
+      const goneWalletIds: string[] = [];
+      for (const id of pendingWalletIds) {
+        if (
+          !walletIds.has(id) &&
+          !(
+            await this.backgroundApi.serviceAccount.getWalletSafe({
+              walletId: id,
+            })
+          )?.isTemp
+        ) {
+          goneWalletIds.push(id);
+        }
+      }
       await referralCode.updatePendingCreationRecordWalletIds({
-        remove: pendingWalletIds.filter((id) => !walletIds.has(id)),
+        remove: goneWalletIds,
       });
     }
 
