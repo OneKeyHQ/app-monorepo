@@ -167,6 +167,24 @@ describe('initSentry', () => {
     expect(initMock.mock.calls[0][0].attachScreenshot).toBe(false);
     expect(initMock.mock.calls[0][0].attachViewHierarchy).toBe(false);
     expect(initMock.mock.calls[0][0].sendDefaultPii).toBe(false);
+    const options = initMock.mock.calls[0][0];
+    expect(
+      options.beforeSendSpan?.({
+        trace_id: 'trace',
+        span_id: 'child',
+        start_timestamp: 0,
+        data: { 'user.ip': 'private-ip' },
+      }).data,
+    ).toEqual({});
+    expect(
+      options.beforeSendTransaction?.(
+        {
+          type: 'transaction',
+          user: { ip_address: 'private-ip' },
+        },
+        {},
+      ),
+    ).toEqual({ type: 'transaction', user: {} });
   });
 
   test('sanitizes sensitive data with the React Native v10 event callback', () => {

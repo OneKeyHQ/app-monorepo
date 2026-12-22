@@ -215,11 +215,9 @@ class ServiceDApp extends ServiceBase {
     // iPhone: the confirmation's own floating sheet instead of the modal.
     inConfirmSheet?: boolean;
   }) {
-    defaultLogger.discovery.dapp.dappOpenModal({
-      request,
-      screens,
-      params,
-    });
+    if (!platformEnv.isExtension) {
+      defaultLogger.discovery.dapp.dappOpenModal({ request, screens, params });
+    }
     // Try to open an existing window anyway in the extension
     this.tryOpenExistingExtensionWindow({ origin: request.origin });
 
@@ -379,10 +377,17 @@ class ServiceDApp extends ServiceBase {
         });
       } else {
         // check packages/kit/src/routes/config/getStateFromPath.ext.ts for Ext hash route
-        const extensionWindow = await extUtils.openStandaloneWindow({
-          routes: routeNames,
-          params: routeParams,
-        });
+        const extensionWindow = await extUtils.openStandaloneWindow(
+          {
+            routes: routeNames,
+            params: routeParams,
+          },
+          {
+            onWindowCreated: (windowId) => {
+              this.existingWindowId = windowId;
+            },
+          },
+        );
         this.existingWindowId = extensionWindow.id;
       }
     } else if (appGlobals.$navigationRef?.current) {
