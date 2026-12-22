@@ -1,6 +1,7 @@
 /* cspell:words oras appstoreconnect */
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -102,16 +103,24 @@ function createRealGitGhSimulator(tmpDir, { hooks = {} } = {}) {
       reviewDecision = 'APPROVED',
       onBehalfOfTeams = ['onekeyhq/big-fe-reviewer'],
       files = [],
-      headSha = commitSha,
+      headSha = '',
+      reviewCommitSha = '',
       mergedAt = '2026-12-22T00:05:00Z',
       submittedAt = '2026-12-22T00:04:00Z',
     } = {},
   ) => {
     const number = (nextMergedPrNumber += 1);
+    const resolvedHeadSha =
+      headSha ||
+      crypto
+        .createHash('sha1')
+        .update(`squash-pr-head:${commitSha}:${number}`)
+        .digest('hex');
+    const resolvedReviewCommitSha = reviewCommitSha || resolvedHeadSha;
     const pr = {
       number,
       base: { ref: baseRef, repo: { full_name: 'OneKeyHQ/app-monorepo' } },
-      head: { sha: headSha },
+      head: { sha: resolvedHeadSha },
       user: { login: author },
       merged_at: mergedAt,
       merge_commit_sha: commitSha,
@@ -123,7 +132,7 @@ function createRealGitGhSimulator(tmpDir, { hooks = {} } = {}) {
               state: reviewState,
               submittedAt,
               author: { login: reviewer, __typename: reviewerType },
-              commit: { oid: headSha },
+              commit: { oid: resolvedReviewCommitSha },
               onBehalfOf: {
                 nodes: onBehalfOfTeams.map((combinedSlug) => ({
                   combinedSlug,
@@ -2933,9 +2942,10 @@ test('rechecks cross-ref release approval conflict before close, update, and rep
     }
   }));
 
-test('rechecks live PR snapshot (title, body, state, base, head repo/ref/sha) before metadata PATCH and raced create retry', () =>
+test('rechecks live PR snapshot (title, body, state, base, head repo/ref/sha) before advancing managed ref, metadata PATCH, and raced create retry (5018044392)', () =>
   withTempDir((tmpDir) => {
     const approvalPath = '.github/ota-base-approvals/v6.9.0-ios.json';
+    const manifestPath = '.github/ota-base-manifests/v6.9.0-ios.json';
     const makeApproval = (rec) =>
       JSON.stringify({
         schemaVersion: 1,
@@ -2950,120 +2960,157 @@ test('rechecks live PR snapshot (title, body, state, base, head repo/ref/sha) be
         storeReleaseRef: `appstoreconnect://releases/${rec.buildId}`,
       });
 
-    // 1. All 7 concurrent mutations during approval reads right before updatePrMetadata PATCH
-    //    must abort and skip PATCH /pulls/101.
-    for (const mutation of [
-      'title',
-      'body',
-      'state',
-      'base',
-      'head-repo',
-      'head-ref',
-      'head-sha',
-    ]) {
-      const sim = createRealGitGhSimulator(
-        path.join(tmpDir, `meta-${mutation}`),
-      );
-      const src = sim.git(['rev-parse', 'x']);
-      const recA = makePinnedRecord({
-        manifestDigest: `sha256:${'a'.repeat(64)}`,
-        buildId: 'eas-ios-meta-A',
-        sourceCommit: src,
-        packageSha256: '4'.repeat(64),
-      });
-      const recB = makePinnedRecord({
-        manifestDigest: `sha256:${'b'.repeat(64)}`,
-        buildId: 'eas-ios-meta-B',
-        sourceCommit: src,
-        packageSha256: '5'.repeat(64),
-      });
-      sim.commitReviewedApprovalOnX(
-        approvalPath,
-        makeApproval(recA),
-        'chore: approve A',
-      );
-      const prA = syncPinnedManifestPr({
-        repo: 'OneKeyHQ/app-monorepo',
-        pinnedRecord: recA,
-        approvalRef: 'refs/heads/x',
-        approvalRecordPath: approvalPath,
-        randomSuffix: 'fffffffffff1',
-        execFileSyncImpl: sim.execFileSyncImpl,
-      });
-      assert.equal(prA.prNumber, 101);
-      sim.commitReviewedApprovalOnX(
-        approvalPath,
-        makeApproval(recB),
-        'chore: approve B',
-      );
+    // 1. All 7 concurrent mutations during approval reads right before BOTH
+    //    Step 3 managed-ref PATCH (5018044392) and updatePrMetadata PATCH must abort
+    //    without advancing the managed branch (in pre-ref stage) or PATCHing PR #101.
+    for (const stage of ['before-ref-patch', 'before-meta-patch']) {
+      for (const mutation of [
+        'title',
+        'body',
+        'state',
+        'base',
+        'head-repo',
+        'head-ref',
+        'head-sha',
+      ]) {
+        const sim = createRealGitGhSimulator(
+          path.join(tmpDir, `${stage}-${mutation}`),
+        );
+        const src = sim.git(['rev-parse', 'x']);
+        const recA = makePinnedRecord({
+          manifestDigest: `sha256:${'a'.repeat(64)}`,
+          buildId: 'eas-ios-meta-A',
+          sourceCommit: src,
+          packageSha256: '4'.repeat(64),
+        });
+        const recB = makePinnedRecord({
+          manifestDigest: `sha256:${'b'.repeat(64)}`,
+          buildId: 'eas-ios-meta-B',
+          sourceCommit: src,
+          packageSha256: '5'.repeat(64),
+        });
+        sim.commitReviewedApprovalOnX(
+          approvalPath,
+          makeApproval(recA),
+          'chore: approve A',
+        );
+        const prA = syncPinnedManifestPr({
+          repo: 'OneKeyHQ/app-monorepo',
+          pinnedRecord: recA,
+          approvalRef: 'refs/heads/x',
+          approvalRecordPath: approvalPath,
+          randomSuffix: 'fffffffffff1',
+          execFileSyncImpl: sim.execFileSyncImpl,
+        });
+        assert.equal(prA.prNumber, 101);
+        sim.commitReviewedApprovalOnX(
+          approvalPath,
+          makeApproval(recB),
+          'chore: approve B',
+        );
 
-      let seenPatchRef = false;
-      let mutated = false;
-      const logStart = sim.apiLog.length;
-      assert.throws(
-        () =>
-          syncPinnedManifestPr({
-            repo: 'OneKeyHQ/app-monorepo',
-            pinnedRecord: recB,
-            approvalRef: 'refs/heads/x',
-            approvalRecordPath: approvalPath,
-            randomSuffix: 'fffffffffff2',
-            execFileSyncImpl: (cmd, args, opts) => {
-              const res = sim.execFileSyncImpl(cmd, args, opts);
-              const methodIdx = args.indexOf('--method');
-              const method = methodIdx >= 0 ? args[methodIdx + 1] : 'GET';
-              const endpoint = String(
-                args.find((a) => a.startsWith('repos/')) || '',
-              );
-              if (method === 'PATCH' && endpoint.includes('/git/refs/heads/')) {
-                seenPatchRef = true;
-              }
-              if (
-                !mutated &&
-                seenPatchRef &&
-                method === 'GET' &&
-                endpoint.includes(`/contents/${approvalPath}`)
-              ) {
-                mutated = true;
-                const pr = sim.openPrs[0];
-                if (mutation === 'title') {
-                  pr.title = 'Maintainer edited title';
-                } else if (mutation === 'body') {
-                  pr.body = `${pr.body}\nMaintainer note\n`;
-                } else if (mutation === 'state') {
-                  pr.state = 'closed';
-                } else if (mutation === 'base') {
-                  pr.base = 'release/6.9.0';
-                } else if (mutation === 'head-repo') {
-                  pr.head = {
-                    ...pr.head,
-                    repo: { full_name: 'external-fork/app-monorepo' },
-                  };
-                } else if (mutation === 'head-ref') {
-                  pr.head = { ...pr.head, ref: 'ota-base-manifest/other' };
-                } else {
-                  sim.commitFilesOnBranch(
-                    'ota-base-manifest/v6.9.0-ios',
-                    { 'notes/after-patch.txt': 'extra commit\n' },
-                    'chore: commit after PATCH ref',
-                  );
+        const beforeBranchSha = sim.git([
+          'rev-parse',
+          'refs/heads/ota-base-manifest/v6.9.0-ios',
+        ]);
+        let armed = false;
+        let mutated = false;
+        const logStart = sim.apiLog.length;
+        const expectedPattern =
+          stage === 'before-ref-patch'
+            ? /Open PR #101 changed or closed before updating managed branch "ota-base-manifest\/v6\.9\.0-ios"/
+            : /Open PR #101 changed or closed before updating PR #101/;
+        assert.throws(
+          () =>
+            syncPinnedManifestPr({
+              repo: 'OneKeyHQ/app-monorepo',
+              pinnedRecord: recB,
+              approvalRef: 'refs/heads/x',
+              approvalRecordPath: approvalPath,
+              randomSuffix: 'fffffffffff2',
+              execFileSyncImpl: (cmd, args, opts) => {
+                const res = sim.execFileSyncImpl(cmd, args, opts);
+                const methodIdx = args.indexOf('--method');
+                const method = methodIdx >= 0 ? args[methodIdx + 1] : 'GET';
+                const endpoint = String(
+                  args.find((a) => a.startsWith('repos/')) || '',
+                );
+                if (
+                  (stage === 'before-ref-patch' &&
+                    method === 'PUT' &&
+                    endpoint.includes(`/contents/${manifestPath}`)) ||
+                  (stage === 'before-meta-patch' &&
+                    method === 'PATCH' &&
+                    endpoint.includes('/git/refs/heads/'))
+                ) {
+                  armed = true;
                 }
-              }
-              return res;
-            },
-          }),
-        /Open PR #101 changed or closed before updating PR #101/,
-      );
-      assert.equal(mutated, true);
-      assert.equal(
-        sim.apiLog
-          .slice(logStart)
-          .some(
+                if (
+                  !mutated &&
+                  armed &&
+                  method === 'GET' &&
+                  endpoint.includes(`/contents/${approvalPath}`)
+                ) {
+                  mutated = true;
+                  const pr = sim.openPrs[0];
+                  if (mutation === 'title') {
+                    pr.title = 'Maintainer edited title';
+                  } else if (mutation === 'body') {
+                    pr.body = pr.body.replace(
+                      '| Approval Ref | `refs/heads/x` |',
+                      '| Approval Ref | `refs/heads/release/6.9.0` |',
+                    );
+                  } else if (mutation === 'state') {
+                    pr.state = 'closed';
+                  } else if (mutation === 'base') {
+                    pr.base = 'release/6.9.0';
+                  } else if (mutation === 'head-repo') {
+                    pr.head = {
+                      ...pr.head,
+                      repo: { full_name: 'external-fork/app-monorepo' },
+                    };
+                  } else if (mutation === 'head-ref') {
+                    pr.head = { ...pr.head, ref: 'ota-base-manifest/other' };
+                  } else {
+                    sim.commitFilesOnBranch(
+                      'ota-base-manifest/v6.9.0-ios',
+                      { 'notes/after-patch.txt': 'extra commit\n' },
+                      'chore: commit during approval read',
+                    );
+                  }
+                }
+                return res;
+              },
+            }),
+          expectedPattern,
+        );
+        assert.equal(mutated, true);
+        const writes = sim.apiLog.slice(logStart);
+        assert.equal(
+          writes.some(
             (c) => c.method === 'PATCH' && c.endpoint.includes('/pulls/101'),
           ),
-        false,
-        `must not PATCH PR #101 after ${mutation} changed`,
-      );
+          false,
+          `${stage}/${mutation} must not PATCH PR #101`,
+        );
+        if (stage === 'before-ref-patch') {
+          assert.equal(
+            writes.some(
+              (c) =>
+                c.method === 'PATCH' && c.endpoint.includes('/git/refs/heads/'),
+            ),
+            false,
+            `before-ref-patch/${mutation} must not advance managed ref`,
+          );
+          if (mutation !== 'head-sha') {
+            assert.equal(
+              sim.git(['rev-parse', 'refs/heads/ota-base-manifest/v6.9.0-ios']),
+              beforeBranchSha,
+              `before-ref-patch/${mutation} must leave original branch ref unchanged`,
+            );
+          }
+        }
+      }
     }
 
     // 2. Raced PR creation (422 already exists -> updatePrMetadata(raced[0])):
@@ -3413,7 +3460,7 @@ test('aborts close, branch update, metadata PATCH, and replacement create when t
     }
   }));
 
-test('validates canonical x approval on every write boundary (including renamed team with unchanged base SHA) for x-bound PRs, direct x jobs, and canonical overrides (5017623978, 5017790104)', () =>
+test('validates canonical x approval on every write boundary (including deleted x approval, squash final-head review, and renamed team) for x-bound PRs, direct x jobs, and canonical overrides (5017623978, 5017790104, 5017966318, 5017966411)', () =>
   withTempDir((tmpDir) => {
     const approvalPath = '.github/ota-base-approvals/v6.9.0-ios.json';
     const manifestPath = '.github/ota-base-manifests/v6.9.0-ios.json';
@@ -3437,6 +3484,19 @@ test('validates canonical x approval on every write boundary (including renamed 
       {
         xState: 'unauthorized-reviewer',
         expectedError: /CODEOWNERS|code owner|onBehalfOf/i,
+      },
+      {
+        xState: 'deleted-on-x',
+        expectedError:
+          /Conflicting or missing canonical approval on refs\/heads\/x/,
+      },
+      {
+        xState: 'review-on-merge-commit',
+        expectedError: /non-stale APPROVED review.*on PR head/i,
+      },
+      {
+        xState: 'review-on-older-source-commit',
+        expectedError: /non-stale APPROVED review.*on PR head/i,
       },
       {
         xState: 'renamed-team-mid-run',
@@ -3514,13 +3574,67 @@ test('validates canonical x approval on every write boundary (including renamed 
             'chore: unauthorized approval B on x',
             { extraFiles, onBehalfOfTeams: [] },
           );
+        } else if (xState === 'deleted-on-x') {
+          // Delete x's approval file (and optionally pin B on x for close mode):
+          // an x-bound PR must still require a current verified approval on x (5017966318).
+          sim.git(['checkout', 'x']);
+          sim.git(['rm', approvalPath]);
+          for (const [relPath, content] of Object.entries(extraFiles)) {
+            const fullPath = path.join(sim.repoDir, relPath);
+            fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+            fs.writeFileSync(fullPath, content, 'utf8');
+            sim.git(['add', relPath]);
+          }
+          sim.git(['commit', '-m', 'chore: delete approval on x']);
+        } else if (
+          xState === 'review-on-merge-commit' ||
+          xState === 'review-on-older-source-commit'
+        ) {
+          // Real squash-merge topology: distinct source-branch commits vs squash commit on x (5017966411).
+          sim.git(['branch', 'pr-source-b', src]);
+          const olderSourceSha = sim.commitFilesOnBranch(
+            'pr-source-b',
+            { [approvalPath]: JSON.stringify(makeApprovalObj(recA)) },
+            'chore: initial draft on PR source branch',
+          );
+          const finalSourceHeadSha = sim.commitFilesOnBranch(
+            'pr-source-b',
+            { [approvalPath]: JSON.stringify(makeApprovalObj(targetRec)) },
+            'chore: final PR source head approving B',
+          );
+          targetApprovalSha = sim.commitFilesOnBranch(
+            'x',
+            {
+              ...extraFiles,
+              [approvalPath]: JSON.stringify(makeApprovalObj(targetRec)),
+            },
+            'chore: squash-merge approval B into x',
+          );
+          assert.notEqual(finalSourceHeadSha, targetApprovalSha);
+          sim.recordMergedApprovalPr(targetApprovalSha, {
+            baseRef: 'x',
+            files: [approvalPath],
+            headSha: finalSourceHeadSha,
+            reviewCommitSha:
+              xState === 'review-on-merge-commit'
+                ? targetApprovalSha
+                : olderSourceSha,
+          });
         } else {
+          // Real squash-merge topology: distinct real source head commit approved by final review.
+          sim.git(['branch', 'pr-source-valid', src]);
+          const finalSourceHeadSha = sim.commitFilesOnBranch(
+            'pr-source-valid',
+            { [approvalPath]: JSON.stringify(makeApprovalObj(targetRec)) },
+            'chore: final PR source head approving B',
+          );
           targetApprovalSha = sim.commitReviewedApprovalOnX(
             approvalPath,
             JSON.stringify(makeApprovalObj(targetRec)),
             'chore: valid reviewed approval B on x',
-            { extraFiles },
+            { extraFiles, headSha: finalSourceHeadSha },
           );
+          assert.notEqual(finalSourceHeadSha, targetApprovalSha);
         }
 
         // Release branch also approves targetRec and invokes syncPinnedManifestPr.

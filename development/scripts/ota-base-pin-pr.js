@@ -795,18 +795,18 @@ function syncPinnedManifestPr({
         checkCanonicalBase: false,
       });
     } catch (error) {
-      if (isGhNotFoundError(error)) {
-        return isLinkedRelease ? { ref: prApprovalRef, sha: null } : null;
+      if (isLinkedRelease && isGhNotFoundError(error)) {
+        return { ref: prApprovalRef, sha: null };
       }
       throw error;
     }
-    if (prApprovalRef === canonicalBaseRef && originCheck.current) {
-      if (!verifyCanonicalApprovalAtBase(originCheck)) {
-        throw new Error(
-          `Unable to verify canonical ${canonicalBaseRef} approval at ${baseRef.sha}; aborting reconciliation.`,
-        );
+    if (prApprovalRef === canonicalBaseRef) {
+      if (originCheck.current && verifyCanonicalApprovalAtBase(originCheck)) {
+        return null;
       }
-      return null;
+      throw new Error(
+        `Conflicting or missing canonical approval on ${canonicalBaseRef} for ${recordPath}: open pin PR #${targetPr.number} is bound to ${canonicalBaseRef}, which lacks a current verified approval matching ${validated.buildId} (${originCheck.reason || 'missing or unverified approval'}); refusing cross-ref update or closure from ${resolvedApprovalRef}.`,
+      );
     }
     if (!originCheck.current && !originCheck.deleted) {
       if (isLinkedRelease && verifyCanonicalApprovalAtBase()) {
@@ -1251,6 +1251,21 @@ function syncPinnedManifestPr({
     );
     assertWriteBoundary(refLabel, {
       crossRefPrs: [existingPr, ...conflictedPrsToClose.map(({ pr }) => pr)],
+      afterCrossRef: () => {
+        if (existingPr) {
+          assertLivePrSnapshot(existingPr.number, {
+            headBranch,
+            headSha: existingHead.sha,
+            expectedTitle: String(existingPr.title || ''),
+            expectedBody: String(existingPr.body || ''),
+            label: `Open PR #${existingPr.number}`,
+            action: refLabel,
+          });
+        }
+        conflictedPrsToClose.forEach(({ pr, headSha }) =>
+          assertPrHeadUnchanged(pr, headSha),
+        );
+      },
     });
     if (existingHead.exists) {
       try {
