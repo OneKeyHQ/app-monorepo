@@ -352,4 +352,34 @@ describe('after a language change', () => {
       { path: 'home', language: 'en', visitor: 'own-visitor' },
     ]);
   });
+
+  it('waits for a boot in another language when the app has switched back meanwhile', async () => {
+    const messenger = create();
+    await messenger.boot();
+    let releasePing!: (response: Response) => void;
+    fetchMock.mockImplementationOnce(
+      () =>
+        new Promise<Response>((done) => {
+          releasePing = done;
+        }),
+    );
+    language = 'en';
+    const switching = messenger.boot();
+    await new Promise<void>((done) => setImmediate(done));
+    language = 'zh-CN';
+    const back = messenger.boot().then(() => messenger.api);
+    await new Promise<void>((done) => setImmediate(done));
+    releasePing(pong());
+    await switching;
+    // The session handed out is the one that stays current.
+    expect(await back).toBe(messenger.api);
+    expect(messenger.getLanguage()).toBe('zh-CN');
+    await messenger.api.getHome();
+    expect(sent().map((request) => [request.path, request.language])).toEqual([
+      ['ping', 'zh-CN'],
+      ['ping', 'en'],
+      ['ping', 'zh-CN'],
+      ['home', 'zh-CN'],
+    ]);
+  });
 });

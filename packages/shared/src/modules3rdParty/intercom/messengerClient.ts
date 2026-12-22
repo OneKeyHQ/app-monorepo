@@ -161,7 +161,9 @@ export function createMessengerClient(options: IClientOptions) {
   let api: IIntercomMessengerSession;
   const boot = async () => {
     await assertCurrent();
+    // A boot on its way may commit another language: wait for it, then check.
     if (
+      !booting &&
       bootedAt &&
       identity?.language === options.getLanguage() &&
       Date.now() - bootedAt < 5 * 60_000 &&
