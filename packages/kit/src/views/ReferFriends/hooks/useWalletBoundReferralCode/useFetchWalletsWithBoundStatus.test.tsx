@@ -149,7 +149,7 @@ describe('useFetchWalletsWithBoundStatus', () => {
 
   // Otherwise an old wallet whose creation time is still on its way to the
   // server is listed as bindable.
-  it('checks the bind status after queued creation records were sent', async () => {
+  it('checks the bind status after due creation records were sent', async () => {
     const referral = globalMockBag.__referralFetchBg?.serviceReferralCode;
     let finishRecords: () => void = () => {};
     referral?.migrateCreationRecordsIfNeeded.mockReturnValue(

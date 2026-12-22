@@ -17,7 +17,7 @@ import { lookupReferralCodeWallet } from './useGetReferralCodeWalletInfo';
 import type { IReferralCodeWalletInfo } from './types';
 import type { IReferralCodeWalletLookup } from './useGetReferralCodeWalletInfo';
 
-// Upper bound on sending queued creation records before the bind check, so an
+// Upper bound on sending due creation records before the bind check, so an
 // unreachable server does not keep the wallet list loading.
 const CREATION_RECORDS_TIMEOUT_MS = 5000;
 
@@ -177,9 +177,8 @@ export function useFetchWalletsWithBoundStatus() {
       networkId: item.walletInfo.networkId,
     }));
 
-    // The server judges the bind window by the wallets' creation times: joins
-    // the startup migration, or sends what is still queued (an address added
-    // outside the bind dialog).
+    // The server judges the bind window by the wallets' creation times: sends
+    // what the startup run has not (an address added since, a failed request).
     await resolveBeforeTimeout(
       backgroundApiProxy.serviceReferralCode
         .migrateCreationRecordsIfNeeded()
