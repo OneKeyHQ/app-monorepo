@@ -304,6 +304,7 @@ jest.mock('../../../Staking/components/EarnFormFooter', () => ({
     confirmButtonProps,
     confirmText,
     extraContent,
+    keyboardStage,
     secondaryAction,
   }: {
     confirmButtonProps: {
@@ -313,6 +314,7 @@ jest.mock('../../../Staking/components/EarnFormFooter', () => ({
     };
     confirmText: string;
     extraContent?: ReactNode;
+    keyboardStage?: ReactNode;
     secondaryAction?: { label: string; onPress: () => void };
   }) => (
     <div>
@@ -334,6 +336,7 @@ jest.mock('../../../Staking/components/EarnFormFooter', () => ({
       >
         {confirmText}
       </button>
+      {keyboardStage}
     </div>
   ),
 }));
@@ -388,6 +391,7 @@ jest.mock('../../../Staking/components/StakingAmountInput', () => ({
   StakingAmountInput: ({
     value,
     onChange,
+    onAmountFocusChange,
     balanceProps,
     enableMaxAmount,
     tokenSelectorTriggerProps,
@@ -395,6 +399,7 @@ jest.mock('../../../Staking/components/StakingAmountInput', () => ({
   }: {
     value: string;
     onChange: (value: string) => void;
+    onAmountFocusChange?: (inputId: string, focused: boolean) => void;
     balanceProps: { onPress?: () => void };
     enableMaxAmount?: boolean;
     tokenSelectorTriggerProps: { disabled?: boolean; onPress?: () => void };
@@ -405,6 +410,8 @@ jest.mock('../../../Staking/components/StakingAmountInput', () => ({
         data-testid="amount"
         value={value}
         onChange={(e) => onChange(e.target.value)}
+        onFocus={() => onAmountFocusChange?.('amount', true)}
+        onBlur={() => onAmountFocusChange?.('amount', false)}
       />
       <button
         type="button"
@@ -533,8 +540,13 @@ jest.mock('./earnRouterSwapHistory', () => ({
   createEarnSwapRecovery: jest.fn(),
   persistEarnSwapHistory: (params: unknown) => mockPersistHistory(params),
 }));
+// As on Android: drawn only while the form says its amount has the focus
 jest.mock('@onekeyhq/kit/src/components/PercentageStageOnKeyboard', () => ({
-  PercentageStageOnKeyboard: () => null,
+  PercentageStageOnKeyboard: ({
+    isAmountFocused,
+  }: {
+    isAmountFocused?: boolean;
+  }) => (isAmountFocused ? <div data-testid="keyboard-percentages" /> : null),
 }));
 jest.mock(
   '@onekeyhq/kit/src/views/Swap/pages/components/SwapReviewDialog',
@@ -2284,6 +2296,25 @@ it('requests separate summaries for quotes with the same displayed deposit', asy
     '0.12345678',
     '0.12345679',
   ]);
+});
+
+// Android's keyboard came up without them on this form (OK-70031)
+it('has the percentages on the keyboard while the amount is typed, unless the form is locked', async () => {
+  mockQuote.mockResolvedValue({ toAmount: '1' } as IFetchQuoteResult);
+  const { rerender } = render(<EarnRouterSwapDepositForm {...props} />);
+  await act(async () => jest.advanceTimersByTimeAsync(500));
+  const percentages = () => screen.queryByTestId('keyboard-percentages');
+  expect(percentages()).toBeNull();
+
+  fireEvent.focus(screen.getByTestId('amount'));
+  expect(percentages()).not.toBeNull();
+  rerender(<EarnRouterSwapDepositForm {...props} isDisabled />);
+  expect(percentages()).toBeNull();
+  rerender(<EarnRouterSwapDepositForm {...props} />);
+  expect(percentages()).not.toBeNull();
+
+  fireEvent.blur(screen.getByTestId('amount'));
+  expect(percentages()).toBeNull();
 });
 
 describe('ways to bring a short amount or fee in (WAYS-01, WAYS-02)', () => {

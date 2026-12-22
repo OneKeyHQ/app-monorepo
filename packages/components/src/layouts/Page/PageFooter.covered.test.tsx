@@ -151,18 +151,46 @@ describe('a footer the keyboard covers', () => {
       right: 0,
       bottom: 300,
       opacity: 1,
+      pointerEvents: 'box-none',
     });
     expect(styleOf('footer-zone').minHeight).toBe(300 + mockAccessoryHeight);
   });
 
-  it('shows no accessory over the footer once the keyboard is gone', () => {
+  it('shows no accessory over the footer once the keyboard is gone, nor lets it take a press', () => {
     renderFooter({
       coveredByKeyboard: true,
       keyboardAccessory: percentages,
       children: content,
     });
-    expect(styleOf('accessory-zone').opacity).toBe(0);
+    expect(styleOf('accessory-zone')).toMatchObject({
+      position: 'absolute',
+      opacity: 0,
+      pointerEvents: 'none',
+    });
     expect(styleOf('footer-zone').minHeight).toBe(0);
+  });
+
+  // Android's floating keyboard is shown, and covers nothing of the page
+  it('gives the accessory its own place under the content while the keyboard takes no height', () => {
+    Object.assign(mockKeyboard, { height: -0, progress: 1 });
+    renderFooter({
+      coveredByKeyboard: true,
+      keyboardAccessory: percentages,
+      children: content,
+    });
+    expect(styleOf('accessory-zone')).toMatchObject({
+      position: 'relative',
+      bottom: 0,
+      opacity: 1,
+      pointerEvents: 'box-none',
+    });
+    expect(styleOf('footer-zone')).toMatchObject({
+      paddingBottom: mockSafeBottom,
+      minHeight: 0,
+    });
+    expect(screen.getByTestId('footer-zone').textContent).toBe(
+      'Supplypercentages',
+    );
   });
 
   it('keeps the padding of the default actions', () => {
@@ -183,7 +211,12 @@ describe('a footer the keyboard covers', () => {
       paddingBottom: mockSafeBottom,
       minHeight: 0,
     });
-    expect(styleOf('accessory-zone')).toEqual({ bottom: 0, opacity: 1 });
+    expect(styleOf('accessory-zone')).toMatchObject({
+      position: 'relative',
+      bottom: 0,
+      opacity: 1,
+      pointerEvents: 'box-none',
+    });
     expect(onKeyboardLiftChange).toHaveBeenLastCalledWith(false);
   });
 

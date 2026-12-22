@@ -72,8 +72,8 @@ export type IPageFooterProps = PropsWithChildren<
      * @default false
      */
     coveredByKeyboard?: boolean;
-    /** What stays in sight on top of the keyboard while it covers the footer (e.g. an amount's percentages). Where the
-     * footer doesn't follow the keyboard (wide screens, non-native) it stands under the footer's content.
+    /** What stays in sight on top of the keyboard while it covers the footer (e.g. an amount's percentages). Where no
+     * keyboard covers the footer (wide screens, Android's floating keyboard, non-native) it stands under its content.
      */
     keyboardAccessory?: ReactNode;
   }

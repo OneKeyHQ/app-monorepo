@@ -99,11 +99,7 @@ const PageFooterContainer = ({
 };
 
 const COVERED_FOOTER_STYLE = { justifyContent: 'flex-end' } as const;
-const KEYBOARD_ACCESSORY_STYLE = {
-  position: 'absolute',
-  left: 0,
-  right: 0,
-} as const;
+const KEYBOARD_ACCESSORY_STYLE = { left: 0, right: 0 } as const;
 
 // A footer the keyboard covers. Its content keeps to the page's bottom while
 // its zone grows to the top of the keyboard and the accessory on it, so the
@@ -122,7 +118,8 @@ const CoveredPageFooterContainer = ({
 }) => {
   const footerSafeBottomHeight = usePageFooterSafeAreaBottom();
   const tabBarHeight = usePageFooterTabBarHeight();
-  const { height: keyboardHeight } = useReanimatedKeyboardAnimation();
+  const { height: keyboardHeight, progress: keyboardProgress } =
+    useReanimatedKeyboardAnimation();
   const accessoryHeight = useSharedValue(0);
   const hasAccessory = !!keyboardAccessory;
 
@@ -148,22 +145,38 @@ const CoveredPageFooterContainer = ({
       minHeight: keyboardOffset.value > 0 ? keyboardZone : 0,
     };
   });
-  // It leaves with the keyboard: Android's own row is still there for a moment
-  // after, and would flash over the footer
-  const accessoryStyle = useAnimatedStyle(() => ({
-    bottom: keyboardOffset.value,
-    opacity: keyboardAnimationDisabled || keyboardOffset.value > 0 ? 1 : 0,
-  }));
+  const accessoryStyle = useAnimatedStyle(() => {
+    // With no keyboard under it, it stands under the content: on a wide
+    // screen, and on Android's floating keyboard, up without taking any height
+    const isUnderContent =
+      keyboardAnimationDisabled ||
+      (keyboardProgress.value > 0 && keyboardHeight.value === 0);
+    if (isUnderContent) {
+      return {
+        position: 'relative',
+        bottom: 0,
+        opacity: 1,
+        pointerEvents: 'box-none',
+      };
+    }
+    // It leaves with the keyboard. It can be there without one, before the
+    // keyboard is up and on Android for a moment after, and would then lie
+    // over the footer's button: unseen, it must not take its presses
+    const isOnKeyboard = keyboardOffset.value > 0;
+    return {
+      position: 'absolute',
+      bottom: keyboardOffset.value,
+      opacity: isOnKeyboard ? 1 : 0,
+      pointerEvents: isOnKeyboard ? 'box-none' : 'none',
+    };
+  });
   const zoneStyles = useMemo(
     () => [COVERED_FOOTER_STYLE, zoneStyle],
     [zoneStyle],
   );
   const accessoryStyles = useMemo(
-    () => [
-      keyboardAnimationDisabled ? undefined : KEYBOARD_ACCESSORY_STYLE,
-      accessoryStyle,
-    ],
-    [accessoryStyle, keyboardAnimationDisabled],
+    () => [KEYBOARD_ACCESSORY_STYLE, accessoryStyle],
+    [accessoryStyle],
   );
   const handleAccessoryLayout = useCallback(
     (event: LayoutChangeEvent) => {
@@ -177,8 +190,6 @@ const CoveredPageFooterContainer = ({
       {children}
       {hasAccessory ? (
         <Animated.View
-          // Before the keyboard is up it can be there unseen, over the footer
-          pointerEvents="box-none"
           // Android reports its layout only unflattened
           collapsable={false}
           onLayout={handleAccessoryLayout}
