@@ -1,9 +1,12 @@
 import type useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import type { IAccountSelectorActiveAccountInfo } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import type { ITwapTopUpEntry } from '@onekeyhq/shared/src/logger/scopes/wallet/scenes/walletActions';
 import { EModalReceiveRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
 import type { IReceiveStockTopUpParams } from '@onekeyhq/shared/src/routes/receive';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
+
+import { safelyLogSwapEvent } from './safelyLogSwapEvent';
 
 export function hasResolvedSwapDepositAccount(
   token?: ISwapToken,
@@ -34,6 +37,7 @@ export function openSwapDepositEntry({
   preserveAccountForNetwork,
   stockTopUp,
   logLowBalance = true,
+  twapEntry,
 }: {
   navigation: ReturnType<typeof useAppNavigation>;
   token?: ISwapToken;
@@ -47,6 +51,7 @@ export function openSwapDepositEntry({
   // Pro panel's Top up chip, pass false so a sufficient balance does not land
   // in the low-balance funnel.
   logLowBalance?: boolean;
+  twapEntry?: ITwapTopUpEntry;
 }): boolean {
   if (!token || !accountInfo) return false;
   if (!accountInfo.account?.id && !accountInfo.indexedAccount?.id) {
@@ -81,13 +86,16 @@ export function openSwapDepositEntry({
     },
   });
   if (logLowBalance) {
-    defaultLogger.wallet.walletActions.buyOnLowBalance({
-      source: 'swap',
-      networkId: token.networkId ?? '',
-      tokenSymbol: token.symbol ?? '',
-      tokenAddress: token.contractAddress ?? '',
-      walletType: accountInfo.wallet?.type ?? '',
-    });
+    safelyLogSwapEvent(() =>
+      defaultLogger.wallet.walletActions.buyOnLowBalance({
+        ...(twapEntry ? { swapType: 'twap' as const, entry: twapEntry } : {}),
+        source: 'swap',
+        networkId: token.networkId ?? '',
+        tokenSymbol: token.symbol ?? '',
+        tokenAddress: token.contractAddress ?? '',
+        walletType: accountInfo.wallet?.type ?? '',
+      }),
+    );
   }
   return true;
 }

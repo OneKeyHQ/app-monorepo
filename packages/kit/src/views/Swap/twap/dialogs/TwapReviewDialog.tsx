@@ -38,7 +38,11 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { ISendSelectedFeeInfo } from '@onekeyhq/shared/types/fee';
-import { COMPOSABLE_COW_POLLER_ADDRESS } from '@onekeyhq/shared/types/swap/twapTypes';
+import type { ISwapReviewOpen } from '@onekeyhq/shared/types/swap/reviewAnalytics';
+import {
+  COMPOSABLE_COW_POLLER_ADDRESS,
+  SWAP_TWAP_PROVIDER,
+} from '@onekeyhq/shared/types/swap/twapTypes';
 import type {
   ISwapTwapLocalOrder,
   ISwapTwapQuoteResult,
@@ -58,9 +62,18 @@ import PreSwapTokenItem from '../../components/PreSwapTokenItem';
 import { SwapProviderMirror } from '../../pages/SwapProviderMirror';
 import { resolveQuoteShowTip } from '../../utils/quoteShowTipUtils';
 import {
+  type ISwapReviewAnalytics,
+  createSwapReviewAnalytics,
+} from '../../utils/swapReviewAnalytics';
+import {
   ESwapReviewRebuildPhase,
   isSwapReviewConfirmBlocked,
 } from '../../utils/swapReviewRebuildStateMachine';
+import {
+  createTwapSubmissionTracker,
+  getProtectionRange,
+  getTwapTradeFields,
+} from '../utils/twapAnalytics';
 import {
   type ISendTwapDirectTransactionResult,
   type ITwapFeePresetIndex,
@@ -79,6 +92,12 @@ import {
 } from '../utils/twapDisplayUtils';
 
 export interface ITwapReviewSnapshot {
+  visitId?: string;
+  swapSource?: ISwapReviewOpen['swapSource'];
+  protectionMode?: ISwapReviewOpen['protectionMode'];
+  walletType?: string;
+  createFrom?: 'modal' | 'swapPage';
+  highProtectionConfirmed?: boolean;
   storeName: EJotaiContextStoreNames;
   accountId: string;
   userAddress: string;
@@ -167,6 +186,7 @@ async function waitForApproval(networkId: string, txId: string) {
 }
 
 function TwapReviewDialogContent({
+  analytics,
   snapshot,
   onOrderCreated,
   onDismiss,
@@ -174,6 +194,7 @@ function TwapReviewDialogContent({
   snapshot: ITwapReviewSnapshot;
   onOrderCreated: (order: ISwapTwapLocalOrder) => void;
   onDismiss: () => void;
+  analytics: ISwapReviewAnalytics;
 }) {
   const intl = useIntl();
   const [settings] = useSettingsPersistAtom();
@@ -678,6 +699,56 @@ function TwapReviewDialogContent({
     executing ||
     isSwapReviewConfirmBlocked(phase) ||
     Boolean(gasShortfallInfo);
+  const visibleTip = tipConfirmed ? undefined : resolvedQuoteShowTip;
+  const beginAttempt = useMemo(
+    () => createTwapSubmissionTracker(analytics.context().reviewSessionId),
+    [analytics],
+  );
+  useLayoutEffect(() => {
+    if (visibleTip) {
+      analytics.tipShown();
+      return;
+    }
+    analytics.open({
+      swapType: 'TWAP',
+      visitId: snapshot.visitId,
+      swapProvider: SWAP_TWAP_PROVIDER,
+      ...getTwapTradeFields(snapshot),
+      walletType: snapshot.walletType ?? 'unknown',
+      createFrom: snapshot.createFrom ?? 'swapPage',
+      supportPreBuild: true,
+      numberOfParts: snapshot.numberOfParts,
+      intervalSeconds: snapshot.intervalSeconds,
+      protectionMode: snapshot.protectionMode,
+      protectionRange: getProtectionRange(snapshot.priceProtectionPercent),
+      highProtectionConfirmed: snapshot.highProtectionConfirmed,
+    });
+    const failed = phase === ESwapReviewRebuildPhase.Error;
+    const prepared = phase === ESwapReviewRebuildPhase.Ready;
+    const gasBlocked = prepared && Boolean(gasShortfallInfo);
+    const blockedReason = gasBlocked ? 'gasShortfall' : undefined;
+    analytics.observe({
+      ready: !confirmBlocked,
+      error: failed || gasBlocked,
+      loading: !prepared && !failed,
+      fallback: false,
+      supportPreBuild: true,
+      twapPlan: {
+        needApprove: prepared ? plan.kinds.includes('approve') : undefined,
+        needWrap: prepared ? plan.kinds.includes('wrap') : undefined,
+        blockedReason: failed ? 'preparationFailed' : blockedReason,
+      },
+    });
+  }, [
+    analytics,
+    confirmBlocked,
+    gasShortfallInfo,
+    phase,
+    plan.kinds,
+    visibleTip,
+    snapshot,
+  ]);
+
   const steps = useMemo<ISwapStep[]>(
     () =>
       plan.kinds.map((kind) => {
@@ -724,6 +795,8 @@ function TwapReviewDialogContent({
     if (confirmBlocked || executionLock.current) return;
     executionLock.current = true;
     setExecuting(true);
+    analytics.confirm();
+    const attempt = beginAttempt();
 
     let activeKind: ITwapInternalStepKind | undefined;
     let lastBroadcastNonce: number | undefined;
@@ -737,6 +810,7 @@ function TwapReviewDialogContent({
         });
       if (registration.alreadyBroadcastTxId) {
         activeKind = 'create';
+        attempt.stage = 'persist';
         const persisted =
           await backgroundApiProxy.serviceSwap.recordTwapCreateBroadcast({
             sessionId,
@@ -748,6 +822,10 @@ function TwapReviewDialogContent({
             create: ESwapStepStatus.SUCCESS,
           }));
         }
+        attempt.finish(
+          'recorded',
+          registration.alreadyBroadcastTxId.startsWith('0x'),
+        );
         onOrderCreated(persisted);
         return;
       }
@@ -759,6 +837,7 @@ function TwapReviewDialogContent({
         const kind = remainingKinds[idx];
         const stepNumber = plan.kinds.indexOf(kind) + 1;
         activeKind = kind;
+        attempt.stage = kind;
         setStepStatuses((prev) => ({
           ...prev,
           [kind]: ESwapStepStatus.LOADING,
@@ -770,6 +849,7 @@ function TwapReviewDialogContent({
           const previous = await recoverWrap();
           if (!mountedRef.current) return;
           if (previous === 'unresolved') {
+            attempt.finish('pending');
             setStepStatuses((prev) => ({
               ...prev,
               wrap: ESwapStepStatus.PENDING,
@@ -829,6 +909,7 @@ function TwapReviewDialogContent({
             if (!balance.isFinite() || !required.isFinite())
               throw transactionFailed();
             if (balance.lt(required)) {
+              attempt.finish('gasShortfall');
               showGasShortfall(
                 snapshot.fromToken.symbol,
                 formatTwapNumber(gasReserve, 4),
@@ -854,7 +935,10 @@ function TwapReviewDialogContent({
             ...prev,
             wrap: confirmed ? ESwapStepStatus.SUCCESS : ESwapStepStatus.PENDING,
           }));
-          if (!confirmed) return;
+          if (!confirmed) {
+            attempt.finish('pending');
+            return;
+          }
         } else if (kind === 'approve') {
           const sellTokenInfo = {
             ...plan.effectiveSellToken,
@@ -864,6 +948,7 @@ function TwapReviewDialogContent({
               plan.effectiveSellToken.name ?? plan.effectiveSellToken.symbol,
           };
           if (plan.shouldResetApprove) {
+            attempt.stage = 'resetApprove';
             const resetRes = await sendTwapDirectTransaction({
               networkId,
               accountId: snapshot.accountId,
@@ -883,6 +968,7 @@ function TwapReviewDialogContent({
               await waitForApproval(networkId, resetRes.txid);
             }
           }
+          attempt.stage = 'approve';
           const approveRes = await sendTwapDirectTransaction({
             networkId,
             accountId: snapshot.accountId,
@@ -920,6 +1006,7 @@ function TwapReviewDialogContent({
               value: registration.built.tx.value,
             },
           });
+          attempt.stage = 'persist';
           const createTxId = createRes.txid || generateUUID();
           const localOrder =
             await backgroundApiProxy.serviceSwap.recordTwapCreateBroadcast({
@@ -932,12 +1019,19 @@ function TwapReviewDialogContent({
               create: ESwapStepStatus.SUCCESS,
             }));
           }
+          attempt.finish('recorded', Boolean(createRes.txid));
           onOrderCreated(localOrder);
           return;
         }
       }
     } catch (err) {
       const cancelledByUser = isTwapUserCancelledError(err);
+      // A bridge error may contain cancellation text even after a broadcast.
+      if (activeKind === 'wrap' && broadcastWrap.current) {
+        attempt.finish('pending');
+      } else {
+        attempt.finish(cancelledByUser ? 'rejected' : 'failed');
+      }
       if (mountedRef.current && activeKind) {
         const failedKind = activeKind;
         setStepStatuses((prev) => ({
@@ -956,12 +1050,15 @@ function TwapReviewDialogContent({
         });
       }
     } finally {
+      attempt.finish('interrupted');
       executionLock.current = false;
       if (mountedRef.current) {
         setExecuting(false);
       }
     }
   }, [
+    analytics,
+    beginAttempt,
     confirmBlocked,
     feePresetIndex,
     getWrapInfo,
@@ -1069,15 +1166,19 @@ function TwapReviewDialogContent({
     return <SizableText size="$bodyMd">{fee}</SizableText>;
   };
 
-  if (resolvedQuoteShowTip && !tipConfirmed) {
+  if (visibleTip) {
     return (
       <PreSwapTipInfo
-        quoteShowTip={resolvedQuoteShowTip}
+        isTwap
+        quoteShowTip={visibleTip}
         fromToken={snapshot.fromToken}
         toToken={snapshot.toToken}
         fromAmount={snapshot.quote.fromAmount ?? snapshot.fromAmount}
         toAmount={snapshot.quote.toAmount ?? '0'}
-        onConfirm={() => setTipConfirmed(true)}
+        onConfirm={() => {
+          analytics.tipContinued();
+          setTipConfirmed(true);
+        }}
         onCancel={onDismiss}
       />
     );
@@ -1219,13 +1320,19 @@ export function showTwapReviewDialog({
   onOrderCreated: (order: ISwapTwapLocalOrder) => void;
   onClose?: () => void;
 }) {
+  const analytics = createSwapReviewAnalytics({
+    swapSource: snapshot.swapSource,
+  });
   const dialog = Dialog.show({
     title,
     disableDrag: true,
     showFooter: false,
     showCancelButton: false,
     showConfirmButton: false,
-    onClose,
+    onClose: () => {
+      analytics.close();
+      onClose?.();
+    },
     renderContent: (
       <AccountSelectorProviderMirror
         config={{
@@ -1236,6 +1343,7 @@ export function showTwapReviewDialog({
       >
         <SwapProviderMirror storeName={snapshot.storeName}>
           <TwapReviewDialogContent
+            analytics={analytics}
             snapshot={snapshot}
             onDismiss={() => {
               void dialog.close();
