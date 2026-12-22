@@ -572,6 +572,15 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     expect(whatIfTitle(result)).toBe(
       '60,110 (0.0%) → $3K shorts liquidated · 3 positions',
     );
+    // OK-70082: what the label shrinks to in a chart too narrow for it.
+    expect(
+      findWhatIfLine(result.current.chartComponents)?.props.label
+        ?.shorterTitles,
+    ).toEqual([
+      '$3K shorts liquidated · 3 positions',
+      '$3K shorts liquidated',
+      '$3K',
+    ]);
 
     // The price goes over the line, and back onto it.
     reportPrice(result, 60_115);

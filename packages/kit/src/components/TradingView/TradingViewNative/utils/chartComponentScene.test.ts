@@ -1045,6 +1045,34 @@ describe('TradingViewNative trading line labels', () => {
     }
   });
 
+  // OK-70082: cut at the price axis, `$4.6M · 199 positions` read `$4.6`.
+  it('shows the first of a label’s texts that fits whole, and no label where none does', () => {
+    const label = {
+      ...orderLabel,
+      offset: 10,
+      quantity: undefined,
+      shorterTitles: ['Limit', 'L'],
+    };
+    const shown: (string | undefined)[] = [];
+    for (let width = 400; width >= 80; width -= 2) {
+      const scene = buildTradingLineScene(width, label);
+      const text = scene.commands.find(
+        (command) =>
+          command.kind === 'text' &&
+          command.customPaintId === `${paintId}.bodyText`,
+      );
+      const value = text?.kind === 'text' ? text.text : undefined;
+      if (value !== undefined) {
+        // 6 px a character, and 14 px of padding and drag handle.
+        expect(getLabelRect(scene, 'body').width).toBeGreaterThanOrEqual(
+          value.length * 6 + 14,
+        );
+      }
+      if (shown.length === 0 || shown.at(-1) !== value) shown.push(value);
+    }
+    expect(shown).toEqual(['Limit 101', 'Limit', 'L', undefined]);
+  });
+
   it('tells the line of an order from its label', () => {
     const scene = buildTradingLineScene(700);
     const regions = (scene.referenceLineHitRegions ?? []).filter(

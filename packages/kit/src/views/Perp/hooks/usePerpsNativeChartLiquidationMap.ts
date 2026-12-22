@@ -29,7 +29,7 @@ import { TRADING_VIEW_NATIVE_THEME_COLORS } from '@onekeyhq/shared/types/trading
 import { getPerpOiSource } from '../utils/fetchPerpOiHistory';
 import {
   extendPerpLiquidationMapTradedRange,
-  formatPerpLiquidationMapWhatIfLabel,
+  formatPerpLiquidationMapWhatIfLabels,
   getPerpLiquidationMapBucketGroups,
   getPerpLiquidationMapSettings,
   getPerpLiquidationMapWhatIf,
@@ -328,7 +328,7 @@ export function usePerpsNativeChartLiquidationMap(
     whatIfReference?.coin === coin
       ? whatIfReference.price
       : mapSource?.markPrice;
-  const whatIfLabel = useMemo(() => {
+  const whatIfLabels = useMemo(() => {
     if (whatIfPrice === undefined || whatIfReferencePrice === undefined) {
       return undefined;
     }
@@ -339,7 +339,7 @@ export function usePerpsNativeChartLiquidationMap(
       tradedPriceRange: tradedPrices,
     });
     return summary
-      ? formatPerpLiquidationMapWhatIfLabel(intl, whatIfPrice, summary)
+      ? formatPerpLiquidationMapWhatIfLabels(intl, whatIfPrice, summary)
       : undefined;
   }, [groups, intl, tradedPrices, whatIfPrice, whatIfReferencePrice]);
   const totalLabels = useMemo(
@@ -436,12 +436,13 @@ export function usePerpsNativeChartLiquidationMap(
                   ? TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RAIL_WIDTH
                   : undefined,
               offset: WHAT_IF_LABEL_OFFSET,
+              shorterTitles: whatIfLabels?.slice(1),
               variant: 'order' as const,
             },
             // The price the trader set must read next to a compared symbol.
             reservesPriceLabel: true,
             style: 'dashed' as const,
-            title: whatIfLabel ?? '',
+            title: whatIfLabels?.[0] ?? '',
           },
         },
       ];
@@ -466,7 +467,7 @@ export function usePerpsNativeChartLiquidationMap(
       totalLabels,
       tradedPrices,
       whatIfColor,
-      whatIfLabel,
+      whatIfLabels,
       whatIfLineId,
       whatIfPrice,
     ]);

@@ -210,8 +210,19 @@ function appendTradingLineLabelCommands({
 
   const preferredCancelWidth = interactive && cancelable ? labelHeight : 0;
   const minimumTitleWidth = labelPadding * 2 + dragHandleWidth;
+  const minLeft = CHART_HORIZONTAL_PADDING + (label.inset ?? 0);
+  // Cut short, a text can read as another one, `$4.6M` as `$4.6`: of the
+  // texts a label was given, the first that fits whole is the one shown, and
+  // none where no text fits. A label with a title alone keeps it, cut.
+  const text = [title, ...(label.shorterTitles ?? [])].find(
+    (candidate) =>
+      !label.shorterTitles ||
+      measureTextWidth(candidate, labelFont) + minimumTitleWidth <=
+        maxX - minLeft,
+  );
+  if (text === undefined) return;
   const preferredTitleWidth =
-    measureTextWidth(title, labelFont) + minimumTitleWidth;
+    measureTextWidth(text, labelFont) + minimumTitleWidth;
   const preferredQuantityWidth = label.quantity
     ? measureTextWidth(label.quantity.text, labelFont) + labelPadding * 2
     : 0;
@@ -220,7 +231,6 @@ function appendTradingLineLabelCommands({
     typeof offset === 'number'
       ? offset
       : ((maxX - CHART_HORIZONTAL_PADDING) * offset.value) / 100;
-  const minLeft = CHART_HORIZONTAL_PADDING + (label.inset ?? 0);
   const left = Math.max(
     minLeft,
     Math.min(
@@ -278,7 +288,7 @@ function appendTradingLineLabelCommands({
       paint: 'axisText',
       customPaintId: bodyTextPaintId,
       font: labelFont,
-      text: title,
+      text,
       centerInk: compact,
       x: compact
         ? left + preferredTitleWidth / 2
