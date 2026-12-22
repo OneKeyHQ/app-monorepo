@@ -14,7 +14,10 @@ import { useEffect, useState } from 'react';
 import { act, render } from '@testing-library/react';
 
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
-import { ESwapDirectionType } from '@onekeyhq/shared/types/swap/types';
+import {
+  ESwapDirectionType,
+  ESwapTabSwitchType,
+} from '@onekeyhq/shared/types/swap/types';
 
 import {
   SwapAmountKeypadContext,
@@ -62,6 +65,7 @@ const mockDefaultAddressInfo: IMockAddressInfo = {
 let mockAddressInfo = mockDefaultAddressInfo;
 let mockVerifiedBalance: string | undefined;
 let mockFromToken: ISwapToken | undefined;
+let mockSwapType = ESwapTabSwitchType.SWAP;
 let mockFromAmount = '';
 let mockSourceLoading = false;
 let mockFromBalance = '';
@@ -119,6 +123,7 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
   return {
     AmountInput: ({
       balanceHelperProps,
+      balanceLeading,
       balanceProps,
       hasError,
       keypad,
@@ -126,6 +131,7 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
       tokenSelectorTriggerProps,
       value,
     }: {
+      balanceLeading?: ReactNode;
       balanceHelperProps?: { onPress?: () => void };
       balanceProps?: { onPress?: () => void; testID?: string; value?: string };
       hasError?: boolean;
@@ -176,6 +182,7 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
           },
           value,
         ),
+        balanceLeading,
         balanceHelperProps
           ? React.createElement('button', {
               type: 'button',
@@ -229,7 +236,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
   useSwapSelectedTokenMultiplierStatusAtom: () => ['ready'],
   useSwapSelectedTokensColdStartContextAtom: () => [undefined],
   useSwapStockFundingSourceLoadingAtom: () => [mockSourceLoading],
-  useSwapTypeSwitchAtom: () => ['swap'],
+  useSwapTypeSwitchAtom: () => [mockSwapType],
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useCurrencyPersistAtom: () => [{ currencyMap: {} }],
@@ -350,9 +357,18 @@ jest.mock('./SwapInputActions', () => {
   const { createElement } = jest.requireActual<typeof import('react')>('react');
   return {
     __esModule: true,
-    default: ({ showActionBuy }: { showActionBuy: boolean }) =>
+    default: ({
+      showActionBuy,
+      isTwap,
+    }: {
+      showActionBuy: boolean;
+      isTwap?: boolean;
+    }) =>
       showActionBuy
-        ? createElement('button', { 'data-testid': 'top-up' })
+        ? createElement('button', {
+            'data-testid': 'top-up',
+            'data-twap': isTwap,
+          })
         : null,
   };
 });
@@ -393,6 +409,7 @@ beforeEach(() => {
   mockAddressInfo = mockDefaultAddressInfo;
   mockVerifiedBalance = undefined;
   mockFromToken = undefined;
+  mockSwapType = ESwapTabSwitchType.SWAP;
   mockFromAmount = '';
   mockSourceLoading = false;
   mockFromBalance = '';
@@ -667,6 +684,41 @@ it('XMR can use Max from the balance row and 100% from the keyboard', () => {
   view.getByTestId('swap-max-button').click();
   expect(onBalanceMaxPress).toHaveBeenCalledTimes(1);
 });
+
+it.each([false, true])(
+  'identifies a TWAP form top up with keypad=%s',
+  (keypad) => {
+    mockSwapType = ESwapTabSwitchType.TWAP;
+    mockFromToken = {
+      networkId: 'evm--1',
+      contractAddress: '',
+      symbol: 'ETH',
+      decimals: 18,
+      isNative: true,
+    };
+    mockAddressInfo = {
+      ...mockDefaultAddressInfo,
+      networkId: 'evm--1',
+      accountInfo: { account: { id: 'account' } },
+    };
+    mockFromAmount = '2';
+    mockFromBalance = '1';
+    mockFromBalanceOwnerAddress = mockAddressInfo.address;
+    const keypadStore = keypad ? createSwapAmountKeypadStore() : undefined;
+    const view = render(
+      <SwapAmountKeypadContext.Provider value={keypadStore}>
+        <SwapInputContainer
+          direction={ESwapDirectionType.FROM}
+          token={mockFromToken}
+          amountValue={mockFromAmount}
+          balance={mockFromBalance}
+          onSelectToken={jest.fn()}
+        />
+      </SwapAmountKeypadContext.Provider>,
+    );
+    expect(view.getByTestId('top-up').getAttribute('data-twap')).toBe('true');
+  },
+);
 
 it('uses the selected BTC address for the balance, Top up and percentage controls', () => {
   mockFromToken = {

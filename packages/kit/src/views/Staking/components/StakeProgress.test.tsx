@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react';
 
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
@@ -23,9 +23,47 @@ jest.mock('react-native-svg', () => ({
   Line: () => <line />,
 }));
 
+type IMockStackProps = {
+  children?: ReactNode;
+  testID?: string;
+  flex?: number;
+  flexBasis?: number | string;
+  position?: string;
+  overflow?: string;
+  onLayout?: (event: { nativeEvent: { layout: { width: number } } }) => void;
+};
+
+const stepLineLayoutHandlers: Array<NonNullable<IMockStackProps['onLayout']>> =
+  [];
+
 jest.mock('@onekeyhq/components', () => ({
-  XStack: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  Stack: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  XStack: ({ children, testID }: { children: ReactNode; testID?: string }) => (
+    <div data-testid={testID}>{children}</div>
+  ),
+  Stack: ({
+    children,
+    testID,
+    flex,
+    flexBasis,
+    position,
+    overflow,
+    onLayout,
+  }: IMockStackProps) => {
+    if (testID === 'earn-step-line' && onLayout) {
+      stepLineLayoutHandlers.push(onLayout);
+    }
+    return (
+      <div
+        data-testid={testID}
+        data-flex={flex}
+        data-flex-basis={flexBasis}
+        data-position={position}
+        data-overflow={overflow}
+      >
+        {children}
+      </div>
+    );
+  },
   Spinner: () => <span aria-label="Running" />,
   useTheme: () => ({ borderStrong: { val: '#000' } }),
   SizableText: ({
@@ -56,6 +94,10 @@ function labels() {
 }
 
 describe('StakeTaskProgress', () => {
+  beforeEach(() => {
+    stepLineLayoutHandlers.length = 0;
+  });
+
   it('shows a completed wrap, current approval and waiting deposit in order', () => {
     const steps: IStakeTaskProgressStep[] = [
       { id: 'wrap', label: 'Wrap', status: 'completed' },
@@ -138,5 +180,52 @@ describe('StakeTaskProgress', () => {
       />,
     );
     expect(screen.queryByLabelText('Running')).toBeNull();
+  });
+
+  it('keeps equal zero-basis flex sizing across traveled and dashed connectors after reset insertion', () => {
+    const { rerender } = render(
+      <StakeTaskProgress
+        steps={[
+          { id: 'approve', label: 'Approve', status: 'current' },
+          { id: 'deposit', label: 'Deposit', status: 'waiting' },
+        ]}
+      />,
+    );
+
+    act(() => {
+      for (const handler of stepLineLayoutHandlers) {
+        handler({ nativeEvent: { layout: { width: 360 } } });
+      }
+    });
+
+    rerender(
+      <StakeTaskProgress
+        steps={[
+          {
+            id: 'resetApproval',
+            label: 'Revoke USDT',
+            status: 'completed',
+          },
+          {
+            id: 'approve',
+            label: 'Approve',
+            status: 'current',
+            isRunning: true,
+          },
+          { id: 'deposit', label: 'Subscribe', status: 'waiting' },
+        ]}
+      />,
+    );
+
+    const lines = screen.getAllByTestId('earn-step-line');
+    expect(lines).toHaveLength(2);
+    for (const line of lines) {
+      expect(line.getAttribute('data-flex')).toBe('1');
+      expect(line.getAttribute('data-flex-basis')).toBe('0');
+      expect(line.getAttribute('data-overflow')).toBe('hidden');
+    }
+    const dashedTrack = screen.getByTestId('earn-step-line-dashed-track');
+    expect(dashedTrack.getAttribute('data-position')).toBe('absolute');
+    expect(dashedTrack.getAttribute('data-overflow')).toBe('hidden');
   });
 });

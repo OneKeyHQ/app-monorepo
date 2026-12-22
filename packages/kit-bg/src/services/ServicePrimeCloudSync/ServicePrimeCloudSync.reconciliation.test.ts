@@ -365,6 +365,7 @@ function harness(
     .spyOn(service, 'publishPublicAccountSnapshotStatus')
     .mockImplementation(async ({ counts }) => {
       if (counts) config = { ...config, publicAccountSnapshotStatus: counts };
+      return true;
     });
   const stamp = service['updateLastSyncTimeInternal'].bind(service);
   const updateLastSyncTime = jest.fn(stamp).mockResolvedValue(undefined);

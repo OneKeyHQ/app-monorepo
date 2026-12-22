@@ -56,6 +56,10 @@ import { ReferFriendsTestIDs } from '../../testIDs';
 import { formatInviteeDiscountFromConfig } from '../../utils';
 import { collapseNicknameMask } from '../../utils/inviterNickname';
 
+import {
+  holdPerpsInviteForNewWallet,
+  saveAcceptedPerpsInvite,
+} from './acceptedPerpsInvite';
 import { getAcceptInviteViewState } from './getAcceptInviteViewState';
 import { InviterAvatar } from './InviterAvatar';
 import {
@@ -152,11 +156,14 @@ export function InvalidInviteDialogContent({
 
 export function AcceptInviteDialogContent({
   referralCode,
+  isPerpsInvite,
   lookup,
   initialPostConfig,
   closeGuard,
 }: {
   referralCode: string;
+  // The link opened Perps: a bound invite also stores the code for Perps.
+  isPerpsInvite: boolean;
   // Read before the dialog opens, so the header is final on first paint.
   lookup: IInviteCodeLookupResult;
   initialPostConfig: IInvitePostConfig | undefined;
@@ -287,12 +294,16 @@ export function AcceptInviteDialogContent({
         return navigationToMessageConfirmAsync(params);
       };
       try {
+        const { address } = walletInfo;
         await confirmBindReferralCode({
           referralCode,
           walletInfo,
           source: 'invite_link',
           navigationToMessageConfirmAsync: confirmMessageAfterClosingDialog,
           suppressErrorToast: true,
+          onBound: isPerpsInvite
+            ? () => saveAcceptedPerpsInvite({ referralCode, address })
+            : undefined,
         });
         try {
           await backgroundApiProxy.serviceReferralCode.consumeInstallReferralIfBound(
@@ -335,6 +346,7 @@ export function AcceptInviteDialogContent({
       confirmBindReferralCode,
       dialogInstance,
       intl,
+      isPerpsInvite,
       navigationToMessageConfirmAsync,
       referralCode,
       refreshWalletsWithStatus,
@@ -344,6 +356,9 @@ export function AcceptInviteDialogContent({
 
   const handleCreateWallet: IOnDialogConfirm = useCallback(
     async ({ close }) => {
+      // No wallet here can take the invite. The wallet created next may bind
+      // it from its own invite dialog, which then stores a Perps link's code.
+      holdPerpsInviteForNewWallet(isPerpsInvite ? referralCode : undefined);
       await close();
       navigation.pushModal(EModalRoutes.AccountManagerStacks, {
         screen: EAccountManagerStacksRoutes.AccountSelectorStack,
@@ -355,7 +370,7 @@ export function AcceptInviteDialogContent({
         },
       });
     },
-    [navigation],
+    [isPerpsInvite, navigation, referralCode],
   );
 
   const handleRetry: IOnDialogConfirm = useCallback(

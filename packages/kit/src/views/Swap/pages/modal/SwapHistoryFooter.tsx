@@ -6,11 +6,13 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 export function SwapHistoryFooter({
   canTradeAgain,
   hasSupport,
+  tradeAgainTestID = 'swap-history-trade-again',
   onTradeAgain,
   onSupport,
 }: {
   canTradeAgain: boolean;
   hasSupport: boolean;
+  tradeAgainTestID?: string;
   onTradeAgain: () => void;
   onSupport: () => void;
 }) {
@@ -34,7 +36,7 @@ export function SwapHistoryFooter({
         onConfirmText={intl.formatMessage({
           id: ETranslations.swap_button_trade_again,
         })}
-        confirmButtonProps={{ testID: 'swap-history-trade-again' }}
+        confirmButtonProps={{ testID: tradeAgainTestID }}
       />
     );
   }

@@ -30,6 +30,7 @@ import {
   HISTORY_RETRY_DELAYS,
   areKLinePointsEqual,
   createRealtimePricePoint,
+  getHistoryTimeFrom,
   isAbortError,
   isFixedCandleInterval,
   mergeKLinePoints,
@@ -75,6 +76,7 @@ import type {
 } from './tradingViewNativeIntervals';
 import type { ITradingViewNativeIntervalStorageNamespace } from './tradingViewNativeIntervalStorage';
 import type {
+  ITradingViewNativeCandleTimeMode,
   ITradingViewNativeDataState,
   ITradingViewNativeSource,
   ITradingViewNativeStorageNamespace,
@@ -158,14 +160,49 @@ interface IChartData {
   points: IMarketTokenKLineDataPoint[];
 }
 
-const RECENT_PERPS_CHART_LIMIT = 8;
-const RECENT_PERPS_POINT_LIMIT = 1000;
-const RECENT_PERPS_CHART_TTL = 60_000;
+const RECENT_CHART_LIMIT = 8;
+const RECENT_CHART_POINT_LIMIT = 1000;
+const RECENT_CHART_TTL = 60_000;
+// Candles kept in this cache get a picture version of their own: below 0, where
+// loaded history counts from 0, and never given twice. So the history that
+// replaces them on screen always has another version and the chart draws every
+// candle again, also when the candle count is the same.
+let recentChartPictureVersion = 0;
 // Public candles only, owned by the UI runtime; account lines and marks never enter this cache.
-const recentPerpsCharts = new Map<
+const recentCharts = new Map<
   string,
-  { data: IChartData; updatedAt: number }
+  {
+    // The time mode of the provider that loaded these points. A provider made
+    // for the next open answers with its default until its history arrives.
+    candleTimeMode: ITradingViewNativeCandleTimeMode;
+    data: IChartData;
+    // What the loaded history said these points are, so that single-value
+    // history is drawn as a line again before the next history arrives.
+    historyPointType?: IHistoryPointTypeClassification;
+    updatedAt: number;
+  }
 >();
+
+export function clearTradingViewNativeRecentCharts() {
+  recentCharts.clear();
+}
+
+// A chart that opens again within the TTL shows its last candles at once and
+// refreshes them, instead of the loading mask. Kept for a Perps coin and for a
+// Market token's own history. A coin's candles under the Market chart, stocks
+// and assets load every time.
+function keepsRecentChart({
+  sourceKind,
+  storageNamespace,
+}: {
+  sourceKind: ITradingViewNativeSource['kind'];
+  storageNamespace?: ITradingViewNativeStorageNamespace;
+}) {
+  return (
+    sourceKind === 'market' ||
+    (storageNamespace === 'perps' && sourceKind === 'hyperliquid')
+  );
+}
 
 interface IHistoryState {
   error?: unknown;
@@ -933,18 +970,6 @@ function getLatestTimestamp(...timestamps: (number | undefined)[]) {
     (timestamp): timestamp is number => timestamp !== undefined,
   );
   return validTimestamps.length ? Math.max(...validTimestamps) : undefined;
-}
-
-function getHistoryTimeFrom({
-  candleCount,
-  intervalSeconds,
-  timeTo,
-}: {
-  candleCount: number;
-  intervalSeconds: number;
-  timeTo: number;
-}) {
-  return Math.max(timeTo - intervalSeconds * candleCount, 0);
 }
 
 async function findFirstHistoryPageAtOrAfterByBinarySearch({
@@ -1989,18 +2014,22 @@ export function useTradingViewNativeKLine({
   });
   const recentChartKey = `${seriesKey}:${activeInterval}`;
   // Recheck eviction and TTL on every render, including retries of the same series.
+  const keptRecentChart = keepsRecentChart({ sourceKind, storageNamespace })
+    ? recentCharts.get(recentChartKey)
+    : undefined;
   const recentChart =
-    storageNamespace === 'perps' && sourceKind === 'hyperliquid'
-      ? recentPerpsCharts.get(recentChartKey)
-      : undefined;
-  const recentChartData =
-    recentChart && Date.now() - recentChart.updatedAt < RECENT_PERPS_CHART_TTL
-      ? recentChart.data
+    keptRecentChart && Date.now() - keptRecentChart.updatedAt < RECENT_CHART_TTL
+      ? keptRecentChart
       : null;
+  const recentChartData = recentChart?.data ?? null;
+  const loadedHistoryPointType = visibleHistoryPointTypeScopes?.get(
+    getHistoryPointTypeScopeKey(seriesKey, activeInterval),
+  );
+  const providerCandleTimeMode =
+    historyProvider.getCandleTimeMode?.() ?? 'calendar';
   useEffect(() => {
     if (
-      storageNamespace !== 'perps' ||
-      sourceKind !== 'hyperliquid' ||
+      !keepsRecentChart({ sourceKind, storageNamespace }) ||
       chartData?.seriesKey !== seriesKey ||
       chartData.interval !== activeInterval ||
       !chartData.points.length
@@ -2016,25 +2045,31 @@ export function useTradingViewNativeKLine({
     ) {
       return;
     }
-    recentPerpsCharts.delete(recentChartKey);
-    recentPerpsCharts.set(recentChartKey, {
+    recentChartPictureVersion -= 1;
+    recentCharts.delete(recentChartKey);
+    recentCharts.set(recentChartKey, {
+      candleTimeMode: providerCandleTimeMode,
       data: {
         ...chartData,
+        chartPictureVersion: recentChartPictureVersion,
         points:
-          chartData.points.length > RECENT_PERPS_POINT_LIMIT
-            ? chartData.points.slice(-RECENT_PERPS_POINT_LIMIT)
+          chartData.points.length > RECENT_CHART_POINT_LIMIT
+            ? chartData.points.slice(-RECENT_CHART_POINT_LIMIT)
             : chartData.points,
       },
+      historyPointType: loadedHistoryPointType,
       updatedAt: Date.now(),
     });
-    while (recentPerpsCharts.size > RECENT_PERPS_CHART_LIMIT) {
-      const oldestKey = recentPerpsCharts.keys().next().value;
+    while (recentCharts.size > RECENT_CHART_LIMIT) {
+      const oldestKey = recentCharts.keys().next().value;
       if (oldestKey === undefined) break;
-      recentPerpsCharts.delete(oldestKey);
+      recentCharts.delete(oldestKey);
     }
   }, [
     activeInterval,
     chartData,
+    loadedHistoryPointType,
+    providerCandleTimeMode,
     recentChartKey,
     seriesKey,
     sourceKind,
@@ -4484,7 +4519,7 @@ export function useTradingViewNativeKLine({
         return;
       }
       // Failed refreshes must not leave a cached placeholder hiding the retry path.
-      recentPerpsCharts.delete(`${seriesKey}:${requestedInterval.value}`);
+      recentCharts.delete(`${seriesKey}:${requestedInterval.value}`);
       const currentChartData = chartDataRef.current;
       if (
         currentChartData?.seriesKey === seriesKey &&
@@ -5003,15 +5038,22 @@ export function useTradingViewNativeKLine({
   return {
     calendarAvailableTimeRange,
     candleIntervalSeconds: displayedInterval.seconds,
-    candleTimeMode: historyProvider.getCandleTimeMode?.() ?? 'calendar',
+    // Kept candles sit in the time buckets of the history they came from.
+    candleTimeMode:
+      isShowingRecentChartData && recentChart
+        ? recentChart.candleTimeMode
+        : providerCandleTimeMode,
     chartType: getTradingViewNativeChartType({
       hasSingleValueHistory: isSingleValueHistoryClassification(
-        visibleHistoryPointTypeScopes?.get(
-          getHistoryPointTypeScopeKey(
-            visibleChartData?.seriesKey ?? seriesKey,
-            visibleChartData?.interval ?? activeInterval,
-          ),
-        ),
+        // Kept candles are drawn as the history they came from was.
+        isShowingRecentChartData
+          ? recentChart?.historyPointType
+          : visibleHistoryPointTypeScopes?.get(
+              getHistoryPointTypeScopeKey(
+                visibleChartData?.seriesKey ?? seriesKey,
+                visibleChartData?.interval ?? activeInterval,
+              ),
+            ),
       ),
       pointCount: visibleChartData?.points.length ?? 0,
     }),
@@ -5030,6 +5072,9 @@ export function useTradingViewNativeKLine({
     handleViewportRequestApplied,
     handleVisiblePointRangeChange,
     intervalConfig,
+    // `points` are the candles kept from the last time this chart was open,
+    // and the history that replaces them has not arrived.
+    isShowingRecentChartData,
     isSwitchingInterval,
     points: visibleChartData?.points ?? [],
     viewportRequest,

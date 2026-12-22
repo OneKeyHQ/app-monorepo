@@ -3,6 +3,7 @@ import {
   type IMarketKLinePointType,
   fetchMarketKLineData,
 } from '@onekeyhq/kit/src/components/TradingView/utils/fetchMarketKLineData';
+import { sendMarketKLineRequestEarly } from '@onekeyhq/kit/src/components/TradingView/utils/marketKLineRequest';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -17,9 +18,11 @@ import {
   getTradingViewNativeMarketTokenKey,
   getTradingViewNativeSourceKey,
 } from '../../getTradingViewNativeSource';
+import { getHistoryTimeFrom } from '../../kLinePoints';
 import { logTradingViewNativeDataError } from '../../tradingViewNativeDataLogger';
 
 import type { ITradingViewNativeSource } from '../../../types';
+import type { ITradingViewNativeKLineInterval } from '../../tradingViewNativeIntervals';
 import type {
   ITradingViewNativeDataProvider,
   ITradingViewNativeHistoryDataProvider,
@@ -63,6 +66,39 @@ function cacheUnavailableMarketHistoryTokenKey(tokenKey: string) {
 
 export function clearTradingViewNativeMarketDataProviderCache() {
   unavailableMarketHistoryTokenKeys.clear();
+}
+
+/**
+ * Sends the first history request of a chart of this token before the chart
+ * mounts, unless the chart is known to load another source instead.
+ */
+export function sendTradingViewNativeMarketHistoryRequestEarly({
+  interval,
+  source,
+}: {
+  interval: ITradingViewNativeKLineInterval;
+  source: Extract<ITradingViewNativeSource, { kind: 'market' }>;
+}) {
+  if (
+    unavailableMarketHistoryTokenKeys.has(
+      getTradingViewNativeMarketTokenKey(source),
+    )
+  ) {
+    return false;
+  }
+  const timeTo = Math.floor(Date.now() / 1000);
+  sendMarketKLineRequestEarly({
+    interval: interval.label,
+    networkId: source.networkId,
+    timeFrom: getHistoryTimeFrom({
+      candleCount: MARKET_HISTORY_REQUEST_CANDLE_COUNT,
+      intervalSeconds: interval.seconds,
+      timeTo,
+    }),
+    timeTo,
+    tokenAddress: source.tokenAddress,
+  });
+  return true;
 }
 
 function normalizeMarketWsSymbol(symbol: string) {

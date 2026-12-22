@@ -2,6 +2,8 @@ import { preloadImages } from '@onekeyhq/components/src/primitives/Image/preload
 import { getTokenImageResizeWidth } from '@onekeyhq/kit/src/components/Token/tokenSize';
 import type { IMarketTokenDetailPreview } from '@onekeyhq/shared/types/marketV2';
 
+import { uniqueImageUris } from './marketDetailPreview';
+
 type IMarketTokenImageSource = {
   tokenImageUri?: string;
   tokenImageUris?: string[];
@@ -13,10 +15,6 @@ const MAX_TRACKED_MARKET_TOKEN_IMAGE_URIS = 600;
 
 const prewarmedMarketTokenImageUris = new Set<string>();
 const prewarmingMarketTokenImageUris = new Set<string>();
-
-function uniqueImageUris(uris: Array<string | undefined>) {
-  return [...new Set(uris.filter((uri): uri is string => Boolean(uri)))];
-}
 
 function rememberPrewarmedUris(uris: string[]) {
   if (

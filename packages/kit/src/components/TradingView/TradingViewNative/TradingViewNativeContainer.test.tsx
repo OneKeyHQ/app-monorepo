@@ -170,6 +170,9 @@ let mockCompareSeriesData: ReadonlyMap<
 > = new Map();
 let mockChartType: 'candlestick' | 'line' = 'candlestick';
 let mockPoints: IMarketTokenKLineDataPoint[];
+// The points are candles kept from the last time the chart was open.
+let mockIsShowingRecentChartData = false;
+let mockCandleTimeMode: 'calendar' | 'fixed' = 'calendar';
 let mockVisibleTimeRange: { from: number; to: number } | undefined;
 const mockGetVisibleTimeRange = jest.fn(
   (_options?: { requireCandleInView?: boolean }) => mockVisibleTimeRange,
@@ -203,6 +206,7 @@ const mockUseTradingViewNativeKLine = jest.fn(
     return {
       calendarAvailableTimeRange: { from: 100 },
       candleIntervalSeconds: mockCandleIntervalSeconds,
+      candleTimeMode: mockCandleTimeMode,
       chartType: mockChartType,
       chartPictureVersion: 0,
       dataProviderKey: mockDataProviderKey,
@@ -223,6 +227,7 @@ const mockUseTradingViewNativeKLine = jest.fn(
         activeInterval: mockActiveInterval,
         intervals: TRADING_VIEW_NATIVE_KLINE_INTERVALS,
       },
+      isShowingRecentChartData: mockIsShowingRecentChartData,
       isSwitchingInterval: false,
       points: mockPoints,
       viewportRequest: mockViewportRequest,
@@ -613,6 +618,8 @@ describe('TradingViewNativeContainer', () => {
       error: new Error('history unavailable'),
     };
     mockPoints = [];
+    mockIsShowingRecentChartData = false;
+    mockCandleTimeMode = 'calendar';
     mockVisibleTimeRange = undefined;
     mockRealtimePointListener = undefined;
     mockViewportRequest = null;
@@ -1994,6 +2001,116 @@ describe('TradingViewNativeContainer', () => {
     expect(nextOnPriceUpdate).toHaveBeenCalledTimes(1);
     expect(nextOnPriceUpdate).toHaveBeenLastCalledWith(
       expect.objectContaining({ price: 101, source: 'history', timestamp: 2 }),
+    );
+  });
+
+  it('holds the close of kept Market candles until loaded history replaces them', () => {
+    mockDataState = { status: 'stale' };
+    mockIsShowingRecentChartData = true;
+    mockPoints = [{ c: 100, h: 101, l: 99, o: 100, t: 1, v: 10 }];
+    const handlePriceUpdate = jest.fn();
+    const renderChart = () => (
+      <TradingViewNativeContainer
+        source={{
+          kind: 'market',
+          networkId: 'evm--1',
+          tokenAddress: '0xabc',
+          symbol: 'TOKEN',
+          realtime: 'disabled',
+        }}
+        onPriceUpdate={handlePriceUpdate}
+      />
+    );
+    const { rerender } = render(renderChart());
+    // Market detail keeps the first history price as its quote.
+    expect(handlePriceUpdate).not.toHaveBeenCalled();
+
+    // The loaded history ends on the same price and time as the kept candles.
+    mockDataState = { status: 'live' };
+    mockIsShowingRecentChartData = false;
+    mockPoints = [{ ...mockPoints[0] }];
+    rerender(renderChart());
+    expect(handlePriceUpdate).toHaveBeenCalledTimes(1);
+    expect(handlePriceUpdate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ price: 100, source: 'history', timestamp: 1 }),
+    );
+
+    handlePriceUpdate.mockClear();
+    rerender(renderChart());
+    expect(handlePriceUpdate).not.toHaveBeenCalled();
+  });
+
+  it('reports the frame its chart drew candles in, and whether they are kept ones', () => {
+    const handleChartShown = jest.fn();
+    const renderChart = (onChartShown?: typeof handleChartShown) => (
+      <TradingViewNativeContainer
+        source={{
+          kind: 'market',
+          networkId: 'evm--1',
+          tokenAddress: '0xabc',
+          symbol: 'TOKEN',
+          realtime: 'disabled',
+        }}
+        onChartShown={onChartShown}
+      />
+    );
+    const getChartProps = () =>
+      mockTradingViewNativeChart.mock.lastCall?.[0] as Pick<
+        ITradingViewNativeChartProps,
+        'onChartDrawn'
+      >;
+    // The loading state covers what the chart draws.
+    mockDataState = { status: 'loading' };
+    mockPoints = [];
+    const { rerender, unmount } = render(renderChart(handleChartShown));
+    expect(getChartProps().onChartDrawn).toBeUndefined();
+
+    mockDataState = { status: 'live' };
+    mockPoints = [{ c: 100, h: 101, l: 99, o: 100, t: 1, v: 10 }];
+    rerender(renderChart(handleChartShown));
+    const { onChartDrawn } = getChartProps();
+    expect(handleChartShown).not.toHaveBeenCalled();
+    onChartDrawn?.(1234);
+    expect(handleChartShown.mock.calls).toEqual([
+      [{ isKeptData: false, shownAt: 1234 }],
+    ]);
+    // The next candles are not a new chart: another handler would report again.
+    mockPoints = [{ ...mockPoints[0], c: 101 }];
+    rerender(renderChart(handleChartShown));
+    expect(getChartProps().onChartDrawn).toBe(onChartDrawn);
+    unmount();
+
+    mockIsShowingRecentChartData = true;
+    const kept = render(renderChart(handleChartShown));
+    const { onChartDrawn: onKeptChartDrawn } = getChartProps();
+    // The refresh can arrive before the report of the kept candles' frame.
+    mockIsShowingRecentChartData = false;
+    kept.rerender(renderChart(handleChartShown));
+    onKeptChartDrawn?.(1400);
+    expect(handleChartShown).toHaveBeenLastCalledWith({
+      isKeptData: true,
+      shownAt: 1400,
+    });
+    kept.rerender(renderChart());
+    expect(getChartProps().onChartDrawn).toBeUndefined();
+  });
+
+  it('reports the close of kept Perps candles as it did', () => {
+    mockDataProviderKey = 'hyperliquid:mainnet:BTC';
+    mockDataState = { status: 'stale' };
+    mockIsShowingRecentChartData = true;
+    mockPoints = [{ c: 100, h: 101, l: 99, o: 100, t: 1, v: 10 }];
+    const handlePriceUpdate = jest.fn();
+    render(
+      <TradingViewNativeContainer
+        source={{ kind: 'hyperliquid', coin: 'BTC', environment: 'mainnet' }}
+        storageNamespace="perps"
+        onPriceUpdate={handlePriceUpdate}
+      />,
+    );
+    expect(handlePriceUpdate).toHaveBeenCalledTimes(1);
+    expect(handlePriceUpdate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ price: 100, source: 'history', timestamp: 1 }),
     );
   });
 
@@ -3435,23 +3552,28 @@ describe('TradingViewNativeContainer', () => {
       )?.[0] as ITradingViewNativeChartProps;
     mockDataState = { status: 'live' };
     mockPoints = hourPoints;
+    mockCandleTimeMode = 'fixed';
     mockCompareSeriesData = compared('ready', hourPoints);
     const { rerender } = render(chart());
     expect(lastChartProps()).toMatchObject({
       candleIntervalSeconds: 3600,
+      candleTimeMode: 'fixed',
       isSwitchingInterval: false,
       points: hourPoints,
     });
 
     // 4H candles of the chart's own symbol are in, ETH's are still loading.
+    // The candles the chart goes on showing keep their time mode.
     mockActiveInterval = '240';
     mockDisplayedInterval = '240';
     mockCandleIntervalSeconds = 14_400;
+    mockCandleTimeMode = 'calendar';
     mockPoints = fourHourPoints;
     mockCompareSeriesData = compared('loading', []);
     rerender(chart());
     expect(lastChartProps()).toMatchObject({
       candleIntervalSeconds: 3600,
+      candleTimeMode: 'fixed',
       isSwitchingInterval: true,
       points: hourPoints,
     });
@@ -3460,6 +3582,7 @@ describe('TradingViewNativeContainer', () => {
     rerender(chart());
     expect(lastChartProps()).toMatchObject({
       candleIntervalSeconds: 14_400,
+      candleTimeMode: 'calendar',
       isSwitchingInterval: false,
       points: fourHourPoints,
     });

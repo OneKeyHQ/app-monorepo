@@ -71,6 +71,7 @@ import { SimpleMarketChart } from '../components/Simple/SimpleMarketChart';
 import { SimpleMarketHeader } from '../components/Simple/SimpleMarketHeader';
 import { SimpleMarketPortfolio } from '../components/Simple/SimpleMarketPortfolio';
 import { SimpleOrderBook } from '../components/Simple/SimpleOrderBook';
+import { SimpleSideLabel } from '../components/Simple/SimpleSideLabel';
 import { simplePerpsCardStyle } from '../components/Simple/simpleStyles';
 import { SimpleTradeHistory } from '../components/Simple/SimpleTradeHistory';
 import { SimpleValue } from '../components/Simple/SimpleValue';
@@ -164,41 +165,21 @@ function SimpleMarketPositionStatus({
   position: IPerpsAssetPosition['position'];
 }) {
   const intl = useIntl();
-  const isLong = new BigNumber(position.szi).gt(0);
   const pnl = new BigNumber(position.unrealizedPnl);
   const pnlColor = pnl.gte(0) ? '$textSuccess' : '$textCritical';
 
   return (
     <XStack testID="perps-simple-position-status" alignItems="center" gap="$2">
-      <SizableText
-        size="$bodyMd"
-        color="$textSubdued"
-        numberOfLines={1}
-        flexShrink={0}
-      >
-        {intl.formatMessage({ id: ETranslations.label_position })}
-      </SizableText>
-      <XStack alignItems="center" gap="$1" flexShrink={1} minWidth={0}>
-        <XStack
-          w="$4"
-          h="$4"
-          justifyContent="center"
-          alignItems="center"
-          bg={isLong ? '$bgAccent' : '$bgCriticalStrong'}
-          borderRadius={2}
+      <XStack alignItems="center" gap="$1.5" flexShrink={1} minWidth={0}>
+        <SizableText
+          size="$bodyMd"
+          color="$textSubdued"
+          numberOfLines={1}
           flexShrink={0}
         >
-          <SizableText
-            size="$bodySmMedium"
-            color={isLong ? '$textInverse' : '$textOnColor'}
-          >
-            {intl.formatMessage({
-              id: isLong
-                ? ETranslations.perp_position_b
-                : ETranslations.perp_position_s,
-            })}
-          </SizableText>
-        </XStack>
+          {intl.formatMessage({ id: ETranslations.label_position })}
+        </SizableText>
+        <SimpleSideLabel positionSize={position.szi} badge />
         <SizableText
           size="$bodyMdMedium"
           fontVariant={['tabular-nums']}

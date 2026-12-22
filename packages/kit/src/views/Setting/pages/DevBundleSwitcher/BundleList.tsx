@@ -43,12 +43,37 @@ export type IBundleInfo = {
   sha256: string;
   signature?: string;
   fileSize: number;
+  diffDownloadUrl?: string;
+  diffSha256?: string;
+  diffFileSize?: number;
+  diffSignature?: string;
   commitHash?: string;
   branch?: string;
   prTitle?: string;
   changeLog?: string;
   buildNumber?: string;
 };
+
+export function buildDevBundleDiffParams(
+  bundle: Pick<
+    IBundleInfo,
+    'diffDownloadUrl' | 'diffSha256' | 'diffFileSize' | 'diffSignature'
+  >,
+  skipGPGVerification: boolean,
+) {
+  const diffSignature =
+    bundle.diffSignature ||
+    (skipGPGVerification ? PLACEHOLDER_SIGNATURE : undefined);
+  if (!bundle.diffDownloadUrl || !bundle.diffSha256 || !diffSignature) {
+    return undefined;
+  }
+  return {
+    diffDownloadUrl: bundle.diffDownloadUrl,
+    diffFileSize: bundle.diffFileSize,
+    diffSha256: bundle.diffSha256,
+    diffSignature,
+  };
+}
 
 export function normalizeCommitHash(commitHash?: string) {
   return String(commitHash || '')
@@ -112,25 +137,33 @@ export function BundleItem({
       fileSize: bundle.fileSize,
     });
     try {
+      const diffParams = buildDevBundleDiffParams(bundle, skipGPGVerification);
       const result = await BundleUpdate.downloadBundle({
         downloadUrl: bundle.downloadUrl,
         latestVersion: version,
         bundleVersion: bundle.ciBundleVersion,
         fileSize: bundle.fileSize,
         sha256: bundle.sha256,
+        ...diffParams,
         skipGPGVerification,
       });
       if (result) {
+        const resolvedDownloadUrl = result.downloadUrl || bundle.downloadUrl;
+        const resolvedFileSize = result.fileSize ?? bundle.fileSize;
         await BundleUpdate.verifyBundleASC({
           ...result,
           latestVersion: version,
           bundleVersion: bundle.ciBundleVersion,
+          downloadUrl: resolvedDownloadUrl,
+          fileSize: resolvedFileSize,
           sha256: bundle.sha256,
           signature: bundle.signature || PLACEHOLDER_SIGNATURE,
           skipGPGVerification,
         });
         downloadedEventRef.current = {
           ...result,
+          downloadUrl: resolvedDownloadUrl,
+          fileSize: resolvedFileSize,
           signature: bundle.signature,
           skipGPGVerification,
         };

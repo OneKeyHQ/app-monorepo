@@ -150,6 +150,7 @@ export function shouldAutoContinueMarketResetApprove({
 }) {
   return Boolean(
     !isReviewDialogOpen &&
+    !approvedSwapInfo?.disableMarketResetAutoContinue &&
     approvedSwapInfo?.status === ESwapApproveTransactionStatus.SUCCESS &&
     approvedSwapInfo.resetApproveValue &&
     Number(approvedSwapInfo.resetApproveValue) > 0,

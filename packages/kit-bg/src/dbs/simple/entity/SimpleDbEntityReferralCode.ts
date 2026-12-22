@@ -50,6 +50,15 @@ export interface IReferralCodeData {
   myReferralCodeUserId?: string;
   postConfig?: IInvitePostConfig;
   walletReferralCode?: Record<string, IWalletReferralCode>;
+  /**
+   * Invite code a wallet accepted from a Perps referral link, keyed by the
+   * lowercased address the invite was bound with (the wallet's first EVM
+   * account). The Perps account check binds it for that wallet's accounts.
+   * The address, unlike the local wallet id, stays the same when the wallet is
+   * removed and imported again. Kept here, not in the Perps record, so
+   * clearing the Perps cache keeps the consent.
+   */
+  acceptedPerpsInviteCodes?: Record<string, string>;
   walletCreationRecordTimestamps?: Record<string, string>;
   cachedInviteCode?: string;
   /** Set by earlier versions only, see `existingCreationRecordsAdded`. */
@@ -158,6 +167,42 @@ export class SimpleDbEntityReferralCode extends SimpleDbEntityBase<IReferralCode
               bindable: referralCodeInfo.bindable,
               bindWindowReason: referralCodeInfo.bindWindowReason,
             },
+          },
+        }) as IReferralCodeData,
+    );
+  }
+
+  async getAcceptedPerpsInviteCode({
+    address,
+  }: {
+    address: string;
+  }): Promise<string | undefined> {
+    if (!address) {
+      return undefined;
+    }
+    const rawData = await this.getRawData();
+    return (
+      rawData?.acceptedPerpsInviteCodes?.[address.toLowerCase()] || undefined
+    );
+  }
+
+  async setAcceptedPerpsInviteCode({
+    address,
+    referralCode,
+  }: {
+    address: string;
+    referralCode: string;
+  }) {
+    if (!address || !referralCode) {
+      return;
+    }
+    await this.setRawData(
+      (rawData) =>
+        ({
+          ...rawData,
+          acceptedPerpsInviteCodes: {
+            ...rawData?.acceptedPerpsInviteCodes,
+            [address.toLowerCase()]: referralCode,
           },
         }) as IReferralCodeData,
     );

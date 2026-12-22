@@ -2,7 +2,6 @@ import { useCallback } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { ActionList } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -10,6 +9,8 @@ import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accoun
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalSignAndVerifyRoutes } from '@onekeyhq/shared/src/routes/signAndVerify';
+
+import { WalletMoreItem } from './WalletMoreItem';
 
 export function WalletActionSignAndVerify({
   onClose,
@@ -75,7 +76,7 @@ export function WalletActionSignAndVerify({
   }
 
   return (
-    <ActionList.Item
+    <WalletMoreItem
       trackID="wallet-action-sign-and-verify"
       icon="SignatureOutline"
       label={intl.formatMessage({
