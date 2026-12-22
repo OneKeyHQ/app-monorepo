@@ -9,11 +9,9 @@ import type { ISwapTxHistory } from '@onekeyhq/shared/types/swap/types';
 
 import { buildTransactionMarks } from '../../utils/accountTransactionMarks';
 
-import type { IAccountTransactionMark } from '../../utils/accountTransactionMarks';
+import { normalizeTradingViewNativeAddress } from './getTradingViewNativeSource';
 
-export function normalizeAccountTransactionAddress(address: string) {
-  return address.startsWith('0x') ? address.toLowerCase() : address;
-}
+import type { IAccountTransactionMark } from '../../utils/accountTransactionMarks';
 
 export function buildLocalAccountTransactionMarks({
   histories,
@@ -59,10 +57,10 @@ export function buildLocalAccountTransactionMarks({
       const amount = side === 'buy' ? baseInfo.toAmount : baseInfo.fromAmount;
       if (
         token.networkId !== networkId ||
-        normalizeAccountTransactionAddress(token.contractAddress) !==
-          normalizeAccountTransactionAddress(tokenAddress) ||
-        normalizeAccountTransactionAddress(address) !==
-          normalizeAccountTransactionAddress(accountAddress)
+        normalizeTradingViewNativeAddress(token.contractAddress) !==
+          normalizeTradingViewNativeAddress(tokenAddress) ||
+        normalizeTradingViewNativeAddress(address) !==
+          normalizeTradingViewNativeAddress(accountAddress)
       ) {
         return;
       }
@@ -109,7 +107,7 @@ export function mergeAccountTransactionMarks({
   // Indexed fills replace the provisional local time/amount for the same transaction.
   for (const mark of [...localMarks, ...serverMarks]) {
     marks.set(
-      `${normalizeAccountTransactionAddress(mark.transactionHash)}:${mark.label}`,
+      `${normalizeTradingViewNativeAddress(mark.transactionHash)}:${mark.label}`,
       mark,
     );
   }
