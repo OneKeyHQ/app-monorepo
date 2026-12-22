@@ -1,4 +1,5 @@
 import stringUtils, {
+  equalsIgnoreCase,
   isPrintableASCIIString,
   stableStringify,
 } from './stringUtils';
@@ -58,5 +59,23 @@ describe('isValidEmail', () => {
       false,
     );
     expect(stringUtils.isValidEmail(123 as unknown as string)).toBe(false);
+  });
+});
+
+describe('equalsIgnoreCase', () => {
+  test('matches strings case-insensitively', () => {
+    expect(equalsIgnoreCase('abc', 'ABC')).toBe(true);
+    expect(equalsIgnoreCase('Hello', 'hello')).toBe(true);
+    expect(equalsIgnoreCase('', '')).toBe(true);
+    expect(equalsIgnoreCase('abc', 'def')).toBe(false);
+  });
+
+  test('handles null and undefined strictly', () => {
+    expect(equalsIgnoreCase(null, null)).toBe(true);
+    expect(equalsIgnoreCase(undefined, undefined)).toBe(true);
+    expect(equalsIgnoreCase(null, undefined)).toBe(false);
+    expect(equalsIgnoreCase(undefined, null)).toBe(false);
+    expect(equalsIgnoreCase(null, 'a')).toBe(false);
+    expect(equalsIgnoreCase('a', undefined)).toBe(false);
   });
 });
