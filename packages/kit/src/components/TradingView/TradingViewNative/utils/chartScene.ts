@@ -445,6 +445,8 @@ export interface ITradingViewNativeChartScene {
    * canvas of its own right of the main axis.
    */
   compareAxisCommands?: ITradingViewNativeChartSceneCommand[];
+  /** A liquidation map rail left of the plot, for a canvas that ends at x 0. */
+  stripCommands?: ITradingViewNativeChartSceneCommand[];
   crosshairPointIndex: number | null;
   /** Where this chart's own crosshair points; null while it only follows. */
   crosshairPosition: ITradingViewNativeCrosshairPosition | null;
@@ -2489,6 +2491,7 @@ export function buildTradingViewNativeChartScene({
     commands,
     compareLegendHitRegions,
     compareAxisCommands,
+    stripCommands: liquidationMap.stripCommands,
     crosshairPointIndex,
     crosshairPosition:
       isOwnCrosshairVisible &&

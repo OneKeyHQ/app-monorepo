@@ -1482,4 +1482,103 @@ describe('useMarketTokenList initial data', () => {
     ]);
     expect(latestResult?.isLoadingMore).toBe(false);
   });
+
+  it('keeps isLoading true on the transition render when sort or query changes without cache (OK-61779)', async () => {
+    const snapshots: Array<{
+      sortBy?: string;
+      sortType?: 'asc' | 'desc';
+      count: number;
+      isLoading: boolean;
+    }> = [];
+    const sortedDeferred = createDeferred<IMarketTokenListResponse>();
+    mockFetchMarketTokenList.mockImplementation(async ({ sortBy }) => {
+      if (sortBy === 'liquidity') {
+        return sortedDeferred.promise;
+      }
+      return createResponse('initial', 'Initial', 'INIT');
+    });
+
+    let latestResult: ReturnType<typeof useMarketTokenList> | undefined;
+    function Probe() {
+      const result = useMarketTokenList({
+        networkId: 'evm--1',
+        pollingInterval: 0,
+        pageSize: 20,
+        type: 'trending',
+      });
+      latestResult = result;
+      snapshots.push({
+        sortBy: result.sortBy,
+        sortType: result.sortType,
+        count: result.data.length,
+        isLoading: result.isLoading,
+      });
+      return null;
+    }
+
+    render(<Probe />);
+    await waitFor(() =>
+      expect(latestResult?.data.map((item) => item.id)).toEqual(['initial']),
+    );
+    await waitFor(() => expect(latestResult?.isLoading).toBe(false));
+
+    snapshots.length = 0;
+    act(() => {
+      latestResult?.setSortBy('liquidity');
+      latestResult?.setSortType('asc');
+    });
+
+    // No render during the sort transition may expose empty data with isLoading=false.
+    expect(snapshots.some((snap) => snap.count === 0 && !snap.isLoading)).toBe(
+      false,
+    );
+    expect(latestResult?.isLoading).toBe(true);
+
+    await act(async () => {
+      sortedDeferred.resolve({ list: [], total: 0 });
+      await sortedDeferred.promise;
+    });
+
+    await waitFor(() => expect(latestResult?.isLoading).toBe(false));
+    expect(latestResult?.data).toEqual([]);
+  });
+
+  it('clears pending loading state when a newly sorted query fails (OK-61779)', async () => {
+    const failedDeferred = createDeferred<IMarketTokenListResponse>();
+    mockFetchMarketTokenList.mockImplementation(async ({ sortBy }) => {
+      if (sortBy === 'mc') {
+        return failedDeferred.promise;
+      }
+      return createResponse('initial', 'Initial', 'INIT');
+    });
+
+    let latestResult: ReturnType<typeof useMarketTokenList> | undefined;
+    function Probe() {
+      latestResult = useMarketTokenList({
+        networkId: 'evm--1',
+        pollingInterval: 0,
+        pageSize: 20,
+        type: 'trending',
+      });
+      return null;
+    }
+
+    render(<Probe />);
+    await waitFor(() => expect(latestResult?.isLoading).toBe(false));
+
+    act(() => {
+      latestResult?.setSortBy('mc');
+      latestResult?.setSortType('desc');
+    });
+    expect(latestResult?.isLoading).toBe(true);
+
+    await act(async () => {
+      failedDeferred.reject(new Error('network error'));
+      await failedDeferred.promise.catch(() => undefined);
+    });
+
+    await waitFor(() => expect(latestResult?.isLoading).toBe(false));
+    expect(latestResult?.isError).toBe(true);
+    expect(latestResult?.data).toEqual([]);
+  });
 });

@@ -503,7 +503,7 @@ describe('TradingViewNative liquidation map scene', () => {
         );
         const markers = [
           ...scene.plotCommands,
-          ...scene.overlayCommands,
+          ...(scene.stripCommands ?? []),
         ].flatMap((command) =>
           command.kind === 'rect' && command.width === 2 ? [command.y] : [],
         );
@@ -523,7 +523,7 @@ describe('TradingViewNative liquidation map scene', () => {
         undefined,
         { cornerControl: { top, bottom: PANE_BOTTOM + 40 } },
       );
-      const markers = scene.overlayCommands.flatMap((command) =>
+      const markers = scene.stripCommands?.flatMap((command) =>
         command.kind === 'rect' && command.width === 2 ? [command.y] : [],
       );
       expect(markers).toEqual([top - 18]);
@@ -742,7 +742,7 @@ describe('TradingViewNative liquidation map scene', () => {
       ).toEqual(['$250', '$1K']);
     });
 
-    it('draws a rail over the start of the plot on the left', () => {
+    it('draws a rail before the plot on the left', () => {
       const { rectsOf, scene } = buildScene([
         createMap(buckets, {
           backgroundColor: '#ffffff',
@@ -752,14 +752,12 @@ describe('TradingViewNative liquidation map scene', () => {
         }),
       ]);
 
-      const rects = rectsOf(scene.overlayCommands);
-      expect(rects[0]).toMatchObject({ x: PLOT_LEFT, width: 64 });
+      const rects = rectsOf(scene.stripCommands ?? []);
+      expect(rects[0]).toMatchObject({ x: PLOT_LEFT - 64, width: 64 });
       // The separator on its inner edge, bars from the outer one.
-      expect(rects[1]).toMatchObject({ x: PLOT_LEFT + 63, width: 1 });
-      expect(rects[2]).toMatchObject({ x: PLOT_LEFT, width: 64 });
-      expect(scene.coveredRects).toEqual([
-        { height: PRICE_CHART_HEIGHT, width: 64, x: PLOT_LEFT, y: PANE_TOP },
-      ]);
+      expect(rects[1]).toMatchObject({ x: PLOT_LEFT - 1, width: 1 });
+      expect(rects[2]).toMatchObject({ x: PLOT_LEFT - 64, width: 64 });
+      expect([...scene.overlayCommands, ...scene.coveredRects]).toEqual([]);
     });
 
     it('covers the end of the plot with a rail on the right of a chart without a price axis', () => {
@@ -929,6 +927,7 @@ describe('TradingViewNative liquidation map scene', () => {
             expect.objectContaining({ height: 15, width: 50, x, y: top }),
             expect.objectContaining({ text: 'No data', x: x + 4, y: top + 11 }),
           ],
+          stripCommands: layout === 'rail' ? [] : undefined,
         });
         const [, text] = scene.plotCommands;
         expect(paintOf(text)).toEqual({ color: '#999999', opacity: 1 });

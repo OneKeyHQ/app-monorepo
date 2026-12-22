@@ -27,6 +27,7 @@ import {
   PERPS_HL_PORTFOLIO_ACTIVE_MAX_AGE_MS,
   PERPS_HL_PORTFOLIO_STALE_SERVE_MAX_AGE_MS,
 } from '@onekeyhq/shared/src/consts/perpCache';
+import { FIRST_EVM_ADDRESS_PATH } from '@onekeyhq/shared/src/engine/engineConsts';
 import {
   OneKeyLocalError,
   WatchedAccountTradeError,
@@ -1404,7 +1405,8 @@ export default class ServiceHyperliquid extends ServiceBase {
             ? prev?.hyperliquidMaxBuilderFee
             : referrerConfig?.referrerRate,
           agentTTL: referrerConfig.agentTTL ?? prev?.agentTTL,
-          referralCode: referrerConfig.referralCode || prev?.referralCode,
+          serverReferralCode:
+            referrerConfig.referralCode || prev?.serverReferralCode,
           configVersion: referrerConfig.configVersion ?? prev?.configVersion,
           hyperliquidCustomSettings:
             customSettings || prev?.hyperliquidCustomSettings,
@@ -4761,11 +4763,8 @@ export default class ServiceHyperliquid extends ServiceBase {
             );
           return cached?.reason === 'already_has_referrer';
         },
-        getReferralCode: async () => {
-          const { referralCode } =
-            await this.backgroundApi.simpleDb.perp.getPerpData();
-          return referralCode || HYPERLIQUID_REFERRAL_CODE;
-        },
+        getReferralCode: () =>
+          this.getReferrerCodeToBind({ accountId: selectedAccount.accountId }),
         setReferrerCode: async (code) => {
           if (checkSeq !== this.perpsAccountStatusCheckSeq) {
             throw createStaleReferrerBindingError();
@@ -4791,6 +4790,70 @@ export default class ServiceHyperliquid extends ServiceBase {
           captureException(error);
         },
       });
+    }
+  }
+
+  // The code the Perps account check binds for this account: an invite its
+  // wallet accepted, then the server config's code, then the OneKey default.
+  // The legacy referralCode field is never read: older builds also stored
+  // invite link codes there before the user accepted anything.
+  async getReferrerCodeToBind({
+    accountId,
+  }: {
+    accountId: string | null | undefined;
+  }): Promise<string> {
+    const inviteAddress = accountId
+      ? await this.getWalletInviteAddress({ accountId })
+      : undefined;
+    const acceptedCode = inviteAddress
+      ? await this.backgroundApi.simpleDb.referralCode.getAcceptedPerpsInviteCode(
+          { address: inviteAddress },
+        )
+      : undefined;
+    if (acceptedCode) {
+      return acceptedCode;
+    }
+    const { serverReferralCode } =
+      await this.backgroundApi.simpleDb.perp.getPerpData();
+    return serverReferralCode || HYPERLIQUID_REFERRAL_CODE;
+  }
+
+  // The address a wallet invite is bound with: the first EVM account of the
+  // account's wallet, as in the invite dialog. Unlike the local wallet id it
+  // survives removing and importing the wallet again. The wallet keeps it in
+  // firstEvmAddress even after that account is removed; older wallets without
+  // the field fall back to reading the account. Undefined when neither can be
+  // read, so no accepted invite applies.
+  private async getWalletInviteAddress({
+    accountId,
+  }: {
+    accountId: string;
+  }): Promise<string | undefined> {
+    const walletId = accountUtils.getWalletIdFromAccountId({ accountId });
+    if (
+      !accountUtils.isHdWallet({ walletId }) &&
+      !accountUtils.isHwWallet({ walletId })
+    ) {
+      return undefined;
+    }
+    try {
+      const wallet = await this.backgroundApi.serviceAccount.getWalletSafe({
+        walletId,
+      });
+      if (wallet?.firstEvmAddress) {
+        return wallet.firstEvmAddress;
+      }
+    } catch {
+      // Fall back to the account below.
+    }
+    try {
+      const account = await this.backgroundApi.serviceAccount.getAccount({
+        accountId: `${walletId}--${FIRST_EVM_ADDRESS_PATH}`,
+        networkId: getNetworkIdsMap().eth,
+      });
+      return account?.address || undefined;
+    } catch {
+      return undefined;
     }
   }
 

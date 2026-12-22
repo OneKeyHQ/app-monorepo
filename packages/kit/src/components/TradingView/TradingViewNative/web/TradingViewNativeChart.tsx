@@ -298,6 +298,17 @@ export const TradingViewNativeChart = memo(
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const compareAxisCanvasRef = useRef<HTMLCanvasElement>(null);
     const [compareAxisWidth, setCompareAxisWidth] = useState(0);
+    const stripCanvasRef = useRef<HTMLCanvasElement>(null);
+    // A liquidation map rail on the left stands before the plot, which starts
+    // at its inner edge. Also without data, so the candles stay in place.
+    const stripWidth = chartComponents.some(
+      ({ type, props }) =>
+        type === 'liquidationMap' &&
+        props.layout === 'rail' &&
+        props.side === 'left',
+    )
+      ? TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RAIL_WIDTH
+      : 0;
     const containerRef = useRef<HTMLDivElement>(null);
     const drawingRootRef = useRef<HTMLDivElement>(null);
     // In a split view the grid shows the selected chart's drawing tools at the
@@ -872,6 +883,7 @@ export const TradingViewNativeChart = memo(
           compactPriceLabels,
           showLegend,
           showPriceLegend,
+          stripCanvas: stripCanvasRef.current,
           subIndicatorPanes: scaledSubIndicatorPanes,
           syncedCrosshair: getSyncedCrosshair(),
           timeAxisFontSize,
@@ -994,7 +1006,7 @@ export const TradingViewNativeChart = memo(
                   : undefined,
                 chart: scene.layout
                   ? {
-                      left: canvasBounds.left,
+                      left: canvasBounds.left - stripWidth,
                       right: canvasBounds.right,
                       top: canvasBounds.top,
                       bottom: canvasBounds.top + scene.layout.timeAxisY,
@@ -1063,6 +1075,7 @@ export const TradingViewNativeChart = memo(
         edgeControlRef,
         getReferenceLeft,
         isToggleOver,
+        stripWidth,
         toolbarBottomInset,
         updateData,
         timeAxisAboveIndicators,
@@ -1507,7 +1520,7 @@ export const TradingViewNativeChart = memo(
         if (
           pointer &&
           canvasRect &&
-          pointer.clientX >= canvasRect.left &&
+          pointer.clientX >= canvasRect.left - stripWidth &&
           pointer.clientX < canvasRect.right &&
           pointer.clientY >= canvasRect.top &&
           pointer.clientY < canvasRect.bottom
@@ -1530,7 +1543,13 @@ export const TradingViewNativeChart = memo(
       dividerPointerListeners,
       hasLiquidationMap,
       moveLiquidationMapPointer,
+      stripWidth,
     ]);
+    // The plot's canvas takes the pointer on the strip, for the card and to pan.
+    const toPlotEvent = (event: ReactPointerEvent<HTMLCanvasElement>) =>
+      Object.create(event, {
+        currentTarget: { value: canvasRef.current },
+      }) as typeof event;
     // A liquidation map can sit on the price axis, under the axis's own
     // pointer layer: it follows the pointer there too.
     const handlePriceAxisPointerMove = useCallback(
@@ -1640,6 +1659,8 @@ export const TradingViewNativeChart = memo(
         // An order or position line that takes no press, e.g. a PnL label or
         // a pending order, is still no part of the plot.
         plotPressesRef.current[1] =
+          // Below 0 on the strip.
+          x >= 0 &&
           subIndicatorSettingsTarget === null &&
           !referenceLineRectsRef.current.some((rect) =>
             containsPoint(rect, x, y),
@@ -2355,10 +2376,32 @@ export const TradingViewNativeChart = memo(
           flex={1}
           minHeight={0}
           minWidth={0}
+          marginLeft={stripWidth}
           position="relative"
           onMouseLeave={handleChartMouseLeave}
           opacity={isSwitchingInterval ? SWITCHING_INTERVAL_OPACITY : 1}
         >
+          {stripWidth > 0 ? (
+            <canvas
+              ref={stripCanvasRef}
+              data-testid={`${testID ?? 'trading-view-native-canvas'}-strip`}
+              data-chart-axis=""
+              onPointerDown={(event) => handlePointerDown(toPlotEvent(event))}
+              onPointerMove={(event) => handlePointerMove(toPlotEvent(event))}
+              style={{
+                background:
+                  chartSettings.background.style === 'gradient'
+                    ? `linear-gradient(${chartSettings.background.colors.join()})`
+                    : background,
+                height: '100%',
+                left: -stripWidth,
+                position: 'absolute',
+                top: 0,
+                touchAction: 'none',
+                width: stripWidth,
+              }}
+            />
+          ) : null}
           <IndicatorPaneHandles
             controller={indicatorPanes}
             timeAxisAboveIndicators={timeAxisAboveIndicators}
