@@ -193,16 +193,26 @@ export const marketWatchListV2Atom = memoizee(() =>
     }),
     (get, set, arg: any) => {
       if (arg === INIT) {
+        const requestId = get(marketWatchListV2RefreshRequestIdAtom()) + 1;
+        set(marketWatchListV2RefreshRequestIdAtom(), requestId);
         void backgroundApiProxy.serviceMarketV2
           .getMarketWatchListV2()
           .then((data) => {
-            set(basicMarketWatchListV2Atom(), data);
-            set(marketV2StorageReadyAtom(), true);
+            const isCurrent =
+              get(marketWatchListV2RefreshRequestIdAtom()) === requestId;
+            if (isCurrent || !get(marketV2StorageReadyAtom())) {
+              set(basicMarketWatchListV2Atom(), data);
+              if (!get(marketV2StorageReadyAtom())) {
+                set(marketV2StorageReadyAtom(), true);
+              }
+            }
           })
           .catch((error) => {
             console.error('Failed to fetch initial watchlist data:', error);
             // Still set as ready even if failed, to avoid hanging the UI
-            set(marketV2StorageReadyAtom(), true);
+            if (!get(marketV2StorageReadyAtom())) {
+              set(marketV2StorageReadyAtom(), true);
+            }
           });
       } else {
         set(basicMarketWatchListV2Atom(), arg);
@@ -214,6 +224,13 @@ export const marketWatchListV2Atom = memoizee(() =>
 marketWatchListV2Atom().onMount = (setAtom) => {
   setAtom(INIT);
 };
+
+// Subscribing to this primitive boolean keeps marketWatchListV2Atom mounted so
+// Jotai's standard onMount(INIT) runs, without re-rendering callers on data edits.
+export const {
+  atom: marketWatchListV2MountedAtom,
+  use: useMarketWatchListV2MountedAtom,
+} = contextAtomComputed((get) => get(marketWatchListV2Atom()).isMounted);
 
 export const useMarketWatchListV2Atom = () =>
   useContextAtom(marketWatchListV2Atom());
