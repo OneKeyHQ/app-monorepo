@@ -696,3 +696,40 @@ test('A -> B -> rerun A: stale rerun detects superseded or deleted approval on l
     assert.equal(rerunAfterDelete.superseded, true);
     assert.equal(rerunAfterDelete.deleted, true);
   }));
+
+test('syncPinnedManifestPr emits diagnostic warning to stderr if temporary staging ref cleanup fails', () =>
+  withTempDir((tmpDir) => {
+    const sim = createRealGitGhSimulator(tmpDir);
+    const warnings = [];
+    const origWarn = console.warn;
+    console.warn = (...args) => {
+      warnings.push(args.join(' '));
+    };
+    try {
+      const record = makePinnedRecord({
+        manifestDigest: `sha256:${'d'.repeat(64)}`,
+        buildId: 'eas-ios-cleanup-warn',
+      });
+      const res = syncPinnedManifestPr({
+        repo: 'OneKeyHQ/app-monorepo',
+        pinnedRecord: record,
+        randomSuffix: 'deadbeef1234',
+        execFileSyncImpl: (cmd, args, opts) => {
+          if (args.includes('DELETE')) {
+            const err = new Error('gh: Internal Server Error (HTTP 500)');
+            err.stderr = 'gh: Internal Server Error (HTTP 500)';
+            throw err;
+          }
+          return sim.execFileSyncImpl(cmd, args, opts);
+        },
+      });
+      assert.equal(res.status, 'pr_created');
+      assert.equal(warnings.length, 1);
+      assert.match(
+        warnings[0],
+        /failed to delete temporary staging ref "ota-base-manifest\/tmp-v6\.9\.0-ios-deadbeef1234".*HTTP 500/,
+      );
+    } finally {
+      console.warn = origWarn;
+    }
+  }));

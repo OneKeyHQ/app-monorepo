@@ -33,6 +33,12 @@ const ALLOWED_PUSH_TO_X_WORKFLOWS = new Set([
   'dev-artifacts-dispatch.yml',
 ]);
 
+const OTA_BASE_ARCHIVE_WORKFLOW = 'release-ota-base-archive.yml';
+const OTA_BASE_ARCHIVE_ALLOWED_BRANCHES = new Set(['x', 'release/*']);
+const OTA_BASE_ARCHIVE_REQUIRED_PATHS = Object.freeze([
+  '.github/ota-base-approvals/v*.json',
+]);
+
 const DEV_SHELL_WORKFLOWS = new Map([
   ['mobile-dev-shell-android.yml', 'android'],
   ['mobile-dev-shell-ios-simulator.yml', 'ios-simulator'],
@@ -201,6 +207,68 @@ function hasQueuedDevShellRecheck(platform, document) {
           step.if === `failure() && ${miss}`)
       );
     })
+  );
+}
+
+function hasGuardedOtaBaseArchivePushTrigger(document) {
+  const push = document?.on?.push;
+  if (!push || typeof push !== 'object' || Array.isArray(push)) {
+    return false;
+  }
+  if (
+    push.tags ||
+    push['tags-ignore'] ||
+    push['branches-ignore'] ||
+    push['paths-ignore']
+  ) {
+    return false;
+  }
+  const branches = push.branches;
+  if (
+    !Array.isArray(branches) ||
+    branches.length === 0 ||
+    !branches.every((b) => OTA_BASE_ARCHIVE_ALLOWED_BRANCHES.has(b))
+  ) {
+    return false;
+  }
+  const paths = push.paths;
+  if (
+    !Array.isArray(paths) ||
+    paths.length !== OTA_BASE_ARCHIVE_REQUIRED_PATHS.length ||
+    paths.some((p, i) => p !== OTA_BASE_ARCHIVE_REQUIRED_PATHS[i])
+  ) {
+    return false;
+  }
+
+  const jobs = Object.values(document?.jobs || {});
+  if (jobs.length === 0) {
+    return false;
+  }
+  const allLinuxRunners = jobs.every(
+    (job) =>
+      typeof job?.['runs-on'] === 'string' &&
+      /^ubuntu-/u.test(job['runs-on']) &&
+      !jobUsesMacos(job),
+  );
+  if (!allLinuxRunners) {
+    return false;
+  }
+
+  const resolveTargets = document.jobs?.['resolve-targets'];
+  const archiveBase = document.jobs?.['archive-base'];
+  const protectedRefRe =
+    /github\.ref_protected[\s\S]*refs\/heads\/x[\s\S]*startsWith\(github\.ref,\s*'refs\/heads\/release\/'\)/u;
+  return Boolean(
+    resolveTargets &&
+    archiveBase &&
+    protectedRefRe.test(String(resolveTargets.if || '')) &&
+    protectedRefRe.test(String(archiveBase.if || '')) &&
+    String(archiveBase.if || '').includes(
+      "needs.resolve-targets.outputs.has_targets == 'true'",
+    ) &&
+    archiveBase.environment === 'ota-base-archive-publish' &&
+    archiveBase.concurrency?.group &&
+    document?.concurrency?.group,
   );
 }
 
@@ -389,10 +457,20 @@ function checkCiBudget(root) {
       );
     }
 
+    const isOtaBaseArchive = file === OTA_BASE_ARCHIVE_WORKFLOW;
+    const guardedOtaBaseArchivePush =
+      isOtaBaseArchive && hasGuardedOtaBaseArchivePushTrigger(doc);
+
     if (triggers.pushToX && !ALLOWED_PUSH_TO_X_WORKFLOWS.has(file)) {
-      errors.push(
-        `.github/workflows/${file}: unauthorized push-to-x trigger (allowed: ${Array.from(ALLOWED_PUSH_TO_X_WORKFLOWS).join(', ')}). Use schedule, dev-artifacts-dispatch.yml, or review budget before allowlisting.`,
-      );
+      if (isOtaBaseArchive && !guardedOtaBaseArchivePush) {
+        errors.push(
+          `.github/workflows/${file}: OTA base archive push-to-x trigger must restrict branches to x/release/*, restrict paths strictly to .github/ota-base-approvals/v*.json, run exclusively on Linux runners, and guard jobs with github.ref_protected + resolve-targets + ota-base-archive-publish`,
+        );
+      } else if (!isOtaBaseArchive) {
+        errors.push(
+          `.github/workflows/${file}: unauthorized push-to-x trigger (allowed: ${Array.from(ALLOWED_PUSH_TO_X_WORKFLOWS).join(', ')}). Use schedule, dev-artifacts-dispatch.yml, or review budget before allowlisting.`,
+        );
+      }
     }
 
     if (triggers.prToX && !ALLOWED_PR_TO_X_WORKFLOWS.has(file)) {
@@ -461,4 +539,5 @@ module.exports = {
   ALLOWED_PUSH_TO_X_WORKFLOWS,
   SNAPSHOT_PR_WORKFLOWS,
   checkCiBudget,
+  hasGuardedOtaBaseArchivePushTrigger,
 };

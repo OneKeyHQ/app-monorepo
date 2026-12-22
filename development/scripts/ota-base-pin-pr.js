@@ -631,8 +631,12 @@ function syncPinnedManifestPr({
         `repos/${expectedRepo}/git/refs/heads/${encodeURIComponent(tmpBranch)}`,
         { method: 'DELETE' },
       );
-    } catch {
-      // Best-effort cleanup of temporary staging ref
+    } catch (cleanupError) {
+      // Best-effort cleanup of temporary staging ref; emit diagnostic warning to
+      // stderr so stdout JSON remains parseable while stray refs stay observable.
+      console.warn(
+        `[ota-base-pin-pr] Warning: failed to delete temporary staging ref "${tmpBranch}" in ${expectedRepo}: ${formatExecError(cleanupError)}`,
+      );
     }
   }
 
