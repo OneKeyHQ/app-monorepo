@@ -762,10 +762,16 @@ describe('TradingViewNative shared chart scene', () => {
       crosshair = { visible: false, x: 0, y: 0 },
       lastTradedPrice?: number,
       viewport = { offset: 0, zoomScale: 1 },
+      marks: { id: string; label: 'B' | 'S'; time: number }[] = [],
     ) =>
       buildTradingViewNativeChartScene({
         candleIntervalSeconds: 3600,
         chartComponents: [
+          {
+            id: 'marks',
+            type: 'tradeMarks',
+            props: { marks: marks.map((mark) => ({ ...mark, text: '' })) },
+          },
           {
             id: 'map',
             type: 'liquidationMap',
@@ -877,6 +883,49 @@ describe('TradingViewNative shared chart scene', () => {
       expect(labelOf('97.00', 'left')).toMatchObject(beside);
       expect(labelOf('97.00', 'left')[0]).toMatchObject({ x1: 13.5 });
     });
+
+    // OK-70080, OK-70083: a total docked on the left was drawn under both.
+    it.each(['area', 'line'] as const)(
+      'moves a total with the %s off the highest price and trade marks',
+      (style) => {
+        const topOf = (side: 'left' | 'right', markedPoint?: number) => {
+          const { commands } = buildWithMap(
+            {
+              backgroundColor: '#ffffff',
+              cumulative: { longLabel: 'L', shortLabel: 'S', style },
+              guideColor: '#111111',
+              side,
+            },
+            undefined,
+            undefined,
+            101,
+            { offset: -240, zoomScale: 1 },
+            markedPoint === undefined
+              ? []
+              : [{ id: 'B', label: 'B', time: POINTS[markedPoint].t }],
+          );
+          // The text and the background move as one.
+          const [text] = commands.flatMap((command) =>
+            command.kind === 'text' && command.text === 'S $1K'
+              ? [command.y - 11]
+              : [],
+          );
+          expect(commands).toContainEqual(
+            expect.objectContaining({
+              customPaintId: 'liquidationMap:map:totalBackground',
+              y: text,
+            }),
+          );
+          return text;
+        };
+        const top = TRADING_VIEW_NATIVE_CHART_TOP_PADDING;
+        // The label of the highest price is 11 high, its middle at the top.
+        expect(topOf('left')).toBe(top + 5.5 + 3);
+        // The mark over the first candle ends at 60.34.
+        expect(topOf('left', 0)).toBeCloseTo(60.34 + 3);
+        expect(topOf('right', 0)).toBe(top + 3);
+      },
+    );
 
     it('follows the pointer given for it, over the crosshair', () => {
       const { layout } = buildWithMap();

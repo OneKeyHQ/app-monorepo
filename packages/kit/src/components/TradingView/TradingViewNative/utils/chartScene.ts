@@ -126,6 +126,7 @@ import {
   registerTradingViewNativeComparePaints,
 } from './compareScene';
 import {
+  clearTradingViewNativeLiquidationMapTotals,
   getTradingViewNativeLiquidationMapAxisInset,
   getTradingViewNativeLiquidationMapScene,
 } from './liquidationMapScene';
@@ -1597,6 +1598,8 @@ export function buildTradingViewNativeChartScene({
     startIndex: visiblePointRange.startIndex,
   });
 
+  // What is drawn over the totals of a liquidation map on the plot.
+  const liquidationMapTotalMarks: ITradingViewNativeChartSceneRect[] = [];
   const visiblePriceExtrema =
     primarySeries.priceSource === 'close'
       ? null
@@ -1628,6 +1631,7 @@ export function buildTradingViewNativeChartScene({
           4,
           priceDecimalPlaces,
         );
+        const textWidth = measureTextWidth(text, 'legend');
         const horizontalLayout =
           getTradingViewNativePriceExtremumHorizontalLayout({
             anchorX,
@@ -1635,7 +1639,7 @@ export function buildTradingViewNativeChartScene({
               ? priceAxisX + axisOverlayWidth
               : width,
             clearFromX: coveredStart && coveredStart.x + coveredStart.width,
-            textWidth: measureTextWidth(text, 'legend'),
+            textWidth,
           });
         const labelY = marketDetailLayout
           ? Math.min(
@@ -1671,6 +1675,14 @@ export function buildTradingViewNativeChartScene({
             y: labelY + LEGEND_FONT_SIZE / 2 - 1,
           },
         );
+        const labelLeft = Math.min(anchorX, horizontalLayout.textX);
+        liquidationMapTotalMarks.push({
+          height: LEGEND_FONT_SIZE,
+          width:
+            Math.max(anchorX, horizontalLayout.textX + textWidth) - labelLeft,
+          x: labelLeft,
+          y: labelY - LEGEND_FONT_SIZE / 2,
+        });
       }
     }
     commands.push({ kind: 'restore' });
@@ -2212,6 +2224,7 @@ export function buildTradingViewNativeChartScene({
   commands.push(...legendCommands);
 
   const tradeMarkTooltipCommands: ITradingViewNativeChartSceneCommand[] = [];
+  const tradeMarkRects: ITradingViewNativeChartSceneRect[] = [];
   const overlayRects: ITradingViewNativeChartSceneRect[] = [];
   appendTradingViewNativeTradeMarkCommands({
     candleIntervalSeconds,
@@ -2221,7 +2234,7 @@ export function buildTradingViewNativeChartScene({
     crosshair,
     customPaintStyles,
     getPointX,
-    markRects: referenceLineCoverRects,
+    markRects: tradeMarkRects,
     maxPrice,
     measureTextWidth,
     minPrice,
@@ -2233,6 +2246,31 @@ export function buildTradingViewNativeChartScene({
     priceSource: primarySeries.priceSource,
     tooltipCommands: tradeMarkTooltipCommands,
     tooltipRects: overlayRects,
+  });
+  referenceLineCoverRects.push(...tradeMarkRects);
+  clearTradingViewNativeLiquidationMapTotals({
+    getCandles: (left, right) => {
+      const rects: ITradingViewNativeChartSceneRect[] = [];
+      for (
+        let index = visiblePointRange.startIndex;
+        index < visiblePointRange.endIndex;
+        index += 1
+      ) {
+        const x = getPointX(index) - candleBodyWidth / 2;
+        if (x < right && x + candleBodyWidth > left) {
+          const top = getTradingViewNativePriceY(points[index].h, layout);
+          rects.push({
+            height: getTradingViewNativePriceY(points[index].l, layout) - top,
+            width: candleBodyWidth,
+            x,
+            y: top,
+          });
+        }
+      }
+      return rects;
+    },
+    marks: [...liquidationMapTotalMarks, ...tradeMarkRects],
+    totals: liquidationMap.plotTotals,
   });
 
   commands.push(

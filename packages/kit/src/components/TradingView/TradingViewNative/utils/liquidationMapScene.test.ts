@@ -2,6 +2,7 @@ import { TRADING_VIEW_NATIVE_CHART_TOP_PADDING } from '../chartConstants';
 
 import {
   TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RAIL_WIDTH,
+  clearTradingViewNativeLiquidationMapTotals,
   formatTradingViewNativeLiquidationMapUsd,
   getTradingViewNativeLiquidationMapAxisInset,
   getTradingViewNativeLiquidationMapScene,
@@ -611,6 +612,53 @@ describe('TradingViewNative liquidation map scene', () => {
         ]);
       },
     );
+
+    describe('under labels and trade marks', () => {
+      const rect = (top: number, bottom: number) => ({
+        height: bottom - top,
+        width: 20,
+        x: 0,
+        y: top,
+      });
+      // Both totals are 15 high, 3 from their end of the pane (24 to 224).
+      const clear = (
+        marks: ReturnType<typeof rect>[],
+        candles: ReturnType<typeof rect>[] = [],
+      ) => {
+        const { scene } = buildScene([
+          createMap(buckets, {
+            backgroundColor: '#ffffff',
+            cumulative,
+            guideColor: '#111111',
+            side: 'left',
+          }),
+        ]);
+        clearTradingViewNativeLiquidationMapTotals({
+          getCandles: () => candles,
+          marks,
+          totals: scene.plotTotals,
+        });
+        const [longs, shorts] = (scene.plotTotals ?? []).map(
+          (total) => total.rect.y,
+        );
+        return { longs, shorts };
+      };
+
+      it('moves a total towards the price, past the candles too', () => {
+        expect(clear([], [rect(20, 90)])).toEqual({ longs: 206, shorts: 27 });
+        const marks = [rect(24, 35), rect(210, 221)];
+        expect(clear(marks)).toEqual({ longs: 192, shorts: 38 });
+        // Each candle starts where the one before it ends.
+        const candles = [rect(20, 60), rect(58, 90), rect(180, 220)];
+        expect(clear(marks, candles)).toEqual({ longs: 162, shorts: 93 });
+      });
+
+      it('goes under the candles where they leave no room', () => {
+        expect(clear([rect(24, 35)], [rect(20, 200)]).shorts).toBe(38);
+        // Not past the other total.
+        expect(clear([rect(24, 200)]).shorts).toBe(27);
+      });
+    });
 
     it('leaves out ranges already traded through', () => {
       const { scene } = buildScene([
