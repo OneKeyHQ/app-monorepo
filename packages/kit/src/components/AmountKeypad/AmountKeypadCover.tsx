@@ -55,6 +55,11 @@ export function AmountKeypadCover({
   const zoneStyle = useAnimatedStyle(() => ({
     minHeight: progress.value * keypadHeight.value,
   }));
+  // It takes no press until the keypad is all the way down: one meant for a
+  // key still sliding away must not land on the button behind it
+  const contentStyle = useAnimatedStyle(() => ({
+    pointerEvents: progress.value > 0 ? 'none' : 'auto',
+  }));
   // Lowered or not measured yet, it isn't drawn
   const keypadStyle = useAnimatedStyle(() => ({
     opacity: progress.value > 0 && keypadHeight.value > 0 ? 1 : 0,
@@ -63,15 +68,16 @@ export function AmountKeypadCover({
 
   return (
     <Animated.View style={[styles.zone, zoneStyle]}>
-      <View
+      <Animated.View
         // Under the keypad it's out of sight: screen readers skip it too, or
         // what they press there would land on a key
         accessibilityElementsHidden={raised}
         importantForAccessibility={raised ? 'no-hide-descendants' : 'auto'}
         collapsable={platformEnv.isNativeAndroid ? false : undefined}
+        style={contentStyle}
       >
         {children}
-      </View>
+      </Animated.View>
       <View
         pointerEvents="box-none"
         collapsable={platformEnv.isNativeAndroid ? false : undefined}

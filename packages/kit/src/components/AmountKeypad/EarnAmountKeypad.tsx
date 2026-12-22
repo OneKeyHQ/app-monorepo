@@ -1,5 +1,8 @@
 import type { ComponentProps } from 'react';
 
+import { View } from 'react-native';
+
+import type { IAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import {
   AmountKeypad,
   AmountKeypadPanel,
@@ -15,6 +18,7 @@ const EARN_KEYPAD_STAGES = [25, 50, 100] as const;
  */
 export function EarnAmountKeypad({
   testIDPrefix,
+  editor,
   value,
   balance,
   tokenSymbol,
@@ -23,9 +27,11 @@ export function EarnAmountKeypad({
   ...keypadProps
 }: Pick<
   ComponentProps<typeof AmountKeypad>,
-  'editor' | 'maxDecimals' | 'onChange' | 'onReject'
+  'maxDecimals' | 'onChange' | 'onReject'
 > & {
   testIDPrefix: string;
+  // The amount's, whose blur puts the keypad away
+  editor?: Pick<IAmountEditor, 'applyKey' | 'decimalSelected' | 'blur'>;
   value: string;
   // What the percentages are a share of
   balance: string;
@@ -34,29 +40,37 @@ export function EarnAmountKeypad({
   onSelectStage: (stage: number) => void;
 }) {
   return (
-    <AmountKeypadPanel
-      compact
-      showAction={false}
-      action={null}
-      shortcuts={EARN_KEYPAD_STAGES.map((stage) => (
-        <AmountKeypadShortcut
-          key={stage}
-          compact
-          testID={`${testIDPrefix}-shortcut-${stage}`}
-          disabled={disabled || !(Number(balance) > 0)}
-          onPress={() => onSelectStage(stage)}
-        >
-          {`${stage}%`}
-        </AmountKeypadShortcut>
-      ))}
+    <View
+      // The button is hidden from VoiceOver while the keypad is over it: its
+      // "go back" gesture puts the keypad away, as Android's Back does
+      onAccessibilityEscape={editor?.blur}
+      collapsable={false}
     >
-      <AmountKeypad
-        {...keypadProps}
-        testID={`${testIDPrefix}-keypad`}
-        value={value}
-        disabled={disabled}
-        accessibilityAnnouncement={`${value || '0'} ${tokenSymbol ?? ''}`}
-      />
-    </AmountKeypadPanel>
+      <AmountKeypadPanel
+        compact
+        showAction={false}
+        action={null}
+        shortcuts={EARN_KEYPAD_STAGES.map((stage) => (
+          <AmountKeypadShortcut
+            key={stage}
+            compact
+            testID={`${testIDPrefix}-shortcut-${stage}`}
+            disabled={disabled || !(Number(balance) > 0)}
+            onPress={() => onSelectStage(stage)}
+          >
+            {`${stage}%`}
+          </AmountKeypadShortcut>
+        ))}
+      >
+        <AmountKeypad
+          {...keypadProps}
+          editor={editor}
+          testID={`${testIDPrefix}-keypad`}
+          value={value}
+          disabled={disabled}
+          accessibilityAnnouncement={`${value || '0'} ${tokenSymbol ?? ''}`}
+        />
+      </AmountKeypadPanel>
+    </View>
   );
 }

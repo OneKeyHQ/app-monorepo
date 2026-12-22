@@ -14,6 +14,20 @@ type IKeypadProps = {
   accessibilityAnnouncement: string;
 };
 let mockKeypadProps: IKeypadProps | undefined;
+let mockOnEscape: (() => void) | undefined;
+
+jest.mock('react-native', () => ({
+  View: ({
+    children,
+    onAccessibilityEscape,
+  }: {
+    children?: ReactNode;
+    onAccessibilityEscape?: () => void;
+  }) => {
+    mockOnEscape = onAccessibilityEscape;
+    return <div>{children}</div>;
+  },
+}));
 
 jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
   AmountKeypadPanel: ({
@@ -115,6 +129,16 @@ it('stops with the form', () => {
     expect((button as HTMLButtonElement).disabled).toBe(true);
   });
   expect(mockKeypadProps?.disabled).toBe(true);
+});
+
+// VoiceOver can't reach the button under the keypad (OK-70031)
+it("puts itself away on VoiceOver's go-back gesture", () => {
+  const blur = jest.fn();
+  renderKeypad({
+    editor: { applyKey: jest.fn(), decimalSelected: false, blur },
+  });
+  mockOnEscape?.();
+  expect(blur).toHaveBeenCalledTimes(1);
 });
 
 it('reads the amount out with its token', () => {

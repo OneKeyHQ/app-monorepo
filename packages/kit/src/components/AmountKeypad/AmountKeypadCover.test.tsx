@@ -7,6 +7,7 @@ import { render } from '@testing-library/react';
 import { AmountKeypadCover } from './AmountKeypadCover';
 
 const mockKeypadHeight = 320;
+const mockWithTiming = jest.fn((value: number) => value);
 
 type IMockViewProps = PropsWithChildren<{
   style?: unknown;
@@ -71,7 +72,7 @@ jest.mock('react-native-reanimated', () => {
     useReducedMotion: () => false,
     useSharedValue: (initial: unknown) =>
       React.useRef({ value: initial }).current,
-    withTiming: (value: number) => value,
+    withTiming: (value: number) => mockWithTiming(value),
   };
 });
 
@@ -101,6 +102,7 @@ describe('AmountKeypadCover', () => {
   it('leaves the block as it is without the keypad while lowered', () => {
     const { content, zone, keypad } = renderCover(false).parts();
     expect(styleOf(zone).minHeight).toBe(0);
+    expect(styleOf(content).pointerEvents).toBe('auto');
     expect(content.dataset.hiddenAndroid).toBe('auto');
     expect(content.dataset.hiddenIos).toBe('false');
     // Out of sight under the zone's edge, for touches and screen readers too
@@ -132,6 +134,20 @@ describe('AmountKeypadCover', () => {
     // Covered, a screen reader can't press through the keys
     expect(content.dataset.hiddenAndroid).toBe('no-hide-descendants');
     expect(content.dataset.hiddenIos).toBe('true');
+  });
+
+  it('lets no press through to the block while the keypad slides away', () => {
+    const view = renderCover(true);
+    mockWithTiming.mockReturnValueOnce(0.1);
+    view.rerender(cover(false));
+    view.rerender(cover(false));
+    // Almost down, its keys can still be seen over the block
+    expect(styleOf(view.parts().keypad).opacity).toBe(1);
+    expect(styleOf(view.parts().content).pointerEvents).toBe('none');
+    view.rerender(cover(true));
+    view.rerender(cover(false));
+    view.rerender(cover(false));
+    expect(styleOf(view.parts().content).pointerEvents).toBe('auto');
   });
 
   it('keeps the block mounted through both', () => {
