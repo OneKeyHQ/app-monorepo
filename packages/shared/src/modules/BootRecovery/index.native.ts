@@ -196,7 +196,9 @@ const BootRecovery = {
               generation,
               normalizedToken,
             );
-            if (!challenge) return;
+            if (typeof challenge !== 'string' || challenge.length === 0) {
+              return;
+            }
             if (
               await iosModule.ackMainUIStabilityProbe?.(
                 generation,
