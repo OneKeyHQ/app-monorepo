@@ -27,6 +27,7 @@ export enum EJotaiContextStoreNames {
   swapTokenSelector = 'swapTokenSelector',
   marketSwap = 'marketSwap',
   marketSwapReview = 'marketSwapReview',
+  earnSwapReview = 'earnSwapReview',
   marketWatchList = 'marketWatchList',
   marketWatchListV2 = 'marketWatchListV2',
   universalSearch = 'universalSearch',

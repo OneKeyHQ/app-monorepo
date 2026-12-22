@@ -173,6 +173,7 @@ jest.mock('@onekeyhq/kit/src/hooks/useSignatureConfirm', () => ({
   useSignatureConfirm: () => ({ navigationToTxConfirm: jest.fn() }),
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  useCurrencyPersistAtom: () => [{ currencyMap: {} }],
   useSettingsPersistAtom: () => [{ currencyInfo: { id: 'usd' } }],
   useTokenSelectorFilterPersistAtom: () => [{ swapShowLpTokensOnly: false }],
 }));

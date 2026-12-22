@@ -641,9 +641,15 @@ const ManagePositionPage = () => {
     ],
   );
   // One side of a position names its protocol as the token's offers modal
-  // does, with the rate in it, so the card above the button needn't
+  // does: the deposit side with the rate in it, so the card above the button
+  // needn't; the withdraw side by its name alone, as the rate and TVL pick
+  // where to deposit, not what to take out (OK-69219)
   const positionRow = positionOffer ? (
-    <EarnOfferRow offer={positionOffer} networkLogoURI={network?.logoURI} />
+    <EarnOfferRow
+      offer={positionOffer}
+      networkLogoURI={network?.logoURI}
+      showRate={side !== 'withdraw'}
+    />
   ) : undefined;
   // The better rate opens here, in this modal, with what was withdrawn: the
   // token has two offers here at least, so the window grows into the full
