@@ -22,7 +22,6 @@ const getDappRpcMethod = (request?: IJsBridgeMessagePayload) => {
 const describeRequest = (request?: IJsBridgeMessagePayload) => ({
   origin: request?.origin,
   scope: request?.scope,
-  id: (request?.data as { id?: unknown } | undefined)?.id,
   method: getDappRpcMethod(request),
 });
 

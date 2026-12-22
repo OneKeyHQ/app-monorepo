@@ -71,7 +71,6 @@ describe('DappScene leaves the payload of a request out of the log', () => {
   const described = {
     origin: 'https://app.example',
     scope: IInjectedProviderNames.nostr,
-    id: 2,
     method: 'encrypt',
   };
 

@@ -31,7 +31,10 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { check } from '@onekeyhq/shared/src/utils/assertUtils';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
-import { validateTypedSignMessageDataV3V4 } from '@onekeyhq/shared/src/utils/messageUtils';
+import {
+  typedDataToJson,
+  validateTypedSignMessageDataV3V4,
+} from '@onekeyhq/shared/src/utils/messageUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
@@ -52,12 +55,6 @@ import type {
   IJsBridgeMessagePayload,
   IJsonRpcRequest,
 } from '@onekeyfe/cross-inpage-provider-types';
-
-// The keyrings and the confirm page read typed data as a JSON string. A DApp may
-// hand it over as an object too.
-function toTypedDataJson(typedData: unknown) {
-  return typeof typedData === 'string' ? typedData : JSON.stringify(typedData);
-}
 
 function normalizeSigningAddress(address: string) {
   return hexUtils.addHexPrefix(address.toLowerCase());
@@ -773,13 +770,18 @@ class ProviderApiEthereum extends ProviderApiBase {
     // Convert to a JSON string
     let messageStr = message;
     if (typeof message === 'object') {
-      messageStr = JSON.stringify(message);
+      messageStr = typedDataToJson(message);
     }
 
     const unsignedMessage: IUnsignedMessageEth = {
       type: ethMessageType,
       message: messageStr,
-      payload: messages,
+      // The address and the data come in either order. The checks read the
+      // later versions address first.
+      payload:
+        ethMessageType === EMessageTypesEth.TYPED_DATA_V4
+          ? [signingAddress, message]
+          : messages,
     };
     if (ethMessageType === EMessageTypesEth.TYPED_DATA_V4) {
       await this._assertTypedDataForConnectedNetwork({
@@ -845,7 +847,7 @@ class ProviderApiEthereum extends ProviderApiBase {
     }
     const unsignedMessage: IUnsignedMessageEth = {
       type: EMessageTypesEth.TYPED_DATA_V3,
-      message: toTypedDataJson(messages[1]),
+      message: typedDataToJson(messages[1]),
       payload: messages,
     };
     await this._assertTypedDataForConnectedNetwork({
@@ -903,7 +905,7 @@ class ProviderApiEthereum extends ProviderApiBase {
     }
     const unsignedMessage: IUnsignedMessageEth = {
       type: EMessageTypesEth.TYPED_DATA_V4,
-      message: toTypedDataJson(messages[1]),
+      message: typedDataToJson(messages[1]),
       payload: messages,
     };
     await this._assertTypedDataForConnectedNetwork({

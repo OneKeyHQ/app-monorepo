@@ -602,8 +602,8 @@ describe('EVM signTypedData', () => {
   // A dApp may hand typed data over as an object too. The keyrings and the
   // confirm page read it as a JSON string.
   describe.each(methods)('typed data given as an object, %s', (method) => {
-    const asObject = (domain: Record<string, unknown>): unknown =>
-      JSON.parse(permit(domain));
+    const asObject = (domain: Record<string, unknown>) =>
+      JSON.parse(permit(domain)) as Record<string, unknown>;
 
     it('is refused for another chain', async () => {
       const h = setup('evm', address, 'evm--11155111');
@@ -611,18 +611,57 @@ describe('EVM signTypedData', () => {
     });
 
     it('is confirmed for the connected chain, as a JSON string', async () => {
+      const typedData = asObject({ chainId: 11_155_111 });
       const h = setup('evm', address, 'evm--11155111');
-      const { unsignedMessage } = await h.confirms(
-        method,
-        address,
-        asObject({ chainId: 11_155_111 }),
-      );
+      const { unsignedMessage } = await h.confirms(method, address, typedData);
       expect(unsignedMessage?.type).toBe(
         method === 'eth_signTypedData_v3' ? 'TYPED_DATA_V3' : 'TYPED_DATA_V4',
       );
-      expect(unsignedMessage?.message).toBe(permit({ chainId: 11_155_111 }));
+      expect(typeof unsignedMessage?.message).toBe('string');
+      expect(JSON.parse(unsignedMessage?.message as string)).toEqual(typedData);
+    });
+
+    it('is the same string whatever order the dApp built it in', async () => {
+      const typedData = asObject({ chainId: 11_155_111 });
+      const reversed = Object.fromEntries(
+        Object.entries(typedData).toReversed(),
+      );
+      const sent = await Promise.all(
+        [typedData, reversed].map((data) =>
+          setup('evm', address, 'evm--11155111').confirms(
+            method,
+            address,
+            data,
+          ),
+        ),
+      );
+      expect(sent[0].unsignedMessage?.message).toBe(
+        sent[1].unsignedMessage?.message,
+      );
     });
   });
+
+  // eth_signTypedData takes the address and the data in either order.
+  it.each([
+    ['a JSON string', permit],
+    [
+      'an object',
+      (domain: Record<string, unknown>): unknown => JSON.parse(permit(domain)),
+    ],
+  ])(
+    'checks typed data given before the address, as %s',
+    async (_form, make) => {
+      const refused = setup('evm', address, 'evm--11155111');
+      await refused.refuses('eth_signTypedData', make({ chainId: 1 }), address);
+      const confirmed = setup('evm', address, 'evm--11155111');
+      const { unsignedMessage } = await confirmed.confirms(
+        'eth_signTypedData',
+        make({ chainId: 11_155_111 }),
+        address,
+      );
+      expect(unsignedMessage?.type).toBe('TYPED_DATA_V4');
+    },
+  );
 
   it('still reads a list of fields as the first version of typed data', async () => {
     const h = setup('evm', address, 'evm--11155111');
@@ -632,10 +671,8 @@ describe('EVM signTypedData', () => {
       fields,
       address,
     );
-    expect(unsignedMessage).toMatchObject({
-      type: 'TYPED_DATA_V1',
-      message: JSON.stringify(fields),
-    });
+    expect(unsignedMessage?.type).toBe('TYPED_DATA_V1');
+    expect(JSON.parse(unsignedMessage?.message as string)).toEqual(fields);
   });
 
   it.each(methods)(
@@ -678,5 +715,22 @@ describe('Conflux signTypedData', () => {
   it('confirms typed data for the connected chain', async () => {
     const h = setup('cfx', address, 'cfx--1029');
     await h.confirms('cfx_signTypedData_v4', address, typedData(1029));
+  });
+
+  it('checks typed data given as an object, and confirms it as a JSON string', async () => {
+    const asObject = (chainId: number) =>
+      JSON.parse(typedData(chainId)) as Record<string, unknown>;
+    const refused = setup('cfx', address, 'cfx--1029');
+    await refused.refuses('cfx_signTypedData_v4', address, asObject(1));
+    const confirmed = setup('cfx', address, 'cfx--1029');
+    const { unsignedMessage } = await confirmed.confirms(
+      'cfx_signTypedData_v4',
+      address,
+      asObject(1029),
+    );
+    expect(typeof unsignedMessage?.message).toBe('string');
+    expect(JSON.parse(unsignedMessage?.message as string)).toEqual(
+      asObject(1029),
+    );
   });
 });

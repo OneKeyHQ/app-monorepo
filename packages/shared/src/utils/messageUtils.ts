@@ -13,6 +13,8 @@ import { IMPL_CFX } from '../engine/engineConsts';
 import { OneKeyError } from '../errors';
 import { OneKeyLocalError } from '../errors/errors/localError';
 
+import stringUtils from './stringUtils';
+
 /**
  * Fixes a personal sign message by ensuring it has a valid hex prefix.
  * If the message is not a valid hex-prefixed buffer input, it tries prepending '0x'.
@@ -276,6 +278,14 @@ export async function validateTypedSignMessageDataV1(
   } catch (_e) {
     throw new OneKeyLocalError(`Expected EIP712 typed data.`);
   }
+}
+
+// The keyrings and the confirm page read typed data as a JSON string. A DApp may
+// hand it over as an object too. A string is what the DApp wrote: it is kept.
+export function typedDataToJson(typedData: unknown): string {
+  return typeof typedData === 'string'
+    ? typedData
+    : stringUtils.stableStringify(typedData);
 }
 
 export async function validateTypedSignMessageDataV3V4(

@@ -15,7 +15,10 @@ import { IMPL_CFX } from '@onekeyhq/shared/src/engine/engineConsts';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
-import { validateTypedSignMessageDataV3V4 } from '@onekeyhq/shared/src/utils/messageUtils';
+import {
+  typedDataToJson,
+  validateTypedSignMessageDataV3V4,
+} from '@onekeyhq/shared/src/utils/messageUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { toBigIntHex } from '@onekeyhq/shared/src/utils/numberUtils';
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
@@ -276,7 +279,7 @@ class ProviderApiConflux extends ProviderApiBase {
       request,
       {
         type: EMessageTypesEth.TYPED_DATA_V4,
-        message: messages[1],
+        message: typedDataToJson(messages[1]),
         payload: messages,
       },
       messages[0],
