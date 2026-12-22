@@ -212,7 +212,6 @@ function appendTradingLineLabelCommands({
 
   const preferredCancelWidth = interactive && cancelable ? labelHeight : 0;
   const minimumTitleWidth = labelPadding * 2 + dragHandleWidth;
-  const minLeft = CHART_HORIZONTAL_PADDING + (label.inset ?? 0);
   // Cut short, a text can read as another one, `$4.6M` as `$4.6`: of the
   // texts a label was given, the first that fits whole is the one shown, and
   // none where no text fits. A label with a title alone keeps it, cut.
@@ -224,7 +223,7 @@ function appendTradingLineLabelCommands({
     (candidate) =>
       !label.shorterTitles ||
       measureTextWidth(candidate, labelFont) + minimumTitleWidth <=
-        maxX - minLeft,
+        maxX - CHART_HORIZONTAL_PADDING,
   );
   if (text === undefined) return;
   const preferredTitleWidth =
@@ -238,9 +237,9 @@ function appendTradingLineLabelCommands({
       ? offset
       : ((maxX - CHART_HORIZONTAL_PADDING) * offset.value) / 100;
   const left = Math.max(
-    minLeft,
+    CHART_HORIZONTAL_PADDING,
     Math.min(
-      minLeft + labelOffset,
+      CHART_HORIZONTAL_PADDING + labelOffset,
       maxX -
         preferredTitleWidth -
         preferredQuantityWidth -

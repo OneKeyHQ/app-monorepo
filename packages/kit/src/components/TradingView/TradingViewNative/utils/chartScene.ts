@@ -1615,10 +1615,6 @@ export function buildTradingViewNativeChartScene({
       ? [visiblePriceExtrema.high, visiblePriceExtrema.low]
       : [visiblePriceExtrema.high];
     const pointRadius = candleBodyWidth / 2;
-    // A rail on the left covers the start of the plot, and candles with it.
-    const coveredStart = liquidationMap.coveredRects.find(
-      (rect) => rect.x <= CHART_HORIZONTAL_PADDING,
-    );
     for (const extremum of extrema) {
       const anchorX = getPointX(extremum.index);
       const y = getTradingViewNativePriceY(extremum.price, layout);
@@ -1640,7 +1636,6 @@ export function buildTradingViewNativeChartScene({
             canvasWidth: marketDetailLayout
               ? priceAxisX + axisOverlayWidth
               : width,
-            clearFromX: coveredStart && coveredStart.x + coveredStart.width,
             textWidth,
           });
         const labelY = marketDetailLayout

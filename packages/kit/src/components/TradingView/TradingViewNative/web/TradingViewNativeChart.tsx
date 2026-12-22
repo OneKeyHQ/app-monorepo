@@ -1944,6 +1944,15 @@ export const TradingViewNativeChart = memo(
       renderWithCrosshairHidden,
     ]);
 
+    const handleStripPointerMove = (
+      event: ReactPointerEvent<HTMLCanvasElement>,
+    ) => {
+      const plotEvent = toPlotEvent(event);
+      // So that a drawing shortcut used here draws nothing.
+      drawingController.onPointerMove(plotEvent);
+      handlePointerMove(plotEvent);
+    };
+
     const finishPointerDrag = useCallback(
       (event: ReactPointerEvent<HTMLCanvasElement>) => {
         const dragState = pointerPanDragStateRef.current;
@@ -2425,12 +2434,9 @@ export const TradingViewNativeChart = memo(
               data-testid={`${testID ?? 'trading-view-native-canvas'}-strip`}
               data-chart-axis=""
               onPointerDown={(event) => handlePointerDown(toPlotEvent(event))}
-              onPointerMove={(event) => {
-                const plotEvent = toPlotEvent(event);
-                // So that a drawing shortcut used here draws nothing.
-                drawingController.onPointerMove(plotEvent);
-                handlePointerMove(plotEvent);
-              }}
+              // Also for a pointer at rest, once what lay over the strip is gone.
+              onPointerEnter={handleStripPointerMove}
+              onPointerMove={handleStripPointerMove}
               style={{
                 background:
                   chartSettings.background.style === 'gradient'
