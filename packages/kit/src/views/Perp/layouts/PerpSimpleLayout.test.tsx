@@ -96,6 +96,8 @@ const order = {
   coin: 'xyz:GOLD',
   side: 'B',
   orderType: 'Limit',
+  isPositionTpsl: false,
+  isTrigger: false,
   sz: '1',
   limitPx: '10',
 };
@@ -495,7 +497,6 @@ const mocks = {
       return <Box testID="position" onPress={onPress} />;
     },
   },
-  '../components/Simple/SimpleTwapEntry': { SimpleTwapEntry: Empty },
 };
 Object.entries(mocks).forEach(([path, exports]) =>
   jest.doMock(path, () => exports),
@@ -675,10 +676,10 @@ it('sizes the native preview from owned positions or visible orders while positi
     ordinaryOrders = [order];
     view.rerender(<PerpSimpleLayout />);
     expect(rows()).toHaveLength(1);
-    // Active TWAPs share one entry row.
+    // TWAPs do not contribute to the simple preview.
     activeTwapOrders = [twap, twap, twap];
     view.rerender(<PerpSimpleLayout />);
-    expect(rows()).toHaveLength(2);
+    expect(rows()).toHaveLength(1);
     activeTwapOrders = [];
     positionOwner = 'account-a';
     activePositions = Array.from({ length: 7 }, () => position);
@@ -805,6 +806,11 @@ it('shows the matching position leverage on open orders for the same contract', 
   try {
     const view = render(<PerpSimpleLayout />);
     fireEvent.click(view.getByTestId('perps-simple-orders-tab'));
+    expect(
+      within(view.getByTestId('perps-simple-order-ETH')).getByText(
+        ETranslations.perp_long,
+      ),
+    ).toBeTruthy();
     expect(view.getByTestId('perps-simple-order-ETH').textContent).toContain(
       '7x',
     );
@@ -1053,7 +1059,43 @@ it('batches native portfolio rows even when the pager reports a fixed window off
   }
 });
 
-it('removes a finished TWAP from home and market detail before the active snapshot changes', () => {
+it('counts only ordinary perp limits regardless of the position snapshot', () => {
+  const tp = {
+    ...order,
+    coin: 'ETH',
+    orderType: 'Take Profit Market',
+    isTrigger: true,
+    isPositionTpsl: true,
+    reduceOnly: true,
+  };
+  ordinaryOrders = [
+    tp,
+    { ...tp, oid: 2, isPositionTpsl: false },
+    { ...order, oid: 3, isTrigger: true },
+    { ...order, oid: 4, isPositionTpsl: true },
+    { ...order, oid: 5, coin: '@123' },
+    { ...order, oid: 6, orderType: 'Stop Limit' },
+  ];
+  try {
+    const view = render(<PerpSimpleLayout />);
+    expect(view.queryByTestId('perps-simple-orders-tab')).toBeNull();
+    ordinaryOrders = [...ordinaryOrders, { ...order, oid: 7 }];
+    view.rerender(<PerpSimpleLayout />);
+    expect(view.getByTestId('perps-simple-orders-tab').textContent).toBe(
+      `${ETranslations.perp_open_orders_title}1`,
+    );
+    activePositions = [];
+    view.rerender(<PerpSimpleLayout />);
+    expect(view.getByTestId('perps-simple-orders-tab').textContent).toBe(
+      `${ETranslations.perp_open_orders_title}1`,
+    );
+  } finally {
+    activePositions = [position];
+    ordinaryOrders = [order];
+  }
+});
+
+it('excludes active and finished TWAPs from both simple order tabs', () => {
   const { SimpleMarketPortfolio } = jest.requireActual<
     typeof import('../components/Simple/SimpleMarketPortfolio')
   >('../components/Simple/SimpleMarketPortfolio');
@@ -1072,9 +1114,7 @@ it('removes a finished TWAP from home and market detail before the active snapsh
       'perps-simple-market-orders-tab',
     ];
     for (const id of orderTabs) {
-      expect(view.getByTestId(id).textContent).toBe(
-        `${ETranslations.perp_open_orders_title}1`,
-      );
+      expect(view.queryByTestId(id)).toBeNull();
     }
     finishedTwapOrders = [{ ...twap, time: 2, status: { status: 'finished' } }];
     view.rerender(screens());

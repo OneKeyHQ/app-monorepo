@@ -35,6 +35,10 @@ import {
 import { PageHeader } from '@onekeyhq/components/src/layouts/Page/PageHeader';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import {
+  AutoSizeAmountInput,
+  type IAutoSizeAmountInputRef,
+} from '@onekeyhq/kit/src/components/AmountInput/AutoSizeAmountInput';
+import {
   AmountKeypadKeys,
   AmountKeypadPanel,
   AmountKeypadShortcut,
@@ -48,10 +52,6 @@ import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/h
 import { isAccountIdDeactivatedBotWallet } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
 import { showBotWalletDeactivatedWarningDialog } from '@onekeyhq/kit/src/utils/botWalletWarningDialog';
 import { validateAmountInput } from '@onekeyhq/kit/src/utils/validateAmountInput';
-import {
-  type ISendAmountAutoSizeInputRef,
-  SendAutoSizeAmountInput,
-} from '@onekeyhq/kit/src/views/Send/components/SendAutoSizeAmountInput';
 import type { IDBIndexedAccount } from '@onekeyhq/kit-bg/src/dbs/local/types';
 import { resolvePerpsDepositSelectedToken } from '@onekeyhq/kit-bg/src/services/ServiceWebviewPerp/utils/depositTokenListUtils';
 import type {
@@ -104,6 +104,7 @@ import {
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
 import usePerpDeposit from '../../../hooks/usePerpDeposit';
+import { usePerpsAmountKeypad } from '../../../hooks/usePerpsAmountKeypad';
 import { PerpsAccountSelectorProviderMirror } from '../../../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../../../PerpsProviderMirror';
 import { getPerpDepositErrorCode } from '../../../utils/perpDepositAnalytics';
@@ -414,7 +415,7 @@ function DepositWithdrawContent({
   const [desktopDepositPage, setDesktopDepositPage] = useState<
     'form' | 'selectToken'
   >('form');
-  const amountInputRef = useRef<ISendAmountAutoSizeInputRef>(null);
+  const amountInputRef = useRef<IAutoSizeAmountInputRef>(null);
   const selectedWithdrawDestination = useMemo(
     () =>
       getUsdcWithdrawDestination(withdrawDestinationId) ??
@@ -1226,50 +1227,35 @@ function DepositWithdrawContent({
   const canSwitchDepositInputUnit =
     shouldEnableDepositQuote && tokenPriceBN.gt(0);
 
+  const inputDecimals = isUsdInput ? 2 : (amountDecimals ?? 6);
   const handleAmountChange = useCallback(
     (value: string) => {
-      if (!validateAmountInput(value, isUsdInput ? 2 : amountDecimals)) {
+      if (!validateAmountInput(value, inputDecimals)) {
         return false;
       }
       setAmount(value);
       return true;
     },
-    [amountDecimals, isUsdInput, setAmount],
+    [inputDecimals, setAmount],
   );
 
-  // The keys build on the latest amount, so two taps before the next render
-  // don't both start from the same one
-  const keypadAmountRef = useRef(amount);
-  keypadAmountRef.current = amount;
-
-  // false (no tick) for a key the amount refused, which plays a warning
-  // instead, as on the other amount pages
-  const handleNativeAmountKeyPress = useCallback(
-    (key: string) => {
-      const current = keypadAmountRef.current;
-      let nextValue: string;
-      if (key === 'backspace') {
-        nextValue = current.slice(0, -1);
-      } else if (key === '.') {
-        if (current.includes('.')) return false;
-        nextValue = current ? `${current}.` : '0.';
-      } else {
-        nextValue = current === '0' ? key : `${current}${key}`;
-      }
-      if (handleAmountChange(nextValue)) {
-        keypadAmountRef.current = nextValue;
-        return true;
-      }
+  const acceptKeypadAmount = useCallback(
+    (next: string) => {
+      if (handleAmountChange(next)) return true;
       Haptics.warning();
       return false;
     },
     [handleAmountChange],
   );
-
-  const handleNativeAmountBackspaceLongPress = useCallback(() => {
-    keypadAmountRef.current = '';
-    setAmount('');
-  }, [setAmount]);
+  const amountKeypad = usePerpsAmountKeypad(
+    amount,
+    acceptKeypadAmount,
+    Boolean(shouldUseNativeAmountKeypad && canEditAmount),
+    inputDecimals,
+    selectedAction === 'deposit'
+      ? `deposit:${currentDepositTokenIdentity ?? ''}:${depositInputUnit}`
+      : selectedAction,
+  );
   const handleAmountBlur = useCallback(() => {
     if (amount && !amountBN.isNaN() && amountBN.gt(0)) {
       if (selectedAction === 'deposit' && !checkFromTokenFiatValue.value) {
@@ -2812,10 +2798,8 @@ function DepositWithdrawContent({
         // The keys take nothing while the amount can't be edited (submitting,
         // or a deposit from a watch-only account), so they look it
         disabled={!canEditAmount}
-        hasDecimal={amount.includes('.')}
         isEmpty={!amount}
-        onKeyPress={handleNativeAmountKeyPress}
-        onClear={handleNativeAmountBackspaceLongPress}
+        {...amountKeypad.keyProps}
       />
     );
     const cta = (
@@ -3233,9 +3217,10 @@ function DepositWithdrawContent({
               py="$2"
               pb={isMobile ? '$2' : '$6'}
             >
-              <SendAutoSizeAmountInput
+              <AutoSizeAmountInput
                 key={depositAmountInputKey}
                 ref={amountInputRef}
+                {...amountKeypad.inputProps}
                 value={amount}
                 onChange={handleAmountChange}
                 minHeight={amountInputMinHeight}
@@ -3321,9 +3306,10 @@ function DepositWithdrawContent({
               py="$2"
               pb={isMobile ? '$2' : '$6'}
             >
-              <SendAutoSizeAmountInput
+              <AutoSizeAmountInput
                 key="withdraw-usdc"
                 ref={amountInputRef}
+                {...amountKeypad.inputProps}
                 value={amount}
                 onChange={handleAmountChange}
                 minHeight={amountInputMinHeight}

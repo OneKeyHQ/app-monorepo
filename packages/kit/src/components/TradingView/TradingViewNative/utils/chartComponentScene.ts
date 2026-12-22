@@ -64,6 +64,8 @@ const CURRENT_PRICE_LABEL_ID = 'system.currentPriceLabel';
 interface ITradingViewNativeChartComponentCommandLayers {
   currentPriceLabelTop?: number;
   priceLabelTops: Record<string, number>;
+  /** Of the lines that reserve their price's place on the axis. */
+  reservedPriceLabelTops: number[];
   priceLabelCommands: ITradingViewNativeChartSceneCommand[];
   textLabelCommands: ITradingViewNativeChartSceneCommand[];
   hitRegions: ITradingViewNativeReferenceLineHitRegion[];
@@ -462,6 +464,7 @@ export function appendTradingViewNativeChartComponentCommands({
   const hitRegions: ITradingViewNativeReferenceLineHitRegion[] = [];
   const lineHitRegions: ITradingViewNativeReferenceLineHitRegion[] = [];
   const lineRects: ITradingViewNativeChartSceneRect[] = [];
+  const reservedPriceLabelTops: number[] = [];
   const drawingLabels = drawings.flatMap((drawing, renderIndex) => {
     const point = drawing.points[0];
     if (
@@ -622,6 +625,9 @@ export function appendTradingViewNativeChartComponentCommands({
     const canCancel = interactive && cancelable;
     const canDrag = interactive && draggable && !pending;
     const labelTop = labelTops[component.id] ?? priceLayout.labelTop;
+    if (component.props.reservesPriceLabel) {
+      reservedPriceLabelTops.push(labelTop);
+    }
     const priceLabel = formatTradingViewNativePriceTick(
       anchor.price,
       4,
@@ -900,6 +906,7 @@ export function appendTradingViewNativeChartComponentCommands({
   return {
     currentPriceLabelTop,
     priceLabelTops: labelTops,
+    reservedPriceLabelTops,
     priceLabelCommands,
     textLabelCommands,
     hitRegions: [...lineHitRegions, ...hitRegions],
