@@ -7,17 +7,21 @@ import { OneKeyLocalError } from '../errors';
 
 import {
   ESwapTwapFormError,
+  SWAP_TWAP_INTERVAL_PRESETS_SECONDS,
   applySwapTwapTerms,
-  getSwapTwapAveragePrice,
   getSwapTwapDuration,
   getSwapTwapMinPartLimit,
   getSwapTwapOrderProgress,
   getSwapTwapPriceCap,
+  getSwapTwapProgressPercent,
   getSwapTwapProtectionTier,
   getSwapTwapRetainedAllowance,
   getSwapTwapTradeAgainPrefill,
   isSwapTwapOrderEnded,
+  normalizeSwapTwapCowEventId,
   parseSwapTwapQuote,
+  parseTwapOrderToken,
+  sanitizeSwapTwapLogoUri,
   shouldListSwapTwapOrder,
   validateSwapTwapForm,
 } from './swapTwapUtils';
@@ -161,25 +165,6 @@ describe('swapTwapUtils', () => {
     ).toBeUndefined();
   });
 
-  test('average price', () => {
-    expect(
-      getSwapTwapAveragePrice({
-        executedSellAmount: '20000000000',
-        executedBuyAmount: '18080000',
-        fromDecimals: 6,
-        toDecimals: 8,
-      })?.slice(0, 10),
-    ).toBe('110619.469');
-    expect(
-      getSwapTwapAveragePrice({
-        executedSellAmount: '0',
-        executedBuyAmount: '0',
-        fromDecimals: 6,
-        toDecimals: 8,
-      }),
-    ).toBeUndefined();
-  });
-
   test('order progress', () => {
     const part = (
       index: number,
@@ -236,6 +221,14 @@ describe('swapTwapUtils', () => {
         parts: [],
       }),
     ).toMatchObject({ remainingParts: 0 });
+    expect(getSwapTwapProgressPercent(state)).toBe(50);
+    expect(
+      getSwapTwapProgressPercent({
+        ...state,
+        status: ESwapTwapOrderStatus.PARTIALLY_FILLED,
+      }),
+    ).toBe(25);
+    expect(getSwapTwapProgressPercent({ ...state, parts: [] })).toBe(25);
     expect(getSwapTwapOrderProgress(state)).toEqual({
       skippedParts: 1,
       remainingParts: 2,
@@ -635,6 +628,43 @@ describe('swapTwapUtils', () => {
     ).toBe('0');
   });
 
+  test('Trade Again keeps a legacy 5-minute schedule without offering it as a new preset', () => {
+    const token = {
+      networkId: 'evm--1',
+      contractAddress: '0xa',
+      symbol: 'USDC',
+      decimals: 6,
+    };
+    const prefill = getSwapTwapTradeAgainPrefill({
+      id: 'legacy',
+      networkId: token.networkId,
+      userAddress: '0xuser',
+      twapSalt: '0x1',
+      twapStaticInput: '0x2',
+      createTxId: '0x3',
+      createdAt: 1,
+      fromToken: token,
+      toToken: { ...token, contractAddress: '0xb', symbol: 'USDT' },
+      fromTokenAmount: '1000',
+      numberOfParts: 99,
+      timeBetweenParts: 300,
+    });
+    expect(SWAP_TWAP_INTERVAL_PRESETS_SECONDS).not.toContain(300);
+    expect(prefill).toMatchObject({
+      timeBetweenParts: 300,
+      numberOfParts: 99,
+      priceProtectionPercent: 5,
+    });
+    expect(
+      validateSwapTwapForm({
+        ...prefill,
+        fromAmount: prefill.fromTokenAmount,
+        intervalSeconds: prefill.timeBetweenParts,
+        priceProtectionConfirmed: false,
+      }),
+    ).toBe(ESwapTwapFormError.NONE);
+  });
+
   test('Trade Again prefills unsold amount and unfilled parts with min 2', () => {
     const token = {
       networkId: 'evm--1',
@@ -758,5 +788,79 @@ describe('swapTwapUtils', () => {
         everActiveOnChain: true,
       }),
     ).toBe(true);
+  });
+
+  test('normalizes CoW TWAP event IDs strictly', () => {
+    const valid = '1'.repeat(75);
+    expect(normalizeSwapTwapCowEventId(valid)).toBe(valid);
+    expect(normalizeSwapTwapCowEventId('1'.repeat(60))).toBe('1'.repeat(60));
+    expect(normalizeSwapTwapCowEventId('1'.repeat(78))).toBe('1'.repeat(78));
+    for (const invalid of [
+      undefined,
+      null,
+      123,
+      '',
+      '1'.repeat(59),
+      '1'.repeat(79),
+      '../orders/1',
+      `1${'0'.repeat(65)}a`,
+      ` ${'1'.repeat(70)}`,
+    ]) {
+      expect(normalizeSwapTwapCowEventId(invalid)).toBeUndefined();
+    }
+  });
+
+  test('allows only explicit OneKey HTTPS asset hosts for TWAP token logos', () => {
+    for (const valid of [
+      'https://uni.onekey-asset.com/static/logo/eth.png',
+      'https://uni-test.onekey-asset.com/static/logo/eth.png',
+      'https://common.onekey-asset.com/token/evm-1/0x0.png',
+      'https://asset.onekey-asset.com/token/usdc.png',
+      'https://onekey-asset.com/icon.png',
+      'https://app-assets.onekey.so/token/usdc.png',
+    ]) {
+      expect(sanitizeSwapTwapLogoUri(valid)).toBe(valid);
+    }
+
+    for (const invalid of [
+      undefined,
+      null,
+      123,
+      '',
+      'local-weth',
+      'http://uni.onekey-asset.com/eth.png',
+      'data:image/png;base64,AAAA',
+      ['javascript', 'alert(1)'].join(':'),
+      'file:///etc/passwd',
+      'https://auth.onekey.so/auth/v1/authorize?provider=google',
+      'https://onekey.so/logo.png',
+      'https://app.onekey.so/logo.png',
+      'https://onekey.243096.com/logo.png',
+      'https://devs.243096.com/logo.png',
+      'https://unknown.onekey-asset.com/icon.png',
+      'https://evil.example/track.png',
+      'https://evilonekey-asset.com/icon.png',
+      'https://uni.onekey-asset.com.evil.com/icon.png',
+      'https://uni.onekey-asset.com:8443/icon.png',
+      'https://user:pass@uni.onekey-asset.com/icon.png',
+      'https://uni.onekey-asset.com@evil.example/icon.png',
+      'https://evil.com\\uni.onekey-asset.com/icon.png',
+      'https://uni.onekey-asset.com%2fevil.com/icon.png',
+      'https://uni.onekey-asset.com/icon.png\n',
+      `https://uni.onekey-asset.com/${'a'.repeat(2100)}.png`,
+    ]) {
+      expect(sanitizeSwapTwapLogoUri(invalid)).toBeUndefined();
+    }
+
+    const parsed = parseTwapOrderToken({
+      networkId: 'evm--1',
+      contractAddress: '0x01',
+      symbol: 'WETH',
+      decimals: 18,
+      logoURI: 'https://evil.example/track.png',
+      networkLogoURI: 'https://evil.example/net.png',
+    });
+    expect(parsed?.logoURI).toBeUndefined();
+    expect(parsed?.networkLogoURI).toBeUndefined();
   });
 });
