@@ -48,6 +48,7 @@ import {
 import {
   ESwapTwapFormError,
   SWAP_TWAP_INTERVAL_PRESETS_SECONDS,
+  isTwapPartTooSmallMessage,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapProtectionTier } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import {
@@ -78,6 +79,7 @@ import {
   formatTwapCurrentRate,
   formatTwapDuration,
   getTwapDurationLabelParts,
+  getTwapMinSellPerPart,
 } from '../utils/twapDisplayUtils';
 
 import type { useTwapProtectionInput } from '../hooks/useTwapProtectionInput';
@@ -780,15 +782,12 @@ export const TwapActionSection = memo(function TwapActionSection({
       ? rawServerError
       : undefined;
 
-  const showMinSellSizeAlert =
-    hasPositiveAmount &&
-    !quoteLoading &&
-    formError === ESwapTwapFormError.PART_TOO_SMALL;
+  // The button prioritizes balance, but the notice explains the quote error.
   const showQuoteErrorAlert =
-    hasPositiveAmount &&
-    !showMinSellSizeAlert &&
-    Boolean(rawServerError) &&
-    !quoteLoading;
+    hasPositiveAmount && !quoteLoading && Boolean(rawServerError);
+  const minimum = getTwapMinSellPerPart(intl, quote);
+  const isMinSellSizeError =
+    Boolean(minimum) || isTwapPartTooSmallMessage(rawServerError);
 
   return (
     <YStack gap="$3">
@@ -801,23 +800,22 @@ export const TwapActionSection = memo(function TwapActionSection({
         </XStack>
       ) : null}
 
-      {showMinSellSizeAlert ? (
-        <Notice
-          type="warning"
-          title={intl.formatMessage({
-            id: ETranslations.swap_twap_min_sell_size__title,
-          })}
-          description={humanReadableServerError}
-        />
-      ) : null}
-
       {showQuoteErrorAlert ? (
         <Notice
-          type="critical"
+          type={isMinSellSizeError ? 'warning' : 'critical'}
           title={intl.formatMessage({
-            id: ETranslations.swap_page_provider_rate_unavailable,
+            id: isMinSellSizeError
+              ? ETranslations.swap_twap_min_sell_size__title
+              : ETranslations.swap_page_provider_rate_unavailable,
           })}
-          description={humanReadableServerError}
+          description={
+            minimum
+              ? intl.formatMessage(
+                  { id: ETranslations.swap_twap_min_sell_per_part__desc },
+                  minimum,
+                )
+              : humanReadableServerError
+          }
         />
       ) : null}
 

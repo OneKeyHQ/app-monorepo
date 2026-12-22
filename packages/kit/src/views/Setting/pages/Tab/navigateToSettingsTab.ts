@@ -1,5 +1,8 @@
 import { rootNavigationRef } from '@onekeyhq/components';
-import type { ESettingsTabNames } from '@onekeyhq/shared/src/routes';
+import type {
+  ESettingsTabNames,
+  ISettingsTabPage,
+} from '@onekeyhq/shared/src/routes';
 import {
   EModalRoutes,
   EModalSettingRoutes,
@@ -26,9 +29,13 @@ function isSettingsModalActive() {
  * tab-navigator layouts while the settings modal is mounted (same mechanism as
  * the Search-tab navigation in useSearch).
  */
-export function navigateToSettingsTabInModal(tabName: ESettingsTabNames) {
+export function navigateToSettingsTabInModal(
+  tabName: ESettingsTabNames,
+  page?: ISettingsTabPage,
+) {
   rootNavigationRef.current?.navigate(EModalSettingRoutes.SettingListModal, {
     screen: tabName,
+    ...(page ? { params: page } : null),
   });
 }
 
@@ -37,10 +44,13 @@ export function navigateToSettingsTabInModal(tabName: ESettingsTabNames) {
  * same outer route again. pushModal intentionally deduplicates by modal/screen
  * and cannot use the deeper tab parameter to switch this nested navigator.
  */
-export function tryNavigateToSettingsTabInModal(tabName: ESettingsTabNames) {
+export function tryNavigateToSettingsTabInModal(
+  tabName: ESettingsTabNames,
+  page?: ISettingsTabPage,
+) {
   if (!isSettingsModalActive()) {
     return false;
   }
-  navigateToSettingsTabInModal(tabName);
+  navigateToSettingsTabInModal(tabName, page);
   return true;
 }
