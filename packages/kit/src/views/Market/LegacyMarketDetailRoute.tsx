@@ -97,7 +97,7 @@ export default function LegacyMarketDetailRoute(
   const isError = legacyDetailResult.status === 'error';
   if (isError || !v2Route) {
     return (
-      <IOSBootRecoveryMainUIVisibilityProvider visible={isError}>
+      <IOSBootRecoveryMainUIVisibilityProvider visible={isError && !isLoading}>
         <Page>
           <Page.Header />
           <Page.Body>

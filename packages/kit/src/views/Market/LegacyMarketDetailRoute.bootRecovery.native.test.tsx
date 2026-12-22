@@ -357,4 +357,125 @@ describe('LegacyMarketDetailRoute iOS boot recovery readiness regression', () =>
       secondToken,
     );
   });
+
+  it('revokes readiness while Retry is in flight with retained error result, then restores fresh token on failure or transitions to V2 on success', async () => {
+    const iosMod = createIOSNativeModuleMock(11);
+    mockState.nativeModules = { OneKeyBootRecovery: iosMod };
+    const navigation = createFocusedNavigation();
+
+    // 1. Initial error renders Retry and reports readiness token #1.
+    mockUsePromiseResult.mockReturnValue({
+      result: { status: 'error' },
+      isLoading: false,
+      run: mockRetry,
+      setResult: jest.fn(),
+      setStopPolling: jest.fn(),
+    });
+
+    const props = {
+      route: {
+        key: 'legacy-market-detail',
+        name: 'MarketDetail',
+        params: { token: 'bitcoin' },
+      },
+      navigation,
+    } as unknown as ComponentProps<typeof LegacyMarketDetailRoute>;
+
+    const { rerender } = render(
+      <NavigationContext.Provider value={navigation as never}>
+        <LegacyMarketDetailRoute {...props} />
+      </NavigationContext.Provider>,
+    );
+    await flushMicrotasks();
+
+    expect(screen.getByTestId('legacy-market-detail-retry')).toBeTruthy();
+    expect(mockState.layoutFireCount).toBe(1);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+    const token1 = iosMod.markMainUIReadyWithToken.mock.calls[0][3];
+
+    // 2. Retry starts in flight: usePromiseResult keeps the prior error result while isLoading=true.
+    //    Readiness MUST be revoked synchronously so a stalled retry cannot mark startup healthy.
+    mockUsePromiseResult.mockReturnValue({
+      result: { status: 'error' },
+      isLoading: true,
+      run: mockRetry,
+      setResult: jest.fn(),
+      setStopPolling: jest.fn(),
+    });
+
+    rerender(
+      <NavigationContext.Provider value={navigation as never}>
+        <LegacyMarketDetailRoute {...props} />
+      </NavigationContext.Provider>,
+    );
+    await flushMicrotasks();
+
+    expect(screen.getByTestId('legacy-market-detail-retry')).toBeTruthy();
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledTimes(1);
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledWith(11, token1);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+
+    // 3. Retry fails again -> isLoading=false restores readiness with fresh token #2 (no second onLayout).
+    mockUsePromiseResult.mockReturnValue({
+      result: { status: 'error' },
+      isLoading: false,
+      run: mockRetry,
+      setResult: jest.fn(),
+      setStopPolling: jest.fn(),
+    });
+
+    rerender(
+      <NavigationContext.Provider value={navigation as never}>
+        <LegacyMarketDetailRoute {...props} />
+      </NavigationContext.Provider>,
+    );
+    await flushMicrotasks();
+
+    expect(mockState.layoutFireCount).toBe(1);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(2);
+    const token2 = iosMod.markMainUIReadyWithToken.mock.calls[1][3];
+    expect(token2).not.toBe(token1);
+
+    // 4. Second Retry starts in flight -> revokes token #2 synchronously.
+    mockUsePromiseResult.mockReturnValue({
+      result: { status: 'error' },
+      isLoading: true,
+      run: mockRetry,
+      setResult: jest.fn(),
+      setStopPolling: jest.fn(),
+    });
+
+    rerender(
+      <NavigationContext.Provider value={navigation as never}>
+        <LegacyMarketDetailRoute {...props} />
+      </NavigationContext.Provider>,
+    );
+    await flushMicrotasks();
+
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledTimes(2);
+    expect(iosMod.revokeMainUIReady).toHaveBeenLastCalledWith(11, token2);
+
+    // 5. Second Retry succeeds -> transitions to MarketDetailV2 without re-reporting error shell.
+    mockUsePromiseResult.mockReturnValue({
+      result: {
+        status: 'success',
+        data: { symbol: 'BTC' },
+        marketTokenId: 'bitcoin',
+      },
+      isLoading: false,
+      run: mockRetry,
+      setResult: jest.fn(),
+      setStopPolling: jest.fn(),
+    });
+
+    rerender(
+      <NavigationContext.Provider value={navigation as never}>
+        <LegacyMarketDetailRoute {...props} />
+      </NavigationContext.Provider>,
+    );
+    await flushMicrotasks();
+
+    expect(screen.getByTestId('market-detail-v2')).toBeTruthy();
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(2);
+  });
 });

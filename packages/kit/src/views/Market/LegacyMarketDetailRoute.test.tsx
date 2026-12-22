@@ -201,4 +201,29 @@ describe('LegacyMarketDetailRoute', () => {
     expect(lastPageReportIOSBootRecoveryReady).toBeUndefined();
     expect(lastPageBootRecoveryVisible).toBe(true);
   });
+
+  it('disables boot recovery visibility while Retry is loading with a retained error result', () => {
+    mockUsePromiseResult.mockReturnValue({
+      result: { status: 'error' },
+      isLoading: true,
+      run: mockRetry,
+      setResult: jest.fn(),
+      setStopPolling: jest.fn(),
+    });
+    const props = {
+      route: {
+        key: 'legacy-market-detail',
+        name: 'MarketDetail',
+        params: { token: 'bitcoin' },
+      },
+      navigation: {},
+    } as unknown as ComponentProps<typeof LegacyMarketDetailRoute>;
+
+    render(<LegacyMarketDetailRoute {...props} />);
+
+    expect(screen.getByTestId('legacy-market-detail-retry')).toBeTruthy();
+    expect(screen.queryByTestId('spinner')).toBeNull();
+    expect(lastPageReportIOSBootRecoveryReady).toBeUndefined();
+    expect(lastPageBootRecoveryVisible).toBe(false);
+  });
 });
