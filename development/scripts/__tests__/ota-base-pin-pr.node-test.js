@@ -3398,10 +3398,185 @@ test('aborts close, branch update, metadata PATCH, and replacement create when t
           },
           'chore: restore approval A + unrelated file for retry',
         );
+        const retryLogStart = sim.apiLog.length;
         const retried = runCaller(sim.execFileSyncImpl);
         assert.equal(retried.status, 'already_pinned_on_base');
         assert.deepEqual(retried.closedObsoletePrNumbers, [101]);
         assert.equal(sim.openPrs[0].state, 'closed');
+        assert.equal(
+          sim.apiLog.slice(retryLogStart).some((c) => c.endpoint === 'graphql'),
+          false,
+          'release-only reconciliation must not invoke canonical x GraphQL provenance',
+        );
+      }
+    }
+  }));
+
+test('validates canonical x approval (and memoizes on immutable base SHA) when a release caller updates or closes a same-build x-bound PR (5017623978)', () =>
+  withTempDir((tmpDir) => {
+    const approvalPath = '.github/ota-base-approvals/v6.9.0-ios.json';
+    const manifestPath = '.github/ota-base-manifests/v6.9.0-ios.json';
+    const makeApprovalObj = (rec, overrides = {}) => ({
+      schemaVersion: 1,
+      platform: 'ios',
+      appVersion: '6.9.0',
+      buildId: rec.buildId,
+      project: '@onekeyhq/onekey-wallet',
+      sourceCommit: rec.sourceCommit,
+      packageSha256: rec.packageSha256,
+      approvedBy: '@reviewer-alice',
+      approvedAt: '2026-12-22T00:00:00Z',
+      storeReleaseRef: `appstoreconnect://releases/${rec.buildId}`,
+      ...overrides,
+    });
+
+    const cases = [
+      { xState: 'invalid-schema', expectedError: /storeReleaseRef/i },
+      { xState: 'missing-pr', expectedError: /not merged via a pull request/i },
+      {
+        xState: 'unauthorized-reviewer',
+        expectedError: /CODEOWNERS|code owner|onBehalfOf/i,
+      },
+      { xState: 'valid', expectedError: null },
+    ];
+
+    for (const mode of ['update', 'close']) {
+      for (const { xState, expectedError } of cases) {
+        const sim = createRealGitGhSimulator(
+          path.join(tmpDir, `${mode}-${xState}`),
+        );
+        const src = sim.git(['rev-parse', 'x']);
+        const recA = makePinnedRecord({
+          manifestDigest: `sha256:${'a'.repeat(64)}`,
+          buildId: 'eas-ios-xbound-A',
+          sourceCommit: src,
+          packageSha256: '4'.repeat(64),
+        });
+        const recB = makePinnedRecord({
+          manifestDigest: `sha256:${'b'.repeat(64)}`,
+          buildId: 'eas-ios-xbound-B',
+          sourceCommit: src,
+          packageSha256: '5'.repeat(64),
+        });
+
+        // Open an x-bound PR #101 for build A via valid canonical approval on x.
+        sim.commitReviewedApprovalOnX(
+          approvalPath,
+          JSON.stringify(makeApprovalObj(recA)),
+          'chore: approve A on x',
+        );
+        const prA = syncPinnedManifestPr({
+          repo: 'OneKeyHQ/app-monorepo',
+          pinnedRecord: recA,
+          approvalRef: 'refs/heads/x',
+          approvalRecordPath: approvalPath,
+          randomSuffix: 'ddddddd11111',
+          execFileSyncImpl: sim.execFileSyncImpl,
+        });
+        assert.equal(prA.prNumber, 101);
+
+        // For close mode, x already pins B (so PR #101 is obsolete); for update, x pins nothing.
+        const targetRec = recB;
+        const extraFiles =
+          mode === 'close'
+            ? { [manifestPath]: `${JSON.stringify(targetRec, null, 2)}\n` }
+            : {};
+
+        // Put a same-build (targetRec) approval on x with the test's provenance state.
+        if (xState === 'invalid-schema') {
+          const broken = makeApprovalObj(targetRec);
+          delete broken.storeReleaseRef;
+          sim.commitReviewedApprovalOnX(
+            approvalPath,
+            JSON.stringify(broken),
+            'chore: invalid schema approval B on x',
+            { extraFiles },
+          );
+        } else if (xState === 'missing-pr') {
+          sim.commitFilesOnBranch(
+            'x',
+            {
+              ...extraFiles,
+              [approvalPath]: JSON.stringify(makeApprovalObj(targetRec)),
+            },
+            'chore: direct unreviewed push approval B on x',
+          );
+        } else if (xState === 'unauthorized-reviewer') {
+          sim.commitReviewedApprovalOnX(
+            approvalPath,
+            JSON.stringify(makeApprovalObj(targetRec)),
+            'chore: unauthorized approval B on x',
+            { extraFiles, onBehalfOfTeams: [] },
+          );
+        } else {
+          sim.commitReviewedApprovalOnX(
+            approvalPath,
+            JSON.stringify(makeApprovalObj(targetRec)),
+            'chore: valid reviewed approval B on x',
+            { extraFiles },
+          );
+        }
+
+        // Release branch also approves targetRec and invokes syncPinnedManifestPr.
+        sim.git(['branch', 'release/6.9.0', src]);
+        sim.commitFilesOnBranch(
+          'release/6.9.0',
+          { [approvalPath]: JSON.stringify(makeApprovalObj(targetRec)) },
+          'chore: approve B on release/6.9.0',
+        );
+
+        const beforeSha = sim.git([
+          'rev-parse',
+          'refs/heads/ota-base-manifest/v6.9.0-ios',
+        ]);
+        const logStart = sim.apiLog.length;
+        const runRelease = () =>
+          syncPinnedManifestPr({
+            repo: 'OneKeyHQ/app-monorepo',
+            pinnedRecord: targetRec,
+            approvalRef: 'refs/heads/release/6.9.0',
+            approvalRecordPath: approvalPath,
+            randomSuffix: 'ddddddd22222',
+            execFileSyncImpl: sim.execFileSyncImpl,
+          });
+
+        if (expectedError) {
+          assert.throws(runRelease, expectedError);
+          assert.equal(sim.openPrs[0].state, 'open');
+          assert.equal(
+            sim.git(['rev-parse', 'refs/heads/ota-base-manifest/v6.9.0-ios']),
+            beforeSha,
+          );
+          assert.equal(
+            sim.apiLog
+              .slice(logStart)
+              .some(
+                (c) =>
+                  c.method === 'PATCH' && c.endpoint.includes('/pulls/101'),
+              ),
+            false,
+            `${mode}/${xState} must not mutate or close x-bound PR #101`,
+          );
+        } else {
+          const res = runRelease();
+          if (mode === 'close') {
+            assert.equal(res.status, 'already_pinned_on_base');
+            assert.deepEqual(res.closedObsoletePrNumbers, [101]);
+            assert.equal(sim.openPrs[0].state, 'closed');
+          } else {
+            assert.equal(res.status, 'pr_updated');
+            assert.equal(res.prNumber, 101);
+          }
+          // Provenance GraphQL query must run once and memoize on pinned immutable baseRef.sha.
+          const graphqlCalls = sim.apiLog
+            .slice(logStart)
+            .filter((c) => c.endpoint === 'graphql');
+          assert.equal(
+            graphqlCalls.length,
+            1,
+            `${mode}/valid should memoize canonical x provenance on pinned base SHA`,
+          );
+        }
       }
     }
   }));

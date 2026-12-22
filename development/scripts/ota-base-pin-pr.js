@@ -451,12 +451,14 @@ function syncPinnedManifestPr({
   const baseFile = gh.getFileAtRef(expectedRepo, recordPath, baseRef.sha);
   let verifiedCanonicalOverride = null;
 
-  const verifyCanonicalApprovalAtBase = () => {
-    const canonicalCheck = checkApprovalStillCurrent({
-      ...expectedApprovalCheck,
-      ref: canonicalBaseRef,
-      checkCanonicalBase: false,
-    });
+  const verifyCanonicalApprovalAtBase = (prefetchedCanonicalCheck = null) => {
+    const canonicalCheck =
+      prefetchedCanonicalCheck ||
+      checkApprovalStillCurrent({
+        ...expectedApprovalCheck,
+        ref: canonicalBaseRef,
+        checkCanonicalBase: false,
+      });
     if (
       !canonicalCheck.current ||
       !canonicalCheck.latestApproval ||
@@ -468,6 +470,9 @@ function syncPinnedManifestPr({
       throw new Error(
         `Base branch "${normalizedBase}" moved (${baseRef.sha} -> ${canonicalCheck.branchHeadSha}) during canonical approval verification; aborting reconciliation.`,
       );
+    }
+    if (verifiedCanonicalOverride?.branchHeadSha === baseRef.sha) {
+      return verifiedCanonicalOverride;
     }
     const validApproval =
       validated.platform === 'desktop'
@@ -581,15 +586,15 @@ function syncPinnedManifestPr({
         `Unable to prove .github/CODEOWNERS team ownership at ${governingBaseSha} predates approval review submission on PR #${provenance.pullRequestNumber} (CODEOWNERS PR #${codeownersPr?.number || 'unverified'} merged=${codeownersPr?.merged_at || 'unknown'}, review submitted=${provenance?.approvalReviewSubmittedAt || 'unknown'}); refusing canonical reconciliation`,
       );
     }
-    return {
+    verifiedCanonicalOverride = {
       branchHeadSha: canonicalCheck.branchHeadSha,
       approvalCommitSha: provenance.approvalCommitSha,
     };
+    return verifiedCanonicalOverride;
   };
 
   if (resolvedApprovalRef === canonicalBaseRef) {
-    verifiedCanonicalOverride = verifyCanonicalApprovalAtBase();
-    if (!verifiedCanonicalOverride) {
+    if (!verifyCanonicalApprovalAtBase()) {
       throw new Error(
         `Unable to verify canonical ${canonicalBaseRef} approval at ${baseRef.sha}; aborting reconciliation.`,
       );
@@ -778,13 +783,20 @@ function syncPinnedManifestPr({
       if (isGhNotFoundError(error)) return;
       throw error;
     }
+    if (prApprovalRef === canonicalBaseRef && originCheck.current) {
+      if (!verifyCanonicalApprovalAtBase(originCheck)) {
+        throw new Error(
+          `Unable to verify canonical ${canonicalBaseRef} approval at ${baseRef.sha}; aborting reconciliation.`,
+        );
+      }
+      return;
+    }
     if (!originCheck.current && !originCheck.deleted) {
-      if (/^refs\/heads\/release\/.+$/.test(prApprovalRef)) {
-        const verified = verifyCanonicalApprovalAtBase();
-        if (verified) {
-          verifiedCanonicalOverride = verified;
-          return;
-        }
+      if (
+        /^refs\/heads\/release\/.+$/.test(prApprovalRef) &&
+        verifyCanonicalApprovalAtBase()
+      ) {
+        return;
       }
       throw new Error(
         `Conflicting active approvals across refs for ${recordPath}: open pin PR #${targetPr.number} is bound to ${prApprovalRef} which still approves a different build (${originCheck.reason}), while ${resolvedApprovalRef} proposes ${validated.buildId} (${validated.manifestDigest}). Align or remove the stale approval on ${prApprovalRef} or close PR #${targetPr.number} manually before retrying.`,
