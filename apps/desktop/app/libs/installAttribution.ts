@@ -4,11 +4,24 @@ import path from 'node:path';
 
 import { app } from 'electron';
 
-export const DESKTOP_INSTALL_ATTRIBUTION_FILE = 'install-attribution-v1.json';
-export const DESKTOP_MAX_INSTALL_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-export const DESKTOP_MAX_CLOCK_SKEW_MS = 60 * 60 * 1000;
+import {
+  MAX_DIRECT_INSTALL_AGE_MS,
+  MAX_DIRECT_INSTALL_CLOCK_SKEW_MS,
+  VALID_DESKTOP_DIRECT_CHANNELS,
+  createPendingDirectInstallRecord,
+  isWithinDirectInstallWindow,
+  parseDirectInstallRecord,
+} from '@onekeyhq/shared/src/modules/InstallAttribution/directInstallState';
+import type {
+  IDesktopDirectInstallChannel,
+  IDirectInstallAttributionRecord,
+} from '@onekeyhq/shared/src/modules/InstallAttribution/directInstallState';
 
-export type IDesktopDirectInstallChannel = 'win' | 'macosARM' | 'macosX86';
+export const DESKTOP_INSTALL_ATTRIBUTION_FILE = 'install-attribution-v1.json';
+export const DESKTOP_MAX_INSTALL_AGE_MS = MAX_DIRECT_INSTALL_AGE_MS;
+export const DESKTOP_MAX_CLOCK_SKEW_MS = MAX_DIRECT_INSTALL_CLOCK_SKEW_MS;
+
+export type { IDesktopDirectInstallChannel };
 
 export type IDesktopPendingInstallAttribution = {
   channel: IDesktopDirectInstallChannel;
@@ -16,29 +29,12 @@ export type IDesktopPendingInstallAttribution = {
   insertId: string;
 };
 
-type IDesktopInstallAttributionPendingRecord = {
-  schemaVersion: 1;
-  status: 'pending';
-  channel: IDesktopDirectInstallChannel;
-  installedAt: number;
-  insertId: string;
-};
-
-type IDesktopInstallAttributionSettledRecord = {
-  schemaVersion: 1;
-  status: 'reported' | 'skipped';
-};
-
 export type IDesktopInstallAttributionRecord =
-  | IDesktopInstallAttributionPendingRecord
-  | IDesktopInstallAttributionSettledRecord;
+  IDirectInstallAttributionRecord<IDesktopDirectInstallChannel>;
 
-// Strict allowlist of benign OS / Electron pre-boot entries that can exist in
-// a genuinely empty userData directory before OneKey's store.ts, logger.ts,
-// or Chromium profile initializes. Any other file or directory (such as
-// OneKey.json, OneKey-runtime-state.json, mmkv-*.json, IndexedDB, WebStorage,
-// Local Storage, Preferences, Local State, Cookies, onekey-bundle, logs,
-// sentry, etc.) proves an existing installation and settles as skipped.
+// Benign OS/Electron entries that can exist in a clean userData dir before
+// store.ts, logger.ts, or Chromium initializes profile artifacts. Any other
+// entry proves an existing installation and settles as skipped.
 export const PRE_BOOT_BENIGN_USERDATA_ENTRIES = new Set<string>([
   '.DS_Store',
   'desktop.ini',
@@ -51,41 +47,14 @@ export const PRE_BOOT_BENIGN_USERDATA_ENTRIES = new Set<string>([
   'GPUPersistentCache',
 ]);
 
-const VALID_DESKTOP_CHANNELS = new Set<IDesktopDirectInstallChannel>([
-  'win',
-  'macosARM',
-  'macosX86',
-]);
-
 type IDesktopProcessInfo = {
   platform?: NodeJS.Platform;
   arch?: string;
   mas?: boolean;
   windowsStore?: boolean;
-  env?: Record<string, string | undefined>;
+  deskChannel?: string;
+  desktopE2eMode?: string;
 };
-
-function isValidDesktopChannel(
-  value: unknown,
-): value is IDesktopDirectInstallChannel {
-  return (
-    typeof value === 'string' &&
-    VALID_DESKTOP_CHANNELS.has(value as IDesktopDirectInstallChannel)
-  );
-}
-
-function isValidInstalledAt(installedAt: number, now: number): boolean {
-  if (!Number.isFinite(installedAt) || installedAt <= 0) {
-    return false;
-  }
-  if (now - installedAt > DESKTOP_MAX_INSTALL_AGE_MS) {
-    return false;
-  }
-  if (installedAt - now > DESKTOP_MAX_CLOCK_SKEW_MS) {
-    return false;
-  }
-  return true;
-}
 
 export function resolveDesktopDirectChannel(
   proc: IDesktopProcessInfo = {
@@ -93,18 +62,19 @@ export function resolveDesktopDirectChannel(
     arch: process.arch,
     mas: Boolean((process as { mas?: boolean }).mas),
     windowsStore: Boolean((process as { windowsStore?: boolean }).windowsStore),
-    env: process.env,
+    // Use literal `process.env.*` accesses so esbuild `define` substitutes
+    // build-time values (e.g. `process.env.DESK_CHANNEL` on MS Store builds).
+    deskChannel: process.env.DESK_CHANNEL,
+    desktopE2eMode: process.env.DESKTOP_E2E_MODE,
   },
 ): IDesktopDirectInstallChannel | undefined {
-  const env: Record<string, string | undefined> = proc.env ?? {};
-  if (env.DESKTOP_E2E_MODE === 'true') {
+  if (proc.desktopE2eMode === 'true') {
     return undefined;
   }
   if (proc.platform === 'win32') {
-    if (proc.windowsStore || env.DESK_CHANNEL === 'ms-store') {
-      return undefined;
-    }
-    return 'win';
+    return proc.windowsStore || proc.deskChannel === 'ms-store'
+      ? undefined
+      : 'win';
   }
   if (proc.platform === 'darwin') {
     if (proc.mas) {
@@ -115,218 +85,43 @@ export function resolveDesktopDirectChannel(
   return undefined;
 }
 
-function parseRecord(
-  raw: string,
-): IDesktopInstallAttributionRecord | 'invalid' {
-  let parsed: unknown;
+function writeAndSyncFile(filePath: string, payload: string): void {
+  const fd = fs.openSync(filePath, 'wx', 0o600);
   try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return 'invalid';
-  }
-  if (!parsed || typeof parsed !== 'object') {
-    return 'invalid';
-  }
-  const obj = parsed as Record<string, unknown>;
-  if (obj.schemaVersion !== 1) {
-    return 'invalid';
-  }
-  if (obj.status === 'reported' || obj.status === 'skipped') {
-    return {
-      schemaVersion: 1,
-      status: obj.status,
-    };
-  }
-  if (
-    obj.status === 'pending' &&
-    isValidDesktopChannel(obj.channel) &&
-    typeof obj.installedAt === 'number' &&
-    Number.isFinite(obj.installedAt) &&
-    obj.installedAt > 0 &&
-    typeof obj.insertId === 'string' &&
-    obj.insertId.length > 0 &&
-    obj.insertId.length <= 128
-  ) {
-    return {
-      schemaVersion: 1,
-      status: 'pending',
-      channel: obj.channel,
-      installedAt: obj.installedAt,
-      insertId: obj.insertId,
-    };
-  }
-  return 'invalid';
-}
-
-function isHardLinkUnsupportedError(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException)?.code;
-  return (
-    code === 'EPERM' ||
-    code === 'ENOTSUP' ||
-    code === 'EXDEV' ||
-    code === 'EINVAL'
-  );
-}
-
-/**
- * Atomically claims `filePath` only if it does not already exist.
- * Uses temp-file + fsync + hard-link (`fs.linkSync`) so two concurrent cold
- * Electron processes racing before `app.requestSingleInstanceLock()` cannot
- * overwrite each other's initial pending record or insertId.
- * Falls back to `O_CREAT | O_EXCL` (`wx`) only on filesystems without hard links.
- */
-function claimInitialRecordAtomically(
-  filePath: string,
-  record: IDesktopInstallAttributionRecord,
-): 'created' | 'exists' {
-  const dir = path.dirname(filePath);
-  fs.mkdirSync(dir, { recursive: true });
-  const tempPath = `${filePath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
-  const payload = `${JSON.stringify(record)}\n`;
-  let fd: number | undefined;
-  let linkUnsupported = false;
-  try {
-    fd = fs.openSync(tempPath, 'wx', 0o600);
     fs.writeFileSync(fd, payload, 'utf8');
     fs.fsyncSync(fd);
+  } finally {
     fs.closeSync(fd);
-    fd = undefined;
+  }
+}
+
+function writeRecordFile(
+  filePath: string,
+  record: IDesktopInstallAttributionRecord,
+  exclusive: boolean,
+): 'written' | 'exists' {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const payload = `${JSON.stringify(record)}\n`;
+  if (exclusive) {
     try {
-      fs.linkSync(tempPath, filePath);
-      return 'created';
+      writeAndSyncFile(filePath, payload);
+      return 'written';
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException)?.code;
-      if (code === 'EEXIST') {
+      if ((error as NodeJS.ErrnoException)?.code === 'EEXIST') {
         return 'exists';
       }
-      if (!isHardLinkUnsupportedError(error)) {
-        throw error;
-      }
-      linkUnsupported = true;
-    }
-  } finally {
-    if (fd !== undefined) {
-      try {
-        fs.closeSync(fd);
-      } catch {
-        // ignore close error on cleanup
-      }
-    }
-    try {
-      if (fs.existsSync(tempPath)) {
-        fs.unlinkSync(tempPath);
-      }
-    } catch {
-      // ignore temp cleanup error
+      fs.rmSync(filePath, { force: true });
+      throw error;
     }
   }
-
-  if (!linkUnsupported) {
-    return 'exists';
-  }
-
-  let directFd: number | undefined;
-  let createdDirect = false;
-  try {
-    directFd = fs.openSync(filePath, 'wx', 0o600);
-    createdDirect = true;
-    fs.writeFileSync(directFd, payload, 'utf8');
-    fs.fsyncSync(directFd);
-    fs.closeSync(directFd);
-    directFd = undefined;
-    return 'created';
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException)?.code;
-    if (directFd !== undefined) {
-      try {
-        fs.closeSync(directFd);
-      } catch {
-        // ignore close error on cleanup
-      }
-    }
-    if (!createdDirect && code === 'EEXIST') {
-      return 'exists';
-    }
-    if (createdDirect) {
-      try {
-        fs.unlinkSync(filePath);
-      } catch {
-        // ignore partial direct file cleanup error
-      }
-    }
-    throw error;
-  }
-}
-
-function writeRecordAtomically(
-  filePath: string,
-  record: IDesktopInstallAttributionRecord,
-): void {
-  const dir = path.dirname(filePath);
-  fs.mkdirSync(dir, { recursive: true });
   const tempPath = `${filePath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
-  const payload = `${JSON.stringify(record)}\n`;
-  let fd: number | undefined;
   try {
-    fd = fs.openSync(tempPath, 'wx', 0o600);
-    fs.writeFileSync(fd, payload, 'utf8');
-    fs.fsyncSync(fd);
-    fs.closeSync(fd);
-    fd = undefined;
+    writeAndSyncFile(tempPath, payload);
     fs.renameSync(tempPath, filePath);
+    return 'written';
   } catch (error) {
-    if (fd !== undefined) {
-      try {
-        fs.closeSync(fd);
-      } catch {
-        // ignore close error on cleanup
-      }
-    }
-    try {
-      if (fs.existsSync(tempPath)) {
-        fs.unlinkSync(tempPath);
-      }
-    } catch {
-      // ignore temp cleanup error
-    }
+    fs.rmSync(tempPath, { force: true });
     throw error;
-  }
-}
-
-function overwriteRecordInPlace(
-  filePath: string,
-  record: IDesktopInstallAttributionRecord,
-): void {
-  const payload = `${JSON.stringify(record)}\n`;
-  const bytes = Buffer.from(payload, 'utf8');
-  let fd: number | undefined;
-  try {
-    try {
-      fd = fs.openSync(filePath, 'r+');
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException)?.code;
-      if (code === 'EACCES' || code === 'EPERM') {
-        fs.chmodSync(filePath, 0o600);
-        fd = fs.openSync(filePath, 'r+');
-      } else if (code === 'ENOENT') {
-        fd = fs.openSync(filePath, 'w', 0o600);
-      } else {
-        throw error;
-      }
-    }
-    fs.writeSync(fd, bytes, 0, bytes.length, 0);
-    fs.ftruncateSync(fd, bytes.length);
-    fs.fsyncSync(fd);
-    fs.closeSync(fd);
-    fd = undefined;
-  } finally {
-    if (fd !== undefined) {
-      try {
-        fs.closeSync(fd);
-      } catch {
-        // ignore close error on cleanup
-      }
-    }
   }
 }
 
@@ -338,11 +133,11 @@ export type IDesktopInstallAttributionManagerOptions = {
   generateId?: () => string;
 };
 
-type IInternalState =
-  | { kind: 'uninitialized' }
-  | { kind: 'disabled' }
-  | { kind: 'failed_closed' }
-  | { kind: 'ready'; record: IDesktopInstallAttributionRecord };
+type IManagerState =
+  | 'uninitialized'
+  | 'disabled'
+  | 'failed_closed'
+  | IDesktopInstallAttributionRecord;
 
 export class DesktopInstallAttributionManager {
   private readonly userDataDir: string;
@@ -357,7 +152,7 @@ export class DesktopInstallAttributionManager {
 
   private readonly generateId: () => string;
 
-  private state: IInternalState = { kind: 'uninitialized' };
+  private state: IManagerState = 'uninitialized';
 
   constructor(options: IDesktopInstallAttributionManagerOptions) {
     this.userDataDir = options.userDataDir;
@@ -373,55 +168,39 @@ export class DesktopInstallAttributionManager {
 
   private persistRecord(record: IDesktopInstallAttributionRecord): boolean {
     try {
-      writeRecordAtomically(this.filePath, record);
-      this.state = { kind: 'ready', record };
+      writeRecordFile(this.filePath, record, false);
+      this.state = record;
       return true;
     } catch {
-      this.state = { kind: 'failed_closed' };
+      this.state = 'failed_closed';
       return false;
     }
   }
 
-  private loadExistingRecordFromDisk(): void {
-    let rawExisting: string;
+  private adoptExistingRecord(): void {
+    let raw: string;
     try {
-      rawExisting = fs.readFileSync(this.filePath, 'utf8');
+      raw = fs.readFileSync(this.filePath, 'utf8');
     } catch {
-      this.state = { kind: 'failed_closed' };
+      this.state = 'failed_closed';
       return;
     }
-    const parsed = parseRecord(rawExisting);
+    const parsed = parseDirectInstallRecord(raw, {
+      allowedChannels: VALID_DESKTOP_DIRECT_CHANNELS,
+    });
     if (parsed === 'invalid') {
-      // Fail closed on corrupted or future-schema state without overwriting.
-      this.state = { kind: 'failed_closed' };
+      // Fail closed on corrupted, incomplete, or future-schema records.
+      this.state = 'failed_closed';
       return;
     }
     if (
       parsed.status === 'pending' &&
-      !isValidInstalledAt(parsed.installedAt, this.now())
+      !isWithinDirectInstallWindow(parsed.installedAt, this.now())
     ) {
       this.persistRecord({ schemaVersion: 1, status: 'skipped' });
       return;
     }
-    this.state = { kind: 'ready', record: parsed };
-  }
-
-  private claimOrAdoptInitialRecord(
-    record: IDesktopInstallAttributionRecord,
-  ): void {
-    let outcome: 'created' | 'exists';
-    try {
-      outcome = claimInitialRecordAtomically(this.filePath, record);
-    } catch {
-      this.state = { kind: 'failed_closed' };
-      return;
-    }
-    if (outcome === 'created') {
-      this.state = { kind: 'ready', record };
-      return;
-    }
-    // Another cold process won the atomic initial claim; adopt its exact record.
-    this.loadExistingRecordFromDisk();
+    this.state = parsed;
   }
 
   private detectExistingUserData(): 'clean' | 'existing' | 'uncertain' {
@@ -429,18 +208,16 @@ export class DesktopInstallAttributionManager {
     try {
       entries = fs.readdirSync(this.userDataDir);
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException)?.code;
-      if (code === 'ENOENT') {
-        return 'clean';
-      }
-      return 'uncertain';
+      return (error as NodeJS.ErrnoException)?.code === 'ENOENT'
+        ? 'clean'
+        : 'uncertain';
     }
     const tempPrefix = `${DESKTOP_INSTALL_ATTRIBUTION_FILE}.`;
     for (const entry of entries) {
-      const isAttributionFile =
+      const ignored =
         entry === DESKTOP_INSTALL_ATTRIBUTION_FILE ||
         entry.startsWith(tempPrefix);
-      if (!isAttributionFile && !PRE_BOOT_BENIGN_USERDATA_ENTRIES.has(entry)) {
+      if (!ignored && !PRE_BOOT_BENIGN_USERDATA_ENTRIES.has(entry)) {
         return 'existing';
       }
     }
@@ -448,227 +225,148 @@ export class DesktopInstallAttributionManager {
   }
 
   /**
-   * Must run synchronously during early Main bootstrap BEFORE store.ts,
-   * logger.ts, or Chromium creates or modifies any files in userData.
+   * Runs synchronously during early Main bootstrap before store.ts, logger.ts,
+   * or Chromium creates or modifies userData artifacts.
    */
   public initializeAtPreBoot(): void {
-    if (this.state.kind !== 'uninitialized') {
+    if (this.state !== 'uninitialized') {
       return;
     }
     if (!this.isPackaged || !this.channel || !this.userDataDir) {
-      this.state = { kind: 'disabled' };
+      this.state = 'disabled';
       return;
     }
-
-    let rawExisting: string | undefined;
-    try {
-      rawExisting = fs.readFileSync(this.filePath, 'utf8');
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException)?.code;
-      if (code !== 'ENOENT') {
-        this.state = { kind: 'failed_closed' };
-        return;
-      }
-    }
-
-    if (rawExisting !== undefined) {
-      const parsed = parseRecord(rawExisting);
-      if (parsed === 'invalid') {
-        // Fail closed on corrupted or future-schema state without overwriting.
-        this.state = { kind: 'failed_closed' };
-        return;
-      }
-      if (
-        parsed.status === 'pending' &&
-        !isValidInstalledAt(parsed.installedAt, this.now())
-      ) {
-        this.persistRecord({ schemaVersion: 1, status: 'skipped' });
-        return;
-      }
-      this.state = { kind: 'ready', record: parsed };
+    if (fs.existsSync(this.filePath)) {
+      this.adoptExistingRecord();
       return;
     }
 
     const migrationEvidence = this.detectExistingUserData();
     if (migrationEvidence === 'uncertain') {
-      this.state = { kind: 'failed_closed' };
-      return;
-    }
-    if (migrationEvidence === 'existing') {
-      this.claimOrAdoptInitialRecord({ schemaVersion: 1, status: 'skipped' });
+      this.state = 'failed_closed';
       return;
     }
 
     const installedAt = this.now();
-    if (!isValidInstalledAt(installedAt, installedAt)) {
-      this.state = { kind: 'failed_closed' };
+    const initialRecord: IDesktopInstallAttributionRecord =
+      migrationEvidence === 'existing'
+        ? { schemaVersion: 1, status: 'skipped' }
+        : createPendingDirectInstallRecord({
+            channel: this.channel,
+            installedAt,
+            id: this.generateId(),
+          });
+
+    if (
+      initialRecord.status === 'pending' &&
+      !isWithinDirectInstallWindow(installedAt, installedAt)
+    ) {
+      this.state = 'failed_closed';
       return;
     }
-    this.claimOrAdoptInitialRecord({
-      schemaVersion: 1,
-      status: 'pending',
-      channel: this.channel,
-      installedAt,
-      insertId: `direct_install:${this.generateId()}`,
-    });
+
+    try {
+      const outcome = writeRecordFile(this.filePath, initialRecord, true);
+      if (outcome === 'written') {
+        this.state = initialRecord;
+      } else {
+        this.adoptExistingRecord();
+      }
+    } catch {
+      this.state = 'failed_closed';
+    }
   }
 
   public getPendingAttribution(): IDesktopPendingInstallAttribution | null {
-    if (this.state.kind !== 'ready') {
+    if (typeof this.state === 'string' || this.state.status !== 'pending') {
       return null;
     }
-    const { record } = this.state;
-    if (record.status !== 'pending') {
-      return null;
-    }
-    if (!isValidInstalledAt(record.installedAt, this.now())) {
+    if (!isWithinDirectInstallWindow(this.state.installedAt, this.now())) {
       this.persistRecord({ schemaVersion: 1, status: 'skipped' });
       return null;
     }
     return {
-      channel: record.channel,
-      installedAt: record.installedAt,
-      insertId: record.insertId,
+      channel: this.state.channel,
+      installedAt: this.state.installedAt,
+      insertId: this.state.insertId,
     };
   }
 
   public markAttributionDelivered(insertId: string): boolean {
-    if (
-      typeof insertId !== 'string' ||
-      insertId.length === 0 ||
-      insertId.length > 128
-    ) {
+    if (typeof this.state === 'string' || !insertId || insertId.length > 128) {
       return false;
     }
-    if (this.state.kind !== 'ready') {
-      return false;
-    }
-    const { record } = this.state;
-    if (record.status === 'reported') {
+    if (this.state.status === 'reported') {
       return true;
     }
-    if (record.status !== 'pending' || record.insertId !== insertId) {
+    if (this.state.status !== 'pending' || this.state.insertId !== insertId) {
       return false;
     }
     return this.persistRecord({ schemaVersion: 1, status: 'reported' });
   }
 
   /**
-   * Clears any pending insertId/installedAt and persists only non-identifying
-   * `{ schemaVersion: 1, status: 'skipped' }` so Reset App is never counted as
-   * a fresh install while retaining zero identifiers across resets.
-   *
-   * Never retains a prior pending insertId in memory if disk writes fail, and
-   * never throws so wallet reset semantics are preserved.
+   * Immediately clears in-memory pending state before I/O so no prior insertId
+   * can be retained or sent, persists non-identifying `skipped` without
+   * throwing (preserving wallet reset semantics), and relies on verified reset
+   * suppression in renderer storage if disk persistence fails across restart.
    */
   public markReset(): boolean {
-    if (this.state.kind === 'disabled') {
+    if (
+      this.state === 'disabled' ||
+      !this.isPackaged ||
+      !this.channel ||
+      !this.userDataDir
+    ) {
+      this.state = 'disabled';
       return false;
     }
-    if (!this.isPackaged || !this.channel || !this.userDataDir) {
-      this.state = { kind: 'disabled' };
-      return false;
-    }
-    // Fail closed in memory immediately before any I/O so this process can
-    // never retain or later transmit a prior pending insertId.
-    this.state = { kind: 'failed_closed' };
-
-    const skippedRecord: IDesktopInstallAttributionSettledRecord = {
-      schemaVersion: 1,
-      status: 'skipped',
-    };
-    if (this.persistRecord(skippedRecord)) {
-      return true;
-    }
-
-    // Fallback 1: in-place overwrite with the smaller skipped payload (works
-    // even when temp-file creation in userData fails due to dir perms/quota).
-    try {
-      overwriteRecordInPlace(this.filePath, skippedRecord);
-      this.state = { kind: 'ready', record: skippedRecord };
-      return true;
-    } catch {
-      // continue to conditional unlink fallback
-    }
-
-    // Fallback 2: if other existing userData files are present (normal during
-    // Reset App), removing the stale pending file prevents the old insertId
-    // from being re-read on next boot while next boot still classifies as
-    // existing ('skipped'). Never unlink when userData appears clean.
-    if (this.detectExistingUserData() === 'existing') {
-      try {
-        fs.unlinkSync(this.filePath);
-        return true;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
-          return true;
-        }
-      }
-    }
-
-    this.state = { kind: 'failed_closed' };
-    return false;
+    this.state = 'failed_closed';
+    return this.persistRecord({ schemaVersion: 1, status: 'skipped' });
   }
 }
 
 let singleton: DesktopInstallAttributionManager | undefined;
 
-export function initDesktopInstallAttribution(): void {
-  if (singleton) {
-    return;
-  }
-  const isPackaged = Boolean(app?.isPackaged);
-  const channel = resolveDesktopDirectChannel();
+function getRuntimeManagerOptions(): IDesktopInstallAttributionManagerOptions {
   let userDataDir = '';
   try {
     userDataDir = app?.getPath?.('userData') || '';
   } catch {
     userDataDir = '';
   }
-  singleton = new DesktopInstallAttributionManager({
+  return {
     userDataDir,
-    channel,
-    isPackaged,
-  });
+    channel: resolveDesktopDirectChannel(),
+    isPackaged: Boolean(app?.isPackaged),
+  };
+}
+
+export function initDesktopInstallAttribution(): void {
+  if (singleton) {
+    return;
+  }
+  singleton = new DesktopInstallAttributionManager(getRuntimeManagerOptions());
   singleton.initializeAtPreBoot();
 }
 
 export function getDesktopPendingInstallAttribution(): IDesktopPendingInstallAttribution | null {
-  // Never lazily classify an absent marker as fresh after Main boot has
-  // already initialized store.ts / Chromium userData.
-  if (!singleton) {
-    return null;
-  }
-  return singleton.getPendingAttribution();
+  return singleton?.getPendingAttribution() ?? null;
 }
 
 export function markDesktopInstallAttributionDelivered(
   insertId: string,
 ): boolean {
-  if (!singleton) {
-    return false;
-  }
-  return singleton.markAttributionDelivered(insertId);
+  return singleton?.markAttributionDelivered(insertId) ?? false;
 }
 
 export function markDesktopInstallAttributionReset(): boolean {
   if (!singleton) {
-    const isPackaged = Boolean(app?.isPackaged);
-    const channel = resolveDesktopDirectChannel();
-    let userDataDir = '';
-    try {
-      userDataDir = app?.getPath?.('userData') || '';
-    } catch {
-      userDataDir = '';
-    }
-    if (!isPackaged || !channel || !userDataDir) {
+    const options = getRuntimeManagerOptions();
+    if (!options.isPackaged || !options.channel || !options.userDataDir) {
       return false;
     }
-    singleton = new DesktopInstallAttributionManager({
-      userDataDir,
-      channel,
-      isPackaged,
-    });
+    singleton = new DesktopInstallAttributionManager(options);
   }
   return singleton.markReset();
 }

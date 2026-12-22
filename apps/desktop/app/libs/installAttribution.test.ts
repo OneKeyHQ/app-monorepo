@@ -33,7 +33,6 @@ describe('resolveDesktopDirectChannel', () => {
       resolveDesktopDirectChannel({
         platform: 'win32',
         arch: 'x64',
-        env: {},
       }),
     ).toBe('win');
     expect(
@@ -41,7 +40,6 @@ describe('resolveDesktopDirectChannel', () => {
         platform: 'darwin',
         arch: 'arm64',
         mas: false,
-        env: {},
       }),
     ).toBe('macosARM');
     expect(
@@ -49,7 +47,6 @@ describe('resolveDesktopDirectChannel', () => {
         platform: 'darwin',
         arch: 'x64',
         mas: false,
-        env: {},
       }),
     ).toBe('macosX86');
   });
@@ -60,7 +57,6 @@ describe('resolveDesktopDirectChannel', () => {
         platform: 'darwin',
         arch: 'arm64',
         mas: true,
-        env: {},
       }),
     ).toBeUndefined();
     expect(
@@ -68,28 +64,26 @@ describe('resolveDesktopDirectChannel', () => {
         platform: 'win32',
         arch: 'x64',
         windowsStore: true,
-        env: {},
       }),
     ).toBeUndefined();
     expect(
       resolveDesktopDirectChannel({
         platform: 'win32',
         arch: 'x64',
-        env: { DESK_CHANNEL: 'ms-store' },
+        deskChannel: 'ms-store',
       }),
     ).toBeUndefined();
     expect(
       resolveDesktopDirectChannel({
         platform: 'linux',
         arch: 'x64',
-        env: {},
       }),
     ).toBeUndefined();
     expect(
       resolveDesktopDirectChannel({
         platform: 'darwin',
         arch: 'arm64',
-        env: { DESKTOP_E2E_MODE: 'true' },
+        desktopE2eMode: 'true',
       }),
     ).toBeUndefined();
   });
@@ -383,11 +377,11 @@ describe('DesktopInstallAttributionManager', () => {
     }
   });
 
-  it('atomically claims initial state across two racing cold processes without overwriting insertId', () => {
+  it('atomically claims initial state across two racing cold processes via wx and fails closed on incomplete records', () => {
     const userDataDir = createDir();
     const markerPath = path.join(userDataDir, DESKTOP_INSTALL_ATTRIBUTION_FILE);
 
-    // Sibling temp file from another cold process must not be misclassified as existing userData.
+    // Sibling temp file from another process must not be misclassified as existing userData.
     fs.writeFileSync(
       path.join(
         userDataDir,
@@ -412,28 +406,27 @@ describe('DesktopInstallAttributionManager', () => {
       generateId: () => 'loser-uuid',
     });
 
-    // Simulate exact pre-single-instance-lock race: managerLoser completes its
-    // directory scan while userData is still clean, and right before it links
-    // its temp file into place, managerWinner finishes its atomic claim first.
-    const realLinkSync = fs.linkSync.bind(fs);
+    // Simulate pre-single-instance-lock race: managerLoser scans clean userData,
+    // and right before its exclusive wx open runs, managerWinner claims the file.
+    const realOpenSync = fs.openSync.bind(fs);
     let racedOnce = false;
-    const linkSpy = jest
-      .spyOn(fs, 'linkSync')
-      .mockImplementation((existingPath, newPath) => {
-        if (!racedOnce && String(newPath) === markerPath) {
+    const openSpy = jest
+      .spyOn(fs, 'openSync')
+      .mockImplementation((targetPath, flags, mode) => {
+        if (!racedOnce && String(targetPath) === markerPath && flags === 'wx') {
           racedOnce = true;
           managerWinner.initializeAtPreBoot();
         }
-        return realLinkSync(existingPath, newPath);
+        return realOpenSync(targetPath, flags, mode);
       });
 
     try {
       managerLoser.initializeAtPreBoot();
     } finally {
-      linkSpy.mockRestore();
+      openSpy.mockRestore();
     }
 
-    // Both processes MUST observe the exact same single winning insertId and timestamp.
+    // Both processes observe the exact same single winning insertId and timestamp.
     expect(managerWinner.getPendingAttribution()).toEqual({
       channel: 'macosARM',
       installedAt: installedAtWinner,
@@ -452,188 +445,62 @@ describe('DesktopInstallAttributionManager', () => {
     expect(persisted.insertId).toBe('direct_install:winner-uuid');
     expect(persisted.installedAt).toBe(installedAtWinner);
 
-    // No leftover temp file from managerLoser.
-    const leftoverTempFiles = fs
-      .readdirSync(userDataDir)
-      .filter(
-        (entry) => entry.includes(`.${process.pid}.`) && entry.endsWith('.tmp'),
-      );
-    expect(leftoverTempFiles).toEqual([]);
-  });
-
-  it('falls back to O_CREAT|O_EXCL when hard links are unsupported and still adopts winning record on EEXIST', () => {
-    const userDataDir = createDir();
-    const enotsupError = Object.assign(new Error('not supported'), {
-      code: 'ENOTSUP',
+    // If a racing process observes a partially written file on EEXIST, it fails closed without overwriting.
+    const partialDir = createDir();
+    const partialMarker = path.join(
+      partialDir,
+      DESKTOP_INSTALL_ATTRIBUTION_FILE,
+    );
+    const partialManager = new DesktopInstallAttributionManager({
+      userDataDir: partialDir,
+      channel: 'win',
+      now: () => installedAtLoser,
+      generateId: () => 'partial-loser',
     });
-    const linkSpy = jest.spyOn(fs, 'linkSync').mockImplementation(() => {
-      throw enotsupError;
-    });
-
+    const openSpy2 = jest
+      .spyOn(fs, 'openSync')
+      .mockImplementation((targetPath, flags, mode) => {
+        if (String(targetPath) === partialMarker && flags === 'wx') {
+          fs.writeFileSync(partialMarker, '{"schemaVersion":1,"status":"pen');
+          throw Object.assign(new Error('EEXIST'), { code: 'EEXIST' });
+        }
+        return realOpenSync(targetPath, flags, mode);
+      });
     try {
-      const m1 = new DesktopInstallAttributionManager({
-        userDataDir,
-        channel: 'win',
-        now: () => 1_760_000_000_000,
-        generateId: () => 'wx-winner',
-      });
-      m1.initializeAtPreBoot();
-      expect(m1.getPendingAttribution()?.insertId).toBe(
-        'direct_install:wx-winner',
-      );
-
-      // A racing second manager that somehow missed initial read still hits EEXIST on openSync('wx').
-      const m2 = new DesktopInstallAttributionManager({
-        userDataDir,
-        channel: 'win',
-        now: () => 1_760_000_001_000,
-        generateId: () => 'wx-loser',
-      });
-      const realReadFileSync = fs.readFileSync.bind(fs);
-      let fakedInitialMiss = false;
-      const readSpy = jest
-        .spyOn(fs, 'readFileSync')
-        .mockImplementation((filePath, options) => {
-          if (
-            !fakedInitialMiss &&
-            String(filePath).endsWith(DESKTOP_INSTALL_ATTRIBUTION_FILE)
-          ) {
-            fakedInitialMiss = true;
-            throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
-          }
-          return realReadFileSync(filePath, options as BufferEncoding);
-        });
-      try {
-        m2.initializeAtPreBoot();
-      } finally {
-        readSpy.mockRestore();
-      }
-
-      expect(m2.getPendingAttribution()?.insertId).toBe(
-        'direct_install:wx-winner',
-      );
+      partialManager.initializeAtPreBoot();
     } finally {
-      linkSpy.mockRestore();
+      openSpy2.mockRestore();
     }
+    expect(partialManager.getPendingAttribution()).toBeNull();
+    expect(fs.readFileSync(partialMarker, 'utf8')).toBe(
+      '{"schemaVersion":1,"status":"pen',
+    );
   });
 
-  it('falls back to in-place overwrite when atomic rename fails during markReset and strips pending insertId', () => {
+  it('clears in-memory pending insertId immediately and does not throw when markReset disk persistence fails', () => {
     const userDataDir = createDir();
-    const markerPath = path.join(userDataDir, DESKTOP_INSTALL_ATTRIBUTION_FILE);
     const manager = new DesktopInstallAttributionManager({
       userDataDir,
       channel: 'macosARM',
       now: () => 1_760_000_000_000,
-      generateId: () => 'pending-before-rename-fail',
+      generateId: () => 'never-retransmit-in-memory',
     });
     manager.initializeAtPreBoot();
     expect(manager.getPendingAttribution()?.insertId).toBe(
-      'direct_install:pending-before-rename-fail',
-    );
-
-    const renameSpy = jest.spyOn(fs, 'renameSync').mockImplementation(() => {
-      throw Object.assign(new Error('rename blocked'), { code: 'EACCES' });
-    });
-    try {
-      expect(manager.markReset()).toBe(true);
-    } finally {
-      renameSpy.mockRestore();
-    }
-
-    expect(manager.getPendingAttribution()).toBeNull();
-    const raw = fs.readFileSync(markerPath, 'utf8');
-    expect(raw).not.toContain('pending-before-rename-fail');
-    expect(JSON.parse(raw)).toEqual({
-      schemaVersion: 1,
-      status: 'skipped',
-    });
-  });
-
-  it('unlinks stale pending marker when writes fail alongside existing userData, and fails closed without throwing if all disk ops fail', () => {
-    // Case 1: Existing userData present + both renameSync and in-place open fail -> unlinks stale pending file.
-    const existingDir = createDir();
-    const existingMarkerPath = path.join(
-      existingDir,
-      DESKTOP_INSTALL_ATTRIBUTION_FILE,
-    );
-    const m1 = new DesktopInstallAttributionManager({
-      userDataDir: existingDir,
-      channel: 'win',
-      now: () => 1_760_000_000_000,
-      generateId: () => 'stale-pending-id',
-    });
-    m1.initializeAtPreBoot();
-    // Normal app runtime files exist by the time Reset App runs.
-    fs.writeFileSync(path.join(existingDir, 'OneKey.json'), '{}');
-
-    const realOpenSync = fs.openSync.bind(fs);
-    const renameSpy = jest.spyOn(fs, 'renameSync').mockImplementation(() => {
-      throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
-    });
-    const openSpy = jest
-      .spyOn(fs, 'openSync')
-      .mockImplementation((filePath, flags, mode) => {
-        if (String(filePath) === existingMarkerPath) {
-          throw Object.assign(new Error('write denied'), { code: 'EACCES' });
-        }
-        return realOpenSync(filePath, flags, mode);
-      });
-    try {
-      expect(m1.markReset()).toBe(true);
-    } finally {
-      renameSpy.mockRestore();
-      openSpy.mockRestore();
-    }
-
-    expect(m1.getPendingAttribution()).toBeNull();
-    expect(fs.existsSync(existingMarkerPath)).toBe(false);
-
-    // Next boot sees OneKey.json -> settles as skipped without ever seeing stale-pending-id.
-    const m1NextBoot = new DesktopInstallAttributionManager({
-      userDataDir: existingDir,
-      channel: 'win',
-      now: () => 1_760_000_005_000,
-    });
-    m1NextBoot.initializeAtPreBoot();
-    expect(m1NextBoot.getPendingAttribution()).toBeNull();
-    expect(JSON.parse(fs.readFileSync(existingMarkerPath, 'utf8'))).toEqual({
-      schemaVersion: 1,
-      status: 'skipped',
-    });
-
-    // Case 2: Total I/O failure on clean dir -> never throws, immediately clears in-memory pending state.
-    const cleanDir = createDir();
-    const cleanMarkerPath = path.join(
-      cleanDir,
-      DESKTOP_INSTALL_ATTRIBUTION_FILE,
-    );
-    const m2 = new DesktopInstallAttributionManager({
-      userDataDir: cleanDir,
-      channel: 'macosARM',
-      now: () => 1_760_000_000_000,
-      generateId: () => 'never-retransmit-in-memory',
-    });
-    m2.initializeAtPreBoot();
-    expect(m2.getPendingAttribution()?.insertId).toBe(
       'direct_install:never-retransmit-in-memory',
     );
 
-    const renameSpy2 = jest.spyOn(fs, 'renameSync').mockImplementation(() => {
-      throw Object.assign(new Error('rofs'), { code: 'EROFS' });
-    });
-    const openSpy2 = jest.spyOn(fs, 'openSync').mockImplementation(() => {
+    const renameSpy = jest.spyOn(fs, 'renameSync').mockImplementation(() => {
       throw Object.assign(new Error('rofs'), { code: 'EROFS' });
     });
     try {
-      expect(m2.markReset()).toBe(false);
+      expect(manager.markReset()).toBe(false);
     } finally {
-      renameSpy2.mockRestore();
-      openSpy2.mockRestore();
+      renameSpy.mockRestore();
     }
 
-    // Current process MUST NOT retain or return the old pending insertId.
-    expect(m2.getPendingAttribution()).toBeNull();
-    // Did not unlink on clean userData (avoids turning failed reset into a brand-new install).
-    expect(fs.existsSync(cleanMarkerPath)).toBe(true);
+    // Current process never retains or returns the old pending insertId, and
+    // wallet reset continues without throwing.
+    expect(manager.getPendingAttribution()).toBeNull();
   });
 });

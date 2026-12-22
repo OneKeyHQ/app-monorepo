@@ -9,7 +9,6 @@ import {
   MAX_DIRECT_INSTALL_AGE_MS,
   MAX_DIRECT_INSTALL_CLOCK_SKEW_MS,
   evaluateAndroidApkDirectFreshInstall,
-  evaluateDesktopDirectFreshInstall,
   reportDirectInstallAttribution,
   resolveDirectInstallChannel,
   retryPendingDirectInstallAttribution,
@@ -166,44 +165,6 @@ describe('resolveDirectInstallChannel', () => {
   });
 });
 
-describe('evaluateDesktopDirectFreshInstall', () => {
-  it('accepts a genuine first launch with launchTimes 0 or 1', async () => {
-    await expect(
-      evaluateDesktopDirectFreshInstall({
-        isFirstLaunchFn: () => true,
-        getLaunchTimes: async () => 0,
-        now: () => 1_760_000_000_000,
-      }),
-    ).resolves.toEqual({ eligible: true, installedAt: 1_760_000_000_000 });
-
-    await expect(
-      evaluateDesktopDirectFreshInstall({
-        isFirstLaunchFn: () => true,
-        getLaunchTimes: async () => 1,
-        now: () => 1_760_000_000_000,
-      }),
-    ).resolves.toEqual({ eligible: true, installedAt: 1_760_000_000_000 });
-  });
-
-  it('rejects upgrades, existing installs, and cleared-localStorage installs with launchTimes > 1', async () => {
-    const getLaunchTimes = jest.fn(async () => 1);
-    await expect(
-      evaluateDesktopDirectFreshInstall({
-        isFirstLaunchFn: () => false,
-        getLaunchTimes,
-      }),
-    ).resolves.toEqual({ eligible: false });
-    expect(getLaunchTimes).not.toHaveBeenCalled();
-
-    await expect(
-      evaluateDesktopDirectFreshInstall({
-        isFirstLaunchFn: () => true,
-        getLaunchTimes: async () => 2,
-      }),
-    ).resolves.toEqual({ eligible: false });
-  });
-});
-
 describe('evaluateAndroidApkDirectFreshInstall', () => {
   const defaultBuiltinBundleOptions = {
     getActiveOtaBundlePath: async () => '',
@@ -256,7 +217,7 @@ describe('evaluateAndroidApkDirectFreshInstall', () => {
       }),
     ).resolves.toEqual({ eligible: false });
 
-    // Empty builtin bundle version on non-dev build -> fail closed.
+    // Empty, '0', or missing current bundle version on non-dev build -> fail closed.
     await expect(
       evaluateAndroidApkDirectFreshInstall({
         ...defaultBuiltinBundleOptions,
@@ -264,6 +225,28 @@ describe('evaluateAndroidApkDirectFreshInstall', () => {
         getLastUpdateTime: async () => t1,
         isFirstLaunchFn: () => true,
         getBuiltinBundleVersion: async () => '',
+        isDev: false,
+      }),
+    ).resolves.toEqual({ eligible: false });
+
+    await expect(
+      evaluateAndroidApkDirectFreshInstall({
+        ...defaultBuiltinBundleOptions,
+        getInstallationTime: async () => t1,
+        getLastUpdateTime: async () => t1,
+        isFirstLaunchFn: () => true,
+        getBuiltinBundleVersion: async () => '0',
+        isDev: false,
+      }),
+    ).resolves.toEqual({ eligible: false });
+
+    await expect(
+      evaluateAndroidApkDirectFreshInstall({
+        ...defaultBuiltinBundleOptions,
+        getInstallationTime: async () => t1,
+        getLastUpdateTime: async () => t1,
+        isFirstLaunchFn: () => true,
+        currentBundleVersion: '',
         isDev: false,
       }),
     ).resolves.toEqual({ eligible: false });
@@ -626,5 +609,22 @@ describe('direct install attribution state machine', () => {
     await Promise.all([first, second]);
 
     expect(sendReport).toHaveBeenCalledTimes(1);
+
+    // If a pending-only retry is in flight on empty storage when a full report arrives,
+    // the full report runs right after rather than being dropped.
+    mockStorage.clear();
+    let releaseRead!: (v: string | null) => void;
+    getItemMock.mockImplementationOnce(
+      () =>
+        new Promise<string | null>((resolve) => {
+          releaseRead = resolve;
+        }),
+    );
+    const queuedSource = createSource({ channel: 'apk' });
+    const retryPromise = retryPendingDirectInstallAttribution(queuedSource);
+    const reportPromise = reportDirectInstallAttribution(queuedSource);
+    releaseRead(null);
+    await Promise.all([retryPromise, reportPromise]);
+    expect(queuedSource.sendReport).toHaveBeenCalledTimes(1);
   });
 });

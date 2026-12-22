@@ -5,48 +5,39 @@ import appStorage from '../../storage/appStorage';
 import { travelModeManager } from '../../travelMode';
 import stringUtils from '../../utils/stringUtils';
 
+import {
+  DIRECT_INSTALL_ATTRIBUTION_SOURCE,
+  DIRECT_INSTALL_UTM_MEDIUM,
+  DIRECT_INSTALL_UTM_SOURCE,
+  MAX_DIRECT_INSTALL_AGE_MS,
+  MAX_DIRECT_INSTALL_CLOCK_SKEW_MS,
+  buildDirectInstallEventParams,
+  createPendingDirectInstallRecord,
+  isWithinDirectInstallWindow,
+  parseDirectInstallRecord,
+} from './directInstallState';
+
 import type {
-  IDirectInstallAttributionParams,
+  IDirectInstallAttributionRecord,
   IDirectInstallChannel,
-} from '../../logger/scopes/app/scenes/install';
+  IDirectInstallPendingRecord,
+} from './directInstallState';
+import type { IDirectInstallAttributionParams } from '../../logger/scopes/app/scenes/install';
+
+export {
+  DIRECT_INSTALL_ATTRIBUTION_SOURCE,
+  DIRECT_INSTALL_UTM_MEDIUM,
+  DIRECT_INSTALL_UTM_SOURCE,
+  MAX_DIRECT_INSTALL_AGE_MS,
+  MAX_DIRECT_INSTALL_CLOCK_SKEW_MS,
+};
+export type { IDirectInstallAttributionRecord };
 
 export const DIRECT_INSTALL_STORAGE_KEY = 'install_attr_direct_v1';
-export const MAX_DIRECT_INSTALL_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-export const MAX_DIRECT_INSTALL_CLOCK_SKEW_MS = 60 * 60 * 1000;
-
-export const DIRECT_INSTALL_UTM_SOURCE = 'official_website';
-export const DIRECT_INSTALL_UTM_MEDIUM = 'direct_download';
-export const DIRECT_INSTALL_ATTRIBUTION_SOURCE =
-  'direct_install_inferred' as const;
-
-const VALID_DIRECT_CHANNELS = new Set<IDirectInstallChannel>([
-  'win',
-  'macosARM',
-  'macosX86',
-  'apk',
-]);
 
 export type IDirectInstallFreshEvaluation =
   | { eligible: true; installedAt: number }
   | { eligible: false };
-
-type IDirectInstallPendingRecord = {
-  schemaVersion: 1;
-  status: 'pending';
-  channel: IDirectInstallChannel;
-  installedAt: number;
-  insertId: string;
-};
-
-type IDirectInstallSettledRecord = {
-  schemaVersion: 1;
-  status: 'reported' | 'skipped';
-  channel: IDirectInstallChannel;
-};
-
-export type IDirectInstallAttributionRecord =
-  | IDirectInstallPendingRecord
-  | IDirectInstallSettledRecord;
 
 export interface IDirectInstallAttributionSource {
   channel: IDirectInstallChannel;
@@ -74,27 +65,7 @@ type IDirectChannelEnv = Pick<
   | 'isNativeMainThread'
 >;
 
-let inFlightTask: Promise<void> | undefined;
-
-function isValidDirectChannel(value: unknown): value is IDirectInstallChannel {
-  return (
-    typeof value === 'string' &&
-    VALID_DIRECT_CHANNELS.has(value as IDirectInstallChannel)
-  );
-}
-
-function isValidInstalledAt(installedAt: number, now: number): boolean {
-  if (!Number.isFinite(installedAt) || installedAt <= 0) {
-    return false;
-  }
-  if (now - installedAt > MAX_DIRECT_INSTALL_AGE_MS) {
-    return false;
-  }
-  if (installedAt - now > MAX_DIRECT_INSTALL_CLOCK_SKEW_MS) {
-    return false;
-  }
-  return true;
-}
+let inFlightTask: { promise: Promise<void>; pendingOnly: boolean } | undefined;
 
 /**
  * Resolves whether the current runtime belongs to one of the four supported
@@ -138,53 +109,22 @@ export function resolveDirectInstallChannel(
   return resolved;
 }
 
-function parseStoredRecord(
-  raw: string,
-): IDirectInstallAttributionRecord | 'invalid' {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return 'invalid';
-  }
-  if (!parsed || typeof parsed !== 'object') {
-    return 'invalid';
-  }
-  const record = parsed as Record<string, unknown>;
-  if (record.schemaVersion !== 1 || !isValidDirectChannel(record.channel)) {
-    return 'invalid';
-  }
-  if (record.status === 'reported' || record.status === 'skipped') {
-    return {
-      schemaVersion: 1,
-      status: record.status,
-      channel: record.channel,
-    };
-  }
-  if (
-    record.status === 'pending' &&
-    typeof record.installedAt === 'number' &&
-    Number.isFinite(record.installedAt) &&
-    record.installedAt > 0 &&
-    typeof record.insertId === 'string' &&
-    record.insertId.length > 0 &&
-    record.insertId.length <= 128
-  ) {
-    return {
-      schemaVersion: 1,
-      status: 'pending',
-      channel: record.channel,
-      installedAt: record.installedAt,
-      insertId: record.insertId,
-    };
-  }
-  return 'invalid';
-}
-
 async function writeRecord(
   record: IDirectInstallAttributionRecord,
 ): Promise<void> {
   await appStorage.setItem(DIRECT_INSTALL_STORAGE_KEY, JSON.stringify(record));
+}
+
+export async function sendDirectInstallAttributionEvent(
+  record: Pick<
+    IDirectInstallPendingRecord,
+    'channel' | 'installedAt' | 'insertId'
+  >,
+): Promise<void> {
+  await analytics.whenInitialized();
+  await defaultLogger.app.install.reportDirectInstallAttribution(
+    buildDirectInstallEventParams(record),
+  );
 }
 
 async function defaultSendReport(
@@ -198,14 +138,7 @@ async function deliverPendingRecord(
   record: IDirectInstallPendingRecord,
   sendReport: (params: IDirectInstallAttributionParams) => Promise<void>,
 ): Promise<void> {
-  await sendReport({
-    utmSource: DIRECT_INSTALL_UTM_SOURCE,
-    utmMedium: DIRECT_INSTALL_UTM_MEDIUM,
-    attributionSource: DIRECT_INSTALL_ATTRIBUTION_SOURCE,
-    installChannel: record.channel,
-    $insertId: record.insertId,
-    $timestamp: record.installedAt,
-  });
+  await sendReport(buildDirectInstallEventParams(record));
   await writeRecord({
     schemaVersion: 1,
     status: 'reported',
@@ -228,15 +161,13 @@ async function runDirectInstallAttribution(
   const raw = await appStorage.getItem(DIRECT_INSTALL_STORAGE_KEY);
 
   if (raw !== null && raw !== undefined) {
-    const existing = parseStoredRecord(raw);
-    if (existing === 'invalid') {
-      // Fail closed on corrupted or future-schema records without inflating.
+    const existing = parseDirectInstallRecord(raw, {
+      requireChannelOnSettled: true,
+    });
+    if (existing === 'invalid' || existing.status !== 'pending') {
       return;
     }
-    if (existing.status !== 'pending') {
-      return;
-    }
-    if (!isValidInstalledAt(existing.installedAt, now)) {
+    if (!isWithinDirectInstallWindow(existing.installedAt, now)) {
       await writeRecord({
         schemaVersion: 1,
         status: 'skipped',
@@ -256,7 +187,6 @@ async function runDirectInstallAttribution(
   try {
     suppressedAfterReset = await source.hasPostResetSuppression();
   } catch {
-    // Fail closed if post-reset suppression state cannot be verified.
     return;
   }
   if (suppressedAfterReset) {
@@ -272,13 +202,12 @@ async function runDirectInstallAttribution(
   try {
     evaluation = await source.evaluateFreshInstall();
   } catch {
-    // Fail closed when fresh-install signals cannot be verified.
     return;
   }
 
   if (
     !evaluation.eligible ||
-    !isValidInstalledAt(evaluation.installedAt, now)
+    !isWithinDirectInstallWindow(evaluation.installedAt, now)
   ) {
     await writeRecord({
       schemaVersion: 1,
@@ -289,13 +218,11 @@ async function runDirectInstallAttribution(
   }
 
   const generateId = source.generateId ?? (() => stringUtils.generateUUID());
-  const pendingRecord: IDirectInstallPendingRecord = {
-    schemaVersion: 1,
-    status: 'pending',
+  const pendingRecord = createPendingDirectInstallRecord({
     channel: source.channel,
     installedAt: evaluation.installedAt,
-    insertId: `direct_install:${generateId()}`,
-  };
+    id: generateId(),
+  });
 
   // Persist durable pending state BEFORE sending so retries across restarts or
   // foreground transitions reuse the exact same `$insertId` and `$timestamp`
@@ -311,12 +238,20 @@ async function runDirectInstallAttribution(
 export function reportDirectInstallAttribution(
   source: IDirectInstallAttributionSource,
 ): Promise<void> {
-  inFlightTask ??= runDirectInstallAttribution(source, {
-    pendingOnly: false,
-  }).finally(() => {
-    inFlightTask = undefined;
-  });
-  return inFlightTask;
+  if (inFlightTask?.pendingOnly) {
+    return inFlightTask.promise
+      .catch(() => undefined)
+      .then(() => reportDirectInstallAttribution(source));
+  }
+  if (!inFlightTask) {
+    const promise = runDirectInstallAttribution(source, {
+      pendingOnly: false,
+    }).finally(() => {
+      inFlightTask = undefined;
+    });
+    inFlightTask = { promise, pendingOnly: false };
+  }
+  return inFlightTask.promise;
 }
 
 /**
@@ -327,36 +262,15 @@ export function reportDirectInstallAttribution(
 export function retryPendingDirectInstallAttribution(
   source: IDirectInstallAttributionSource,
 ): Promise<void> {
-  inFlightTask ??= runDirectInstallAttribution(source, {
-    pendingOnly: true,
-  }).finally(() => {
-    inFlightTask = undefined;
-  });
-  return inFlightTask;
-}
-
-/**
- * Evaluates desktop non-store fresh-install proof using both:
- * 1. `isFirstLaunch()` (backed by `preload-html-head.js` legacy probe + `initFirstLaunchForApp`)
- * 2. `launchTimes <= 1` from `simpleDb.appStatus` (protects against external `localStorage` clears)
- */
-export async function evaluateDesktopDirectFreshInstall({
-  isFirstLaunchFn,
-  getLaunchTimes,
-  now = Date.now,
-}: {
-  isFirstLaunchFn: () => boolean;
-  getLaunchTimes: () => Promise<number>;
-  now?: () => number;
-}): Promise<IDirectInstallFreshEvaluation> {
-  if (!isFirstLaunchFn()) {
-    return { eligible: false };
+  if (!inFlightTask) {
+    const promise = runDirectInstallAttribution(source, {
+      pendingOnly: true,
+    }).finally(() => {
+      inFlightTask = undefined;
+    });
+    inFlightTask = { promise, pendingOnly: true };
   }
-  const launchTimes = await getLaunchTimes();
-  if (!Number.isFinite(launchTimes) || launchTimes > 1) {
-    return { eligible: false };
-  }
-  return { eligible: true, installedAt: now() };
+  return inFlightTask.promise;
 }
 
 /**
@@ -400,10 +314,6 @@ export async function evaluateAndroidApkDirectFreshInstall({
     return { eligible: false };
   }
 
-  // Fail closed when an OTA bundle is active or builtin bundle proof cannot be
-  // established: a genuine fresh APK launch runs its builtin bundle, whereas an
-  // existing install (including one that ran a pre-feature Reset App) receiving
-  // this feature over OTA runs an active OTA bundle.
   let activeOtaBundlePath: string;
   let builtinBundleVersion: string;
   let hasResetMarker: boolean;
@@ -417,15 +327,18 @@ export async function evaluateAndroidApkDirectFreshInstall({
   } catch {
     return { eligible: false };
   }
-  if (hasResetMarker) {
-    return { eligible: false };
-  }
-  if (activeOtaBundlePath.trim().length > 0) {
+  if (hasResetMarker || activeOtaBundlePath.trim().length > 0) {
     return { eligible: false };
   }
   const normalizedBuiltinVersion = builtinBundleVersion.trim();
   const normalizedCurrentVersion = (currentBundleVersion ?? '').trim();
-  if (!isDev && !normalizedBuiltinVersion) {
+  if (
+    !isDev &&
+    (!normalizedBuiltinVersion ||
+      normalizedBuiltinVersion === '0' ||
+      !normalizedCurrentVersion ||
+      normalizedCurrentVersion !== normalizedBuiltinVersion)
+  ) {
     return { eligible: false };
   }
   if (
@@ -441,8 +354,6 @@ export async function evaluateAndroidApkDirectFreshInstall({
   try {
     firstLaunch = isFirstLaunchFn();
   } catch {
-    // Legacy native hosts without native first-launch detection fail closed
-    // rather than risk backfilling existing OTA users.
     return { eligible: false };
   }
   if (!firstLaunch) {
@@ -455,12 +366,11 @@ export async function evaluateAndroidApkDirectFreshInstall({
   ]);
   const installedAt = installationTime.getTime();
   const updatedAt = lastUpdateTime.getTime();
-  if (!Number.isFinite(installedAt) || !Number.isFinite(updatedAt)) {
-    return { eligible: false };
-  }
-  // Exact equality (`!==`): a fresh install has identical timestamps; any
-  // APK upgrade moves `lastUpdateTime` even if the device clock moved back.
-  if (updatedAt !== installedAt) {
+  if (
+    !Number.isFinite(installedAt) ||
+    !Number.isFinite(updatedAt) ||
+    updatedAt !== installedAt
+  ) {
     return { eligible: false };
   }
   return { eligible: true, installedAt };
