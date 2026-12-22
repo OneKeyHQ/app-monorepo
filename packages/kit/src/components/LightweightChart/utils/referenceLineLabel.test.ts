@@ -1,6 +1,7 @@
 import {
   getReferenceLabelLayout,
   getZoneLabelRows,
+  overlapsZoneLabel,
 } from './referenceLineLabel';
 
 const plot = { x: 0, width: 300, height: 160 };
@@ -81,4 +82,12 @@ it('wraps zone text by words or characters and omits words that cannot fit', () 
     getZoneLabelRows('低于此汇率不成交', 0, 36, measure).map((row) => row.text),
   ).toEqual(['低于此汇', '率不成交']);
   expect(getZoneLabelRows('No execution', 0, 36, measure)).toEqual([]);
+});
+
+it('only reserves space for horizontally overlapping labels', () => {
+  const zone = { left: 60, right: 100 };
+  expect(overlapsZoneLabel(40, 20, zone)).toBe(false);
+  expect(overlapsZoneLabel(100, 20, zone)).toBe(false);
+  expect(overlapsZoneLabel(99, 20, zone)).toBe(true);
+  expect(overlapsZoneLabel(40, 80, zone)).toBe(true);
 });
