@@ -100,6 +100,7 @@ export default {
     'packages/kit/src/views/Market/LegacyMarketDetailRoute(?:\\.[^/]+)?\\.test\\.tsx$',
     'packages/kit/src/views/Market/MarketDetailV2/MarketDetailV2\\.bootRecovery\\.native\\.test\\.tsx$',
     'packages/kit/src/views/Market/MarketHomeV2/MarketHomeV2\\.bootRecovery\\.native\\.test\\.tsx$',
+    'packages/kit/src/views/Onboardingv2/pages/CreatePasscodePage\\.bootRecovery\\.native\\.test\\.tsx$',
     'packages/kit/src/views/Swap/pages/modal/SwapLazyMarketModal\\.bootRecovery\\.native\\.test\\.tsx$',
     'packages/shared/src/modules/BootRecovery/index\\.native\\.test\\.ts$',
     'packages/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout\\.native\\.test\\.ts$',
