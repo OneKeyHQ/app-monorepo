@@ -1103,35 +1103,34 @@ describe('ServiceReferralCode wallet creation records', () => {
     expect(queue()).toEqual(['hw-ledger']);
   });
 
-  // An earlier version cached a time for the placeholder of a hidden-only
-  // device; the standard wallet added to it now has the same id.
-  test('starts the bind window when a standard wallet replaces its placeholder', async () => {
-    const mocked = { ...ledger, isMocked: true };
-    const { service, getStored } = setup({ wallets: [mocked, trezorHidden] });
+  // Setup reports a wallet added anew with the current time. A standard wallet
+  // removed and added back to a kept device has the same id: it keeps its time.
+  test.each([
+    ['takes the new time of a wallet that was set up', undefined, false],
+    ['keeps the time of a standard wallet added back', true, true],
+    ['takes the new time if there is none to keep', true, false],
+  ])('%s', async (_, keepExisting, isKept) => {
+    const { service, send } = setup({
+      wallets: [ledger],
+      stored: {
+        existingCreationRecordsQueued: true,
+        ...(keepExisting && !isKept
+          ? { walletCreationRecordTimestamps: {} }
+          : {}),
+      },
+    });
+    const now = '2026-05-01T00:00:00.000Z';
 
+    await service.cacheWalletCreationRecordTimestamp({
+      walletId: 'hw-ledger',
+      walletCreatedAt: now,
+      keepExisting,
+    });
     await service.migrateCreationRecordsIfNeeded();
-    await service.cacheWalletCreationRecordTimestamp({
-      walletId: 'hw-ledger',
-      walletCreatedAt: '2026-05-01T00:00:00.000Z',
-    });
 
-    expect(getStored()?.walletCreationRecordTimestamps?.['hw-ledger']).toBe(
-      '2026-05-01T00:00:00.000Z',
-    );
-  });
-
-  // Removing a standard wallet and adding it back keeps its id.
-  test('keeps the first creation time of a wallet', async () => {
-    const { service, getStored } = setup();
-
-    await service.cacheWalletCreationRecordTimestamp({
-      walletId: 'hw-ledger',
-      walletCreatedAt: '2026-05-01T00:00:00.000Z',
-    });
-
-    expect(getStored()?.walletCreationRecordTimestamps?.['hw-ledger']).toBe(
-      CREATED_AT,
-    );
+    expect(send.mock.calls).toEqual([
+      [[recordOf('hw-ledger', isKept ? CREATED_AT : now)]],
+    ]);
   });
 
   // Any vendor: once the migration is done, only the queue is retried.
@@ -1202,22 +1201,31 @@ describe('ServiceReferralCode wallet creation records', () => {
     expect(queue()).toEqual(['hd-1']);
   });
 
-  // In production the interceptor does not check the code of this request.
-  test('keeps a record the server rejected with HTTP 200', async () => {
+  // Production resolves with the code, development rejects in the interceptor.
+  // The server's text may hold an address: kept out of logged errors.
+  test.each([
+    [
+      'the code',
+      (post: jest.Mock) =>
+        post.mockResolvedValueOnce({ data: { code: 500, message: '0xabc' } }),
+    ],
+    [
+      'an error',
+      (post: jest.Mock) =>
+        post.mockRejectedValueOnce(new OneKeyLocalError('0xabc')),
+    ],
+  ])('keeps a record the server rejected with %s', async (_, reject) => {
     const { service, send, queue } = setup({
       stored: { existingCreationRecordsQueued: true },
     });
     send.mockRestore();
-    const post = jest
-      .fn()
-      .mockResolvedValueOnce({ data: { code: 500, message: 'bad 0xabc' } })
-      .mockResolvedValue({ data: { code: 0 } });
+    const post = jest.fn().mockResolvedValue({ data: { code: 0 } });
+    reject(post);
     jest.spyOn(service, 'getClient').mockResolvedValue({ post } as any);
 
     await expect(
       service.recordPendingWalletCreations({ walletId: 'hw-ledger' }),
-      // The server's text may hold an address: kept out of logged errors.
-    ).rejects.toThrow(/^Wallet creation records were rejected$/);
+    ).rejects.toThrow(/^Wallet creation records were not accepted$/);
     expect(queue()).toEqual(['hw-ledger']);
 
     await service.migrateCreationRecordsIfNeeded();
@@ -1249,51 +1257,28 @@ describe('ServiceReferralCode wallet creation records', () => {
   });
 
   // Setup stores the real time while a launch or dialog looks one up.
-  test.each([
-    [
-      'the scan reads the wallets',
-      (
-        { serviceAccount }: ReturnType<typeof setup>,
-        cache: () => Promise<void>,
-      ) =>
-        serviceAccount.getAllWallets.mockImplementationOnce(async () => {
-          await cache();
-          return { wallets: [{ ...ledger, isMocked: true }] };
-        }),
-    ],
-    [
-      'the device time is read',
-      (
-        { serviceAccount }: ReturnType<typeof setup>,
-        cache: () => Promise<void>,
-      ) =>
-        serviceAccount.getDevice.mockImplementationOnce(async () => {
-          await cache();
-          return { createdAt: Date.parse('2026-03-01T00:00:00.000Z') };
-        }),
-    ],
-  ])('keeps the time stored by setup while %s', async (_, during) => {
-    const context = setup({
+  test('keeps the time stored by setup while the device time is read', async () => {
+    const { service, serviceAccount, send, getStored } = setup({
       wallets: [ledger],
       stored: { walletCreationRecordTimestamps: {} },
     });
-    during(context, () =>
-      context.service.cacheWalletCreationRecordTimestamp({
+    serviceAccount.getDevice.mockImplementationOnce(async () => {
+      await service.cacheWalletCreationRecordTimestamp({
         walletId: 'hw-ledger',
         walletCreatedAt: CREATED_AT,
-      }),
-    );
+      });
+      return { createdAt: Date.parse('2026-03-01T00:00:00.000Z') };
+    });
 
-    await context.service.migrateCreationRecordsIfNeeded();
+    await service.migrateCreationRecordsIfNeeded();
 
-    expect(context.send.mock.calls).toEqual([[[recordOf('hw-ledger')]]]);
-    expect(context.getStored()?.walletCreationRecordTimestamps).toEqual({
+    expect(send.mock.calls).toEqual([[[recordOf('hw-ledger')]]]);
+    expect(getStored()?.walletCreationRecordTimestamps).toEqual({
       'hw-ledger': CREATED_AT,
     });
   });
 
-  // Not cached: setup may still be about to store the real creation time.
-  test('sends a conservative legacy timestamp when no local creation time exists', async () => {
+  test('caches a conservative legacy timestamp when no local creation time exists', async () => {
     const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(1_710_000_000_000);
     const { service, send, getStored } = setup({
       wallets: [hd],
@@ -1305,17 +1290,12 @@ describe('ServiceReferralCode wallet creation records', () => {
     const expectedWalletCreatedAt = buildLegacyWalletCreatedAtFallback({
       now: 1_710_000_000_000,
     });
+    expect(getStored()?.walletCreationRecordTimestamps).toEqual({
+      'hd-1': expectedWalletCreatedAt,
+    });
     expect(send).toHaveBeenCalledWith([
       recordOf('hd-1', expectedWalletCreatedAt),
     ]);
-
-    await service.cacheWalletCreationRecordTimestamp({
-      walletId: 'hd-1',
-      walletCreatedAt: '2026-05-01T00:00:00.000Z',
-    });
-    expect(getStored()?.walletCreationRecordTimestamps).toEqual({
-      'hd-1': '2026-05-01T00:00:00.000Z',
-    });
 
     nowSpy.mockRestore();
   });

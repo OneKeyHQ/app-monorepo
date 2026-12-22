@@ -191,15 +191,15 @@ export class SimpleDbEntityReferralCode extends SimpleDbEntityBase<IReferralCode
     );
   }
 
-  // One write, so a wallet with a creation time is never left unqueued. The
-  // first time is kept: a standard wallet removed and added back has the same
-  // id, and must not get a new bind window.
+  // One write, so a wallet with a creation time is never left unqueued.
   async queueWalletCreationRecord({
     walletId,
     walletCreatedAt,
+    keepExisting,
   }: {
     walletId: string;
     walletCreatedAt: string;
+    keepExisting?: boolean;
   }) {
     return this.setRawData(
       (rawData) =>
@@ -208,8 +208,9 @@ export class SimpleDbEntityReferralCode extends SimpleDbEntityBase<IReferralCode
           walletCreationRecordTimestamps: {
             ...rawData?.walletCreationRecordTimestamps,
             [walletId]:
-              rawData?.walletCreationRecordTimestamps?.[walletId] ??
-              walletCreatedAt,
+              (keepExisting
+                ? rawData?.walletCreationRecordTimestamps?.[walletId]
+                : undefined) ?? walletCreatedAt,
           },
           pendingCreationRecordWalletIds: [
             ...new Set([
@@ -231,36 +232,20 @@ export class SimpleDbEntityReferralCode extends SimpleDbEntityBase<IReferralCode
     return rawData?.existingCreationRecordsQueued ?? false;
   }
 
-  async queueExistingCreationRecords({
-    walletIds,
-    mockedWalletIds,
-  }: {
-    walletIds: string[];
-    mockedWalletIds: string[];
-  }) {
-    return this.setRawData((rawData) => {
-      const pendingWalletIds = new Set([
-        ...(rawData?.pendingCreationRecordWalletIds ?? []),
-        ...walletIds,
-      ]);
-      // Earlier versions also cached a time for the mocked parent of a
-      // hidden-only setup. The standard wallet added to it later has the same
-      // id and must not take that time over. A queued one is a real wallet.
-      const walletCreationRecordTimestamps = {
-        ...rawData?.walletCreationRecordTimestamps,
-      };
-      mockedWalletIds.forEach((id) => {
-        if (!pendingWalletIds.has(id)) {
-          delete walletCreationRecordTimestamps[id];
-        }
-      });
-      return {
-        ...rawData,
-        walletCreationRecordTimestamps,
-        pendingCreationRecordWalletIds: [...pendingWalletIds],
-        existingCreationRecordsQueued: true,
-      } as IReferralCodeData;
-    });
+  async queueExistingCreationRecords({ walletIds }: { walletIds: string[] }) {
+    return this.setRawData(
+      (rawData) =>
+        ({
+          ...rawData,
+          pendingCreationRecordWalletIds: [
+            ...new Set([
+              ...(rawData?.pendingCreationRecordWalletIds ?? []),
+              ...walletIds,
+            ]),
+          ],
+          existingCreationRecordsQueued: true,
+        }) as IReferralCodeData,
+    );
   }
 
   async getPendingCreationRecordWalletIds(): Promise<string[]> {

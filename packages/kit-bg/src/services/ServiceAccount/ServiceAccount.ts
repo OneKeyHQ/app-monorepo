@@ -4202,6 +4202,9 @@ class ServiceAccount extends ServiceBase {
           {
             walletId: result.wallet.id,
             walletCreatedAt: buildWalletCreatedAtISOString(),
+            // A standard wallet removed and added back to a device that was
+            // kept has the same id: its bind window does not start over.
+            keepExisting: true,
           },
         );
       } catch {

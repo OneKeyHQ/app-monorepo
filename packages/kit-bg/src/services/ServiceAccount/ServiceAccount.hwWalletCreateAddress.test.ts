@@ -266,7 +266,11 @@ describe('ServiceAccount hardware wallet creation address', () => {
       ).resolves.toBe(created);
       expect(cacheWalletCreationRecordTimestamp.mock.calls).toEqual(
         Array.from({ length: times }, () => [
-          { walletId: 'hw-1', walletCreatedAt: expect.any(String) },
+          {
+            walletId: 'hw-1',
+            walletCreatedAt: expect.any(String),
+            keepExisting: true,
+          },
         ]),
       );
     },

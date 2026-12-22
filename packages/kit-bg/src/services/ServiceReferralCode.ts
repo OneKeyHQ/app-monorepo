@@ -1328,16 +1328,19 @@ class ServiceReferralCode extends ServiceBase {
       return;
     }
     const client = await this.getClient(EServiceEndpointEnum.Rebate);
-    const response = await client.post<{ code: number }>(
-      '/rebate/v1/wallet/creation-records',
-      { items },
-      SILENT_IN_PROD,
-    );
-    // SILENT_IN_PROD also turns off the interceptor's own code check: without
-    // this, a rejected record would count as sent. The server's message stays
-    // out of the error: it may hold an address, and errors reach the logs.
-    if (response.data?.code !== 0) {
-      throw new OneKeyLocalError('Wallet creation records were rejected');
+    // The interceptor checks the response code in development only, see
+    // SILENT_IN_PROD: without the check here, a rejected record would count as
+    // sent. The server's message stays out of the error either way: it may
+    // hold an address, and errors reach the logs.
+    const response = await client
+      .post<{ code: number }>(
+        '/rebate/v1/wallet/creation-records',
+        { items },
+        SILENT_IN_PROD,
+      )
+      .catch(() => undefined);
+    if (response?.data?.code !== 0) {
+      throw new OneKeyLocalError('Wallet creation records were not accepted');
     }
   }
 
@@ -1345,14 +1348,18 @@ class ServiceReferralCode extends ServiceBase {
   async cacheWalletCreationRecordTimestamp({
     walletId,
     walletCreatedAt,
+    keepExisting,
   }: {
     walletId: string;
     walletCreatedAt: string;
+    // Keeps the time already stored for this wallet id, if any.
+    keepExisting?: boolean;
   }) {
     // Queued until the server has it, see recordPendingWalletCreations.
     await this.backgroundApi.simpleDb.referralCode.queueWalletCreationRecord({
       walletId,
       walletCreatedAt,
+      keepExisting,
     });
   }
 
@@ -1634,11 +1641,6 @@ class ServiceReferralCode extends ServiceBase {
     const walletCreatedAt = resolveWalletCreatedAtForCreationRecord({
       deviceCreatedAt,
     });
-    if (!deviceCreatedAt) {
-      // Only a stand-in that reads as expired. Not cached: for a wallet still
-      // in setup, it would be kept over the real creation time.
-      return walletCreatedAt;
-    }
     await this.backgroundApi.simpleDb.referralCode.setWalletCreationRecordTimestamp(
       {
         walletId: wallet.id,
@@ -1681,12 +1683,7 @@ class ServiceReferralCode extends ServiceBase {
       return;
     }
     const wallets = await this.getCreationRecordWallets();
-    const { wallets: allWallets } =
-      await this.backgroundApi.serviceAccount.getAllWallets();
-    const mockedWalletIds = allWallets
-      .filter((w) => w.isMocked)
-      .map((w) => w.id);
-    if (wallets.length === 0 && mockedWalletIds.length === 0) {
+    if (wallets.length === 0) {
       return;
     }
     // An earlier version that finished its migration sent every record except
@@ -1700,7 +1697,6 @@ class ServiceReferralCode extends ServiceBase {
             getVendorProfile(w.associatedDeviceInfo?.vendor).isThirdParty,
         )
         .map((w) => w.id),
-      mockedWalletIds,
     });
   }
 

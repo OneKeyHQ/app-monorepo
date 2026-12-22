@@ -1260,9 +1260,7 @@ function FinalizeWalletSetupPage({
     setIsWalletCreationRecordHandled(true);
 
     const createdWallet = createdWalletRef.current;
-    // The mocked parent of a hidden-only setup is not a wallet yet: its bind
-    // window starts when the standard wallet is added.
-    if (!createdWallet || createdWallet.isMocked) return;
+    if (!createdWallet) return;
 
     // Best-effort record write. Startup migration retries from the cached
     // creation timestamp if this fails (network down, backend hiccup, etc.).
