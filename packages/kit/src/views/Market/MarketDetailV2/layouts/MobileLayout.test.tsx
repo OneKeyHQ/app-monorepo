@@ -12,6 +12,9 @@ import { MobileLayout } from './MobileLayout';
 let mockStockDetail: { marketStatus: { isOpen: boolean } } | undefined;
 let mockStockDetailError = false;
 let mockIsStockRoute = true;
+let mockCurrencyId = 'usd';
+let mockTabSceneWindow = { width: 402, height: 874 };
+let mockSafeAreaInsets = { top: 0, bottom: 0 };
 let mockChartMode: 'simple' | 'pro' = 'simple';
 let mockPreferNative = true;
 let mockViewportLayout:
@@ -88,7 +91,7 @@ jest.mock('@onekeyhq/components', () => {
     );
   };
   return {
-    useTabSceneWindow: () => ({ width: 402, height: 874 }),
+    useTabSceneWindow: () => mockTabSceneWindow,
     Stack,
     XStack: Stack,
     YStack: Stack,
@@ -116,7 +119,7 @@ jest.mock('@onekeyhq/components', () => {
     useIsOverlayPage: () => false,
     useInPageDialog: () => ({}),
     EInPageDialogType: {},
-    useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
+    useSafeAreaInsets: () => mockSafeAreaInsets,
     useScrollContentTabBarOffset: () => undefined,
     usePageWidth: () => 402,
   };
@@ -157,6 +160,9 @@ jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewV2', () => ({
   shouldReserveTradingViewNativeIndicatorQuickBar: () => false,
 }));
 jest.mock('@onekeyhq/kit/src/components/AccountSelector', () => ({}));
+jest.mock('@onekeyhq/kit/src/components/Currency', () => ({
+  useCurrency: () => ({ id: mockCurrencyId }),
+}));
 jest.mock('@onekeyhq/kit/src/hooks/useMobileTabTouchScrollBridge', () => ({
   useMobileTabTouchScrollBridge: () => jest.fn(),
 }));
@@ -395,6 +401,122 @@ it('provides an initial header height on Android Pro token detail and reuses mea
     second.unmount();
   } finally {
     mockIsStockRoute = true;
+    isNative.restore();
+    isNativeIOS.restore();
+    isNativeAndroid.restore();
+  }
+});
+
+it('accounts for the converted-price row in initial header height and cache key on USD-to-non-USD remount', () => {
+  const isNative = jest.replaceProperty(platformEnv, 'isNative', true);
+  const isNativeIOS = jest.replaceProperty(platformEnv, 'isNativeIOS', false);
+  const isNativeAndroid = jest.replaceProperty(
+    platformEnv,
+    'isNativeAndroid',
+    true,
+  );
+  jest.clearAllMocks();
+  mockIsStockRoute = false;
+  mockChartMode = 'simple';
+  mockPreferNative = true;
+  mockCurrencyId = 'usd';
+  mockTabSceneWindow = { width: 412, height: 915 };
+  mockSafeAreaInsets = { top: 24, bottom: 16 };
+  mockHeaderLayout = undefined;
+  try {
+    const usdView = render(renderLayout());
+    const usdEstimate =
+      mockMobileInformationTabs.mock.calls.at(-1)?.[0].initialHeaderHeight;
+    expect(usdEstimate).toBeGreaterThan(0);
+
+    act(() => {
+      mockHeaderLayout?.({
+        nativeEvent: { layout: { width: 412, height: 480 } },
+      });
+    });
+    usdView.unmount();
+
+    mockMobileInformationTabs.mockClear();
+    mockCurrencyId = 'cny';
+    const cnyView = render(renderLayout());
+    const cnyEstimate =
+      mockMobileInformationTabs.mock.calls.at(-1)?.[0].initialHeaderHeight;
+    expect(cnyEstimate).toBe((usdEstimate ?? 0) + 16);
+    expect(cnyEstimate).not.toBe(480);
+
+    act(() => {
+      mockHeaderLayout?.({
+        nativeEvent: { layout: { width: 412, height: 498 } },
+      });
+    });
+    cnyView.unmount();
+
+    mockMobileInformationTabs.mockClear();
+    const cnyRemount = render(renderLayout());
+    expect(mockMobileInformationTabs).toHaveBeenLastCalledWith({
+      initialHeaderHeight: 498,
+    });
+    cnyRemount.unmount();
+  } finally {
+    mockIsStockRoute = true;
+    mockCurrencyId = 'usd';
+    mockTabSceneWindow = { width: 402, height: 874 };
+    mockSafeAreaInsets = { top: 0, bottom: 0 };
+    isNative.restore();
+    isNativeIOS.restore();
+    isNativeAndroid.restore();
+  }
+});
+
+it('refreshes Android viewport height when safe-area insets or orientation change', () => {
+  const isNative = jest.replaceProperty(platformEnv, 'isNative', true);
+  const isNativeIOS = jest.replaceProperty(platformEnv, 'isNativeIOS', false);
+  const isNativeAndroid = jest.replaceProperty(
+    platformEnv,
+    'isNativeAndroid',
+    true,
+  );
+  jest.clearAllMocks();
+  mockIsStockRoute = false;
+  mockChartMode = 'pro';
+  mockPreferNative = true;
+  mockTabSceneWindow = { width: 430, height: 932 };
+  mockSafeAreaInsets = { top: 24, bottom: 20 };
+  mockPageViewportLayout = undefined;
+  mockAndroidTabContainerHeight = undefined;
+  try {
+    const view = render(renderLayout());
+    act(() => {
+      mockPageViewportLayout?.({
+        nativeEvent: { layout: { width: 430, height: 740 } },
+      });
+    });
+    expect(mockAndroidTabContainerHeight).toBe(740);
+
+    // Rotate to landscape: must drop the stale portrait height instead of
+    // keeping 740 until a new layout arrives.
+    mockTabSceneWindow = { width: 932, height: 430 };
+    mockSafeAreaInsets = { top: 0, bottom: 16 };
+    view.rerender(renderLayout());
+    expect(mockAndroidTabContainerHeight).toBe(430 - 16 - 158);
+
+    act(() => {
+      mockPageViewportLayout?.({
+        nativeEvent: { layout: { width: 932, height: 310 } },
+      });
+    });
+    expect(mockAndroidTabContainerHeight).toBe(310);
+
+    // Rotate back to portrait: immediately restores the cached portrait height.
+    mockTabSceneWindow = { width: 430, height: 932 };
+    mockSafeAreaInsets = { top: 24, bottom: 20 };
+    view.rerender(renderLayout());
+    expect(mockAndroidTabContainerHeight).toBe(740);
+    view.unmount();
+  } finally {
+    mockIsStockRoute = true;
+    mockTabSceneWindow = { width: 402, height: 874 };
+    mockSafeAreaInsets = { top: 0, bottom: 0 };
     isNative.restore();
     isNativeIOS.restore();
     isNativeAndroid.restore();

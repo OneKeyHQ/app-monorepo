@@ -33,6 +33,7 @@ import {
   useTabSceneWindow,
 } from '@onekeyhq/components';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
+import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
 import { TradingViewChartLoadingMask } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartLoadingMask';
 import {
   TradingViewNative,
@@ -151,6 +152,7 @@ const SWAP_PANEL_BUTTON_HEIGHT = 50;
 // Space between the chart (Simple or Pro) and the information tabs.
 const MOBILE_CHART_BOTTOM_SPACING = 20;
 const DEFAULT_MOBILE_PRICE_HEADER_HEIGHT = 104;
+const MOBILE_CONVERTED_PRICE_ROW_HEIGHT = 16;
 
 // Stands in for the chart's interval row until the chart can mount, so that
 // row is not an empty band while the token identity resolves.
@@ -242,17 +244,20 @@ function getPageViewportCacheKey({
 function getHeaderHeightCacheKey({
   pageViewportCacheKey,
   detailKind,
+  hasConvertedPriceRow,
   isSimpleChart,
   chartSubIndicatorCount,
 }: {
   pageViewportCacheKey: string;
   detailKind: string;
+  hasConvertedPriceRow: boolean;
   isSimpleChart: boolean;
   chartSubIndicatorCount: number;
 }) {
   return [
     pageViewportCacheKey,
     detailKind,
+    hasConvertedPriceRow ? 'converted' : 'usd',
     isSimpleChart ? 'simple' : `pro:${chartSubIndicatorCount}`,
   ].join(':');
 }
@@ -685,6 +690,7 @@ export function MobileLayout({
   const { excludeStartEdgeWidth } = useContext(HeaderScrollGestureContext);
   const [containerWidth, setContainerWidth] = useState(0);
   const [containerHeight, setContainerHeight] = useState(0);
+  const currencyInfo = useCurrency();
   const { top, bottom } = useSafeAreaInsets();
   const pageViewportCacheKey = getPageViewportCacheKey({
     windowWidth,
@@ -695,11 +701,22 @@ export function MobileLayout({
     hasFooter: !disableTrade,
     isAboveTabBar: useIsMarketDetailAboveTabBar(),
   });
-  const [pageViewportHeight, setPageViewportHeight] = useState(() =>
-    platformEnv.isNative
+  const [measuredViewport, setMeasuredViewport] = useState<{
+    key: string;
+    height: number;
+  }>(() => ({
+    key: pageViewportCacheKey,
+    height: platformEnv.isNative
       ? (measuredPageViewportHeights.get(pageViewportCacheKey) ?? 0)
       : 0,
-  );
+  }));
+  const cachedPageViewportHeight = platformEnv.isNative
+    ? (measuredPageViewportHeights.get(pageViewportCacheKey) ?? 0)
+    : 0;
+  const pageViewportHeight =
+    measuredViewport.key === pageViewportCacheKey
+      ? measuredViewport.height
+      : cachedPageViewportHeight;
 
   // Skip top inset for iOS modal pages, as modal has its own safe area handling
   const isIOSModalPage = platformEnv.isNativeIOS && isModalPage;
@@ -852,8 +869,11 @@ export function MobileLayout({
         if (platformEnv.isNative) {
           measuredPageViewportHeights.set(pageViewportCacheKey, nextHeight);
         }
-        setPageViewportHeight((previousHeight) =>
-          previousHeight === nextHeight ? previousHeight : nextHeight,
+        setMeasuredViewport((previous) =>
+          previous.key === pageViewportCacheKey &&
+          previous.height === nextHeight
+            ? previous
+            : { key: pageViewportCacheKey, height: nextHeight },
         );
       }
     },
@@ -954,9 +974,13 @@ export function MobileLayout({
     shouldReserveNativeIndicatorQuickBar,
   ]);
 
+  const hasConvertedPriceRow = Boolean(
+    platformEnv.isNative && detailKind !== 'stock' && currencyInfo.id !== 'usd',
+  );
   const headerHeightCacheKey = getHeaderHeightCacheKey({
     pageViewportCacheKey,
     detailKind,
+    hasConvertedPriceRow,
     isSimpleChart,
     chartSubIndicatorCount,
   });
@@ -1005,7 +1029,8 @@ export function MobileLayout({
     const priceHeaderHeight =
       detailKind === 'stock'
         ? STOCK_MOBILE_PRICE_HEADER_HEIGHT
-        : DEFAULT_MOBILE_PRICE_HEADER_HEIGHT;
+        : DEFAULT_MOBILE_PRICE_HEADER_HEIGHT +
+          (hasConvertedPriceRow ? MOBILE_CONVERTED_PRICE_ROW_HEIGHT : 0);
     if (isSimpleChart) {
       return (
         priceHeaderHeight +
@@ -1020,7 +1045,13 @@ export function MobileLayout({
       );
     }
     return undefined;
-  }, [detailKind, headerHeightCacheKey, isSimpleChart, tradingViewHeight]);
+  }, [
+    detailKind,
+    hasConvertedPriceRow,
+    headerHeightCacheKey,
+    isSimpleChart,
+    tradingViewHeight,
+  ]);
 
   const informationHeader = useMemo(() => {
     return (

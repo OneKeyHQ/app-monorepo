@@ -9,6 +9,7 @@ import type {
   IMarketTokenDetailPreview,
 } from '@onekeyhq/shared/types/marketV2';
 
+import { uniqueImageUris } from '../utils/marketDetailPreview';
 import { isMatchingMarketTokenIdentity } from '../utils/marketTokenIdentity';
 import { resolveIsStockToken } from '../utils/resolveIsStockToken';
 
@@ -110,21 +111,15 @@ export function preserveMarketDetailPreviewImage({
   previewTokenDetail?: IMarketTokenDetail;
   tokenDetail?: IMarketTokenDetail;
 }): IMarketTokenDetail | undefined {
-  const previewImageUris = Array.from(
-    new Set(
-      (previewTokenDetail?.logoUrls?.length
-        ? previewTokenDetail.logoUrls
-        : [previewTokenDetail?.logoUrl ?? '']
-      ).filter(Boolean),
-    ),
+  const previewImageUris = uniqueImageUris(
+    previewTokenDetail?.logoUrls?.length
+      ? previewTokenDetail.logoUrls
+      : [previewTokenDetail?.logoUrl],
   );
-  const fullImageUris = Array.from(
-    new Set(
-      (tokenDetail?.logoUrls?.length
-        ? tokenDetail.logoUrls
-        : [tokenDetail?.logoUrl ?? '']
-      ).filter(Boolean),
-    ),
+  const fullImageUris = uniqueImageUris(
+    tokenDetail?.logoUrls?.length
+      ? tokenDetail.logoUrls
+      : [tokenDetail?.logoUrl],
   );
   if (
     !tokenDetail ||
