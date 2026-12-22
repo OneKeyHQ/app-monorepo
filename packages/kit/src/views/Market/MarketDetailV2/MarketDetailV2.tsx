@@ -109,6 +109,7 @@ import { useMarketDetailTabBarVisibility } from './hooks/useMarketDetailTabBarVi
 import { usePendingMarketAsset } from './hooks/usePendingMarketAsset';
 import { useSyncMarketWidgetQuote } from './hooks/useSyncMarketWidgetQuote';
 import { MarketDetailResponsiveLayout } from './layouts/MarketDetailResponsiveLayout';
+import { useMarketDetailChartOpenVisit } from './utils/marketDetailChartOpenTiming';
 import { shouldReplayFullscreenNavigationAction } from './utils/marketDetailFullscreenNavigation';
 import { preloadMarketDetailV2BodyModules } from './utils/marketDetailPagePreload';
 import {
@@ -306,6 +307,11 @@ function MarketDetail({
   const networkId = selectedTokenVariant?.networkId ?? routeNetworkId;
   const isNativeBoolean = routeIsNative;
   const disableTrade = params.disableTrade;
+  const handleChartShown = useMarketDetailChartOpenVisit({
+    isFocused: isVisitFocused,
+    networkId: routeNetworkId,
+    tokenAddress: routeTokenAddress,
+  });
   const routeMarketTokenId =
     'marketTokenId' in params ? params.marketTokenId : undefined;
   const routeMarketVariantId =
@@ -542,6 +548,8 @@ function MarketDetail({
     });
   const bodyPaddingTop =
     usesTranslucentHeader && !usesInPageHeader ? settledHeaderHeight : 0;
+  // Hidden only while the session's first header measurement settles.
+  const isBodyVisible = usesInPageHeader || isHeaderHeightSettled;
 
   useEffect(() => {
     const preload = () =>
@@ -598,8 +606,7 @@ function MarketDetail({
 
         <Page.Body
           pt={isChartFullscreen && !platformEnv.isNative ? 0 : bodyPaddingTop}
-          // Hidden only while the session's first header measurement settles.
-          opacity={usesInPageHeader || isHeaderHeightSettled ? 1 : 0}
+          opacity={isBodyVisible ? 1 : 0}
           testID={MarketTestIDs.detailPage}
         >
           {isResolvingSwapAsset && lookupError === lookupScope ? (
@@ -642,6 +649,8 @@ function MarketDetail({
               isTradingViewNative={isTradingViewNative}
               onChartSwitch={onChartSwitch}
               onChartFullscreenChange={onChartFullscreenChange}
+              // A chart that drew while hidden reports once it can be seen.
+              onChartShown={isBodyVisible ? handleChartShown : undefined}
               isNative={isNativeBoolean}
               networkId={networkId}
               tokenAddress={tokenAddress}

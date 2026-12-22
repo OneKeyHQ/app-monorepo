@@ -6,6 +6,8 @@ import { renderHook } from '@testing-library/react';
 
 import { MARKET_TOP_COINS_CATEGORY_ID } from '@onekeyhq/shared/src/consts/marketConsts';
 
+import { abandonMarketDetailChartOpen } from '../MarketDetailV2/utils/marketDetailChartOpenTiming';
+
 import {
   MarketDetailAnalyticsProvider,
   createMarketDetailVisitTimer,
@@ -14,6 +16,11 @@ import {
   resolveMarketDetailAnalyticsAsset,
   useMarketDetailChartAnalytics,
 } from './marketDetailAnalytics';
+
+jest.mock('../MarketDetailV2/utils/marketDetailChartOpenTiming', () => ({
+  abandonMarketDetailChartOpen: jest.fn(),
+}));
+const mockAbandonChartOpen = jest.mocked(abandonMarketDetailChartOpen);
 
 const mockTradingView = {
   dexChartModeSwitch: jest.fn(),
@@ -286,6 +293,24 @@ describe('Market detail chart analytics', () => {
       intervalSelect: '60',
       detailKind: 'stock',
     });
+  });
+
+  it('gives up the timing of the opened chart when another one is picked', () => {
+    mockAbandonChartOpen.mockClear();
+    const { result } = renderHook(() => useMarketDetailChartAnalytics(), {
+      wrapper,
+    });
+    result.current?.onChartDisplayModeSwitch('pro', 'pro');
+    result.current?.onSimpleChartRangeSelect('1W', '1W');
+    expect(mockAbandonChartOpen).not.toHaveBeenCalled();
+    result.current?.onChartDisplayModeSwitch('simple', 'pro');
+    result.current?.onSimpleChartRangeSelect('1D', '1W');
+    result.current?.onNativeChartIntervalSelect('60');
+    logMarketDetailChartModeSwitch({
+      fromMode: 'native',
+      detailKind: 'topCoin',
+    });
+    expect(mockAbandonChartOpen).toHaveBeenCalledTimes(4);
   });
 
   it('stays silent outside a Market detail page', () => {

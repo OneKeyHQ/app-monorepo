@@ -1043,6 +1043,7 @@ export function buildEarnSwapToken({
     name: token.name ?? token.symbol,
     logoURI: token.logoURI,
     price: priceUsd,
+    ...(priceUsd !== undefined ? { currency: 'usd' } : {}),
   };
 }
 

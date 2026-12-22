@@ -99,6 +99,8 @@ const mockWaysState: {
   purpose: 'fee',
   run: jest.fn(),
 };
+// What the form last asked the ways for
+const mockWaysParams: { pairOutsideWays?: boolean } = {};
 const mockFeeShortfall = { isFeeShort: false, refresh: jest.fn() };
 jest.mock('@onekeyhq/kit/src/views/Earn/components/EarnWaysRow', () => ({
   ...jest.requireActual<
@@ -113,7 +115,10 @@ jest.mock('@onekeyhq/kit/src/views/Earn/components/EarnWaysRow', () => ({
   EarnWaysRow: () => <div data-testid="earn-ways-row" />,
   useEarnFeeShortReason: () => 'fee-short-reason',
   useEarnFeeShortfall: () => mockFeeShortfall,
-  useEarnWays: () => mockWaysState,
+  useEarnWays: (params: { pairOutsideWays?: boolean }) => {
+    mockWaysParams.pairOutsideWays = params.pairOutsideWays;
+    return mockWaysState;
+  },
   // As the row's own does: the second button runs its way by key
   getEarnWaysSecondaryAction: (state?: typeof mockWaysState) => {
     const secondary = state?.secondary;
@@ -7664,44 +7669,57 @@ describe('EtherFi USDT approval reset', () => {
     }
   });
 
-  it("gives Receive the window's second button beside Buy (12-10)", () => {
-    const runWay = jest.fn(async (_key: string) => undefined);
-    mockWaysState.run.mockClear();
-    Object.assign(mockWaysState, {
-      visible: true,
-      active: true,
-      purpose: 'balance',
-      button: { label: 'Buy USDT' },
-      secondary: { key: 'receive', label: 'Receive USDT' },
-      runWay,
-    });
-    try {
-      const screen = render(
-        <UniversalStake {...props} currentAllowance="10" isInModalContext />,
-      );
-      fireEvent.click(screen.getByRole('button', { name: 'Receive USDT' }));
-      expect(runWay).toHaveBeenCalledWith('receive');
-      expect(mockWaysState.run).not.toHaveBeenCalled();
-      fireEvent.click(screen.getByRole('button', { name: 'Buy USDT' }));
-      expect(mockWaysState.run).toHaveBeenCalledTimes(1);
-      // No second way: one button
-      mockWaysState.secondary = undefined;
-      screen.rerender(
-        <UniversalStake {...props} currentAllowance="10" isInModalContext />,
-      );
-      expect(screen.queryByRole('button', { name: 'Receive USDT' })).toBeNull();
-    } finally {
+  it.each([
+    { where: 'the window', isInModalContext: true },
+    { where: 'the details page', isInModalContext: false },
+  ])(
+    'gives Receive a second button beside Buy in $where (12-10, OK-68939)',
+    ({ isInModalContext }) => {
+      const runWay = jest.fn(async (_key: string) => undefined);
       mockWaysState.run.mockClear();
       Object.assign(mockWaysState, {
-        visible: false,
-        active: false,
-        purpose: 'fee',
-        button: undefined,
-        secondary: undefined,
-        runWay: undefined,
+        visible: true,
+        active: true,
+        purpose: 'balance',
+        button: { label: 'Buy USDT' },
+        secondary: { key: 'receive', label: 'Receive USDT' },
+        runWay,
       });
-    }
-  });
+      const draw = () => (
+        <UniversalStake
+          {...props}
+          currentAllowance="10"
+          isInModalContext={isInModalContext}
+        />
+      );
+      try {
+        const screen = render(draw());
+        // Both footers pair Buy and Receive
+        expect(mockWaysParams.pairOutsideWays).toBe(true);
+        fireEvent.click(screen.getByRole('button', { name: 'Receive USDT' }));
+        expect(runWay).toHaveBeenCalledWith('receive');
+        expect(mockWaysState.run).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole('button', { name: 'Buy USDT' }));
+        expect(mockWaysState.run).toHaveBeenCalledTimes(1);
+        // No second way: one button
+        mockWaysState.secondary = undefined;
+        screen.rerender(draw());
+        expect(
+          screen.queryByRole('button', { name: 'Receive USDT' }),
+        ).toBeNull();
+      } finally {
+        mockWaysState.run.mockClear();
+        Object.assign(mockWaysState, {
+          visible: false,
+          active: false,
+          purpose: 'fee',
+          button: undefined,
+          secondary: undefined,
+          runWay: undefined,
+        });
+      }
+    },
+  );
 
   // The phone design gets the same row (P499, P483) once its panel phase is
   // active; while the phase is off, native keeps TradeOrBuy instead

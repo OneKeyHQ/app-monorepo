@@ -7,16 +7,22 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ESwapTwapFormError } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type {
   ISwapTwapLocalOrder,
   ISwapTwapQuoteResult,
 } from '@onekeyhq/shared/types/swap/twapTypes';
-import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
+import {
+  ESwapTabSwitchType,
+  type ISwapToken,
+} from '@onekeyhq/shared/types/swap/types';
 
 import SwapTwapContainer from './SwapTwapContainer';
+import { createTwapEntry, createTwapVisit } from './utils/twapAnalytics';
 
+let mockTwapEntry: ReturnType<typeof createTwapEntry>;
 const mockToken = (symbol: string) =>
   ({
     symbol,
@@ -189,6 +195,7 @@ jest.mock(
 );
 jest.mock('../pages/components/SwapHistoryTradeAgainContext', () => ({
   useSwapHistoryScrollToTop: () => undefined,
+  useSwapHistoryTradeAgainHandler: () => ({ twapEntry: mockTwapEntry }),
 }));
 jest.mock('../pages/components/SwapProTabListContainer', () => {
   const { useEffect } = jest.requireActual<typeof import('react')>('react');
@@ -353,12 +360,18 @@ jest.mock('./hooks/useSwapTwapQuote', () => ({
 const LANDSCAPE = { isHidden: false, isEven: true, topInset: 64 };
 const UPRIGHT = { isHidden: true, isEven: true, topInset: 0 };
 const selectToken = jest.fn();
+let visit: ReturnType<typeof createTwapVisit>;
 
 function container(
   pane: typeof LANDSCAPE | undefined,
   amount = '',
   showThirdPartyNotice = false,
   quote?: ISwapTwapQuoteResult,
+  entry?: {
+    routeSwapType?: ESwapTabSwitchType;
+    entryRequestId?: string | number;
+    tradeAgain?: boolean;
+  },
 ) {
   mockAmount = amount;
   mockQuote = quote;
@@ -368,6 +381,9 @@ function container(
   // Rerender the memoized form when the mocked quote hook changes.
   return (
     <Container
+      {...entry}
+      visit={visit}
+      visible
       pane={pane}
       amount={amount}
       quote={quote}
@@ -381,6 +397,11 @@ const shown = () =>
   ['desktop rate', 'orders beside', 'lists'].filter((id) =>
     screen.queryByTestId(id),
   );
+
+beforeEach(() => {
+  visit = createTwapVisit();
+  mockTwapEntry = createTwapEntry();
+});
 
 describe('the TWAP orders on a tablet', () => {
   beforeEach(() => {
@@ -455,7 +476,81 @@ describe('the TWAP orders on a tablet', () => {
     expect(new Set(ticks).size).toBe(2);
   });
 
+  it.each([
+    ['tab', 'tab'],
+    ['route', 'route'],
+    ['history', 'tradeAgain'],
+  ])(
+    'consumes a %s entry once even when route params persist',
+    (kind, expected) => {
+      const enter = jest.spyOn(defaultLogger.swap.swapTwap, 'enterSwapTwap');
+      const entry = {
+        routeSwapType: ESwapTabSwitchType.TWAP,
+        tradeAgain: kind === 'history',
+      };
+      if (kind === 'tab') mockTwapEntry.mark('tab');
+      const show = (entryRequestId?: string) => {
+        visit = createTwapVisit();
+        render(
+          container(UPRIGHT, '', false, undefined, {
+            ...entry,
+            entryRequestId,
+          }),
+        ).unmount();
+      };
+      show();
+      show();
+      show('new-navigation');
+      show('new-navigation');
+      expect(enter.mock.calls.map(([event]) => event.source)).toEqual([
+        expected,
+        'default',
+        entry.tradeAgain ? 'tradeAgain' : 'route',
+        'default',
+      ]);
+      enter.mockRestore();
+    },
+  );
+
+  it('attributes a history prefill once without leaking it to the next visit', () => {
+    const enter = jest.spyOn(defaultLogger.swap.swapTwap, 'enterSwapTwap');
+    mockTwapEntry.mark('tradeAgain');
+    const view = render(container(LANDSCAPE, '2'));
+    mockTwapEntry.mark('tradeAgain');
+    view.unmount();
+    const sameVisit = render(container(UPRIGHT, '3'));
+    sameVisit.unmount();
+    visit = createTwapVisit();
+    render(container(UPRIGHT, '3'));
+    expect(enter.mock.calls.map(([event]) => event.source)).toEqual([
+      'tradeAgain',
+      'default',
+    ]);
+    expect(enter.mock.calls[0][0].isPrefilled).toBe(true);
+    enter.mockRestore();
+  });
+
+  it('keeps one visible visit through a rotation and a modal return', () => {
+    const enter = jest.spyOn(defaultLogger.swap.swapTwap, 'enterSwapTwap');
+    const view = render(container(LANDSCAPE));
+    view.rerender(container(UPRIGHT));
+    view.unmount();
+    render(container(LANDSCAPE));
+    expect(enter).toHaveBeenCalledTimes(1);
+    expect(enter).toHaveBeenCalledWith({
+      visitId: visit.visitId,
+      layout: 'tablet',
+      source: 'default',
+      isPrefilled: false,
+    });
+    enter.mockRestore();
+  });
+
   it('announces the rate, direction switch and current time range', () => {
+    const event = jest.spyOn(
+      defaultLogger.swap.swapTwap,
+      'swapTwapInteraction',
+    );
     render(container(LANDSCAPE));
     const direction = screen.getByTestId('twap-rate-direction');
     expect(direction.getAttribute('aria-label')).toContain(
@@ -475,6 +570,18 @@ describe('the TWAP orders on a tablet', () => {
     fireEvent.click(month);
     expect(week.getAttribute('aria-pressed')).toBe('false');
     expect(month.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(month);
+    expect(event.mock.calls.map(([item]) => item)).toEqual([
+      { visitId: visit.visitId, layout: 'inline', action: 'chartReverse' },
+      {
+        visitId: visit.visitId,
+        layout: 'inline',
+        action: 'chartPeriod',
+        fromPeriod: '1W',
+        toPeriod: '1M',
+      },
+    ]);
+    event.mockRestore();
   });
 
   it('keeps tiny rates readable while giving the axis multiple ticks', () => {
@@ -663,6 +770,10 @@ describe('TWAP wide desktop', () => {
   });
 
   it('keeps the selected panel through amount changes and opens orders on success', () => {
+    const event = jest.spyOn(
+      defaultLogger.swap.swapTwap,
+      'swapTwapOrderAction',
+    );
     jest.replaceProperty(platformEnv, 'isNative', false);
     mockDesktop = true;
     mockOrders = [...mockOpenOrders];
@@ -687,5 +798,12 @@ describe('TWAP wide desktop', () => {
       appEventBus.emit(EAppEventBusNames.SwapLimitOrderBuildSuccess, undefined);
     });
     expect(screen.getByText('open')).toBeTruthy();
+    expect(event).toHaveBeenCalledTimes(1);
+    expect(event).toHaveBeenCalledWith({
+      action: 'switchTab',
+      source: 'desktop',
+      tab: 'history',
+    });
+    event.mockRestore();
   });
 });

@@ -31,6 +31,7 @@ import {
   EModalSwapRoutes,
 } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import { createTimeoutPromise } from '@onekeyhq/shared/src/utils/promiseUtils';
 import { buildSwapSelectedTokensColdStartAccountKey } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
 import {
   SWAP_HISTORY_LONG_PENDING_WARNING_THRESHOLD_MS,
@@ -123,6 +124,31 @@ type IEarnWayRun = {
   transferKey?: string;
 };
 
+// A capability check still unanswered by then counts as a no for its own
+// way, so one request that never comes back can't take the others with it:
+// Receive needs none of them (OK-69147)
+const PROBE_TIMEOUT_MS = 5000;
+const PROBE_TIMED_OUT = Symbol('probeTimedOut');
+
+async function answerWithin<T>(
+  probe: Promise<T>,
+  unanswered: T,
+  diagnostic: { reason: string; networkId: string },
+): Promise<T> {
+  const result = await createTimeoutPromise<T | typeof PROBE_TIMED_OUT>({
+    asyncFunc: () => probe,
+    timeout: PROBE_TIMEOUT_MS,
+    timeoutResult: PROBE_TIMED_OUT,
+  });
+  if (result !== PROBE_TIMED_OUT) return result;
+  defaultLogger.staking.page.workflowDiagnostic({
+    flow: 'earn',
+    step: 'probeEarnWays',
+    ...diagnostic,
+  });
+  return unanswered;
+}
+
 type IEarnWaysAvailability = {
   scopeKey: string;
   swapSupport: Record<string, ISwapCheckSupportResponse | undefined>;
@@ -144,51 +170,63 @@ async function readEarnWaysAvailability({
   const [supports, canBuy, networks] = await Promise.all([
     Promise.all(
       networkIds.map((id) =>
-        backgroundApiProxy.serviceSwap
-          .checkSupportSwap({ networkId: id })
-          .catch((error: unknown) => {
-            defaultLogger.staking.page.workflowDiagnostic(
-              {
-                flow: 'earn',
-                step: 'probeEarnWays',
-                reason: 'swapSupportFailed',
-                networkId: id,
-              },
-              error,
-            );
-            return undefined;
-          }),
+        answerWithin(
+          backgroundApiProxy.serviceSwap
+            .checkSupportSwap({ networkId: id })
+            .catch((error: unknown) => {
+              defaultLogger.staking.page.workflowDiagnostic(
+                {
+                  flow: 'earn',
+                  step: 'probeEarnWays',
+                  reason: 'swapSupportFailed',
+                  networkId: id,
+                },
+                error,
+              );
+              return undefined;
+            }),
+          undefined,
+          { reason: 'swapSupportTimedOut', networkId: id },
+        ),
       ),
     ),
-    backgroundApiProxy.serviceFiatCrypto
-      .isTokenSupported({ networkId, accountId, tokenAddress, type: 'buy' })
-      .catch((error: unknown) => {
-        defaultLogger.staking.page.workflowDiagnostic(
-          {
-            flow: 'earn',
-            step: 'probeEarnWays',
-            reason: 'buySupportFailed',
-            networkId,
-          },
-          error,
-        );
-        return false;
-      }),
-    backgroundApiProxy.serviceNetwork
-      .getNetworksByIds({ networkIds })
-      .then((result) => result.networks)
-      .catch((error: unknown): IServerNetwork[] => {
-        defaultLogger.staking.page.workflowDiagnostic(
-          {
-            flow: 'earn',
-            step: 'probeEarnWays',
-            reason: 'networkMetaFailed',
-            networkId,
-          },
-          error,
-        );
-        return [];
-      }),
+    answerWithin(
+      backgroundApiProxy.serviceFiatCrypto
+        .isTokenSupported({ networkId, accountId, tokenAddress, type: 'buy' })
+        .catch((error: unknown) => {
+          defaultLogger.staking.page.workflowDiagnostic(
+            {
+              flow: 'earn',
+              step: 'probeEarnWays',
+              reason: 'buySupportFailed',
+              networkId,
+            },
+            error,
+          );
+          return false;
+        }),
+      false,
+      { reason: 'buySupportTimedOut', networkId },
+    ),
+    answerWithin(
+      backgroundApiProxy.serviceNetwork
+        .getNetworksByIds({ networkIds })
+        .then((result) => result.networks)
+        .catch((error: unknown): IServerNetwork[] => {
+          defaultLogger.staking.page.workflowDiagnostic(
+            {
+              flow: 'earn',
+              step: 'probeEarnWays',
+              reason: 'networkMetaFailed',
+              networkId,
+            },
+            error,
+          );
+          return [];
+        }),
+      [] as IServerNetwork[],
+      { reason: 'networkMetaTimedOut', networkId },
+    ),
   ]);
   return {
     swapSupport: Object.fromEntries(

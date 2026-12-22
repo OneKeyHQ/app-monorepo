@@ -19,6 +19,7 @@ import {
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapDurationUnit } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import {
+  COW_SWAP_PROVIDER_NAME,
   ESwapTwapOrderStatus,
   ESwapTwapPartStatus,
   SWAP_TWAP_MAX_PARTS,
@@ -38,7 +39,7 @@ import { isSwapUsdStableSymbol } from '../../utils/swapStableSymbolUtils';
 
 import type { IntlShape } from 'react-intl';
 
-export const COW_SWAP_PROVIDER_NAME = 'Cow Swap';
+export { COW_SWAP_PROVIDER_NAME };
 export const COW_SWAP_DEFAULT_LOGO_URI =
   'https://uni.onekey-asset.com/static/logo/CowSwapLogo.png';
 

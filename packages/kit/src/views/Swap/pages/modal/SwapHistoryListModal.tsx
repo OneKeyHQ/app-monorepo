@@ -538,6 +538,7 @@ const SwapHistoryListModal = ({
         token1: prefill.fromToken,
         token2: prefill.toToken,
       });
+      onTradeAgain?.twapEntry?.mark('tradeAgain');
       void swapTypeSwitchAction(
         ESwapTabSwitchType.TWAP,
         prefill.fromToken.networkId,
@@ -554,6 +555,7 @@ const SwapHistoryListModal = ({
     },
     [
       isTwapTradeAgainAllowed,
+      onTradeAgain,
       selectFromToken,
       selectToToken,
       setSwapUserInputAmount,
@@ -572,6 +574,7 @@ const SwapHistoryListModal = ({
         orderId: order.id,
         orderItem: order,
         initialFunding: getTwapOrderFunding(order),
+        analyticsSource: 'historyDialog',
         storeName,
         onTradeAgain: handleTwapTradeAgain,
         canTradeAgain: isTwapTradeAgainAllowed(order),
