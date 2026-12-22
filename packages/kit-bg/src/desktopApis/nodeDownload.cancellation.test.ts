@@ -70,13 +70,12 @@ describe('download cancellation boundaries', () => {
     });
     const outcome = download.catch((error: unknown) => error);
     await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(timers).toHaveBeenCalledTimes(8);
-    for (let index = 1; index <= 8; index += 1) {
-      expect(timers).toHaveBeenNthCalledWith(
-        index,
-        expect.any(Function),
-        60_000,
-      );
+    const retryTimers = (timers.mock.calls as Array<[unknown, number?]>).filter(
+      ([, delay]) => delay !== 15 * 60_000,
+    );
+    expect(retryTimers).toHaveLength(8);
+    for (const [, delay] of retryTimers) {
+      expect(delay).toBe(60_000);
     }
     controller.abort();
     expectCancelled(await outcome);
@@ -88,6 +87,7 @@ describe('download cancellation boundaries', () => {
     'aborts the %s retry backoff',
     async (phase) => {
       jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+      const timers = jest.spyOn(globalThis, 'setTimeout');
       const controller = new AbortController();
       const download = downloadNodeFile({
         url: 'https://fixture.test/package',
@@ -106,7 +106,11 @@ describe('download cancellation boundaries', () => {
       });
       const outcome = download.catch((error: unknown) => error);
       await new Promise<void>((resolve) => setImmediate(resolve));
-      expect(jest.getTimerCount()).toBe(1);
+      const retryTimers = (
+        timers.mock.calls as Array<[unknown, number?]>
+      ).filter(([, delay]) => delay !== 15 * 60_000);
+      expect(retryTimers).toHaveLength(1);
+      expect(jest.getTimerCount()).toBe(2);
       controller.abort();
       expectCancelled(await outcome);
       expect(jest.getTimerCount()).toBe(0);

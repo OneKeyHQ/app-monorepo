@@ -1,11 +1,13 @@
+import { stripSensitiveHeaders } from '@onekeyfe/react-native-range-downloader/node';
 import { net } from 'electron';
+import logger from 'electron-log/main';
 
 import {
   EUpdateErrorCode,
   createUpdateError,
 } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 
-import { classifyNodeError, stripSensitiveHeaders } from './nodeDownload';
+import { classifyNodeError } from './nodeDownload';
 
 import type { IncomingHttpHeaders } from 'http';
 import type { Readable } from 'stream';
@@ -36,6 +38,30 @@ function classifyElectronRequestError(error: Error) {
   return code
     ? createUpdateError({ code, step: 'download' })
     : classifyNodeError(error);
+}
+
+function requireHttpsUrl(value: string, base?: string): URL {
+  try {
+    const url = new URL(value, base);
+    if (url.protocol === 'https:') return url;
+    logger.warn(
+      'electron-update-request',
+      `Rejected non-HTTPS update URL (protocol=${url.protocol}, redirect=${Boolean(
+        base,
+      )})`,
+    );
+  } catch (error) {
+    logger.warn(
+      'electron-update-request',
+      `Rejected malformed update URL (redirect=${Boolean(base)}): ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
+  throw createUpdateError({
+    code: EUpdateErrorCode.securityRejected,
+    step: 'download',
+  });
 }
 
 export interface IUpdateResponse {
@@ -75,7 +101,9 @@ export async function requestUpdateUrl(
         code: EUpdateErrorCode.cancelled,
         step: 'download',
       });
-    assertAllowedUrl(new URL(url));
+    const parsedCurrent = requireHttpsUrl(url);
+    assertAllowedUrl(parsedCurrent);
+    const currentOrigin = parsedCurrent.origin;
     const currentUrl = url;
     const currentHeaders = requestHeaders;
     const outcome = await new Promise<
@@ -194,10 +222,10 @@ export async function requestUpdateUrl(
       request.end();
     });
     if ('response' in outcome) return outcome;
-    const next = new URL(outcome.redirectUrl, url);
+    const next = requireHttpsUrl(outcome.redirectUrl, currentUrl);
     assertAllowedUrl(next);
     requestHeaders =
-      next.origin === new URL(url).origin
+      next.origin === currentOrigin
         ? requestHeaders
         : stripSensitiveHeaders(requestHeaders);
     url = next.toString();

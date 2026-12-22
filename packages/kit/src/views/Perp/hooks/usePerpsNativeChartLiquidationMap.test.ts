@@ -537,17 +537,22 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     );
   });
 
-  it('starts the what-if label past a rail on the left', () => {
+  it('keeps the what-if label off a rail on the plot', () => {
     mockLive = READY;
-    const getInset = (settings: typeof mockSettings) => {
+    const getInsets = (settings: typeof mockSettings) => {
       mockSettings = { ...settings, whatIf: true };
       const { result } = renderMap(BTC);
       reportPrice(result, 60_000);
-      return findWhatIfLine(result.current.chartComponents)?.props.label?.inset;
+      const label = findWhatIfLine(result.current.chartComponents)?.props.label;
+      return [label?.inset, label?.withoutPriceAxis?.endInset];
     };
-    expect(getInset({ layout: 'rail', side: 'left' })).toBe(64);
-    expect(getInset({ layout: 'rail', side: 'right' })).toBeUndefined();
-    expect(getInset({ layout: 'dock', side: 'left' })).toBeUndefined();
+    expect(getInsets({ layout: 'rail', side: 'left' })).toEqual([64, 0]);
+    // Beside the price axis, and on the plot where the axis is hidden.
+    expect(getInsets({ layout: 'rail', side: 'right' })).toEqual([
+      undefined,
+      64,
+    ]);
+    expect(getInsets({ layout: 'dock', side: 'left' })).toEqual([undefined, 0]);
   });
 
   const whatIfTitle = (result: IRenderedMap) =>
@@ -572,6 +577,17 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     expect(whatIfTitle(result)).toBe(
       '60,110 (0.0%) → $3K shorts liquidated · 3 positions',
     );
+    // OK-70082: what the label shrinks to in a chart too narrow for it.
+    expect(
+      findWhatIfLine(result.current.chartComponents)?.props.label,
+    ).toMatchObject({
+      withoutPriceAxis: { prefix: '60,110 → ' },
+      shorterTitles: [
+        '$3K shorts liquidated · 3 positions',
+        '$3K shorts liquidated',
+        '$3K',
+      ],
+    });
 
     // The price goes over the line, and back onto it.
     reportPrice(result, 60_115);
