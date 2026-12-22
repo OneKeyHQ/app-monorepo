@@ -31,9 +31,17 @@ export function useMarketPerpsTokenList({
 }: IUseMarketPerpsTokenListParams) {
   const requestCategoryId =
     selectedCategoryId || MARKET_PERPS_DEFAULT_CATEGORY_ID;
-  const requestCategoryIdRef = useRef(requestCategoryId);
-  requestCategoryIdRef.current = requestCategoryId;
-  const [errorCategoryId, setErrorCategoryId] = useState<string>();
+  const prevCategoryIdRef = useRef(requestCategoryId);
+  const categoryVisitRef = useRef(0);
+  if (prevCategoryIdRef.current !== requestCategoryId) {
+    prevCategoryIdRef.current = requestCategoryId;
+    categoryVisitRef.current += 1;
+  }
+  const currentCategoryVisit = categoryVisitRef.current;
+  const requestSeqRef = useRef(0);
+  const [errorState, setErrorState] = useState<
+    { categoryId: string; visitId: number } | undefined
+  >();
 
   // Fetch token list from backend (pre-sorted, pre-computed, pre-filtered by category)
   const {
@@ -42,6 +50,9 @@ export function useMarketPerpsTokenList({
     run: refresh,
   } = usePromiseResult(
     async () => {
+      const requestSeq = requestSeqRef.current + 1;
+      requestSeqRef.current = requestSeq;
+      const requestVisitId = categoryVisitRef.current;
       try {
         const [tokenListData, tokenSearchAliases] = await Promise.all([
           backgroundApiProxy.serviceMarketV2.fetchMarketPerpsTokenList({
@@ -49,8 +60,11 @@ export function useMarketPerpsTokenList({
           }),
           backgroundApiProxy.serviceHyperliquid.getTokenSearchAliases(),
         ]);
-        if (requestCategoryIdRef.current === requestCategoryId) {
-          setErrorCategoryId(undefined);
+        if (
+          requestSeqRef.current === requestSeq &&
+          categoryVisitRef.current === requestVisitId
+        ) {
+          setErrorState(undefined);
         }
         return {
           categoryId: requestCategoryId,
@@ -59,8 +73,14 @@ export function useMarketPerpsTokenList({
           failed: false,
         };
       } catch (error) {
-        if (requestCategoryIdRef.current === requestCategoryId) {
-          setErrorCategoryId(requestCategoryId);
+        if (
+          requestSeqRef.current === requestSeq &&
+          categoryVisitRef.current === requestVisitId
+        ) {
+          setErrorState({
+            categoryId: requestCategoryId,
+            visitId: requestVisitId,
+          });
         }
         if (!platformEnv.isNative) throw error;
         return {
@@ -118,7 +138,8 @@ export function useMarketPerpsTokenList({
   const isCategoryPending = !requestCategoryId;
   const isCurrentCategoryError = Boolean(
     (result?.failed && result.categoryId === requestCategoryId) ||
-    errorCategoryId === requestCategoryId,
+    (errorState?.categoryId === requestCategoryId &&
+      errorState.visitId === currentCategoryVisit),
   );
   // Switching categories clears `tokens` synchronously before
   // `usePromiseResult` flips `isLoading` in an effect. Keep loading active

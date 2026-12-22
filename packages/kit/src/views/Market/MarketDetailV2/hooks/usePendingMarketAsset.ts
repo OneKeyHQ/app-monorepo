@@ -53,6 +53,7 @@ export function usePendingMarketAsset({
     const isCurrent = () => !cancelled && currentLookupRef.current === lookup;
     void resolveMarketTopCoinNavigationTarget({
       assetId: lookup.assetId,
+      logoUrl: lookup.pendingMarketAsset.logoUrl,
       preferredToken,
     })
       .then((token) => {

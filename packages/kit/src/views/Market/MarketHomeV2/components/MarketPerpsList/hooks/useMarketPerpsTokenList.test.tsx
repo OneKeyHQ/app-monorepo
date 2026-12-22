@@ -180,4 +180,64 @@ describe('useMarketPerpsTokenList category transitions (OK-61779)', () => {
     expect(latestResult?.isError).toBe(true);
     expect(latestResult?.tokens).toEqual([]);
   });
+
+  it('ignores a stale earlier A success after A -> B -> A fails so web does not get stuck loading', async () => {
+    const firstADeferred = createDeferred<IMarketPerpsTokenListData>();
+    const bDeferred = createDeferred<IMarketPerpsTokenListData>();
+    const secondADeferred = createDeferred<IMarketPerpsTokenListData>();
+    let aCalls = 0;
+
+    mockFetchMarketPerpsTokenList.mockImplementation(
+      async ({ category }: { category?: string }) => {
+        if (category === 'crypto') {
+          aCalls += 1;
+          return aCalls === 1
+            ? firstADeferred.promise
+            : secondADeferred.promise;
+        }
+        return bDeferred.promise;
+      },
+    );
+
+    let latestResult: ReturnType<typeof useMarketPerpsTokenList> | undefined;
+    function Probe({ categoryId }: { categoryId: string }) {
+      latestResult = useMarketPerpsTokenList({
+        selectedCategoryId: categoryId,
+      });
+      return null;
+    }
+
+    const view = render(<Probe categoryId="crypto" />);
+    await waitFor(() => expect(aCalls).toBe(1));
+
+    view.rerender(<Probe categoryId="stocks" />);
+    await waitFor(() =>
+      expect(mockFetchMarketPerpsTokenList).toHaveBeenCalledWith({
+        category: 'stocks',
+      }),
+    );
+
+    view.rerender(<Probe categoryId="crypto" />);
+    await waitFor(() => expect(aCalls).toBe(2));
+
+    // Newer A fails first.
+    await act(async () => {
+      secondADeferred.reject(new Error('latest A failed'));
+      await secondADeferred.promise.catch(() => undefined);
+    });
+
+    await waitFor(() => expect(latestResult?.isLoading).toBe(false));
+    expect(latestResult?.isError).toBe(true);
+
+    // Stale older A then succeeds; its result is discarded by usePromiseResult
+    // and must NOT clear the active error and leave the list stuck loading.
+    await act(async () => {
+      firstADeferred.resolve(createPerpsResponse('BTC'));
+      await firstADeferred.promise;
+    });
+
+    expect(latestResult?.isLoading).toBe(false);
+    expect(latestResult?.isError).toBe(true);
+    expect(latestResult?.tokens).toEqual([]);
+  });
 });
