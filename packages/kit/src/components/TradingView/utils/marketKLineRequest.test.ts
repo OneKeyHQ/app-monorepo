@@ -90,6 +90,12 @@ it.each([
 it.each([
   ['an EVM address', 'evm--1', '0xAbC', '0xabc'],
   ['a Move address', 'sui--mainnet', '0xAbC::pool::USD', '0xabc::pool::USD'],
+  [
+    'an address in a Move type argument',
+    'sui--mainnet',
+    '0x42::pool::LP<0xAB::usdc::USDC>',
+    '0x42::pool::LP<0xab::usdc::USDC>',
+  ],
 ])(
   'matches %s in another case',
   async (_name, networkId, tapped, tokenAddress) => {
@@ -150,6 +156,23 @@ it('lets the chart send its own request when the early one already failed', asyn
   );
   expect(mockFetch).toHaveBeenCalledTimes(2);
 });
+
+it.each([
+  ['an API error without candles', undefined, 2],
+  ['a token without candles', { points: [], total: 0 }, 1],
+])(
+  'answers the chart or lets it ask again after %s',
+  async (_name, data, requestCount) => {
+    mockFetch
+      .mockResolvedValueOnce(data as IMarketTokenKLineResponse)
+      .mockResolvedValue(response(2));
+    sendMarketKLineRequestEarly(request);
+    await Promise.resolve();
+    await Promise.resolve();
+    await fetchMarketTokenKLine(requestAfter(1));
+    expect(mockFetch).toHaveBeenCalledTimes(requestCount);
+  },
+);
 
 it('fails the chart request when the early one fails while the chart waits', async () => {
   let fail: (error: Error) => void = () => undefined;

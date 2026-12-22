@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { getTradingViewNativeMarketRequestTokenKey } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/getTradingViewNativeSource';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -56,6 +56,10 @@ export function useMarketDetailChartOpenVisit({
     networkId,
     tokenAddress,
   });
+  // The handler stays the same when the page changes its token: a chart reports
+  // its next frame to a new one.
+  const tokenKeyRef = useRef(tokenKey);
+  tokenKeyRef.current = tokenKey;
   const [page] = useState(() => ({}));
   useEffect(() => {
     const open = pendingOpen;
@@ -77,14 +81,16 @@ export function useMarketDetailChartOpenVisit({
 
   return useCallback(
     ({ chart, isKeptData, shownAt }: IMarketDetailShownChart) => {
-      if (pendingOpen?.page !== page) {
-        return;
-      }
-      const { isRequestedEarly, openedAt, tokenKey: openKey } = pendingOpen;
-      pendingOpen = undefined;
-      const chartKey = `${chart}:${openKey}`;
+      const open = pendingOpen?.page === page ? pendingOpen : undefined;
+      // Without a tap to time, it still makes the next open a repeated one.
+      const chartKey = `${chart}:${open?.tokenKey ?? tokenKeyRef.current}`;
       const isFirstOpen = !shownCharts.has(chartKey);
       shownCharts.set(chartKey, true);
+      if (!open) {
+        return;
+      }
+      const { isRequestedEarly, openedAt } = open;
+      pendingOpen = undefined;
       defaultLogger.market.chart.detailChartShown({
         chart,
         durationMs: shownAt - openedAt,

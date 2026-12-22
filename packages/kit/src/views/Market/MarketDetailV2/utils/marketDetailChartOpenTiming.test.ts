@@ -91,6 +91,27 @@ it('logs the time from the tap and tells a first open from the next one', () => 
   ]);
 });
 
+it('counts a chart the user opened without a tap on a list', () => {
+  const other = { networkId: 'evm--1', tokenAddress: '0xdef' };
+  const page = openPage(other);
+  showChart(page);
+  // The token selector of the page.
+  page.rerender({ ...token, isFocused: true });
+  showChart(page);
+  page.unmount();
+  expect(mockLog).not.toHaveBeenCalled();
+  tapToken();
+  showChart(openPage());
+  expect(mockLog).toHaveBeenLastCalledWith(
+    expect.objectContaining({ isFirstOpen: false }),
+  );
+  tapToken();
+  showChart(openPage(), 'candles');
+  expect(mockLog).toHaveBeenLastCalledWith(
+    expect.objectContaining({ isFirstOpen: true }),
+  );
+});
+
 it.each(['going back', 'opening another page on top'])(
   'does not log a chart that shows after %s',
   (way) => {

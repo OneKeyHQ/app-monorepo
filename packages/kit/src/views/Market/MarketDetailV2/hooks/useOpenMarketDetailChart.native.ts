@@ -6,6 +6,7 @@ import {
   getTradingViewNativeIntervalStorageNamespace,
   readTradingViewNativeActiveInterval,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/tradingViewNativeIntervalStorage';
+import { clearMarketKLineEarlyRequest } from '@onekeyhq/kit/src/components/TradingView/utils/marketKLineRequest';
 import {
   getDevSettingsMarketChartEarlyRequestEnabled,
   useDevSettingsPersistAtom,
@@ -69,7 +70,10 @@ export function useOpenMarketDetailChart() {
       // starts with the page, so their chart normally asks for data first and
       // uses the early request.
       const canChartAsset = token.isNative && !token.marketTokenCategory;
-      if (isEarlyRequestEnabled && !canChartAsset) {
+      if (!isEarlyRequestEnabled) {
+        // Nor may the chart use a request sent before the switch.
+        clearMarketKLineEarlyRequest();
+      } else if (!canChartAsset) {
         isRequestedEarly = isLineChart
           ? sendTokenSimpleChartRequestEarly(token)
           : sendCandlesRequestEarly(token);

@@ -62,11 +62,15 @@ export function sendMarketKLineRequestEarly(request: IMarketKLineRequest) {
     }),
   };
   earlyRequest = sent;
-  sent.response.catch(() => {
+  const forget = () => {
     if (earlyRequest === sent) {
       earlyRequest = undefined;
     }
-  });
+  };
+  // With `autoHandleError` off, an API error resolves without candles.
+  sent.response.then((data) => {
+    if (!Array.isArray(data?.points)) forget();
+  }, forget);
 }
 
 // The early request asked for no toast. With `autoHandleError` off, the only

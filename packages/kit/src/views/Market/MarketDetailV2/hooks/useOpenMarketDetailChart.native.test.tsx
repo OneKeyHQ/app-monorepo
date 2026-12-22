@@ -220,13 +220,17 @@ it('leaves TradingView to its WebView, but not the line chart', () => {
   expect(mockFetch).toHaveBeenCalledTimes(1);
 });
 
-it('only times the chart while the developer switch is off', () => {
+it('only times the chart while the developer switch is off', async () => {
+  // Sent before the switch, for a page the user left at once.
+  tap();
   mockIsEnabled = false;
   tap();
-  expect(mockFetch).not.toHaveBeenCalled();
-  expect(mockStart).toHaveBeenCalledWith(
+  expect(mockFetch).toHaveBeenCalledTimes(1);
+  expect(mockStart).toHaveBeenLastCalledWith(
     expect.objectContaining({ isRequestedEarly: false }),
   );
+  await fetchStockSimpleChartPoints(lineScope);
+  expect(mockFetch).toHaveBeenCalledTimes(2);
 });
 
 it('only times a native token whose page looks up its asset', () => {
