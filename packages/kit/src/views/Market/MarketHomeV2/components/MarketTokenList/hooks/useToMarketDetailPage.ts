@@ -16,6 +16,7 @@ import { useMarketSideListOptions } from '@onekeyhq/kit/src/views/Market/MarketT
 import {
   buildReplacedMarketDetailParams,
   canReuseMarketDetailRoute,
+  isCurrentMarketTabRoute,
   openOrReplaceMarketDetailRoute,
   prepareMarketDetailTabBarTransition,
 } from '@onekeyhq/kit/src/views/Market/utils/marketDetailNavigation';
@@ -133,7 +134,11 @@ export function useToDetailPage(hookOptions?: IUseToDetailPageOptions) {
   }, []);
 
   const toMarketDetailPage = useCallback(
-    async (selectedItem: IMarketToken) => {
+    async (
+      selectedItem: IMarketToken,
+      // Given when the navigation waited after the tap.
+      { tappedAt = Date.now() }: { tappedAt?: number } = {},
+    ) => {
       if (
         travelModeManager.getRuntimeEnvironmentSync().profile.kind ===
         'travel-mode'
@@ -297,16 +302,6 @@ export function useToDetailPage(hookOptions?: IUseToDetailPageOptions) {
       if (navigationPreview) {
         prewarmMarketTokenImages(navigationPreview);
       }
-      // Assets and stocks chart their own data, not the token's.
-      if (!stockId && !marketTokenId) {
-        openMarketDetailChart({
-          isNative: Boolean(resolvedItem.isNative),
-          marketTokenCategory,
-          networkId: resolvedItem.networkId,
-          symbol: resolvedItem.symbol,
-          tokenAddress: navigationPreview?.address ?? resolvedItem.tokenAddress,
-        });
-      }
       // Native keeps its existing eager initialization; other UIs initialize
       // shared preview state only after the destination route takes ownership.
       const routePreview = platformEnv.isNative
@@ -330,6 +325,23 @@ export function useToDetailPage(hookOptions?: IUseToDetailPageOptions) {
       const shouldReplaceCurrentDetail = Boolean(
         options?.replaceCurrentDetail && !shouldUpdateCurrentDetail,
       );
+      // Assets and stocks chart their own data, not the token's.
+      if (!stockId && !marketTokenId) {
+        openMarketDetailChart({
+          isNative: Boolean(resolvedItem.isNative),
+          isPageReused:
+            shouldUpdateCurrentDetail ||
+            Boolean(
+              options?.switchToMarketTabFirst &&
+              isCurrentMarketTabRoute(detailRouteName),
+            ),
+          marketTokenCategory,
+          networkId: resolvedItem.networkId,
+          openedAt: tappedAt,
+          symbol: resolvedItem.symbol,
+          tokenAddress: navigationPreview?.address ?? resolvedItem.tokenAddress,
+        });
+      }
 
       // Check if in extension popup/side panel
       if (

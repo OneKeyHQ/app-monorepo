@@ -78,8 +78,10 @@ jest.mock('@onekeyhq/components/src/hooks/useVisibilityChange', () => ({
 const NOW = Date.UTC(2026, 11, 22, 8, 30, 0);
 const token: IOpenMarketDetailChartToken = {
   isNative: false,
+  isPageReused: false,
   marketTokenCategory: undefined,
   networkId: 'sol--101',
+  openedAt: NOW - 80,
   symbol: 'TKA',
   tokenAddress: 'TokenA',
 };
@@ -129,7 +131,7 @@ it('sends the line chart request with the tap, and the chart sends no other', as
   expect(mockStart).toHaveBeenCalledWith({
     isRequestedEarly: true,
     networkId: 'sol--101',
-    openedAt: NOW,
+    openedAt: NOW - 80,
     tokenAddress: 'TokenA',
   });
 });
@@ -199,6 +201,7 @@ it('sends nothing when the line chart opens with a recent line', () => {
 it('leaves Hyperliquid candles to their chart', () => {
   mockMode = 'pro';
   tap({
+    ...token,
     isNative: true,
     marketTokenCategory: 'trending',
     networkId: 'sol--101',
@@ -232,6 +235,18 @@ it('only times the chart while the developer switch is off', async () => {
   await fetchStockSimpleChartPoints(lineScope);
   expect(mockFetch).toHaveBeenCalledTimes(2);
 });
+
+it.each(['simple', 'pro'] as const)(
+  'only times the %s chart of a page that is already open',
+  (mode) => {
+    mockMode = mode;
+    tap({ ...token, isPageReused: true });
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(mockStart).toHaveBeenCalledWith(
+      expect.objectContaining({ isRequestedEarly: false }),
+    );
+  },
+);
 
 it('only times a native token whose page looks up its asset', () => {
   const nativeToken = {

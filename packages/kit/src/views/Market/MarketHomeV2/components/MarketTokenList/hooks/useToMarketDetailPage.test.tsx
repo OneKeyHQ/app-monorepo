@@ -263,8 +263,10 @@ describe('useToDetailPage', () => {
         [
           {
             isNative: false,
+            isPageReused: false,
             marketTokenCategory: 'trending',
             networkId: 'evm--1',
+            openedAt: Date.now(),
             symbol: 'TOKEN',
             tokenAddress: '0xtoken',
           },
@@ -277,6 +279,48 @@ describe('useToDetailPage', () => {
       mockNavigationPush.mock.invocationCallOrder[0],
     );
   });
+
+  it.each([
+    [true, 'the token selector', { replaceCurrentDetail: true }, 'detail'],
+    [true, 'a search', { switchToMarketTabFirst: true }, 'detail'],
+    [false, 'a search', { switchToMarketTabFirst: true }, 'list'],
+    [false, 'a list', {}, 'detail'],
+  ])(
+    'tells the chart whether the open page is reused: %s for %s (%j) on the %s',
+    async (isPageReused, _name, options, current) => {
+      platformEnv.isExtensionUiPopup = false;
+      platformEnv.isNative = true;
+      mockGetRootState.mockReturnValue({
+        index: 0,
+        routes: [
+          {
+            name: 'main',
+            state: {
+              key: 'market-stack',
+              routes: [
+                { name: 'TabMarket' },
+                ...(current === 'detail' ? [{ name: 'MarketDetailV2' }] : []),
+              ],
+            },
+          },
+        ],
+      });
+      const { result } = renderHook(() => useToDetailPage(options));
+      const tappedAt = Date.now() - 80;
+      await act(async () => {
+        await result.current(
+          { networkId: 'evm--1', tokenAddress: '0xtoken', symbol: 'TOKEN' },
+          { tappedAt },
+        );
+      });
+      expect(mockOpenMarketDetailChart).toHaveBeenCalledWith(
+        expect.objectContaining({
+          isPageReused,
+          openedAt: tappedAt,
+        }),
+      );
+    },
+  );
 
   it.each([
     ['an asset', { assetId: 'bitcoin', symbol: 'BTC' }],

@@ -62,7 +62,6 @@ export function useOpenMarketDetailChart() {
       if (!isLineChart && chartMode === 'tradingView') {
         return;
       }
-      const openedAt = Date.now();
       let isRequestedEarly = false;
       // The page looks up the asset of a native token opened without a list
       // category, and then charts the asset (see `useLegacyMarketAsset`). It
@@ -73,7 +72,9 @@ export function useOpenMarketDetailChart() {
       if (!isEarlyRequestEnabled) {
         // Nor may the chart use a request sent before the switch.
         clearMarketKLineEarlyRequest();
-      } else if (!canChartAsset) {
+      } else if (!canChartAsset && !token.isPageReused) {
+        // A reused page can show another range than the one a new page opens
+        // with, and its mounted chart asks for data almost at once.
         isRequestedEarly = isLineChart
           ? sendTokenSimpleChartRequestEarly(token)
           : sendCandlesRequestEarly(token);
@@ -81,7 +82,7 @@ export function useOpenMarketDetailChart() {
       startMarketDetailChartOpen({
         isRequestedEarly,
         networkId: token.networkId,
-        openedAt,
+        openedAt: token.openedAt,
         tokenAddress: token.tokenAddress,
       });
     },
