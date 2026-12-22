@@ -1900,4 +1900,146 @@ describe('LightweightChart', () => {
     );
     expect(screen.getByTestId('chart-pulse-dot')).not.toBeNull();
   });
+
+  it('does not re-emit a stale hover quote after an in-place data refresh repaints zone labels', async () => {
+    const crosshairListeners: ((param: unknown) => void)[] = [];
+    const primarySeries = {
+      attachPrimitive: jest.fn<void, [ISeriesPrimitive]>(),
+      detachPrimitive: jest.fn(),
+      createPriceLine: jest.fn(),
+      applyOptions: jest.fn(),
+      setData: jest.fn(),
+      priceToCoordinate: jest.fn((price: number) => 250 - price * 10),
+    };
+    const timeScale = {
+      fitContent: jest.fn(),
+      subscribeVisibleTimeRangeChange: jest.fn(),
+      timeToCoordinate: jest.fn((time: number) => time * 150),
+    };
+    const chart = {
+      addSeries: jest.fn(() => primarySeries),
+      addCustomSeries: jest.fn(() => primarySeries),
+      options: () => ({ layout: { fontSize: 11, fontFamily: 'sans-serif' } }),
+      applyOptions: jest.fn(),
+      remove: jest.fn(),
+      subscribeCrosshairMove: jest.fn((listener: (param: unknown) => void) => {
+        crosshairListeners.push(listener);
+      }),
+      timeScale: jest.fn(() => timeScale),
+    };
+    jest
+      .mocked(createChart)
+      .mockReturnValue(chart as unknown as ReturnType<typeof createChart>);
+
+    const onHover = jest.fn();
+    const referenceLine: ILightweightChartReferenceLine = {
+      price: 15,
+      color: '#f60',
+      axisLabelVisible: true,
+      hoverZone: {
+        side: 'above',
+        label: 'No fills',
+        labelColor: '#a40',
+      },
+    };
+    const initialData = [
+      [1, 10],
+      [2, 20],
+    ] as IMarketTokenChart;
+
+    const { rerender } = render(
+      <LightweightChart
+        data={initialData}
+        height={240}
+        preserveChartInstanceOnDataChange
+        referenceLine={referenceLine}
+        onHover={onHover}
+      />,
+    );
+    await waitFor(() => expect(createChart).toHaveBeenCalledTimes(1));
+
+    const primitive = primarySeries.attachPrimitive.mock.calls[0][0];
+    const paint = () => {
+      const context = {
+        save: jest.fn(),
+        restore: jest.fn(),
+        fillRect: jest.fn(),
+        fillText: jest.fn(),
+        textAlign: 'start',
+        measureText: (text: string) => ({ width: text.length * 6 }),
+      };
+      const scope = { context, mediaSize: { width: 320, height: 240 } };
+      primitive
+        .paneViews?.()[0]
+        .renderer()
+        ?.draw({
+          useMediaCoordinateSpace: (draw: (args: typeof scope) => void) =>
+            draw(scope),
+        } as unknown as Parameters<IPrimitivePaneRenderer['draw']>[0]);
+    };
+
+    act(() => {
+      crosshairListeners.forEach((listener) =>
+        listener({
+          time: 1,
+          point: { x: 150, y: 90 },
+          seriesData: new Map([[primarySeries, { value: 10 }]]),
+        }),
+      );
+    });
+    paint();
+    expect(onHover).toHaveBeenLastCalledWith(
+      expect.objectContaining({ time: 1, price: 10 }),
+    );
+    const hoverCallsBeforeRefresh = onHover.mock.calls.length;
+
+    // Refresh data in place (new range) and shift label bounds on the next paint.
+    const refreshedData = [
+      [10, 12],
+      [20, 22],
+    ] as IMarketTokenChart;
+    rerender(
+      <LightweightChart
+        data={refreshedData}
+        height={240}
+        preserveChartInstanceOnDataChange
+        referenceLine={referenceLine}
+        onHover={onHover}
+      />,
+    );
+    expect(createChart).toHaveBeenCalledTimes(1);
+
+    timeScale.timeToCoordinate.mockReturnValue(260);
+    act(() => {
+      paint();
+    });
+
+    // Must not re-emit the stale time=1 quote after the in-place data refresh.
+    expect(onHover).toHaveBeenCalledTimes(hoverCallsBeforeRefresh);
+
+    // A fresh crosshair move on the new dataset still updates and tracks label bounds.
+    act(() => {
+      crosshairListeners.forEach((listener) =>
+        listener({
+          time: 10,
+          point: { x: 120, y: 90 },
+          seriesData: new Map([[primarySeries, { value: 12 }]]),
+        }),
+      );
+    });
+    expect(onHover).toHaveBeenLastCalledWith(
+      expect.objectContaining({ time: 10, price: 12 }),
+    );
+    timeScale.timeToCoordinate.mockReturnValue(240);
+    act(() => {
+      paint();
+    });
+    expect(onHover).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        time: 10,
+        price: 12,
+        zoneLabels: [expect.objectContaining({ right: 234 })],
+      }),
+    );
+  });
 });

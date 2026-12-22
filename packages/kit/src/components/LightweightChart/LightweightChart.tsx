@@ -297,6 +297,9 @@ export function LightweightChart({
     locale,
   });
   const syncReferenceLineRef = useRef<(() => void) | undefined>(undefined);
+  const lastHoverRef = useRef<
+    Parameters<NonNullable<typeof onHover>>[0] | undefined
+  >(undefined);
   const chartConfigRef = useRef(chartConfig);
   chartConfigRef.current = chartConfig;
   const lastPointPositionUpdaterRef = useRef<(() => void) | undefined>(
@@ -504,14 +507,16 @@ export function LightweightChart({
         let hoverZone:
           | ReturnType<typeof createReferenceLineHoverZone>
           | undefined;
-        let lastHover: Parameters<NonNullable<typeof onHover>>[0] | undefined;
+        lastHoverRef.current = undefined;
         // A stationary crosshair can emit before a data or size change is painted.
         const syncHoverLabel = () => {
-          if (cancelled || !lastHover) return;
+          const currentHover = lastHoverRef.current;
+          if (cancelled || !currentHover) return;
           const zoneLabels = hoverZone?.getZoneLabels();
-          if (isEqual(lastHover.zoneLabels, zoneLabels)) return;
-          lastHover = { ...lastHover, zoneLabels };
-          onHover?.(lastHover);
+          if (isEqual(currentHover.zoneLabels, zoneLabels)) return;
+          const nextHover = { ...currentHover, zoneLabels };
+          lastHoverRef.current = nextHover;
+          onHover?.(nextHover);
         };
         let priceLine: IPriceLine | undefined;
         const syncReferenceLine = () => {
@@ -810,7 +815,7 @@ export function LightweightChart({
                       ? rawSecondary
                       : Number(rawSecondary);
                 }
-                lastHover = {
+                const nextHover = {
                   time:
                     typeof param.time === 'number'
                       ? param.time
@@ -821,9 +826,10 @@ export function LightweightChart({
                   x: param.point.x,
                   y: param.point.y,
                 };
-                onHover(lastHover);
+                lastHoverRef.current = nextHover;
+                onHover(nextHover);
               } else if (clearHoverWhenPrimaryMissingRef.current) {
-                lastHover = undefined;
+                lastHoverRef.current = undefined;
                 onHover({
                   time: undefined,
                   price: undefined,
@@ -833,7 +839,7 @@ export function LightweightChart({
                 });
               }
             } else {
-              lastHover = undefined;
+              lastHoverRef.current = undefined;
               onHover({
                 time: undefined,
                 price: undefined,
@@ -891,6 +897,7 @@ export function LightweightChart({
       seriesRef.current = null;
       syncPulseCrosshairRef.current = undefined;
       syncReferenceLineRef.current = undefined;
+      lastHoverRef.current = undefined;
       secondarySeriesRef.current = null;
       curvedOverlaySeriesRef.current = null;
       secondaryPointSeriesRef.current = null;
@@ -1004,6 +1011,7 @@ export function LightweightChart({
       lastPointPositionGenerationRef.current + 1;
     lastPointPositionGenerationRef.current = lastPointPositionGeneration;
     canPublishLastPointPositionRef.current = false;
+    lastHoverRef.current = undefined;
     setLastPointPosition(null);
 
     // A new range can sit at a different magnitude, so the tick step follows.
