@@ -162,11 +162,6 @@ jest.mock('../../../Earn/EarnProviderMirror', () => ({
 jest.mock('../../../Earn/earnPhoneRollout', () => ({
   useEarnPhonePhase: (phase: string) => phase === 'sheets' && mockSheetsPhaseOn,
 }));
-jest.mock('../../../Staking/components/EarnFormFooter', () => ({
-  EarnFormPageTouchContext: jest
-    .requireActual<typeof import('react')>('react')
-    .createContext(undefined),
-}));
 jest.mock('../../../Staking/hooks/useEarnAccount', () => ({
   useEarnAccount: () => ({
     earnAccount: undefined,
@@ -215,9 +210,9 @@ jest.mock(
     >('../../components/ManagePosition/reserveFormScope');
     const { useContext, useEffect } =
       jest.requireActual<typeof import('react')>('react');
-    const { EarnFormPageTouchContext } = jest.requireMock<
-      typeof import('../../../Staking/components/EarnFormFooter')
-    >('../../../Staking/components/EarnFormFooter');
+    const { EarnFormPageTouchContext } = jest.requireActual<
+      typeof import('../../../Staking/hooks/useAmountKeypadRaise')
+    >('../../../Staking/hooks/useAmountKeypadRaise');
     return {
       ManagePositionContent: (props: IContentProps) => {
         const { onBorrowDone, onHeaderRightChange } = props;

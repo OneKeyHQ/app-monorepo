@@ -1,0 +1,109 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+
+import { BackHandler } from 'react-native';
+
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
+import type { GestureResponderEvent } from 'react-native';
+
+// The page hands its form the touches that land anywhere on its body, the
+// empty room under the form included, so a form whose in-app keypad is up puts
+// it away on a touch off the amount (OK-69465)
+export type IEarnFormPageTouchTarget = {
+  current: ((event: GestureResponderEvent) => void) | undefined;
+};
+export const EarnFormPageTouchContext = createContext<
+  IEarnFormPageTouchTarget | undefined
+>(undefined);
+
+/**
+ * The page's side: the target to provide through EarnFormPageTouchContext and
+ * the handler for the page's scroll view
+ */
+export function useEarnFormPageTouch() {
+  const [pageTouchTarget] = useState<IEarnFormPageTouchTarget>(() => ({
+    current: undefined,
+  }));
+  const handlePageTouchStart = useCallback(
+    (event: GestureResponderEvent) => pageTouchTarget.current?.(event),
+    [pageTouchTarget],
+  );
+  return { pageTouchTarget, handlePageTouchStart };
+}
+
+/**
+ * The form's side. Its in-app keypad comes up only while the amount is being
+ * typed, as Swap's does, so what it covers stays in view until the amount is
+ * tapped: the rows under the amount, the steps and the button (OK-69465,
+ * OK-70031)
+ */
+export function useAmountKeypadRaise({
+  blurAmount,
+  isLocked,
+}: {
+  blurAmount: () => void;
+  // The keys are dead (the form submits, its asset loads), so they don't
+  // stay over the button
+  isLocked: boolean;
+}) {
+  const [isAmountFocused, setIsAmountFocused] = useState(false);
+  const keypadRaised = isAmountFocused && !isLocked;
+
+  // A touch bubbles from where it lands up to the page, so the amount stamps
+  // its own touches before the page sees them; the keys sit in the page's
+  // footer, so theirs never reach it
+  const amountTouchStampRef = useRef<number | undefined>(undefined);
+  const markAmountTouch = useCallback((event: GestureResponderEvent) => {
+    amountTouchStampRef.current = event.nativeEvent.timestamp;
+  }, []);
+  const handleTouchStart = useCallback(
+    (event: GestureResponderEvent) => {
+      const onAmount =
+        event.nativeEvent.timestamp === amountTouchStampRef.current;
+      amountTouchStampRef.current = undefined;
+      if (keypadRaised && !onAmount) blurAmount();
+    },
+    [blurAmount, keypadRaised],
+  );
+  // Only the form whose keys are up takes the page's touches: a page can hold
+  // more than one form (Supply and Withdraw side by side)
+  const pageTouchTarget = useContext(EarnFormPageTouchContext);
+  useEffect(() => {
+    if (!pageTouchTarget || !keypadRaised) return undefined;
+    pageTouchTarget.current = handleTouchStart;
+    return () => {
+      if (pageTouchTarget.current === handleTouchStart) {
+        pageTouchTarget.current = undefined;
+      }
+    };
+  }, [handleTouchStart, keypadRaised, pageTouchTarget]);
+
+  // Android back puts the keys away before it leaves the page, as it does the
+  // system keyboard
+  useEffect(() => {
+    if (!keypadRaised || !platformEnv.isNativeAndroid) return undefined;
+    const subscription = BackHandler.addEventListener(
+      'hardwareBackPress',
+      () => {
+        blurAmount();
+        return true;
+      },
+    );
+    return () => subscription.remove();
+  }, [blurAmount, keypadRaised]);
+
+  return {
+    keypadRaised,
+    onKeypadFocusChange: setIsAmountFocused,
+    markAmountTouch,
+    // For the form itself, where no page hands it the touches
+    onFormTouchStart: pageTouchTarget ? undefined : handleTouchStart,
+  };
+}

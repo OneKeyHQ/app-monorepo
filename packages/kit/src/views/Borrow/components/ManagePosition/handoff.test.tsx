@@ -12,8 +12,8 @@ import {
 } from '@testing-library/react';
 
 import { ManagePosition } from '@onekeyhq/kit/src/views/Borrow/components/ManagePosition';
-import { EarnFormPageTouchContext } from '@onekeyhq/kit/src/views/Staking/components/EarnFormFooter';
-import type { IEarnFormPageTouchTarget } from '@onekeyhq/kit/src/views/Staking/components/EarnFormFooter';
+import { EarnFormPageTouchContext } from '@onekeyhq/kit/src/views/Staking/hooks/useAmountKeypadRaise';
+import type { IEarnFormPageTouchTarget } from '@onekeyhq/kit/src/views/Staking/hooks/useAmountKeypadRaise';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useManagePositionContext } from './ManagePositionContext';
@@ -134,9 +134,6 @@ jest.mock('@onekeyhq/kit/src/views/Staking/components/EarnFormFooter', () => ({
   EarnFormActionPlacementContext: jest
     .requireActual<typeof import('react')>('react')
     .createContext('footer'),
-  EarnFormPageTouchContext: jest
-    .requireActual<typeof import('react')>('react')
-    .createContext(undefined),
   useIsEarnActionInline: () => false,
   EarnFormFooter: ({
     confirmButtonProps,

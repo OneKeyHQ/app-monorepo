@@ -14,11 +14,6 @@ import { Keyboard } from 'react-native';
 
 import { Stack, YStack } from '@onekeyhq/components';
 import type { IButtonProps } from '@onekeyhq/components';
-import {
-  AmountKeypad,
-  AmountKeypadPanel,
-  AmountKeypadShortcut,
-} from '@onekeyhq/kit/src/components/AmountKeypad';
 import { PercentageStageOnKeyboard } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
 import { useEarnDesktopHomeCopy } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopHomeCopy';
 import {
@@ -36,6 +31,7 @@ import { useEarnWaysNeed } from '@onekeyhq/kit/src/views/Earn/components/EarnWay
 import { useIsEarnPhoneSheet } from '@onekeyhq/kit/src/views/Earn/earnPhoneRollout';
 import { isEarnOwnerGuardedAccount } from '@onekeyhq/kit/src/views/Earn/hooks/earnOwnerGuard';
 import { useIsEarnWideDesktop } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
+import { EarnAmountKeypad } from '@onekeyhq/kit/src/views/Staking/components/EarnAmountKeypad';
 import {
   EARN_FOOT_ROW_INSET,
   EarnFormFooter,
@@ -622,55 +618,29 @@ export function ActionFooter({
         disabled: isButtonDisabled || isFeeShort,
       };
 
-  // The in-app keypad in the modal's footer on native (the amount box drops
+  // The in-app keypad over the modal's footer on native (the amount box drops
   // its system keyboard to match, AmountInputSection), up only while the
-  // amount holds the focus, as Swap's: the rows under the amount stay in view
-  // until it's tapped (OK-69465). Down, the slot holds the button; up, the
-  // quick amounts until there's an amount, then the button in their place.
-  // 100% is Max, as the balance's tap. A way on the button doesn't act on
-  // the amount, so it takes the slot from the start
+  // amount is being typed: the rows under the amount, the steps and the
+  // button stay in view until it's tapped (OK-69465). 100% is Max, as the
+  // balance's tap
   const isInAppKeypad = platformEnv.isNative && !isActionInline;
-  const amountInputDisabled = isDisabled || isFormInteractionLocked;
-  const keypadTokenSymbol = tokenSelectorTriggerProps?.selectedTokenSymbol;
-  const keypadZone = isInAppKeypad
-    ? (actionButton: ReactNode) => (
-        <AmountKeypadPanel
-          showAction={
-            !keypadRaised || Number(amountValue) > 0 || Boolean(waysButton)
-          }
-          keysLowered={!keypadRaised}
-          action={actionButton}
-          shortcuts={[25, 50, 100].map((stage) => (
-            <AmountKeypadShortcut
-              key={stage}
-              testID={`borrow-amount-shortcut-${stage}`}
-              disabled={
-                amountInputDisabled || submitting || !(Number(balance) > 0)
-              }
-              onPress={() =>
-                stage === 100 ? onMax() : onSelectPercentageStage(stage)
-              }
-            >
-              {`${stage}%`}
-            </AmountKeypadShortcut>
-          ))}
-        >
-          <AmountKeypad
-            editor={state.amountInputEditor}
-            testID="borrow-amount-keypad"
-            value={amountValue}
-            onChange={onChangeAmountValue}
-            maxDecimals={decimals ?? 6}
-            onReject={onAmountReject}
-            // The keys stay on screen while submitting, so they stop with it
-            disabled={amountInputDisabled || submitting}
-            accessibilityAnnouncement={`${amountValue || '0'} ${
-              keypadTokenSymbol ?? ''
-            }`}
-          />
-        </AmountKeypadPanel>
-      )
-    : undefined;
+  const amountKeypad = isInAppKeypad ? (
+    <EarnAmountKeypad
+      testIDPrefix="borrow-amount"
+      editor={state.amountInputEditor}
+      value={amountValue}
+      onChange={onChangeAmountValue}
+      maxDecimals={decimals ?? 6}
+      onReject={onAmountReject}
+      balance={balance}
+      onSelectStage={(stage) =>
+        stage === 100 ? onMax() : onSelectPercentageStage(stage)
+      }
+      tokenSymbol={tokenSelectorTriggerProps?.selectedTokenSymbol}
+      // The keys are still there as the form locks and they go down
+      disabled={isDisabled || isFormInteractionLocked || submitting}
+    />
+  ) : undefined;
 
   return (
     <>
@@ -697,7 +667,8 @@ export function ActionFooter({
         progress={waysProgress}
         confirmText={confirmText}
         confirmButtonProps={confirmButtonProps}
-        keypadZone={keypadZone}
+        keypad={amountKeypad}
+        keypadRaised={keypadRaised}
         keyboardStage={
           isInAppKeypad || platformEnv.isNativeIOSPhone ? null : (
             <PercentageStageOnKeyboard

@@ -1,8 +1,10 @@
 /** @jest-environment jsdom */
 
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import { fireEvent, render } from '@testing-library/react';
+
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { EarnGuideFooterSlotContext } from '../../Earn/components/phoneGuide/earnGuideFooterSlot';
 import { EarnPhoneContentWidthContext } from '../../Earn/pages/EarnRouter/phone/earnSheetPageContext';
@@ -14,6 +16,11 @@ import {
 
 import type { IEarnWaysState } from '../../Earn/components/EarnWaysRow/earnWays.types';
 import type { IEarnGuideFooterSlot } from '../../Earn/components/phoneGuide/earnGuideFooterSlot';
+
+let mockFooterProps:
+  | { disableKeyboardAnimation?: boolean; coveredByKeyboard?: boolean }
+  | undefined;
+let mockPressHaptic: string | undefined;
 
 jest.mock('@onekeyhq/components', () => {
   const Box = ({
@@ -30,9 +37,24 @@ jest.mock('@onekeyhq/components', () => {
     minHeight?: number;
   };
   const Page = Object.assign(Box, {
-    Footer: ({ children }: { children?: ReactNode }) => (
-      <div data-testid="page-footer">{children}</div>
-    ),
+    Footer: ({
+      children,
+      keyboardAccessory,
+      ...props
+    }: {
+      children?: ReactNode;
+      keyboardAccessory?: ReactNode;
+      disableKeyboardAnimation?: boolean;
+      coveredByKeyboard?: boolean;
+    }) => {
+      mockFooterProps = props;
+      return (
+        <div>
+          <div data-testid="page-footer">{children}</div>
+          <div data-testid="on-keyboard">{keyboardAccessory}</div>
+        </div>
+      );
+    },
     FooterActions: ({
       onConfirmText,
       cancelButton,
@@ -79,6 +101,17 @@ jest.mock('@onekeyhq/components', () => {
         {children}
       </button>
     ),
+    ButtonPressHapticProvider: ({
+      children,
+      value,
+    }: {
+      children?: ReactNode;
+      value: string;
+    }) => {
+      mockPressHaptic = value;
+      return children;
+    },
+    ImpactFeedbackStyle: { Light: 'light' },
     HeightTransition: Box,
     Page,
     Stack: Box,
@@ -86,6 +119,22 @@ jest.mock('@onekeyhq/components', () => {
     YStack: Box,
   };
 });
+jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
+  AmountKeypadCover: ({
+    raised,
+    keypad,
+    children,
+  }: {
+    raised: boolean;
+    keypad: ReactNode;
+    children?: ReactNode;
+  }) => (
+    <div data-testid="keypad-cover" data-raised={raised}>
+      <div data-testid="covered">{children}</div>
+      {keypad}
+    </div>
+  ),
+}));
 jest.mock('./EarnFooterFade', () => ({
   EarnFooterFade: ({ children }: { children?: ReactNode }) => <>{children}</>,
 }));
@@ -299,5 +348,93 @@ describe('a second button beside it (12-10)', () => {
     const main = view.getByRole('button', { name: 'Deposit' });
     expect(main.getAttribute('data-width')).toBe('100%');
     expect(main.getAttribute('data-flex')).toBeNull();
+  });
+});
+
+// OK-70031: the steps and the button keep to the page's bottom, and a keyboard
+// brings up only the amount's percentages over them
+describe('the keyboard', () => {
+  const initialNative = platformEnv.isNative;
+  afterEach(() => {
+    platformEnv.isNative = initialNative;
+    mockPressHaptic = undefined;
+  });
+  const renderForm = (
+    props?: Partial<ComponentProps<typeof EarnFormFooter>>,
+    node: (form: ReactNode) => ReactNode = (form) => form,
+  ) =>
+    render(
+      node(
+        <EarnFormFooter
+          isInModalContext
+          progress={<span>Approve, Supply</span>}
+          confirmText="Supply"
+          confirmButtonProps={{}}
+          {...props}
+        />,
+      ),
+    );
+  const keyboardStage = <span>percentages</span>;
+
+  it('covers the steps and the button on native, the percentages staying on it', () => {
+    platformEnv.isNative = true;
+    const view = renderForm({ keyboardStage });
+    expect(mockFooterProps).toEqual({
+      disableKeyboardAnimation: false,
+      coveredByKeyboard: true,
+    });
+    expect(view.getByTestId('on-keyboard').textContent).toBe('percentages');
+    expect(view.getByTestId('page-footer').textContent).toBe(
+      'Approve, SupplySupply',
+    );
+  });
+
+  it("keeps the percentages to the phone design's column on a wide screen", () => {
+    platformEnv.isNative = true;
+    const view = renderForm({ keyboardStage }, (form) => (
+      <EarnPhoneContentWidthContext.Provider value={640}>
+        {form}
+      </EarnPhoneContentWidthContext.Provider>
+    ));
+    expect(
+      view.getByText('percentages').closest('[data-max-width="640"]'),
+    ).not.toBeNull();
+  });
+
+  it('leaves the footer as it was off native', () => {
+    platformEnv.isNative = false;
+    const view = renderForm({ keyboardStage });
+    expect(mockFooterProps?.coveredByKeyboard).toBe(false);
+    expect(view.getByTestId('on-keyboard').textContent).toBe('');
+    expect(view.getByTestId('page-footer').textContent).toBe(
+      'Approve, SupplySupplypercentages',
+    );
+  });
+
+  it.each([false, true])(
+    'has the in-app keypad (raised: %s) cover the same steps and button',
+    (keypadRaised) => {
+      platformEnv.isNative = true;
+      const view = renderForm({ keypad: <span>keys</span>, keypadRaised });
+      expect(view.getByTestId('keypad-cover').dataset.raised).toBe(
+        String(keypadRaised),
+      );
+      expect(view.getByTestId('covered').textContent).toBe(
+        'Approve, SupplySupply',
+      );
+      // Whatever iOS reports of its keyboard, the footer doesn't move with it
+      expect(mockFooterProps).toEqual({
+        disableKeyboardAnimation: true,
+        coveredByKeyboard: false,
+      });
+    },
+  );
+
+  it("keeps the button's light tap where the keypad's keys tick", () => {
+    platformEnv.isNative = true;
+    renderForm();
+    expect(mockPressHaptic).toBeUndefined();
+    renderForm({ keypad: <span>keys</span> });
+    expect(mockPressHaptic).toBe('light');
   });
 });

@@ -1,0 +1,209 @@
+/** @jest-environment jsdom */
+
+import { useMemo, useRef } from 'react';
+import type { ReactNode } from 'react';
+
+import { render, screen } from '@testing-library/react';
+
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
+import { PageContext } from './PageContext';
+import { BasicPageFooter, PageFooter } from './PageFooter';
+
+import type { IPageFooterRef } from './PageContext';
+import type { IPageFooterProps } from './type';
+
+// The library reports the height as a negative offset
+const mockKeyboard = { height: 0, progress: 0 };
+const mockAccessoryHeight = 40;
+const mockSafeBottom = 34;
+let mockGtMd = false;
+
+jest.mock('react-native-reanimated', () => {
+  const React = jest.requireActual<typeof import('react')>('react');
+  // Runs the worklets on render, so a rerender reads the shared values as
+  // they are by then
+  const View = ({
+    children,
+    style,
+    onLayout,
+  }: {
+    children?: ReactNode;
+    style?: unknown;
+    onLayout?: (event: unknown) => void;
+  }) => {
+    React.useLayoutEffect(() => {
+      onLayout?.({ nativeEvent: { layout: { height: mockAccessoryHeight } } });
+    });
+    return (
+      <div
+        data-testid={onLayout ? 'accessory-zone' : 'footer-zone'}
+        data-style={JSON.stringify(
+          Object.assign({}, ...[style].flat().filter(Boolean)),
+        )}
+      >
+        {children}
+      </div>
+    );
+  };
+  return {
+    __esModule: true,
+    default: { View },
+    useAnimatedStyle: (updater: () => object) => updater(),
+    useDerivedValue: (updater: () => unknown) => ({ value: updater() }),
+    useSharedValue: (initial: unknown) =>
+      React.useRef({ value: initial }).current,
+  };
+});
+jest.mock('@onekeyhq/components/src/hooks/useStyle', () => ({
+  useMedia: () => ({ gtMd: mockGtMd }),
+}));
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: { isNative: true },
+}));
+jest.mock('../../hooks/useKeyboardController', () => ({
+  useReanimatedKeyboardAnimation: () => ({
+    height: { value: mockKeyboard.height },
+    progress: { value: mockKeyboard.progress },
+  }),
+}));
+jest.mock('../../optimization', () => ({ OptimizationView: () => null }));
+jest.mock('./hooks', () => ({
+  usePageFooterSafeAreaBottom: () => mockSafeBottom,
+  usePageFooterTabBarHeight: () => 0,
+  useSafeAreaBottom: () => mockSafeBottom,
+}));
+jest.mock('./PageFooterActions', () => ({
+  FooterActions: () => <button type="button">Confirm</button>,
+}));
+
+const onKeyboardLiftChange = jest.fn();
+
+function TestPage(props: IPageFooterProps) {
+  const footerRef = useRef<IPageFooterRef>({});
+  const context = useMemo(() => ({ footerRef }), []);
+  return (
+    <PageContext.Provider value={context}>
+      <PageFooter {...props} />
+      <BasicPageFooter onKeyboardLiftChange={onKeyboardLiftChange} />
+    </PageContext.Provider>
+  );
+}
+
+const content = <button type="button">Supply</button>;
+const percentages = <div>percentages</div>;
+const styleOf = (testID: string) =>
+  JSON.parse(screen.getByTestId(testID).dataset.style ?? '{}') as Record<
+    string,
+    unknown
+  >;
+// Rendered again, the zone reads the accessory's measured height
+const renderFooter = (props: IPageFooterProps) => {
+  const view = render(<TestPage {...props} />);
+  view.rerender(<TestPage {...props} />);
+  return view;
+};
+
+beforeEach(() => {
+  Object.assign(mockKeyboard, { height: 0, progress: 0 });
+  mockGtMd = false;
+  platformEnv.isNative = true;
+  onKeyboardLiftChange.mockClear();
+});
+
+// OK-70031
+describe('a footer the keyboard covers', () => {
+  const openKeyboard = () =>
+    Object.assign(mockKeyboard, { height: -300, progress: 1 });
+
+  it('leaves its content at the bottom of the page, the zone growing to the keyboard', () => {
+    const closed = renderFooter({ coveredByKeyboard: true, children: content });
+    expect(styleOf('footer-zone')).toEqual({
+      justifyContent: 'flex-end',
+      paddingBottom: mockSafeBottom,
+      minHeight: 0,
+    });
+    closed.unmount();
+
+    openKeyboard();
+    renderFooter({ coveredByKeyboard: true, children: content });
+    expect(styleOf('footer-zone')).toEqual({
+      // Under the content nothing changes, so it's where it was
+      justifyContent: 'flex-end',
+      paddingBottom: mockSafeBottom,
+      minHeight: 300,
+    });
+    // The page ends at the keyboard's top: it cancels the library's inset
+    expect(onKeyboardLiftChange).toHaveBeenLastCalledWith(true);
+  });
+
+  it('keeps the accessory on the keyboard, and the page above it', () => {
+    openKeyboard();
+    renderFooter({
+      coveredByKeyboard: true,
+      keyboardAccessory: percentages,
+      children: content,
+    });
+    expect(styleOf('accessory-zone')).toEqual({
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      bottom: 300,
+      opacity: 1,
+    });
+    expect(styleOf('footer-zone').minHeight).toBe(300 + mockAccessoryHeight);
+  });
+
+  it('shows no accessory over the footer once the keyboard is gone', () => {
+    renderFooter({
+      coveredByKeyboard: true,
+      keyboardAccessory: percentages,
+      children: content,
+    });
+    expect(styleOf('accessory-zone').opacity).toBe(0);
+    expect(styleOf('footer-zone').minHeight).toBe(0);
+  });
+
+  it('keeps the padding of the default actions', () => {
+    openKeyboard();
+    renderFooter({ coveredByKeyboard: true, onConfirmText: 'Confirm' });
+    expect(styleOf('footer-zone').paddingBottom).toBe(mockSafeBottom - 10);
+  });
+
+  it('stands still on a wide screen, the accessory under its content', () => {
+    mockGtMd = true;
+    openKeyboard();
+    renderFooter({
+      coveredByKeyboard: true,
+      keyboardAccessory: percentages,
+      children: content,
+    });
+    expect(styleOf('footer-zone')).toMatchObject({
+      paddingBottom: mockSafeBottom,
+      minHeight: 0,
+    });
+    expect(styleOf('accessory-zone')).toEqual({ bottom: 0, opacity: 1 });
+    expect(onKeyboardLiftChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it('is an ordinary footer off native', () => {
+    platformEnv.isNative = false;
+    const view = renderFooter({
+      coveredByKeyboard: true,
+      keyboardAccessory: percentages,
+      children: content,
+    });
+    expect(view.queryByTestId('accessory-zone')).toBeNull();
+    expect(screen.getByTestId('footer-zone').textContent).toBe(
+      'Supplypercentages',
+    );
+  });
+
+  it('leaves the other footers riding the keyboard', () => {
+    openKeyboard();
+    renderFooter({ children: content });
+    expect(styleOf('footer-zone')).toEqual({ paddingBottom: 300 });
+    expect(onKeyboardLiftChange).toHaveBeenLastCalledWith(true);
+  });
+});

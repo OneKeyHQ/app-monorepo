@@ -22,6 +22,7 @@ import {
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { IAmountInputFormItemProps } from '@onekeyhq/kit/src/components/AmountInput';
 import { PercentageStageOnKeyboard } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
+import { useAmountInputFocus } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useUserWalletProfile } from '@onekeyhq/kit/src/hooks/useUserWalletProfile';
@@ -117,6 +118,7 @@ export function USDaiUsdcDepositForm({
   onSuccess,
 }: IUSDaiUsdcDepositFormProps) {
   const intl = useIntl();
+  const { isAmountFocused, onAmountFocusChange } = useAmountInputFocus();
   const [{ currencyInfo }] = useSettingsPersistAtom();
   const [{ currencyMap }] = useCurrencyPersistAtom();
   const isDisabled =
@@ -513,6 +515,7 @@ export function USDaiUsdcDepositForm({
               currency: currencyInfo.symbol,
             }}
             enableMaxAmount={!isLocked && balanceBN.gt(0)}
+            onAmountFocusChange={onAmountFocusChange}
             onSelectPercentageStage={handleSelectPercentage}
             onRefreshBalance={onRefreshBalance}
           />
@@ -770,6 +773,7 @@ export function USDaiUsdcDepositForm({
         }}
         keyboardStage={
           <PercentageStageOnKeyboard
+            isAmountFocused={isAmountFocused && !isLocked}
             onSelectPercentageStage={
               isLocked ? undefined : handleSelectPercentage
             }

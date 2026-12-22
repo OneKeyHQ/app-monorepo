@@ -4,7 +4,13 @@ import type { ComponentProps, ReactNode } from 'react';
 
 import { UniversalStake } from '.';
 
-import { act, fireEvent, render, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  waitFor,
+  within,
+} from '@testing-library/react';
 
 import type { IWrappedInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { EthereumWETH } from '@onekeyhq/shared/src/consts/addresses';
@@ -315,6 +321,8 @@ jest.mock('@onekeyhq/components', () => {
         {children}
       </button>
     ),
+    ButtonPressHapticProvider: Container,
+    ImpactFeedbackStyle: { Light: 'light' },
     NoticeGroup: Container,
     Notice: ({
       action,
@@ -465,12 +473,23 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/earn', () => ({
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useSettingsPersistAtom: () => [{ currencyInfo: { symbol: '$' } }],
 }));
-// The in-app keypad is native only, so these renders never show it
+// The in-app keypad's own suites cover its keys: here, whether it's up
 jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
   AmountKeypad: () => null,
   AmountKeypadPanel: () => null,
   AmountKeypadShortcut: () => null,
-  AmountRejectShake: () => null,
+  AmountKeypadCover: ({
+    raised,
+    children,
+  }: {
+    raised: boolean;
+    children?: ReactNode;
+  }) => (
+    <div data-testid="keypad-cover" data-raised={raised}>
+      {children}
+    </div>
+  ),
+  AmountRejectShake: ({ children }: { children?: ReactNode }) => children,
 }));
 jest.mock('@onekeyhq/kit/src/components/PercentageStageOnKeyboard', () => ({
   PercentageStageOnKeyboard: () => null,
@@ -626,6 +645,8 @@ jest.mock('../StakingAmountInput', () => ({
     holdsLook,
     tokenSelectorTriggerProps,
     balanceProps,
+    inputProps,
+    onKeypadFocusChange,
   }: {
     value: string;
     onChange: (value: string) => void;
@@ -633,6 +654,8 @@ jest.mock('../StakingAmountInput', () => ({
     holdsLook?: boolean;
     tokenSelectorTriggerProps?: { disabled?: boolean; onPress?: () => void };
     balanceProps?: { value?: string; loading?: boolean; onPress?: () => void };
+    inputProps?: { autoFocus?: boolean };
+    onKeypadFocusChange?: (focused: boolean) => void;
   }) => {
     mockAmountInputChange.current = onChange;
     return (
@@ -642,8 +665,11 @@ jest.mock('../StakingAmountInput', () => ({
           disabled={disabled}
           data-holds-look={holdsLook ? 'true' : undefined}
           data-balance={balanceProps?.loading ? 'loading' : balanceProps?.value}
+          data-auto-focus={inputProps?.autoFocus}
           value={value}
           onChange={(e) => onChange(e.target.value)}
+          onFocus={() => onKeypadFocusChange?.(true)}
+          onBlur={() => onKeypadFocusChange?.(false)}
         />
         {balanceProps?.onPress ? (
           <button type="button" onClick={balanceProps.onPress}>
@@ -7764,8 +7790,34 @@ describe('EtherFi USDT approval reset', () => {
     },
   );
 
-  // P491: the keyboard covers Details; the year's result stays in view over
-  // the lifted button
+  // OK-70031: up from the start, the keypad would hold the steps and the
+  // button under it
+  it('opens with the in-app keypad down, over the button only for the amount', () => {
+    const initialNative = platformEnv.isNative;
+    platformEnv.isNative = true;
+    try {
+      const screen = render(
+        <UniversalStake {...props} currentAllowance="10" isInModalContext />,
+      );
+      const amount = screen.getByLabelText('amount');
+      const cover = screen.getByTestId('keypad-cover');
+      expect(amount.dataset.autoFocus).toBe('false');
+      expect(cover.dataset.raised).toBe('false');
+      fireEvent.focus(amount);
+      expect(cover.dataset.raised).toBe('true');
+      // An amount leaves the button where it was, under the keypad
+      const button = within(cover).getByRole('button');
+      fireEvent.change(amount, { target: { value: '1' } });
+      expect(within(cover).getByRole('button')).toBe(button);
+      expect(cover.dataset.raised).toBe('true');
+      fireEvent.blur(amount);
+      expect(cover.dataset.raised).toBe('false');
+    } finally {
+      platformEnv.isNative = initialNative;
+    }
+  });
+
+  // P491: Details gives way to the keyboard, so the year's result stays in view
   it("folds the phone panel's Details away while the keyboard shows", () => {
     const initialNative = platformEnv.isNative;
     platformEnv.isNative = true;

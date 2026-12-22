@@ -44,12 +44,7 @@ import {
 } from '@onekeyhq/components/src/utils/animationConstants';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { IAmountInputFormItemProps } from '@onekeyhq/kit/src/components/AmountInput';
-import {
-  AmountKeypad,
-  AmountKeypadPanel,
-  AmountKeypadShortcut,
-  AmountRejectShake,
-} from '@onekeyhq/kit/src/components/AmountKeypad';
+import { AmountRejectShake } from '@onekeyhq/kit/src/components/AmountKeypad';
 import {
   PercentageStageOnKeyboard,
   calcPercentBalance,
@@ -146,6 +141,7 @@ import { queryRetainedTaskStatus } from '../../earnDepositTask/queryRetainedTask
 import { isRetryableDepositRecordingStatus } from '../../earnDepositTask/state';
 import { useDepositTask } from '../../earnDepositTask/useDepositTask';
 import { getDepositTaskOwnerKey } from '../../earnDepositTask/useRetainedDepositTask';
+import { useAmountKeypadRaise } from '../../hooks/useAmountKeypadRaise';
 import { useCommittedEarnScopeGuard } from '../../hooks/useCommittedEarnScopeGuard';
 import { useEarnActionGuard } from '../../hooks/useEarnActionGuard';
 import { useEarnPermitApprove } from '../../hooks/useEarnPermitApprove';
@@ -168,6 +164,7 @@ import {
 } from '../../utils/utils';
 import { BtcFeeRateInput } from '../BtcFeeRateInput';
 import { CalculationListItem } from '../CalculationList';
+import { EarnAmountKeypad } from '../EarnAmountKeypad';
 import {
   EARN_FOOT_ROW_INSET,
   EarnFormFooter,
@@ -761,7 +758,7 @@ export function UniversalStake({
   const isEarnDesktopDesign = useIsEarnDesktopDesign();
   const isEarnPhoneSheet = useIsEarnPhoneSheet();
   // The phone panel's Details give way to the keyboard, so the year's
-  // earnings stay in view over the lifted button (P491)
+  // earnings stay in view over it (P491)
   const isKeyboardShown = useIsKeyboardShown();
   const hidesDetailsForKeyboard =
     isEarnPhoneSheet && isCompact && isKeyboardShown;
@@ -5391,11 +5388,6 @@ export function UniversalStake({
     guard: footerGuard,
     identity: actionIdentity,
   });
-  // The button doesn't act on a typed amount: a deposit underway (its
-  // status, retry or finish), or the page's or a guard's own action
-  const isAmountFreeAction = Boolean(
-    activeDepositTask || footerOverride || footerGuard?.action,
-  );
   // While the asset loads, the word the form shows idle
   let loadingConfirmText = wrapStakeLabel;
   if (!isWrapStake) {
@@ -5521,11 +5513,21 @@ export function UniversalStake({
     isFeeShort,
   );
   const isActionInline = useIsEarnActionInline(Boolean(isInModalContext));
-  // On native the modal's form types its amount on the in-app keypad
-  // (Send's keypad zone) instead of the system keyboard; a form whose
-  // button stands inline keeps the system keyboard
+  // On native the modal's form types its amount on the in-app keypad instead
+  // of the system keyboard; a form whose button stands inline keeps the
+  // system keyboard. The keypad comes up over the steps and the button only
+  // while the amount is being typed (OK-70031)
   const editor = useAmountEditor(typedAmountValue ?? '');
   const isInAppKeypad = platformEnv.isNative && !isActionInline;
+  const {
+    keypadRaised,
+    onKeypadFocusChange,
+    markAmountTouch,
+    onFormTouchStart,
+  } = useAmountKeypadRaise({
+    blurAmount: editor.blur,
+    isLocked: amountInputDisabled,
+  });
   const showsWaysRow = canUseWays && ways.visible;
   const confirmText = waysButton?.label ?? effectiveOnConfirmText;
   const confirmButtonProps: IButtonProps = waysButton
@@ -6197,6 +6199,7 @@ export function UniversalStake({
     <Stack
       position="relative"
       opacity={amountInputDisabled && !holdsAmountBoxLook ? 0.7 : 1}
+      onTouchStart={isInAppKeypad ? markAmountTouch : undefined}
     >
       <StakingAmountInput
         title={amountBoxTitle}
@@ -6228,7 +6231,8 @@ export function UniversalStake({
         }}
         inputProps={{
           placeholder: '0',
-          autoFocus: !amountInputDisabled,
+          // The in-app keypad waits for a tap on the amount
+          autoFocus: !amountInputDisabled && !isInAppKeypad,
         }}
         valueProps={{
           value: currentValue,
@@ -6245,6 +6249,7 @@ export function UniversalStake({
           isInAppKeypad ? { editor, maxDecimals: decimals ?? 6 } : undefined
         }
         inAppKeypad={isInAppKeypad}
+        onKeypadFocusChange={isInAppKeypad ? onKeypadFocusChange : undefined}
       />
       {amountInputDisabled ? (
         <Stack position="absolute" w="100%" h="100%" zIndex={1} />
@@ -6252,43 +6257,24 @@ export function UniversalStake({
     </Stack>
   );
 
-  // Send's keypad zone under the form: the quick amounts (100% is Max)
-  // until there's an amount, then the button in their place. A button that
-  // doesn't act on an amount takes the slot from the start.
-  const keypadZone = isInAppKeypad
-    ? (action: ReactNode) => (
-        <AmountKeypadPanel
-          showAction={Number(typedAmountValue) > 0 || isAmountFreeAction}
-          action={action}
-          shortcuts={[25, 50, 100].map((stage) => (
-            <AmountKeypadShortcut
-              key={stage}
-              testID={`earn-amount-shortcut-${stage}`}
-              disabled={amountInputDisabled || !(Number(balance) > 0)}
-              onPress={() => onSelectPercentageStage(stage)}
-            >
-              {`${stage}%`}
-            </AmountKeypadShortcut>
-          ))}
-        >
-          <AmountKeypad
-            editor={editor}
-            testID="earn-amount-keypad"
-            value={typedAmountValue ?? ''}
-            onChange={onUserChangeAmountValue}
-            maxDecimals={decimals ?? 6}
-            onReject={handleAmountReject}
-            disabled={amountInputDisabled}
-            accessibilityAnnouncement={`${typedAmountValue || '0'} ${
-              tokenSymbol ?? ''
-            }`}
-          />
-        </AmountKeypadPanel>
-      )
-    : undefined;
+  // 100% is Max
+  const amountKeypad = isInAppKeypad ? (
+    <EarnAmountKeypad
+      testIDPrefix="earn-amount"
+      editor={editor}
+      value={typedAmountValue ?? ''}
+      onChange={onUserChangeAmountValue}
+      maxDecimals={decimals ?? 6}
+      onReject={handleAmountReject}
+      balance={balance}
+      onSelectStage={onSelectPercentageStage}
+      tokenSymbol={tokenSymbol}
+      disabled={amountInputDisabled}
+    />
+  ) : undefined;
 
   return (
-    <StakingFormWrapper>
+    <StakingFormWrapper onTouchStart={onFormTouchStart}>
       <Stack position="relative">
         <YStack gap="$2">
           {isInAppKeypad ? (
@@ -6697,7 +6683,8 @@ export function UniversalStake({
           progress={isShowStakeProgress && !waysButton ? stakeProgress : null}
           confirmText={confirmText}
           confirmButtonProps={confirmButtonProps}
-          keypadZone={keypadZone}
+          keypad={amountKeypad}
+          keypadRaised={keypadRaised}
           keyboardStage={
             isInAppKeypad || platformEnv.isNativeIOSPhone ? null : (
               <PercentageStageOnKeyboard

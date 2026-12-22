@@ -31,6 +31,10 @@ import {
 import { DiscoveryBrowserProviderMirror } from '../../../Discovery/components/DiscoveryBrowserProviderMirror';
 import { EarnWithdrawForm } from '../../components/EarnProtocolForms/Withdraw';
 import { useIsEarnPhoneWithdraw } from '../../components/UniversalWithdraw/phone/useIsEarnPhoneWithdraw';
+import {
+  EarnFormPageTouchContext,
+  useEarnFormPageTouch,
+} from '../../hooks/useAmountKeypadRaise';
 import { useEarnWithdrawAssets } from '../../hooks/useEarnWithdrawAssets';
 import { useUniversalWithdraw } from '../../hooks/useUniversalHooks';
 import { resolveStakeTokenAddress } from '../../utils/utils';
@@ -450,6 +454,16 @@ const WithdrawPage = () => {
     return shareInput.initialAmount;
   }, [allowPartialWithdraw, shareInput.initialAmount, withdrawType]);
 
+  const { pageTouchTarget, handlePageTouchStart } = useEarnFormPageTouch();
+  const formScrollProps = useMemo(
+    () => ({
+      // The page's own default, kept beside the touch handler
+      showsVerticalScrollIndicator: false,
+      onTouchStart: handlePageTouchStart,
+    }),
+    [handlePageTouchStart],
+  );
+
   if (done) {
     return (
       <Page
@@ -491,7 +505,7 @@ const WithdrawPage = () => {
   }
 
   return (
-    <Page scrollEnabled>
+    <Page scrollEnabled scrollProps={formScrollProps}>
       <Page.Header
         title={intl.formatMessage(
           { id: ETranslations.earn_withdraw_token },
@@ -499,67 +513,69 @@ const WithdrawPage = () => {
         )}
       />
       <Page.Body>
-        <EarnWithdrawForm
-          isInModalContext
-          accountAddress={protocolInfo?.earnAccount?.accountAddress || ''}
-          price={price}
-          decimals={
-            amountUnit === 'shares'
-              ? token?.decimals
-              : (protocolInfo?.protocolInputDecimals ?? token?.decimals)
-          }
-          balance={balance}
-          accountId={accountId}
-          networkId={networkId}
-          initialAmount={initialWithdrawAmount}
-          initialWithdrawType={withdrawType}
-          tokenSymbol={tokenSymbol}
-          requestSymbol={requestSymbol}
-          amountUnit={amountUnit}
-          isDisabled={!withdrawAssetsReady}
-          withdrawAssetsReady={withdrawAssetsReady}
-          withdrawAssetsStatus={status}
-          onRetryWithdrawAssets={() => void retry()}
-          transactionInputTokenAddress={
-            !isCancelWithdrawal && amountUnit === 'shares'
-              ? token?.address
-              : undefined
-          }
-          transactionOutputTokenAddress={
-            !isCancelWithdrawal && amountUnit === 'shares'
-              ? outputTokenAddress
-              : undefined
-          }
-          receiveInputConfig={receiveInputConfig}
-          tokenImageUri={token?.logoURI}
-          providerName={providerName}
-          protocolInfo={protocolInfo}
-          tokenInfo={effectiveTokenInfo}
-          identity={identity}
-          onConfirm={onConfirm}
-          minAmount={
-            Number(protocolInfo?.minUnstakeAmount) > 0
-              ? String(protocolInfo?.minUnstakeAmount)
-              : undefined
-          }
-          protocolVault={vault}
-          approveTarget={
-            withdrawApproveSpender && withdrawApproveToken
-              ? {
-                  accountId,
-                  networkId,
-                  spenderAddress: withdrawApproveSpender,
-                  token: withdrawApproveToken,
-                }
-              : undefined
-          }
-          currentAllowance={withdrawAllowance?.allowanceParsed}
-          receiptTokenRate={
-            protocolInfo?.withdrawApprove?.receiptTokenRate ??
-            protocolInfo?.receiptTokenRate ??
-            protocolInfo?.morphoTokenRate
-          }
-        />
+        <EarnFormPageTouchContext.Provider value={pageTouchTarget}>
+          <EarnWithdrawForm
+            isInModalContext
+            accountAddress={protocolInfo?.earnAccount?.accountAddress || ''}
+            price={price}
+            decimals={
+              amountUnit === 'shares'
+                ? token?.decimals
+                : (protocolInfo?.protocolInputDecimals ?? token?.decimals)
+            }
+            balance={balance}
+            accountId={accountId}
+            networkId={networkId}
+            initialAmount={initialWithdrawAmount}
+            initialWithdrawType={withdrawType}
+            tokenSymbol={tokenSymbol}
+            requestSymbol={requestSymbol}
+            amountUnit={amountUnit}
+            isDisabled={!withdrawAssetsReady}
+            withdrawAssetsReady={withdrawAssetsReady}
+            withdrawAssetsStatus={status}
+            onRetryWithdrawAssets={() => void retry()}
+            transactionInputTokenAddress={
+              !isCancelWithdrawal && amountUnit === 'shares'
+                ? token?.address
+                : undefined
+            }
+            transactionOutputTokenAddress={
+              !isCancelWithdrawal && amountUnit === 'shares'
+                ? outputTokenAddress
+                : undefined
+            }
+            receiveInputConfig={receiveInputConfig}
+            tokenImageUri={token?.logoURI}
+            providerName={providerName}
+            protocolInfo={protocolInfo}
+            tokenInfo={effectiveTokenInfo}
+            identity={identity}
+            onConfirm={onConfirm}
+            minAmount={
+              Number(protocolInfo?.minUnstakeAmount) > 0
+                ? String(protocolInfo?.minUnstakeAmount)
+                : undefined
+            }
+            protocolVault={vault}
+            approveTarget={
+              withdrawApproveSpender && withdrawApproveToken
+                ? {
+                    accountId,
+                    networkId,
+                    spenderAddress: withdrawApproveSpender,
+                    token: withdrawApproveToken,
+                  }
+                : undefined
+            }
+            currentAllowance={withdrawAllowance?.allowanceParsed}
+            receiptTokenRate={
+              protocolInfo?.withdrawApprove?.receiptTokenRate ??
+              protocolInfo?.receiptTokenRate ??
+              protocolInfo?.morphoTokenRate
+            }
+          />
+        </EarnFormPageTouchContext.Provider>
       </Page.Body>
     </Page>
   );

@@ -28,6 +28,7 @@ import type { IKeyOfIcons } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { IAmountInputFormItemProps } from '@onekeyhq/kit/src/components/AmountInput';
 import { PercentageStageOnKeyboard } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
+import { useAmountInputFocus } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import { convertFiat } from '@onekeyhq/kit/src/utils/fiatConvert';
@@ -760,6 +761,7 @@ export function EarnRouterSwapDepositForm({
   const isPhoneSheet = useIsEarnPhoneSheet();
   // The phone panel's Details give way to the keyboard (P491)
   const isKeyboardShown = useIsKeyboardShown();
+  const { isAmountFocused, onAmountFocusChange } = useAmountInputFocus();
   const [{ currencyInfo, useGasAccountByDefault }] = useSettingsPersistAtom();
   const [{ currencyMap }] = useCurrencyPersistAtom();
   // The paying side: Pay with's token's network and account, else the
@@ -3108,6 +3110,7 @@ export function EarnRouterSwapDepositForm({
             currency: currencyInfo.symbol,
           }}
           enableMaxAmount={canUseMax}
+          onAmountFocusChange={onAmountFocusChange}
           onSelectPercentageStage={handleSelectPercentage}
           bottomContent={amountBoxBottom}
           boxTestID={amountBoxTestID}
@@ -3187,6 +3190,7 @@ export function EarnRouterSwapDepositForm({
         confirmButtonProps={confirmButtonProps}
         keyboardStage={
           <PercentageStageOnKeyboard
+            isAmountFocused={isAmountFocused && !isLocked}
             onSelectPercentageStage={
               isLocked ? undefined : handleSelectPercentage
             }

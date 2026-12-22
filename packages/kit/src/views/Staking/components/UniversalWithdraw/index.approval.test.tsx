@@ -122,6 +122,8 @@ jest.mock('../EarnFormFooter', () => ({
     progress,
     keyboardStage,
     extraContent,
+    keypad,
+    keypadRaised,
   }: {
     confirmText: string;
     confirmButtonProps: {
@@ -132,10 +134,15 @@ jest.mock('../EarnFormFooter', () => ({
     progress?: ReactNode;
     keyboardStage?: ReactNode;
     extraContent?: ReactNode;
+    keypad?: ReactNode;
+    keypadRaised?: boolean;
   }) => {
     mockFooterAction(confirmButtonProps.onPress);
     return (
-      <div data-testid="form-footer">
+      <div
+        data-testid="form-footer"
+        data-keypad-raised={keypad ? keypadRaised : undefined}
+      >
         {extraContent}
         {progress}
         <button
@@ -484,12 +491,12 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/discovery', () => ({
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useSettingsPersistAtom: () => [{ currencyInfo: { symbol: '$' } }],
 }));
-// The in-app keypad is native only, so these renders never show it
+// The in-app keypad's own suites cover its keys: here, whether it's up
 jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
   AmountKeypad: () => null,
   AmountKeypadPanel: () => null,
   AmountKeypadShortcut: () => null,
-  AmountRejectShake: () => null,
+  AmountRejectShake: ({ children }: { children?: ReactNode }) => children,
 }));
 jest.mock('@onekeyhq/kit/src/components/PercentageStageOnKeyboard', () => ({
   PercentageStageOnKeyboard: () => null,
@@ -694,17 +701,26 @@ jest.mock('../StakingAmountInput', () => ({
     onChange,
     onBlur,
     balanceProps,
+    inputProps,
+    onKeypadFocusChange,
   }: {
     value: string;
     onChange: (value: string) => void;
     onBlur?: () => void;
     balanceProps?: { onPress?: () => void };
+    inputProps?: { autoFocus?: boolean };
+    onKeypadFocusChange?: (focused: boolean) => void;
   }) => (
     <>
       <input
         aria-label="amount"
+        data-auto-focus={inputProps?.autoFocus}
         value={value}
-        onBlur={onBlur}
+        onFocus={() => onKeypadFocusChange?.(true)}
+        onBlur={() => {
+          onKeypadFocusChange?.(false);
+          onBlur?.();
+        }}
         onChange={(event) => onChange(event.target.value)}
       />
       <button type="button" onClick={balanceProps?.onPress}>
@@ -5950,6 +5966,30 @@ describe('UniversalWithdraw share approval continuation', () => {
       await waitFor(() =>
         expect(footerButton(screen).textContent).toBe('Swap ETH'),
       );
+    });
+
+    // OK-70031: up from the start, the keypad would hold the steps and the
+    // button under it
+    it('opens with the in-app keypad down, over the button only for the amount', async () => {
+      platformEnv.isNative = true;
+      mockQuote.mockResolvedValue(quoteTwoWays());
+      const typedProps = { ...underlyingProps, initialAmount: undefined };
+      const screen = render(
+        <UniversalWithdraw {...typedProps} isInModalContext />,
+      );
+      const amount = screen.getByLabelText('amount');
+      const footer = screen.getByTestId('form-footer');
+      expect(amount.dataset.autoFocus).toBe('false');
+      expect(footer.dataset.keypadRaised).toBe('false');
+      fireEvent.focus(amount);
+      expect(footer.dataset.keypadRaised).toBe('true');
+      fireEvent.blur(amount);
+      expect(footer.dataset.keypadRaised).toBe('false');
+
+      // The details page's form keeps the system keyboard
+      screen.rerender(<UniversalWithdraw {...typedProps} />);
+      expect(footer.dataset.keypadRaised).toBeUndefined();
+      await act(async () => undefined);
     });
 
     it('keeps the fee ways off on native, where the fee row stays as it was', async () => {

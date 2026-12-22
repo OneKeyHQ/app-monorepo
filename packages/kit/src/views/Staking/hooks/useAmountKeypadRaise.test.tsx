@@ -1,0 +1,137 @@
+/** @jest-environment jsdom */
+
+import type { ReactNode } from 'react';
+
+import { act, renderHook } from '@testing-library/react';
+
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
+import {
+  EarnFormPageTouchContext,
+  type IEarnFormPageTouchTarget,
+  useAmountKeypadRaise,
+} from './useAmountKeypadRaise';
+
+import type { GestureResponderEvent } from 'react-native';
+
+const mockBackListeners = new Set<() => boolean>();
+jest.mock('react-native', () => ({
+  BackHandler: {
+    addEventListener: (_event: string, listener: () => boolean) => {
+      mockBackListeners.add(listener);
+      return { remove: () => mockBackListeners.delete(listener) };
+    },
+  },
+}));
+
+const touch = (timestamp: number) =>
+  ({ nativeEvent: { timestamp } }) as GestureResponderEvent;
+
+const blurAmount = jest.fn();
+const renderRaise = ({
+  isLocked = false,
+  pageTouchTarget,
+}: {
+  isLocked?: boolean;
+  pageTouchTarget?: IEarnFormPageTouchTarget;
+} = {}) =>
+  renderHook(
+    (props: { isLocked: boolean }) =>
+      useAmountKeypadRaise({ blurAmount, isLocked: props.isLocked }),
+    {
+      initialProps: { isLocked },
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <EarnFormPageTouchContext.Provider value={pageTouchTarget}>
+          {children}
+        </EarnFormPageTouchContext.Provider>
+      ),
+    },
+  );
+const focusAmount = (hook: ReturnType<typeof renderRaise>, isFocused = true) =>
+  act(() => hook.result.current.onKeypadFocusChange(isFocused));
+
+const initialAndroid = platformEnv.isNativeAndroid;
+beforeEach(() => {
+  blurAmount.mockClear();
+  mockBackListeners.clear();
+});
+afterEach(() => {
+  platformEnv.isNativeAndroid = initialAndroid;
+});
+
+it('opens lowered, and is up only while the amount has the focus', () => {
+  const hook = renderRaise();
+  expect(hook.result.current.keypadRaised).toBe(false);
+  focusAmount(hook);
+  expect(hook.result.current.keypadRaised).toBe(true);
+  focusAmount(hook, false);
+  expect(hook.result.current.keypadRaised).toBe(false);
+});
+
+it('goes down as the form locks', () => {
+  const hook = renderRaise();
+  focusAmount(hook);
+  hook.rerender({ isLocked: true });
+  expect(hook.result.current.keypadRaised).toBe(false);
+});
+
+describe('a touch', () => {
+  it('off the amount puts the keypad away, one on it does not', () => {
+    const hook = renderRaise();
+    focusAmount(hook);
+    // It bubbles from the amount up to the form
+    hook.result.current.markAmountTouch(touch(1));
+    hook.result.current.onFormTouchStart?.(touch(1));
+    expect(blurAmount).not.toHaveBeenCalled();
+    hook.result.current.onFormTouchStart?.(touch(2));
+    expect(blurAmount).toHaveBeenCalledTimes(1);
+  });
+
+  it('does nothing while the keypad is down', () => {
+    const hook = renderRaise();
+    hook.result.current.onFormTouchStart?.(touch(1));
+    expect(blurAmount).not.toHaveBeenCalled();
+  });
+
+  it('comes from the page where it hands its touches over', () => {
+    const pageTouchTarget: IEarnFormPageTouchTarget = { current: undefined };
+    const hook = renderRaise({ pageTouchTarget });
+    expect(hook.result.current.onFormTouchStart).toBeUndefined();
+    expect(pageTouchTarget.current).toBeUndefined();
+    focusAmount(hook);
+    pageTouchTarget.current?.(touch(1));
+    expect(blurAmount).toHaveBeenCalledTimes(1);
+    focusAmount(hook, false);
+    expect(pageTouchTarget.current).toBeUndefined();
+  });
+
+  it("leaves the page's other form its touches", () => {
+    const pageTouchTarget: IEarnFormPageTouchTarget = { current: undefined };
+    const hook = renderRaise({ pageTouchTarget });
+    focusAmount(hook);
+    const otherForm = jest.fn();
+    pageTouchTarget.current = otherForm;
+    hook.unmount();
+    expect(pageTouchTarget.current).toBe(otherForm);
+  });
+});
+
+describe('Android back', () => {
+  it('puts the keypad away before it leaves the page', () => {
+    platformEnv.isNativeAndroid = true;
+    const hook = renderRaise();
+    expect(mockBackListeners.size).toBe(0);
+    focusAmount(hook);
+    const [back] = mockBackListeners;
+    expect(back()).toBe(true);
+    expect(blurAmount).toHaveBeenCalledTimes(1);
+    focusAmount(hook, false);
+    expect(mockBackListeners.size).toBe(0);
+  });
+
+  it('is left alone elsewhere', () => {
+    platformEnv.isNativeAndroid = false;
+    focusAmount(renderRaise());
+    expect(mockBackListeners.size).toBe(0);
+  });
+});

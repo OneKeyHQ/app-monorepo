@@ -95,14 +95,15 @@ import {
 } from '../../../Earn/pages/EarnRouter/useEarnNetworkAssets';
 import { earnPortfolioAccountScope } from '../../../Earn/utils/portfolioAccountScope';
 import { EarnFormLeavingContext } from '../../components/EarnFooterFade';
-import {
-  EarnFormActionPlacementContext,
-  EarnFormPageTouchContext,
-} from '../../components/EarnFormFooter';
+import { EarnFormActionPlacementContext } from '../../components/EarnFormFooter';
 import { EarnOutcomeCarryContext } from '../../components/UniversalStake/EarnFormSummary';
 import { EarnWithdrawPhoneLayout } from '../../components/UniversalWithdraw/phone/EarnWithdrawPhoneLayout';
 import { useIsEarnPhoneWithdraw } from '../../components/UniversalWithdraw/phone/useIsEarnPhoneWithdraw';
 import { getWithdrawDoneHeaderControls } from '../../components/UniversalWithdraw/phone/withdrawDoneHeaderControls';
+import {
+  EarnFormPageTouchContext,
+  useEarnFormPageTouch,
+} from '../../hooks/useAmountKeypadRaise';
 import { useCommittedEarnScopeGuard } from '../../hooks/useCommittedEarnScopeGuard';
 import {
   easeModalHeightChanges,
@@ -126,9 +127,7 @@ import type { IHeaderRightViewProps } from './components/HeaderRight';
 import type { IWithdrawSuccessInfo } from './components/WithdrawSection';
 import type { IEarnDesktopHoldOffer } from '../../../Earn/components/desktopHome/earnDesktopHome.utils';
 import type { IEarnDepositDoneInfo } from '../../../Earn/pages/EarnRouter/EarnDepositDone';
-import type { IEarnFormPageTouchTarget } from '../../components/EarnFormFooter';
 import type { IEarnOutcome } from '../../components/UniversalStake/EarnFormSummary';
-import type { GestureResponderEvent } from 'react-native';
 
 type ISelectedProtocol = {
   networkId: string;
@@ -698,19 +697,10 @@ const ManagePositionPage = () => {
     isDone: Boolean(depositDone || withdrawn),
     isEarnDesktopDesign,
   });
+  const { pageTouchTarget, handlePageTouchStart } = useEarnFormPageTouch();
   // The page keeps its scroll at every width, switched off beside the columns
   // (each scrolls by itself, filling the window): one structure, so a window
   // resized past 1024 px keeps the card, Pay with and the amount
-  // A touch anywhere in the scroll area, the blank below a short form too, goes
-  // to the form that asked for it (the lending form, to put its raised keypad
-  // away)
-  const [pageTouchTarget] = useState<IEarnFormPageTouchTarget>(() => ({
-    current: undefined,
-  }));
-  const handlePageTouchStart = useCallback(
-    (event: GestureResponderEvent) => pageTouchTarget.current?.(event),
-    [pageTouchTarget],
-  );
   const pageScrollProps = useMemo(() => {
     const keyboardShouldPersistTaps = 'handled' as const;
     const onTouchStart = handlePageTouchStart;

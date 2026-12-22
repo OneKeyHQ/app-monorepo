@@ -27,8 +27,8 @@ export function EarnPhoneContent({ children }: { children: ReactNode }) {
  * The Earn panel in the phone design (P410): the form (Pay with, the offer's
  * card under the amount, the result and its Details), then the offer's
  * strip, which gives way to the keyboard (P491). The fee row, the ways and
- * the button stay in the page's footer, pinned to the bottom and lifted over
- * the keyboard
+ * the button stay in the page's footer, pinned to the bottom, where the
+ * keyboard covers them
  */
 export function EarnSheetPhoneLayout({
   form,

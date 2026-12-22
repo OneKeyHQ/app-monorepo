@@ -27,7 +27,10 @@ import { useIsEarnDesktopDesign } from '../../../Earn/hooks/useEarnLayout';
 import { EarnRepayDone } from '../../../Earn/pages/EarnRouter/EarnRepayDone';
 import { isEarnDoneWindowFrame } from '../../../Earn/pages/EarnRouter/earnRouterModalSize';
 import { EarnWithdrawDone } from '../../../Earn/pages/EarnRouter/EarnWithdrawDone';
-import { EarnFormPageTouchContext } from '../../../Staking/components/EarnFormFooter';
+import {
+  EarnFormPageTouchContext,
+  useEarnFormPageTouch,
+} from '../../../Staking/hooks/useAmountKeypadRaise';
 import { useEarnAccount } from '../../../Staking/hooks/useEarnAccount';
 import {
   HeaderRightView,
@@ -38,11 +41,9 @@ import { ManagePositionContent } from '../../../Staking/pages/ManagePosition/com
 import { BorrowReserveFormScopeContext } from '../../components/ManagePosition/reserveFormScope';
 
 import type { IBorrowDoneInfo } from '../../../Earn/pages/EarnRouter/earnBorrowDone';
-import type { IEarnFormPageTouchTarget } from '../../../Staking/components/EarnFormFooter';
 import type { IHeaderRightViewProps } from '../../../Staking/pages/ManagePosition/components/HeaderRight';
 import type { IManagePositionPayWith } from '../../../Staking/pages/ManagePosition/components/ManagePositionContent';
 import type { IBorrowReserveFormScope } from '../../components/ManagePosition/reserveFormScope';
-import type { GestureResponderEvent } from 'react-native';
 
 // The done view fills the window and stands centred in it (D206)
 const DONE_FRAME_SCROLL_PROPS = {
@@ -136,15 +137,7 @@ const BorrowManagePosition = () => {
     isDone: Boolean(borrowDone),
     isEarnDesktopDesign,
   });
-  // A touch anywhere on the page, the empty room under the form included,
-  // goes to the form whose in-app keypad is up, to put it away (OK-69465)
-  const [pageTouchTarget] = useState<IEarnFormPageTouchTarget>(() => ({
-    current: undefined,
-  }));
-  const handlePageTouchStart = useCallback(
-    (event: GestureResponderEvent) => pageTouchTarget.current?.(event),
-    [pageTouchTarget],
-  );
+  const { pageTouchTarget, handlePageTouchStart } = useEarnFormPageTouch();
   const scrollProps = useMemo(
     () => ({
       ...(isDoneFrame ? DONE_FRAME_SCROLL_PROPS : FORM_SCROLL_PROPS),

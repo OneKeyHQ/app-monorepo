@@ -1,4 +1,4 @@
-import type { PropsWithChildren } from 'react';
+import type { PropsWithChildren, ReactNode } from 'react';
 
 import type { IFooterActionsProps } from './PageFooterActions';
 import type { IStackProps } from '../../primitives';
@@ -66,6 +66,16 @@ export type IPageFooterProps = PropsWithChildren<
      * @default container
      */
     safeAreaBottomMode?: IPageFooterSafeAreaBottomMode;
+    /** @platform native
+     * @description The system keyboard covers the footer, which stays at the page's bottom, instead of pushing it up.
+     * The page still ends at the keyboard's top, so all of its content can be scrolled into view.
+     * @default false
+     */
+    coveredByKeyboard?: boolean;
+    /** What stays in sight on top of the keyboard while it covers the footer (e.g. an amount's percentages). Where the
+     * footer doesn't follow the keyboard (wide screens, non-native) it stands under the footer's content.
+     */
+    keyboardAccessory?: ReactNode;
   }
 >;
 

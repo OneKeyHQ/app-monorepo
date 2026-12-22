@@ -448,7 +448,18 @@ export const UniversalClaim = ({
           />
         ) : null}
       </CalculationList>
-      <Page.Footer>
+      <Page.Footer
+        // As the other Earn forms' (OK-70031)
+        coveredByKeyboard
+        keyboardAccessory={
+          platformEnv.isNativeIOSPhone ? null : (
+            <PercentageStageOnKeyboard
+              isAmountFocused={isAmountFocused && editable}
+              onSelectPercentageStage={onSelectPercentageStage}
+            />
+          )
+        }
+      >
         <Page.FooterActions
           onConfirmText={intl.formatMessage({
             id: ETranslations.earn_claim,
@@ -461,12 +472,6 @@ export const UniversalClaim = ({
             disabled: isDisable,
           }}
         />
-        {platformEnv.isNativeIOSPhone ? null : (
-          <PercentageStageOnKeyboard
-            isAmountFocused={isAmountFocused && editable}
-            onSelectPercentageStage={onSelectPercentageStage}
-          />
-        )}
       </Page.Footer>
     </StakingFormWrapper>
   );

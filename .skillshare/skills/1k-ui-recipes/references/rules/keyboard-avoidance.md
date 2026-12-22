@@ -48,6 +48,19 @@ const animatedStyle = useAnimatedStyle(() => ({
 }));
 ```
 
+A tall footer (steps, fee rows) riding the keyboard leaves little of the page in view. Pass `coveredByKeyboard` to keep it at the page's bottom under the keyboard instead, and `keyboardAccessory` for what stays on top of the keyboard. The page still ends at the keyboard's top. The Earn and Borrow forms do this through `EarnFormFooter` (OK-70031).
+
+```typescript
+<Page.Footer
+  coveredByKeyboard
+  keyboardAccessory={<PercentageStageOnKeyboard {...percentageProps} />}
+>
+  {stepsAndButton}
+</Page.Footer>
+```
+
+An in-app keypad does the same with `AmountKeypadCover` (`packages/kit/src/components/AmountKeypad/`), raised only while the amount has the focus (`useAmountKeypadRaise`).
+
 ### Dialog Footer
 
 **File**: `packages/components/src/composite/Dialog/Footer.tsx`
@@ -92,6 +105,7 @@ await Keyboard.dismissWithDelay();   // close + wait 80ms (useful before navigat
 |----------|----------|-------------|
 | Input in a standard `Page` | Automatic via `PageContainer` | No |
 | Bottom buttons in `Page` | Automatic via `Page.Footer` | No |
+| Bottom block that should stay under the keyboard | `Page.Footer` with `coveredByKeyboard` | Yes |
 | Input in `Dialog` | Automatic via Dialog-level keyboard avoidance | No |
 | Custom layout (e.g. Onboarding) | `Keyboard.AwareScrollView` + `bottomOffset` | Yes |
 | Layout adjusted by keyboard state | `useKeyboardHeight()` / `useKeyboardEvent()` | Yes |
