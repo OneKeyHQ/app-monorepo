@@ -275,10 +275,10 @@ export function MarketDetailHeader({
       routeTokenPreview?.symbol,
     tokenLogoUrl: pendingMarketAsset
       ? pendingMarketAsset.logoUrl
-      : (tokenDetail?.logoUrl ?? routeTokenPreview?.tokenImageUri),
+      : tokenDetail?.logoUrl || routeTokenPreview?.tokenImageUri,
     tokenLogoUrls: pendingMarketAsset
       ? previewLogoUrls
-      : (stableLogoUrls ??
+      : ((stableLogoUrls?.length ? stableLogoUrls : undefined) ??
         routeTokenPreview?.tokenImageUris ??
         previewLogoUrls),
   });

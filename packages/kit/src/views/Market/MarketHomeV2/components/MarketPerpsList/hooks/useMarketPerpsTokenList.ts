@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -31,6 +31,9 @@ export function useMarketPerpsTokenList({
 }: IUseMarketPerpsTokenListParams) {
   const requestCategoryId =
     selectedCategoryId || MARKET_PERPS_DEFAULT_CATEGORY_ID;
+  const requestCategoryIdRef = useRef(requestCategoryId);
+  requestCategoryIdRef.current = requestCategoryId;
+  const [errorCategoryId, setErrorCategoryId] = useState<string>();
 
   // Fetch token list from backend (pre-sorted, pre-computed, pre-filtered by category)
   const {
@@ -46,6 +49,9 @@ export function useMarketPerpsTokenList({
           }),
           backgroundApiProxy.serviceHyperliquid.getTokenSearchAliases(),
         ]);
+        if (requestCategoryIdRef.current === requestCategoryId) {
+          setErrorCategoryId(undefined);
+        }
         return {
           categoryId: requestCategoryId,
           tokenListData,
@@ -53,6 +59,9 @@ export function useMarketPerpsTokenList({
           failed: false,
         };
       } catch (error) {
+        if (requestCategoryIdRef.current === requestCategoryId) {
+          setErrorCategoryId(requestCategoryId);
+        }
         if (!platformEnv.isNative) throw error;
         return {
           categoryId: requestCategoryId,
@@ -107,6 +116,16 @@ export function useMarketPerpsTokenList({
   }, [dataCacheRef, hasCurrentResult, requestCategoryId, tokens]);
 
   const isCategoryPending = !requestCategoryId;
+  const isCurrentCategoryError = Boolean(
+    (result?.failed && result.categoryId === requestCategoryId) ||
+    errorCategoryId === requestCategoryId,
+  );
+  // Switching categories clears `tokens` synchronously before
+  // `usePromiseResult` flips `isLoading` in an effect. Keep loading active
+  // during that frame so the list does not flash "No Data" (OK-61779).
+  const isPendingCategoryTransition = Boolean(
+    requestCategoryId && !hasCurrentCategoryData && !isCurrentCategoryError,
+  );
   const isInitialLoading = Boolean(
     requestCategoryId && isLoading && !hasCurrentCategoryData,
   );
@@ -118,8 +137,9 @@ export function useMarketPerpsTokenList({
       Boolean(isLoading) ||
       isCategoryPending ||
       isInitialLoading ||
-      (platformEnv.isNative && isLoading === undefined),
-    isError: Boolean(result?.failed && result.categoryId === requestCategoryId),
+      isPendingCategoryTransition ||
+      (Boolean(platformEnv.isNative) && isLoading === undefined),
+    isError: isCurrentCategoryError,
     hasRealTimeData,
     refresh,
   };
