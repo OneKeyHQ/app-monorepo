@@ -9,12 +9,17 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import type { IBatchCheckWalletV2Item } from '@onekeyhq/shared/src/referralCode/type';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import { resolveBeforeTimeout } from '@onekeyhq/shared/src/utils/timerUtils';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenUtils';
 
 import { lookupReferralCodeWallet } from './useGetReferralCodeWalletInfo';
 
 import type { IReferralCodeWalletInfo } from './types';
 import type { IReferralCodeWalletLookup } from './useGetReferralCodeWalletInfo';
+
+// Upper bound on sending queued creation records before the bind check, so an
+// unreachable server does not keep the wallet list loading.
+const CREATION_RECORDS_TIMEOUT_MS = 5000;
 
 type IWalletWithValidInfo = {
   wallet: IDBWallet;
@@ -171,6 +176,16 @@ export function useFetchWalletsWithBoundStatus() {
       address: getNormalizedAddress(item.walletInfo),
       networkId: item.walletInfo.networkId,
     }));
+
+    // The server judges the bind window by the wallets' creation times: joins
+    // the startup migration, or sends what is still queued (an address added
+    // outside the bind dialog).
+    await resolveBeforeTimeout(
+      backgroundApiProxy.serviceReferralCode
+        .migrateCreationRecordsIfNeeded()
+        .catch(() => undefined),
+      CREATION_RECORDS_TIMEOUT_MS,
+    );
 
     // The V2 API is authoritative because it carries both bound and bind-window status.
     let batchV2Result: Record<string, IBatchCheckWalletV2Item> = {};

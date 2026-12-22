@@ -18,7 +18,7 @@ const globalMockBag = globalThis as typeof globalThis & {
     serviceAccount: {
       getWallet: jest.Mock;
       getAccount: jest.Mock;
-      getDBAccountSafe: jest.Mock;
+      getAllAccounts: jest.Mock;
       getDbAccountIdFromIndexedAccountId: jest.Mock;
     };
     serviceHardware: {
@@ -32,7 +32,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => {
     serviceAccount: {
       getWallet: jest.fn(),
       getAccount: jest.fn(),
-      getDBAccountSafe: jest.fn(),
+      getAllAccounts: jest.fn(),
       getDbAccountIdFromIndexedAccountId: jest.fn(),
     },
     serviceHardware: {
@@ -64,8 +64,12 @@ describe('useGetReferralCodeWalletInfo', () => {
     bg?.serviceHardware.isBtcOnlyWallet.mockReset();
     bg?.serviceHardware.isBtcOnlyWallet.mockResolvedValue(false);
     bg?.serviceAccount.getAccount.mockResolvedValue(account);
-    bg?.serviceAccount.getDBAccountSafe.mockReset();
-    bg?.serviceAccount.getDBAccountSafe.mockResolvedValue({ id: 'db-account' });
+    bg?.serviceAccount.getAllAccounts.mockReset();
+    bg?.serviceAccount.getAllAccounts.mockImplementation(
+      async ({ ids }: { ids: string[] }) => ({
+        accounts: ids.map((id) => ({ id })),
+      }),
+    );
     bg?.serviceAccount.getDbAccountIdFromIndexedAccountId.mockReset();
     bg?.serviceAccount.getDbAccountIdFromIndexedAccountId.mockImplementation(
       async ({ indexedAccountId }: { indexedAccountId: string }) =>
@@ -137,9 +141,8 @@ describe('useGetReferralCodeWalletInfo', () => {
         associatedDeviceInfo: { vendor: EHardwareVendor.ledger },
       },
     );
-    globalMockBag.__referralWalletLookupBg?.serviceAccount.getDBAccountSafe.mockImplementation(
-      async ({ accountId }: { accountId: string }) =>
-        accountId === ledgerLiveId ? { id: ledgerLiveId } : undefined,
+    globalMockBag.__referralWalletLookupBg?.serviceAccount.getAllAccounts.mockResolvedValue(
+      { accounts: [{ id: ledgerLiveId }] },
     );
 
     await expect(lookupReferralCodeWallet(walletId)).resolves.toMatchObject({
@@ -161,8 +164,8 @@ describe('useGetReferralCodeWalletInfo', () => {
         associatedDeviceInfo: { vendor: EHardwareVendor.ledger },
       },
     );
-    globalMockBag.__referralWalletLookupBg?.serviceAccount.getDBAccountSafe.mockResolvedValue(
-      undefined,
+    globalMockBag.__referralWalletLookupBg?.serviceAccount.getAllAccounts.mockResolvedValue(
+      { accounts: [] },
     );
     const { result } = renderHook(() => useGetReferralCodeWalletInfo());
 
@@ -175,23 +178,26 @@ describe('useGetReferralCodeWalletInfo', () => {
     ).not.toHaveBeenCalled();
   });
 
-  // The account is there but cannot be read: a failed read, not a missing
-  // address, so the list does not offer to create it again.
-  it('reports an unreadable third-party EVM account as unavailable', async () => {
-    globalMockBag.__referralWalletLookupBg?.serviceAccount.getWallet.mockResolvedValue(
-      {
-        id: 'hw-ledger',
-        associatedDeviceInfo: { vendor: EHardwareVendor.ledger },
-      },
-    );
-    globalMockBag.__referralWalletLookupBg?.serviceAccount.getAccount.mockRejectedValue(
-      new OneKeyLocalError('vault read failed'),
-    );
+  // A failed read is not a missing address, so the list does not offer to
+  // create an address that may be there.
+  it.each(['getAllAccounts', 'getAccount'] as const)(
+    'reports a third-party wallet as unavailable when %s fails',
+    async (method) => {
+      globalMockBag.__referralWalletLookupBg?.serviceAccount.getWallet.mockResolvedValue(
+        {
+          id: 'hw-ledger',
+          associatedDeviceInfo: { vendor: EHardwareVendor.ledger },
+        },
+      );
+      globalMockBag.__referralWalletLookupBg?.serviceAccount[
+        method
+      ].mockRejectedValue(new OneKeyLocalError('read failed'));
 
-    await expect(lookupReferralCodeWallet('hw-ledger')).resolves.toEqual({
-      status: 'unavailable',
-    });
-  });
+      await expect(lookupReferralCodeWallet('hw-ledger')).resolves.toEqual({
+        status: 'unavailable',
+      });
+    },
+  );
 
   it('reports a Trezor hidden wallet as unsupported', async () => {
     globalMockBag.__referralWalletLookupBg?.serviceAccount.getWallet.mockResolvedValue(

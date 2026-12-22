@@ -21,6 +21,7 @@ const globalMockBag = globalThis as typeof globalThis & {
       getWallets: jest.Mock;
     };
     serviceReferralCode: {
+      migrateCreationRecordsIfNeeded: jest.Mock;
       batchCheckWalletsBoundReferralCodeV2: jest.Mock;
       getWalletReferralCode: jest.Mock;
       setWalletReferralCode: jest.Mock;
@@ -86,6 +87,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => {
       getWallets: jest.fn(),
     },
     serviceReferralCode: {
+      migrateCreationRecordsIfNeeded: jest.fn(),
       batchCheckWalletsBoundReferralCodeV2: jest.fn(),
       getWalletReferralCode: jest.fn(),
       setWalletReferralCode: jest.fn(),
@@ -133,12 +135,65 @@ describe('useFetchWalletsWithBoundStatus', () => {
         wallets: [createWallet()],
       },
     );
+    globalMockBag.__referralFetchBg?.serviceReferralCode.migrateCreationRecordsIfNeeded.mockReset();
+    globalMockBag.__referralFetchBg?.serviceReferralCode.migrateCreationRecordsIfNeeded.mockResolvedValue(
+      undefined,
+    );
     globalMockBag.__referralFetchBg?.serviceReferralCode.getWalletReferralCode.mockResolvedValue(
       null,
     );
     globalMockBag.__referralFetchBg?.serviceReferralCode.setWalletReferralCode.mockResolvedValue(
       undefined,
     );
+  });
+
+  // Otherwise an old wallet whose creation time is still on its way to the
+  // server is listed as bindable.
+  it('checks the bind status after queued creation records were sent', async () => {
+    const referral = globalMockBag.__referralFetchBg?.serviceReferralCode;
+    let finishRecords: () => void = () => {};
+    referral?.migrateCreationRecordsIfNeeded.mockReturnValue(
+      new Promise<void>((resolve) => {
+        finishRecords = resolve;
+      }),
+    );
+    referral?.batchCheckWalletsBoundReferralCodeV2.mockResolvedValue({
+      'evm--1:0xabc': { bound: false, reason: 'exceeded_bind_window' },
+    });
+
+    const { result } = renderHook(() => useFetchWalletsWithBoundStatus());
+    await waitFor(() =>
+      expect(referral?.migrateCreationRecordsIfNeeded).toHaveBeenCalled(),
+    );
+    expect(
+      referral?.batchCheckWalletsBoundReferralCodeV2,
+    ).not.toHaveBeenCalled();
+
+    await act(async () => finishRecords());
+    await waitFor(() =>
+      expect(result.current.walletsWithStatus?.[0].status).toBe('expired'),
+    );
+  });
+
+  it('does not wait for creation records longer than the limit', async () => {
+    jest.useFakeTimers();
+    try {
+      const referral = globalMockBag.__referralFetchBg?.serviceReferralCode;
+      referral?.migrateCreationRecordsIfNeeded.mockReturnValue(
+        new Promise(() => {}),
+      );
+      referral?.batchCheckWalletsBoundReferralCodeV2.mockResolvedValue({
+        'evm--1:0xabc': { bound: false, bindable: true },
+      });
+
+      const { result } = renderHook(() => useFetchWalletsWithBoundStatus());
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(5000);
+      });
+      expect(result.current.walletsWithStatus?.[0].status).toBe('bindable');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('includes Ledger, Trezor and Keystone but not hidden or mocked wallets', async () => {

@@ -32,8 +32,8 @@ function isReferralWalletId(walletId: string) {
 
 // The account holding a third-party wallet's first EVM address: the standard
 // account #1, or Ledger Live account #1 (same path and address, own id).
-// Only the record's presence is checked here; reading it stays below, so a
-// failed read is reported as such rather than as a missing address.
+// getAllAccounts leaves out a missing record and throws on a failed read, so
+// the latter is not taken for a missing address.
 async function findThirdPartyFirstEvmAccountId({
   walletId,
   standardAccountId,
@@ -41,13 +41,6 @@ async function findThirdPartyFirstEvmAccountId({
   walletId: string;
   standardAccountId: string;
 }) {
-  if (
-    await backgroundApiProxy.serviceAccount.getDBAccountSafe({
-      accountId: standardAccountId,
-    })
-  ) {
-    return standardAccountId;
-  }
   const ledgerLiveAccountId =
     await backgroundApiProxy.serviceAccount.getDbAccountIdFromIndexedAccountId({
       indexedAccountId: accountUtils.buildIndexedAccountId({
@@ -57,11 +50,11 @@ async function findThirdPartyFirstEvmAccountId({
       networkId: getNetworkIdsMap().eth,
       deriveType: 'ledgerLive',
     });
-  return (await backgroundApiProxy.serviceAccount.getDBAccountSafe({
-    accountId: ledgerLiveAccountId,
-  }))
-    ? ledgerLiveAccountId
-    : undefined;
+  const ids = [standardAccountId, ledgerLiveAccountId];
+  const { accounts } = await backgroundApiProxy.serviceAccount.getAllAccounts({
+    ids,
+  });
+  return ids.find((id) => accounts.some((account) => account.id === id));
 }
 
 async function readReadyReferralWallet(

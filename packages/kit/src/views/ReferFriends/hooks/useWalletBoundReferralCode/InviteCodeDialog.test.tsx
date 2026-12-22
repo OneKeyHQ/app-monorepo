@@ -20,6 +20,7 @@ type ISelectItem = {
 };
 
 type ISelectProps = {
+  onChange?: (value: string) => void;
   items: ISelectItem[];
   value?: string;
 };
@@ -565,5 +566,39 @@ describe('InviteCodeDialog', () => {
 
     expect(getMockBag().selectProps?.value).toBe('hw-ledger');
     expect(getMockBag().footerProps?.confirmButtonProps?.disabled).toBe(true);
+  });
+
+  it('keeps the wallet picked while another one got its address', async () => {
+    const ledger = createWallet('hw-ledger', 'Ledger');
+    const hd = createWallet('hd-1', 'HD');
+    const refreshWalletsWithStatus = jest.fn(async () => {});
+    getMockBag().fetchReturn = {
+      isLoading: false,
+      walletsWithStatus: [
+        {
+          wallet: hd,
+          walletInfo: createWalletInfo(hd),
+          isBound: false,
+          bindable: true,
+          status: 'bindable',
+        },
+        { wallet: ledger, isBound: false, status: 'noAddress' },
+      ],
+      refreshWalletsWithStatus,
+    };
+    render(
+      <InviteCodeDialog wallet={ledger} confirmBindReferralCode={jest.fn()} />,
+    );
+    const onCreated = getMockBag().noEvmAddressHintProps?.onCreated;
+    act(() => {
+      getMockBag().selectProps?.onChange?.('hd-1');
+    });
+
+    await act(async () => {
+      await onCreated?.();
+    });
+
+    expect(getMockBag().selectProps?.value).toBe('hd-1');
+    expect(refreshWalletsWithStatus).toHaveBeenCalledTimes(1);
   });
 });

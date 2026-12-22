@@ -561,15 +561,17 @@ export function InviteCodeDialog({
           if (isSelectedWalletNoAddress && selectedWallet) {
             return (
               <NoEvmAddressHint
-                // One per wallet: picking another drops a flow still running.
+                // One per wallet: picking another stops a flow that has not
+                // created the address yet.
                 key={selectedWallet.id}
                 wallet={selectedWallet}
                 // Not gated on focus: a QR wallet's scan page may still be
                 // closing when the address lands.
                 onCreated={() => {
                   // Stays on this wallet whatever its new status turns out
-                  // to be, instead of moving to another that can bind.
-                  setSelectedWalletId(selectedWallet.id);
+                  // to be, instead of moving to another that can bind. One
+                  // picked while the address was being added is kept.
+                  setSelectedWalletId((picked) => picked ?? selectedWallet.id);
                   return refreshWalletsWithStatus({ alwaysSetState: true });
                 }}
               />

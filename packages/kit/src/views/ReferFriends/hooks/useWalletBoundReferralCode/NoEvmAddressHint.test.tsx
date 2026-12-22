@@ -185,6 +185,31 @@ describe('NoEvmAddressHint', () => {
     expect(order).toEqual(['record', 'refresh']);
   });
 
+  // Another wallet was picked while the address was being added: the dialog
+  // still has to re-read the list, or this wallet keeps showing no address.
+  it('reports the new address after another wallet was picked', async () => {
+    let finishCreate: (value: typeof created) => void = () => {};
+    mockCreateAddress.mockReturnValue(
+      new Promise((resolve) => {
+        finishCreate = resolve;
+      }),
+    );
+    const onCreated = jest.fn(async () => {});
+    const { unmount } = render(
+      <NoEvmAddressHint wallet={trezor} onCreated={onCreated} />,
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('referral-create-evm-address'));
+    });
+    unmount();
+    expect(onCreated).not.toHaveBeenCalled();
+
+    await act(async () => {
+      finishCreate(created);
+    });
+    expect(onCreated).toHaveBeenCalledTimes(1);
+  });
+
   it('still refreshes when the creation record cannot be sent', async () => {
     mockRecordPendingWalletCreations.mockRejectedValue(new Error('offline'));
     await expect(tapAction(trezor)).resolves.toBe(true);

@@ -30,7 +30,8 @@ function NoEvmAddressHintView({ wallet, onCreated }: INoEvmAddressHintProps) {
       ? getLedgerAppNameOfNetwork({ networkId: getNetworkIdsMap().eth })
       : undefined;
   const isCreatingRef = useRef(false);
-  // Closing the dialog or picking another wallet mid-flow drops the rest.
+  // Closing the dialog or picking another wallet stops the flow before it
+  // creates the address; once created, the dialog is always told.
   const isMountedRef = useIsMounted();
 
   const onPress = useCallback(async () => {
@@ -75,7 +76,7 @@ function NoEvmAddressHintView({ wallet, onCreated }: INoEvmAddressHintProps) {
         .recordPendingWalletCreations({ walletId: wallet.id })
         .catch(() => undefined);
       // Held until the list is re-read, so a second tap cannot run it again.
-      if (isMountedRef.current) await onCreated();
+      await onCreated();
     } finally {
       isCreatingRef.current = false;
     }

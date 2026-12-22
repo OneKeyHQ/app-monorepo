@@ -52,14 +52,15 @@ export interface IReferralCodeData {
   walletReferralCode?: Record<string, IWalletReferralCode>;
   walletCreationRecordTimestamps?: Record<string, string>;
   cachedInviteCode?: string;
+  /** Set by earlier versions only, see `existingCreationRecordsQueued`. */
   creationRecordsMigrationDone?: boolean;
   /**
-   * Wallets the creation-record migration could not report yet because they
-   * had no first EVM address (Ledger without the Ethereum app, ...). Their
-   * timestamp is in `walletCreationRecordTimestamps`; the record is sent once
-   * the address exists.
+   * Wallets whose creation record the server does not have yet. Their
+   * timestamp is in `walletCreationRecordTimestamps`.
    */
   pendingCreationRecordWalletIds?: string[];
+  /** The wallets that existed before the queue above were added to it. */
+  existingCreationRecordsQueued?: boolean;
   installReferral?: IInstallReferralRecord;
   /** Successful binds made before the native attribution read completes. */
   pendingBoundReferralCodes?: Record<string, number>;
@@ -192,12 +193,23 @@ export class SimpleDbEntityReferralCode extends SimpleDbEntityBase<IReferralCode
     return rawData?.creationRecordsMigrationDone ?? false;
   }
 
-  async setCreationRecordsMigrationDone() {
+  async isExistingCreationRecordsQueued(): Promise<boolean> {
+    const rawData = await this.getRawData();
+    return rawData?.existingCreationRecordsQueued ?? false;
+  }
+
+  async queueExistingCreationRecords({ walletIds }: { walletIds: string[] }) {
     return this.setRawData(
       (rawData) =>
         ({
           ...rawData,
-          creationRecordsMigrationDone: true,
+          pendingCreationRecordWalletIds: [
+            ...new Set([
+              ...(rawData?.pendingCreationRecordWalletIds ?? []),
+              ...walletIds,
+            ]),
+          ],
+          existingCreationRecordsQueued: true,
         }) as IReferralCodeData,
     );
   }
