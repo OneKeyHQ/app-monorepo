@@ -1,5 +1,11 @@
 import type { ReactNode } from 'react';
-import { Children, createContext, useContext } from 'react';
+import {
+  Children,
+  createContext,
+  useCallback,
+  useContext,
+  useRef,
+} from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -246,6 +252,8 @@ function ActionMore({
   testID,
   iconOnly = false,
   showDot = false,
+  sheetOptions,
+  onOpen,
 }: {
   renderItems: IActionListProps['renderItems'];
   renderItemsAsync?: IActionListProps['renderItemsAsync'];
@@ -255,10 +263,31 @@ function ActionMore({
   // should not steal flex space from the primary CTA.
   iconOnly?: boolean;
   showDot?: boolean;
+  // Lets the menu use an edge sheet in the mobile app.
+  sheetOptions?: Pick<IActionListProps, 'nativeSheetVariant'>;
+  // Called once each time the menu opens.
+  onOpen?: () => void;
 }) {
   const intl = useIntl();
   const actionSize = useContext(RawActionsSizeContext);
   const label = intl.formatMessage({ id: ETranslations.global_more });
+  // Below the popover breakpoint ActionList opens a sheet without calling
+  // onOpenChange(true), so the press reports as well; whichever comes first
+  // counts.
+  const isOpenRef = useRef(false);
+  const handleOpenChange = useCallback(
+    (isOpen: boolean) => {
+      if (isOpen && !isOpenRef.current) {
+        onOpen?.();
+      }
+      isOpenRef.current = isOpen;
+    },
+    [onOpen],
+  );
+  const handleTriggerPress = useCallback(
+    () => handleOpenChange(true),
+    [handleOpenChange],
+  );
   const iconButtonTrigger = (
     <IconButton
       variant="secondary"
@@ -266,6 +295,7 @@ function ActionMore({
       icon="DotHorOutline"
       aria-label={label}
       testID={testID}
+      onPress={handleTriggerPress}
     />
   );
   // Overlaid beside the ActionList so the Trigger still clones the button.
@@ -279,11 +309,13 @@ function ActionMore({
   ) : null;
 
   const handleMobilePress = () => {
+    onOpen?.();
     ActionList.show({
       title: label,
       floatingPanelProps: { w: '$60' },
       renderItems,
       renderItemsAsync,
+      ...sheetOptions,
     });
   };
 
@@ -296,6 +328,8 @@ function ActionMore({
           renderTrigger={iconButtonTrigger}
           renderItems={renderItems}
           renderItemsAsync={renderItemsAsync}
+          onOpenChange={handleOpenChange}
+          {...sheetOptions}
         />
         {iconButtonDot}
       </Stack>
@@ -353,6 +387,8 @@ function ActionMore({
           renderTrigger={iconButtonTrigger}
           renderItems={renderItems}
           renderItemsAsync={renderItemsAsync}
+          onOpenChange={handleOpenChange}
+          {...sheetOptions}
         />
         {iconButtonDot}
       </Stack>
