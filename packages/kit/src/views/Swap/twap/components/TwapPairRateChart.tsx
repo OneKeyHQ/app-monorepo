@@ -36,6 +36,7 @@ import type { IMarketTokenChart } from '@onekeyhq/shared/types/market';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import { useTwapPairRateChart } from '../hooks/useTwapPairRateChart';
+import { logTwapInteraction } from '../utils/twapAnalytics';
 import { resolveTwapMarketRate } from '../utils/twapDisplayUtils';
 
 import type { ITwapPairRateRange } from '../hooks/useTwapPairRateChart';
@@ -76,6 +77,7 @@ const PRICE_TICK_INSET = platformEnv.isNative ? 4 : 10;
 const ARROW_OVERHANG = ARROW_WIDTH - PRICE_TICK_INSET;
 
 type ITwapRateChartProps = {
+  visitId?: string;
   fromToken?: ISwapToken;
   toToken?: ISwapToken;
   protection: ReturnType<typeof resolveTwapChartProtection>;
@@ -89,8 +91,13 @@ export function TwapPairRateChart({
   protection,
   toIsBase,
   onReverse,
+  visitId,
+  layout = 'inline',
   chartHeight = DESKTOP_RATE_HEIGHT,
-}: ITwapRateChartProps & { chartHeight?: number }) {
+}: ITwapRateChartProps & {
+  chartHeight?: number;
+  layout?: 'dialog' | 'inline';
+}) {
   const intl = useIntl();
   const theme = useTheme();
   const [range, setRange] = useState<ITwapPairRateRange>('1W');
@@ -253,7 +260,10 @@ export function TwapPairRateChart({
             cursor="pointer"
             userSelect="none"
             accessibilityLabel={`${rateText}. ${intl.formatMessage({ id: ETranslations.global_switch })} ${unit.symbol}/${base.symbol}`}
-            onPress={onReverse}
+            onPress={() => {
+              logTwapInteraction(visitId, { action: 'chartReverse', layout });
+              onReverse();
+            }}
             flexShrink={1}
             minWidth={0}
             testID="twap-rate-direction"
@@ -376,7 +386,10 @@ export function TwapPairRateChart({
                 variant="secondary"
                 size="small"
                 testID="twap-rate-retry"
-                onPress={() => void retry()}
+                onPress={() => {
+                  logTwapInteraction(visitId, { action: 'chartRetry', layout });
+                  void retry();
+                }}
               >
                 {intl.formatMessage({ id: ETranslations.global_retry })}
               </Button>
@@ -409,7 +422,16 @@ export function TwapPairRateChart({
                 : { 'aria-pressed': range === item })}
               variant={range === item ? 'secondary' : 'tertiary'}
               borderRadius="$full"
-              onPress={() => setRange(item)}
+              onPress={() => {
+                if (item !== range)
+                  logTwapInteraction(visitId, {
+                    action: 'chartPeriod',
+                    fromPeriod: range,
+                    toPeriod: item,
+                    layout,
+                  });
+                setRange(item);
+              }}
             >
               {intl.formatMessage({
                 id: MARKET_SIMPLE_CHART_RANGE_LABEL_IDS[item],
@@ -455,7 +477,11 @@ export function TwapRateChartDialog({
       showCancelButton={false}
       showConfirmButton={false}
       renderContent={
-        <TwapPairRateChart {...chartProps} chartHeight={chartHeight} />
+        <TwapPairRateChart
+          {...chartProps}
+          layout="dialog"
+          chartHeight={chartHeight}
+        />
       }
     />
   );
