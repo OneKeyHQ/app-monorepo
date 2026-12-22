@@ -9,7 +9,7 @@ import { act, render } from '@testing-library/react';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
 import {
-  getHeldPerpsInviteOnBound,
+  claimPerpsInviteForWalletSetup,
   holdPerpsInviteForNewWallet,
 } from './acceptedPerpsInvite';
 import { AcceptInviteDialogContent } from './AcceptInviteDialogContent';
@@ -259,9 +259,6 @@ describe('AcceptInviteDialogContent accept', () => {
   });
 });
 
-// The address the wallet created after "Create Wallet" binds the invite with.
-const NEW_WALLET_ADDRESS = '0x0000000000000000000000000000000000000002';
-
 async function createWallet({ isPerpsInvite }: { isPerpsInvite: boolean }) {
   render(
     <AcceptInviteDialogContent
@@ -291,24 +288,16 @@ describe('AcceptInviteDialogContent create wallet', () => {
     mockHasBindableWallet = true;
   });
 
-  it('holds a Perps invite code for the wallet created next, storing nothing yet', async () => {
+  it('holds a Perps invite code for the wallet setup that finishes next, storing nothing', async () => {
     const { close } = await createWallet({ isPerpsInvite: true });
 
     expect(close).toHaveBeenCalledTimes(1);
     expect(mockPushModal).toHaveBeenCalledTimes(1);
     expect(mockConfirmBindReferralCode).not.toHaveBeenCalled();
-    expect(mockSetAcceptedPerpsInviteCode).not.toHaveBeenCalled();
 
-    // The new wallet's invite dialog binds the same code.
-    await getHeldPerpsInviteOnBound({
-      referralCode: 'R7EKUT',
-      address: NEW_WALLET_ADDRESS,
-    })?.();
-    expect(mockSetAcceptedPerpsInviteCode).toHaveBeenCalledTimes(1);
-    expect(mockSetAcceptedPerpsInviteCode).toHaveBeenCalledWith({
-      address: NEW_WALLET_ADDRESS,
-      referralCode: 'R7EKUT',
-    });
+    expect(claimPerpsInviteForWalletSetup('setup-1')).toBe('R7EKUT');
+    expect(claimPerpsInviteForWalletSetup('setup-2')).toBeUndefined();
+    expect(mockSetAcceptedPerpsInviteCode).not.toHaveBeenCalled();
   });
 
   it('holds nothing for an invite from another page and drops an earlier Perps one', async () => {
@@ -317,12 +306,7 @@ describe('AcceptInviteDialogContent create wallet', () => {
     await createWallet({ isPerpsInvite: false });
 
     expect(mockPushModal).toHaveBeenCalledTimes(1);
-    expect(
-      getHeldPerpsInviteOnBound({
-        referralCode: 'R7EKUT',
-        address: NEW_WALLET_ADDRESS,
-      }),
-    ).toBeUndefined();
+    expect(claimPerpsInviteForWalletSetup('setup-1')).toBeUndefined();
     expect(mockSetAcceptedPerpsInviteCode).not.toHaveBeenCalled();
   });
 });

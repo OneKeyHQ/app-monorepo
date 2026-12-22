@@ -2,7 +2,6 @@
  * @jest-environment jsdom
  */
 
-import { useEffect } from 'react';
 import type { ReactElement, ReactNode } from 'react';
 
 import { act, render } from '@testing-library/react';
@@ -10,13 +9,21 @@ import { act, render } from '@testing-library/react';
 import { holdPerpsInviteForNewWallet } from '@onekeyhq/kit/src/views/ReferFriends/components/AcceptInviteDialog/acceptedPerpsInvite';
 import { AcceptInviteDialogContent } from '@onekeyhq/kit/src/views/ReferFriends/components/AcceptInviteDialog/AcceptInviteDialogContent';
 import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+
+import {
+  enterWalletAfterOnboarding,
+  registerOnboardingCompletion,
+} from '../../utils/enterWalletAfterOnboarding';
 
 import { useShowOnboardingInviteCodeDialog } from './OnboardingInviteCodeDialog';
 
+import type { IShowOnboardingInviteCodeDialog } from './OnboardingInviteCodeDialog';
+
 // The whole path of an invite link that no wallet can take: "Create Wallet"
-// in the accept dialog, then the invite dialog of the wallet created next.
-// Both dialogs, the bind hook and the Perps invite store are real; the
-// background services are mocked.
+// in the accept dialog, then the end of the next wallet setups and their
+// invite dialogs. Both dialogs, the bind hook, the end of a wallet setup and
+// the held invite are real; the background services are mocked.
 
 type IFooterProps = {
   onConfirm?: (params: {
@@ -26,10 +33,12 @@ type IFooterProps = {
 };
 type IDialogShowParams = {
   dialogContainer: (params: { ref: unknown }) => ReactElement;
+  onClose: () => void;
 };
 
 const LINK_CODE = 'R7EKUT';
 const NEW_WALLET = { id: 'hd-2', name: 'Wallet 2', type: 'hd' } as IDBWallet;
+const LATER_WALLET = { id: 'hd-3', name: 'Wallet 3', type: 'hd' } as IDBWallet;
 // The address the new wallet binds the invite with.
 const NEW_WALLET_ADDRESS = '0x0000000000000000000000000000000000000002';
 
@@ -245,6 +254,10 @@ jest.mock(
   }),
 );
 
+jest.mock('@onekeyhq/kit/src/utils/toastExistingWalletSwitch', () => ({
+  flushPendingExistingWalletSwitchToast: jest.fn(),
+}));
+
 jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
   EAppEventBusNames: {
     ReferralPostConfigUpdated: 'ReferralPostConfigUpdated',
@@ -312,23 +325,60 @@ async function pressCreateWallet({
   view.unmount();
 }
 
-function OnboardingInviteDialogOpener({ wallet }: { wallet: IDBWallet }) {
-  const show = useShowOnboardingInviteCodeDialog();
-  useEffect(() => {
-    show({ wallet, onDone: () => undefined });
-  }, [show, wallet]);
+let mockShowInviteDialog: IShowOnboardingInviteCodeDialog | null = null;
+function OnboardingInviteDialogBridge() {
+  mockShowInviteDialog = useShowOnboardingInviteCodeDialog();
   return null;
+}
+
+let setupCount = 0;
+// A wallet setup that reached its ready step: the page with "Enter wallet".
+function reachWalletReady({
+  wallet = NEW_WALLET,
+  isBindable = true,
+  routeKey,
+}: { wallet?: IDBWallet; isBindable?: boolean; routeKey?: string } = {}) {
+  setupCount += 1;
+  const key = routeKey ?? `FinalizeWalletSetup-${setupCount}`;
+  render(<OnboardingInviteDialogBridge />);
+  const leavePage = registerOnboardingCompletion(key, {
+    getCreatedWallet: () => wallet,
+    getReferralCheck: async () => ({
+      data: !isBindable,
+      bindable: isBindable,
+      reason: isBindable ? undefined : 'already_bound',
+    }),
+    getInviteDialog: () => mockShowInviteDialog,
+    isClosed: () => false,
+    closePage: jest.fn(),
+    openKeylessAutoConnectDappModal: async () => undefined,
+  });
+  return { routeKey: key, leavePage };
+}
+
+// "Enter wallet": shows the wallet's invite dialog when it can take an invite.
+async function enterWallet({ routeKey }: { routeKey: string }) {
+  mockDialogShow.mockClear();
+  await act(async () => {
+    await enterWalletAfterOnboarding(routeKey);
+  });
+  const [params] = mockDialogShow.mock.calls[0] ?? [];
+  if (!params) {
+    return undefined;
+  }
+  const view = render(params.dialogContainer({ ref: null }));
+  // The wallet's account and the pre-fill are read after mount.
+  await act(async () => undefined);
+  return { ...view, dismiss: params.onClose };
 }
 
 // The invite dialog the onboarding shows for the wallet just set up.
 async function openOnboardingInviteDialog(wallet: IDBWallet = NEW_WALLET) {
-  mockDialogShow.mockClear();
-  render(<OnboardingInviteDialogOpener wallet={wallet} />);
-  const [{ dialogContainer }] = mockDialogShow.mock.calls[0];
-  const view = render(dialogContainer({ ref: null }));
-  // The wallet's account and the pre-fill are read after mount.
-  await act(async () => undefined);
-  return view;
+  const dialog = await enterWallet(reachWalletReady({ wallet }));
+  if (!dialog) {
+    throw new OneKeyLocalError('The invite dialog did not open');
+  }
+  return dialog;
 }
 
 async function pressButton(testID: string) {
@@ -479,14 +529,120 @@ describe('the invite dialog of a wallet created from a Perps invite link', () =>
     first.unmount();
     expect(mockSetAcceptedPerpsInviteCode).toHaveBeenCalledTimes(1);
 
-    await openOnboardingInviteDialog({
-      id: 'hd-3',
-      name: 'Wallet 3',
-      type: 'hd',
-    } as IDBWallet);
+    await openOnboardingInviteDialog(LATER_WALLET);
     await applyCode(LINK_CODE);
 
     expect(mockBoundReferralCodeWithSignedMessage).toHaveBeenCalledTimes(2);
     expect(mockSetAcceptedPerpsInviteCode).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a later wallet after the first wallet set up from a Perps invite link', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockFieldCode = '';
+    mockInstallReferralCode = undefined;
+    holdPerpsInviteForNewWallet(undefined);
+  });
+
+  // The later wallet binds the link's code as its wallet invite only.
+  async function expectLaterWalletStoresNothing() {
+    mockFieldCode = '';
+    await openOnboardingInviteDialog(LATER_WALLET);
+    await applyCode(LINK_CODE);
+
+    expect(mockBoundReferralCodeWithSignedMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ referralCode: LINK_CODE }),
+    );
+    expect(mockSetWalletReferralCode).toHaveBeenCalled();
+    expect(mockSetAcceptedPerpsInviteCode).not.toHaveBeenCalled();
+  }
+
+  it('stores nothing after the first wallet skipped its invite dialog', async () => {
+    await pressCreateWallet({ isPerpsInvite: true });
+    const first = await openOnboardingInviteDialog();
+    await pressButton('onboarding-invite-code-skip');
+    first.unmount();
+
+    await expectLaterWalletStoresNothing();
+  });
+
+  it('stores nothing after the first wallet bound another code', async () => {
+    await pressCreateWallet({ isPerpsInvite: true });
+    const first = await openOnboardingInviteDialog();
+    await applyCode('OTHER1');
+    first.unmount();
+    expect(mockBoundReferralCodeWithSignedMessage).toHaveBeenCalledTimes(1);
+
+    await expectLaterWalletStoresNothing();
+  });
+
+  it('stores nothing after the first wallet closed its invite dialog', async () => {
+    await pressCreateWallet({ isPerpsInvite: true });
+    const first = await openOnboardingInviteDialog();
+    act(() => first.dismiss());
+    first.unmount();
+
+    await expectLaterWalletStoresNothing();
+  });
+
+  it('stores nothing after a first wallet that got no invite dialog', async () => {
+    await pressCreateWallet({ isPerpsInvite: true });
+    const dialog = await enterWallet(reachWalletReady({ isBindable: false }));
+    expect(dialog).toBeUndefined();
+
+    await expectLaterWalletStoresNothing();
+  });
+
+  it('stores nothing after the first wallet left its ready page without entering', async () => {
+    await pressCreateWallet({ isPerpsInvite: true });
+    reachWalletReady().leavePage();
+
+    await expectLaterWalletStoresNothing();
+  });
+
+  it('stores nothing after a failed bind in the first wallet dialog that was then skipped', async () => {
+    mockBoundReferralCodeWithSignedMessage.mockRejectedValueOnce(
+      new Error('Network Error'),
+    );
+    await pressCreateWallet({ isPerpsInvite: true });
+    const first = await openOnboardingInviteDialog();
+    await applyCode(LINK_CODE);
+    await pressButton('onboarding-invite-code-skip');
+    first.unmount();
+
+    await expectLaterWalletStoresNothing();
+  });
+
+  it('keeps the code for a first wallet whose ready page registers again', async () => {
+    await pressCreateWallet({ isPerpsInvite: true });
+    const { routeKey, leavePage } = reachWalletReady();
+    leavePage();
+    await enterWallet(reachWalletReady({ routeKey }));
+
+    await applyCode(LINK_CODE);
+
+    expect(mockSetAcceptedPerpsInviteCode).toHaveBeenCalledTimes(1);
+    expect(mockSetAcceptedPerpsInviteCode).toHaveBeenCalledWith({
+      address: NEW_WALLET_ADDRESS,
+      referralCode: LINK_CODE,
+    });
+  });
+
+  it('stores the code for the wallet set up after another "Create Wallet"', async () => {
+    await pressCreateWallet({ isPerpsInvite: true });
+    const first = await openOnboardingInviteDialog();
+    await pressButton('onboarding-invite-code-skip');
+    first.unmount();
+
+    await pressCreateWallet({ isPerpsInvite: true });
+    await openOnboardingInviteDialog(LATER_WALLET);
+    await applyCode(LINK_CODE);
+
+    expect(mockSetAcceptedPerpsInviteCode).toHaveBeenCalledTimes(1);
+    expect(mockSetAcceptedPerpsInviteCode).toHaveBeenCalledWith({
+      address: NEW_WALLET_ADDRESS,
+      referralCode: LINK_CODE,
+    });
   });
 });

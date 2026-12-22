@@ -33,39 +33,45 @@ export async function saveAcceptedPerpsInvite({
 }
 
 // A Perps invite no wallet could take, after the user chose "Create Wallet":
-// the link's code, held until the invite dialog of the wallet created next
-// binds it. Memory of this UI runtime only: nothing is stored for Perps
-// before a bind, and a restart or another extension window starts without it.
-let perpsInviteForNewWallet: string | undefined;
+// the link's code, held for the wallet setup that finishes next. Memory of
+// this UI runtime only: nothing is stored for Perps before a bind, and a
+// restart or another extension window starts without it.
+let perpsInviteForNewWallet: { code: string; setupKey?: string } | undefined;
 
 // The latest invite decides: one from another page drops an earlier Perps one.
 export function holdPerpsInviteForNewWallet(referralCode: string | undefined) {
-  perpsInviteForNewWallet = referralCode || undefined;
+  perpsInviteForNewWallet = referralCode ? { code: referralCode } : undefined;
 }
 
-// The `onBound` for the new wallet's bind: set only when the code it binds is
-// the held link code (letter case aside, as the install referral matches a
+// One "Create Wallet" covers one wallet setup: the first setup to ask owns the
+// code from then on and is the only one that gets it. A setup after it gets
+// none, whatever the first one did with its invite dialog.
+export function claimPerpsInviteForWalletSetup(setupKey: string) {
+  const held = perpsInviteForNewWallet;
+  if (!held) return undefined;
+  held.setupKey ??= setupKey;
+  return held.setupKey === setupKey ? held.code : undefined;
+}
+
+// The `onBound` of that setup's invite dialog: set only when the code it binds
+// is the link's code (letter case aside, as the install referral matches a
 // bound code), so any other code binds the wallet invite alone.
-export function getHeldPerpsInviteOnBound({
+export function getPerpsInviteOnBound({
+  perpsInviteCode,
   referralCode,
   address,
 }: {
+  perpsInviteCode: string | undefined;
   referralCode: string;
   address: string | undefined;
 }): (() => Promise<void>) | undefined {
-  const heldCode = perpsInviteForNewWallet;
   if (
-    !heldCode ||
+    !perpsInviteCode ||
     !address ||
-    heldCode.toLowerCase() !== referralCode.toLowerCase()
+    perpsInviteCode.toLowerCase() !== referralCode.toLowerCase()
   ) {
     return undefined;
   }
-  return async () => {
-    // One "Create Wallet" covers one wallet.
-    if (perpsInviteForNewWallet === heldCode) {
-      perpsInviteForNewWallet = undefined;
-    }
-    await saveAcceptedPerpsInvite({ referralCode: heldCode, address });
-  };
+  return () =>
+    saveAcceptedPerpsInvite({ referralCode: perpsInviteCode, address });
 }

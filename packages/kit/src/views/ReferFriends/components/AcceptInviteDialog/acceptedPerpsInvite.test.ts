@@ -1,7 +1,8 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
 import {
-  getHeldPerpsInviteOnBound,
+  claimPerpsInviteForWalletSetup,
+  getPerpsInviteOnBound,
   holdPerpsInviteForNewWallet,
   saveAcceptedPerpsInvite,
 } from './acceptedPerpsInvite';
@@ -69,10 +70,46 @@ describe('a Perps invite held for a new wallet', () => {
     holdPerpsInviteForNewWallet(undefined);
   });
 
-  it('stores the link code once, under the address the new wallet bound', async () => {
+  it('gives the held code to the first wallet setup that asks, and to no other', () => {
     holdPerpsInviteForNewWallet('R7EKUT');
 
-    const onBound = getHeldPerpsInviteOnBound({
+    expect(claimPerpsInviteForWalletSetup('setup-1')).toBe('R7EKUT');
+    expect(claimPerpsInviteForWalletSetup('setup-2')).toBeUndefined();
+    // The owner still has it: its page may ask again, and its dialog retries.
+    expect(claimPerpsInviteForWalletSetup('setup-1')).toBe('R7EKUT');
+    expect(claimPerpsInviteForWalletSetup('setup-2')).toBeUndefined();
+    expect(mockSetAcceptedPerpsInviteCode).not.toHaveBeenCalled();
+  });
+
+  it('gives nothing to a wallet setup without a held invite', () => {
+    expect(claimPerpsInviteForWalletSetup('setup-1')).toBeUndefined();
+  });
+
+  it('covers the next wallet setup again after another "Create Wallet"', () => {
+    holdPerpsInviteForNewWallet('R7EKUT');
+    expect(claimPerpsInviteForWalletSetup('setup-1')).toBe('R7EKUT');
+
+    holdPerpsInviteForNewWallet('R7EKUT');
+    expect(claimPerpsInviteForWalletSetup('setup-2')).toBe('R7EKUT');
+    expect(claimPerpsInviteForWalletSetup('setup-1')).toBeUndefined();
+  });
+
+  it('drops a held Perps invite when the next invite is from another page', () => {
+    holdPerpsInviteForNewWallet('R7EKUT');
+    holdPerpsInviteForNewWallet(undefined);
+
+    expect(claimPerpsInviteForWalletSetup('setup-1')).toBeUndefined();
+  });
+});
+
+describe('the bind callback of a wallet setup that owns a Perps invite', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('stores the link code under the address the new wallet bound', async () => {
+    const onBound = getPerpsInviteOnBound({
+      perpsInviteCode: 'R7EKUT',
       referralCode: 'R7EKUT',
       address: '0xabc',
     });
@@ -85,16 +122,11 @@ describe('a Perps invite held for a new wallet', () => {
       address: '0xabc',
       referralCode: 'R7EKUT',
     });
-    // One "Create Wallet" covers one wallet.
-    expect(
-      getHeldPerpsInviteOnBound({ referralCode: 'R7EKUT', address: '0xdef' }),
-    ).toBeUndefined();
   });
 
   it('matches the link code in any letter case and stores the link code', async () => {
-    holdPerpsInviteForNewWallet('R7EKUT');
-
-    await getHeldPerpsInviteOnBound({
+    await getPerpsInviteOnBound({
+      perpsInviteCode: 'R7EKUT',
       referralCode: 'r7ekut',
       address: '0xabc',
     })?.();
@@ -106,35 +138,28 @@ describe('a Perps invite held for a new wallet', () => {
     });
   });
 
-  it('gives no callback for another code and keeps the link code held', () => {
-    holdPerpsInviteForNewWallet('R7EKUT');
-
+  it('gives no callback for another code, without a link code or without an address', () => {
     expect(
-      getHeldPerpsInviteOnBound({ referralCode: 'OTHER1', address: '0xabc' }),
+      getPerpsInviteOnBound({
+        perpsInviteCode: 'R7EKUT',
+        referralCode: 'OTHER1',
+        address: '0xabc',
+      }),
     ).toBeUndefined();
     expect(
-      getHeldPerpsInviteOnBound({ referralCode: 'R7EKUT', address: '0xabc' }),
-    ).toBeDefined();
+      getPerpsInviteOnBound({
+        perpsInviteCode: undefined,
+        referralCode: 'R7EKUT',
+        address: '0xabc',
+      }),
+    ).toBeUndefined();
+    expect(
+      getPerpsInviteOnBound({
+        perpsInviteCode: 'R7EKUT',
+        referralCode: 'R7EKUT',
+        address: undefined,
+      }),
+    ).toBeUndefined();
     expect(mockSetAcceptedPerpsInviteCode).not.toHaveBeenCalled();
-  });
-
-  it('gives no callback without a held invite or without an address', () => {
-    expect(
-      getHeldPerpsInviteOnBound({ referralCode: 'R7EKUT', address: '0xabc' }),
-    ).toBeUndefined();
-
-    holdPerpsInviteForNewWallet('R7EKUT');
-    expect(
-      getHeldPerpsInviteOnBound({ referralCode: 'R7EKUT', address: undefined }),
-    ).toBeUndefined();
-  });
-
-  it('drops a held Perps invite when the next invite is from another page', () => {
-    holdPerpsInviteForNewWallet('R7EKUT');
-    holdPerpsInviteForNewWallet(undefined);
-
-    expect(
-      getHeldPerpsInviteOnBound({ referralCode: 'R7EKUT', address: '0xabc' }),
-    ).toBeUndefined();
   });
 });
