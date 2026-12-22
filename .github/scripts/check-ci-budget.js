@@ -247,7 +247,7 @@ function hasGuardedOtaBaseArchivePushTrigger(document) {
   const allLinuxRunners = jobs.every(
     (job) =>
       typeof job?.['runs-on'] === 'string' &&
-      /^ubuntu-/u.test(job['runs-on']) &&
+      job['runs-on'].startsWith('ubuntu-') &&
       !jobUsesMacos(job),
   );
   if (!allLinuxRunners) {
