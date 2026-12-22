@@ -111,16 +111,14 @@ export function preserveMarketDetailPreviewImage({
   previewTokenDetail?: IMarketTokenDetail;
   tokenDetail?: IMarketTokenDetail;
 }): IMarketTokenDetail | undefined {
-  const previewImageUris = uniqueImageUris(
-    previewTokenDetail?.logoUrls?.length
-      ? previewTokenDetail.logoUrls
-      : [previewTokenDetail?.logoUrl],
-  );
-  const fullImageUris = uniqueImageUris(
-    tokenDetail?.logoUrls?.length
-      ? tokenDetail.logoUrls
-      : [tokenDetail?.logoUrl],
-  );
+  const previewImageUris = uniqueImageUris([
+    ...(previewTokenDetail?.logoUrls ?? []),
+    previewTokenDetail?.logoUrl,
+  ]);
+  const fullImageUris = uniqueImageUris([
+    tokenDetail?.logoUrl,
+    ...(tokenDetail?.logoUrls ?? []),
+  ]);
   if (
     !tokenDetail ||
     previewImageUris.length === 0 ||

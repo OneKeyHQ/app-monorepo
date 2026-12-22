@@ -500,4 +500,27 @@ describe('preserveMarketDetailPreviewImage', () => {
       ],
     });
   });
+
+  it('retains tokenDetail.logoUrl as a fallback when non-empty logoUrls omits it', () => {
+    const primaryNotInArrayDetail = {
+      ...tokenDetail,
+      logoUrl: 'https://static.oklink.com/primary-logo.png',
+      logoUrls: ['https://example.com/alternate-logo.png'],
+    };
+
+    expect(
+      preserveMarketDetailPreviewImage({
+        previewTokenDetail,
+        tokenDetail: primaryNotInArrayDetail,
+      }),
+    ).toEqual({
+      ...primaryNotInArrayDetail,
+      logoUrl: previewTokenDetail.logoUrl,
+      logoUrls: [
+        previewTokenDetail.logoUrl,
+        'https://static.oklink.com/primary-logo.png',
+        'https://example.com/alternate-logo.png',
+      ],
+    });
+  });
 });
