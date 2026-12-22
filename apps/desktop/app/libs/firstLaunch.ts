@@ -69,6 +69,10 @@ export function isDesktopFirstLaunch(): boolean {
   return firstLaunch;
 }
 
+export function clearDesktopFirstLaunchInMemory(): void {
+  firstLaunch = false;
+}
+
 export function resetDesktopFirstLaunchForTest(): void {
   initialized = false;
   firstLaunch = false;

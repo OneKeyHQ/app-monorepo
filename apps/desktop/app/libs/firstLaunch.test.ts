@@ -9,6 +9,7 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   DESKTOP_FIRST_LAUNCH_DIR,
   DESKTOP_FIRST_LAUNCH_FILE,
+  clearDesktopFirstLaunchInMemory,
   evaluateDesktopFirstLaunch,
   initDesktopFirstLaunch,
   isDesktopFirstLaunch,
@@ -117,5 +118,9 @@ describe('Desktop firstLaunch', () => {
 
     initDesktopFirstLaunch();
     expect(isDesktopFirstLaunch()).toBe(true);
+
+    // Clearing in-memory state on Reset App prevents same-process reload from re-reporting
+    clearDesktopFirstLaunchInMemory();
+    expect(isDesktopFirstLaunch()).toBe(false);
   });
 });

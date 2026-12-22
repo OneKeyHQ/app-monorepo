@@ -149,10 +149,22 @@ async function defaultSendReport(
   await defaultLogger.app.install.reportDirectInstallAttribution(params);
 }
 
+function isTravelModeBlocking(): boolean {
+  if (travelModeManager.isMaskingDataSync()) {
+    return true;
+  }
+  const state = travelModeManager.getRuntimeStateSync?.();
+  return state !== undefined && state !== 'inactive';
+}
+
 async function deliverPendingRecord(
   record: IDirectInstallPendingRecord,
   sendReport: (params: IDirectInstallAttributionParams) => Promise<void>,
+  isMasked: () => boolean,
 ): Promise<void> {
+  if (isMasked()) {
+    return;
+  }
   await sendReport({
     utmSource: DIRECT_INSTALL_UTM_SOURCE,
     utmMedium: DIRECT_INSTALL_UTM_MEDIUM,
@@ -185,8 +197,7 @@ async function runDirectInstallAttribution(
   source: IDirectInstallAttributionSource,
   { pendingOnly }: { pendingOnly: boolean },
 ): Promise<void> {
-  const isMasked =
-    source.isMasked ?? (() => travelModeManager.isMaskingDataSync());
+  const isMasked = source.isMasked ?? isTravelModeBlocking;
   if (isMasked()) {
     return;
   }
@@ -215,7 +226,7 @@ async function runDirectInstallAttribution(
       });
       return;
     }
-    await deliverPendingRecord(existing, sendReport);
+    await deliverPendingRecord(existing, sendReport, isMasked);
     return;
   }
 
@@ -267,7 +278,7 @@ async function runDirectInstallAttribution(
   // Persist pending state BEFORE sending so offline retries reuse the exact
   // same $insertId and $timestamp after one-shot first-launch signals clear.
   await writeRecord(pendingRecord);
-  await deliverPendingRecord(pendingRecord, sendReport);
+  await deliverPendingRecord(pendingRecord, sendReport, isMasked);
 }
 
 function scheduleDirectInstallAttribution(

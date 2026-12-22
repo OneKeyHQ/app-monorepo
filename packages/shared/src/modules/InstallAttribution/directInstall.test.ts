@@ -19,6 +19,7 @@ const mockStorage = new Map<string, string>();
 const mockWhenInitialized = jest.fn(async () => {});
 const mockReportDirectInstallAttribution = jest.fn(async () => {});
 const mockIsMaskingDataSync = jest.fn(() => false);
+const mockGetRuntimeStateSync = jest.fn(() => 'inactive');
 
 jest.mock('../../storage/appStorage', () => ({
   __esModule: true,
@@ -52,6 +53,8 @@ jest.mock('../../travelMode', () => ({
   travelModeManager: {
     isMaskingDataSync: (...args: unknown[]) =>
       mockIsMaskingDataSync(...(args as [])),
+    getRuntimeStateSync: (...args: unknown[]) =>
+      mockGetRuntimeStateSync(...(args as [])),
   },
 }));
 
@@ -167,6 +170,7 @@ describe('directInstall attribution state machine', () => {
     jest.clearAllMocks();
     mockStorage.clear();
     mockIsMaskingDataSync.mockReturnValue(false);
+    mockGetRuntimeStateSync.mockReturnValue('inactive');
     mockReportDirectInstallAttribution.mockResolvedValue(undefined);
   });
 
@@ -288,10 +292,27 @@ describe('directInstall attribution state machine', () => {
     expect(mockReportDirectInstallAttribution).not.toHaveBeenCalled();
   });
 
-  it('skips without settling under Travel Mode, settles expired/ineligible installs as skipped, and fails closed on corruption', async () => {
+  it('skips without settling under Travel Mode (including transition-recovery), settles expired/ineligible installs as skipped, and fails closed on corruption', async () => {
     mockIsMaskingDataSync.mockReturnValueOnce(true);
     await reportDirectInstallAttribution(createSource());
     expect(mockStorage.size).toBe(0);
+
+    mockGetRuntimeStateSync.mockReturnValueOnce('transition-recovery');
+    await reportDirectInstallAttribution(createSource());
+    expect(mockStorage.size).toBe(0);
+
+    // Also blocks delivery if Travel Mode transition starts mid-evaluation
+    await reportDirectInstallAttribution(
+      createSource({
+        evaluateFreshInstall: async () => {
+          mockGetRuntimeStateSync.mockReturnValue('transition-recovery');
+          return { eligible: true, installedAt: BASE_TIME };
+        },
+      }),
+    );
+    expect(mockReportDirectInstallAttribution).not.toHaveBeenCalled();
+    mockGetRuntimeStateSync.mockReturnValue('inactive');
+    mockStorage.clear();
 
     // Expired (>7d) or future clock skew (>1h) settles as skipped
     for (const installedAt of [
