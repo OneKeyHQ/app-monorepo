@@ -7721,6 +7721,8 @@
   "wallet_gas_sponsor_unavailable_switched_to_network_fee__msg": "ガススポンサーを利用できません。ネットワーク手数料に切り替えました。",
   "wallet_gas_sponsored_transaction_submitted__msg": "ガススポンサー取引を送信しました",
   "wallet_learn_about_sponsored_fees__action": "スポンサー手数料について",
+  "wallet_more_assets__title": "資産",
+  "wallet_more_tools__title": "ツール",
   "wallet_no_backup_desc": "オンチェーンの旅を安全に",
   "wallet_onekey_sponsored__title": "OneKey スポンサー",
   "wallet_saved_network_fee_you_pay_zero__desc": "ネットワーク手数料は0 · 約{amount}節約",
