@@ -29,6 +29,7 @@ import { TRADING_VIEW_NATIVE_THEME_COLORS } from '@onekeyhq/shared/types/trading
 import { getPerpOiSource } from '../utils/fetchPerpOiHistory';
 import {
   extendPerpLiquidationMapTradedRange,
+  formatPerpLiquidationMapPrice,
   formatPerpLiquidationMapWhatIfLabels,
   getPerpLiquidationMapBucketGroups,
   getPerpLiquidationMapSettings,
@@ -437,6 +438,14 @@ export function usePerpsNativeChartLiquidationMap(
                   : undefined,
               offset: WHAT_IF_LABEL_OFFSET,
               shorterTitles: whatIfLabels?.slice(1),
+              withoutPriceAxis: {
+                // A rail on the right stands on the plot there.
+                endInset:
+                  settings.layout === 'rail' && settings.side === 'right'
+                    ? TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RAIL_WIDTH
+                    : 0,
+                prefix: `${formatPerpLiquidationMapPrice(whatIfPrice)} → `,
+              },
               variant: 'order' as const,
             },
             // The price the trader set must read next to a compared symbol.

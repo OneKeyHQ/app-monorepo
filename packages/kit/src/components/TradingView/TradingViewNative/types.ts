@@ -154,6 +154,13 @@ export interface ITradingViewNativeReferenceLineComponent {
        * does, so no text is cut short.
        */
       shorterTitles?: readonly string[];
+      /** What changes in a chart whose price axis is hidden. */
+      withoutPriceAxis?: {
+        /** Pixels at the chart's right edge that are covered by a rail. */
+        endInset: number;
+        /** Goes before the shorter titles, first. */
+        prefix: string;
+      };
       backgroundColor: string;
       color: string;
       quantity?: {

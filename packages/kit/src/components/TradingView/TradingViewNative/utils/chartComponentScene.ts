@@ -138,6 +138,7 @@ function appendTradingLineLabelCommands({
   lineRects,
   maxX,
   measureTextWidth,
+  shorterTitlesPrefix,
 }: {
   compact: boolean;
   priceAxisFontSize: number;
@@ -153,6 +154,7 @@ function appendTradingLineLabelCommands({
     text: string,
     font: ITradingViewNativeChartSceneFont,
   ) => number;
+  shorterTitlesPrefix?: string;
 }) {
   'worklet';
 
@@ -214,7 +216,11 @@ function appendTradingLineLabelCommands({
   // Cut short, a text can read as another one, `$4.6M` as `$4.6`: of the
   // texts a label was given, the first that fits whole is the one shown, and
   // none where no text fits. A label with a title alone keeps it, cut.
-  const text = [title, ...(label.shorterTitles ?? [])].find(
+  const { shorterTitles = [] } = label;
+  const prefixedTitles = shorterTitlesPrefix
+    ? shorterTitles.map((candidate) => `${shorterTitlesPrefix}${candidate}`)
+    : [];
+  const text = [title, ...prefixedTitles, ...shorterTitles].find(
     (candidate) =>
       !label.shorterTitles ||
       measureTextWidth(candidate, labelFont) + minimumTitleWidth <=
@@ -711,6 +717,7 @@ export function appendTradingViewNativeChartComponentCommands({
     const cancelButtonWidth = canCancel ? PRICE_LABEL_HEIGHT : 0;
 
     if (label) {
+      const withoutPriceAxis = showYAxis ? undefined : label.withoutPriceAxis;
       appendTradingLineLabelCommands({
         compact,
         priceAxisFontSize,
@@ -721,8 +728,12 @@ export function appendTradingViewNativeChartComponentCommands({
         hitRegions,
         labelTop: tradingLabelTops[component.id] ?? priceLayout.labelTop,
         lineRects,
-        maxX: priceLabelLeft - REFERENCE_LINE_LABEL_SEPARATOR_WIDTH,
+        maxX:
+          priceLabelLeft -
+          REFERENCE_LINE_LABEL_SEPARATOR_WIDTH -
+          (withoutPriceAxis?.endInset ?? 0),
         measureTextWidth,
+        shorterTitlesPrefix: withoutPriceAxis?.prefix,
       });
     }
 
