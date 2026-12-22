@@ -193,11 +193,14 @@ export const marketWatchListV2Atom = memoizee(() =>
     }),
     (get, set, arg: any) => {
       if (arg === INIT) {
-        const requestId = get(marketWatchListV2RefreshRequestIdAtom());
+        const requestId = get(marketWatchListV2RefreshRequestIdAtom()) + 1;
+        set(marketWatchListV2RefreshRequestIdAtom(), requestId);
         void backgroundApiProxy.serviceMarketV2
           .getMarketWatchListV2()
           .then((data) => {
-            if (get(marketWatchListV2RefreshRequestIdAtom()) === requestId) {
+            const isCurrent =
+              get(marketWatchListV2RefreshRequestIdAtom()) === requestId;
+            if (isCurrent || !get(marketV2StorageReadyAtom())) {
               set(basicMarketWatchListV2Atom(), data);
               if (!get(marketV2StorageReadyAtom())) {
                 set(marketV2StorageReadyAtom(), true);
@@ -207,10 +210,7 @@ export const marketWatchListV2Atom = memoizee(() =>
           .catch((error) => {
             console.error('Failed to fetch initial watchlist data:', error);
             // Still set as ready even if failed, to avoid hanging the UI
-            if (
-              !get(marketV2StorageReadyAtom()) &&
-              get(marketWatchListV2RefreshRequestIdAtom()) === requestId
-            ) {
+            if (!get(marketV2StorageReadyAtom())) {
               set(marketV2StorageReadyAtom(), true);
             }
           });

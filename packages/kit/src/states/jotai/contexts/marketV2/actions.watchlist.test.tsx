@@ -453,7 +453,7 @@ describe('marketV2 watchlist actions', () => {
     expect(mountedRenderCount).toBe(rendersAfterHydration);
   });
 
-  it('starts a fresh read when a change-triggered refresh arrives during initial hydration', async () => {
+  it('starts a fresh read when a change-triggered refresh arrives during initial hydration without allowing stale overwrites', async () => {
     const initialRead = deferred<{ data: IMarketWatchListItemV2[] }>();
     const changeRead = deferred<{ data: IMarketWatchListItemV2[] }>();
     mockGetWatchList
@@ -477,19 +477,141 @@ describe('marketV2 watchlist actions', () => {
     });
     expect(mockGetWatchList).toHaveBeenCalledTimes(2);
 
-    await act(async () => {
-      initialRead.resolve({ data: [btc] });
-      await Promise.resolve();
-    });
-    expect(result.current.watchList.isMounted).toBe(false);
-    expect(result.current.watchList.data).toEqual([]);
-
+    // If the newer change-triggered read finishes first, stale INIT must not overwrite it.
     await act(async () => {
       changeRead.resolve({ data: [btc, eth] });
       await changeRefresh;
     });
     expect(result.current.watchList.isMounted).toBe(true);
     expect(result.current.watchList.data).toEqual([btc, eth]);
+
+    await act(async () => {
+      initialRead.resolve({ data: [btc] });
+      await Promise.resolve();
+    });
+    expect(result.current.watchList.isMounted).toBe(true);
+    expect(result.current.watchList.data).toEqual([btc, eth]);
+  });
+
+  it.each(['init-first', 'refresh-fails-first'] as const)(
+    'retains the initial mount snapshot when a superseding refresh fails (%s)',
+    async (order) => {
+      const initialRead = deferred<{ data: IMarketWatchListItemV2[] }>();
+      const changeRead = deferred<{ data: IMarketWatchListItemV2[] }>();
+      mockGetWatchList
+        .mockImplementationOnce(() => initialRead.promise)
+        .mockImplementationOnce(() => changeRead.promise);
+
+      const { Wrapper } = createWrapper();
+      const { result } = renderHook(
+        () => ({
+          watchList: useMarketWatchListV2Atom()[0],
+          actions: useWatchListV2Actions().current,
+        }),
+        { wrapper: Wrapper },
+      );
+
+      let changeRefresh!: Promise<void>;
+      act(() => {
+        changeRefresh = result.current.actions.refreshWatchListV2();
+      });
+
+      if (order === 'init-first') {
+        await act(async () => {
+          initialRead.resolve({ data: [btc] });
+          await Promise.resolve();
+        });
+        expect(result.current.watchList.isMounted).toBe(true);
+        expect(result.current.watchList.data).toEqual([btc]);
+
+        await act(async () => {
+          changeRead.reject(new Error('transient refresh failure'));
+          await changeRefresh.catch(() => undefined);
+        });
+      } else {
+        await act(async () => {
+          changeRead.reject(new Error('transient refresh failure'));
+          await changeRefresh.catch(() => undefined);
+        });
+        expect(result.current.watchList.isMounted).toBe(false);
+
+        await act(async () => {
+          initialRead.resolve({ data: [btc] });
+          await Promise.resolve();
+        });
+      }
+
+      expect(result.current.watchList.isMounted).toBe(true);
+      expect(result.current.watchList.data).toEqual([btc]);
+    },
+  );
+
+  it('completes initial hydration when a superseding refresh is skipped by another store failing write', async () => {
+    const saveWrite = deferred<void>();
+    const newStoreInitRead = deferred<{ data: IMarketWatchListItemV2[] }>();
+    const newStoreChangeRead = deferred<{ data: IMarketWatchListItemV2[] }>();
+    mockAddWatchList.mockImplementationOnce(() => saveWrite.promise);
+    mockGetWatchList
+      .mockResolvedValueOnce({ data: [btc] })
+      .mockImplementationOnce(() => newStoreInitRead.promise)
+      .mockImplementationOnce(() => newStoreChangeRead.promise);
+
+    const oldContext = createWrapper();
+    const oldHook = renderHook(
+      () => ({
+        watchList: useMarketWatchListV2Atom()[0],
+        actions: useWatchListV2Actions().current,
+      }),
+      { wrapper: oldContext.Wrapper },
+    );
+    await waitFor(() => {
+      expect(oldHook.result.current.watchList.isMounted).toBe(true);
+    });
+
+    const newContext = createWrapper();
+    const newHook = renderHook(
+      () => ({
+        watchList: useMarketWatchListV2Atom()[0],
+        actions: useWatchListV2Actions().current,
+      }),
+      { wrapper: newContext.Wrapper },
+    );
+    expect(newHook.result.current.watchList.isMounted).toBe(false);
+
+    // Start a superseding refresh in the new store before the other store writes.
+    let changeRefresh!: Promise<void>;
+    act(() => {
+      changeRefresh = newHook.result.current.actions.refreshWatchListV2();
+    });
+
+    // Another store begins a write that populates shared watchOps and later fails.
+    let failingWrite!: Promise<void>;
+    act(() => {
+      failingWrite = oldHook.result.current.actions.addIntoWatchListV2(eth);
+    });
+    await waitFor(() => {
+      expect(mockAddWatchList).toHaveBeenCalledTimes(1);
+    });
+
+    // Superseding refresh resolves while watchOps is non-empty and returns early.
+    await act(async () => {
+      newStoreChangeRead.resolve({ data: [btc, eth] });
+      await changeRefresh;
+    });
+
+    // Other store's write fails without emitting a change event.
+    await act(async () => {
+      saveWrite.reject(new Error('write failed'));
+      await failingWrite.catch(() => undefined);
+    });
+
+    // Initial INIT still completes hydration so the new store never hangs unready.
+    await act(async () => {
+      newStoreInitRead.resolve({ data: [btc] });
+      await Promise.resolve();
+    });
+    expect(newHook.result.current.watchList.isMounted).toBe(true);
+    expect(newHook.result.current.watchList.data).toEqual([btc]);
   });
 
   it('resyncs watchlist data when subscribers unmount and remount on a retained store', async () => {

@@ -773,18 +773,8 @@ class ContextJotaiActionsMarketV2 extends ContextJotaiActionsBase {
     }
     const requestId = get(marketWatchListV2RefreshRequestIdAtom()) + 1;
     set(marketWatchListV2RefreshRequestIdAtom(), requestId);
-    let data;
-    try {
-      data = await backgroundApiProxy.serviceMarketV2.getMarketWatchListV2();
-    } catch (error) {
-      if (
-        !get(marketV2StorageReadyAtom()) &&
-        get(marketWatchListV2RefreshRequestIdAtom()) === requestId
-      ) {
-        set(marketV2StorageReadyAtom(), true);
-      }
-      throw error;
-    }
+    const data =
+      await backgroundApiProxy.serviceMarketV2.getMarketWatchListV2();
     if (
       watchOps.size ||
       get(marketWatchListV2RefreshRequestIdAtom()) !== requestId
