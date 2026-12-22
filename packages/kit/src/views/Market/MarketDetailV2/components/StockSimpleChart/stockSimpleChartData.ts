@@ -472,6 +472,7 @@ const STOCK_SHARE_CHART_DAILY_RANGES: ReadonlySet<IStockSimpleChartRange> =
  * at the regular close overnight, so it trails a line that is running.
  */
 export function isStockSimpleChartRangeLive({
+  loadedAt,
   marketSession,
   nowSeconds,
   points,
@@ -480,6 +481,8 @@ export function isStockSimpleChartRangeLive({
   session,
   sessionsSupported,
 }: {
+  // When the series last loaded, in milliseconds.
+  loadedAt?: number;
   // The raw backend enum on the quote's market status, e.g. `PRE_MARKET`.
   marketSession?: string;
   nowSeconds: number;
@@ -498,11 +501,50 @@ export function isStockSimpleChartRangeLive({
   if (sessionsSupported && marketSession === 'OVERNIGHT' && range !== '1D') {
     return false;
   }
+  // Today's daily bucket stays ahead of the clock however old the series is, so
+  // only a series that keeps reloading counts.
+  if (
+    STOCK_SHARE_CHART_DAILY_RANGES.has(range) &&
+    (loadedAt === undefined ||
+      nowSeconds - loadedAt / 1000 >
+        resolveStockSimpleChartMinRefreshMs({ range }) / 1000 +
+          STOCK_SHARE_CHART_TAIL_SLACK_SECONDS)
+  ) {
+    return false;
+  }
   const lastTimestamp = points.at(-1)?.[0];
   return (
     lastTimestamp !== undefined &&
     nowSeconds - lastTimestamp <= STOCK_SHARE_CHART_LIVE_TAIL_SECONDS[range]
   );
+}
+
+// The share quote moves every five minutes while its market trades, so one that
+// missed a step belongs to a market that has stopped.
+const STOCK_SHARE_QUOTE_LIVE_SECONDS = 10 * 60;
+
+/**
+ * Whether a share listing's own market looks paused or closed. The backend
+ * reports the US status for every listing, so elsewhere a lunch break or the
+ * close only shows as a quote that stopped moving. US listings follow their
+ * status instead: their quote rests at the regular close in extended hours.
+ */
+export function isStockSimpleChartListingPaused({
+  nowSeconds,
+  priceMode,
+  priceUpdatedAt,
+  sessionsSupported,
+}: {
+  nowSeconds: number;
+  priceMode: 'share' | 'token';
+  priceUpdatedAt?: string;
+  sessionsSupported: boolean;
+}): boolean {
+  if (priceMode !== 'share' || sessionsSupported) {
+    return false;
+  }
+  const quotedAt = Date.parse(priceUpdatedAt ?? '') / 1000;
+  return !(nowSeconds - quotedAt <= STOCK_SHARE_QUOTE_LIVE_SECONDS);
 }
 
 // The line ends on a live pulse while the asset is trading. Crypto trades
@@ -937,8 +979,42 @@ export function shouldMergeStockSimpleChartLivePrice({
   // A daily bucket is stamped with its close, so a quote from that moment is
   // the bucket's own price: pinning it would draw the close as a live one.
   return STOCK_SHARE_CHART_DAILY_RANGES.has(range)
-    ? quotedAt > lastTimestamp
+    ? Math.floor(quotedAt) > lastTimestamp
     : quotedAt >= lastTimestamp;
+}
+
+/**
+ * Settles a daily share line on the closing quote. Its last bucket can be loaded
+ * minutes before the close and still carry that earlier price, so a quote from
+ * the bucket's own close replaces the price in place, without adding a point.
+ */
+export function applyStockSimpleChartClosingPrice({
+  livePrice,
+  points,
+  priceMode,
+  priceUpdatedAt,
+  range,
+}: {
+  livePrice?: string | number;
+  points: IMarketTokenChart;
+  priceMode: 'share' | 'token';
+  priceUpdatedAt?: string;
+  range: IStockSimpleChartRange;
+}): IMarketTokenChart {
+  const last = points.at(-1);
+  const price = Number(livePrice);
+  if (
+    priceMode !== 'share' ||
+    !STOCK_SHARE_CHART_DAILY_RANGES.has(range) ||
+    !last ||
+    !Number.isFinite(price) ||
+    price <= 0 ||
+    price === last[1] ||
+    Math.floor(Date.parse(priceUpdatedAt ?? '') / 1000) !== last[0]
+  ) {
+    return points;
+  }
+  return [...points.slice(0, -1), [last[0], price]];
 }
 
 function shouldDropLiveMergeTailPoint({

@@ -36,11 +36,13 @@ import {
   type IStockSimpleChartRangeChange,
   type IStockSimpleChartSession,
   STOCK_SIMPLE_CHART_POLLING_MS,
+  applyStockSimpleChartClosingPrice,
   buildStockSimpleChartAssetKey,
   buildStockSimpleChartScopeKey,
   fetchStockSimpleChartPoints,
   getStockSimpleChartActiveSessionWindow,
   hasStockSimpleChartSessions,
+  isStockSimpleChartListingPaused,
   isStockSimpleChartRangeLive,
   isStockSimpleChartSessionFromPreviousDay,
   isStockSimpleChartSessionRunning,
@@ -532,12 +534,19 @@ export function StockSimpleChartContent({
   // The market is in the session and the series is today's run of it.
   const isSessionLive = isSessionRunning && isSessionSeriesCurrent;
   const isRangeLive = isStockSimpleChartRangeLive({
+    loadedAt: displayedChartState.loadedAt,
     marketSession,
     nowSeconds,
     points: displayedChartState.data,
     priceMode: requestPriceMode,
     range: displayedRange,
     session: displayedSession,
+    sessionsSupported: displayedSessionsSupported,
+  });
+  const isListingPaused = isStockSimpleChartListingPaused({
+    nowSeconds,
+    priceMode: requestPriceMode,
+    priceUpdatedAt: stockDetail?.priceUpdatedAt,
     sessionsSupported: displayedSessionsSupported,
   });
   // Yesterday's run: a later session before it has begun today, or the run
@@ -583,6 +592,7 @@ export function StockSimpleChartContent({
   // last point keeps pulsing through those gaps.
   const pulseLastPoint =
     active &&
+    !isListingPaused &&
     (shouldMergeLivePrice || isSessionLive || isRangeLive) &&
     resolveStockSimpleChartPulseLastPoint({
       stockDetail,
@@ -595,13 +605,22 @@ export function StockSimpleChartContent({
         intervalSeconds,
         livePrice: shouldMergeLivePrice ? livePrice : undefined,
         nowSeconds: Math.floor(Date.now() / 1000),
-        points: displayedChartState.data,
+        points: applyStockSimpleChartClosingPrice({
+          livePrice,
+          points: displayedChartState.data,
+          priceMode: requestPriceMode,
+          priceUpdatedAt: stockDetail?.priceUpdatedAt,
+          range: displayedRange,
+        }),
       }),
     [
       displayedChartState.data,
+      displayedRange,
       intervalSeconds,
       livePrice,
+      requestPriceMode,
       shouldMergeLivePrice,
+      stockDetail?.priceUpdatedAt,
     ],
   );
 

@@ -5,9 +5,11 @@ import {
   STOCK_SHARE_SIMPLE_CHART_RANGES,
   STOCK_SIMPLE_CHART_POLLING_MS,
   TOKEN_SIMPLE_CHART_RANGES,
+  applyStockSimpleChartClosingPrice,
   buildStockSimpleChartScopeKey,
   fetchStockSimpleChartPoints,
   hasStockSimpleChartSessions,
+  isStockSimpleChartListingPaused,
   isStockSimpleChartRangeLive,
   isStockSimpleChartRangeUp,
   isStockSimpleChartSessionFromPreviousDay,
@@ -1379,6 +1381,7 @@ describe('isStockSimpleChartRangeLive', () => {
     (range, marketSession, tail, now, expected) => {
       expect(
         isStockSimpleChartRangeLive({
+          loadedAt: Date.parse(now),
           marketSession,
           nowSeconds: Date.parse(now) / 1000,
           points: [[Date.parse(tail) / 1000, 141]],
@@ -1406,6 +1409,97 @@ describe('isStockSimpleChartRangeLive', () => {
       false,
     );
     expect(isStockSimpleChartRangeLive({ ...live, points: [] })).toBe(false);
+  });
+
+  it.each([
+    ['1Y', 19 * 60, true],
+    ['1Y', 21 * 60, false],
+    ['5Y', 19 * 60, true],
+    ['5Y', 4 * 60 * 60, false],
+    ['1Y', undefined, false],
+  ] as const)(
+    'stops reading %s as live once its series is %s seconds old: %s',
+    (range, ageSeconds, expected) => {
+      const now = Date.parse('2026-12-21T19:00:00Z');
+      expect(
+        isStockSimpleChartRangeLive({
+          loadedAt:
+            ageSeconds === undefined ? undefined : now - ageSeconds * 1000,
+          marketSession: 'REGULAR',
+          nowSeconds: now / 1000,
+          points: [[Date.parse('2026-12-21T21:00:00Z') / 1000, 141]],
+          priceMode: 'share',
+          range,
+          sessionsSupported: true,
+        }),
+      ).toBe(expected);
+    },
+  );
+});
+
+describe('isStockSimpleChartListingPaused', () => {
+  const lunch = {
+    nowSeconds: Date.parse('2026-12-22T04:39:39Z') / 1000,
+    priceMode: 'share' as const,
+    priceUpdatedAt: '2026-12-22T03:58:00.009Z',
+    sessionsSupported: false,
+  };
+
+  it('reads a quote that stopped moving as a pause outside the US', () => {
+    expect(isStockSimpleChartListingPaused(lunch)).toBe(true);
+    expect(
+      isStockSimpleChartListingPaused({
+        ...lunch,
+        nowSeconds: Date.parse('2026-12-22T04:03:00Z') / 1000,
+      }),
+    ).toBe(false);
+    expect(
+      isStockSimpleChartListingPaused({ ...lunch, priceUpdatedAt: undefined }),
+    ).toBe(true);
+  });
+
+  it('leaves US listings and tokens to their own status', () => {
+    expect(
+      isStockSimpleChartListingPaused({ ...lunch, sessionsSupported: true }),
+    ).toBe(false);
+    expect(
+      isStockSimpleChartListingPaused({ ...lunch, priceMode: 'token' }),
+    ).toBe(false);
+  });
+});
+
+describe('applyStockSimpleChartClosingPrice', () => {
+  const close = Date.parse('2026-12-21T21:00:00Z') / 1000;
+  const input = {
+    livePrice: '141.44',
+    points: [
+      [close - 86_400, 140],
+      [close, 141.2],
+    ] as IMarketTokenChart,
+    priceMode: 'share' as const,
+    priceUpdatedAt: '2026-12-21T21:00:00.009Z',
+    range: '1Y' as const,
+  };
+
+  it('replaces the price of the bucket the quote closes', () => {
+    expect(applyStockSimpleChartClosingPrice(input)).toEqual([
+      [close - 86_400, 140],
+      [close, 141.44],
+    ]);
+  });
+
+  it.each([
+    ['an earlier quote', { priceUpdatedAt: '2026-12-21T20:58:00Z' }],
+    ['a later quote', { priceUpdatedAt: '2026-12-22T09:05:00Z' }],
+    ['no quote time', { priceUpdatedAt: undefined }],
+    ['no price', { livePrice: undefined }],
+    ['an intraday range', { range: '1D' }],
+    ['the token price', { priceMode: 'token' }],
+    ['the same price', { livePrice: '141.2' }],
+  ] as const)('leaves the line alone for %s', (_name, override) => {
+    expect(applyStockSimpleChartClosingPrice({ ...input, ...override })).toBe(
+      input.points,
+    );
   });
 });
 
@@ -1521,6 +1615,8 @@ describe('shouldMergeStockSimpleChartLivePrice', () => {
     // After the close the quote is the daily bucket's own price.
     ['1Y', '2026-12-21T21:00:00.000Z', false],
     ['5Y', '2026-12-21T21:00:00.000Z', false],
+    // Quotes can carry stray milliseconds.
+    ['1Y', '2026-12-21T21:00:00.009Z', false],
     // A new trade, e.g. in the next pre-market, moves past it.
     ['1Y', '2026-12-22T09:05:00.000Z', true],
     ['5Y', '2026-12-22T09:05:00.000Z', true],
