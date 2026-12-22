@@ -26,6 +26,7 @@ function BasicNavigation({
   const { containerProps, routerConfig } = useRouterConfig(
     seedColdStartOnboarding,
   );
+
   return useMemo(() => {
     if (process.env.NODE_ENV !== 'production') {
       debugLandingLog('BasicNavigation useMemo');

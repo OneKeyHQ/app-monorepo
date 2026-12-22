@@ -8,7 +8,7 @@
 // } from '@expo-google-fonts/inter';
 // import { useFonts } from 'expo-font';
 import type { PropsWithChildren } from 'react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -29,6 +29,8 @@ import {
 import LazyLoad from '@onekeyhq/shared/src/lazyLoad';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { useIOSBootRecoveryMainUILayout } from '@onekeyhq/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout';
+import type { IBootRecoveryInteractiveOperationController } from '@onekeyhq/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout';
 import { debugLandingLog } from '@onekeyhq/shared/src/performance/init';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
@@ -101,11 +103,27 @@ function logKitProvider(message: string) {
   }
 }
 
-function AppResetStartupGate({ children }: PropsWithChildren) {
+// Bounded lease durations derived from ServiceApp.resetAppInternal iOS stage
+// contracts: 30s recoveryDrain + 3s liveActivityCleanup + 2x1s optional
+// cleanups + 21x15s sequential local/DB/marker/restart stages = 350s;
+// cancellation only acquires the reset lock, clears the marker, and restarts.
+const APP_RESET_RESUME_OPERATION_MAX_DURATION_MS = 350_000;
+const APP_RESET_CANCEL_OPERATION_MAX_DURATION_MS = 30_000;
+
+export function AppResetStartupGate({ children }: PropsWithChildren) {
   const intl = useIntl();
   const [operationId, setOperationId] = useState<string | null>();
   const [status, setStatus] = useState<'idle' | 'working' | 'failed'>('idle');
   const [check, setCheck] = useState(0);
+  const operationControllerRef =
+    useRef<IBootRecoveryInteractiveOperationController | null>(null);
+  const isInteractiveGateVisible = Boolean(operationId) || status === 'failed';
+  const handleResetGateLayout = useIOSBootRecoveryMainUILayout({
+    source: 'AppResetStartupGate',
+    enabled: isInteractiveGateVisible,
+    canReport: status !== 'working',
+    operationControllerRef,
+  });
 
   useEffect(() => {
     if (!platformEnv.isExtension) return;
@@ -153,6 +171,12 @@ function AppResetStartupGate({ children }: PropsWithChildren) {
 
   const decide = async (continueReset: boolean) => {
     if (!operationId || status === 'working') return;
+    const endOperation =
+      operationControllerRef.current?.beginInteractiveOperation({
+        maxDurationMs: continueReset
+          ? APP_RESET_RESUME_OPERATION_MAX_DURATION_MS
+          : APP_RESET_CANCEL_OPERATION_MAX_DURATION_MS,
+      });
     setStatus('working');
     try {
       const restarting = continueReset
@@ -170,6 +194,8 @@ function AppResetStartupGate({ children }: PropsWithChildren) {
       }
     } catch {
       setStatus('failed');
+    } finally {
+      endOperation?.();
     }
   };
   return (
@@ -180,6 +206,7 @@ function AppResetStartupGate({ children }: PropsWithChildren) {
         alignItems="center"
         p="$6"
         gap="$4"
+        onLayout={handleResetGateLayout}
       >
         <SizableText size="$headingLg">
           {intl.formatMessage({ id: ETranslations.settings_reset_app })}

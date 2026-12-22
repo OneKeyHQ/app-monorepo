@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import type { ComponentType, ReactNode } from 'react';
 
 import { OverlayView } from '@onekeyfe/react-native-native-overlay';
@@ -13,6 +13,10 @@ import {
 
 import { registerSwrCacheMutationInvalidation } from '@onekeyhq/kit/src/utils/swrCacheMutationInvalidation';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import BootRecovery from '@onekeyhq/shared/src/modules/BootRecovery';
+import { IOSBootRecoveryMainUIVisibilityProvider } from '@onekeyhq/shared/src/modules/BootRecovery/iosBootRecoveryVisibilityContext';
+import { useIOSBootRecoveryMainUILayout } from '@onekeyhq/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout';
+import type { IBootRecoveryInteractiveOperationController } from '@onekeyhq/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout';
 import {
   EAppRestartMode,
   appRestart,
@@ -47,8 +51,16 @@ let bootstrapError: Error | undefined;
 let bootstrapErrorTitle = 'Storage initialization failed';
 let bootstrapRecoveryTarget: INativeStorageMigrationRecoveryTarget | undefined;
 let bootstrapPromise: Promise<void> | undefined;
+let bootstrapRetryPromise: Promise<void> | undefined;
 let storageRepairPromise: Promise<void> | undefined;
 let recoveryRestartPromise: Promise<void> | undefined;
+type IActiveRecoveryCleanup = (
+  shouldNotify?: boolean,
+  transferLease?: boolean,
+) => (() => void) | undefined;
+let bootstrapRetryInProgress = false;
+let activeBootstrapRetryCleanup: IActiveRecoveryCleanup | undefined;
+let recoveryRestartInProgress = false;
 let storageRepairInProgress = false;
 let storageRepairCompleted = false;
 let storageEmergencyModeEnabled = false;
@@ -56,6 +68,27 @@ let storageRepairCanReset = false;
 let storageRepairError: string | undefined;
 let storageRepairSummary: INativeAppStorageRepairSummary | undefined;
 let bootstrapGeneration = 0;
+
+let mainRuntimeGenerationPromise: Promise<number | null> | undefined =
+  BootRecovery.getRuntimeGeneration?.('main')?.catch(() => null);
+
+async function resolveMainRuntimeGeneration(): Promise<number | null> {
+  const initial = await Promise.resolve(mainRuntimeGenerationPromise).catch(
+    () => null,
+  );
+  if (typeof initial === 'number' && initial > 0) {
+    return initial;
+  }
+  const retryPromise = BootRecovery.getRuntimeGeneration?.('main')?.catch(
+    () => null,
+  );
+  const retried = await Promise.resolve(retryPromise).catch(() => null);
+  if (typeof retried === 'number' && retried > 0) {
+    mainRuntimeGenerationPromise = Promise.resolve(retried);
+    return retried;
+  }
+  return null;
+}
 type IBootstrapFailureStage = 'app' | 'jotai' | 'runtime-launch' | 'storage';
 let bootstrapFailureStage: IBootstrapFailureStage | undefined;
 const subscribers = new Set<() => void>();
@@ -65,6 +98,15 @@ let bootstrapStateVersion = 0;
 const NATIVE_STORAGE_BOOTSTRAP_TIMEOUT_MS = 65_000;
 const NATIVE_STORAGE_BOOTSTRAP_TIMEOUT_MESSAGE =
   'Native storage bootstrap timed out after 65 seconds';
+// Bounded lease durations for user-initiated storage recovery on iOS:
+// repair/emergency runs legacy AsyncStorage scan/commit plus full storage
+// bootstrap (65s timeout) and Jotai hydration; bootstrap retry covers the
+// pending-epoch safeguard plus the 65s bootstrap timeout and App evaluation/
+// mount (or a handed-off restart); direct restart/close only restarts. All
+// share the native 90s per-generation cap.
+const STORAGE_REPAIR_OPERATION_MAX_DURATION_MS = 90_000;
+const STORAGE_BOOTSTRAP_RETRY_OPERATION_MAX_DURATION_MS = 75_000;
+const STORAGE_REPAIR_RESTART_OPERATION_MAX_DURATION_MS = 15_000;
 
 function notifySubscribers() {
   bootstrapStateVersion += 1;
@@ -254,7 +296,7 @@ function writeBootstrapError(
  * first: every synchronous read is masked until it is, so a cache read placed
  * above it silently finds nothing (OK-61505).
  */
-function startBootstrap(force = false) {
+function startBootstrap(force = false, onBeforeNotify?: () => void) {
   if (!force && bootstrapPromise) {
     return bootstrapPromise;
   }
@@ -262,6 +304,7 @@ function startBootstrap(force = false) {
   bootstrapError = undefined;
   bootstrapFailureStage = undefined;
   bootstrapRecoveryTarget = undefined;
+  recoveryRestartInProgress = false;
   notifySubscribers();
   let stage: IBootstrapFailureStage = 'runtime-launch';
   const bootstrapWork = (async () => {
@@ -328,6 +371,23 @@ function startBootstrap(force = false) {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       AppComponent = (require('../../App') as typeof import('../../App'))
         .default;
+      const bootRecoveryCheckpointStartedAt = Date.now();
+      void resolveMainRuntimeGeneration().then((capturedGeneration) => {
+        if (generation !== bootstrapGeneration) {
+          return;
+        }
+        try {
+          BootRecovery.markBackgroundRuntimeReady(
+            'main_storage_bootstrap',
+            capturedGeneration,
+          );
+        } catch {
+          logBootstrapStage(
+            'boot recovery main checkpoint failed',
+            bootRecoveryCheckpointStartedAt,
+          );
+        }
+      });
       if (typeof globalThis.nativePerformanceNow === 'function') {
         globalThis.$$onekeyAppWillMountFromPerformanceNow =
           // eslint-disable-next-line @typescript-eslint/no-unsafe-call
@@ -363,6 +423,7 @@ function startBootstrap(force = false) {
       hideNativeStorageBootstrapSplash();
     })
     .finally(() => {
+      onBeforeNotify?.();
       if (generation === bootstrapGeneration) {
         notifySubscribers();
       }
@@ -371,53 +432,142 @@ function startBootstrap(force = false) {
   return bootstrapPromise;
 }
 
-async function forceDisableTravelModeForRecoveryBestEffort() {
+async function clearPendingTravelModeLaunchEpochForRecoveryBestEffort() {
   try {
-    const { forceDisableTravelModeForRecovery } =
+    const { clearPendingTravelModeLaunchEpochForRecovery } =
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       require('@onekeyhq/shared/src/travelMode/nativeLaunchEpoch') as typeof import('@onekeyhq/shared/src/travelMode/nativeLaunchEpoch');
-    return await forceDisableTravelModeForRecovery();
+    return await clearPendingTravelModeLaunchEpochForRecovery();
   } catch {
     // A storage recovery action must continue even if this safeguard fails.
     return false;
   }
 }
 
-async function retryBootstrapAfterFailure() {
-  const didDisableTravelMode =
-    await forceDisableTravelModeForRecoveryBestEffort();
-  if (didDisableTravelMode) {
-    return restartAfterBootstrapFailure({
-      failureStage: bootstrapFailureStage ?? 'storage',
-      reason: 'storage.bootstrap.retry.travel-mode-disabled',
-      travelModeRecoveryCompleted: true,
-    });
+function retryBootstrapAfterFailure(
+  beginRetryOperation?: () => (() => void) | undefined,
+): Promise<void> {
+  if (bootstrapRetryPromise) {
+    return bootstrapRetryPromise;
   }
-  return startBootstrap(true);
+  const activeOperationPromise = storageRepairPromise ?? recoveryRestartPromise;
+  if (activeOperationPromise) {
+    return activeOperationPromise;
+  }
+  if (AppComponent || !bootstrapError || getRequestedNativeStorageRecovery()) {
+    return Promise.resolve();
+  }
+  const retryGeneration = bootstrapGeneration;
+  recoveryRestartInProgress = false;
+  const endOperation = beginRetryOperation?.();
+  let finalized = false;
+  const nextPromiseRef: { current?: Promise<void> } = {};
+  const finalizeRetry: IActiveRecoveryCleanup = (
+    shouldNotify = false,
+    transferLease = false,
+  ) => {
+    if (finalized) return undefined;
+    finalized = true;
+    if (activeBootstrapRetryCleanup === finalizeRetry) {
+      activeBootstrapRetryCleanup = undefined;
+    }
+    if (
+      nextPromiseRef.current &&
+      bootstrapRetryPromise === nextPromiseRef.current
+    ) {
+      bootstrapRetryPromise = undefined;
+    }
+    bootstrapRetryInProgress = false;
+    if (transferLease) {
+      return endOperation;
+    }
+    endOperation?.();
+    if (shouldNotify) {
+      notifySubscribers();
+    }
+    return undefined;
+  };
+  activeBootstrapRetryCleanup = finalizeRetry;
+  bootstrapRetryInProgress = true;
+  notifySubscribers();
+  const nextPromise = (async () => {
+    try {
+      const didClearPendingTravelModeLaunchEpoch =
+        await clearPendingTravelModeLaunchEpochForRecoveryBestEffort();
+      if (
+        finalized ||
+        retryGeneration !== bootstrapGeneration ||
+        storageRepairPromise ||
+        recoveryRestartPromise ||
+        AppComponent ||
+        !bootstrapError ||
+        getRequestedNativeStorageRecovery()
+      ) {
+        return;
+      }
+      if (didClearPendingTravelModeLaunchEpoch) {
+        await restartAfterBootstrapFailure({
+          failureStage: bootstrapFailureStage ?? 'storage',
+          reason: 'storage.bootstrap.retry.travel-mode-pending-epoch-cleared',
+          travelModeRecoveryCompleted: true,
+        });
+        return;
+      }
+      await startBootstrap(true, () => {
+        finalizeRetry(false);
+      });
+    } finally {
+      finalizeRetry(true);
+    }
+  })();
+  nextPromiseRef.current = nextPromise;
+  if (!finalized) {
+    bootstrapRetryPromise = nextPromise;
+  }
+  return nextPromise;
 }
 
 function restartAfterBootstrapFailure({
   failureStage,
   reason,
   travelModeRecoveryCompleted = false,
+  beginRestartOperation,
 }: {
   failureStage: IBootstrapFailureStage;
   reason: string;
   travelModeRecoveryCompleted?: boolean;
-}) {
-  if (recoveryRestartPromise) {
-    return recoveryRestartPromise;
+  beginRestartOperation?: () => (() => void) | undefined;
+}): Promise<void> {
+  const activePromise = recoveryRestartPromise ?? storageRepairPromise;
+  if (activePromise) {
+    return activePromise;
   }
+  if (activeBootstrapRetryCleanup) {
+    bootstrapGeneration += 1;
+  }
+  const transferredEndOperation = activeBootstrapRetryCleanup?.(false, true);
+  const restartGeneration = bootstrapGeneration;
+  const endOperation = transferredEndOperation ?? beginRestartOperation?.();
+  let restartScheduled = false;
+  recoveryRestartInProgress = true;
+  notifySubscribers();
   const nextPromise = (async () => {
     if (!travelModeRecoveryCompleted) {
-      await forceDisableTravelModeForRecoveryBestEffort();
+      await clearPendingTravelModeLaunchEpochForRecoveryBestEffort();
+      if (restartGeneration !== bootstrapGeneration || storageRepairPromise) {
+        return;
+      }
     }
     await appRestart({
       mode: EAppRestartMode.All,
       reason,
     });
+    restartScheduled = true;
   })()
     .catch((error: unknown) => {
+      if (restartGeneration !== bootstrapGeneration) {
+        return;
+      }
       bootstrapError =
         error instanceof Error ? error : new Error(String(error));
       bootstrapErrorTitle =
@@ -431,6 +581,8 @@ function restartAfterBootstrapFailure({
       if (recoveryRestartPromise === nextPromise) {
         recoveryRestartPromise = undefined;
       }
+      recoveryRestartInProgress = restartScheduled;
+      endOperation?.();
       notifySubscribers();
     });
   recoveryRestartPromise = nextPromise;
@@ -447,12 +599,17 @@ function startStorageRepair(
     | 'restart'
     | 'emergency' = 'prepare',
   force = false,
+  beginRepairOperation?: () => (() => void) | undefined,
 ) {
-  if (storageRepairPromise) {
-    return storageRepairPromise;
+  const activeOperationPromise =
+    storageRepairPromise ?? recoveryRestartPromise ?? bootstrapRetryPromise;
+  if (activeOperationPromise) {
+    return activeOperationPromise;
   }
   // Invalidate the old reconciliation loop before touching the storage owner.
   bootstrapGeneration += 1;
+  const endOperation = beginRepairOperation?.();
+  recoveryRestartInProgress = false;
   storageRepairInProgress = true;
   if (action !== 'close') storageRepairCompleted = false;
   storageRepairCanReset = false;
@@ -629,6 +786,7 @@ function startStorageRepair(
         storageRepairPromise = undefined;
       }
       storageRepairInProgress = restartScheduled;
+      endOperation?.();
       notifySubscribers();
     });
   storageRepairPromise = nextPromise;
@@ -694,6 +852,7 @@ const styles = StyleSheet.create({
   waitingLight: { backgroundColor: '#fff' },
   fallback: { backgroundColor: '#000', padding: 24 },
   fallbackText: { color: '#fff', marginTop: 20, textAlign: 'center' },
+  disabledButton: { opacity: 0.5 },
 });
 
 // Registered here, in the module that awaits the background runtime, because
@@ -726,6 +885,7 @@ function returnFromStorageRecovery() {
     storageRepairPromise ||
     recoveryRestartPromise ||
     storageRepairInProgress ||
+    recoveryRestartInProgress ||
     storageRepairCompleted ||
     storageEmergencyModeEnabled
   )
@@ -744,6 +904,8 @@ function returnFromStorageRecovery() {
 
 export function NativeStorageBootstrapRoot(props: Record<string, unknown>) {
   const backRequestRef = useRef<(() => void) | null>(null);
+  const operationControllerRef =
+    useRef<IBootRecoveryInteractiveOperationController | null>(null);
   useSyncExternalStore(subscribeBootstrapState, getBootstrapStateVersion);
   const requestedRecoveryTarget = useSyncExternalStore(
     subscribeNativeStorageRecovery,
@@ -754,6 +916,62 @@ export function NativeStorageBootstrapRoot(props: Record<string, unknown>) {
     (!AppComponent || requestedRecoveryTarget) &&
     (bootstrapError || requestedRecoveryTarget),
   );
+  const showInteractiveRecoveryUI = Boolean(
+    showError && (ErrorScreenComponent || errorScreenLoadFailed),
+  );
+  const keepInteractiveRecoveryHookAlive = Boolean(
+    showInteractiveRecoveryUI ||
+    bootstrapRetryInProgress ||
+    recoveryRestartInProgress ||
+    storageRepairInProgress,
+  );
+  const handleInteractiveRecoveryLayout = useIOSBootRecoveryMainUILayout({
+    source: 'NativeStorageBootstrapErrorScreen',
+    enabled: keepInteractiveRecoveryHookAlive,
+    canReport:
+      !storageRepairInProgress &&
+      !bootstrapRetryInProgress &&
+      !recoveryRestartInProgress,
+    operationControllerRef,
+  });
+  const handleStartStorageRepair = useCallback<
+    INativeStorageBootstrapErrorScreenProps['startStorageRepair']
+  >(
+    (target, action = 'prepare', force = false) =>
+      startStorageRepair(target, action, force, () =>
+        operationControllerRef.current?.beginInteractiveOperation({
+          maxDurationMs:
+            action === 'close' || action === 'restart'
+              ? STORAGE_REPAIR_RESTART_OPERATION_MAX_DURATION_MS
+              : STORAGE_REPAIR_OPERATION_MAX_DURATION_MS,
+        }),
+      ),
+    [],
+  );
+  const handleRetryBootstrapAfterFailure = useCallback<
+    INativeStorageBootstrapErrorScreenProps['retryBootstrapAfterFailure']
+  >(
+    () =>
+      retryBootstrapAfterFailure(() =>
+        operationControllerRef.current?.beginInteractiveOperation({
+          maxDurationMs: STORAGE_BOOTSTRAP_RETRY_OPERATION_MAX_DURATION_MS,
+        }),
+      ),
+    [],
+  );
+  const handleRestartAfterBootstrapFailure = useCallback<
+    INativeStorageBootstrapErrorScreenProps['restartAfterBootstrapFailure']
+  >(
+    (options) =>
+      restartAfterBootstrapFailure({
+        ...options,
+        beginRestartOperation: () =>
+          operationControllerRef.current?.beginInteractiveOperation({
+            maxDurationMs: STORAGE_REPAIR_RESTART_OPERATION_MAX_DURATION_MS,
+          }),
+      }),
+    [],
+  );
   useEffect(() => {
     if (showError && !ErrorScreenComponent && !errorScreenLoadFailed) {
       void loadErrorScreen();
@@ -763,13 +981,15 @@ export function NativeStorageBootstrapRoot(props: Record<string, unknown>) {
   let recoveryContent: ReactNode;
   if (showError) {
     if (ErrorScreenComponent) {
-      recoveryContent = (
+      const errorScreen = (
         <ErrorScreenComponent
           bootstrapErrorMessage={bootstrapError?.message}
           bootstrapErrorTitle={bootstrapErrorTitle}
           bootstrapFailureStage={bootstrapFailureStage}
           recoveryTarget={requestedRecoveryTarget ?? bootstrapRecoveryTarget}
           testSessionId={getRequestedNativeStorageRecoveryTestSessionId()}
+          bootstrapRetryInProgress={bootstrapRetryInProgress}
+          recoveryRestartInProgress={recoveryRestartInProgress}
           storageRepairInProgress={storageRepairInProgress}
           storageRepairCompleted={storageRepairCompleted}
           storageEmergencyModeEnabled={storageEmergencyModeEnabled}
@@ -777,17 +997,41 @@ export function NativeStorageBootstrapRoot(props: Record<string, unknown>) {
           storageRepairError={storageRepairError}
           storageRepairSummary={storageRepairSummary}
           hasAppComponent={Boolean(AppComponent)}
-          startStorageRepair={startStorageRepair}
-          retryBootstrapAfterFailure={retryBootstrapAfterFailure}
-          restartAfterBootstrapFailure={restartAfterBootstrapFailure}
+          startStorageRepair={handleStartStorageRepair}
+          retryBootstrapAfterFailure={handleRetryBootstrapAfterFailure}
+          restartAfterBootstrapFailure={handleRestartAfterBootstrapFailure}
           releaseStorageRecoveryTestFault={releaseStorageRecoveryTestFault}
           onBack={returnFromStorageRecovery}
           backRequestRef={backRequestRef}
         />
       );
+      recoveryContent = handleInteractiveRecoveryLayout ? (
+        <View
+          key="storage-recovery-interactive"
+          testID="storage-recovery-interactive"
+          style={styles.app}
+          collapsable={false}
+          onLayout={handleInteractiveRecoveryLayout}
+        >
+          {errorScreen}
+        </View>
+      ) : (
+        errorScreen
+      );
     } else {
       recoveryContent = (
-        <View style={[styles.container, styles.fallback]}>
+        <View
+          key={
+            errorScreenLoadFailed && handleInteractiveRecoveryLayout
+              ? 'storage-recovery-fallback-error'
+              : undefined
+          }
+          style={[styles.container, styles.fallback]}
+          collapsable={false}
+          onLayout={
+            errorScreenLoadFailed ? handleInteractiveRecoveryLayout : undefined
+          }
+        >
           {errorScreenLoadFailed ? (
             <>
               <Text style={styles.fallbackText}>
@@ -796,7 +1040,13 @@ export function NativeStorageBootstrapRoot(props: Record<string, unknown>) {
               </Text>
               <Pressable
                 accessibilityRole="button"
+                accessibilityState={{ disabled: recoveryRestartInProgress }}
+                disabled={recoveryRestartInProgress}
+                style={
+                  recoveryRestartInProgress ? styles.disabledButton : undefined
+                }
                 onPress={() => {
+                  if (recoveryRestartInProgress) return;
                   void loadErrorScreen(true);
                   notifySubscribers();
                 }}
@@ -806,12 +1056,18 @@ export function NativeStorageBootstrapRoot(props: Record<string, unknown>) {
               </Pressable>
               <Pressable
                 accessibilityRole="button"
+                accessibilityState={{ disabled: recoveryRestartInProgress }}
+                disabled={recoveryRestartInProgress}
+                style={
+                  recoveryRestartInProgress ? styles.disabledButton : undefined
+                }
                 onPress={() => {
+                  if (recoveryRestartInProgress) return;
                   if (AppComponent) {
                     returnFromStorageRecovery();
                     return;
                   }
-                  void restartAfterBootstrapFailure({
+                  void handleRestartAfterBootstrapFailure({
                     failureStage: bootstrapFailureStage ?? 'storage',
                     reason: 'storage.recovery-screen.restart',
                   });
@@ -832,6 +1088,13 @@ export function NativeStorageBootstrapRoot(props: Record<string, unknown>) {
               {AppComponent ? (
                 <Pressable
                   accessibilityRole="button"
+                  accessibilityState={{ disabled: recoveryRestartInProgress }}
+                  disabled={recoveryRestartInProgress}
+                  style={
+                    recoveryRestartInProgress
+                      ? styles.disabledButton
+                      : undefined
+                  }
                   onPress={returnFromStorageRecovery}
                   testID="native-storage-error-screen-back"
                 >
@@ -848,17 +1111,21 @@ export function NativeStorageBootstrapRoot(props: Record<string, unknown>) {
   return (
     <>
       {App ? (
-        <View
-          // Keep Fabric's stacking context stable when inert/hidden props change.
-          collapsable={false}
-          style={showError ? styles.hiddenApp : styles.app}
-          pointerEvents={showError ? 'none' : 'auto'}
-          accessibilityElementsHidden={showError}
-          importantForAccessibility={showError ? 'no-hide-descendants' : 'auto'}
-          testID="native-storage-retained-app"
-        >
-          <App {...props} />
-        </View>
+        <IOSBootRecoveryMainUIVisibilityProvider visible={!showError}>
+          <View
+            // Keep Fabric's stacking context stable when inert/hidden props change.
+            collapsable={false}
+            style={showError ? styles.hiddenApp : styles.app}
+            pointerEvents={showError ? 'none' : 'auto'}
+            accessibilityElementsHidden={showError}
+            importantForAccessibility={
+              showError ? 'no-hide-descendants' : 'auto'
+            }
+            testID="native-storage-retained-app"
+          >
+            <App {...props} />
+          </View>
+        </IOSBootRecoveryMainUIVisibilityProvider>
       ) : null}
       {showError && App ? (
         <OverlayView

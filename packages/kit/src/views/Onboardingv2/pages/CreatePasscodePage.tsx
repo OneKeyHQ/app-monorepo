@@ -1,10 +1,16 @@
-import { Suspense, useCallback, useState } from 'react';
+import { Suspense, useCallback, useContext, useState } from 'react';
+import type { ReactNode } from 'react';
 
+import { NavigationContext } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
 
 import { SizableText, Spinner, YStack, useMedia } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import BootRecovery from '@onekeyhq/shared/src/modules/BootRecovery';
+import { useIOSBootRecoveryMainUILayout } from '@onekeyhq/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout';
+import type { IBootRecoveryFocusNavigation } from '@onekeyhq/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EOnboardingPagesV2 } from '@onekeyhq/shared/src/routes/onboardingv2';
 import type { IOnboardingParamListV2 } from '@onekeyhq/shared/src/routes/onboardingv2';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
@@ -24,6 +30,34 @@ import {
   OnboardingSidebar,
 } from '../components/Layout';
 import { OnboardingTestIDs } from '../testIDs';
+
+function PasscodeFormBootRecoverySurface({
+  children,
+}: {
+  children: ReactNode;
+}) {
+  const navigation = useContext(NavigationContext) as
+    | IBootRecoveryFocusNavigation
+    | undefined;
+  const isIOSBootRecoveryAvailable =
+    platformEnv.isNativeIOS === true &&
+    BootRecovery.isIOSLifecycleCoordinatorAvailable();
+  const handleBootRecoveryLayout = useIOSBootRecoveryMainUILayout({
+    source: 'BasicPage',
+    enabled: isIOSBootRecoveryAvailable && Boolean(navigation),
+    navigation,
+  });
+
+  if (!handleBootRecoveryLayout) {
+    return <>{children}</>;
+  }
+
+  return (
+    <YStack collapsable={false} onLayout={handleBootRecoveryLayout}>
+      {children}
+    </YStack>
+  );
+}
 
 function PasscodeFormView() {
   const intl = useIntl();
@@ -71,17 +105,24 @@ function PasscodeFormView() {
   if (isPasswordSet) {
     formView = (
       <Suspense fallback={<Spinner size="large" />}>
-        <PasswordVerifyContainer pageMode onVerifyRes={handlePasscodeConfirm} />
+        <PasscodeFormBootRecoverySurface key="verify">
+          <PasswordVerifyContainer
+            pageMode
+            onVerifyRes={handlePasscodeConfirm}
+          />
+        </PasscodeFormBootRecoverySurface>
       </Suspense>
     );
   } else {
     formView = (
       <Suspense fallback={<Spinner size="large" />}>
-        <PasswordSetupContainer
-          pageMode
-          onSetupRes={handlePasscodeConfirm}
-          onStepChange={setPasscodeStep}
-        />
+        <PasscodeFormBootRecoverySurface key="setup">
+          <PasswordSetupContainer
+            pageMode
+            onSetupRes={handlePasscodeConfirm}
+            onStepChange={setPasscodeStep}
+          />
+        </PasscodeFormBootRecoverySurface>
       </Suspense>
     );
   }
@@ -114,6 +155,7 @@ function CreatePasscodePage() {
   const intl = useIntl();
   return (
     <OnboardingPage
+      reportIOSBootRecoveryReady={false}
       testID={OnboardingTestIDs.createPasscodePage}
       contentContainerProps={{
         $gtMd: { minHeight: 600, flexDirection: 'row' },

@@ -54,3 +54,25 @@ export function shouldShowNoWalletContent({
         walletListResolvedCurrentUnusableWalletOnly))
   );
 }
+
+export function isHomePageMainUIVisible({
+  ready,
+  isTravelModeRuntime,
+  hasNoUsableWallet,
+  showNoWalletContent,
+  isAccountSelectorSyncLoading,
+}: {
+  ready: boolean;
+  isTravelModeRuntime: boolean;
+  hasNoUsableWallet: boolean;
+  showNoWalletContent: boolean;
+  isAccountSelectorSyncLoading: boolean;
+}) {
+  if (!ready && !isTravelModeRuntime) {
+    return false;
+  }
+  if (!hasNoUsableWallet) {
+    return true;
+  }
+  return showNoWalletContent && !isAccountSelectorSyncLoading;
+}

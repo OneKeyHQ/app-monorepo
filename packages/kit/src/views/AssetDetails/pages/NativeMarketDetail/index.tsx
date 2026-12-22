@@ -18,6 +18,8 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { IOSBootRecoveryMainUIVisibilityProvider } from '@onekeyhq/shared/src/modules/BootRecovery/iosBootRecoveryVisibilityContext';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
   EModalAssetDetailRoutes,
   IModalAssetDetailsParamList,
@@ -92,53 +94,65 @@ export function NativeMarketDetailContent({
     [networkId, token?.image, token?.symbol, tokenImageUri, tokenSymbol],
   );
 
+  const isIOSBootRecoveryMainUIVisible =
+    !platformEnv.isNativeIOS || Boolean(token) || isLoading === false;
+
   return (
-    <Page>
-      <Page.Header headerTitle={renderHeaderTitle} />
-      <Page.Body>
-        {token ? (
-          <ScrollView testID="native-asset-market-detail">
-            <YStack px="$5" py="$3" gap="$1">
-              <SizableText size="$headingMd" color="$textSubdued">
-                {token.name}
-              </SizableText>
-              <NumberSizeableText
-                size="$heading3xl"
-                formatter="price"
-                formatterOptions={USD_PRICE_FORMATTER_OPTIONS}
-              >
-                {token.stats.currentPrice}
-              </NumberSizeableText>
-              <PriceChangePercentage>
-                {token.stats.performance.priceChangePercentage24h}
-              </PriceChangePercentage>
-            </YStack>
-            <TokenPriceChart coinGeckoId={coinGeckoId} token={token} />
-          </ScrollView>
-        ) : (
-          <Stack flex={1} alignItems="center" justifyContent="center" gap="$2">
-            {isLoading !== false ? (
-              <Spinner size="large" />
-            ) : (
-              <>
-                <SizableText color="$textSubdued">
-                  {intl.formatMessage({
-                    id: ETranslations.global_unknown_error_retry_message,
-                  })}
+    <IOSBootRecoveryMainUIVisibilityProvider
+      visible={isIOSBootRecoveryMainUIVisible}
+    >
+      <Page>
+        <Page.Header headerTitle={renderHeaderTitle} />
+        <Page.Body>
+          {token ? (
+            <ScrollView testID="native-asset-market-detail">
+              <YStack px="$5" py="$3" gap="$1">
+                <SizableText size="$headingMd" color="$textSubdued">
+                  {token.name}
                 </SizableText>
-                <Button
-                  testID="native-asset-market-detail-retry"
-                  variant="tertiary"
-                  onPress={() => void retry()}
+                <NumberSizeableText
+                  size="$heading3xl"
+                  formatter="price"
+                  formatterOptions={USD_PRICE_FORMATTER_OPTIONS}
                 >
-                  {intl.formatMessage({ id: ETranslations.global_retry })}
-                </Button>
-              </>
-            )}
-          </Stack>
-        )}
-      </Page.Body>
-    </Page>
+                  {token.stats.currentPrice}
+                </NumberSizeableText>
+                <PriceChangePercentage>
+                  {token.stats.performance.priceChangePercentage24h}
+                </PriceChangePercentage>
+              </YStack>
+              <TokenPriceChart coinGeckoId={coinGeckoId} token={token} />
+            </ScrollView>
+          ) : (
+            <Stack
+              flex={1}
+              alignItems="center"
+              justifyContent="center"
+              gap="$2"
+            >
+              {isLoading !== false ? (
+                <Spinner size="large" />
+              ) : (
+                <>
+                  <SizableText color="$textSubdued">
+                    {intl.formatMessage({
+                      id: ETranslations.global_unknown_error_retry_message,
+                    })}
+                  </SizableText>
+                  <Button
+                    testID="native-asset-market-detail-retry"
+                    variant="tertiary"
+                    onPress={() => void retry()}
+                  >
+                    {intl.formatMessage({ id: ETranslations.global_retry })}
+                  </Button>
+                </>
+              )}
+            </Stack>
+          )}
+        </Page.Body>
+      </Page>
+    </IOSBootRecoveryMainUIVisibilityProvider>
   );
 }
 

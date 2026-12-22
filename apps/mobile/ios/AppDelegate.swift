@@ -72,18 +72,23 @@ private enum NitroModuleBridge {
     return cls.perform(selector)?.takeUnretainedValue() as? String
   }
 
-  static func currentBundleVersion() -> String? {
-    guard let cls = NSClassFromString("ReactNativeBundleUpdate.BundleUpdateStore") as? NSObject.Type else { return nil }
-    let selector = NSSelectorFromString("currentBundleVersion")
-    guard cls.responds(to: selector) else { return nil }
-    return cls.perform(selector)?.takeUnretainedValue() as? String
-  }
-
-  static func clearUpdateBundleData() {
-    guard let cls = NSClassFromString("ReactNativeBundleUpdate.BundleUpdateStore") as? NSObject.Type else { return }
-    let selector = NSSelectorFromString("clearUpdateBundleData")
-    guard cls.responds(to: selector) else { return }
-    cls.perform(selector)
+  // OneKeyRangeDownloaderBackgroundBridge is @objc(OneKeyRangeDownloaderBackgroundBridge)
+  // in ReactNativeRangeDownloader. Reconnecting the background URLSession and invoking the
+  // system completionHandler are owned by the SDK; AppDelegate performs no disk handling,
+  // JS host boot, or protected-data logging here.
+  static func handleRangeDownloaderBackgroundSession(
+    _ identifier: String,
+    completionHandler: @escaping () -> Void
+  ) -> Bool {
+    guard let cls = NSClassFromString("OneKeyRangeDownloaderBackgroundBridge") as? NSObject.Type else {
+      return false
+    }
+    let selector = NSSelectorFromString("handleBackgroundSession:completionHandler:")
+    guard cls.responds(to: selector) else {
+      return false
+    }
+    let completionBlock: @convention(block) () -> Void = completionHandler
+    return (cls.perform(selector, with: identifier, with: completionBlock)?.takeUnretainedValue() as? NSNumber)?.boolValue ?? false
   }
 }
 
@@ -158,9 +163,10 @@ private func isStartupProfileEnabled() -> Bool {
   return false
 }
 
-private func initializeNativeSentry() {
+@discardableResult
+private func initializeNativeSentry() -> Bool {
   guard Bundle.main.url(forResource: "sentry.options", withExtension: "json") != nil else {
-    return
+    return false
   }
   RNSentrySDK.start { options in
     options.enabled = true
@@ -183,6 +189,7 @@ private func initializeNativeSentry() {
     options.sendDefaultPii = false
     OneKeyConfigureNativeSentryCrashDiagnostics(options)
   }
+  return true
 }
 
 /// Tracks which bundle `bundleURL()` returned as RN's initial bundle, so
@@ -238,6 +245,13 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
   var reactNativeFactory: RCTReactNativeFactory?
   private(set) var launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   private(set) var needsRecoveryWindow = false
+  private(set) var isLaunchDeferredForProtectedData = false
+  private var hasCompletedDidFinishLaunching = false
+  private var isResumingDeferredLaunch = false
+  private var hasInitializedEarlyProcessDependencies = false
+  private var sentryStarted = false
+  private var protectedDataObserver: NSObjectProtocol?
+  private var deferredSilentRemoteNotifications = DeferredSilentRemoteNotificationQueue()
 
   private func initializeFirstLaunch() {
     let fileManager = FileManager.default
@@ -293,80 +307,129 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
     self.launchOptions = launchOptions
-    // Must run before MMKV.initialize and boot-recovery UserDefaults writes.
-    initializeFirstLaunch()
-    let didFinishLaunchingStartAt = CFAbsoluteTimeGetCurrent()
-    initializeNativeSentry()
-    NitroModuleBridge.logInfo(
-      "StartupTiming",
-      "ios.app.did_finish_launching.start: +\(String(format: "%.0f", (didFinishLaunchingStartAt - AppDelegate.appLaunchCFTime) * 1000))ms from launch"
-    )
-
-    // Disable persistent URL cache so auth/keyless responses (access_token,
-    // refresh_token, backendShare, pinHash, etc.) are never written to
-    // Library/Caches/<bundle>/Cache.db. Keeping a small memory cache for
-    // in-session reuse is UX-neutral. Must run before any URLSession.shared
-    // request (incl. recovery-mode path below). See SlowMist audit iOS-9.1.
-    URLCache.shared.removeAllCachedResponses()
-    URLCache.shared = URLCache(memoryCapacity: 4 * 1024 * 1024, diskCapacity: 0, diskPath: nil)
-
-    // The Objective-C MMKV wrapper has initialization separate from the JS factory.
-    MMKV.initialize(rootDir: nil)
-
-    // === Recovery Check ===
-    let defaults = UserDefaults.standard
-
-    // Version-aware counter reset
-    let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
-    let storedVersion = defaults.string(forKey: BootRecoveryKeys.bootFailAppVersion) ?? ""
-    if !storedVersion.isEmpty && storedVersion != currentVersion {
-      defaults.set(0, forKey: BootRecoveryKeys.consecutiveBootFailCount)
+    if shouldDeferLaunchForProtectedData(application: application) {
+      deferLaunchUntilProtectedDataAvailable(application: application)
+      return true
     }
-    defaults.set(currentVersion, forKey: BootRecoveryKeys.bootFailAppVersion)
+    return completeDidFinishLaunching(application, launchOptions: launchOptions)
+  }
 
-    // Increment boot fail count; counter is reset in applicationDidEnterBackground
-    // on graceful exit, so only consecutive crashes accumulate
-    let oldCount = defaults.integer(forKey: BootRecoveryKeys.consecutiveBootFailCount)
-    let newCount = oldCount + 1
-    defaults.set(newCount, forKey: BootRecoveryKeys.consecutiveBootFailCount)
-    defaults.synchronize()
+  private func shouldDeferLaunchForProtectedData(application: UIApplication) -> Bool {
+    BootRecoveryCoordinator.shared.shouldDeferLaunchForProtectedData(
+      isProtectedDataAvailable: application.isProtectedDataAvailable
+    )
+  }
 
-    NitroModuleBridge.logInfo("BootRecovery", "boot_fail_count: \(oldCount) -> \(newCount), shouldShowRecovery: \(newCount >= 3)")
-
-    // Harness tests set this flag via globalSetup so the recovery page
-    // never blocks React Native from starting during test runs.
-    let isHarnessMode = defaults.bool(forKey: "onekey_harness_mode")
-
-    if !isHarnessMode && newCount >= 3 {
-      var rolledBack = false
-      if let activeOtaVersion = NitroModuleBridge.currentBundleVersion(), !activeOtaVersion.isEmpty {
-        let prefix = currentVersion + "-"
-        if activeOtaVersion.hasPrefix(prefix),
-           activeOtaVersion.count > prefix.count,
-           let settings = MMKV(mmapID: "onekey-app-setting"),
-           let data = try? JSONSerialization.data(withJSONObject: [
-             "appVersion": currentVersion,
-             "bundleVersion": String(activeOtaVersion.dropFirst(prefix.count))
-           ]),
-           let failedTarget = String(data: data, encoding: .utf8),
-           settings.set(failedTarget, forKey: "onekey_failed_ota_bundle") {
-          settings.sync()
-          NitroModuleBridge.clearUpdateBundleData()
-          defaults.set(1, forKey: BootRecoveryKeys.consecutiveBootFailCount)
-          defaults.synchronize()
-          rolledBack = true
-          NitroModuleBridge.logInfo(
-            "BootRecovery",
-            "Rolled back active OTA bundle (\(activeOtaVersion)) after \(newCount) consecutive boot failures; continuing normal boot with built-in bundle"
-          )
+  private func deferLaunchUntilProtectedDataAvailable(application: UIApplication) {
+    guard !hasCompletedDidFinishLaunching else {
+      return
+    }
+    isLaunchDeferredForProtectedData = true
+    if protectedDataObserver == nil {
+      protectedDataObserver = NotificationCenter.default.addObserver(
+        forName: UIApplication.protectedDataDidBecomeAvailableNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] _ in
+        Task { @MainActor [weak self] in
+          self?.resumeDeferredLaunchIfNeeded()
         }
       }
-      if !rolledBack {
-        // The scene owns the recovery window; skip Expo and React Native startup
-        // so the splash screen cannot cover the native recovery interface.
-        needsRecoveryWindow = true
-        return true
+    }
+    // Close any race if the device unlocked between preflight and observer registration.
+    if application.isProtectedDataAvailable {
+      resumeDeferredLaunchIfNeeded()
+    }
+  }
+
+  func resumeDeferredLaunchIfNeeded() {
+    guard
+      isLaunchDeferredForProtectedData,
+      !hasCompletedDidFinishLaunching,
+      !isResumingDeferredLaunch
+    else {
+      return
+    }
+    let application = UIApplication.shared
+    if shouldDeferLaunchForProtectedData(application: application) {
+      return
+    }
+    isResumingDeferredLaunch = true
+    defer { isResumingDeferredLaunch = false }
+    if let observer = protectedDataObserver {
+      NotificationCenter.default.removeObserver(observer)
+      protectedDataObserver = nil
+    }
+    isLaunchDeferredForProtectedData = false
+    _ = completeDidFinishLaunching(application, launchOptions: launchOptions)
+    guard hasCompletedDidFinishLaunching, !isLaunchDeferredForProtectedData else {
+      return
+    }
+    for scene in application.connectedScenes {
+      guard
+        let windowScene = scene as? UIWindowScene,
+        let sceneDelegate = windowScene.delegate as? SceneDelegate
+      else {
+        continue
       }
+      sceneDelegate.resumeDeferredSceneConnectionIfNeeded(windowScene: windowScene)
+    }
+  }
+
+  private func completeDidFinishLaunching(
+    _ application: UIApplication,
+    launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+  ) -> Bool {
+    guard !hasCompletedDidFinishLaunching else {
+      return true
+    }
+    let didFinishLaunchingStartAt = CFAbsoluteTimeGetCurrent()
+    if !hasInitializedEarlyProcessDependencies {
+      hasInitializedEarlyProcessDependencies = true
+      // Must run before MMKV.initialize and boot-recovery UserDefaults writes.
+      initializeFirstLaunch()
+      if UserDefaults.standard.bool(forKey: BootRecoveryKeys.harnessMode) {
+        BootRecoveryCoordinator.shared.prepareHarnessLaunchProvenanceIfNeeded()
+      }
+      sentryStarted = initializeNativeSentry()
+      NitroModuleBridge.logInfo(
+        "StartupTiming",
+        "ios.app.did_finish_launching.start: +\(String(format: "%.0f", (didFinishLaunchingStartAt - AppDelegate.appLaunchCFTime) * 1000))ms from launch"
+      )
+
+      // Disable persistent URL cache so auth/keyless responses (access_token,
+      // refresh_token, backendShare, pinHash, etc.) are never written to
+      // Library/Caches/<bundle>/Cache.db. Keeping a small memory cache for
+      // in-session reuse is UX-neutral. Must run before any URLSession.shared
+      // request (incl. recovery-mode path below). See SlowMist audit iOS-9.1.
+      URLCache.shared.removeAllCachedResponses()
+      URLCache.shared = URLCache(memoryCapacity: 4 * 1024 * 1024, diskCapacity: 0, diskPath: nil)
+
+      // The Objective-C MMKV wrapper has initialization separate from the JS factory.
+      MMKV.initialize(rootDir: nil)
+    }
+
+    // === Recovery Check ===
+    // Single native coordinator settles the previous launch phase using Sentry crash
+    // evidence (when available). Confirmed-failing active OTAs are eagerly rolled back
+    // BEFORE creating the RN host (preserving normal Expo launch order, cold links, and
+    // built-in silent-push wakes). For non-OTA recovery, forced recovery, or rollback
+    // failure, latch the gate before RN startup and only display RecoveryVC on foreground.
+    // Note: native crashes prior to this marker (dyld, initializeFirstLaunch, Sentry
+    // startup, URLCache, or MMKV.initialize) remain outside the earliest tracking boundary.
+    let launchResult = BootRecoveryCoordinator.shared.handleProcessLaunch(
+      sentryStarted: sentryStarted,
+      isProtectedDataAvailable: application.isProtectedDataAvailable
+    )
+    if launchResult.deferredForProtectedData {
+      deferLaunchUntilProtectedDataAvailable(application: application)
+      return true
+    }
+    hasCompletedDidFinishLaunching = true
+    if launchResult.shouldLatchRecoveryGate {
+      needsRecoveryWindow = true
+      deferredSilentRemoteNotifications.discardAll()
+      return true
     }
 
     let store = NitroModuleBridge.launchOptionsStore()
@@ -388,7 +451,13 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
 
 #if !targetEnvironment(macCatalyst)
     // Silent-push launches need the JS notification bootstrap even without a scene.
-    if application.applicationState == .background {
+    var shouldInitBackgroundHost = application.applicationState == .background
+    #if DEBUG && targetEnvironment(simulator)
+    if BootRecoveryDebugHarness.isBackgroundOnlyLaunch {
+      shouldInitBackgroundHost = true
+    }
+    #endif
+    if shouldInitBackgroundHost {
       factory.rootViewFactory.initializeReactHost(
         launchOptions: launchOptions,
         bundleConfiguration: factory.bundleConfiguration,
@@ -425,20 +494,35 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
       "StartupTiming",
       "ios.app.did_finish_launching.done: \(String(format: "%.0f", (tAfterSuper - didFinishLaunchingStartAt) * 1000))ms (+\(String(format: "%.0f", (tAfterSuper - AppDelegate.appLaunchCFTime) * 1000))ms from launch)"
     )
+    drainDeferredSilentRemoteNotifications(application: application)
     return result
   }
 
-  // Reset crash counter on graceful exit so normal close is not mistaken for a crash.
-  // Skip reset when in recovery mode (count >= 3) so recovery is still offered
-  // if the user force-kills from the app switcher while viewing the recovery screen.
+  private func drainDeferredSilentRemoteNotifications(application: UIApplication) {
+    let pending = deferredSilentRemoteNotifications.drainOnce()
+    guard
+      !pending.isEmpty,
+      !isLaunchDeferredForProtectedData,
+      hasCompletedDidFinishLaunching,
+      !needsRecoveryWindow,
+      reactNativeFactory != nil
+    else {
+      return
+    }
+    for userInfo in pending {
+      self.application(application, didReceiveRemoteNotification: userInfo) { _ in }
+    }
+  }
+
+  // BootRecovery background transitions are handled in a single place by
+  // SceneDelegate.sceneDidEnterBackground (ExpoAppSceneDelegate forwards that
+  // event here as well, so avoiding a second coordinator call prevents duplicates).
   override func applicationDidEnterBackground(_ application: UIApplication) {
+    guard !isLaunchDeferredForProtectedData else {
+      return
+    }
     super.applicationDidEnterBackground(application)
     MarketWidgetQuoteReloader.shared.flushForBackground()
-    let count = UserDefaults.standard.integer(forKey: BootRecoveryKeys.consecutiveBootFailCount)
-    if count < 3 {
-      UserDefaults.standard.set(0, forKey: BootRecoveryKeys.consecutiveBootFailCount)
-      UserDefaults.standard.synchronize()
-    }
   }
 
   // The iPadOS menu bar shows once the app runs in a resizable window.
@@ -448,16 +532,28 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
   }
 
   // Background URLSession events (concurrent/background downloads).
-  // Posted under a generic name (RangeDownloaderBackgroundEvents) so any number
-  // of channels route through one notification; the
-  // shared range-downloader filters by its own session identifier prefix (and
-  // still recognizes the legacy identifier prefix for in-flight downloads that
-  // span an app update).
+  // Try the direct SDK bridge before the protected-data deferral guard so
+  // cold/pre-unlock background URLSession wakeups are reconnected and completed
+  // by the range-downloader SDK itself (SDK-owned reconnect/callback; no disk
+  // handling, JS host boot, or protected-data logging here).
+  // If the bridge is missing (legacy native SDK) or does not own the session
+  // identifier, fall back to the existing protected-data deferral guard and
+  // RangeDownloaderBackgroundEvents notification path.
   override func application(
     _ application: UIApplication,
     handleEventsForBackgroundURLSession identifier: String,
     completionHandler: @escaping () -> Void
   ) {
+    if NitroModuleBridge.handleRangeDownloaderBackgroundSession(
+      identifier,
+      completionHandler: completionHandler
+    ) {
+      return
+    }
+    guard !isLaunchDeferredForProtectedData else {
+      completionHandler()
+      return
+    }
     NitroModuleBridge.logInfo("RangeDownloader", "handleEventsForBackgroundURLSession: \(identifier)")
     NotificationCenter.default.post(
       name: Notification.Name("RangeDownloaderBackgroundEvents"),
@@ -472,6 +568,10 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
     open url: URL,
     options: [UIApplication.OpenURLOptionsKey: Any] = [:]
   ) -> Bool {
+    resumeDeferredLaunchIfNeeded()
+    guard !isLaunchDeferredForProtectedData else {
+      return false
+    }
     return super.application(app, open: url, options: options) || RCTLinkingManager.application(app, open: url, options: options)
   }
 
@@ -481,12 +581,19 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
     continue userActivity: NSUserActivity,
     restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void
   ) -> Bool {
+    resumeDeferredLaunchIfNeeded()
+    guard !isLaunchDeferredForProtectedData else {
+      return false
+    }
     let result = RCTLinkingManager.application(application, continue: userActivity, restorationHandler: restorationHandler)
     return super.application(application, continue: userActivity, restorationHandler: restorationHandler) || result
   }
 
   // Register APNS & Upload DeviceToken
   override func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+    guard !isLaunchDeferredForProtectedData else {
+      return
+    }
     if OneKeyIsTravelModeMaskingData() {
       application.unregisterForRemoteNotifications()
       return
@@ -506,6 +613,15 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
 
   // Explicitly define remote notification delegates to ensure compatibility with some third-party libraries
   override func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable : Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+    if isLaunchDeferredForProtectedData {
+      deferredSilentRemoteNotifications.enqueue(userInfo)
+      completionHandler(.noData)
+      return
+    }
+    guard !needsRecoveryWindow, reactNativeFactory != nil else {
+      completionHandler(.noData)
+      return
+    }
     if OneKeyIsTravelModeMaskingData() {
       completionHandler(.noData)
       return
@@ -521,6 +637,9 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
 
 
 class SceneDelegate: ExpoAppSceneDelegate {
+  private var isShowingRecovery = false
+  private var pendingConnectionOptions: UIScene.ConnectionOptions?
+
   override func scene(
     _ scene: UIScene,
     willConnectTo session: UISceneSession,
@@ -531,18 +650,138 @@ class SceneDelegate: ExpoAppSceneDelegate {
       return
     }
 
+#if DEBUG && targetEnvironment(simulator)
+    if BootRecoveryDebugHarness.isBackgroundOnlyLaunch {
+      // Keep the scene disconnected from foreground React Native UI to exercise
+      // the production background-only process wake path.
+      return
+    }
+#endif
+
+    // Reset per-connection state so scene reconnects always attach UI to the new window.
+    isShowingRecovery = false
+    pendingConnectionOptions = nil
+
+    if appDelegate.isLaunchDeferredForProtectedData, UIApplication.shared.isProtectedDataAvailable {
+      appDelegate.resumeDeferredLaunchIfNeeded()
+    }
+
     let window = UIWindow(windowScene: windowScene)
     self.window = window
     appDelegate.window = window
 
-    if appDelegate.needsRecoveryWindow {
-      window.rootViewController = RecoveryViewController()
-      window.makeKeyAndVisible()
+    if appDelegate.isLaunchDeferredForProtectedData {
+      let placeholder = UIViewController()
+      placeholder.view.backgroundColor = UIColor(red: 0x0F/255.0, green: 0x0F/255.0, blue: 0x0F/255.0, alpha: 1.0)
+      window.rootViewController = placeholder
+      pendingConnectionOptions = connectionOptions
+      return
+    }
+
+    completeSceneConnection(
+      windowScene: windowScene,
+      window: window,
+      appDelegate: appDelegate,
+      connectionOptions: connectionOptions
+    )
+  }
+
+  func resumeDeferredSceneConnectionIfNeeded(windowScene: UIWindowScene) {
+    guard
+      let connectionOptions = pendingConnectionOptions,
+      let appDelegate = UIApplication.shared.delegate as? AppDelegate,
+      !appDelegate.isLaunchDeferredForProtectedData
+    else {
+      return
+    }
+    pendingConnectionOptions = nil
+
+    let window = self.window ?? UIWindow(windowScene: windowScene)
+    self.window = window
+    appDelegate.window = window
+
+    completeSceneConnection(
+      windowScene: windowScene,
+      window: window,
+      appDelegate: appDelegate,
+      connectionOptions: connectionOptions
+    )
+
+    // Resume foreground lifecycle based on the scene's current real activation state
+    // so we never replay foreground transitions if the scene is now background/unattached.
+    switch windowScene.activationState {
+    case .foregroundInactive:
+      let resolution = BootRecoveryCoordinator.shared.handleForegroundIntent()
+      if case .showRecovery = resolution {
+        presentRecoveryIfNeeded()
+        return
+      }
+      super.sceneWillEnterForeground(windowScene)
+    case .foregroundActive:
+      let intentResolution = BootRecoveryCoordinator.shared.handleForegroundIntent()
+      if case .showRecovery = intentResolution {
+        presentRecoveryIfNeeded()
+        return
+      }
+      super.sceneWillEnterForeground(windowScene)
+      let activeResolution = BootRecoveryCoordinator.shared.handleForegroundActive(window: self.window)
+      if case .showRecovery = activeResolution {
+        presentRecoveryIfNeeded()
+        return
+      }
+      super.sceneDidBecomeActive(windowScene)
+    case .background, .unattached:
+      break
+    @unknown default:
+      break
+    }
+  }
+
+  private func completeSceneConnection(
+    windowScene: UIWindowScene,
+    window: UIWindow,
+    appDelegate: AppDelegate,
+    connectionOptions: UIScene.ConnectionOptions
+  ) {
+    if appDelegate.needsRecoveryWindow || BootRecoveryCoordinator.shared.shouldHoldRecoveryWindow {
+      // Hold a neutral dark placeholder until real foreground intent presents RecoveryVC,
+      // ensuring background scene connections never display or activate recovery UI
+      // and scene reconnects after live recovery/action never restart React Native.
+      let placeholder = UIViewController()
+      placeholder.view.backgroundColor = UIColor(red: 0x0F/255.0, green: 0x0F/255.0, blue: 0x0F/255.0, alpha: 1.0)
+      window.rootViewController = placeholder
       return
     }
 
     guard let factory = appDelegate.reactNativeFactory else {
       fatalError("The app delegate must create the React Native factory before connecting its scene.")
+    }
+
+    // Record foreground activation BEFORE any potentially synchronous cold-link/subscriber
+    // dispatch or RN surface initialization, ONLY when the scene connection already
+    // proves foreground activation (`.foregroundActive` / `.foregroundInactive`), even
+    // if iOS originally prewarmed this process (`ActivePrewarm=1` remains set in process
+    // env after the user opens the app). Active scenes enter active foreground booting
+    // immediately so a synchronous main-thread block during RN startup is counted by the
+    // 25s watchdog; inactive scenes record intent only; ambiguous `.unattached` /
+    // `.background` scene connections remain neutral until lifecycle callbacks fire.
+    switch windowScene.activationState {
+    case .foregroundActive:
+      let resolution = BootRecoveryCoordinator.shared.handleForegroundActive(window: window)
+      if case .showRecovery = resolution {
+        presentRecoveryIfNeeded()
+        return
+      }
+    case .foregroundInactive:
+      let resolution = BootRecoveryCoordinator.shared.handleForegroundIntent()
+      if case .showRecovery = resolution {
+        presentRecoveryIfNeeded()
+        return
+      }
+    case .background, .unattached:
+      break
+    @unknown default:
+      break
     }
 
     // Preserve notification launch options alongside the scene-only link data.
@@ -587,6 +826,11 @@ class SceneDelegate: ExpoAppSceneDelegate {
     let mergedLaunchOptions = launchOptions.isEmpty ? nil : launchOptions
     NitroModuleBridge.launchOptionsStore()?.setValue(mergedLaunchOptions, forKey: "launchOptions")
 
+    BootRecoveryCoordinator.shared.handleBeginSceneSurfaceInitialization()
+    defer {
+      BootRecoveryCoordinator.shared.handleEndSceneSurfaceInitialization()
+    }
+
     // Cold links reach Expo subscribers through app-delegate APIs; React Native
     // reads the initial URL from launch options instead of receiving a warm event.
     connectionOptions.urlContexts.forEach { context in
@@ -617,6 +861,93 @@ class SceneDelegate: ExpoAppSceneDelegate {
     if let shortcutItem = connectionOptions.shortcutItem {
       self.windowScene(windowScene, performActionFor: shortcutItem) { _ in }
     }
+  }
+
+  override func sceneWillEnterForeground(_ scene: UIScene) {
+#if DEBUG && targetEnvironment(simulator)
+    if BootRecoveryDebugHarness.isBackgroundOnlyLaunch {
+      return
+    }
+#endif
+    if let appDelegate = UIApplication.shared.delegate as? AppDelegate,
+       appDelegate.isLaunchDeferredForProtectedData {
+      if UIApplication.shared.isProtectedDataAvailable {
+        appDelegate.resumeDeferredLaunchIfNeeded()
+      }
+      return
+    }
+    // Record foreground intent BEFORE forwarding to Expo subscribers so a synchronous
+    // crash in any foreground subscriber is already tracked as a foreground boot attempt.
+    let resolution = BootRecoveryCoordinator.shared.handleForegroundIntent()
+    if case .showRecovery = resolution {
+      presentRecoveryIfNeeded()
+      return
+    }
+    super.sceneWillEnterForeground(scene)
+  }
+
+  override func sceneDidBecomeActive(_ scene: UIScene) {
+#if DEBUG && targetEnvironment(simulator)
+    if BootRecoveryDebugHarness.isBackgroundOnlyLaunch {
+      return
+    }
+#endif
+    if let appDelegate = UIApplication.shared.delegate as? AppDelegate,
+       appDelegate.isLaunchDeferredForProtectedData {
+      if UIApplication.shared.isProtectedDataAvailable {
+        appDelegate.resumeDeferredLaunchIfNeeded()
+      }
+      return
+    }
+    let resolution = BootRecoveryCoordinator.shared.handleForegroundActive(window: self.window)
+    if case .showRecovery = resolution {
+      presentRecoveryIfNeeded()
+      return
+    }
+    super.sceneDidBecomeActive(scene)
+  }
+
+  override func sceneWillResignActive(_ scene: UIScene) {
+#if DEBUG && targetEnvironment(simulator)
+    if BootRecoveryDebugHarness.isBackgroundOnlyLaunch {
+      return
+    }
+#endif
+    if let appDelegate = UIApplication.shared.delegate as? AppDelegate,
+       appDelegate.isLaunchDeferredForProtectedData {
+      return
+    }
+    BootRecoveryCoordinator.shared.handleWillResignActive()
+    super.sceneWillResignActive(scene)
+  }
+
+  override func sceneDidEnterBackground(_ scene: UIScene) {
+#if DEBUG && targetEnvironment(simulator)
+    if BootRecoveryDebugHarness.isBackgroundOnlyLaunch {
+      return
+    }
+#endif
+    if let appDelegate = UIApplication.shared.delegate as? AppDelegate,
+       appDelegate.isLaunchDeferredForProtectedData {
+      return
+    }
+    super.sceneDidEnterBackground(scene)
+    BootRecoveryCoordinator.shared.handleDidEnterBackground()
+  }
+
+  override func sceneDidDisconnect(_ scene: UIScene) {
+    pendingConnectionOptions = nil
+    super.sceneDidDisconnect(scene)
+    isShowingRecovery = false
+  }
+
+  func presentRecoveryIfNeeded() {
+    guard !isShowingRecovery, let window = self.window else {
+      return
+    }
+    isShowingRecovery = true
+    window.rootViewController = RecoveryViewController()
+    window.makeKeyAndVisible()
   }
 }
 #if targetEnvironment(macCatalyst)
@@ -1172,65 +1503,35 @@ class ReactNativeDelegate: ExpoReactNativeFactoryDelegate {
 #else
     // In split-bundle mode the initial bundle is common.bundle (polyfills + shared modules).
     // The entry-specific main.jsbundle is loaded later in handleHostDidStart via SplitBundleLoader.
-
-    // Check for OTA-updated common bundle first
-    if let bundlePath = NitroModuleBridge.currentBundleCommonJSBundle(), !bundlePath.isEmpty {
-      let isFileURL = bundlePath.hasPrefix("file://")
-      let bundleFilePath = isFileURL ? (URL(string: bundlePath)?.path ?? bundlePath) : bundlePath
-      let exists = FileManager.default.fileExists(atPath: bundleFilePath)
-      NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): OTA common path=\(bundlePath), exists=\(exists)")
-
-      if exists {
-        initialBundleKind = .common
-        if isFileURL, let fileURL = URL(string: bundlePath) {
-          NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): using OTA common file URL=\(fileURL.absoluteString)")
-          return fileURL
-        }
-        let fileURL = URL(fileURLWithPath: bundlePath)
-        NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): using OTA common file path=\(fileURL.absoluteString)")
-        return fileURL
-      }
-
-      NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): OTA common path not found, will fallback")
+    // Share the exact same effective bundle resolution decision with BootRecoveryCoordinator
+    // so boot recovery identity and the loaded bundle can never diverge.
+    let resolution = BootRecoveryCoordinator.resolveEffectiveBundle()
+    switch resolution.source {
+    case .otaCommon(let url, let version):
+      initialBundleKind = .common
+      NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): using OTA common version=\(version) URL=\(url.absoluteString)")
+      return url
+    case .otaMain(let url, let version):
+      initialBundleKind = .main
+      NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): using OTA main version=\(version) URL=\(url.absoluteString)")
+      return url
+    case .builtinCommon(let url):
+      initialBundleKind = .common
+      let fileSize = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+      NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): fallback common.bundle=\(url.absoluteString)")
+      NitroModuleBridge.logInfo("SplitBundle", "bundleURL: \(url.lastPathComponent) (\(fileSize / 1024)KB)")
+      return url
+    case .builtinMain(let url):
+      initialBundleKind = .main
+      let fileSize = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+      NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): fallback main.jsbundle=\(url.absoluteString)")
+      NitroModuleBridge.logInfo("SplitBundle", "bundleURL: \(url.lastPathComponent) (\(fileSize / 1024)KB)")
+      return url
+    case .debugMetro, .none:
+      initialBundleKind = .none
+      NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): no bundle found (common.bundle / main.jsbundle)")
+      return nil
     }
-
-    // Fallback: check for OTA main bundle path (legacy single-bundle OTA)
-    if let bundlePath = NitroModuleBridge.currentBundleMainJSBundle(), !bundlePath.isEmpty {
-      let isFileURL = bundlePath.hasPrefix("file://")
-      let bundleFilePath = isFileURL ? (URL(string: bundlePath)?.path ?? bundlePath) : bundlePath
-      let exists = FileManager.default.fileExists(atPath: bundleFilePath)
-      NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): OTA main path=\(bundlePath), exists=\(exists)")
-
-      if exists {
-        initialBundleKind = .main
-        if isFileURL, let fileURL = URL(string: bundlePath) {
-          NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): using OTA main file URL=\(fileURL.absoluteString)")
-          return fileURL
-        }
-        let fileURL = URL(fileURLWithPath: bundlePath)
-        NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): using OTA main file path=\(fileURL.absoluteString)")
-        return fileURL
-      }
-
-      NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): OTA main path not found, will fallback")
-    }
-
-    // Three-bundle mode: initial bundle is common.bundle (polyfills + shared modules).
-    // Single-bundle mode: fall back to main.jsbundle (standard react-native bundle output).
-    let candidates: [(String, String)] = [("common", "bundle"), ("main", "jsbundle")]
-    for (name, ext) in candidates {
-      if let url = Bundle.main.url(forResource: name, withExtension: ext) {
-        initialBundleKind = (name == "common") ? .common : .main
-        let fileSize = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-        NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): fallback \(name).\(ext)=\(url.absoluteString)")
-        NitroModuleBridge.logInfo("SplitBundle", "bundleURL: \(url.lastPathComponent) (\(fileSize / 1024)KB)")
-        return url
-      }
-    }
-
-    initialBundleKind = .none
-    NitroModuleBridge.logInfo("BundleUpdate", "bundleURL(RELEASE): no bundle found (common.bundle / main.jsbundle)")
-    return nil
 #endif
   }
 
@@ -1268,6 +1569,7 @@ class ReactNativeDelegate: ExpoReactNativeFactoryDelegate {
     NitroModuleBridge.logInfo("StartupTiming", "main_host.did_start: +\(String(format: "%.0f", sinceAppLaunch))ms from launch (ios, common bundle loaded)")
 
     (UIApplication.shared.delegate as? AppDelegate)?.reactHost = host
+    BootRecoveryCoordinator.shared.handleHostStarted()
 
 #if DEBUG
     if initialBundleKind == .devVendorCommon {

@@ -20,6 +20,10 @@
 		07A167AA2E576AF7006A3117 /* OneKeyLogo.icon in Resources */ = {isa = PBXBuildFile; fileRef = 07A167A82E576AF7006A3117 /* OneKeyLogo.icon */; };
 		07B1C3A12F08000000E00001 /* RecoveryViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07B1C3A02F08000000E00001 /* RecoveryViewController.swift */; };
 		07B1C3A32F08000000E00002 /* BootRecoveryKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07B1C3A22F08000000E00002 /* BootRecoveryKeys.swift */; };
+		07B1C3B12F08000000E00010 /* BootRecoveryStateMachine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07B1C3B02F08000000E00010 /* BootRecoveryStateMachine.swift */; };
+		07B1C3B32F08000000E00011 /* BootRecoveryCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07B1C3B22F08000000E00011 /* BootRecoveryCoordinator.swift */; };
+		07B1C3B52F08000000E00012 /* BootRecoveryModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07B1C3B42F08000000E00012 /* BootRecoveryModule.swift */; };
+		07B1C3B72F08000000E00013 /* BootRecoveryModule.m in Sources */ = {isa = PBXBuildFile; fileRef = 07B1C3B62F08000000E00013 /* BootRecoveryModule.m */; };
 		07B1C3A52F08000000E00003 /* OneKeyNativeStorageMigration.m in Sources */ = {isa = PBXBuildFile; fileRef = 07B1C3A42F08000000E00003 /* OneKeyNativeStorageMigration.m */; };
 		07B1C3A72F08000000E00004 /* OneKeyTravelModeLaunchEpoch.m in Sources */ = {isa = PBXBuildFile; fileRef = 07B1C3A62F08000000E00004 /* OneKeyTravelModeLaunchEpoch.m */; };
 		07B1C3AD2F08000000E00007 /* OneKeyNativeCrashDiagnostics.m in Sources */ = {isa = PBXBuildFile; fileRef = 07B1C3AC2F08000000E00007 /* OneKeyNativeCrashDiagnostics.m */; };
@@ -182,6 +186,10 @@
 		07A167A82E576AF7006A3117 /* OneKeyLogo.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = OneKeyLogo.icon; sourceTree = "<group>"; };
 		07B1C3A02F08000000E00001 /* RecoveryViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RecoveryViewController.swift; path = OneKeyWallet/RecoveryViewController.swift; sourceTree = "<group>"; };
 		07B1C3A22F08000000E00002 /* BootRecoveryKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BootRecoveryKeys.swift; path = OneKeyWallet/BootRecoveryKeys.swift; sourceTree = "<group>"; };
+		07B1C3B02F08000000E00010 /* BootRecoveryStateMachine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BootRecoveryStateMachine.swift; path = OneKeyWallet/BootRecoveryStateMachine.swift; sourceTree = "<group>"; };
+		07B1C3B22F08000000E00011 /* BootRecoveryCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BootRecoveryCoordinator.swift; path = OneKeyWallet/BootRecoveryCoordinator.swift; sourceTree = "<group>"; };
+		07B1C3B42F08000000E00012 /* BootRecoveryModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BootRecoveryModule.swift; path = OneKeyWallet/BootRecoveryModule.swift; sourceTree = "<group>"; };
+		07B1C3B62F08000000E00013 /* BootRecoveryModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = BootRecoveryModule.m; path = OneKeyWallet/BootRecoveryModule.m; sourceTree = "<group>"; };
 		07B1C3A42F08000000E00003 /* OneKeyNativeStorageMigration.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = OneKeyNativeStorageMigration.m; path = OneKeyWallet/OneKeyNativeStorageMigration.m; sourceTree = "<group>"; };
 		07B1C3A62F08000000E00004 /* OneKeyTravelModeLaunchEpoch.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = OneKeyTravelModeLaunchEpoch.m; path = OneKeyWallet/OneKeyTravelModeLaunchEpoch.m; sourceTree = "<group>"; };
 		07B1C3AC2F08000000E00007 /* OneKeyNativeCrashDiagnostics.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = OneKeyNativeCrashDiagnostics.m; path = OneKeyWallet/OneKeyNativeCrashDiagnostics.m; sourceTree = "<group>"; };
@@ -356,6 +364,10 @@
 				2DAB62C802804CA1BF90BB10 /* noop-file.swift */,
 				07B1C3A02F08000000E00001 /* RecoveryViewController.swift */,
 				07B1C3A22F08000000E00002 /* BootRecoveryKeys.swift */,
+				07B1C3B02F08000000E00010 /* BootRecoveryStateMachine.swift */,
+				07B1C3B22F08000000E00011 /* BootRecoveryCoordinator.swift */,
+				07B1C3B42F08000000E00012 /* BootRecoveryModule.swift */,
+				07B1C3B62F08000000E00013 /* BootRecoveryModule.m */,
 				A1C00000000000000000002B /* AppClipAttributionModule.swift */,
 				A1C00000000000000000002C /* AppClipAttributionModule.m */,
 				07B1C3A42F08000000E00003 /* OneKeyNativeStorageMigration.m */,
@@ -1050,6 +1062,10 @@
 				31ADF8BB30114AF196CCBDE4 /* noop-file.swift in Sources */,
 				07B1C3A12F08000000E00001 /* RecoveryViewController.swift in Sources */,
 				07B1C3A32F08000000E00002 /* BootRecoveryKeys.swift in Sources */,
+				07B1C3B12F08000000E00010 /* BootRecoveryStateMachine.swift in Sources */,
+				07B1C3B32F08000000E00011 /* BootRecoveryCoordinator.swift in Sources */,
+				07B1C3B52F08000000E00012 /* BootRecoveryModule.swift in Sources */,
+				07B1C3B72F08000000E00013 /* BootRecoveryModule.m in Sources */,
 				07B1C3A52F08000000E00003 /* OneKeyNativeStorageMigration.m in Sources */,
 				07B1C3A72F08000000E00004 /* OneKeyTravelModeLaunchEpoch.m in Sources */,
 				07B1C3AD2F08000000E00007 /* OneKeyNativeCrashDiagnostics.m in Sources */,

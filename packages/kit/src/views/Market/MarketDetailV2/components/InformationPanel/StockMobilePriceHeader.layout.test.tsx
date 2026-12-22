@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 import type { PropsWithChildren } from 'react';
 
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 
 import type {
   IMarketStockDetailPreview,
@@ -24,9 +24,18 @@ jest.mock('@onekeyhq/components', () => {
       {children}
     </div>
   );
+  const Button = ({
+    children,
+    testID,
+    onPress,
+  }: PropsWithChildren<{ testID?: string; onPress?: () => void }>) => (
+    <button type="button" data-testid={testID} onClick={onPress}>
+      {children}
+    </button>
+  );
   return {
     Skeleton: Frame,
-    Button: Frame,
+    Button,
     NumberSizeableText: Frame,
     SizableText: Frame,
     Stack: Frame,
@@ -58,12 +67,14 @@ jest.mock('../../hooks/StockDetailContext', () => ({
   }),
 }));
 let mockPriceSourceReady = true;
+let mockSharePriceAvailable = true;
+const mockHandlePriceModeChange = jest.fn();
 jest.mock('../../hooks/useStockPriceSource', () => ({
   useStockPriceSource: () => ({
     priceMode: mockPriceMode,
     isPriceSourceReady: mockPriceSourceReady,
-    sharePriceAvailable: true,
-    handlePriceModeChange: jest.fn(),
+    sharePriceAvailable: mockSharePriceAvailable,
+    handlePriceModeChange: mockHandlePriceModeChange,
   }),
 }));
 let mockLoaded = false;
@@ -85,6 +96,8 @@ beforeEach(() => {
   mockStockDetail = undefined;
   mockStockId = 'AAPL';
   mockPriceSourceReady = true;
+  mockSharePriceAvailable = true;
+  mockHandlePriceModeChange.mockReset();
   mockLoaded = false;
 });
 afterEach(() => jest.restoreAllMocks());
@@ -193,3 +206,24 @@ it.each([undefined, '2030-01-01T00:00:00Z'])(
     expect(screen.getByText('200')).toBeTruthy();
   },
 );
+
+it('renders usable Share and Token price controls while initial quote is pending without preview', () => {
+  mockLoaded = false;
+  mockPreview = undefined;
+  mockStockDetail = undefined;
+  mockPriceSourceReady = false;
+  mockSharePriceAvailable = true;
+
+  const { rerender } = render(<StockMobilePriceHeader />);
+  const shareButton = screen.getByTestId('stock-mobile-price-mode-share');
+  const tokenButton = screen.getByTestId('stock-mobile-price-mode-token');
+  fireEvent.click(shareButton);
+  fireEvent.click(tokenButton);
+  expect(mockHandlePriceModeChange).toHaveBeenNthCalledWith(1, 'share');
+  expect(mockHandlePriceModeChange).toHaveBeenNthCalledWith(2, 'token');
+
+  mockSharePriceAvailable = false;
+  rerender(<StockMobilePriceHeader />);
+  expect(screen.queryByTestId('stock-mobile-price-mode-share')).toBeNull();
+  expect(screen.queryByTestId('stock-mobile-price-mode-token')).toBeNull();
+});

@@ -2,6 +2,7 @@ import { NativeModules } from 'react-native';
 
 import {
   acknowledgeTravelModeRuntimeLaunch,
+  clearPendingTravelModeLaunchEpochForRecovery,
   forceDisableTravelModeForRecovery,
   isTravelModeRuntimeLaunchNativeModuleAvailable,
   prepareTravelModeRuntimeRestart,
@@ -82,6 +83,7 @@ function installNativeModule() {
         status: launchState.status,
       };
     }),
+    clearPendingForRecovery: jest.fn(async () => true),
     forceDisableForRecovery: jest.fn(async () => true),
   };
   NativeModules.OneKeyTravelModeLaunchEpoch = nativeModule;
@@ -238,10 +240,44 @@ describe('native Travel Mode launch epoch acknowledgement', () => {
     });
   });
 
-  it('forces the persisted profile to standard before a recovery restart', async () => {
+  it('uses clearPendingForRecovery on modern native modules and never calls legacy forceDisableForRecovery', async () => {
     const { nativeModule } = installNativeModule();
 
+    await expect(clearPendingTravelModeLaunchEpochForRecovery()).resolves.toBe(
+      true,
+    );
+    expect(nativeModule.clearPendingForRecovery).toHaveBeenCalledTimes(1);
+    expect(nativeModule.forceDisableForRecovery).not.toHaveBeenCalled();
+
+    nativeModule.clearPendingForRecovery.mockResolvedValueOnce(false);
+    await expect(clearPendingTravelModeLaunchEpochForRecovery()).resolves.toBe(
+      false,
+    );
+
+    nativeModule.clearPendingForRecovery.mockRejectedValueOnce(
+      new Error('Travel Mode pending launch epoch clear failed'),
+    );
+    await expect(
+      clearPendingTravelModeLaunchEpochForRecovery(),
+    ).rejects.toThrow('Travel Mode pending launch epoch clear failed');
+
+    nativeModule.clearPendingForRecovery.mockResolvedValueOnce(true);
     await expect(forceDisableTravelModeForRecovery()).resolves.toBe(true);
-    expect(nativeModule.forceDisableForRecovery).toHaveBeenCalledTimes(1);
+    expect(nativeModule.clearPendingForRecovery).toHaveBeenCalledTimes(4);
+    expect(nativeModule.forceDisableForRecovery).not.toHaveBeenCalled();
+  });
+
+  it('fails closed on legacy native modules lacking clearPendingForRecovery without calling forceDisableForRecovery', async () => {
+    const { nativeModule } = installNativeModule();
+    delete (nativeModule as { clearPendingForRecovery?: unknown })
+      .clearPendingForRecovery;
+
+    await expect(
+      clearPendingTravelModeLaunchEpochForRecovery(),
+    ).rejects.toThrow('Unknown error');
+    await expect(forceDisableTravelModeForRecovery()).rejects.toThrow(
+      'Unknown error',
+    );
+    expect(nativeModule.forceDisableForRecovery).not.toHaveBeenCalled();
   });
 });

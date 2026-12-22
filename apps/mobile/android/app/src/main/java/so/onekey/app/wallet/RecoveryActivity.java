@@ -29,7 +29,6 @@ import java.util.zip.ZipOutputStream;
 
 import so.onekey.app.wallet.sentry.OneKeyNativeCrashDiagnostics;
 import so.onekey.app.wallet.travelmode.OneKeyTravelModeLaunchEpochModule;
-import so.onekey.app.wallet.travelmode.OneKeyTravelModeSplashScreen;
 
 public class RecoveryActivity extends AppCompatActivity {
 
@@ -312,7 +311,7 @@ public class RecoveryActivity extends AppCompatActivity {
     private void tryAgain() {
         setRecoveryButtonsEnabled(false);
         recoveryExecutor.execute(() -> {
-            forceDisableTravelModeForRecoveryBestEffort();
+            clearPendingTravelModeLaunchEpochBestEffort();
             try {
                 SharedPreferences prefs = getSharedPreferences(BootRecoveryKeys.PREFS_NAME, MODE_PRIVATE);
                 boolean committed = prefs.edit()
@@ -335,7 +334,7 @@ public class RecoveryActivity extends AppCompatActivity {
     private void autoRepair() {
         setRecoveryButtonsEnabled(false);
         recoveryExecutor.execute(() -> {
-            forceDisableTravelModeForRecoveryBestEffort();
+            clearPendingTravelModeLaunchEpochBestEffort();
             try {
                 Context context = getApplicationContext();
                 BundleUpdateStoreAndroid.INSTANCE.clearUpdateBundleData(context);
@@ -403,21 +402,23 @@ public class RecoveryActivity extends AppCompatActivity {
         }
     }
 
-    private void forceDisableTravelModeForRecoveryBestEffort() {
+    private void clearPendingTravelModeLaunchEpochBestEffort() {
         try {
-            boolean didChange = OneKeyTravelModeLaunchEpochModule.forceDisableTravelModeForRecovery(
+            OneKeyTravelModeLaunchEpochModule.clearPendingLaunchEpochForRecovery(
                 getApplicationContext()
             );
-            if (didChange) {
-                runOnUiThread(() -> OneKeyTravelModeSplashScreen.synchronizeBestEffort(this, false));
-            }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            OneKeyLog.warn(
+                "BootRecovery",
+                "clearPendingTravelModeLaunchEpochBestEffort failed: "
+                    + e.getClass().getSimpleName()
+            );
             // The original recovery action must continue if this safeguard fails.
         }
     }
 
     private void restartApp() {
-        forceDisableTravelModeForRecoveryBestEffort();
+        clearPendingTravelModeLaunchEpochBestEffort();
         Intent launchIntent = getPackageManager().getLaunchIntentForPackage(getPackageName());
         if (launchIntent != null) {
             launchIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);

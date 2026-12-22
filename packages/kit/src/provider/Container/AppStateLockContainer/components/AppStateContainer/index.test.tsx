@@ -6,6 +6,7 @@ import { AppStateContainer } from '.';
 
 import { act, render, screen } from '@testing-library/react';
 
+import { useIOSBootRecoveryMainUIVisibility } from '@onekeyhq/shared/src/modules/BootRecovery/iosBootRecoveryVisibilityContext';
 import {
   dismissNativeStorageRecovery,
   requestNativeStorageRecovery,
@@ -90,3 +91,47 @@ it.each([false, true])(
     ).not.toBe('true');
   },
 );
+
+it('hides lock content from iOS boot recovery while storage recovery is active without affecting sibling recovery UI', async () => {
+  dismissNativeStorageRecovery();
+  let lockVisible = true;
+  let siblingVisible = true;
+
+  function LockContentProbe() {
+    lockVisible = useIOSBootRecoveryMainUIVisibility();
+    return null;
+  }
+
+  function RecoverySiblingProbe() {
+    siblingVisible = useIOSBootRecoveryMainUIVisibility();
+    return null;
+  }
+
+  render(
+    <>
+      <AppStateContainer>
+        <LockContentProbe />
+      </AppStateContainer>
+      <RecoverySiblingProbe />
+    </>,
+  );
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(lockVisible).toBe(true);
+  expect(siblingVisible).toBe(true);
+
+  act(() => requestNativeStorageRecovery('appStorage'));
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(lockVisible).toBe(false);
+  expect(siblingVisible).toBe(true);
+
+  act(() => dismissNativeStorageRecovery());
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(lockVisible).toBe(true);
+  expect(siblingVisible).toBe(true);
+});

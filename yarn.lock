@@ -10507,15 +10507,17 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-range-downloader@npm:6.9.0-16":
-  version: 6.9.0-16
-  resolution: "@onekeyfe/react-native-range-downloader@npm:6.9.0-16"
+"@onekeyfe/react-native-range-downloader@npm:6.9.0-alpha.624":
+  version: 6.9.0-alpha.624
+  resolution: "@onekeyfe/react-native-range-downloader@npm:6.9.0-alpha.624"
+  dependencies:
+    yauzl: "npm:2.10.0"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/694e4dfbcebea885a3e69e529a1fd1fc3e204da00e0b9cc4e6920e6acb8ba901c0998bb09dd266a9c75a8a1e9bac3978df8780b3e778759e5484e5c9e2f92706
+  checksum: 10/7c12a1f22bf5deac1a533be706a9355c05b50f6858b700ceef3f004a37d9befe70a857362c45f2e4ecef5994a85830175b329f03da9bda62f9eceb13f63ae996
   languageName: node
   linkType: hard
 
@@ -11180,7 +11182,7 @@ __metadata:
     "@onekeyfe/react-native-perp-depth-bar": "npm:6.9.0-16"
     "@onekeyfe/react-native-photo-library": "npm:6.9.0-16"
     "@onekeyfe/react-native-qr-scanner": "npm:6.9.0-16"
-    "@onekeyfe/react-native-range-downloader": "npm:6.9.0-16"
+    "@onekeyfe/react-native-range-downloader": "npm:6.9.0-alpha.624"
     "@onekeyfe/react-native-scroll-guard": "npm:6.9.0-16"
     "@onekeyfe/react-native-segment-slider": "npm:6.9.0-16"
     "@onekeyfe/react-native-skeleton": "npm:6.9.0-16"

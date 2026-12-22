@@ -52,6 +52,7 @@ import {
   EPerpPageEnterSource,
   setPerpPageEnterSource,
 } from '@onekeyhq/shared/src/logger/scopes/perp/perpPageSource';
+import { IOSBootRecoveryMainUIVisibilityProvider } from '@onekeyhq/shared/src/modules/BootRecovery/iosBootRecoveryVisibilityContext';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import { EShortcutEvents } from '@onekeyhq/shared/src/shortcuts/shortcuts.enum';
@@ -126,6 +127,7 @@ import {
   useHomeTradeColumnDocked,
 } from './homePageContentMaxWidth';
 import {
+  isHomePageMainUIVisible,
   isWalletListResolvedNoWallet,
   shouldShowNoWalletContent,
 } from './homePageNoWalletContent';
@@ -221,8 +223,13 @@ function HistoryTabNotificationAlertSlot() {
   );
 }
 
-function NoWalletContent({ tabBarHeight = 0 }: { tabBarHeight?: number }) {
-  const isSyncLoading = useIsAccountSelectorSyncLoading(0);
+function NoWalletContent({
+  tabBarHeight = 0,
+  isSyncLoading,
+}: {
+  tabBarHeight?: number;
+  isSyncLoading: boolean;
+}) {
   if (isSyncLoading) {
     return (
       <Stack flex={1} justifyContent="center" alignItems="center">
@@ -1957,7 +1964,12 @@ function BaseHomePageView({
     let content = <Stack flex={1} />;
 
     if (showNoWalletContent) {
-      content = <NoWalletContent tabBarHeight={tabBarHeight} />;
+      content = (
+        <NoWalletContent
+          tabBarHeight={tabBarHeight}
+          isSyncLoading={isHeaderSyncLoading}
+        />
+      );
     }
 
     if (!hasNoUsableWallet) {
@@ -2043,6 +2055,7 @@ function BaseHomePageView({
     isTravelModeRuntime,
     hasNoUsableWallet,
     showNoWalletContent,
+    isHeaderSyncLoading,
     tabPageHeight,
     showIos26PagerOverlay,
     sceneName,
@@ -2055,19 +2068,29 @@ function BaseHomePageView({
     contentMaxWidthSx,
   ]);
 
+  const isMainUIVisible = isHomePageMainUIVisible({
+    ready: Boolean(ready),
+    isTravelModeRuntime,
+    hasNoUsableWallet,
+    showNoWalletContent,
+    isAccountSelectorSyncLoading: isHeaderSyncLoading,
+  });
+
   return useMemo(() => {
     return (
       <HomeTradeColumnDockedContext.Provider value={showTradeColumn}>
         <HomeStickyHeaderContext.Provider value={stickyHeaderCtx}>
           <HistoryFilterProvider sceneName={sceneName}>
-            <Page fullPage testID={HomeTestIDs.page}>
-              {homePage}
-            </Page>
+            <IOSBootRecoveryMainUIVisibilityProvider visible={isMainUIVisible}>
+              <Page fullPage testID={HomeTestIDs.page}>
+                {homePage}
+              </Page>
+            </IOSBootRecoveryMainUIVisibilityProvider>
           </HistoryFilterProvider>
         </HomeStickyHeaderContext.Provider>
       </HomeTradeColumnDockedContext.Provider>
     );
-  }, [homePage, stickyHeaderCtx, showTradeColumn, sceneName]);
+  }, [homePage, stickyHeaderCtx, showTradeColumn, sceneName, isMainUIVisible]);
 }
 
 // The layout decision and the rendered header read the same token-list context.

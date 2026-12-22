@@ -199,25 +199,6 @@ private enum RecoveryNitroModuleBridge {
     }
     DDLog.flushLog()
   }
-
-  /// Calls BundleUpdateStore.clearUpdateBundleData() via dynamic dispatch
-  static func clearUpdateBundleData() {
-    guard let cls = NSClassFromString("ReactNativeBundleUpdate.BundleUpdateStore") as? NSObject.Type else { return }
-    cls.perform(NSSelectorFromString("clearUpdateBundleData"))
-  }
-
-  /// Returns the bundle directory path for OTA bundles
-  static func bundleDir() -> String? {
-    guard let cls = NSClassFromString("ReactNativeBundleUpdate.BundleUpdateStore") as? NSObject.Type else { return nil }
-    return cls.perform(NSSelectorFromString("bundleDir"))?.takeUnretainedValue() as? String
-  }
-
-  /// Returns the download bundle directory path
-  static func downloadBundleDir() -> String? {
-    guard let cls = NSClassFromString("ReactNativeBundleUpdate.BundleUpdateStore") as? NSObject.Type else { return nil }
-    return cls.perform(NSSelectorFromString("downloadBundleDir"))?.takeUnretainedValue() as? String
-  }
-
 }
 
 // MARK: - RecoveryViewController
@@ -314,6 +295,9 @@ final class RecoveryViewController: UIViewController {
     super.viewDidLoad()
     view.backgroundColor = UIColor(red: 0x0F/255.0, green: 0x0F/255.0, blue: 0x0F/255.0, alpha: 1.0)
     setupLayout()
+    if BootRecoveryCoordinator.shared.isRecoveryCompletedAwaitingRestart {
+      setRecoveryActionButtonsEnabled(false)
+    }
   }
 
   override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
@@ -409,7 +393,7 @@ final class RecoveryViewController: UIViewController {
         RecoveryNitroModuleBridge.flushLogs()
         let zipURL = try self.createLogArchive()
         DispatchQueue.main.async {
-          self.setRecoveryButtonsEnabled(true)
+          self.restoreButtonsAfterOperation()
           let activityVC = UIActivityViewController(activityItems: [zipURL], applicationActivities: nil)
           activityVC.popoverPresentationController?.sourceView = self.exportLogsButton
           activityVC.popoverPresentationController?.sourceRect = self.exportLogsButton.bounds
@@ -417,7 +401,7 @@ final class RecoveryViewController: UIViewController {
         }
       } catch {
         DispatchQueue.main.async {
-          self.setRecoveryButtonsEnabled(true)
+          self.restoreButtonsAfterOperation()
           self.showAlert(title: RecoveryStrings.current.error, message: error.localizedDescription)
         }
       }
@@ -425,17 +409,18 @@ final class RecoveryViewController: UIViewController {
   }
 
   @objc private func tryAgainTapped() {
+    guard !BootRecoveryCoordinator.shared.isRecoveryCompletedAwaitingRestart else {
+      setRecoveryActionButtonsEnabled(false)
+      showAlert(title: RecoveryStrings.current.pleaseRestart, message: "")
+      return
+    }
     setRecoveryButtonsEnabled(false)
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-      _ = OneKeyForceDisableTravelModeForRecovery()
-      let defaults = UserDefaults.standard
-      defaults.set(0, forKey: BootRecoveryKeys.consecutiveBootFailCount)
-      defaults.set("try_again", forKey: BootRecoveryKeys.recoveryAction)
-      let persisted = defaults.synchronize()
+      let persisted = BootRecoveryCoordinator.shared.performRecoveryUserAction(.tryAgain)
 
       DispatchQueue.main.async {
         guard let self else { return }
-        self.setRecoveryButtonsEnabled(true)
+        self.restoreButtonsAfterOperation()
         if persisted {
           self.showAlert(title: RecoveryStrings.current.pleaseRestart, message: "")
         } else {
@@ -449,50 +434,28 @@ final class RecoveryViewController: UIViewController {
   }
 
   @objc private func autoRepairTapped() {
+    guard !BootRecoveryCoordinator.shared.isRecoveryCompletedAwaitingRestart else {
+      setRecoveryActionButtonsEnabled(false)
+      showAlert(title: RecoveryStrings.current.pleaseRestart, message: "")
+      return
+    }
     setRecoveryButtonsEnabled(false)
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-      var errors: [String] = []
-      _ = OneKeyForceDisableTravelModeForRecovery()
-      RecoveryNitroModuleBridge.clearUpdateBundleData()
+      // Defer actual OTA metadata/directory deletion to the next cold launch (before
+      // bundle identity resolution and RN host creation) so Quick Fix never mutates
+      // bundle files underneath a live RN/BG host. Persist the recovery intent first
+      // (which also clears any stale pending Travel Mode launch epoch beforehand).
+      let persisted = BootRecoveryCoordinator.shared.performRecoveryUserAction(.autoRepair)
 
-      let fm = FileManager.default
-      let docDir = NSSearchPathForDirectoriesInDomains(.documentDirectory, .userDomainMask, true).first ?? ""
-      let bundleDir = (docDir as NSString).appendingPathComponent("onekey-bundle")
-      if fm.fileExists(atPath: bundleDir) {
-        do {
-          try fm.removeItem(atPath: bundleDir)
-        } catch {
-          errors.append("Remove bundle dir: \(error.localizedDescription)")
-        }
-      }
-
-      let downloadDir = (docDir as NSString).appendingPathComponent("onekey-bundle-download")
-      if fm.fileExists(atPath: downloadDir) {
-        do {
-          try fm.removeItem(atPath: downloadDir)
-        } catch {
-          errors.append("Remove download dir: \(error.localizedDescription)")
-        }
-      }
-
-      // Bg consumes this intent before reading or publishing MMKV data.
-      let defaults = UserDefaults.standard
-      defaults.set(0, forKey: BootRecoveryKeys.consecutiveBootFailCount)
-      defaults.set("auto_repair", forKey: BootRecoveryKeys.recoveryAction)
-      if !defaults.synchronize() {
-        errors.append("Persist recovery action: failed")
-      }
-
-      let repairErrors = errors
       DispatchQueue.main.async {
         guard let self else { return }
-        self.setRecoveryButtonsEnabled(true)
-        if repairErrors.isEmpty {
-          self.showAlert(title: RecoveryStrings.current.repairComplete, message: "")
+        self.restoreButtonsAfterOperation()
+        if persisted {
+          self.showAlert(title: RecoveryStrings.current.pleaseRestart, message: "")
         } else {
           self.showAlert(
             title: RecoveryStrings.current.error,
-            message: repairErrors.joined(separator: "\n")
+            message: "Persist recovery action: failed"
           )
         }
       }
@@ -502,9 +465,21 @@ final class RecoveryViewController: UIViewController {
   // MARK: - Helpers
 
   private func setRecoveryButtonsEnabled(_ enabled: Bool) {
+    setRecoveryActionButtonsEnabled(enabled)
+    exportLogsButton.isEnabled = enabled
+  }
+
+  private func setRecoveryActionButtonsEnabled(_ enabled: Bool) {
     autoRepairButton.isEnabled = enabled
     tryAgainButton.isEnabled = enabled
-    exportLogsButton.isEnabled = enabled
+    autoRepairButton.alpha = enabled ? 1.0 : 0.5
+    tryAgainButton.alpha = enabled ? 1.0 : 0.5
+  }
+
+  private func restoreButtonsAfterOperation() {
+    let awaitingRestart = BootRecoveryCoordinator.shared.isRecoveryCompletedAwaitingRestart
+    setRecoveryActionButtonsEnabled(!awaitingRestart)
+    exportLogsButton.isEnabled = true
   }
 
   private func logDirectory() -> String {

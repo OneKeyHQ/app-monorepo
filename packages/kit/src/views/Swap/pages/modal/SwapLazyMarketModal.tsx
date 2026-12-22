@@ -29,7 +29,7 @@ function BaseSwapLazyMarketModal({
   }, [onSwap]);
 
   return (
-    <Page>
+    <Page reportIOSBootRecoveryReady={false}>
       <Page.Header
         title={intl.formatMessage({ id: ETranslations.global_trade })}
       />

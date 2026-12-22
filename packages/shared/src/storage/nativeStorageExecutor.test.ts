@@ -3556,6 +3556,12 @@ describe('nativeStorageExecutor', () => {
   it('exposes recovery as an early bg startup barrier', async () => {
     mockSettingsMMKV.set('last_valid_server_time', 123);
     mockSettingsMMKV.set('unrelated', 'keep');
+    const travelControl = JSON.stringify({
+      enabled: false,
+      verifyString: '|VS|verifier',
+      version: 1,
+    });
+    mockSettingsMMKV.set('onekey_travel_mode_control_v1', travelControl);
     mockRecoveryAction = 'auto_repair';
     const { prepareNativeStorageForBackgroundStartup } = loadExecutor();
 
@@ -3565,7 +3571,48 @@ describe('nativeStorageExecutor', () => {
       mockSettingsMMKV.getNumber('last_valid_server_time'),
     ).toBeUndefined();
     expect(mockSettingsMMKV.getString('unrelated')).toBe('keep');
+    expect(mockSettingsMMKV.getString('onekey_travel_mode_control_v1')).toBe(
+      travelControl,
+    );
     expect(mockAcknowledgeRecoveryAction).toHaveBeenCalledWith('auto_repair');
+  });
+
+  it('defers auto_repair consumption and preserves physical MMKV when Travel Mode masks persistence', async () => {
+    const travelControl = JSON.stringify({
+      enabled: true,
+      verifyString: '|VS|verifier',
+      version: 1,
+    });
+    mockSettingsMMKV.set('onekey_travel_mode_control_v1', travelControl);
+    mockSettingsMMKV.set('onekey_pending_install_task', 'pending');
+    mockRecoveryAction = 'auto_repair';
+    const { prepareNativeStorageForBackgroundStartup } = loadExecutor();
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { travelModeManager } =
+      require('../travelMode') as typeof import('../travelMode');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { RuntimeEnvironment } =
+      require('../travelMode/runtimeEnvironment') as typeof import('../travelMode/runtimeEnvironment');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { getTravelModeRuntimeProfile } =
+      require('../travelMode/runtimeProfile') as typeof import('../travelMode/runtimeProfile');
+    const environmentSpy = jest
+      .spyOn(travelModeManager, 'getRuntimeEnvironmentSync')
+      .mockReturnValue(
+        RuntimeEnvironment.create(getTravelModeRuntimeProfile(true)),
+      );
+
+    await prepareNativeStorageForBackgroundStartup();
+
+    expect(mockSettingsMMKV.getString('onekey_travel_mode_control_v1')).toBe(
+      travelControl,
+    );
+    expect(mockSettingsMMKV.getString('onekey_pending_install_task')).toBe(
+      'pending',
+    );
+    expect(mockAcknowledgeRecoveryAction).not.toHaveBeenCalled();
+
+    environmentSpy.mockRestore();
   });
 
   it('deduplicates a main mutation replay after its RPC response times out', async () => {

@@ -4,6 +4,8 @@ import type { ReactNode } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+
 const mockBootstrapResolvers: Array<() => void> = [];
 const mockBootstrapRejectors: Array<(error: Error) => void> = [];
 const mockBootstrapNativeStorage = jest.fn<
@@ -21,9 +23,18 @@ const mockCallNativeStorage = jest.fn<Promise<void>, [unknown]>(
   async () => undefined,
 );
 const mockAppRestart = jest.fn<Promise<void>, [unknown]>(async () => undefined);
-const mockForceDisableTravelModeForRecovery = jest.fn<Promise<boolean>, []>(
-  async () => false,
-);
+const mockClearPendingTravelModeLaunchEpochForRecovery = jest.fn<
+  Promise<boolean>,
+  []
+>(async () => false);
+const mockLegacyForceDisableTravelModeForRecovery = jest.fn<
+  Promise<boolean>,
+  []
+>(async () => {
+  throw new OneKeyLocalError(
+    'Legacy forceDisableTravelModeForRecovery must not be called',
+  );
+});
 const mockJotaiInitResolvers: Array<() => void> = [];
 const mockJotaiInitRejectors: Array<(error: Error) => void> = [];
 const mockInitializeJotaiFromBackground = jest.fn(
@@ -53,8 +64,10 @@ jest.mock('@onekeyhq/shared/src/travelMode', () => ({
 }));
 
 jest.mock('@onekeyhq/shared/src/travelMode/nativeLaunchEpoch', () => ({
+  clearPendingTravelModeLaunchEpochForRecovery: () =>
+    mockClearPendingTravelModeLaunchEpochForRecovery(),
   forceDisableTravelModeForRecovery: () =>
-    mockForceDisableTravelModeForRecovery(),
+    mockLegacyForceDisableTravelModeForRecovery(),
 }));
 
 jest.mock(
@@ -179,37 +192,46 @@ describe('NativeStorageBootstrapRoot', () => {
     ).toBeTruthy();
     expect(mockHideNativeStorageBootstrapSplash).toHaveBeenCalledTimes(1);
 
-    mockForceDisableTravelModeForRecovery.mockRejectedValueOnce(
+    mockClearPendingTravelModeLaunchEpochForRecovery.mockRejectedValueOnce(
       new Error('Native recovery storage unavailable'),
     );
     fireEvent.click(screen.getByTestId('native-storage-bootstrap-restart-app'));
     await act(async () => {
       await Promise.resolve();
     });
-    expect(mockForceDisableTravelModeForRecovery).toHaveBeenCalledTimes(1);
+    expect(
+      mockClearPendingTravelModeLaunchEpochForRecovery,
+    ).toHaveBeenCalledTimes(1);
+    expect(mockLegacyForceDisableTravelModeForRecovery).not.toHaveBeenCalled();
     expect(mockAppRestart).toHaveBeenCalledWith({
       mode: 'all',
       reason: 'storage.bootstrap.restart',
     });
     expect(
-      mockForceDisableTravelModeForRecovery.mock.invocationCallOrder[0],
+      mockClearPendingTravelModeLaunchEpochForRecovery.mock
+        .invocationCallOrder[0],
     ).toBeLessThan(mockAppRestart.mock.invocationCallOrder[0]);
 
-    mockForceDisableTravelModeForRecovery.mockResolvedValueOnce(true);
+    mockClearPendingTravelModeLaunchEpochForRecovery.mockResolvedValueOnce(
+      true,
+    );
     fireEvent.click(screen.getByTestId('native-storage-migration-retry'));
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
     });
 
-    expect(mockForceDisableTravelModeForRecovery).toHaveBeenCalledTimes(2);
+    expect(
+      mockClearPendingTravelModeLaunchEpochForRecovery,
+    ).toHaveBeenCalledTimes(2);
+    expect(mockLegacyForceDisableTravelModeForRecovery).not.toHaveBeenCalled();
     expect(mockAppRestart).toHaveBeenLastCalledWith({
       mode: 'all',
-      reason: 'storage.bootstrap.retry.travel-mode-disabled',
+      reason: 'storage.bootstrap.retry.travel-mode-pending-epoch-cleared',
     });
     expect(mockBootstrapNativeStorage.mock.calls).toEqual([[{ force: false }]]);
 
-    mockForceDisableTravelModeForRecovery.mockRejectedValueOnce(
+    mockClearPendingTravelModeLaunchEpochForRecovery.mockRejectedValueOnce(
       new Error('Native recovery storage unavailable'),
     );
     fireEvent.click(screen.getByTestId('native-storage-migration-retry'));
@@ -218,7 +240,10 @@ describe('NativeStorageBootstrapRoot', () => {
     });
 
     expect(screen.getByTestId('native-storage-bootstrap-waiting')).toBeTruthy();
-    expect(mockForceDisableTravelModeForRecovery).toHaveBeenCalledTimes(3);
+    expect(
+      mockClearPendingTravelModeLaunchEpochForRecovery,
+    ).toHaveBeenCalledTimes(3);
+    expect(mockLegacyForceDisableTravelModeForRecovery).not.toHaveBeenCalled();
     expect(mockBootstrapNativeStorage.mock.calls).toEqual([
       [{ force: false }],
       [{ force: true }],
@@ -290,7 +315,9 @@ describe('NativeStorageBootstrapRoot', () => {
     // and it must be hydrated before the jotai init that precedes the mount.
     expect(mockHydrateColdStartSnapshotAfterRuntimeLaunch).toHaveBeenCalled();
     expect(
-      mockForceDisableTravelModeForRecovery.mock.invocationCallOrder.at(-1),
+      mockClearPendingTravelModeLaunchEpochForRecovery.mock.invocationCallOrder.at(
+        -1,
+      ),
     ).toBeLessThan(
       mockHydrateColdStartSnapshotAfterRuntimeLaunch.mock.invocationCallOrder.at(
         -1,

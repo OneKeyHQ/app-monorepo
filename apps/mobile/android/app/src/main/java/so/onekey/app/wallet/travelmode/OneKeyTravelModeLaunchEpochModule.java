@@ -13,19 +13,14 @@ import com.facebook.react.bridge.ReactContextBaseJavaModule;
 import com.facebook.react.bridge.ReactMethod;
 import com.facebook.react.bridge.WritableMap;
 import com.facebook.react.module.annotations.ReactModule;
-import com.tencent.mmkv.MMKV;
 
 import java.util.Arrays;
 import java.util.List;
-
-import org.json.JSONObject;
 
 @ReactModule(name = OneKeyTravelModeLaunchEpochModule.NAME)
 public final class OneKeyTravelModeLaunchEpochModule extends ReactContextBaseJavaModule {
     public static final String NAME = "OneKeyTravelModeLaunchEpoch";
 
-    private static final String TRAVEL_MODE_MMKV_ID = "onekey-app-setting";
-    private static final String TRAVEL_MODE_CONTROL_KEY = "onekey_travel_mode_control_v1";
     private static final String PREFERENCES_NAME = "onekey_travel_mode_launch_epoch";
     private static final String EPOCH_KEY = "epoch";
     private static final String PENDING_EPOCH_KEY = "pending_epoch";
@@ -36,6 +31,10 @@ public final class OneKeyTravelModeLaunchEpochModule extends ReactContextBaseJav
     private static final String COMPLETED_EPOCH_KEY = "completed_epoch";
     private static final long ACKNOWLEDGEMENT_TIMEOUT_MS = 10_000L;
     private static final Object LOCK = new Object();
+    // Tracks when a pending-launch-epoch removal mutated in-memory SharedPreferences
+    // without a confirmed disk commit, so the next recovery cleanup retries commit()
+    // even if the five pending keys are already absent from memory.
+    private static boolean pendingRecoveryClearPersistenceDirty = false;
     private static final List<String> VALID_PROFILES = Arrays.asList(
         "standard",
         "travel-mode"
@@ -81,6 +80,7 @@ public final class OneKeyTravelModeLaunchEpochModule extends ReactContextBaseJav
                 if (!committed) {
                     throw new IllegalStateException("Launch epoch commit failed");
                 }
+                pendingRecoveryClearPersistenceDirty = false;
                 // Appearance updates must not reject a committed restart.
                 OneKeyTravelModeSplashScreen.synchronizeBestEffort(
                     getReactApplicationContext().getCurrentActivity(), "travel-mode".equals(profile)
@@ -96,82 +96,36 @@ public final class OneKeyTravelModeLaunchEpochModule extends ReactContextBaseJav
     }
 
     @ReactMethod
-    public void forceDisableForRecovery(Promise promise) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            getReactApplicationContext().runOnUiQueueThread(() -> forceDisableWithSplashScreen(promise));
-        } else {
-            forceDisableWithSplashScreen(promise);
-        }
-    }
-
-    private void forceDisableWithSplashScreen(Promise promise) {
+    public void clearPendingForRecovery(Promise promise) {
         try {
-            boolean didChange = forceDisableTravelModeForRecovery(getReactApplicationContext());
-            if (didChange) {
-                OneKeyTravelModeSplashScreen.synchronizeBestEffort(
-                    getReactApplicationContext().getCurrentActivity(), false
-                );
-            }
-            promise.resolve(didChange);
+            boolean didClearPending = clearPendingLaunchEpochForRecovery(
+                getReactApplicationContext()
+            );
+            promise.resolve(didClearPending);
         } catch (Exception error) {
             promise.reject("TRAVEL_MODE_RECOVERY_FAILED", error.getMessage(), error);
         }
     }
 
-    public static boolean forceDisableTravelModeForRecovery(Context context) {
-        synchronized (LOCK) {
-            MMKV.initialize(context);
-            MMKV mmkv = MMKV.mmkvWithID(TRAVEL_MODE_MMKV_ID);
-            if (mmkv == null) {
-                throw new IllegalStateException("Travel Mode MMKV is unavailable");
-            }
-            String rawValue = mmkv.decodeString(TRAVEL_MODE_CONTROL_KEY);
-            boolean didChange = false;
-            if (rawValue != null && !rawValue.isEmpty()) {
-                JSONObject record = null;
-                try {
-                    record = new JSONObject(rawValue);
-                } catch (Exception ignored) {
-                    // An invalid control record is fail-closed during normal startup,
-                    // but the explicit recovery path resets it to the standard profile.
-                }
-                if (record != null && isValidControlRecord(record)) {
-                    if (record.optBoolean("enabled")) {
-                        try {
-                            record.put("enabled", false);
-                        } catch (Exception error) {
-                            throw new IllegalStateException("Travel Mode control update failed", error);
-                        }
-                        if (!mmkv.encode(TRAVEL_MODE_CONTROL_KEY, record.toString())) {
-                            throw new IllegalStateException("Travel Mode control commit failed");
-                        }
-                        didChange = true;
-                    }
-                } else {
-                    mmkv.removeValueForKey(TRAVEL_MODE_CONTROL_KEY);
-                    didChange = true;
-                }
-            }
-            mmkv.sync();
-            String persistedValue = mmkv.decodeString(TRAVEL_MODE_CONTROL_KEY);
-            if (persistedValue != null && !persistedValue.isEmpty()) {
-                try {
-                    JSONObject persistedRecord = new JSONObject(persistedValue);
-                    if (!isValidControlRecord(persistedRecord) ||
-                        persistedRecord.getBoolean("enabled")) {
-                        throw new IllegalStateException("Travel Mode control verification failed");
-                    }
-                } catch (IllegalStateException error) {
-                    throw error;
-                } catch (Exception error) {
-                    throw new IllegalStateException("Travel Mode control verification failed", error);
-                }
-            }
+    // Legacy OTA bridge method name preserved as a safe alias for compatibility.
+    // Recovery clears only pending launch-epoch metadata and never mutates the
+    // persisted Travel Mode control record, app icon, or splash screen.
+    @ReactMethod
+    public void forceDisableForRecovery(Promise promise) {
+        clearPendingForRecovery(promise);
+    }
 
+    public static boolean clearPendingLaunchEpochForRecovery(Context context) {
+        synchronized (LOCK) {
             SharedPreferences preferences = context.getSharedPreferences(
                 PREFERENCES_NAME,
                 Context.MODE_PRIVATE
             );
+            boolean hasPending = hasPendingLaunchEpochLocked(preferences);
+            if (!hasPending && !pendingRecoveryClearPersistenceDirty) {
+                return false;
+            }
+            pendingRecoveryClearPersistenceDirty = true;
             boolean committed = preferences.edit()
                 .remove(PENDING_EPOCH_KEY)
                 .remove(PENDING_PROFILE_KEY)
@@ -179,14 +133,25 @@ public final class OneKeyTravelModeLaunchEpochModule extends ReactContextBaseJav
                 .remove(MAIN_ACK_EPOCH_KEY)
                 .remove(BACKGROUND_ACK_EPOCH_KEY)
                 .commit();
-            if (!committed || preferences.contains(PENDING_EPOCH_KEY)) {
-                throw new IllegalStateException("Launch recovery commit failed");
+            if (!committed || hasPendingLaunchEpochLocked(preferences)) {
+                throw new IllegalStateException("Travel Mode pending launch epoch clear failed");
             }
-            if (didChange) {
-                OneKeyTravelModeAppIcon.synchronizeBestEffort(context, false);
-            }
-            return didChange;
+            pendingRecoveryClearPersistenceDirty = false;
+            return true;
         }
+    }
+
+    // Safe alias kept for compatibility with callers referencing the previous name.
+    public static boolean forceDisableTravelModeForRecovery(Context context) {
+        return clearPendingLaunchEpochForRecovery(context);
+    }
+
+    private static boolean hasPendingLaunchEpochLocked(SharedPreferences preferences) {
+        return preferences.contains(PENDING_EPOCH_KEY) ||
+            preferences.contains(PENDING_PROFILE_KEY) ||
+            preferences.contains(PENDING_DEADLINE_KEY) ||
+            preferences.contains(MAIN_ACK_EPOCH_KEY) ||
+            preferences.contains(BACKGROUND_ACK_EPOCH_KEY);
     }
 
     @ReactMethod
@@ -229,6 +194,7 @@ public final class OneKeyTravelModeLaunchEpochModule extends ReactContextBaseJav
                 if (!editor.commit()) {
                     throw new IllegalStateException("Runtime acknowledgement commit failed");
                 }
+                pendingRecoveryClearPersistenceDirty = false;
                 promise.resolve(readStatus(preferences, pendingEpoch));
             } catch (Exception error) {
                 promise.reject("TRAVEL_MODE_LAUNCH_ACK_FAILED", error.getMessage(), error);
@@ -277,8 +243,10 @@ public final class OneKeyTravelModeLaunchEpochModule extends ReactContextBaseJav
             .remove(BACKGROUND_ACK_EPOCH_KEY)
             .commit();
         if (!committed) {
+            pendingRecoveryClearPersistenceDirty = true;
             throw new IllegalStateException("Launch completion commit failed");
         }
+        pendingRecoveryClearPersistenceDirty = false;
         return buildStatus("complete", requestedEpoch, 0L);
     }
 
@@ -305,18 +273,6 @@ public final class OneKeyTravelModeLaunchEpochModule extends ReactContextBaseJav
             throw new IllegalArgumentException("Invalid launch epoch");
         }
         return epoch;
-    }
-
-    private static boolean isValidControlRecord(JSONObject record) {
-        Object enabled = record.opt("enabled");
-        Object verifyString = record.opt("verifyString");
-        Object version = record.opt("version");
-        return enabled instanceof Boolean &&
-            verifyString instanceof String &&
-            ((String) verifyString).startsWith("|VS|") &&
-            !((String) verifyString).equals("|VS|") &&
-            version instanceof Number &&
-            ((Number) version).intValue() == 1;
     }
 
     private static void requireSupported(boolean condition, String message) {

@@ -601,7 +601,7 @@ function ReferralLandingPage() {
   }
 
   return (
-    <Page>
+    <Page reportIOSBootRecoveryReady={false}>
       <Page.Body>
         <YStack flex={1} ai="center" jc="center">
           <Stack>

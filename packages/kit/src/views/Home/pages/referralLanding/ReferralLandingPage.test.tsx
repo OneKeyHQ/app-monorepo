@@ -29,6 +29,7 @@ type IReferralWebLandingMockProps = Pick<
   | 'onBind'
   | 'onTrade'
 >;
+const mockPageProps: Record<string, unknown>[] = [];
 let mockReferralWebLandingProps: IReferralWebLandingMockProps | undefined;
 let mockIsOneKeyInstalled = false;
 const mockBindViaExtension = jest.fn();
@@ -44,7 +45,14 @@ jest.mock('@react-navigation/native', () => ({
 }));
 
 jest.mock('@onekeyhq/components', () => {
-  function Page({ children }: { children?: ReactNode }) {
+  function Page({
+    children,
+    ...rest
+  }: {
+    children?: ReactNode;
+    [key: string]: unknown;
+  }) {
+    mockPageProps.push(rest);
     return <>{children}</>;
   }
   Page.Body = function PageBody({ children }: { children?: ReactNode }) {
@@ -233,6 +241,7 @@ describe('ReferralLandingPage', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     jest.clearAllMocks();
+    mockPageProps.length = 0;
     mockReferralWebLandingProps = undefined;
     mockIsOneKeyInstalled = false;
     mockedPlatformEnv.isWeb = false;
@@ -476,5 +485,17 @@ describe('ReferralLandingPage', () => {
     await flushAsyncTasks();
 
     expect(mockNavigation.switchTab).toHaveBeenCalledWith(ETabRoutes.Market);
+  });
+
+  it('opts out of iOS boot recovery readiness on the native loading spinner page', async () => {
+    render(<ReferralLandingPage />);
+    await flushAsyncTasks();
+
+    expect(mockPageProps).toHaveLength(1);
+    expect(mockPageProps[0]).toEqual(
+      expect.objectContaining({
+        reportIOSBootRecoveryReady: false,
+      }),
+    );
   });
 });

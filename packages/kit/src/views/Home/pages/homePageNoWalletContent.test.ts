@@ -1,4 +1,5 @@
 import {
+  isHomePageMainUIVisible,
   isWalletListResolvedNoWallet,
   shouldShowNoWalletContent,
 } from './homePageNoWalletContent';
@@ -149,5 +150,88 @@ describe('isWalletListResolvedNoWallet', () => {
         ],
       }),
     ).toBe(false);
+  });
+});
+
+describe('isHomePageMainUIVisible', () => {
+  it('blocks readiness while NoWalletContent is rendering its sync-loading spinner', () => {
+    expect(
+      isHomePageMainUIVisible({
+        ready: true,
+        isTravelModeRuntime: false,
+        hasNoUsableWallet: true,
+        showNoWalletContent: true,
+        isAccountSelectorSyncLoading: true,
+      }),
+    ).toBe(false);
+  });
+
+  it('blocks readiness in Travel Mode while NoWalletContent is still sync-loading', () => {
+    expect(
+      isHomePageMainUIVisible({
+        ready: false,
+        isTravelModeRuntime: true,
+        hasNoUsableWallet: true,
+        showNoWalletContent: true,
+        isAccountSelectorSyncLoading: true,
+      }),
+    ).toBe(false);
+  });
+
+  it('reports readiness once actionable no-wallet content is shown after sync-loading completes', () => {
+    expect(
+      isHomePageMainUIVisible({
+        ready: true,
+        isTravelModeRuntime: false,
+        hasNoUsableWallet: true,
+        showNoWalletContent: true,
+        isAccountSelectorSyncLoading: false,
+      }),
+    ).toBe(true);
+  });
+
+  it('reports readiness in Travel Mode once actionable no-wallet content is shown', () => {
+    expect(
+      isHomePageMainUIVisible({
+        ready: false,
+        isTravelModeRuntime: true,
+        hasNoUsableWallet: true,
+        showNoWalletContent: true,
+        isAccountSelectorSyncLoading: false,
+      }),
+    ).toBe(true);
+  });
+
+  it('blocks readiness before Home is ready or before showNoWalletContent resolves', () => {
+    expect(
+      isHomePageMainUIVisible({
+        ready: false,
+        isTravelModeRuntime: false,
+        hasNoUsableWallet: false,
+        showNoWalletContent: false,
+        isAccountSelectorSyncLoading: false,
+      }),
+    ).toBe(false);
+    expect(
+      isHomePageMainUIVisible({
+        ready: true,
+        isTravelModeRuntime: false,
+        hasNoUsableWallet: true,
+        showNoWalletContent: false,
+        isAccountSelectorSyncLoading: false,
+      }),
+    ).toBe(false);
+  });
+
+  it('reports readiness for actionable usable wallet content regardless of no-wallet sync loading', () => {
+    expect(
+      isHomePageMainUIVisible({
+        ready: true,
+        isTravelModeRuntime: false,
+        hasNoUsableWallet: false,
+        showNoWalletContent: false,
+        isAccountSelectorSyncLoading: true,
+      }),
+    ).toBe(true);
   });
 });

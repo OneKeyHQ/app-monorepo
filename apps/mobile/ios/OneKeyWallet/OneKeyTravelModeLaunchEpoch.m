@@ -1,10 +1,7 @@
 #import <Foundation/Foundation.h>
-#import <MMKV/MMKV.h>
 #import <React/RCTBridgeModule.h>
 #import <UIKit/UIKit.h>
 
-static NSString *const OneKeyTravelModeMMKVID = @"onekey-app-setting";
-static NSString *const OneKeyTravelModeControlKey = @"onekey_travel_mode_control_v1";
 static NSString *const OneKeyTravelModeEpochKey = @"onekey_travel_mode_launch_epoch";
 static NSString *const OneKeyTravelModePendingEpochKey = @"onekey_travel_mode_pending_epoch";
 static NSString *const OneKeyTravelModePendingProfileKey = @"onekey_travel_mode_pending_profile";
@@ -41,18 +38,6 @@ static BOOL OneKeyTravelModeRuntimeIsValid(NSString *runtime)
          [runtime isEqualToString:@"background"];
 }
 
-static BOOL OneKeyTravelModeControlRecordIsValid(NSDictionary *record)
-{
-  NSNumber *enabled = record[@"enabled"];
-  NSString *verifyString = record[@"verifyString"];
-  return [enabled isKindOfClass:NSNumber.class] &&
-         CFGetTypeID((__bridge CFTypeRef)enabled) == CFBooleanGetTypeID() &&
-         [verifyString isKindOfClass:NSString.class] &&
-         [verifyString hasPrefix:@"|VS|"] &&
-         verifyString.length > @"|VS|".length &&
-         [record[@"version"] isEqual:@1];
-}
-
 static void OneKeyUpdateTravelModeAppIcon(BOOL enabled)
 {
   dispatch_async(dispatch_get_main_queue(), ^{
@@ -75,97 +60,56 @@ static void OneKeyUpdateTravelModeAppIcon(BOOL enabled)
   });
 }
 
-static BOOL OneKeyForceDisableTravelModeControl(BOOL *didChange)
-{
-  if (didChange != NULL) {
-    *didChange = NO;
-  }
-  [MMKV initializeMMKV:nil];
-  MMKV *mmkv = [MMKV mmkvWithID:OneKeyTravelModeMMKVID];
-  if (mmkv == nil) {
-    return NO;
-  }
-
-  NSString *rawValue = [mmkv getStringForKey:OneKeyTravelModeControlKey];
-  if (rawValue.length > 0) {
-    NSData *data = [rawValue dataUsingEncoding:NSUTF8StringEncoding];
-    NSDictionary *record = data == nil
-        ? nil
-        : [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-    if ([record isKindOfClass:NSDictionary.class] &&
-        OneKeyTravelModeControlRecordIsValid(record)) {
-      if ([record[@"enabled"] boolValue]) {
-        NSMutableDictionary *disabledRecord = [record mutableCopy];
-        disabledRecord[@"enabled"] = @NO;
-        NSError *serializationError = nil;
-        NSData *disabledData = [NSJSONSerialization dataWithJSONObject:disabledRecord
-                                                                options:0
-                                                                  error:&serializationError];
-        NSString *disabledValue = disabledData == nil
-            ? nil
-            : [[NSString alloc] initWithData:disabledData encoding:NSUTF8StringEncoding];
-        if (serializationError != nil || disabledValue.length == 0 ||
-            ![mmkv setString:disabledValue forKey:OneKeyTravelModeControlKey]) {
-          return NO;
-        }
-        if (didChange != NULL) {
-          *didChange = YES;
-        }
-      }
-    } else {
-      [mmkv removeValueForKey:OneKeyTravelModeControlKey];
-      if (didChange != NULL) {
-        *didChange = YES;
-      }
-    }
-  }
-  [mmkv sync];
-
-  NSString *persistedValue = [mmkv getStringForKey:OneKeyTravelModeControlKey];
-  if (persistedValue.length == 0) {
-    return YES;
-  }
-  NSData *persistedData = [persistedValue dataUsingEncoding:NSUTF8StringEncoding];
-  NSDictionary *persistedRecord = persistedData == nil
-      ? nil
-      : [NSJSONSerialization JSONObjectWithData:persistedData options:0 error:nil];
-  return [persistedRecord isKindOfClass:NSDictionary.class] &&
-         OneKeyTravelModeControlRecordIsValid(persistedRecord) &&
-         ![persistedRecord[@"enabled"] boolValue];
-}
-
 @interface OneKeyTravelModeLaunchEpoch : NSObject <RCTBridgeModule>
 @property(nonatomic, strong) dispatch_queue_t launchEpochQueue;
 @end
 
-static BOOL OneKeyForceDisableTravelModeForRecoveryWithChange(BOOL *didChange)
+// Tracks when a pending-launch-epoch removal mutated in-memory NSUserDefaults
+// without a confirmed disk synchronize, so the next recovery cleanup retries
+// synchronize even if the five pending keys are already absent from memory.
+static BOOL OneKeyPendingRecoveryClearPersistenceDirty = NO;
+
+static BOOL OneKeyHasTravelModePendingLaunchEpochLocked(NSUserDefaults *defaults)
+{
+  return [defaults objectForKey:OneKeyTravelModePendingEpochKey] != nil ||
+         [defaults objectForKey:OneKeyTravelModePendingProfileKey] != nil ||
+         [defaults objectForKey:OneKeyTravelModePendingDeadlineKey] != nil ||
+         [defaults objectForKey:OneKeyTravelModeMainAckEpochKey] != nil ||
+         [defaults objectForKey:OneKeyTravelModeBackgroundAckEpochKey] != nil;
+}
+
+static BOOL OneKeyClearTravelModePendingLaunchEpochLocked(NSUserDefaults *defaults)
+{
+  [defaults removeObjectForKey:OneKeyTravelModePendingEpochKey];
+  [defaults removeObjectForKey:OneKeyTravelModePendingProfileKey];
+  [defaults removeObjectForKey:OneKeyTravelModePendingDeadlineKey];
+  [defaults removeObjectForKey:OneKeyTravelModeMainAckEpochKey];
+  [defaults removeObjectForKey:OneKeyTravelModeBackgroundAckEpochKey];
+  if (![defaults synchronize]) {
+    return NO;
+  }
+  return !OneKeyHasTravelModePendingLaunchEpochLocked(defaults);
+}
+
+static BOOL OneKeyClearTravelModePendingLaunchEpochForRecoveryWithChange(BOOL *didChange)
 {
   if (didChange != NULL) {
     *didChange = NO;
   }
   @try {
     @synchronized (OneKeyTravelModeLaunchEpoch.class) {
-      BOOL controlChanged = NO;
-      if (!OneKeyForceDisableTravelModeControl(&controlChanged)) {
-        return NO;
-      }
       NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-      [defaults removeObjectForKey:OneKeyTravelModePendingEpochKey];
-      [defaults removeObjectForKey:OneKeyTravelModePendingProfileKey];
-      [defaults removeObjectForKey:OneKeyTravelModePendingDeadlineKey];
-      [defaults removeObjectForKey:OneKeyTravelModeMainAckEpochKey];
-      [defaults removeObjectForKey:OneKeyTravelModeBackgroundAckEpochKey];
-      if (![defaults synchronize]) {
+      BOOL hadPending = OneKeyHasTravelModePendingLaunchEpochLocked(defaults);
+      if (!hadPending && !OneKeyPendingRecoveryClearPersistenceDirty) {
+        return YES;
+      }
+      OneKeyPendingRecoveryClearPersistenceDirty = YES;
+      if (!OneKeyClearTravelModePendingLaunchEpochLocked(defaults)) {
         return NO;
       }
-      if ([defaults objectForKey:OneKeyTravelModePendingEpochKey] != nil) {
-        return NO;
-      }
+      OneKeyPendingRecoveryClearPersistenceDirty = NO;
       if (didChange != NULL) {
-        *didChange = controlChanged;
-      }
-      if (controlChanged) {
-        OneKeyUpdateTravelModeAppIcon(NO);
+        *didChange = YES;
       }
       return YES;
     }
@@ -175,9 +119,9 @@ static BOOL OneKeyForceDisableTravelModeForRecoveryWithChange(BOOL *didChange)
   }
 }
 
-BOOL OneKeyForceDisableTravelModeForRecovery(void)
+BOOL OneKeyClearTravelModePendingLaunchEpochForRecovery(void)
 {
-  return OneKeyForceDisableTravelModeForRecoveryWithChange(NULL);
+  return OneKeyClearTravelModePendingLaunchEpochForRecoveryWithChange(NULL);
 }
 
 @implementation OneKeyTravelModeLaunchEpoch
@@ -238,7 +182,11 @@ RCT_EXPORT_MODULE(OneKeyTravelModeLaunchEpoch)
   [defaults removeObjectForKey:OneKeyTravelModePendingDeadlineKey];
   [defaults removeObjectForKey:OneKeyTravelModeMainAckEpochKey];
   [defaults removeObjectForKey:OneKeyTravelModeBackgroundAckEpochKey];
-  [defaults synchronize];
+  if (![defaults synchronize]) {
+    OneKeyPendingRecoveryClearPersistenceDirty = YES;
+  } else {
+    OneKeyPendingRecoveryClearPersistenceDirty = NO;
+  }
   return OneKeyTravelModeLaunchStatus(@"complete", requestedEpoch, 0);
 }
 
@@ -266,22 +214,33 @@ RCT_REMAP_METHOD(prepareRestart,
       reject(@"TRAVEL_MODE_LAUNCH_PREPARE_FAILED", @"Launch epoch commit failed", nil);
       return;
     }
+    OneKeyPendingRecoveryClearPersistenceDirty = NO;
     // A failed or missing icon callback must not block the committed restart.
     OneKeyUpdateTravelModeAppIcon([profile isEqualToString:@"travel-mode"]);
     resolve(@(epoch));
   }
 }
 
+RCT_REMAP_METHOD(clearPendingForRecovery,
+                 clearPendingForRecoveryWithResolver:(RCTPromiseResolveBlock)resolve
+                 rejecter:(RCTPromiseRejectBlock)reject)
+{
+  BOOL didClearPending = NO;
+  if (!OneKeyClearTravelModePendingLaunchEpochForRecoveryWithChange(&didClearPending)) {
+    reject(@"TRAVEL_MODE_RECOVERY_FAILED", @"Travel Mode pending launch epoch clear failed", nil);
+    return;
+  }
+  resolve(@(didClearPending));
+}
+
+// Legacy OTA bridge method name preserved as a safe alias for compatibility.
+// On iOS, recovery clears only pending launch-epoch metadata and never mutates
+// the persisted Travel Mode control record, verifyString, or alternate app icon.
 RCT_REMAP_METHOD(forceDisableForRecovery,
                  forceDisableForRecoveryWithResolver:(RCTPromiseResolveBlock)resolve
                  rejecter:(RCTPromiseRejectBlock)reject)
 {
-  BOOL didChange = NO;
-  if (!OneKeyForceDisableTravelModeForRecoveryWithChange(&didChange)) {
-    reject(@"TRAVEL_MODE_RECOVERY_FAILED", @"Travel Mode recovery commit failed", nil);
-    return;
-  }
-  resolve(@(didChange));
+  [self clearPendingForRecoveryWithResolver:resolve rejecter:reject];
 }
 
 RCT_REMAP_METHOD(acknowledgeRuntimeLaunch,
@@ -337,6 +296,7 @@ RCT_REMAP_METHOD(acknowledgeRuntimeLaunch,
       reject(@"TRAVEL_MODE_LAUNCH_ACK_FAILED", @"Runtime acknowledgement commit failed", nil);
       return;
     }
+    OneKeyPendingRecoveryClearPersistenceDirty = NO;
     resolve([self readStatusForEpoch:pendingEpoch]);
   }
 }

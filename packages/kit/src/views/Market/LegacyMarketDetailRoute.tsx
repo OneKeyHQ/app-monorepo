@@ -13,6 +13,7 @@ import {
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { IOSBootRecoveryMainUIVisibilityProvider } from '@onekeyhq/shared/src/modules/BootRecovery/iosBootRecoveryVisibilityContext';
 import { ETabMarketRoutes } from '@onekeyhq/shared/src/routes';
 import type { ITabMarketParamList } from '@onekeyhq/shared/src/routes';
 import { isMarketXmrUnavailableOnWeb } from '@onekeyhq/shared/src/utils/swapXmrUtils';
@@ -93,42 +94,43 @@ export default function LegacyMarketDetailRoute(
 
   if (isUnavailable) return null;
 
-  if (legacyDetailResult.status === 'error') {
+  const isError = legacyDetailResult.status === 'error';
+  if (isError || !v2Route) {
     return (
-      <Page>
-        <Page.Header />
-        <Page.Body>
-          <Stack flex={1} alignItems="center" justifyContent="center" gap="$2">
-            <SizableText color="$textSubdued">
-              {intl.formatMessage({
-                id: ETranslations.global_unknown_error_retry_message,
-              })}
-            </SizableText>
-            <Button
-              testID="legacy-market-detail-retry"
-              size="small"
-              variant="tertiary"
-              loading={isLoading}
-              onPress={() => void retry()}
-            >
-              {intl.formatMessage({ id: ETranslations.global_retry })}
-            </Button>
-          </Stack>
-        </Page.Body>
-      </Page>
-    );
-  }
-
-  if (!v2Route) {
-    return (
-      <Page>
-        <Page.Header />
-        <Page.Body>
-          <Stack flex={1} alignItems="center" justifyContent="center">
-            <Spinner size="large" />
-          </Stack>
-        </Page.Body>
-      </Page>
+      <IOSBootRecoveryMainUIVisibilityProvider visible={isError && !isLoading}>
+        <Page>
+          <Page.Header />
+          <Page.Body>
+            {isError ? (
+              <Stack
+                flex={1}
+                alignItems="center"
+                justifyContent="center"
+                gap="$2"
+              >
+                <SizableText color="$textSubdued">
+                  {intl.formatMessage({
+                    id: ETranslations.global_unknown_error_retry_message,
+                  })}
+                </SizableText>
+                <Button
+                  testID="legacy-market-detail-retry"
+                  size="small"
+                  variant="tertiary"
+                  loading={isLoading}
+                  onPress={() => void retry()}
+                >
+                  {intl.formatMessage({ id: ETranslations.global_retry })}
+                </Button>
+              </Stack>
+            ) : (
+              <Stack flex={1} alignItems="center" justifyContent="center">
+                <Spinner size="large" />
+              </Stack>
+            )}
+          </Page.Body>
+        </Page>
+      </IOSBootRecoveryMainUIVisibilityProvider>
     );
   }
 

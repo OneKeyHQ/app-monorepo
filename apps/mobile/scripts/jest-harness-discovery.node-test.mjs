@@ -20,3 +20,25 @@ test('mobile Harness keeps other Prime payment test paths eligible', () => {
   );
   assert.doesNotMatch(`${webEmbedTest}x`, ignoredTestPath);
 });
+
+test('mobile Harness excludes CreatePasscodePage bootRecovery and NativeStorageBootstrapRoot busyFeedback jsdom suites', () => {
+  assert.match(
+    '/repo/packages/kit/src/views/Onboardingv2/pages/CreatePasscodePage.bootRecovery.native.test.tsx',
+    ignoredTestPath,
+  );
+  assert.match(
+    '/repo/apps/mobile/src/backgroundThread/NativeStorageBootstrapRoot.busyFeedback.test.tsx',
+    ignoredTestPath,
+  );
+});
+
+test('mobile Harness keeps sibling onboarding and native harness suites eligible', () => {
+  assert.doesNotMatch(
+    '/repo/packages/kit/src/views/Onboardingv2/pages/CreatePasscodePage.native.test.tsx',
+    ignoredTestPath,
+  );
+  assert.doesNotMatch(
+    '/repo/apps/mobile/e2e/hermes-smoke.harness.ts',
+    ignoredTestPath,
+  );
+});

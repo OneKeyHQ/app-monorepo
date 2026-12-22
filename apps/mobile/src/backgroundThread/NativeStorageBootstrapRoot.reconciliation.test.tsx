@@ -26,13 +26,26 @@ jest.mock('./NativeStorageBootstrapErrorScreen', () => {
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: { app: { bootstrap: { initDeferredStep: jest.fn() } } },
 }));
+const mockNativeLoggerWrite = jest.fn();
+const mockMarkBackgroundRuntimeReady = jest.fn<void, [string]>(() => {
+  jest.advanceTimersByTime(17);
+  throw new OneKeyLocalError('sensitive-seed-must-not-leak');
+});
+
 jest.mock(
   '@onekeyhq/shared/src/modules3rdParty/react-native-file-logger',
   () => ({
     LogLevel: { Debug: 0, Info: 1, Warning: 2, Error: 3 },
-    NativeLogger: { write: jest.fn() },
+    NativeLogger: { write: mockNativeLoggerWrite },
   }),
 );
+jest.mock('@onekeyhq/shared/src/modules/BootRecovery', () => ({
+  __esModule: true,
+  default: {
+    markBackgroundRuntimeReady: (source: string) =>
+      mockMarkBackgroundRuntimeReady(source),
+  },
+}));
 jest.mock('../splitBundle/segmentManifest', () => ({
   getSegmentEntry: (key: string) => ({
     id: 3297,
@@ -148,6 +161,19 @@ describe('initial background reconciliation after local hydration', () => {
     render(<NativeStorageBootstrapRoot />);
     await flush();
     expect(screen.getByTestId('business-app')).toBeTruthy();
+    const logMessages = mockNativeLoggerWrite.mock.calls.map((call) =>
+      String(call[1]),
+    );
+    expect(
+      logMessages.some((msg) =>
+        /^\[StartupTiming\] gate stage boot recovery main checkpoint failed took 17ms \(\+\d+ms\)$/.test(
+          msg,
+        ),
+      ),
+    ).toBe(true);
+    expect(logMessages.some((msg) => msg.includes('sensitive-seed'))).toBe(
+      false,
+    );
     for (const delay of [1000, 3000, 10_000]) {
       await act(async () => {
         await jest.advanceTimersByTimeAsync(delay);

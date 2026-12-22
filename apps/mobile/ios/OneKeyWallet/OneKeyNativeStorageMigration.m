@@ -8,6 +8,7 @@ static NSString *const OneKeyMigrationLedgerComplete = @"complete-v1";
 static NSString *const OneKeyMigrationLedgerMigrating = @"migrating-v1";
 static NSString *const OneKeyMigrationLedgerResetting = @"resetting-v1";
 static NSString *const OneKeyRecoveryActionKey = @"onekey_recovery_action";
+static NSString *const OneKeyHarnessModeKey = @"onekey_harness_mode";
 static NSString *const OneKeyTravelModeControlKey = @"onekey_travel_mode_control_v1";
 static BOOL OneKeyTravelModePushSuppressionInitialized = NO;
 static BOOL OneKeyTravelModePushSuppressed = NO;
@@ -173,7 +174,12 @@ RCT_REMAP_METHOD(peekRecoveryAction,
                  peekRecoveryActionWithResolver:(RCTPromiseResolveBlock)resolve
                  rejecter:(RCTPromiseRejectBlock)reject)
 {
-  resolve([[NSUserDefaults standardUserDefaults] stringForKey:OneKeyRecoveryActionKey] ?: @"");
+  NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+  if ([defaults boolForKey:OneKeyHarnessModeKey]) {
+    resolve(@"");
+    return;
+  }
+  resolve([defaults stringForKey:OneKeyRecoveryActionKey] ?: @"");
 }
 
 RCT_REMAP_METHOD(acknowledgeRecoveryAction,
@@ -187,6 +193,10 @@ RCT_REMAP_METHOD(acknowledgeRecoveryAction,
     return;
   }
   NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+  if ([defaults boolForKey:OneKeyHarnessModeKey]) {
+    resolve(@NO);
+    return;
+  }
   NSString *currentAction = [defaults stringForKey:OneKeyRecoveryActionKey] ?: @"";
   if (![currentAction isEqualToString:expectedAction]) {
     resolve(@NO);

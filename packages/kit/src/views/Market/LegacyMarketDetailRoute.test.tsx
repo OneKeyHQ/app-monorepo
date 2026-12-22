@@ -5,12 +5,15 @@ import type { ComponentProps, ReactNode } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { useIOSBootRecoveryMainUIVisibility } from '@onekeyhq/shared/src/modules/BootRecovery/iosBootRecoveryVisibilityContext';
 
 import LegacyMarketDetailRoute from './LegacyMarketDetailRoute';
 import { getLegacyMarketDetailV2RouteParams } from './utils/legacyMarketNetwork';
 
 const mockRetry = jest.fn();
 const mockUsePromiseResult = jest.mocked(usePromiseResult);
+let lastPageReportIOSBootRecoveryReady: boolean | undefined;
+let lastPageBootRecoveryVisible: boolean | undefined;
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({
@@ -20,9 +23,17 @@ jest.mock('react-intl', () => ({
 
 jest.mock('@onekeyhq/components', () => {
   const React = jest.requireActual<typeof import('react')>('react');
-  const Page = ({ children }: { children?: ReactNode }) => (
-    <div>{children}</div>
-  );
+  const Page = ({
+    children,
+    reportIOSBootRecoveryReady,
+  }: {
+    children?: ReactNode;
+    reportIOSBootRecoveryReady?: boolean;
+  }) => {
+    lastPageReportIOSBootRecoveryReady = reportIOSBootRecoveryReady;
+    lastPageBootRecoveryVisible = useIOSBootRecoveryMainUIVisibility();
+    return <div>{children}</div>;
+  };
   Page.Header = () => <div />;
   Page.Body = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
 
@@ -75,6 +86,8 @@ jest.mock('./utils/legacyMarketNetwork', () => ({
 describe('LegacyMarketDetailRoute', () => {
   beforeEach(() => {
     mockRetry.mockReset();
+    lastPageReportIOSBootRecoveryReady = undefined;
+    lastPageBootRecoveryVisible = undefined;
     mockUsePromiseResult.mockReturnValue({
       result: { status: 'error' },
       isLoading: false,
@@ -141,9 +154,35 @@ describe('LegacyMarketDetailRoute', () => {
     expect(getLegacyMarketDetailV2RouteParams).not.toHaveBeenCalled();
     expect(screen.queryByTestId('market-detail-v2')).toBeNull();
     expect(screen.getByTestId('spinner')).toBeTruthy();
+    expect(lastPageReportIOSBootRecoveryReady).toBeUndefined();
+    expect(lastPageBootRecoveryVisible).toBe(false);
   });
 
-  it('shows a retry action when the legacy detail request fails', () => {
+  it('keeps layout tracking enabled and gates reporting via visibility provider on the pending spinner-only shell', () => {
+    mockUsePromiseResult.mockReturnValue({
+      result: { status: 'pending' },
+      isLoading: true,
+      run: mockRetry,
+      setResult: jest.fn(),
+      setStopPolling: jest.fn(),
+    });
+    const props = {
+      route: {
+        key: 'legacy-market-detail',
+        name: 'MarketDetail',
+        params: { token: 'bitcoin' },
+      },
+      navigation: {},
+    } as unknown as ComponentProps<typeof LegacyMarketDetailRoute>;
+
+    render(<LegacyMarketDetailRoute {...props} />);
+
+    expect(screen.getByTestId('spinner')).toBeTruthy();
+    expect(lastPageReportIOSBootRecoveryReady).toBeUndefined();
+    expect(lastPageBootRecoveryVisible).toBe(false);
+  });
+
+  it('shows a retry action and enables boot recovery visibility when the legacy detail request fails', () => {
     const props = {
       route: {
         key: 'legacy-market-detail',
@@ -159,5 +198,32 @@ describe('LegacyMarketDetailRoute', () => {
 
     expect(mockRetry).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('spinner')).toBeNull();
+    expect(lastPageReportIOSBootRecoveryReady).toBeUndefined();
+    expect(lastPageBootRecoveryVisible).toBe(true);
+  });
+
+  it('disables boot recovery visibility while Retry is loading with a retained error result', () => {
+    mockUsePromiseResult.mockReturnValue({
+      result: { status: 'error' },
+      isLoading: true,
+      run: mockRetry,
+      setResult: jest.fn(),
+      setStopPolling: jest.fn(),
+    });
+    const props = {
+      route: {
+        key: 'legacy-market-detail',
+        name: 'MarketDetail',
+        params: { token: 'bitcoin' },
+      },
+      navigation: {},
+    } as unknown as ComponentProps<typeof LegacyMarketDetailRoute>;
+
+    render(<LegacyMarketDetailRoute {...props} />);
+
+    expect(screen.getByTestId('legacy-market-detail-retry')).toBeTruthy();
+    expect(screen.queryByTestId('spinner')).toBeNull();
+    expect(lastPageReportIOSBootRecoveryReady).toBeUndefined();
+    expect(lastPageBootRecoveryVisible).toBe(false);
   });
 });

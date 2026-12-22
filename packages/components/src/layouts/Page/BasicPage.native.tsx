@@ -1,8 +1,11 @@
-import { useMemo } from 'react';
+import { useContext, useMemo } from 'react';
 
+import { NavigationContext } from '@react-navigation/native';
 import { StatusBar } from 'react-native';
 
 import { useThemeName } from '@onekeyhq/components/src/shared/tamagui';
+import BootRecovery from '@onekeyhq/shared/src/modules/BootRecovery';
+import { useIOSBootRecoveryMainUILayout } from '@onekeyhq/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useIsModalPage } from '../../hocs';
@@ -16,6 +19,9 @@ import {
 import { PageOverlayOwner } from './PageOverlayOwner';
 
 import type { IBasicPageProps } from './type';
+import type { NavigationProp, ParamListBase } from '@react-navigation/native';
+
+type INavigation = NavigationProp<ParamListBase>;
 
 /**
  * Renders a status bar with the appropriate style based on the current theme and whether the page is a modal.
@@ -43,21 +49,37 @@ export function BasicPage({
   children,
   testID,
   backgroundColor,
+  reportIOSBootRecoveryReady = true,
 }: IBasicPageProps) {
   const { layout, onPageLayout } = useIPadModalPageSizeChange();
   const isIpadModalPage = useIsIpadModalPage();
+  const navigation = useContext(NavigationContext) as INavigation | undefined;
+  const isIOSBootRecoveryAvailable =
+    platformEnv.isNativeIOS === true &&
+    BootRecovery.isIOSLifecycleCoordinatorAvailable();
+  const handleBootRecoveryLayout = useIOSBootRecoveryMainUILayout({
+    source: 'BasicPage',
+    enabled:
+      isIOSBootRecoveryAvailable &&
+      reportIOSBootRecoveryReady &&
+      Boolean(navigation),
+    navigation,
+  });
+
   const content = useMemo(() => {
     return (
       <Stack
         backgroundColor={backgroundColor ?? '$bgApp'}
         flex={1}
         testID={testID}
+        collapsable={handleBootRecoveryLayout ? false : undefined}
+        onLayout={handleBootRecoveryLayout}
       >
         {platformEnv.isNativeIOS ? <PageStatusBar /> : undefined}
         <PageOverlayOwner>{children}</PageOverlayOwner>
       </Stack>
     );
-  }, [backgroundColor, children, testID]);
+  }, [backgroundColor, children, handleBootRecoveryLayout, testID]);
   return isIpadModalPage ? (
     <YStack flex={1} onLayout={onPageLayout}>
       <iPadModalPageContext.Provider value={layout}>

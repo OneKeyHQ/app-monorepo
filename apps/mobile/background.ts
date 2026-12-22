@@ -67,6 +67,21 @@ const BackgroundThreadRoot = () => null;
 AppRegistry.registerComponent('background', () => BackgroundThreadRoot);
 
 async function initializeBackgroundRuntime() {
+  let BootRecovery:
+    | typeof import('@onekeyhq/shared/src/modules/BootRecovery').default
+    | undefined;
+  let backgroundRuntimeGenerationPromise: Promise<number | null> | undefined;
+  try {
+    BootRecovery = (
+      require('@onekeyhq/shared/src/modules/BootRecovery') as typeof import('@onekeyhq/shared/src/modules/BootRecovery')
+    ).default;
+    backgroundRuntimeGenerationPromise = BootRecovery.getRuntimeGeneration?.(
+      'background',
+    )?.catch(() => null);
+  } catch {
+    BootRecovery = undefined;
+  }
+
   const storagePreparationStart = Date.now();
   bgEntryLog(
     `preparing native storage (+${storagePreparationStart - bgEntryStart}ms)`,
@@ -196,6 +211,24 @@ async function initializeBackgroundRuntime() {
     return;
   }
   await getBackgroundApiProxy();
+  const bootRecoveryCheckpointStart = Date.now();
+  try {
+    let capturedGeneration = await backgroundRuntimeGenerationPromise;
+    if (typeof capturedGeneration !== 'number' || capturedGeneration <= 0) {
+      capturedGeneration =
+        (await BootRecovery?.getRuntimeGeneration?.('background')?.catch(
+          () => null,
+        )) ?? null;
+    }
+    BootRecovery?.markBackgroundRuntimeReady(
+      'background_entry',
+      capturedGeneration,
+    );
+  } catch {
+    bgEntryLog(
+      `boot recovery background checkpoint failed in ${Date.now() - bootRecoveryCheckpointStart}ms (+${Date.now() - bgEntryStart}ms)`,
+    );
+  }
   if (process.env.ONEKEY_MOBILE_LOCKDOWN_E2E) {
     if (!__DEV__) {
       const { runMobileLockdownWebEmbedReleaseCheck } =

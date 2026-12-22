@@ -639,3 +639,14 @@ void OneKeyFlushNativeCrashDiagnostics(NSTimeInterval timeout)
   }
   dispatch_sync(OneKeyCrashDiagnosticsQueue(), ^{});
 }
+
+NSInteger OneKeySentryLastRunCrashState(void)
+{
+  Class sentrySDK = NSClassFromString(@"Sentry.SentrySDK");
+  SEL crashedLastRunSelector = NSSelectorFromString(@"crashedLastRun");
+  if ([sentrySDK respondsToSelector:crashedLastRunSelector]) {
+    BOOL crashed = ((BOOL (*)(id, SEL))objc_msgSend)(sentrySDK, crashedLastRunSelector);
+    return crashed ? 1 : 0;
+  }
+  return -1;
+}

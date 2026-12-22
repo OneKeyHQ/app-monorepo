@@ -52,13 +52,33 @@ jest.mock('@onekeyhq/shared/src/modules3rdParty/sentry', () => ({
   }),
 }));
 
+const mockNativeLoggerWrite = jest.fn();
+const mockMarkBackgroundRuntimeReady = jest.fn<
+  void,
+  [string, (number | null | undefined)?]
+>();
+const mockGetRuntimeGeneration = jest.fn<
+  Promise<number | null>,
+  [('main' | 'background')?]
+>(async () => 7);
+
 jest.mock(
   '@onekeyhq/shared/src/modules3rdParty/react-native-file-logger',
   () => ({
     LogLevel: { Info: 'info' },
-    NativeLogger: { write: jest.fn() },
+    NativeLogger: { write: mockNativeLoggerWrite },
   }),
 );
+
+jest.mock('@onekeyhq/shared/src/modules/BootRecovery', () => ({
+  __esModule: true,
+  default: {
+    getRuntimeGeneration: (runtime?: 'main' | 'background') =>
+      mockGetRuntimeGeneration(runtime),
+    markBackgroundRuntimeReady: (source: string, generation?: number | null) =>
+      mockMarkBackgroundRuntimeReady(source, generation),
+  },
+}));
 
 jest.mock('react-native', () => ({
   AppRegistry: { registerComponent: jest.fn() },
@@ -182,5 +202,69 @@ describe('background entry initialization order', () => {
       operation: expect.any(Function),
     });
     expect(mockCallBackgroundMethod).not.toHaveBeenCalled();
+  });
+
+  it('logs fixed non-sensitive text via bgEntryLog and stays best-effort if BootRecovery checkpoint throws', async () => {
+    const { OneKeyLocalError } =
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      require('@onekeyhq/shared/src/errors') as typeof import('@onekeyhq/shared/src/errors');
+    mockNativeLoggerWrite.mockClear();
+    mockMarkBackgroundRuntimeReady.mockImplementationOnce(() => {
+      throw new OneKeyLocalError('sensitive-mnemonic-must-not-appear');
+    });
+
+    jest.isolateModules(() => {
+      require('../../background');
+    });
+    for (let index = 0; index < 10; index += 1) {
+      await Promise.resolve();
+    }
+
+    const logMessages = mockNativeLoggerWrite.mock.calls.map((call) =>
+      String(call[1]),
+    );
+    expect(
+      logMessages.some((msg) =>
+        /^\[BackgroundEntry\] boot recovery background checkpoint failed in \d+ms \(\+\d+ms\)$/.test(
+          msg,
+        ),
+      ),
+    ).toBe(true);
+    expect(logMessages.some((msg) => msg.includes('sensitive-mnemonic'))).toBe(
+      false,
+    );
+    expect(
+      logMessages.some((msg) =>
+        msg.startsWith('[BackgroundEntry] entry JS initialized in '),
+      ),
+    ).toBe(true);
+    expect(mockGetRuntimeGeneration).toHaveBeenCalledWith('background');
+    expect(mockMarkBackgroundRuntimeReady).toHaveBeenCalledWith(
+      'background_entry',
+      7,
+    );
+  });
+
+  it('retries transient initial background runtime generation failure once at checkpoint', async () => {
+    mockGetRuntimeGeneration.mockReset();
+    mockMarkBackgroundRuntimeReady.mockReset();
+    mockGetRuntimeGeneration
+      .mockRejectedValueOnce(new Error('transient bg bridge error'))
+      .mockResolvedValueOnce(19);
+
+    jest.isolateModules(() => {
+      require('../../background');
+    });
+    for (let index = 0; index < 15; index += 1) {
+      await Promise.resolve();
+    }
+
+    expect(mockGetRuntimeGeneration).toHaveBeenCalledTimes(2);
+    expect(mockGetRuntimeGeneration).toHaveBeenNthCalledWith(1, 'background');
+    expect(mockGetRuntimeGeneration).toHaveBeenNthCalledWith(2, 'background');
+    expect(mockMarkBackgroundRuntimeReady).toHaveBeenCalledWith(
+      'background_entry',
+      19,
+    );
   });
 });

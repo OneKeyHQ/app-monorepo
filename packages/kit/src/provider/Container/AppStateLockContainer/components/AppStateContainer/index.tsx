@@ -8,6 +8,7 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { IOSBootRecoveryMainUIVisibilityProvider } from '@onekeyhq/shared/src/modules/BootRecovery/iosBootRecoveryVisibilityContext';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   getRequestedNativeStorageRecovery,
@@ -53,8 +54,10 @@ export function AppStateContainer({ children }: PropsWithChildren) {
       dismissOnBackPress={false}
       testID="app-state-lock-overlay"
     >
-      {children}
-      <ImperativeOverlayMountHost target="lock" />
+      <IOSBootRecoveryMainUIVisibilityProvider visible={!recovering}>
+        {children}
+        <ImperativeOverlayMountHost target="lock" />
+      </IOSBootRecoveryMainUIVisibilityProvider>
     </OverlayView>
   );
 }

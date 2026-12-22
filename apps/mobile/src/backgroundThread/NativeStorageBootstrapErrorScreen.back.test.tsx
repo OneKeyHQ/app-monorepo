@@ -125,13 +125,14 @@ it.each(['jotai', 'appStorage'] as const)(
   },
 );
 
-it.each(['running', 'completed', 'emergency', 'no previous app'])(
+it.each(['running', 'restarting', 'completed', 'emergency', 'no previous app'])(
   'blocks back while %s, including the system gesture callback',
   (state) => {
     const backRequestRef = { current: null as (() => void) | null };
     const props = buildProps({
       backRequestRef,
       storageRepairInProgress: state === 'running',
+      recoveryRestartInProgress: state === 'restarting',
       storageRepairCompleted: state === 'completed',
       storageEmergencyModeEnabled: state === 'emergency',
       hasAppComponent: state !== 'no previous app',
@@ -141,7 +142,8 @@ it.each(['running', 'completed', 'emergency', 'no previous app'])(
     const button = screen.queryByTestId(
       'native-storage-repair-back',
     ) as HTMLButtonElement | null;
-    if (state === 'running') expect(button?.disabled).toBe(true);
+    if (state === 'running' || state === 'restarting')
+      expect(button?.disabled).toBe(true);
     else expect(button).toBeNull();
     expect(props.onBack).not.toHaveBeenCalled();
     expect(props.startStorageRepair).not.toHaveBeenCalled();

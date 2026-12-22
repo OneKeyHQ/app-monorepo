@@ -83,6 +83,28 @@ export default {
     'packages/kit/src/views/ScanQrCode/utils/scanFromURLAsync/index\\.web\\.test\\.ts$',
     'packages/kit/src/views/Swap/hooks/useSwapIncognitoRecipientInput\\.test\\.ts',
     'packages/kit/src/views/Swap/pages/components/SwapReviewDialog\\.test\\.tsx',
+    // Boot recovery, TravelMode recovery, and native storage bootstrap Jest-only
+    // suites rely on @jest-environment jsdom and/or jest.mock/jest.doMock/
+    // jest.resetModules, which are incompatible with on-device Hermes harness.
+    'apps/mobile/src/backgroundThread/NativeStorageBootstrapRoot(?:\\.[^/]+)?\\.test\\.tsx$',
+    'apps/mobile/src/backgroundThread/backgroundEntryOrder\\.test\\.ts$',
+    'packages/components/src/layouts/Page/BasicPage\\.bootRecovery\\.native\\.test\\.tsx$',
+    'packages/kit/src/components/Password/components/PasswordVerify\\.bootRecovery\\.native\\.test\\.tsx$',
+    'packages/kit/src/components/TradingView/TradingViewNative/TradingViewNativePresentation\\.ios\\.test\\.tsx$',
+    'packages/kit/src/provider/AppResetStartupGate\\.bootRecovery\\.native\\.test\\.tsx$',
+    'packages/kit/src/provider/Container/AppStateLockContainer/index\\.test\\.tsx$',
+    'packages/kit/src/provider/Container/AppStateLockContainer/components/AppStateContainer/index\\.test\\.tsx$',
+    'packages/kit/src/provider/Container/NavigationContainer\\.bootRecovery\\.test\\.tsx$',
+    'packages/kit/src/views/AssetDetails/pages/NativeMarketDetail/index\\.bootRecovery\\.native\\.test\\.tsx$',
+    'packages/kit/src/views/Earn/components/EarnLazyPageFallback\\.bootRecovery\\.native\\.test\\.tsx$',
+    'packages/kit/src/views/Market/LegacyMarketDetailRoute(?:\\.[^/]+)?\\.test\\.tsx$',
+    'packages/kit/src/views/Market/MarketDetailV2/MarketDetailV2\\.bootRecovery\\.native\\.test\\.tsx$',
+    'packages/kit/src/views/Market/MarketHomeV2/MarketHomeV2\\.bootRecovery\\.native\\.test\\.tsx$',
+    'packages/kit/src/views/Onboardingv2/pages/CreatePasscodePage\\.bootRecovery\\.native\\.test\\.tsx$',
+    'packages/kit/src/views/Swap/pages/modal/SwapLazyMarketModal\\.bootRecovery\\.native\\.test\\.tsx$',
+    'packages/shared/src/modules/BootRecovery/index\\.native\\.test\\.ts$',
+    'packages/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout\\.native\\.test\\.ts$',
+    'packages/shared/src/storage/nativeStorageExecutor\\.test\\.ts$',
     'packages/kit/src/views/UniversalSearch/components/SearchResultItems/UniversalSearchDappItem\\.test\\.tsx',
   ],
 };

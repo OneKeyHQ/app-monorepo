@@ -34,18 +34,28 @@ export const appRestart: IAppRestart = async (opts: IAppRestartOptions) => {
   // wasn't reached at all), so each branch is now logged explicitly and
   // a read-back proves the SharedPreferences write actually hit disk.
   try {
-    BootRecovery.markBootSuccess();
-    // Same Nitro module, separate sync-style getter. .commit() is
-    // documented synchronous, but if a race with Runtime.exit ever
-    // swallows the flush we want evidence, not guesswork.
-    const countAfter =
-      await ReactNativeDeviceUtils.getConsecutiveBootFailCount();
-    defaultLogger.app.bootRecovery.log(
-      `appRestart: markBootSuccess ok, count_after=${countAfter}`,
+    const planned = await BootRecovery.preparePlannedRestart(
+      opts.reason || 'app_restart',
+      opts.mode,
     );
+    if (planned.usedCoordinator) {
+      defaultLogger.app.bootRecovery.log(
+        `appRestart: preparePlannedRestart ok, phase=${planned.phase ?? 'unknown'}, count_after=${planned.confirmedFailureCount ?? 'unknown'}`,
+      );
+    } else {
+      BootRecovery.markBootSuccess();
+      // Same Nitro module, separate sync-style getter. .commit() is
+      // documented synchronous, but if a race with Runtime.exit ever
+      // swallows the flush we want evidence, not guesswork.
+      const countAfter =
+        await ReactNativeDeviceUtils.getConsecutiveBootFailCount();
+      defaultLogger.app.bootRecovery.log(
+        `appRestart: markBootSuccess ok, count_after=${countAfter}`,
+      );
+    }
   } catch (err) {
     defaultLogger.app.bootRecovery.log(
-      `appRestart: markBootSuccess threw: ${
+      `appRestart: bootRecovery prepare threw: ${
         (err as Error)?.message ?? String(err)
       }`,
     );

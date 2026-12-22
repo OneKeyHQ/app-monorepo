@@ -24,11 +24,17 @@ import type { Edge } from 'react-native-safe-area-context';
 
 let mockPageLayout: ((event: LayoutChangeEvent) => void) | undefined;
 let mockChartReady: (() => void) | undefined;
+let mockIsFocused = true;
 let mockIsNativeIOSPad = false;
 let mockIsFoldableIPhone = false;
 let mockInterfaceOrientation: IInterfaceOrientation = 'portrait';
 const mockOrientationListeners = new Set<() => void>();
 const mockDispatch = jest.fn();
+const mockBootRecoveryLayoutHandler = jest.fn();
+const mockUseIOSBootRecoveryMainUILayout = jest.fn<
+  typeof mockBootRecoveryLayoutHandler | undefined,
+  [{ source: string; enabled?: boolean; canReport?: boolean }]
+>(() => mockBootRecoveryLayoutHandler);
 const mockPageNavigation = {
   setOptions: jest.fn(),
 };
@@ -53,9 +59,20 @@ jest.mock('@react-navigation/native', () => ({
       payload: { name, params },
     }),
   },
+  useIsFocused: () => mockIsFocused,
   useRoute: () => mockRootState.routes[1],
   useNavigation: () => mockPageNavigation,
 }));
+jest.mock(
+  '@onekeyhq/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout',
+  () => ({
+    useIOSBootRecoveryMainUILayout: (params: {
+      source: string;
+      enabled?: boolean;
+      canReport?: boolean;
+    }) => mockUseIOSBootRecoveryMainUILayout(params),
+  }),
+);
 jest.mock('@onekeyhq/components', () => ({
   Stack: ({
     children,
@@ -132,11 +149,14 @@ jest.mock('react-native-safe-area-context', () => ({
 }));
 
 beforeEach(() => {
+  mockIsFocused = true;
   mockIsNativeIOSPad = false;
   mockIsFoldableIPhone = false;
   mockInterfaceOrientation = 'portrait';
   mockOrientationListeners.clear();
   mockDispatch.mockReset();
+  mockBootRecoveryLayoutHandler.mockClear();
+  mockUseIOSBootRecoveryMainUILayout.mockClear();
   mockChartReady = undefined;
   mockPageNavigation.setOptions.mockClear();
   mockDispatch.mockImplementation((action) => {
@@ -265,7 +285,9 @@ it('opens and closes in the current orientation on foldable iPhones', () => {
   layout(669, 951);
   act(() => {
     mockChartReady?.();
+    mockChartReady?.();
   });
+  expect(mockPageNavigation.setOptions).toHaveBeenCalledTimes(1);
   expect(mockPageNavigation.setOptions).toHaveBeenCalledWith({
     contentReady: true,
   });
@@ -304,7 +326,9 @@ it('keeps the inline canvas mounted while the native page receives updates', () 
   expect(mockPageNavigation.setOptions).not.toHaveBeenCalled();
   act(() => {
     mockChartReady?.();
+    mockChartReady?.();
   });
+  expect(mockPageNavigation.setOptions).toHaveBeenCalledTimes(1);
   expect(mockPageNavigation.setOptions).toHaveBeenCalledWith({
     contentReady: true,
   });
@@ -448,3 +472,84 @@ it.each([
     expect(page.container.textContent).toBe('0');
   },
 );
+
+it('registers iOS boot recovery readiness only once fullscreen chart is ready and focused, and revokes on blur/hidden/exit', () => {
+  const host = render(
+    <TradingViewNativePresentation isFullscreen>
+      <Chart label="chart" />
+    </TradingViewNativePresentation>,
+  );
+  const page = render(<TradingViewNativeFullscreenPage />);
+
+  // Before landscape layout and chart readiness: tracked, not yet healthy.
+  expect(mockUseIOSBootRecoveryMainUILayout).toHaveBeenLastCalledWith({
+    source: 'TradingViewNativeFullscreenPage',
+    enabled: true,
+    canReport: false,
+  });
+
+  // Landscape layout alone (loading placeholder, chart not yet ready) must not report healthy.
+  layout(874, 402);
+  expect(mockBootRecoveryLayoutHandler).toHaveBeenCalledTimes(1);
+  expect(mockUseIOSBootRecoveryMainUILayout).toHaveBeenLastCalledWith({
+    source: 'TradingViewNativeFullscreenPage',
+    enabled: true,
+    canReport: false,
+  });
+
+  // Actual chart becomes ready: now reports healthy.
+  act(() => {
+    mockChartReady?.();
+  });
+  expect(mockUseIOSBootRecoveryMainUILayout).toHaveBeenLastCalledWith({
+    source: 'TradingViewNativeFullscreenPage',
+    enabled: true,
+    canReport: true,
+  });
+
+  // Blur (e.g. modal pushed on top): revokes readiness.
+  mockIsFocused = false;
+  page.rerender(<TradingViewNativeFullscreenPage />);
+  expect(mockUseIOSBootRecoveryMainUILayout).toHaveBeenLastCalledWith({
+    source: 'TradingViewNativeFullscreenPage',
+    enabled: true,
+    canReport: false,
+  });
+
+  // Refocus: restores readiness.
+  mockIsFocused = true;
+  page.rerender(<TradingViewNativeFullscreenPage />);
+  expect(mockUseIOSBootRecoveryMainUILayout).toHaveBeenLastCalledWith({
+    source: 'TradingViewNativeFullscreenPage',
+    enabled: true,
+    canReport: true,
+  });
+
+  // Zero-size / hidden layout: revokes readiness.
+  layout(0, 0);
+  expect(mockUseIOSBootRecoveryMainUILayout).toHaveBeenLastCalledWith({
+    source: 'TradingViewNativeFullscreenPage',
+    enabled: true,
+    canReport: false,
+  });
+
+  // Restored landscape layout: restores readiness.
+  layout(874, 402);
+  expect(mockUseIOSBootRecoveryMainUILayout).toHaveBeenLastCalledWith({
+    source: 'TradingViewNativeFullscreenPage',
+    enabled: true,
+    canReport: true,
+  });
+
+  // Closing/exiting fullscreen: disables tracking and revokes readiness.
+  host.rerender(
+    <TradingViewNativePresentation isFullscreen={false}>
+      <Chart label="chart" />
+    </TradingViewNativePresentation>,
+  );
+  expect(mockUseIOSBootRecoveryMainUILayout).toHaveBeenLastCalledWith({
+    source: 'TradingViewNativeFullscreenPage',
+    enabled: false,
+    canReport: false,
+  });
+});

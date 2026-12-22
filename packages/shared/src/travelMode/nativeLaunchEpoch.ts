@@ -20,6 +20,10 @@ export async function prepareTravelModeRuntimeRestart(
   throw new OneKeyLocalError('Unknown error');
 }
 
+export async function clearPendingTravelModeLaunchEpochForRecovery(): Promise<boolean> {
+  throw new OneKeyLocalError('Unknown error');
+}
+
 export async function forceDisableTravelModeForRecovery(): Promise<boolean> {
   throw new OneKeyLocalError('Unknown error');
 }

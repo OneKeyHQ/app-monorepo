@@ -27,8 +27,9 @@ interface ITravelModeLaunchEpochNativeModule {
     runtime: ITravelModeNativeRuntime,
     profile: ITravelModeLaunchProfile,
   ): Promise<ITravelModeLaunchStatus>;
+  clearPendingForRecovery?: () => Promise<boolean>;
   getLaunchStatus(epoch: number): Promise<ITravelModeLaunchStatus>;
-  forceDisableForRecovery(): Promise<boolean>;
+  forceDisableForRecovery?: () => Promise<boolean>;
   prepareRestart(profile: ITravelModeLaunchProfile): Promise<number>;
 }
 
@@ -133,8 +134,22 @@ export async function prepareTravelModeRuntimeRestart(
   return epoch;
 }
 
+// Clears only pending launch-epoch metadata on both iOS and Android without
+// mutating the persisted Travel Mode control record, icon, or splash screen.
+// Fails closed if an older native binary lacks `clearPendingForRecovery`
+// instead of calling the legacy `forceDisableForRecovery` bridge method.
+export async function clearPendingTravelModeLaunchEpochForRecovery(): Promise<boolean> {
+  const nativeModule = getNativeModule();
+  if (typeof nativeModule.clearPendingForRecovery !== 'function') {
+    throw new OneKeyLocalError('Unknown error');
+  }
+  return nativeModule.clearPendingForRecovery();
+}
+
+// Legacy JS export kept as a safe alias; always routes through the safe
+// `clearPendingForRecovery` capability and never invokes legacy force-disable.
 export async function forceDisableTravelModeForRecovery(): Promise<boolean> {
-  return getNativeModule().forceDisableForRecovery();
+  return clearPendingTravelModeLaunchEpochForRecovery();
 }
 
 export async function acknowledgeTravelModeRuntimeLaunch({

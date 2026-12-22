@@ -29,6 +29,8 @@ export type INativeStorageBootstrapErrorScreenProps = {
   bootstrapFailureStage?: IBootstrapFailureStage;
   recoveryTarget?: INativeStorageMigrationRecoveryTarget;
   testSessionId?: string;
+  bootstrapRetryInProgress?: boolean;
+  recoveryRestartInProgress?: boolean;
   storageRepairInProgress: boolean;
   storageRepairCompleted: boolean;
   storageEmergencyModeEnabled?: boolean;
@@ -87,6 +89,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   restartText: { color: '#fff', fontWeight: '600' },
+  disabledButton: { opacity: 0.5 },
 });
 
 const subscribeLocale = (listener: () => void) =>
@@ -99,6 +102,8 @@ export function NativeStorageBootstrapErrorScreen({
   bootstrapFailureStage,
   recoveryTarget,
   testSessionId,
+  bootstrapRetryInProgress = false,
+  recoveryRestartInProgress = false,
   storageRepairInProgress,
   storageRepairCompleted,
   storageEmergencyModeEnabled,
@@ -127,9 +132,32 @@ export function NativeStorageBootstrapErrorScreen({
     Boolean(recoveryTarget) && repairConfirmationTarget === recoveryTarget;
   const isRepairCompleted =
     recoveryTarget === 'appStorage' && storageRepairCompleted;
+  const isRetryOrRepairDisabled =
+    bootstrapRetryInProgress || recoveryRestartInProgress;
+  const isRestartDisabled = recoveryRestartInProgress;
+  const isBackDisabled = storageRepairInProgress || recoveryRestartInProgress;
+  const retryOrRepairBusyProps = {
+    disabled: isRetryOrRepairDisabled,
+    accessibilityState: { disabled: isRetryOrRepairDisabled },
+  };
+  const retryOrRepairDisabledStyle = isRetryOrRepairDisabled
+    ? styles.disabledButton
+    : undefined;
+  const restartBusyProps = {
+    disabled: isRestartDisabled,
+    accessibilityState: { disabled: isRestartDisabled },
+  };
+  const restartDisabledStyle = isRestartDisabled
+    ? styles.disabledButton
+    : undefined;
+  const backBusyProps = {
+    disabled: isBackDisabled,
+    accessibilityState: { disabled: isBackDisabled },
+  };
+  const backDisabledStyle = isBackDisabled ? styles.disabledButton : undefined;
   const canGoBack = hasAppComponent && !isRepairCompleted && !isEmergency;
   const handleBack = useCallback(() => {
-    if (storageRepairInProgress || !canGoBack) return;
+    if (isBackDisabled || !canGoBack) return;
     if (confirmEmergency) {
       setConfirmEmergency(false);
     } else if (repairConfirmationTarget) {
@@ -140,9 +168,9 @@ export function NativeStorageBootstrapErrorScreen({
   }, [
     canGoBack,
     confirmEmergency,
+    isBackDisabled,
     onBack,
     repairConfirmationTarget,
-    storageRepairInProgress,
   ]);
   // RN Modal routes Android's button and system back gesture here. Full-screen
   // presentation disables iOS swipe dismissal, so it cannot bypass this guard.
@@ -185,8 +213,9 @@ export function NativeStorageBootstrapErrorScreen({
     recoveryAction = (
       <Pressable
         accessibilityRole="button"
+        {...retryOrRepairBusyProps}
         onPress={() => void startStorageRepair('appStorage', 'close')}
-        style={styles.retryButton}
+        style={[styles.retryButton, retryOrRepairDisabledStyle]}
         testID="native-storage-emergency-close"
       >
         <Text style={styles.retryText}>Use current data (restart)</Text>
@@ -206,19 +235,21 @@ export function NativeStorageBootstrapErrorScreen({
         </Text>
         <Pressable
           accessibilityRole="button"
+          {...retryOrRepairBusyProps}
           onPress={() => {
             setConfirmEmergency(false);
             void startStorageRepair('appStorage', 'emergency');
           }}
-          style={styles.retryButton}
+          style={[styles.retryButton, retryOrRepairDisabledStyle]}
           testID="native-storage-emergency-confirm"
         >
           <Text style={styles.retryText}>Confirm emergency continuation</Text>
         </Pressable>
         <Pressable
           accessibilityRole="button"
+          {...retryOrRepairBusyProps}
           onPress={() => setConfirmEmergency(false)}
-          style={styles.restartButton}
+          style={[styles.restartButton, retryOrRepairDisabledStyle]}
           testID="native-storage-emergency-cancel"
         >
           <Text style={styles.restartText}>
@@ -231,8 +262,9 @@ export function NativeStorageBootstrapErrorScreen({
     recoveryAction = (
       <Pressable
         accessibilityRole="button"
+        {...retryOrRepairBusyProps}
         onPress={() => void startStorageRepair(recoveryTarget, 'close')}
-        style={styles.retryButton}
+        style={[styles.retryButton, retryOrRepairDisabledStyle]}
         testID="native-storage-repair-close"
       >
         <Text style={styles.retryText}>
@@ -244,13 +276,14 @@ export function NativeStorageBootstrapErrorScreen({
     recoveryAction = (
       <Pressable
         accessibilityRole="button"
+        {...restartBusyProps}
         onPress={() =>
           void restartAfterBootstrapFailure({
             failureStage: 'runtime-launch',
             reason: 'travel-mode.runtime-launch.restart',
           })
         }
-        style={styles.retryButton}
+        style={[styles.retryButton, restartDisabledStyle]}
         testID="travel-mode-runtime-launch-retry"
       >
         <Text style={styles.retryText}>Retry and restart</Text>
@@ -261,8 +294,9 @@ export function NativeStorageBootstrapErrorScreen({
       <>
         <Pressable
           accessibilityRole="button"
+          {...retryOrRepairBusyProps}
           onPress={() => void retryBootstrapAfterFailure()}
-          style={styles.retryButton}
+          style={[styles.retryButton, retryOrRepairDisabledStyle]}
           testID="native-storage-migration-retry"
         >
           <Text style={styles.retryText}>
@@ -271,13 +305,14 @@ export function NativeStorageBootstrapErrorScreen({
         </Pressable>
         <Pressable
           accessibilityRole="button"
+          {...restartBusyProps}
           onPress={() =>
             void restartAfterBootstrapFailure({
               failureStage: bootstrapFailureStage ?? 'storage',
               reason: 'storage.bootstrap.restart',
             })
           }
-          style={styles.restartButton}
+          style={[styles.restartButton, restartDisabledStyle]}
           testID="native-storage-bootstrap-restart-app"
         >
           <Text style={styles.restartText}>Restart App</Text>
@@ -290,6 +325,7 @@ export function NativeStorageBootstrapErrorScreen({
         <Text style={styles.message}>{repairConfirmationMessage}</Text>
         <Pressable
           accessibilityRole="button"
+          {...retryOrRepairBusyProps}
           onPress={() => {
             setRepairConfirmationTarget(undefined);
             void startStorageRepair(
@@ -298,7 +334,7 @@ export function NativeStorageBootstrapErrorScreen({
               true,
             );
           }}
-          style={styles.retryButton}
+          style={[styles.retryButton, retryOrRepairDisabledStyle]}
           testID="native-storage-migration-repair-confirm"
         >
           <Text style={styles.retryText}>
@@ -309,8 +345,9 @@ export function NativeStorageBootstrapErrorScreen({
         </Pressable>
         <Pressable
           accessibilityRole="button"
+          {...retryOrRepairBusyProps}
           onPress={() => setRepairConfirmationTarget(undefined)}
-          style={styles.retryButton}
+          style={[styles.retryButton, retryOrRepairDisabledStyle]}
           testID="native-storage-migration-repair-cancel"
         >
           <Text style={styles.retryText}>
@@ -329,8 +366,9 @@ export function NativeStorageBootstrapErrorScreen({
         {requiresForce && testSessionId ? (
           <Pressable
             accessibilityRole="button"
+            {...retryOrRepairBusyProps}
             onPress={() => setRepairConfirmationTarget(recoveryTarget)}
-            style={styles.retryButton}
+            style={[styles.retryButton, retryOrRepairDisabledStyle]}
             testID="native-storage-repair-complete"
           >
             <Text style={styles.retryText}>Force completion</Text>
@@ -338,8 +376,9 @@ export function NativeStorageBootstrapErrorScreen({
         ) : null}
         <Pressable
           accessibilityRole="button"
+          {...retryOrRepairBusyProps}
           onPress={() => void startStorageRepair(recoveryTarget)}
-          style={styles.restartButton}
+          style={[styles.restartButton, retryOrRepairDisabledStyle]}
           testID="native-storage-repair-retry"
         >
           <Text style={styles.restartText}>Try repair again</Text>
@@ -350,8 +389,9 @@ export function NativeStorageBootstrapErrorScreen({
     recoveryAction = (
       <Pressable
         accessibilityRole="button"
+        {...retryOrRepairBusyProps}
         onPress={() => setRepairConfirmationTarget(recoveryTarget)}
-        style={styles.retryButton}
+        style={[styles.retryButton, retryOrRepairDisabledStyle]}
         testID="native-storage-migration-repair"
       >
         <Text style={styles.retryText}>Rebuild local storage</Text>
@@ -361,8 +401,9 @@ export function NativeStorageBootstrapErrorScreen({
     recoveryAction = (
       <Pressable
         accessibilityRole="button"
+        {...retryOrRepairBusyProps}
         onPress={() => void startStorageRepair(recoveryTarget)}
-        style={styles.retryButton}
+        style={[styles.retryButton, retryOrRepairDisabledStyle]}
         testID="native-storage-migration-repair-attempt"
       >
         <Text style={styles.retryText}>Try repair</Text>
@@ -412,8 +453,9 @@ export function NativeStorageBootstrapErrorScreen({
       (storageRepairSummary || storageRepairError) ? (
         <Pressable
           accessibilityRole="button"
+          {...retryOrRepairBusyProps}
           onPress={() => setConfirmEmergency(true)}
-          style={styles.restartButton}
+          style={[styles.restartButton, retryOrRepairDisabledStyle]}
           testID="native-storage-emergency-open"
         >
           <Text style={styles.restartText}>
@@ -429,8 +471,9 @@ export function NativeStorageBootstrapErrorScreen({
       (storageRepairSummary || storageRepairError) ? (
         <Pressable
           accessibilityRole="button"
+          {...retryOrRepairBusyProps}
           onPress={() => void startStorageRepair(recoveryTarget, 'restart')}
-          style={styles.restartButton}
+          style={[styles.restartButton, retryOrRepairDisabledStyle]}
           testID="native-storage-repair-restart"
         >
           <Text style={styles.restartText}>Restart App</Text>
@@ -442,8 +485,9 @@ export function NativeStorageBootstrapErrorScreen({
       !isRepairCompleted ? (
         <Pressable
           accessibilityRole="button"
+          {...retryOrRepairBusyProps}
           onPress={() => void releaseStorageRecoveryTestFault()}
-          style={styles.restartButton}
+          style={[styles.restartButton, retryOrRepairDisabledStyle]}
           testID="native-storage-recovery-test-release-fault"
         >
           <Text style={styles.restartText}>Clear simulated fault</Text>
@@ -452,10 +496,9 @@ export function NativeStorageBootstrapErrorScreen({
       {hasAppComponent && !isRepairCompleted && !isEmergency ? (
         <Pressable
           accessibilityRole="button"
-          style={styles.restartButton}
+          {...backBusyProps}
+          style={[styles.restartButton, backDisabledStyle]}
           testID="native-storage-repair-back"
-          disabled={storageRepairInProgress}
-          accessibilityState={{ disabled: storageRepairInProgress }}
           onPress={handleBack}
         >
           <Text style={styles.restartText}>
