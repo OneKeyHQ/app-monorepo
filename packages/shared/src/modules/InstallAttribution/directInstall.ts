@@ -5,35 +5,43 @@ import appStorage from '../../storage/appStorage';
 import { travelModeManager } from '../../travelMode';
 import stringUtils from '../../utils/stringUtils';
 
-import {
-  DIRECT_INSTALL_ATTRIBUTION_SOURCE,
-  DIRECT_INSTALL_UTM_MEDIUM,
-  DIRECT_INSTALL_UTM_SOURCE,
-  MAX_DIRECT_INSTALL_AGE_MS,
-  MAX_DIRECT_INSTALL_CLOCK_SKEW_MS,
-  buildDirectInstallEventParams,
-  createPendingDirectInstallRecord,
-  isWithinDirectInstallWindow,
-  parseDirectInstallRecord,
-} from './directInstallState';
-
 import type {
-  IDirectInstallAttributionRecord,
+  IDirectInstallAttributionParams,
   IDirectInstallChannel,
-  IDirectInstallPendingRecord,
-} from './directInstallState';
-import type { IDirectInstallAttributionParams } from '../../logger/scopes/app/scenes/install';
+} from '../../logger/scopes/app/scenes/install';
 
-export {
-  DIRECT_INSTALL_ATTRIBUTION_SOURCE,
-  DIRECT_INSTALL_UTM_MEDIUM,
-  DIRECT_INSTALL_UTM_SOURCE,
-  MAX_DIRECT_INSTALL_AGE_MS,
-  MAX_DIRECT_INSTALL_CLOCK_SKEW_MS,
-};
-export type { IDirectInstallAttributionRecord };
+export type { IDirectInstallChannel };
 
 export const DIRECT_INSTALL_STORAGE_KEY = 'install_attr_direct_v1';
+export const MAX_DIRECT_INSTALL_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+export const MAX_DIRECT_INSTALL_CLOCK_SKEW_MS = 60 * 60 * 1000;
+export const DIRECT_INSTALL_UTM_SOURCE = 'official_website';
+export const DIRECT_INSTALL_UTM_MEDIUM = 'direct_download';
+export const DIRECT_INSTALL_ATTRIBUTION_SOURCE =
+  'direct_install_inferred' as const;
+
+const DIRECT_INSTALL_CHANNELS: ReadonlySet<IDirectInstallChannel> = new Set([
+  'win',
+  'macosARM',
+  'macosX86',
+  'apk',
+]);
+
+export type IDirectInstallPendingRecord = {
+  schemaVersion: 1;
+  status: 'pending';
+  channel: IDirectInstallChannel;
+  installedAt: number;
+  insertId: string;
+};
+
+export type IDirectInstallAttributionRecord =
+  | IDirectInstallPendingRecord
+  | {
+      schemaVersion: 1;
+      status: 'reported' | 'skipped';
+      channel: IDirectInstallChannel;
+    };
 
 export type IDirectInstallFreshEvaluation =
   | { eligible: true; installedAt: number }
@@ -42,89 +50,96 @@ export type IDirectInstallFreshEvaluation =
 export interface IDirectInstallAttributionSource {
   channel: IDirectInstallChannel;
   evaluateFreshInstall: () => Promise<IDirectInstallFreshEvaluation>;
-  hasPostResetSuppression: () => Promise<boolean>;
+  hasPostResetSuppression?: () => Promise<boolean>;
   now?: () => number;
   generateId?: () => string;
   isMasked?: () => boolean;
   sendReport?: (params: IDirectInstallAttributionParams) => Promise<void>;
 }
 
-type IDirectChannelEnv = Pick<
-  typeof platformEnv,
-  | 'appChannel'
-  | 'isDesktopMac'
-  | 'isDesktopMacArm64'
-  | 'isDesktopStore'
-  | 'isDesktopWin'
-  | 'isDesktopWinMsStore'
-  | 'isE2E'
-  | 'isMas'
-  | 'isNativeAndroid'
-  | 'isNativeAndroidGooglePlay'
-  | 'isNativeAndroidHuawei'
-  | 'isNativeMainThread'
->;
+let inFlightTask: Promise<void> | undefined;
+let queuedSource: IDirectInstallAttributionSource | undefined;
+let queuedPendingOnly = true;
 
-let inFlightTask: { promise: Promise<void>; pendingOnly: boolean } | undefined;
-
-/**
- * Resolves whether the current runtime belongs to one of the four supported
- * non-store official direct distribution channels:
- * - desktop non-store Windows (`win`)
- * - desktop non-MAS macOS (`macosARM` / `macosX86`)
- * - Android direct APK on main thread (`apk`)
- *
- * Returns `undefined` for all store builds, Linux, iOS, web, extension,
- * mobile background threads, and E2E runs.
- */
-export function resolveDirectInstallChannel(
-  env: Partial<IDirectChannelEnv> = platformEnv,
+export function getDirectInstallChannel(
+  env: Partial<
+    Pick<
+      typeof platformEnv,
+      'appChannel' | 'isE2E' | 'isNative' | 'isNativeMainThread'
+    >
+  > = platformEnv,
 ): IDirectInstallChannel | undefined {
-  if (env.isE2E) {
+  if (env.isE2E || (env.isNative && !env.isNativeMainThread)) {
     return undefined;
   }
-
-  let resolved: IDirectInstallChannel | undefined;
-  if ((env.isDesktopWin || env.isDesktopMac) && !env.isDesktopStore) {
-    if (env.isDesktopWin && !env.isDesktopWinMsStore) {
-      resolved = 'win';
-    } else if (env.isDesktopMac && !env.isMas) {
-      resolved = env.isDesktopMacArm64 ? 'macosARM' : 'macosX86';
-    }
-  } else if (
-    env.isNativeAndroid &&
-    !env.isNativeAndroidGooglePlay &&
-    !env.isNativeAndroidHuawei &&
-    env.isNativeMainThread
+  const { appChannel } = env;
+  if (
+    appChannel &&
+    DIRECT_INSTALL_CHANNELS.has(appChannel as IDirectInstallChannel)
   ) {
-    resolved = 'apk';
+    return appChannel as IDirectInstallChannel;
   }
+  return undefined;
+}
 
-  if (!resolved) {
-    return undefined;
+export function isWithinDirectInstallWindow(
+  installedAt: number,
+  now: number,
+): boolean {
+  return (
+    Number.isFinite(installedAt) &&
+    installedAt > 0 &&
+    now - installedAt <= MAX_DIRECT_INSTALL_AGE_MS &&
+    installedAt - now <= MAX_DIRECT_INSTALL_CLOCK_SKEW_MS
+  );
+}
+
+function parseRecord(raw: string): IDirectInstallAttributionRecord | 'invalid' {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return 'invalid';
   }
-  if (env.appChannel && env.appChannel !== resolved) {
-    return undefined;
+  if (!parsed || typeof parsed !== 'object') {
+    return 'invalid';
   }
-  return resolved;
+  const obj = parsed as Record<string, unknown>;
+  if (
+    obj.schemaVersion !== 1 ||
+    typeof obj.channel !== 'string' ||
+    !DIRECT_INSTALL_CHANNELS.has(obj.channel as IDirectInstallChannel)
+  ) {
+    return 'invalid';
+  }
+  const channel = obj.channel as IDirectInstallChannel;
+  if (obj.status === 'reported' || obj.status === 'skipped') {
+    return { schemaVersion: 1, status: obj.status, channel };
+  }
+  if (
+    obj.status === 'pending' &&
+    typeof obj.installedAt === 'number' &&
+    Number.isFinite(obj.installedAt) &&
+    obj.installedAt > 0 &&
+    typeof obj.insertId === 'string' &&
+    obj.insertId.length > 0 &&
+    obj.insertId.length <= 128
+  ) {
+    return {
+      schemaVersion: 1,
+      status: 'pending',
+      channel,
+      installedAt: obj.installedAt,
+      insertId: obj.insertId,
+    };
+  }
+  return 'invalid';
 }
 
 async function writeRecord(
   record: IDirectInstallAttributionRecord,
 ): Promise<void> {
   await appStorage.setItem(DIRECT_INSTALL_STORAGE_KEY, JSON.stringify(record));
-}
-
-export async function sendDirectInstallAttributionEvent(
-  record: Pick<
-    IDirectInstallPendingRecord,
-    'channel' | 'installedAt' | 'insertId'
-  >,
-): Promise<void> {
-  await analytics.whenInitialized();
-  await defaultLogger.app.install.reportDirectInstallAttribution(
-    buildDirectInstallEventParams(record),
-  );
 }
 
 async function defaultSendReport(
@@ -138,12 +153,32 @@ async function deliverPendingRecord(
   record: IDirectInstallPendingRecord,
   sendReport: (params: IDirectInstallAttributionParams) => Promise<void>,
 ): Promise<void> {
-  await sendReport(buildDirectInstallEventParams(record));
+  await sendReport({
+    utmSource: DIRECT_INSTALL_UTM_SOURCE,
+    utmMedium: DIRECT_INSTALL_UTM_MEDIUM,
+    attributionSource: DIRECT_INSTALL_ATTRIBUTION_SOURCE,
+    installChannel: record.channel,
+    $insertId: record.insertId,
+    $timestamp: record.installedAt,
+  });
   await writeRecord({
     schemaVersion: 1,
     status: 'reported',
     channel: record.channel,
   });
+}
+
+async function checkPostResetSuppression(
+  source: IDirectInstallAttributionSource,
+): Promise<'suppressed' | 'clear' | 'error'> {
+  if (!source.hasPostResetSuppression) {
+    return 'clear';
+  }
+  try {
+    return (await source.hasPostResetSuppression()) ? 'suppressed' : 'clear';
+  } catch {
+    return 'error';
+  }
 }
 
 async function runDirectInstallAttribution(
@@ -161,13 +196,18 @@ async function runDirectInstallAttribution(
   const raw = await appStorage.getItem(DIRECT_INSTALL_STORAGE_KEY);
 
   if (raw !== null && raw !== undefined) {
-    const existing = parseDirectInstallRecord(raw, {
-      requireChannelOnSettled: true,
-    });
+    const existing = parseRecord(raw);
     if (existing === 'invalid' || existing.status !== 'pending') {
       return;
     }
-    if (!isWithinDirectInstallWindow(existing.installedAt, now)) {
+    const suppression = await checkPostResetSuppression(source);
+    if (suppression === 'error') {
+      return;
+    }
+    if (
+      suppression === 'suppressed' ||
+      !isWithinDirectInstallWindow(existing.installedAt, now)
+    ) {
       await writeRecord({
         schemaVersion: 1,
         status: 'skipped',
@@ -183,13 +223,11 @@ async function runDirectInstallAttribution(
     return;
   }
 
-  let suppressedAfterReset: boolean;
-  try {
-    suppressedAfterReset = await source.hasPostResetSuppression();
-  } catch {
+  const suppression = await checkPostResetSuppression(source);
+  if (suppression === 'error') {
     return;
   }
-  if (suppressedAfterReset) {
+  if (suppression === 'suppressed') {
     await writeRecord({
       schemaVersion: 1,
       status: 'skipped',
@@ -218,70 +256,81 @@ async function runDirectInstallAttribution(
   }
 
   const generateId = source.generateId ?? (() => stringUtils.generateUUID());
-  const pendingRecord = createPendingDirectInstallRecord({
+  const pendingRecord: IDirectInstallPendingRecord = {
+    schemaVersion: 1,
+    status: 'pending',
     channel: source.channel,
     installedAt: evaluation.installedAt,
-    id: generateId(),
-  });
+    insertId: `direct_install:${generateId()}`,
+  };
 
-  // Persist durable pending state BEFORE sending so retries across restarts or
-  // foreground transitions reuse the exact same `$insertId` and `$timestamp`
-  // even after one-shot first-launch signals flip to false.
+  // Persist pending state BEFORE sending so offline retries reuse the exact
+  // same $insertId and $timestamp after one-shot first-launch signals clear.
   await writeRecord(pendingRecord);
   await deliverPendingRecord(pendingRecord, sendReport);
 }
 
-/**
- * Evaluates and reports official direct install attribution once per genuine
- * fresh installation, or retries an existing durable `pending` record.
- */
+function scheduleDirectInstallAttribution(
+  source: IDirectInstallAttributionSource,
+  pendingOnly: boolean,
+): Promise<void> {
+  if (inFlightTask) {
+    queuedSource = source;
+    queuedPendingOnly = queuedPendingOnly && pendingOnly;
+    return inFlightTask;
+  }
+  const run = async () => {
+    let nextSource: IDirectInstallAttributionSource | undefined = source;
+    let nextPendingOnly = pendingOnly;
+    while (nextSource) {
+      const currentSource = nextSource;
+      const currentPendingOnly = nextPendingOnly;
+      nextSource = undefined;
+      nextPendingOnly = true;
+      try {
+        await runDirectInstallAttribution(currentSource, {
+          pendingOnly: currentPendingOnly,
+        });
+      } catch (error) {
+        if (!queuedSource) {
+          throw error;
+        }
+      }
+      if (queuedSource) {
+        nextSource = queuedSource;
+        nextPendingOnly = queuedPendingOnly;
+        queuedSource = undefined;
+        queuedPendingOnly = true;
+      }
+    }
+  };
+  inFlightTask = run().finally(() => {
+    inFlightTask = undefined;
+    queuedSource = undefined;
+    queuedPendingOnly = true;
+  });
+  return inFlightTask;
+}
+
 export function reportDirectInstallAttribution(
   source: IDirectInstallAttributionSource,
 ): Promise<void> {
-  if (inFlightTask?.pendingOnly) {
-    return inFlightTask.promise
-      .catch(() => undefined)
-      .then(() => reportDirectInstallAttribution(source));
-  }
-  if (!inFlightTask) {
-    const promise = runDirectInstallAttribution(source, {
-      pendingOnly: false,
-    }).finally(() => {
-      inFlightTask = undefined;
-    });
-    inFlightTask = { promise, pendingOnly: false };
-  }
-  return inFlightTask.promise;
+  return scheduleDirectInstallAttribution(source, false);
 }
 
-/**
- * Retries a durable `pending` direct install attribution record (for example
- * when returning to foreground after an offline first launch). Never initiates
- * a fresh-install evaluation when no pending record exists.
- */
 export function retryPendingDirectInstallAttribution(
   source: IDirectInstallAttributionSource,
 ): Promise<void> {
-  if (!inFlightTask) {
-    const promise = runDirectInstallAttribution(source, {
-      pendingOnly: true,
-    }).finally(() => {
-      inFlightTask = undefined;
-    });
-    inFlightTask = { promise, pendingOnly: true };
-  }
-  return inFlightTask.promise;
+  return scheduleDirectInstallAttribution(source, true);
 }
 
 /**
  * Evaluates Android direct APK fresh-install proof using:
- * 1. Installer package guard (rejects Google Play & Huawei AppGallery installers)
- * 2. Builtin-bundle proof (rejects active OTA bundles or bundle-version mismatch,
- *    closing both OTA upgrades and pre-feature Android Reset App followed by OTA)
- * 3. Residual `.onekey_first_launch_reset` marker guard (catches same-process
- *    reloads or interrupted restarts before `Application.onCreate()` runs)
- * 4. Native `isFirstLaunch()` (fails closed on legacy native shells lacking the API)
- * 5. `firstInstallTime === lastUpdateTime` from PackageManager (`expo-application`)
+ * 1. Installer package guard (rejects Google Play & Huawei AppGallery)
+ * 2. Builtin-bundle proof (rejects active OTA bundles or version mismatch)
+ * 3. Residual `.onekey_first_launch_reset` marker guard
+ * 4. Native `isFirstLaunch()` (fails closed on legacy shells lacking the API)
+ * 5. `firstInstallTime === lastUpdateTime` from PackageManager
  */
 export async function evaluateAndroidApkDirectFreshInstall({
   getInstallationTime,
@@ -332,20 +381,13 @@ export async function evaluateAndroidApkDirectFreshInstall({
   }
   const normalizedBuiltinVersion = builtinBundleVersion.trim();
   const normalizedCurrentVersion = (currentBundleVersion ?? '').trim();
+  const hasConcreteBuiltinVersion =
+    Boolean(normalizedBuiltinVersion) && normalizedBuiltinVersion !== '0';
   if (
-    !isDev &&
-    (!normalizedBuiltinVersion ||
-      normalizedBuiltinVersion === '0' ||
-      !normalizedCurrentVersion ||
+    (!isDev && (!hasConcreteBuiltinVersion || !normalizedCurrentVersion)) ||
+    (hasConcreteBuiltinVersion &&
+      normalizedCurrentVersion &&
       normalizedCurrentVersion !== normalizedBuiltinVersion)
-  ) {
-    return { eligible: false };
-  }
-  if (
-    normalizedBuiltinVersion &&
-    normalizedBuiltinVersion !== '0' &&
-    normalizedCurrentVersion &&
-    normalizedCurrentVersion !== normalizedBuiltinVersion
   ) {
     return { eligible: false };
   }

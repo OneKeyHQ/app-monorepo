@@ -20,11 +20,6 @@ export const desktopApiPublicMethods: Readonly<
     'revenueCatSetAttributes',
     'revenueCatSupportsVerifiedIdentity',
   ]),
-  'installAttribution': Object.freeze([
-    'getPendingAttribution',
-    'markAttributionDelivered',
-    'markReset',
-  ]),
   'system': Object.freeze([
     'changeLanguage',
     'changeTheme',
@@ -40,6 +35,7 @@ export const desktopApiPublicMethods: Readonly<
     'getPerfMemoryUsage',
     'getSystemInfo',
     'installOneKeyUdevRules',
+    'isFirstLaunch',
     'openAppStoreSubscriptions',
     'openLoggerFile',
     'openPreferences',

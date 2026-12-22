@@ -5,6 +5,7 @@ const mockPlatformEnv = {
   bundleVersion: '9197881',
   isDev: false,
   isE2E: false,
+  isNative: true,
   isNativeAndroid: true,
   isNativeAndroidGooglePlay: true,
   isNativeAndroidHuawei: false,
@@ -141,6 +142,7 @@ describe('Android install attribution startup', () => {
       bundleVersion: '9197881',
       isDev: false,
       isE2E: false,
+      isNative: true,
       isNativeAndroid: true,
       isNativeAndroidGooglePlay: true,
       isNativeAndroidHuawei: false,
@@ -188,7 +190,7 @@ describe('Android install attribution startup', () => {
 
     const source = mockReportDirect.mock.calls[0][0];
     expect(source.channel).toBe('apk');
-    await expect(source.hasPostResetSuppression()).resolves.toBe(false);
+    await expect(source.hasPostResetSuppression?.()).resolves.toBe(false);
     expect(mockHasPostResetSuppression).toHaveBeenCalledTimes(1);
     await expect(source.evaluateFreshInstall()).resolves.toEqual({
       eligible: true,

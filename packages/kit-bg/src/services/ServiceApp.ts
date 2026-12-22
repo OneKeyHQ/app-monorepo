@@ -436,14 +436,6 @@ class ServiceApp extends ServiceBase {
     if (!platformEnv.isNative) {
       if (platformEnv.isRuntimeBrowser) {
         await runCleanup('browserStorage', async () => {
-          await this.markInstallAttributionSuppressedForReset();
-          if (platformEnv.isDesktop) {
-            try {
-              await globalThis.desktopApiProxy?.installAttribution?.markReset?.();
-            } catch {
-              // Best-effort: older Main binaries lack installAttribution IPC.
-            }
-          }
           globalThis.localStorage.clear();
           await resetFirstLaunchState();
         });
@@ -1363,7 +1355,9 @@ class ServiceApp extends ServiceBase {
   }
 
   private async finishAppReset(log: IResetStageLogger) {
-    await this.markInstallAttributionSuppressedForReset();
+    if (platformEnv.isNative) {
+      await this.markInstallAttributionSuppressedForReset();
+    }
     await this.runResetStage(log, 'clearResetMarker', () =>
       writeAppResetMarker(),
     );
@@ -1937,12 +1931,6 @@ class ServiceApp extends ServiceBase {
   async getLaunchTimesLastReset() {
     const v = await simpleDb.appStatus.getRawData();
     return v?.launchTimesLastReset ?? 0;
-  }
-
-  @backgroundMethod()
-  async getLaunchTimes() {
-    const v = await simpleDb.appStatus.getRawData();
-    return v?.launchTimes ?? 0;
   }
 
   @backgroundMethod()

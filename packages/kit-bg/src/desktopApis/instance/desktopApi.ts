@@ -18,7 +18,6 @@ import type DesktopApiCloudKit from '../DesktopApiCloudKit';
 import type DesktopApiDev from '../DesktopApiDev';
 import type DesktopApiFirmwareArtifact from '../DesktopApiFirmwareArtifact';
 import type DesktopApiInAppPurchase from '../DesktopApiInAppPurchase';
-import type DesktopApiInstallAttribution from '../DesktopApiInstallAttribution';
 import type DesktopApiKeychain from '../DesktopApiKeychain';
 import type DesktopApiNotification from '../DesktopApiNotification';
 import type DesktopApiOAuthLocalServer from '../DesktopApiOAuthLocalServer';
@@ -65,14 +64,6 @@ class DesktopApi implements IDesktopApi {
     return this.getOrCreateModule('inAppPurchase', () =>
       this.createModule(
         require('../DesktopApiInAppPurchase') as typeof import('../DesktopApiInAppPurchase'),
-      ),
-    );
-  }
-
-  get installAttribution(): DesktopApiInstallAttribution {
-    return this.getOrCreateModule('installAttribution', () =>
-      this.createModule(
-        require('../DesktopApiInstallAttribution') as typeof import('../DesktopApiInstallAttribution'),
       ),
     );
   }

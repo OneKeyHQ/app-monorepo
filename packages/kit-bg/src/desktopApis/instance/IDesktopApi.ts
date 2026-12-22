@@ -6,7 +6,6 @@ import type DesktopApiCloudKit from '../DesktopApiCloudKit';
 import type DesktopApiDev from '../DesktopApiDev';
 import type DesktopApiFirmwareArtifact from '../DesktopApiFirmwareArtifact';
 import type DesktopApiInAppPurchase from '../DesktopApiInAppPurchase';
-import type DesktopApiInstallAttribution from '../DesktopApiInstallAttribution';
 import type DesktopApiKeychain from '../DesktopApiKeychain';
 import type DesktopApiNotification from '../DesktopApiNotification';
 import type DesktopApiOAuthLocalServer from '../DesktopApiOAuthLocalServer';
@@ -25,7 +24,6 @@ export interface IDesktopApi {
   dev: DesktopApiDev;
   firmwareArtifact: DesktopApiFirmwareArtifact;
   inAppPurchase: DesktopApiInAppPurchase;
-  installAttribution: DesktopApiInstallAttribution;
   bluetooth: DesktopApiBluetooth;
   appUpdate: DesktopApiAppUpdate;
   bundleUpdate: DesktopApiBundleUpdate;

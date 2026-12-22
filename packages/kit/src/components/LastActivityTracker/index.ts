@@ -104,7 +104,7 @@ const LastActivityTracker = () => {
       return;
     }
     void retryPendingInstallAttribution().catch((error) => {
-      console.warn(
+      defaultLogger.app.install.warnInstallAttribution(
         '[InstallAttribution] Pending attribution retry failed',
         error instanceof Error ? error.message : 'unknown_error',
       );

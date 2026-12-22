@@ -149,7 +149,6 @@ import {
   beginAppResetSummary,
   getAppResetSummaryLog,
   isWalletMigrationBlockedByReset,
-  markInstallAttributionSuppressedAfterReset,
   readAppResetMarker,
   readAppResetPrivacyCleanup,
   saveAppResetSummary,
@@ -3210,64 +3209,5 @@ describe('ServiceApp Binance deposit reset', () => {
 
     // Failed, retried and passed: a stage that passed is not run again.
     expect(eraseForReset).toHaveBeenCalledTimes(2);
-  });
-});
-
-describe('ServiceApp install attribution post-reset suppression', () => {
-  const globals = {
-    indexedDB: new IDBFactory(),
-    IDBRequest,
-    IDBDatabase,
-    IDBObjectStore,
-    IDBTransaction,
-    IDBIndex,
-    IDBCursor,
-  };
-  const descriptors = Object.getOwnPropertyDescriptors(globalThis);
-
-  beforeEach(() => {
-    Object.assign(globalThis, { ...globals, indexedDB: new IDBFactory() });
-  });
-
-  afterEach(() => {
-    jest.restoreAllMocks();
-    for (const key of Object.keys(globals)) {
-      if (descriptors[key]) {
-        Object.defineProperty(globalThis, key, descriptors[key]);
-      } else {
-        Reflect.deleteProperty(globalThis, key);
-      }
-    }
-  });
-
-  it('awaits startupResetCheckPromise and keeps the pure-boolean suppression flag durable', async () => {
-    const service = new ServiceApp({ backgroundApi: {} as never });
-    let releaseStartupCheck!: () => void;
-    (
-      service as unknown as { startupResetCheckPromise?: Promise<void> }
-    ).startupResetCheckPromise = new Promise<void>((resolve) => {
-      releaseStartupCheck = resolve;
-    });
-
-    let settled = false;
-    const checkPromise = service
-      .hasInstallAttributionResetSuppression()
-      .then((value) => {
-        settled = true;
-        return value;
-      });
-
-    await Promise.resolve();
-    expect(settled).toBe(false);
-
-    // Phase-2 cleanup marks suppression before resolving startupResetCheckPromise.
-    await markInstallAttributionSuppressedAfterReset();
-    releaseStartupCheck();
-
-    await expect(checkPromise).resolves.toBe(true);
-    // Durable across repeated checks / interrupted boots until OS clears app data.
-    await expect(service.hasInstallAttributionResetSuppression()).resolves.toBe(
-      true,
-    );
   });
 });

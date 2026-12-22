@@ -80,7 +80,7 @@ async function getDirectApkContext(): Promise<
     import('@onekeyhq/shared/src/modules3rdParty/auto-update'),
     import('@onekeyhq/shared/src/modules3rdParty/react-native-fs'),
   ]);
-  const channel = directInstall.resolveDirectInstallChannel();
+  const channel = directInstall.getDirectInstallChannel();
   if (channel !== 'apk') {
     return undefined;
   }

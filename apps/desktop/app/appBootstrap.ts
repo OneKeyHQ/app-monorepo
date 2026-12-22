@@ -31,13 +31,12 @@ if (harnessOutputFile) {
   if (app?.isPackaged) {
     delete process.env.ELECTRON_IS_DEV;
   }
-  // Probe existing userData migration evidence and lock Main-process install
-  // attribution state synchronously BEFORE `./app` loads store.ts, logger.ts,
-  // or Chromium initializes profile files inside userData.
+  // Probe clean userData and write the non-resettable first-launch marker
+  // synchronously BEFORE `./app` loads store.ts, logger.ts, or Chromium.
   // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { initDesktopInstallAttribution } =
-    require('./libs/installAttribution') as typeof import('./libs/installAttribution');
-  initDesktopInstallAttribution();
+  const { initDesktopFirstLaunch } =
+    require('./libs/firstLaunch') as typeof import('./libs/firstLaunch');
+  initDesktopFirstLaunch();
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   require('./app');
 }
