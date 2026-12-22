@@ -315,6 +315,13 @@ it('hands every touch on the page to the form', () => {
   expect(mockFormTouch).toHaveBeenCalledWith(event);
 });
 
+// OK-70031: the percentages over the iPhone keyboard are children of the page,
+// which took the press to close the keyboard
+it('lets a press through to the form while the keyboard is up', () => {
+  render(<BorrowManagePosition />);
+  expect(mockPageScrollProps?.keyboardShouldPersistTaps).toBe('handled');
+});
+
 it('ends a repayment on the repay done view and leaves with Done', () => {
   mockSheetsPhaseOn = true;
   render(<BorrowManagePosition />);
