@@ -220,6 +220,31 @@ describe('TokenListFooterRows', () => {
     ).toBeNull();
   });
 
+  it('draws the 40px token icon in both layouts', () => {
+    const rows = {
+      lowValue: {
+        tokens: [token('a')],
+        count: 1,
+        showTotal: false,
+        onPress: jest.fn(),
+      },
+      risky: { count: 1, onPress: jest.fn() },
+      addToken: { onPress: jest.fn() },
+    };
+    const iconWidths = () =>
+      ['low-value', 'risky', 'add-token'].map((row) =>
+        screen
+          .getByTestId(`token-list-footer-${row}-btn`)
+          .querySelector('[data-width] > [data-width]')
+          ?.getAttribute('data-width'),
+      );
+    const { rerender } = render(<TokenListFooterRows {...rows} />);
+    expect(iconWidths()).toEqual(['40', '40', '40']);
+
+    rerender(<TokenListFooterRows {...rows} layout="list" />);
+    expect(iconWidths()).toEqual(['40', '40', '40']);
+  });
+
   it('draws a line above each table row but the first, which has one under token rows', () => {
     const rows = {
       lowValue: {
