@@ -1,0 +1,21 @@
+import { BaseScene } from '../../../base/baseScene';
+import { LogToLocal } from '../../../base/decorators';
+
+// Local-only timing of the Market detail chart. Never add @LogToServer() here,
+// and never log which token was opened.
+export class MarketChartScene extends BaseScene {
+  @LogToLocal({ level: 'info' })
+  public detailChartShown(params: {
+    chart: 'candles' | 'line';
+    // From the tap on the token to the first frame with its chart.
+    durationMs: number;
+    // The first time this session that the token shows this chart.
+    isFirstOpen: boolean;
+    // Drawn from data kept from an earlier open, before this open's response.
+    isKeptData: boolean;
+    // The chart's first request was sent with the tap.
+    isRequestedEarly: boolean;
+  }) {
+    return params;
+  }
+}

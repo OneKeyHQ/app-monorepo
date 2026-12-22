@@ -1,0 +1,97 @@
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import type { IMarketTokenKLineResponse } from '@onekeyhq/shared/types/marketV2';
+
+export interface IMarketKLineRequest {
+  interval: string;
+  networkId: string;
+  timeFrom: number;
+  timeTo: number;
+  tokenAddress: string;
+}
+
+// The chart asks for the time it mounts at, a moment after the tap. Candles
+// read this long before are still the latest ones for its first picture.
+const EARLY_REQUEST_MAX_AGE_SECONDS = 10;
+
+// The first request of the chart that is about to open, sent ahead of its
+// page. Only the last one is kept: a newer tap replaces the page to open.
+let earlyRequest:
+  | {
+      request: IMarketKLineRequest;
+      response: Promise<IMarketTokenKLineResponse>;
+    }
+  | undefined;
+
+function canAnswerMarketKLineRequest(
+  early: IMarketKLineRequest,
+  request: IMarketKLineRequest,
+) {
+  const age = request.timeTo - early.timeTo;
+  return (
+    early.tokenAddress === request.tokenAddress &&
+    early.networkId === request.networkId &&
+    early.interval === request.interval &&
+    age >= 0 &&
+    age <= EARLY_REQUEST_MAX_AGE_SECONDS &&
+    Math.abs(request.timeFrom - early.timeFrom) <= EARLY_REQUEST_MAX_AGE_SECONDS
+  );
+}
+
+/**
+ * Sends the request a chart will make when it mounts. Nobody waits for it yet,
+ * so it shows no error: one that fails before the chart asks is forgotten, and
+ * the chart sends its own.
+ */
+export function sendMarketKLineRequestEarly(request: IMarketKLineRequest) {
+  if (
+    earlyRequest &&
+    canAnswerMarketKLineRequest(earlyRequest.request, request)
+  ) {
+    return;
+  }
+  const sent = {
+    request,
+    response: backgroundApiProxy.serviceMarketV2.fetchMarketTokenKline({
+      ...request,
+      autoHandleError: false,
+      autoToast: false,
+    }),
+  };
+  earlyRequest = sent;
+  sent.response.catch(() => {
+    if (earlyRequest === sent) {
+      earlyRequest = undefined;
+    }
+  });
+}
+
+/**
+ * Takes over the matching early request, once, or sends the request. A chart
+ * that took one over handles its failure like that of its own request.
+ */
+export function fetchMarketTokenKLine({
+  autoHandleError,
+  autoToast,
+  ...request
+}: IMarketKLineRequest & {
+  autoHandleError?: boolean;
+  autoToast?: boolean;
+}): Promise<IMarketTokenKLineResponse> {
+  if (
+    earlyRequest &&
+    canAnswerMarketKLineRequest(earlyRequest.request, request)
+  ) {
+    const { response } = earlyRequest;
+    earlyRequest = undefined;
+    return response;
+  }
+  return backgroundApiProxy.serviceMarketV2.fetchMarketTokenKline({
+    ...request,
+    autoHandleError,
+    autoToast,
+  });
+}
+
+export function clearMarketKLineEarlyRequest() {
+  earlyRequest = undefined;
+}

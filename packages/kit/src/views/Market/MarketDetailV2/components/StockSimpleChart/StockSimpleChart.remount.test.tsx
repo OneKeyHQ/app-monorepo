@@ -150,6 +150,39 @@ it('replays a loaded series on remount while a slow refresh is pending', async (
   );
 });
 
+it('reports the first frame with a line, and whether an earlier open loaded it', async () => {
+  jest.useFakeTimers({ now: 1_800_000_600_000 });
+  try {
+    const onChartShown = jest.fn();
+    const chart = (
+      <StockSimpleChartContent
+        {...base}
+        stockId="SHOWN"
+        onChartShown={onChartShown}
+      />
+    );
+    const request = deferred<IMarketTokenChart>();
+    mockFetchPoints.mockReturnValueOnce(request.promise);
+    const first = render(chart);
+    await act(async () => jest.advanceTimersByTimeAsync(400));
+    expect(onChartShown).not.toHaveBeenCalled();
+    await act(async () => request.resolve(points));
+    await act(async () => jest.advanceTimersByTimeAsync(50));
+    expect(onChartShown.mock.calls).toEqual([[{ isKeptData: false }]]);
+    first.unmount();
+
+    await act(async () => jest.advanceTimersByTimeAsync(61_000));
+    mockFetchPoints.mockReturnValueOnce(deferred<IMarketTokenChart>().promise);
+    const second = render(chart);
+    await act(async () => jest.advanceTimersByTimeAsync(50));
+    expect(onChartShown).toHaveBeenCalledTimes(2);
+    expect(onChartShown).toHaveBeenLastCalledWith({ isKeptData: true });
+    second.unmount();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 it.each(['stock', 'range', 'price mode'])(
   'does not replay another %s when remounting',
   async (change) => {

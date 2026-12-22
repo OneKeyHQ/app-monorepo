@@ -93,6 +93,12 @@ jest.mock(
   }),
 );
 
+const mockOpenMarketDetailChart = jest.fn();
+jest.mock(
+  '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/useOpenMarketDetailChart',
+  () => ({ useOpenMarketDetailChart: () => mockOpenMarketDetailChart }),
+);
+
 jest.mock('@onekeyhq/components', () => ({
   getIsInPageTwoColumn: () => false,
   Toast: { error: jest.fn() },
@@ -235,6 +241,54 @@ describe('useToDetailPage', () => {
     });
     expect(Toast.error).toHaveBeenCalledTimes(1);
     expect(globalThis.close).not.toHaveBeenCalled();
+  });
+
+  it('asks for the chart of an ordinary token before its page opens', async () => {
+    platformEnv.isExtensionUiPopup = false;
+    platformEnv.isNative = true;
+    const { result } = renderHook(() =>
+      useToDetailPage({ from: EEnterWay.MarketList }),
+    );
+    await act(async () => {
+      const opening = result.current({
+        networkId: 'evm--1',
+        tokenAddress: '0xtoken',
+        symbol: 'TOKEN',
+      });
+      // In the task of the tap: the page can mount before the next one.
+      expect(mockOpenMarketDetailChart.mock.calls).toEqual([
+        [
+          {
+            isNative: false,
+            networkId: 'evm--1',
+            symbol: 'TOKEN',
+            tokenAddress: '0xtoken',
+          },
+        ],
+      ]);
+      await opening;
+    });
+    expect(mockNavigationPush).toHaveBeenCalledTimes(1);
+    expect(mockOpenMarketDetailChart.mock.invocationCallOrder[0]).toBeLessThan(
+      mockNavigationPush.mock.invocationCallOrder[0],
+    );
+  });
+
+  it.each([
+    ['an asset', { assetId: 'bitcoin', symbol: 'BTC' }],
+    ['a resolved asset', { marketTokenId: 'bitcoin', symbol: 'BTC' }],
+    ['a stock', { stockId: 'AAPL', symbol: 'AAPL' }],
+  ])('does not ask for a token chart for %s', async (_name, item) => {
+    platformEnv.isExtensionUiPopup = false;
+    platformEnv.isNative = true;
+    const { result } = renderHook(() =>
+      useToDetailPage({ from: EEnterWay.MarketList }),
+    );
+    await act(async () => {
+      await result.current({ networkId: 'btc--0', tokenAddress: '', ...item });
+    });
+    expect(mockNavigationPush).toHaveBeenCalledTimes(1);
+    expect(mockOpenMarketDetailChart).not.toHaveBeenCalled();
   });
 
   it.each([true, false])(

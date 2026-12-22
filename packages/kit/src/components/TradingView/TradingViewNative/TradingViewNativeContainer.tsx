@@ -61,6 +61,7 @@ import {
 import { resolveTradingViewNativeIndicatorQuickBarState } from '../TradingViewChartControls/indicatorSelector/nativeIndicatorQuickBarState';
 import { TradingViewNativeIntervalDropdown } from '../TradingViewChartControls/intervalSelector/NativeIntervalDropdown';
 import { TradingViewChartLoadingMask } from '../TradingViewChartLoadingMask';
+import { useOnChartShown } from '../utils/useOnChartShown';
 
 import {
   TRADING_VIEW_NATIVE_COMPACT_PRICE_AXIS_TICK_COUNT,
@@ -396,6 +397,7 @@ const TradingViewNativeContent = memo(
     nativeChartFullscreenHeader,
     isChartSwitchDisabled,
     onChartSwitch,
+    onChartShown,
     onDataStateChange,
     onIntervalChange,
     onIntervalSelect,
@@ -1559,6 +1561,10 @@ const TradingViewNativeContent = memo(
     const showChartLoadingMask =
       isPricePrecisionLoading ||
       (points.length === 0 && dataState.status !== 'error');
+    useOnChartShown(
+      !showChartLoadingMask && points.length > 0 ? dataProviderKey : undefined,
+      () => onChartShown?.({ isKeptData: isShowingRecentChartData }),
+    );
     const priceAxisWidth =
       chartWidth > 0 ? Math.max(chartAreaWidth - chartWidth, 0) : 0;
     const mobileSettingsControl = useMemo(

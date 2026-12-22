@@ -7,6 +7,7 @@ import type { IPageNavigationProp } from '@onekeyhq/components';
 import { Toast, rootNavigationRef, useMedia } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useTokenDetailActions } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
+import { useOpenMarketDetailChart } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/useOpenMarketDetailChart';
 import { prewarmMarketTokenImages } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailImagePreload';
 import { preloadMarketDetailV2Page } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPagePreload';
 import { buildMarketTokenDetailPreview } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPreview';
@@ -98,6 +99,7 @@ export function useToDetailPage(hookOptions?: IUseToDetailPageOptions) {
     useAppNavigation<IPageNavigationProp<ITabMarketParamList>>();
   const { name: currentRouteName } = useRoute();
   const tokenDetailActions = useTokenDetailActions();
+  const openMarketDetailChart = useOpenMarketDetailChart();
   const media = useMedia();
   const preloadLayout =
     media.gtLg && !platformEnv.isNative ? 'desktop' : 'mobile';
@@ -295,6 +297,15 @@ export function useToDetailPage(hookOptions?: IUseToDetailPageOptions) {
       if (navigationPreview) {
         prewarmMarketTokenImages(navigationPreview);
       }
+      // Assets and stocks chart their own data, not the token's.
+      if (!stockId && !marketTokenId) {
+        openMarketDetailChart({
+          isNative: Boolean(resolvedItem.isNative),
+          networkId: resolvedItem.networkId,
+          symbol: resolvedItem.symbol,
+          tokenAddress: navigationPreview?.address ?? resolvedItem.tokenAddress,
+        });
+      }
       // Native keeps its existing eager initialization; other UIs initialize
       // shared preview state only after the destination route takes ownership.
       const routePreview = platformEnv.isNative
@@ -469,6 +480,7 @@ export function useToDetailPage(hookOptions?: IUseToDetailPageOptions) {
       intl,
       navigation,
       buildPreviewTokenDetail,
+      openMarketDetailChart,
       options?.switchToMarketTabFirst,
       options?.from,
       options?.marketTokenCategory,

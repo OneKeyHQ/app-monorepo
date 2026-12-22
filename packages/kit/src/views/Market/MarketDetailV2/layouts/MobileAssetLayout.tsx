@@ -98,6 +98,7 @@ import { useStockPriceSource } from '../hooks/useStockPriceSource';
 import { useMarketTradingViewParams } from '../hooks/useTokenDetail';
 import { useTradingViewSubIndicatorCount } from '../hooks/useTradingViewSubIndicatorCount';
 import { getMarketDetailTradingViewNativeSource } from '../utils/getMarketDetailTradingViewNativeSource';
+import { finishMarketDetailChartOpen } from '../utils/marketDetailChartOpenTiming';
 import {
   resolveMarketDetailFooterMode,
   resolveMarketMobileDetailKind,
@@ -484,6 +485,16 @@ export function MobileLayout({
       !isSimpleChart &&
       priceMode === 'token',
   });
+  const handleChartShown = useCallback(
+    ({ isKeptData }: { isKeptData: boolean }) =>
+      finishMarketDetailChartOpen({
+        chart: isSimpleChart ? 'line' : 'candles',
+        isKeptData,
+        networkId,
+        tokenAddress,
+      }),
+    [isSimpleChart, networkId, tokenAddress],
+  );
   const marketTradingViewParams = useMarketTradingViewParams({
     tokenAddress,
     networkId,
@@ -979,7 +990,10 @@ export function MobileLayout({
             </YStack>
           ) : null}
           {isPriceSourceReady && isSimpleChart ? (
-            <MobileSimpleChart marketAssetId={marketTokenId} />
+            <MobileSimpleChart
+              marketAssetId={marketTokenId}
+              onChartShown={handleChartShown}
+            />
           ) : null}
           {!isPriceSourceReady || isSimpleChart ? null : (
             <Stack h={tradingViewChartHeight} overflow="hidden">
@@ -999,6 +1013,7 @@ export function MobileLayout({
                           : accountMarksContext
                       }
                       onPriceUpdate={handleNativeChartPriceUpdate}
+                      onChartShown={handleChartShown}
                       enablePreviousClose={isStockDetailChart}
                       previousClose={stockPreviousClose}
                       enableNativeChartSettings
@@ -1159,6 +1174,7 @@ export function MobileLayout({
     handleNativeSubIndicatorCountChange,
     intl,
     isChartFullscreen,
+    handleChartShown,
     isPriceSourceReady,
     isSimpleChart,
     isStockDetailChart,

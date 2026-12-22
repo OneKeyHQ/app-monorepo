@@ -2040,6 +2040,50 @@ describe('TradingViewNativeContainer', () => {
     expect(handlePriceUpdate).not.toHaveBeenCalled();
   });
 
+  it('reports the first frame with candles, and whether they are kept ones', () => {
+    jest.useFakeTimers();
+    try {
+      const handleChartShown = jest.fn();
+      const renderChart = () => (
+        <TradingViewNativeContainer
+          source={{
+            kind: 'market',
+            networkId: 'evm--1',
+            tokenAddress: '0xabc',
+            symbol: 'TOKEN',
+            realtime: 'disabled',
+          }}
+          onChartShown={handleChartShown}
+        />
+      );
+      mockDataState = { status: 'loading' };
+      mockPoints = [];
+      const { rerender, unmount } = render(renderChart());
+      jest.advanceTimersByTime(100);
+      expect(handleChartShown).not.toHaveBeenCalled();
+
+      mockDataState = { status: 'live' };
+      mockPoints = [{ c: 100, h: 101, l: 99, o: 100, t: 1, v: 10 }];
+      rerender(renderChart());
+      expect(handleChartShown).not.toHaveBeenCalled();
+      jest.advanceTimersByTime(100);
+      expect(handleChartShown.mock.calls).toEqual([[{ isKeptData: false }]]);
+      // The next candles are not a new chart.
+      mockPoints = [{ ...mockPoints[0], c: 101 }];
+      rerender(renderChart());
+      jest.advanceTimersByTime(100);
+      expect(handleChartShown).toHaveBeenCalledTimes(1);
+      unmount();
+
+      mockIsShowingRecentChartData = true;
+      render(renderChart());
+      jest.advanceTimersByTime(100);
+      expect(handleChartShown).toHaveBeenLastCalledWith({ isKeptData: true });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('reports the close of kept Perps candles as it did', () => {
     mockDataProviderKey = 'hyperliquid:mainnet:BTC';
     mockDataState = { status: 'stale' };
