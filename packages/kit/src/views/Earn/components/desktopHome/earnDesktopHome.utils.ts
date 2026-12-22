@@ -26,6 +26,7 @@ import { getBorrowMarketLabel } from '../../../Borrow/borrowMarketDisplayName';
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
 import { filterUnsupportedAaveNativeReserveAssets } from '../../../Borrow/components/borrowNativeReserve.utils';
 import { isBorrowAssetVisible } from '../../../Borrow/components/collateralControls.utils';
+import { buildPortfolioSlicesFromEntries } from '../../../Home/components/DeFiListBlock/DeFiPortfolioStats';
 import { normalizeTaskAccountAddress } from '../../tasks/taskAddress';
 import {
   isEarnDepositOffer,
@@ -35,6 +36,7 @@ import {
 import { resolveUniquePortfolioClaimSourceIdentity } from '../../utils/portfolioClaimUtils';
 import { buildAprRangeText } from '../AprText.utils';
 
+import type { IPortfolioSlice } from '../../../Home/components/DeFiListBlock/DeFiPortfolioStats';
 import type { IUseEarnPortfolioReturn } from '../../hooks/useEarnPortfolio';
 import type { IPortfolioClaimProtocolIdentity } from '../../utils/portfolioClaimUtils';
 
@@ -190,6 +192,8 @@ export type IEarnDesktopShare = {
   tokens?: IEarnDesktopShareToken[];
   /** Borrowed there: the value is what is supplied less this */
   debtValue?: number;
+  /** Networks spanned by this protocol share, used by the stacked bar tooltip */
+  networkIds?: string[];
 };
 
 export type IEarnDesktopShares = {
@@ -202,6 +206,7 @@ export type IEarnDesktopLendingSupply = {
   provider: string;
   name: string;
   logoURI?: string;
+  networkId?: string;
   fiatValue: number;
   // What the market adds to net worth: the supply less what is borrowed
   // there, its part of the split under Net Worth, as My portfolio's bar
@@ -586,6 +591,7 @@ export function deriveLendingSupply({
         name:
           market.provider.charAt(0).toUpperCase() + market.provider.slice(1),
         logoURI: market.logoURI,
+        networkId: market.networkId,
         fiatValue: marketTotal,
         netValue: Math.max(0, marketTotal - marketDebt),
         tokens: marketTokens
@@ -629,12 +635,20 @@ export function buildProtocolShares({
     items: [
       ...investments.map((investment) => {
         const detail = investment.protocol.providerDetail;
+        const networkIds = Array.from(
+          new Set(
+            (investment.assets ?? [])
+              .map((asset) => asset.metadata?.network?.networkId)
+              .filter((id): id is string => Boolean(id)),
+          ),
+        );
         return {
           key: detail.code.toLowerCase(),
           name: detail.name,
           logoURI: detail.logoURI,
           value: toNumber(investment.totalFiatValue),
           tokens: listInvestmentTokens(investment),
+          networkIds: networkIds.length ? networkIds : undefined,
         };
       }),
       ...lendingSupplies.map((supply) => ({
@@ -644,10 +658,35 @@ export function buildProtocolShares({
         value: supply.netValue,
         tokens: supply.tokens,
         debtValue: supply.debtValue || undefined,
+        networkIds: supply.networkId ? [supply.networkId] : undefined,
       })),
     ],
     topCount,
   });
+}
+
+export function buildEarnHeroPortfolioSlices(
+  shares: IEarnDesktopShares,
+): IPortfolioSlice[] {
+  const allShares = [...shares.top, ...(shares.rest?.items ?? [])];
+  if (allShares.length === 0) {
+    return [];
+  }
+  return buildPortfolioSlicesFromEntries(
+    allShares.map((share) => ({
+      key: share.key,
+      label: share.name,
+      netWorth: share.value,
+      networkIds: share.networkIds,
+    })),
+  ).slices;
+}
+
+function mergeShareNetworkIds(first?: string[], second?: string[]) {
+  if (!first?.length || !second?.length) {
+    return first?.length ? first : second;
+  }
+  return Array.from(new Set([...first, ...second]));
 }
 
 // One list of the tokens two items hold, each symbol once, in their order
@@ -689,6 +728,7 @@ export function buildValueShares({
       ...current,
       value: current.value + item.value,
       tokens: mergeShareTokens(current.tokens, item.tokens),
+      networkIds: mergeShareNetworkIds(current.networkIds, item.networkIds),
       debtValue: debtValue || undefined,
     });
   });
