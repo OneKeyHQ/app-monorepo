@@ -523,4 +523,28 @@ describe('preserveMarketDetailPreviewImage', () => {
       ],
     });
   });
+
+  it('appends a matching detail URL when preview.logoUrls renders a different source than preview.logoUrl', () => {
+    const renderedPreviewUrl = 'https://example.com/rendered-preview.png';
+    const detailUrl = 'https://example.com/detail-primary.png';
+
+    expect(
+      preserveMarketDetailPreviewImage({
+        previewTokenDetail: {
+          ...previewTokenDetail,
+          logoUrl: detailUrl,
+          logoUrls: [renderedPreviewUrl],
+        },
+        tokenDetail: {
+          ...tokenDetail,
+          logoUrl: detailUrl,
+          logoUrls: [detailUrl],
+        },
+      }),
+    ).toEqual({
+      ...tokenDetail,
+      logoUrl: renderedPreviewUrl,
+      logoUrls: [renderedPreviewUrl, detailUrl],
+    });
+  });
 });

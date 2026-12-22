@@ -111,10 +111,11 @@ export function preserveMarketDetailPreviewImage({
   previewTokenDetail?: IMarketTokenDetail;
   tokenDetail?: IMarketTokenDetail;
 }): IMarketTokenDetail | undefined {
-  const previewImageUris = uniqueImageUris([
-    ...(previewTokenDetail?.logoUrls ?? []),
-    previewTokenDetail?.logoUrl,
-  ]);
+  const previewLogoUrls = uniqueImageUris(previewTokenDetail?.logoUrls ?? []);
+  const previewImageUris =
+    previewLogoUrls.length > 0
+      ? previewLogoUrls
+      : uniqueImageUris([previewTokenDetail?.logoUrl]);
   const fullImageUris = uniqueImageUris([
     tokenDetail?.logoUrl,
     ...(tokenDetail?.logoUrls ?? []),
@@ -130,11 +131,13 @@ export function preserveMarketDetailPreviewImage({
   const extraFullImageUris = fullImageUris.filter(
     (uri) => !previewImageUris.includes(uri),
   );
-  const nextLogoUrl = previewTokenDetail?.logoUrl || previewImageUris[0] || '';
-  const nextLogoUrls =
-    extraFullImageUris.length > 0
-      ? [...previewImageUris, ...extraFullImageUris]
-      : previewTokenDetail?.logoUrls;
+  const nextLogoUrl = previewImageUris[0] ?? '';
+  let nextLogoUrls: string[] | undefined;
+  if (extraFullImageUris.length > 0) {
+    nextLogoUrls = [...previewImageUris, ...extraFullImageUris];
+  } else if (previewLogoUrls.length > 0) {
+    nextLogoUrls = previewLogoUrls;
+  }
   const hasSameLogoUrls =
     nextLogoUrls === tokenDetail.logoUrls ||
     (Array.isArray(nextLogoUrls) &&
