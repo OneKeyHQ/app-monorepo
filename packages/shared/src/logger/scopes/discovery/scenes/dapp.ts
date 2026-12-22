@@ -106,6 +106,22 @@ export class DappScene extends BaseScene {
     return params;
   }
 
+  // A signing request refused before any confirm page, because what it would
+  // sign could not be tied to the connected network. Says what each chain's
+  // node answered, and nothing of the request's payload.
+  @LogToLocal({ level: 'warn' })
+  public dappSignRefusedOnNetworkCheck(params: {
+    origin?: string;
+    networkId: string;
+    // What the mainnet node, then the connected network's, said of the request.
+    onMainnet?: string;
+    onConnected?: string;
+    // Why a node could not be asked.
+    error?: string;
+  }) {
+    return params;
+  }
+
   @LogToServer()
   @LogToLocal()
   public disconnect(params: {

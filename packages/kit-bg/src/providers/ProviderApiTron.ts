@@ -241,6 +241,7 @@ class ProviderApiTron extends ProviderApiBase {
     }
 
     await this._assertBuiltForConnectedNetwork({
+      request,
       networkId: networkId ?? '',
       transaction: transaction as Types.Transaction,
     });
@@ -265,9 +266,11 @@ class ProviderApiTron extends ProviderApiBase {
   // chain of value accepts, so a mainnet connection is not made to wait on
   // the lookup.
   private async _assertBuiltForConnectedNetwork({
+    request,
     networkId,
     transaction,
   }: {
+    request: IJsBridgeMessagePayload;
     networkId: string;
     transaction: Types.Transaction;
   }) {
@@ -281,31 +284,43 @@ class ProviderApiTron extends ProviderApiBase {
     // Mainnet is asked, not the testnet: it is the chain the signature must
     // not be valid on, and the one whose nodes the wallet depends on anyway.
     let onMainnet: ITronRefBlockState | undefined;
-    let isCleared = false;
+    let onConnected: ITronRefBlockState | undefined;
+    let lookupError: string | undefined;
     try {
       onMainnet = await this._getRefBlockState({
         networkId: getNetworkIdsMap().trx,
         transaction,
       });
-      // A block too recent for the mainnet node to rule out is only cleared
-      // by being a block of the connected testnet.
-      isCleared =
-        onMainnet === 'foreign' ||
-        (onMainnet === 'unseen' &&
-          (await this._getRefBlockState({ networkId, transaction })) === 'own');
-    } catch {
+      // A block the mainnet node cannot rule out is only cleared by being a
+      // block of the connected testnet.
+      if (onMainnet === 'unseen') {
+        onConnected = await this._getRefBlockState({ networkId, transaction });
+      }
+    } catch (error) {
       // A node that cannot be asked clears nothing.
+      lookupError = error instanceof Error ? error.message : String(error);
     }
+    if (onMainnet === 'foreign' || onConnected === 'own') {
+      return;
+    }
+
+    // The DApp is only told the request was refused: what each node said is
+    // what tells a transaction of another network from a node that failed.
+    defaultLogger.discovery.dapp.dappSignRefusedOnNetworkCheck({
+      origin: request.origin,
+      networkId,
+      onMainnet,
+      onConnected,
+      error: lookupError,
+    });
     if (onMainnet === 'own' || onMainnet === 'unreadable') {
       throw web3Errors.rpc.invalidParams(
         'Tron transaction was not built for the connected network',
       );
     }
-    if (!isCleared) {
-      throw web3Errors.rpc.resourceUnavailable(
-        'Unable to verify that the Tron transaction was built for the connected network',
-      );
-    }
+    throw web3Errors.rpc.resourceUnavailable(
+      'Unable to verify that the Tron transaction was built for the connected network',
+    );
   }
 
   private _getRefBlockState({

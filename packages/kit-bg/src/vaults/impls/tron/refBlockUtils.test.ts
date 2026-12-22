@@ -86,9 +86,9 @@ describe('getTronTxRefBlockState', () => {
 
   it.each([
     ['mainnet', 1],
-    ['mainnet', 20],
+    ['mainnet', 1200],
     ['nile', 1],
-    ['nile', 20],
+    ['nile', 1200],
   ])(
     'cannot tell for a %s block %s ahead of what the node has seen',
     async (chain, ahead) => {
@@ -101,8 +101,17 @@ describe('getTronTxRefBlockState', () => {
 
   it('rules out a reference further ahead than a fresh node can lag', async () => {
     await expect(
-      stateOn(node('mainnet'), builtOn('nile', HEAD + 21)),
+      stateOn(node('mainnet'), builtOn('nile', HEAD + 1201)),
     ).resolves.toBe('foreign');
+  });
+
+  it('cannot tell for a block the node lags behind while the clock here runs as late', async () => {
+    // The node is half an hour behind its chain and the clock it is read
+    // against is half an hour slow: the head looks fresh.
+    const lagging = node('mainnet', { headAgeMs: 0 });
+    await expect(
+      stateOn(lagging, builtOn('mainnet', HEAD + 600)),
+    ).resolves.toBe('unseen');
   });
 
   it('widens what it cannot tell by how old the node’s head is', async () => {
@@ -111,10 +120,10 @@ describe('getTronTxRefBlockState', () => {
     await expect(
       stateOn(stale(), builtOn('mainnet', HEAD + 150)),
     ).resolves.toBe('unseen');
-    await expect(stateOn(stale(), builtOn('nile', HEAD + 220))).resolves.toBe(
+    await expect(stateOn(stale(), builtOn('nile', HEAD + 1400))).resolves.toBe(
       'unseen',
     );
-    await expect(stateOn(stale(), builtOn('nile', HEAD + 221))).resolves.toBe(
+    await expect(stateOn(stale(), builtOn('nile', HEAD + 1401))).resolves.toBe(
       'foreign',
     );
     // What the node has seen stays certain.
@@ -146,6 +155,51 @@ describe('getTronTxRefBlockState', () => {
         now: NOW,
       }),
     ).resolves.toBe('unseen');
+  });
+
+  describe('a node that has its head but does not show the referenced block', () => {
+    const tx = builtOn('mainnet', HEAD - 19);
+    const full = node('mainnet');
+    const showing = (
+      shown: (
+        block: NonNullable<Awaited<ReturnType<typeof full>>>,
+      ) => Awaited<ReturnType<typeof full>>,
+    ) =>
+      jest.fn(async (height?: number) => {
+        const block = await full(height);
+        return height === undefined || !block ? block : shown(block);
+      });
+
+    it.each([
+      ['returns nothing for it', () => undefined],
+      [
+        'returns the block of another height',
+        (block: { number: number }) => ({
+          ...block,
+          number: block.number - 1,
+          id: blockId('mainnet', block.number - 1),
+        }),
+      ],
+      [
+        'returns a block without a whole id',
+        (block: { id: string }) => ({ ...block, id: block.id.slice(0, 20) }),
+      ],
+    ] as [string, Parameters<typeof showing>[0]][])(
+      'cannot tell when it %s',
+      async (_what, shown) => {
+        await expect(stateOn(showing(shown), tx)).resolves.toBe('unseen');
+      },
+    );
+
+    it('cannot tell from a head without a whole id', async () => {
+      const head = jest.fn(async (height?: number) => {
+        const block = await full(height);
+        return block && { ...block, id: block.id.slice(0, 20) };
+      });
+      await expect(stateOn(head, builtOn('mainnet', HEAD))).resolves.toBe(
+        'unseen',
+      );
+    });
   });
 
   it('rules out a reference a young chain has no block for', async () => {

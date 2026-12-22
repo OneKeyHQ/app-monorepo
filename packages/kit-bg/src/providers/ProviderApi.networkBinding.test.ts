@@ -31,8 +31,18 @@ jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
   providerApiMethod: () => () => undefined,
   permissionRequired: () => () => undefined,
 }));
+// What a provider leaves in the log when it refuses a request.
+const mockRefusalLog = jest.fn<void, [Record<string, unknown>]>();
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
-  defaultLogger: { discovery: { dapp: { dappRequest: jest.fn() } } },
+  defaultLogger: {
+    discovery: {
+      dapp: {
+        dappRequest: jest.fn(),
+        dappSignRefusedOnNetworkCheck: (params: Record<string, unknown>) =>
+          mockRefusalLog(params),
+      },
+    },
+  },
 }));
 jest.mock('./backgroundProviders', () => ({ providerApiLoaders: {} }));
 jest.mock('../states/jotai/atoms', () => ({ perpsActiveAccountAtom: {} }));
@@ -201,9 +211,10 @@ describe('Tron signTransaction', () => {
     height.toString(16).padStart(16, '0') +
     createHash('sha256').update(`${chain}:${height}`).digest('hex').slice(16);
 
-  // The wallet's nodes: each network answers for its own chain.
+  // The wallet's nodes: each network answers for its own chain. A network
+  // in `headOnly` has its head and returns no other block.
   const nodes =
-    ({ down = [] as string[] } = {}) =>
+    ({ down = [] as string[], headOnly = [] as string[] } = {}) =>
     async ({ networkId, body }: IProxyParams) => {
       if (down.includes(networkId)) throw noChain;
       const [chain, head] =
@@ -213,6 +224,7 @@ describe('Tron signTransaction', () => {
       const [tag] = body[0].params.params;
       const height = tag === 'latest' ? head : parseInt(tag, 16);
       if (height > head) return [null];
+      if (tag !== 'latest' && headOnly.includes(networkId)) return [null];
       const madeAt = Math.floor(Date.now() / 1000) - (head - height) * 3;
       return [
         {
@@ -227,6 +239,9 @@ describe('Tron signTransaction', () => {
       h.sendProxyRequest.mock.calls.map(([params]) => params.networkId),
     ),
   ];
+  beforeEach(() => {
+    mockRefusalLog.mockClear();
+  });
 
   // As a node builds it: the transaction names the block it was built on.
   const referencing = (refBlockBytes: string, refBlockHash: string) => {
@@ -296,6 +311,90 @@ describe('Tron signTransaction', () => {
       'tron_signTransaction',
       builtOn('nile', NILE_HEAD - 19),
     );
+  });
+
+  describe('a mainnet node that has its head but does not return the referenced block', () => {
+    it('does not clear a mainnet transaction', async () => {
+      const h = setup('tron', fixtures.tron.address, NILE);
+      h.sendProxyRequest.mockImplementation(nodes({ headOnly: [MAINNET] }));
+      await h.refusesWith(
+        RESOURCE_UNAVAILABLE,
+        'tron_signTransaction',
+        builtOn('mainnet', MAINNET_HEAD - 19),
+      );
+      expect(asked(h)).toEqual([MAINNET, NILE]);
+    });
+
+    it('leaves a testnet transaction to the connected testnet', async () => {
+      const h = setup('tron', fixtures.tron.address, NILE);
+      h.sendProxyRequest.mockImplementation(nodes({ headOnly: [MAINNET] }));
+      await h.confirms('tron_signTransaction', builtOn('nile', NILE_HEAD - 19));
+      expect(asked(h)).toEqual([MAINNET, NILE]);
+    });
+  });
+
+  describe('what a refusal leaves in the log', () => {
+    it('is what mainnet said of a mainnet transaction', async () => {
+      const h = setup('tron', fixtures.tron.address, NILE);
+      h.sendProxyRequest.mockImplementation(nodes());
+      await h.refuses(
+        'tron_signTransaction',
+        builtOn('mainnet', MAINNET_HEAD - 19),
+      );
+      expect(mockRefusalLog.mock.calls).toEqual([
+        [{ origin: 'https://dapp.example', networkId: NILE, onMainnet: 'own' }],
+      ]);
+    });
+
+    it('is what both chains said when neither clears the transaction', async () => {
+      const h = setup('tron', fixtures.tron.address, NILE);
+      h.sendProxyRequest.mockImplementation(nodes());
+      await h.refusesWith(
+        RESOURCE_UNAVAILABLE,
+        'tron_signTransaction',
+        builtOn('mainnet', MAINNET_HEAD + 5),
+      );
+      expect(mockRefusalLog.mock.calls).toEqual([
+        [
+          {
+            origin: 'https://dapp.example',
+            networkId: NILE,
+            onMainnet: 'unseen',
+            onConnected: 'foreign',
+          },
+        ],
+      ]);
+    });
+
+    it.each([
+      [MAINNET, {}],
+      [NILE, { onMainnet: 'unseen' }],
+    ])('is why %s could not be asked', async (down, said) => {
+      const h = setup('tron', fixtures.tron.address, NILE);
+      h.sendProxyRequest.mockImplementation(nodes({ down: [down] }));
+      await h.refusesWith(
+        RESOURCE_UNAVAILABLE,
+        'tron_signTransaction',
+        builtOn('nile', nileBlockNumberedLike(MAINNET_HEAD + 5)),
+      );
+      expect(mockRefusalLog.mock.calls).toEqual([
+        [
+          {
+            origin: 'https://dapp.example',
+            networkId: NILE,
+            ...said,
+            error: 'no chain to ask',
+          },
+        ],
+      ]);
+    });
+
+    it('is nothing for a transaction that is let through', async () => {
+      const h = setup('tron', fixtures.tron.address, NILE);
+      h.sendProxyRequest.mockImplementation(nodes());
+      await h.confirms('tron_signTransaction', builtOn('nile', NILE_HEAD - 19));
+      expect(mockRefusalLog).not.toHaveBeenCalled();
+    });
   });
 
   describe('a block newer than the mainnet node has seen', () => {

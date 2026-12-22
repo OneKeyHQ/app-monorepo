@@ -9,18 +9,22 @@ export type ITronBlockRef = {
 // What a chain's node can say of the block a transaction references.
 // - own: the chain has that block, the transaction was built on it.
 // - foreign: the chain has another block in its place, the transaction was not built on it.
-// - unseen: the block would be newer than what the node has seen, so it cannot tell.
+// - unseen: the node cannot tell: the block would be newer than what it has seen,
+//   or it did not show the block that sits in its place.
 // - unreadable: the reference is not one any chain accepts.
 export type ITronRefBlockState = 'own' | 'foreign' | 'unseen' | 'unreadable';
 
 // A chain remembers one block per value of the two referenced height bytes.
 const REF_BLOCK_WINDOW = 65_536;
 const BLOCK_INTERVAL_MS = 3000;
-// How far a node with a fresh head is taken to lag behind its chain: a minute of blocks.
-const NODE_LAG_MARGIN_BLOCKS = 20;
+// How far a node with a fresh head is taken to lag behind its chain: an hour of
+// blocks. The head's age is read against the device clock, and a clock that
+// runs late hides as much of the node's lag as it is late by.
+const NODE_LAG_MARGIN_BLOCKS = 1200;
 
 const REF_BLOCK_BYTES_PATTERN = /^[0-9a-f]{4}$/i;
 const REF_BLOCK_HASH_PATTERN = /^[0-9a-f]{16}$/i;
+const BLOCK_ID_PATTERN = /^[0-9a-f]{64}$/i;
 
 // A TRON transaction carries no chain id: what ties it to a chain is the block
 // it references, by the low two bytes of the height (ref_block_bytes) and bytes
@@ -51,7 +55,7 @@ export async function getTronTxRefBlockState({
   }
 
   const head = await getBlock();
-  if (!head) {
+  if (!head || !BLOCK_ID_PATTERN.test(head.id)) {
     return 'unseen';
   }
   // The latest block at or below the head whose height ends in the referenced bytes.
@@ -65,6 +69,14 @@ export async function getTronTxRefBlockState({
     referenced = head;
   } else if (height >= 0) {
     referenced = await getBlock(height);
+    // Only the block at that height tells what the chain has in that place: a
+    // node that does not show it has ruled nothing out.
+    if (
+      referenced?.number !== height ||
+      !BLOCK_ID_PATTERN.test(referenced.id)
+    ) {
+      return 'unseen';
+    }
   }
   if (
     referenced?.id.slice(16, 32).toLowerCase() === refBlockHash.toLowerCase()
