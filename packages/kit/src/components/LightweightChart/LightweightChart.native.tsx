@@ -115,7 +115,7 @@ export function LightweightChart(
 ) {
   const { height, onHover, onSkiaError, nativeScrubOptions, pulseLastPoint } =
     props;
-  const { onScrubChange, onPlotWidthChange } = props;
+  const { onScrubChange, onPlotWidthChange, onChartDrawn } = props;
   useEffect(() => () => onScrubChange?.(false), [onScrubChange]);
   const [width, setWidth] = useState(0);
   const chartConfig = useChartConfig(props);
@@ -378,6 +378,16 @@ export function LightweightChart(
     [active, touch, resources],
     [scene, width, height, scrubOptions, pulseLastPoint],
     onSkiaError,
+  );
+  const hasLine = width > 0 && Boolean(scene.lastPoint);
+  useAnimatedReaction(
+    () => Boolean(onChartDrawn) && hasLine && Boolean(picture.value),
+    (isDrawn, wasDrawn) => {
+      if (!onChartDrawn || !isDrawn || wasDrawn) return;
+      // Skia submits the picture before the next frame.
+      requestAnimationFrame(() => runOnJS(onChartDrawn)(Date.now()));
+    },
+    [onChartDrawn, hasLine],
   );
   const onHoverRef = useRef(onHover);
   onHoverRef.current = onHover;

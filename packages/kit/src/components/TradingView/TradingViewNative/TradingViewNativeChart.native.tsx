@@ -1,8 +1,8 @@
-import { useCallback, useContext, useEffect, useState } from 'react';
+import { useContext, useEffect } from 'react';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import { ChartUnavailable } from '../../ChartUnavailable';
+import { ChartUnavailable, useSkiaChartFailure } from '../../ChartUnavailable';
 import { ErrorBoundarySimple } from '../../ErrorBoundary';
 
 import { TradingViewNativeChartReadyContext } from './TradingViewNativeChartReadyContext';
@@ -34,8 +34,9 @@ function SkiaTradingViewChart(
 }
 
 export function TradingViewNativeChart(props: ITradingViewNativeChartProps) {
-  const [skiaFailed, setSkiaFailed] = useState(false);
-  const handleSkiaError = useCallback(() => setSkiaFailed(true), []);
+  const { isFailed, handleSkiaError, handleChartDrawn } = useSkiaChartFailure(
+    props.onChartDrawn,
+  );
   const fallback = (
     <TradingViewChartFallback
       testID={props.testID}
@@ -43,12 +44,16 @@ export function TradingViewNativeChart(props: ITradingViewNativeChartProps) {
     />
   );
 
-  if (platformEnv.isNativeIOSMacCatalyst || skiaFailed) {
+  if (platformEnv.isNativeIOSMacCatalyst || isFailed) {
     return fallback;
   }
   return (
     <ErrorBoundarySimple fallback={fallback}>
-      <SkiaTradingViewChart {...props} onSkiaError={handleSkiaError} />
+      <SkiaTradingViewChart
+        {...props}
+        onChartDrawn={handleChartDrawn}
+        onSkiaError={handleSkiaError}
+      />
     </ErrorBoundarySimple>
   );
 }
