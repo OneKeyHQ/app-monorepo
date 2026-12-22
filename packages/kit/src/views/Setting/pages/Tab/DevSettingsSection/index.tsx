@@ -2860,6 +2860,16 @@ const BaseDevSettingsSection = () => {
                       >
                         <Switch size={ESwitchSize.small} />
                       </SectionFieldItem>
+                      {platformEnv.isNative ? (
+                        <SectionFieldItem
+                          icon="TradeOutline"
+                          name="disableMarketChartEarlyRequest"
+                          title="关闭 Market 图表提前请求"
+                          subtitle="打开详情页时由图表自己发首次请求，用于对比日志 detailChartShown 的耗时"
+                        >
+                          <Switch size={ESwitchSize.small} />
+                        </SectionFieldItem>
+                      ) : null}
                       <SectionFieldItem
                         icon="BrowserOutline"
                         name="allowLocalhostUrlInDAppBrowser"
