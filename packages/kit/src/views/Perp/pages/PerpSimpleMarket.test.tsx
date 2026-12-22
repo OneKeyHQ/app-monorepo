@@ -145,6 +145,7 @@ const Box = ({
   pressStyle,
   justifyContent,
   display,
+  accessibilityLabel,
   accessibilityElementsHidden,
 }: PropsWithChildren<{
   color?: string;
@@ -156,6 +157,7 @@ const Box = ({
   pressStyle?: { opacity?: number };
   justifyContent?: string;
   display?: string;
+  accessibilityLabel?: string;
   accessibilityElementsHidden?: boolean;
 }>) =>
   onPress ? (
@@ -176,6 +178,7 @@ const Box = ({
   ) : (
     <div
       data-testid={testID}
+      aria-label={accessibilityLabel}
       data-color={color}
       data-bg={bg}
       hidden={display === 'none' || accessibilityElementsHidden}
@@ -1313,6 +1316,7 @@ it.each([
         expect(badge.parentElement?.dataset.bg).toBe(
           side === 'B' ? '$bgAccent' : '$bgCriticalStrong',
         );
+        expect(badge.getAttribute('aria-label')).toBe(direction);
         expect(badge.dataset.color).toBe(
           side === 'B' ? '$textInverse' : '$textOnColor',
         );

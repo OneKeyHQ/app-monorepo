@@ -956,7 +956,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
           accountId: selectedAccount.accountId,
         }) &&
         walletError?.name === 'AbstractWalletError' &&
-        (walletError.cause instanceof OneKeyLocalError ||
+        (walletError.cause instanceof Error ||
           isPlainWalletError(walletError.cause))
       ) {
         throw walletError.cause;
@@ -2715,6 +2715,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     const wallet =
       await this.backgroundApi.serviceHyperliquidWallet.getOnekeyWallet({
         userAccountId: params.userAccountId,
+        expectedUserAddress: params.userAddress,
       });
     const exchangeClient = this._createLoggedExchangeClient(
       new ExchangeClient({
@@ -2725,6 +2726,11 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     );
     const context = await this._buildLogContext();
     const startedAt = Date.now();
+    const {
+      userAccountId: _userAccountId,
+      userAddress: _userAddress,
+      ...safeWithdrawParams
+    } = params;
     // Declared outside the try so a failure before the action still logs them.
     let route: IUsdcWithdrawRoute | undefined;
     let sourceDex: '' | 'spot' | undefined;
@@ -2740,6 +2746,17 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         routeRequest,
         wallet.getAddress(),
       ]);
+      // The same external account ID can point at a different wallet address.
+      if (
+        !params.userAddress ||
+        userAddress.toLowerCase() !== params.userAddress.toLowerCase()
+      ) {
+        throw new OneKeyLocalError(
+          appLocale.intl.formatMessage({
+            id: ETranslations.active_trading_account_changed__msg,
+          }),
+        );
+      }
       route = resolvedRoute;
       if (
         destinationConfig.transferType === 'cctp' &&
@@ -2827,7 +2844,6 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
           destination: userAddress,
         });
       });
-      const { userAccountId: _userAccountId, ...safeWithdrawParams } = params;
       defaultLogger.perp.hyperliquid.withdraw({
         ...context,
         tradingUiMode: params.tradingUiMode ?? 'pro',
@@ -2836,7 +2852,6 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         ...buildHyperLiquidLogResult({ startedAt }),
       });
     } catch (error) {
-      const { userAccountId: _userAccountId, ...safeWithdrawParams } = params;
       defaultLogger.perp.hyperliquid.withdraw({
         ...context,
         tradingUiMode: params.tradingUiMode ?? 'pro',

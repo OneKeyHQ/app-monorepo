@@ -307,6 +307,7 @@ jest.mock('./PerpTokenSelectorRow', () => ({
     marketCap: { flex: 1 },
   },
   PerpTokenSelectorRow: ({
+    active,
     mockedToken,
     isOnModal,
     desktopLayout,
@@ -314,6 +315,7 @@ jest.mock('./PerpTokenSelectorRow', () => ({
     isKeyboardSelected,
     registerKeyboardRow,
   }: {
+    active?: boolean;
     mockedToken: ITokenSelectorListItem;
     isOnModal?: boolean;
     desktopLayout: string;
@@ -324,6 +326,7 @@ jest.mock('./PerpTokenSelectorRow', () => ({
     <div
       ref={(node) => registerKeyboardRow?.(mockedToken.tokenName ?? '', node)}
       data-testid={`row-${mockedToken.tokenName ?? mockedToken.spotUniverse?.baseName ?? ''}`}
+      data-active={active}
       data-layout={isOnModal ? 'mobile' : desktopLayout}
       aria-current={isCurrentMarket}
       data-selected={isKeyboardSelected}
@@ -766,8 +769,13 @@ it('uses mobile rows for iOS perps and favorites and retains scroll across tab s
     );
     fireEvent.click(screen.getByRole('button', { name: 'spot' }));
     expect(spotList.dataset.visible).toBe('true');
+    expect(perps.getByTestId('row-xyz:XYZ100').dataset.active).toBe('false');
+    expect(favorites.getByTestId('row-xyz:XYZ100').dataset.active).toBe(
+      'false',
+    );
     fireEvent.click(screen.getByRole('button', { name: 'perps' }));
     expect(spotList.dataset.visible).toBe('false');
+    expect(perps.getByTestId('row-xyz:XYZ100').dataset.active).toBe('true');
     expect(spot.getByTestId('native-selector-list')).toBe(spotList);
     expect(perps.getByTestId('selector-list')).toBe(list);
     expect(list.scrollTop).toBe(600);

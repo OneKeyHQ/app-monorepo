@@ -4770,6 +4770,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       params: {
         tradingUiMode?: IPerpsTradingUiMode;
         userAccountId: string;
+        userAddress: string;
         amount: string;
         destinationId: IUsdcWithdrawDestinationId;
         expectedRoute?: 'bridge' | 'cctp';
@@ -4781,6 +4782,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
           await backgroundApiProxy.serviceHyperliquidExchange.withdraw({
             tradingUiMode: params.tradingUiMode,
             userAccountId: params.userAccountId,
+            userAddress: params.userAddress,
             amount: params.amount,
             destinationId: params.destinationId,
             expectedRoute: params.expectedRoute,

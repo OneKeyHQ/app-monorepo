@@ -26,6 +26,9 @@ export function SimpleSideLabel(
         flexShrink={0}
       >
         <SizableText
+          accessibilityLabel={intl.formatMessage({
+            id: isBuy ? ETranslations.perp_long : ETranslations.perp_short,
+          })}
           size="$bodySmMedium"
           color={isBuy ? '$textInverse' : '$textOnColor'}
         >

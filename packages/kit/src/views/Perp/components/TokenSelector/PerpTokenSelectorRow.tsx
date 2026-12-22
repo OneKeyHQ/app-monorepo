@@ -69,6 +69,7 @@ interface IPerpTokenSelectorRowProps {
   onPress: (name: string) => void;
   quickAddChecked?: boolean;
   isOnModal?: boolean;
+  active?: boolean;
   skipMarkRequired?: boolean;
   desktopLayout?: IDesktopRowLayout;
   isCurrentMarket?: boolean;
@@ -1064,6 +1065,7 @@ TokenSelectorRowMobile.displayName = 'TokenSelectorRowMobile';
 
 const SpotTokenSelectorRowInner = memo(
   ({
+    active,
     spotUniverse,
     onPress,
     isOnModal,
@@ -1072,6 +1074,7 @@ const SpotTokenSelectorRowInner = memo(
     isKeyboardSelected,
     registerKeyboardRow,
   }: {
+    active?: boolean;
     spotUniverse: ISpotUniverse;
     onPress: (name: string) => void;
     isOnModal?: boolean;
@@ -1081,7 +1084,7 @@ const SpotTokenSelectorRowInner = memo(
     registerKeyboardRow?: (coin: string, node: unknown) => void;
   }) => {
     // Use pair name (@107 or PURR/USDC) as key — matches universe.name
-    const ctx = useSpotAssetCtxByPair(spotUniverse.name);
+    const ctx = useSpotAssetCtxByPair(spotUniverse.name, active);
     const [spotMarketCaps] = useSpotExternalMarketCapsAtom();
     const markPx = ctx?.markPx || '0';
     const prevDayPx = Number(ctx?.prevDayPx || 0);
@@ -1195,6 +1198,7 @@ const PerpTokenSelectorRowPerps = memo(
     mockedToken,
     onPress,
     isOnModal,
+    active,
     skipMarkRequired,
     quickAddChecked,
     desktopLayout,
@@ -1208,6 +1212,7 @@ const PerpTokenSelectorRowPerps = memo(
     const tokenMaxLeverage = mockedToken.tokenMaxLeverage ?? 0;
 
     const { assetCtx, isLoading } = usePerpsAssetCtx({
+      active,
       assetId: tokenAssetId,
       dexIndex: mockedToken.dexIndex,
       skipMarkRequired,
@@ -1294,6 +1299,7 @@ const PerpTokenSelectorRow = memo(
     mockedToken,
     onPress,
     isOnModal,
+    active,
     skipMarkRequired,
     quickAddChecked,
     desktopLayout,
@@ -1305,6 +1311,7 @@ const PerpTokenSelectorRow = memo(
     if (mockedToken.spotUniverse) {
       return (
         <SpotTokenSelectorRowInner
+          active={active}
           spotUniverse={mockedToken.spotUniverse}
           onPress={onPress}
           isOnModal={isOnModal}
@@ -1323,6 +1330,7 @@ const PerpTokenSelectorRow = memo(
         onPress={onPress}
         isOnModal={isOnModal}
         quickAddChecked={quickAddChecked}
+        active={active}
         skipMarkRequired={skipMarkRequired}
         desktopLayout={desktopLayout}
         isCurrentMarket={isCurrentMarket}

@@ -1730,7 +1730,12 @@ describe('ServiceHyperliquidExchange account guard', () => {
     const api = {
       ...backgroundApi,
       serviceHyperliquidExchange: service,
-      serviceSend: { signMessage },
+      serviceSend: { signMessage, signMessageInternal: signMessage },
+      serviceDappSide: {
+        onAccountDisconnect: jest.fn<() => void, [string, () => void]>(() =>
+          jest.fn(),
+        ),
+      },
       serviceAccount: {
         getAccount: jest
           .fn()
@@ -1800,7 +1805,7 @@ describe('ServiceHyperliquidExchange account guard', () => {
               },
             });
             return service.withdraw({
-              userAccountId: accountId,
+              ...owner,
               amount: '10',
               destinationId: 'arbitrum',
               expectedRoute: 'bridge',
@@ -1860,6 +1865,71 @@ describe('ServiceHyperliquidExchange account guard', () => {
         expect(request).not.toHaveBeenCalled();
       },
     );
+
+    it('preserves the original provider Error for builder approval', async () => {
+      const { request, signMessage } = prepareExternalSigner();
+      const error = Object.assign(new Error('Wallet rejected request'), {
+        code: 4001,
+      });
+      signMessage.mockRejectedValueOnce(error);
+      await service.setup(owner);
+      await expect(
+        service.approveBuilderFee({ builder: ADDRESS_A, maxFeeRate: '0.01%' }),
+      ).rejects.toBe(error);
+      expect(request).not.toHaveBeenCalled();
+    });
+
+    it.each(['before preparation', 'before signing'])(
+      'rejects a withdrawal if the same external account changes address %s',
+      async (stage) => {
+        const { api, request, signMessage } = prepareExternalSigner();
+        Object.assign(api.serviceHyperliquid, {
+          updatePerpsConfigByServerSilently: async () => ({}),
+        });
+        if (stage === 'before signing') {
+          api.serviceAccount.getAccount
+            .mockResolvedValueOnce({ address: ADDRESS_A })
+            .mockResolvedValue({ address: ADDRESS_B });
+        } else {
+          // The default returns A again, so a transient A → B → A switch must also fail.
+          api.serviceAccount.getAccount.mockResolvedValueOnce({
+            address: ADDRESS_B,
+          });
+        }
+        await expect(
+          service.withdraw({
+            ...owner,
+            amount: '10',
+            destinationId: 'arbitrum',
+            expectedRoute: 'bridge',
+          }),
+        ).rejects.toThrow(ETranslations.active_trading_account_changed__msg);
+        expect(signMessage).not.toHaveBeenCalled();
+        expect(request).not.toHaveBeenCalled();
+      },
+    );
+
+    it('discards an injected signature after disconnect starts, even before the account is removed', async () => {
+      const { api, request, signMessage } = prepareExternalSigner();
+      const signature = createDeferred<string>();
+      signMessage.mockReturnValueOnce(signature.promise);
+      const result = service.setAbstractionWithUserWallet({
+        ...owner,
+        abstraction: 'unifiedAccount',
+      });
+      await flush();
+      const watch = api.serviceDappSide.onAccountDisconnect;
+      expect(watch).toHaveBeenCalledWith(accountId, expect.any(Function));
+      const [, disconnect] = watch.mock.calls[0];
+      disconnect();
+      await expect(result).rejects.toThrow(
+        ETranslations.global_connet_error_try_again,
+      );
+      signature.resolve(`0x${'11'.repeat(64)}1b`);
+      await flush();
+      expect(watch.mock.results[0].value).toHaveBeenCalledTimes(1);
+      expect(request).not.toHaveBeenCalled();
+    });
 
     it('stops an injected wallet signature when the provider disconnects', async () => {
       const { request, signMessage } = prepareExternalSigner();

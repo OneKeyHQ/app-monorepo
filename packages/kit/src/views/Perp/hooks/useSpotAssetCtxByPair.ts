@@ -7,6 +7,7 @@ import {
   type ISpotAssetCtxEntry,
   spotAssetCtxsMapAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { globalAtomComputedR } from '@onekeyhq/kit-bg/src/states/jotai/utils';
 
 function isSpotAssetCtxEntryEqual(
   a: ISpotAssetCtxEntry | null,
@@ -57,14 +58,17 @@ function getOrCreateSpotAssetCtxByPairAtom(pairName: string) {
   return entry;
 }
 
+const { target: pausedSpotCtx } =
+  globalAtomComputedR<ISpotAssetCtxEntry | null>({ read: () => null });
+
 /**
  * One pair's entry of the spot asset contexts. The map changes with every
  * quote of any pair; this only changes when the pair's own fields do.
  */
-export function useSpotAssetCtxByPair(pairName: string) {
+export function useSpotAssetCtxByPair(pairName: string, active = true) {
   const selectedAtom = useMemo(
     () => getOrCreateSpotAssetCtxByPairAtom(pairName),
     [pairName],
   );
-  return useAtomValue(selectedAtom);
+  return useAtomValue(active ? selectedAtom : pausedSpotCtx.atom());
 }

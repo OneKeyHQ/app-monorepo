@@ -991,17 +991,21 @@ function MobileTokenSelectorModal({
     [],
   );
 
-  const renderItem = useCallback(
-    ({ item: mockedToken }: { item: ITokenSelectorListItem }) => (
-      <PerpTokenSelectorRow
-        isOnModal
-        mockedToken={mockedToken}
-        onPress={handleSelectToken}
-        skipMarkRequired
-      />
-    ),
-    [handleSelectToken],
-  );
+  const renderItem = useMemo(() => {
+    const renderRow = (active: boolean) =>
+      function TokenRow({ item }: { item: ITokenSelectorListItem }) {
+        return (
+          <PerpTokenSelectorRow
+            active={active}
+            isOnModal
+            mockedToken={item}
+            onPress={handleSelectToken}
+            skipMarkRequired
+          />
+        );
+      };
+    return { visible: renderRow(true), hidden: renderRow(false) };
+  }, [handleSelectToken]);
 
   const handleSortPress = useCallback(
     (field: IPerpTokenSortField) => {
@@ -1241,7 +1245,11 @@ function MobileTokenSelectorModal({
                           : Math.max(bottom, 10),
                       }}
                       data={items}
-                      renderItem={renderItem}
+                      renderItem={
+                        !platformEnv.isNative || visible
+                          ? renderItem.visible
+                          : renderItem.hidden
+                      }
                       ListEmptyComponent={listEmpty}
                     />
                   )}
