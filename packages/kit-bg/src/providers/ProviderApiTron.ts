@@ -13,6 +13,7 @@ import { NotImplemented } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
+import systemTimeUtils from '@onekeyhq/shared/src/utils/systemTimeUtils';
 import { EMessageTypesTron } from '@onekeyhq/shared/types/message';
 import type {
   IAccountToken,
@@ -285,7 +286,7 @@ class ProviderApiTron extends ProviderApiBase {
     // not be valid on, and the one whose nodes the wallet depends on anyway.
     let onMainnet: ITronRefBlockState | undefined;
     let onConnected: ITronRefBlockState | undefined;
-    let lookupError: string | undefined;
+    let lookupFailed: true | undefined;
     try {
       onMainnet = await this._getRefBlockState({
         networkId: getNetworkIdsMap().trx,
@@ -296,9 +297,9 @@ class ProviderApiTron extends ProviderApiBase {
       if (onMainnet === 'unseen') {
         onConnected = await this._getRefBlockState({ networkId, transaction });
       }
-    } catch (error) {
+    } catch {
       // A node that cannot be asked clears nothing.
-      lookupError = error instanceof Error ? error.message : String(error);
+      lookupFailed = true;
     }
     if (onMainnet === 'foreign' || onConnected === 'own') {
       return;
@@ -306,12 +307,13 @@ class ProviderApiTron extends ProviderApiBase {
 
     // The DApp is only told the request was refused: what each node said is
     // what tells a transaction of another network from a node that failed.
+    // A node's error can repeat what it was sent, so only the fact is kept.
     defaultLogger.discovery.dapp.dappSignRefusedOnNetworkCheck({
       origin: request.origin,
       networkId,
       onMainnet,
       onConnected,
-      error: lookupError,
+      lookupFailed,
     });
     if (onMainnet === 'own' || onMainnet === 'unreadable') {
       throw web3Errors.rpc.invalidParams(
@@ -323,7 +325,7 @@ class ProviderApiTron extends ProviderApiBase {
     );
   }
 
-  private _getRefBlockState({
+  private async _getRefBlockState({
     networkId,
     transaction,
   }: {
@@ -363,7 +365,15 @@ class ProviderApiTron extends ProviderApiBase {
         timestamp: parseInt(block.timestamp ?? '', 16) * 1000,
       };
     };
-    return getTronTxRefBlockState({ encodedTx: transaction, getBlock });
+    // How old a node's head is tells how far the node may lag. That is read
+    // against the server's clock: the device's can run late. Failing to get
+    // one is not a failed lookup, it leaves the head's age unknown.
+    await systemTimeUtils.ensureFreshServerTime().catch(() => false);
+    return getTronTxRefBlockState({
+      encodedTx: transaction,
+      getBlock,
+      now: systemTimeUtils.getEstimatedServerTime(),
+    });
   }
 
   @permissionRequired()

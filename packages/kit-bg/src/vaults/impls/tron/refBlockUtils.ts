@@ -18,8 +18,7 @@ export type ITronRefBlockState = 'own' | 'foreign' | 'unseen' | 'unreadable';
 const REF_BLOCK_WINDOW = 65_536;
 const BLOCK_INTERVAL_MS = 3000;
 // How far a node with a fresh head is taken to lag behind its chain: an hour of
-// blocks. The head's age is read against the device clock, and a clock that
-// runs late hides as much of the node's lag as it is late by.
+// blocks.
 const NODE_LAG_MARGIN_BLOCKS = 1200;
 
 const REF_BLOCK_BYTES_PATTERN = /^[0-9a-f]{4}$/i;
@@ -33,7 +32,7 @@ const BLOCK_ID_PATTERN = /^[0-9a-f]{64}$/i;
 export async function getTronTxRefBlockState({
   encodedTx,
   getBlock,
-  now = Date.now(),
+  now,
 }: {
   // As a DApp sends it: nothing about its shape is taken for granted.
   encodedTx: {
@@ -41,7 +40,10 @@ export async function getTronTxRefBlockState({
   };
   // The block at `height`, or the head when no height is given.
   getBlock: (height?: number) => Promise<ITronBlockRef | undefined>;
-  now?: number;
+  // The time, in ms, from a clock known to be right. The device's own is not
+  // one: when it runs late a stale head looks fresh. Undefined when there is
+  // no such clock.
+  now: number | undefined;
 }): Promise<ITronRefBlockState> {
   const { ref_block_bytes: refBlockBytes, ref_block_hash: refBlockHash } =
     encodedTx.raw_data ?? {};
@@ -87,7 +89,11 @@ export async function getTronTxRefBlockState({
   // Another block sits where the referenced one would be. That rules the
   // chain out unless the referenced block is one the node has yet to see: the
   // next one with those height bytes, `ahead` blocks past the head. A node is
-  // taken to miss the blocks made since its head, and a margin on top.
+  // taken to miss the blocks made since its head, and a margin on top. Without
+  // the time there is no telling how many that is.
+  if (now === undefined) {
+    return 'unseen';
+  }
   const ahead = REF_BLOCK_WINDOW - behind;
   const headAgeBlocks = Math.max(
     0,

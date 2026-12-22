@@ -105,13 +105,21 @@ describe('getTronTxRefBlockState', () => {
     ).resolves.toBe('foreign');
   });
 
-  it('cannot tell for a block the node lags behind while the clock here runs as late', async () => {
-    // The node is half an hour behind its chain and the clock it is read
-    // against is half an hour slow: the head looks fresh.
-    const lagging = node('mainnet', { headAgeMs: 0 });
-    await expect(
-      stateOn(lagging, builtOn('mainnet', HEAD + 600)),
-    ).resolves.toBe('unseen');
+  it('rules nothing out without a time known to be right', async () => {
+    // How old the head is tells how far the node may lag. The device clock
+    // does not: one that runs late makes a stale head look fresh.
+    const noTime = (encodedTx: { raw_data: Record<string, unknown> }) =>
+      getTronTxRefBlockState({
+        encodedTx,
+        getBlock: node('mainnet'),
+        now: undefined,
+      });
+    await expect(noTime(builtOn('nile', HEAD - 19))).resolves.toBe('unseen');
+    await expect(noTime(builtOn('nile', HEAD + 40_000))).resolves.toBe(
+      'unseen',
+    );
+    // What the node has seen stays certain.
+    await expect(noTime(builtOn('mainnet', HEAD - 19))).resolves.toBe('own');
   });
 
   it('widens what it cannot tell by how old the node’s head is', async () => {

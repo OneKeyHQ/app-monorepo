@@ -116,8 +116,9 @@ export class DappScene extends BaseScene {
     // What the mainnet node, then the connected network's, said of the request.
     onMainnet?: string;
     onConnected?: string;
-    // Why a node could not be asked.
-    error?: string;
+    // A node could not be asked. The request log has the status and the
+    // request ID; the node's own error text is kept out of this one.
+    lookupFailed?: boolean;
   }) {
     return params;
   }

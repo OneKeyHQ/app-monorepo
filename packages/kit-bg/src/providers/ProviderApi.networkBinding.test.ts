@@ -44,6 +44,19 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
     },
   },
 }));
+// The server's clock as the wallet knows it. `now` is undefined when it knows
+// none; `refresh` asks the server for it.
+const mockServerClock = {
+  now: (): number | undefined => Date.now(),
+  refresh: async (): Promise<boolean> => true,
+};
+jest.mock('@onekeyhq/shared/src/utils/systemTimeUtils', () => ({
+  __esModule: true,
+  default: {
+    ensureFreshServerTime: () => mockServerClock.refresh(),
+    getEstimatedServerTime: () => mockServerClock.now(),
+  },
+}));
 jest.mock('./backgroundProviders', () => ({ providerApiLoaders: {} }));
 jest.mock('../states/jotai/atoms', () => ({ perpsActiveAccountAtom: {} }));
 jest.mock('../vaults/factory', () => ({
@@ -241,6 +254,8 @@ describe('Tron signTransaction', () => {
   ];
   beforeEach(() => {
     mockRefusalLog.mockClear();
+    mockServerClock.now = () => Date.now();
+    mockServerClock.refresh = async () => true;
   });
 
   // As a node builds it: the transaction names the block it was built on.
@@ -366,34 +381,96 @@ describe('Tron signTransaction', () => {
       ]);
     });
 
+    // Users export this log, and a node can repeat in its error what it was
+    // sent: the entry says a lookup failed, not what the node said.
     it.each([
       [MAINNET, {}],
       [NILE, { onMainnet: 'unseen' }],
-    ])('is why %s could not be asked', async (down, said) => {
-      const h = setup('tron', fixtures.tron.address, NILE);
-      h.sendProxyRequest.mockImplementation(nodes({ down: [down] }));
-      await h.refusesWith(
-        RESOURCE_UNAVAILABLE,
-        'tron_signTransaction',
-        builtOn('nile', nileBlockNumberedLike(MAINNET_HEAD + 5)),
-      );
-      expect(mockRefusalLog.mock.calls).toEqual([
-        [
-          {
-            origin: 'https://dapp.example',
-            networkId: NILE,
-            ...said,
-            error: 'no chain to ask',
-          },
-        ],
-      ]);
-    });
+    ])(
+      'is that %s could not be asked, without the node’s own words',
+      async (down, said) => {
+        const h = setup('tron', fixtures.tron.address, NILE);
+        h.sendProxyRequest.mockImplementation(nodes({ down: [down] }));
+        await h.refusesWith(
+          RESOURCE_UNAVAILABLE,
+          'tron_signTransaction',
+          builtOn('nile', nileBlockNumberedLike(MAINNET_HEAD + 5)),
+        );
+        expect(mockRefusalLog.mock.calls).toEqual([
+          [
+            {
+              origin: 'https://dapp.example',
+              networkId: NILE,
+              ...said,
+              lookupFailed: true,
+            },
+          ],
+        ]);
+        expect(JSON.stringify(mockRefusalLog.mock.calls)).not.toContain(
+          noChain.message,
+        );
+      },
+    );
 
     it('is nothing for a transaction that is let through', async () => {
       const h = setup('tron', fixtures.tron.address, NILE);
       h.sendProxyRequest.mockImplementation(nodes());
       await h.confirms('tron_signTransaction', builtOn('nile', NILE_HEAD - 19));
       expect(mockRefusalLog).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a mainnet node that lags while the device clock runs as late', () => {
+    // Two hours: more than a node with a fresh head is taken to lag by.
+    const LATE_MS = 2 * 60 * 60 * 1000;
+
+    it('does not clear a mainnet block the node has yet to see', async () => {
+      // By the device clock the head is fresh. By the server's it is stale.
+      mockServerClock.now = () => Date.now() + LATE_MS;
+      const h = setup('tron', fixtures.tron.address, NILE);
+      h.sendProxyRequest.mockImplementation(nodes());
+      await h.refusesWith(
+        RESOURCE_UNAVAILABLE,
+        'tron_signTransaction',
+        builtOn('mainnet', MAINNET_HEAD + 2000),
+      );
+      expect(asked(h)).toEqual([MAINNET, NILE]);
+    });
+  });
+
+  describe('without a server clock to read the head’s age against', () => {
+    it.each([
+      ['knows none', async () => false],
+      [
+        'cannot ask for one',
+        async () => {
+          throw noChain;
+        },
+      ],
+    ])(
+      'leaves a testnet transaction to the connected testnet when the wallet %s',
+      async (_why, refresh) => {
+        mockServerClock.now = () => undefined;
+        mockServerClock.refresh = refresh;
+        const h = setup('tron', fixtures.tron.address, NILE);
+        h.sendProxyRequest.mockImplementation(nodes());
+        await h.confirms(
+          'tron_signTransaction',
+          builtOn('nile', NILE_HEAD - 19),
+        );
+        expect(asked(h)).toEqual([MAINNET, NILE]);
+      },
+    );
+
+    it('still refuses a mainnet transaction', async () => {
+      mockServerClock.now = () => undefined;
+      mockServerClock.refresh = async () => false;
+      const h = setup('tron', fixtures.tron.address, NILE);
+      h.sendProxyRequest.mockImplementation(nodes());
+      await h.refuses(
+        'tron_signTransaction',
+        builtOn('mainnet', MAINNET_HEAD - 19),
+      );
     });
   });
 
