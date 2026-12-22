@@ -1,3 +1,4 @@
+import type { ESwapTwapOrderStatus } from '@onekeyhq/shared/types/swap/twapTypes';
 import type {
   ESwapLimitOrderStatus,
   ESwapTxHistoryStatus,
@@ -7,13 +8,13 @@ import { BaseScene } from '../../../base/baseScene';
 import { LogToServer } from '../../../base/decorators';
 
 export interface ISwapHistoryTradeAgainEvent {
-  status: ESwapTxHistoryStatus | ESwapLimitOrderStatus;
-  swapType: 'swap' | 'bridge' | 'stock' | 'limit';
+  status: ESwapTxHistoryStatus | ESwapLimitOrderStatus | ESwapTwapOrderStatus;
+  swapType: 'swap' | 'bridge' | 'stock' | 'limit' | 'twap';
   fromTokenSymbol: string;
   fromNetworkId: string;
   toTokenSymbol: string;
   toNetworkId: string;
-  source: 'swapHistoryDetail' | 'limitOrderDetail';
+  source: 'swapHistoryDetail' | 'limitOrderDetail' | 'twapOrderDetail';
 }
 
 export class SwapHistoryTradeAgainScene extends BaseScene {
