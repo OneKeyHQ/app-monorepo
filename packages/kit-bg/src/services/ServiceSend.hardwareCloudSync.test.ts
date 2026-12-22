@@ -2,6 +2,7 @@ import {
   HARDWARE_CLOUD_SYNC_PATH,
   buildHardwareCloudSyncMessage,
 } from '@onekeyhq/shared/src/consts/hardwareCloudSyncConsts';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   EMessageTypesBtc,
   EMessageTypesEth,
@@ -59,6 +60,48 @@ function createHarness(path = "m/44'/0'/0'") {
   } as unknown as Awaited<ReturnType<typeof vaultFactory.getVault>>);
   return { service, prompt, signMessage };
 }
+
+describe('external message signing lifetime', () => {
+  const params = {
+    accountId: 'external--60--test',
+    networkId: 'evm--1',
+    unsignedMessage: { type: EMessageTypesEth.PERSONAL_SIGN, message: 'test' },
+  };
+
+  test('releases the operation while a provider is still pending', async () => {
+    const h = createHarness();
+    const provider = Promise.withResolvers<string[]>();
+    const started = Promise.withResolvers<void>();
+    h.signMessage.mockImplementationOnce(() => {
+      started.resolve();
+      return provider.promise;
+    });
+    const interrupt = Promise.withResolvers<never>();
+    const result = h.service.signMessageInternal(params, {
+      assertActive: jest.fn(),
+      interrupted: interrupt.promise,
+    });
+    await started.promise;
+    interrupt.reject(new Error('Disconnected'));
+    await expect(result).rejects.toThrow('Disconnected');
+    await expect(h.service.signMessage(params)).resolves.toBe(
+      'synthetic-test-result',
+    );
+    provider.resolve(['late-result']);
+  });
+
+  test('does not send a stale request when the operation finally starts', async () => {
+    const h = createHarness();
+    const result = h.service.signMessageInternal(params, {
+      assertActive: () => {
+        throw new OneKeyLocalError('Expired');
+      },
+      interrupted: Promise.withResolvers<never>().promise,
+    });
+    await expect(result).rejects.toThrow('Expired');
+    expect(h.signMessage).not.toHaveBeenCalled();
+  });
+});
 
 describe('final background Cloud key signing boundary', () => {
   beforeEach(() => jest.clearAllMocks());
