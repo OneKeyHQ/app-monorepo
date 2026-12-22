@@ -796,8 +796,10 @@ describe('TradingViewNative trading line labels', () => {
       y: 0,
     },
     referencePrice = 101,
+    chartSettings = createTradingViewNativeChartSettings(),
   ) {
     return buildPreviousCloseScene(101, {
+      chartSettings,
       width,
       crosshair,
       chartComponents: [
@@ -1044,6 +1046,56 @@ describe('TradingViewNative trading line labels', () => {
       expect(x).toBeLessThanOrEqual(start + 64);
     }
   });
+
+  // OK-70082: cut at the price axis, `$4.6M · 199 positions` read `$4.6`.
+  it.each([
+    { axis: 'shown', texts: ['Limit 101', 'Limit', 'L', undefined] },
+    {
+      axis: 'hidden',
+      texts: ['Limit 101', '1 Limit', '1 L', 'L', undefined],
+    },
+  ])(
+    'shows the first of a label’s texts that fits whole with the price axis $axis',
+    ({ axis, texts }) => {
+      const label = {
+        ...orderLabel,
+        offset: 10,
+        quantity: undefined,
+        shorterTitles: ['Limit', 'L'],
+        withoutPriceAxis: { endInset: 64, prefix: '1 ' },
+      };
+      const chartSettings = createTradingViewNativeChartSettings();
+      chartSettings.options.yAxis = axis === 'shown';
+      const shown: (string | undefined)[] = [];
+      for (let width = 400; width >= 20; width -= 2) {
+        const scene = buildTradingLineScene(
+          width,
+          label,
+          undefined,
+          undefined,
+          undefined,
+          chartSettings,
+        );
+        const text = scene.commands.find(
+          (command) =>
+            command.kind === 'text' &&
+            command.customPaintId === `${paintId}.bodyText`,
+        );
+        const value = text?.kind === 'text' ? text.text : undefined;
+        if (value !== undefined) {
+          // 6 px a character, and 14 px of padding and drag handle.
+          const body = getLabelRect(scene, 'body');
+          expect(body.width).toBeGreaterThanOrEqual(value.length * 6 + 14);
+          // Without the axis, a rail on the right covers the end of the plot.
+          expect(body.x + body.width).toBeLessThanOrEqual(
+            axis === 'hidden' ? width - 64 : width,
+          );
+        }
+        if (shown.length === 0 || shown.at(-1) !== value) shown.push(value);
+      }
+      expect(shown).toEqual(texts);
+    },
+  );
 
   it('tells the line of an order from its label', () => {
     const scene = buildTradingLineScene(700);
