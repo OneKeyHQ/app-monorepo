@@ -336,10 +336,10 @@ function syncPinnedManifestPr({
   });
   let headBranch = defaultHeadBranch;
 
+  const canonicalBaseRef = `refs/heads/${normalizedBase}`;
   const normalizedApprovalRef = String(approvalRef || '').trim();
   const resolvedApprovalRef =
-    normalizedApprovalRef ||
-    (approvalRecordPath ? `refs/heads/${normalizedBase}` : '');
+    normalizedApprovalRef || (approvalRecordPath ? canonicalBaseRef : '');
   const resolvedApprovalPath =
     String(approvalRecordPath || '').trim() ||
     `.github/ota-base-approvals/v${validated.appVersion}-${validated.platform}.json`;
@@ -348,18 +348,22 @@ function syncPinnedManifestPr({
       ? validated.buildId.replace(/^gh-run-/, '')
       : '';
 
+  const expectedApprovalCheck = {
+    repo: expectedRepo,
+    approvalRecordPath: resolvedApprovalPath,
+    expectedBuildId: validated.buildId,
+    expectedRunId,
+    expectedSourceCommit: validated.sourceCommit,
+    expectedPackageSha256: validated.packageSha256,
+    execFileSyncImpl,
+  };
+
   // 0. If bound to a live approval record on a protected branch, confirm the approval
   //    has not been superseded or deleted on the triggering ref OR on canonical `x`.
   if (approvalRef || approvalRecordPath) {
     const liveApproval = checkApprovalStillCurrent({
-      repo: expectedRepo,
+      ...expectedApprovalCheck,
       ref: resolvedApprovalRef,
-      approvalRecordPath: resolvedApprovalPath,
-      expectedBuildId: validated.buildId,
-      expectedRunId,
-      expectedSourceCommit: validated.sourceCommit,
-      expectedPackageSha256: validated.packageSha256,
-      execFileSyncImpl,
     });
     if (!liveApproval.current) {
       return {
@@ -418,15 +422,9 @@ function syncPinnedManifestPr({
     let originCheck;
     try {
       originCheck = checkApprovalStillCurrent({
-        repo: expectedRepo,
+        ...expectedApprovalCheck,
         ref: prApprovalRef,
-        approvalRecordPath: resolvedApprovalPath,
-        expectedBuildId: validated.buildId,
-        expectedRunId,
-        expectedSourceCommit: validated.sourceCommit,
-        expectedPackageSha256: validated.packageSha256,
         checkCanonicalBase: false,
-        execFileSyncImpl,
       });
     } catch (error) {
       if (isGhNotFoundError(error)) {
@@ -436,6 +434,19 @@ function syncPinnedManifestPr({
       throw error;
     }
     if (!originCheck.current && !originCheck.deleted) {
+      // If the conflicting PR is bound to a release/* branch, resolve via a fresh
+      // live check on canonical `x` (covering both `x` and matching `release/*`
+      // callers while blocking mid-flight switches and missing-`x` conflicts).
+      if (/^refs\/heads\/release\/.+$/.test(prApprovalRef)) {
+        const canonicalCheck = checkApprovalStillCurrent({
+          ...expectedApprovalCheck,
+          ref: canonicalBaseRef,
+          checkCanonicalBase: false,
+        });
+        if (canonicalCheck.current) {
+          return;
+        }
+      }
       throw new Error(
         `Conflicting active approvals across refs for ${recordPath}: open pin PR #${targetPr.number} is bound to ${prApprovalRef} which still approves a different build (${originCheck.reason}), while ${resolvedApprovalRef} proposes ${validated.buildId} (${validated.manifestDigest}). Align or remove the stale approval on ${prApprovalRef} or close PR #${targetPr.number} manually before retrying.`,
       );
