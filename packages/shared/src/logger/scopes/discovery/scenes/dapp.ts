@@ -16,6 +16,16 @@ const getDappRpcMethod = (request?: IJsBridgeMessagePayload) => {
   return typeof method === 'string' ? method : undefined;
 };
 
+// Users export this log. What a site asks to have signed names accounts, payees
+// and amounts, and on nostr it is the text of a private message: an entry says
+// which site called which method, not with what.
+const describeRequest = (request?: IJsBridgeMessagePayload) => ({
+  origin: request?.origin,
+  scope: request?.scope,
+  id: (request?.data as { id?: unknown } | undefined)?.id,
+  method: getDappRpcMethod(request),
+});
+
 const isWeblnPaymentRequest = (request?: IJsBridgeMessagePayload) =>
   request?.scope === IInjectedProviderNames.webln &&
   WEBLN_PAYMENT_METHODS.has(getDappRpcMethod(request) ?? '');
@@ -88,7 +98,12 @@ export class DappScene extends BaseScene {
           method: getDappRpcMethod(params.request),
           screens: params.screens,
         }
-      : params;
+      : {
+          ...describeRequest(params.request),
+          screens: params.screens,
+          networkId: (params.params as { networkId?: string } | undefined)
+            ?.networkId,
+        };
   }
 
   @LogToLocal({ level: 'info' })
@@ -98,12 +113,12 @@ export class DappScene extends BaseScene {
           scope: params.request.scope,
           method: getDappRpcMethod(params.request),
         }
-      : params;
+      : describeRequest(params.request);
   }
 
   @LogToLocal({ level: 'info' })
   public dappRequestNotSupport(params: { request: IJsBridgeMessagePayload }) {
-    return params;
+    return describeRequest(params.request);
   }
 
   // A signing request refused before any confirm page, because what it would
