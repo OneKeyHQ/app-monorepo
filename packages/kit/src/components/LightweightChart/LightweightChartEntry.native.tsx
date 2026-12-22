@@ -1,8 +1,6 @@
-import { useCallback, useState } from 'react';
-
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import { ChartUnavailable } from '../ChartUnavailable';
+import { ChartUnavailable, useSkiaChartFailure } from '../ChartUnavailable';
 import { ErrorBoundarySimple } from '../ErrorBoundary';
 
 import type { ILightweightChartProps } from './types';
@@ -18,18 +16,23 @@ function SkiaChart(
 }
 
 export function LightweightChart(props: ILightweightChartProps) {
-  const [skiaFailed, setSkiaFailed] = useState(false);
-  const handleSkiaError = useCallback(() => setSkiaFailed(true), []);
+  const { isFailed, handleSkiaError, handleChartDrawn } = useSkiaChartFailure(
+    props.onChartDrawn,
+  );
   const fallback = <ChartUnavailable height={props.height} />;
 
   // Catalyst cannot load the native Skia module.
-  if (platformEnv.isNativeIOSMacCatalyst || skiaFailed) {
+  if (platformEnv.isNativeIOSMacCatalyst || isFailed) {
     return fallback;
   }
 
   return (
     <ErrorBoundarySimple fallback={fallback}>
-      <SkiaChart {...props} onSkiaError={handleSkiaError} />
+      <SkiaChart
+        {...props}
+        onChartDrawn={handleChartDrawn}
+        onSkiaError={handleSkiaError}
+      />
     </ErrorBoundarySimple>
   );
 }
