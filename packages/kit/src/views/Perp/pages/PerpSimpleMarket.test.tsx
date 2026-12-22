@@ -137,6 +137,7 @@ const pressHandlers = new WeakMap<HTMLElement, () => void>();
 const Box = ({
   children,
   color,
+  bg,
   testID,
   onPress,
   disabled,
@@ -144,9 +145,11 @@ const Box = ({
   pressStyle,
   justifyContent,
   display,
+  accessibilityLabel,
   accessibilityElementsHidden,
 }: PropsWithChildren<{
   color?: string;
+  bg?: string;
   testID?: string;
   onPress?: () => void;
   disabled?: boolean;
@@ -154,6 +157,7 @@ const Box = ({
   pressStyle?: { opacity?: number };
   justifyContent?: string;
   display?: string;
+  accessibilityLabel?: string;
   accessibilityElementsHidden?: boolean;
 }>) =>
   onPress ? (
@@ -174,7 +178,9 @@ const Box = ({
   ) : (
     <div
       data-testid={testID}
+      aria-label={accessibilityLabel}
       data-color={color}
+      data-bg={bg}
       hidden={display === 'none' || accessibilityElementsHidden}
     >
       {children}
@@ -1151,7 +1157,11 @@ it('shows only position TP/SL on the card and only ordinary limits in open order
     const margin = card.getByTestId('perps-simple-position-margin');
     const tpPrice = card.getByText(ETranslations.perp_trade_tp_price);
     expect(margin.nextElementSibling?.contains(tpPrice)).toBe(true);
-    fireEvent.click(tpPrice);
+    const editIcon = (kind: 'tp' | 'sl') =>
+      within(card.getByTestId(`perps-simple-edit-${kind}`)).getByTestId(
+        'icon-PencilOutline',
+      );
+    fireEvent.click(editIcon('tp'));
     expect(editPositionTpsl).toHaveBeenCalledWith(
       expect.objectContaining({
         position: position.position,
@@ -1159,7 +1169,7 @@ it('shows only position TP/SL on the card and only ordinary limits in open order
       }),
     );
     expect(card.queryByTestId(/perps-simple-cancel-tpsl-/)).toBeNull();
-    fireEvent.click(card.getByText(ETranslations.perp_trade_sl_price));
+    fireEvent.click(editIcon('sl'));
     expect(editPositionTpsl).toHaveBeenCalledTimes(2);
     expect(cancelMarketOrder).not.toHaveBeenCalled();
     marketOrders = [tp];
@@ -1168,10 +1178,16 @@ it('shows only position TP/SL on the card and only ordinary limits in open order
     const addStop = card.getByTestId('perps-simple-add-sl');
     expect(addStop.textContent).toContain(ETranslations.perp_trade_sl_price);
     expect(addStop.textContent).toContain(ETranslations.global_add);
+    expect(within(addStop).queryByTestId('icon-PencilOutline')).toBeNull();
+    expect(editIcon('tp')).toBeTruthy();
     expect(card.getByText('+3.17')).toBeTruthy();
-    for (const row of [card.getByText('+3.17').closest('button'), addStop]) {
-      expect(row?.getAttribute('data-hover-opacity')).toBe('0.8');
-      expect(row?.getAttribute('data-press-opacity')).toBe('0.6');
+    for (const row of [
+      margin,
+      card.getByTestId('perps-simple-edit-tp'),
+      addStop,
+    ]) {
+      expect(row.getAttribute('data-hover-opacity')).toBe('0.8');
+      expect(row.getAttribute('data-press-opacity')).toBe('0.6');
     }
     expect(card.queryByTestId(/perps-simple-cancel-tpsl-/)).toBeNull();
     fireEvent.click(addStop);
@@ -1236,6 +1252,12 @@ it('shows a fixed-size limit stop only on its matching position', () => {
     const addProfit = view.getByTestId('perps-simple-add-tp');
     expect(addProfit.textContent).toContain(ETranslations.perp_trade_tp_price);
     expect(addProfit.textContent).toContain(ETranslations.global_add);
+    expect(within(addProfit).queryByTestId('icon-PencilOutline')).toBeNull();
+    expect(
+      within(view.getByTestId('perps-simple-edit-sl')).getByTestId(
+        'icon-PencilOutline',
+      ),
+    ).toBeTruthy();
     positionOwner = 'account-b';
     positions = [{ ...item }];
     view.rerender(<PerpSimpleMarket />);
@@ -1270,7 +1292,7 @@ it.each([
   ['B', '1', ETranslations.perp_long, ETranslations.perp_order_close_short],
   ['A', '-1', ETranslations.perp_short, ETranslations.perp_order_close_long],
 ] as const)(
-  'uses the compact %s direction on positions and orders while keeping close labels',
+  'shows the %s badge on both market positions and keeps order direction labels',
   (side, szi, direction, closeLabel) => {
     positions = [
       { ...positionItem, position: { ...positionItem.position, szi } },
@@ -1285,7 +1307,20 @@ it.each([
         'perps-simple-position-card',
         'perps-simple-position-status',
       ]) {
-        expect(within(view.getByTestId(id)).getByText(direction)).toBeTruthy();
+        const position = within(view.getByTestId(id));
+        const badge = position.getByText(
+          side === 'B'
+            ? ETranslations.perp_position_b
+            : ETranslations.perp_position_s,
+        );
+        expect(badge.parentElement?.dataset.bg).toBe(
+          side === 'B' ? '$bgAccent' : '$bgCriticalStrong',
+        );
+        expect(badge.getAttribute('aria-label')).toBe(direction);
+        expect(badge.dataset.color).toBe(
+          side === 'B' ? '$textInverse' : '$textOnColor',
+        );
+        expect(position.queryByText(direction)).toBeNull();
       }
       fireEvent.click(view.getByTestId('perps-simple-market-orders-tab'));
       const orders = view.getAllByTestId('perps-simple-order-BTC');

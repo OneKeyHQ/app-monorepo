@@ -135,6 +135,7 @@ import type {
   IBroadcastTransactionParams,
   IBuildDecodedTxParams,
   IBuildUnsignedTxParams,
+  IExternalSignGuard,
   INativeAmountInfo,
   IPreCheckFeeInfoParams,
   ISignTransactionParamsBase,
@@ -143,6 +144,13 @@ import type {
   ITransferInfo,
   IUpdateUnsignedTxParams,
 } from '../vaults/types';
+
+interface ISignMessageOptions {
+  unsignedMessage?: IUnsignedMessage;
+  networkId: string;
+  accountId: string;
+  useNonBlockingKdf?: boolean;
+}
 
 type IBatchSignedTx = ISignedTxPro & {
   primeInfiniPayment?: IPrimeInfiniBeforeBroadcastAction;
@@ -4256,18 +4264,20 @@ class ServiceSend extends ServiceBase {
   }
 
   @backgroundMethod()
+  async signMessage(params: ISignMessageOptions) {
+    return this.signMessageInternal(params);
+  }
+
   @toastIfError()
-  async signMessage({
-    unsignedMessage,
-    networkId,
-    accountId,
-    useNonBlockingKdf,
-  }: {
-    unsignedMessage?: IUnsignedMessage;
-    networkId: string;
-    accountId: string;
-    useNonBlockingKdf?: boolean;
-  }) {
+  async signMessageInternal(
+    {
+      unsignedMessage,
+      networkId,
+      accountId,
+      useNonBlockingKdf,
+    }: ISignMessageOptions,
+    externalSignGuard?: IExternalSignGuard,
+  ) {
     assertAccountCanSign(accountId);
     if (
       networkUtils.isBTCNetwork(networkId) &&
@@ -4307,12 +4317,19 @@ class ServiceSend extends ServiceBase {
     const signedMessage =
       await this.backgroundApi.serviceHardwareUI.withHardwareProcessing(
         async () => {
-          const [_signedMessage] = await vault.keyring.signMessage({
+          // A queued request can expire while another operation owns the lock.
+          externalSignGuard?.assertActive();
+          const signing = vault.keyring.signMessage({
+            ...(externalSignGuard && { externalSignGuard }),
             messages: [validUnsignedMessage],
             password,
             deviceParams,
             ...kdfParams,
           });
+          // Release the lock even when the provider never settles.
+          const [_signedMessage] = await (externalSignGuard
+            ? Promise.race([signing, externalSignGuard.interrupted])
+            : signing);
           return _signedMessage;
         },
         {
