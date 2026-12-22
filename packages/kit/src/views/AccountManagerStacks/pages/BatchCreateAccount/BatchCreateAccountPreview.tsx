@@ -49,8 +49,14 @@ import type {
   IAccountDeriveTypes,
 } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
-import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
-import { ETranslations } from '@onekeyhq/shared/src/locale';
+import type {
+  IOneKeyError,
+  IOneKeyErrorI18nInfo,
+} from '@onekeyhq/shared/src/errors/types/errorTypes';
+import {
+  ETranslations,
+  isKnownTranslationKey,
+} from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
@@ -74,6 +80,7 @@ import { showBatchCreateAccountPreviewPageNumberDialog } from './PreviewPageNumb
 import { showBatchCreateAccountProcessingDialog } from './ProcessingDialog';
 
 import type { IBatchCreateAccountFormValues } from './BatchCreateAccountFormBase';
+import type { IntlShape } from 'react-intl';
 
 function DeriveTypeTrigger({ onPress }: ISelectRenderTriggerProps) {
   return (
@@ -125,6 +132,65 @@ const ADDRESS_FIT_PROPS:
 
 const MemoDeriveTypeTrigger = memo(DeriveTypeTrigger);
 
+type IBatchCreatePreviewError = {
+  key?: ETranslations;
+  info?: IOneKeyErrorI18nInfo;
+  message: string;
+};
+
+function extractBatchCreatePreviewError(
+  error: unknown,
+): IBatchCreatePreviewError {
+  const err =
+    error && typeof error === 'object'
+      ? (error as IOneKeyError<IOneKeyErrorI18nInfo>)
+      : undefined;
+  const key =
+    typeof err?.key === 'string' && isKnownTranslationKey(err.key)
+      ? err.key
+      : undefined;
+  const info = err?.info && typeof err.info === 'object' ? err.info : undefined;
+  let rawMessage = '';
+  if (typeof err?.message === 'string') {
+    rawMessage = err.message;
+  } else if (error instanceof Error) {
+    rawMessage = error.message;
+  }
+  return {
+    key,
+    info,
+    message: rawMessage || 'Error',
+  };
+}
+
+function formatBatchCreatePreviewError(
+  previewError: IBatchCreatePreviewError | undefined,
+  intl: IntlShape,
+): string {
+  if (!previewError) {
+    return '';
+  }
+  if (previewError.key) {
+    const hasLoadedMessage =
+      !intl.messages ||
+      Object.prototype.hasOwnProperty.call(intl.messages, previewError.key);
+    if (hasLoadedMessage) {
+      try {
+        return intl.formatMessage(
+          {
+            id: previewError.key,
+            defaultMessage: previewError.message,
+          },
+          previewError.info,
+        );
+      } catch {
+        return previewError.message;
+      }
+    }
+  }
+  return previewError.message;
+}
+
 function BatchCreateAccountPreviewPage({
   walletId,
   defaultNetworkId,
@@ -138,7 +204,9 @@ function BatchCreateAccountPreviewPage({
   defaultCount: string;
   defaultIsAdvancedMode?: boolean;
 }) {
-  const [previewError, setPreviewError] = useState('');
+  const [previewError, setPreviewError] = useState<
+    IBatchCreatePreviewError | undefined
+  >(undefined);
   const [, setEditMode] = useAccountSelectorEditModeAtom();
   const { result: networkIdsCompatibleAccount } = usePromiseResult(
     async () => {
@@ -308,7 +376,7 @@ function BatchCreateAccountPreviewPage({
   } = usePromiseResult(
     async () => {
       try {
-        setPreviewError('');
+        setPreviewError(undefined);
         defaultLogger.account.accountCreatePerf.createAddressRunStart();
         if (!deriveType) {
           return [];
@@ -360,7 +428,7 @@ function BatchCreateAccountPreviewPage({
           // If an error occurs and exits, the user cannot switch to other networks for addition, such as an error under DNX, and cannot switch to ETH
           // navigation.pop();
         }
-        setPreviewError((error as IOneKeyError)?.message || 'Error');
+        setPreviewError(extractBatchCreatePreviewError(error));
         throw error;
       } finally {
         defaultLogger.account.accountCreatePerf.createAddressRunFinished();
@@ -823,6 +891,11 @@ function BatchCreateAccountPreviewPage({
     [totalCount, balanceMap],
   );
 
+  const previewErrorMessage = useMemo(
+    () => formatBatchCreatePreviewError(previewError, intl),
+    [intl, previewError],
+  );
+
   const shouldShowError = useMemo(() => {
     if (previewError && !isLoading) {
       return true;
@@ -884,7 +957,7 @@ function BatchCreateAccountPreviewPage({
                 mb="$6"
                 color="$textSubdued"
               >
-                {previewError}
+                {previewErrorMessage}
               </SizableText>
               <XStack justifyContent="center">
                 <Button
@@ -924,7 +997,7 @@ function BatchCreateAccountPreviewPage({
             if (!deriveType) {
               return;
             }
-            setPreviewError('');
+            setPreviewError(undefined);
 
             const accountsToRemove = Object.values(
               deselectedExistingAccountsRef.current,
