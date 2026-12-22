@@ -777,6 +777,7 @@ const SwapInputContainer = ({
       showActionBuy &&
       !isFromBalanceLoadedZero ? (
         <SwapInputActions
+          isTwap={swapTypeSwitch === ESwapTabSwitchType.TWAP}
           fromToken={fromToken}
           accountInfo={
             swapAddressInfo.isAddressInfoReady ? accountInfo : undefined
@@ -922,6 +923,7 @@ const SwapInputContainer = ({
           <SwapAccountAddressContainer type={direction} />
           {direction === ESwapDirectionType.FROM ? (
             <SwapInputActions
+              isTwap={swapTypeSwitch === ESwapTabSwitchType.TWAP}
               fromToken={fromToken}
               // Withheld while the cross-network account lookup is pending so
               // the chip cannot open Receive for the previous network's account;
