@@ -24749,6 +24749,7 @@
     "packages/kit/src/views/AddressRiskCheck/router/index.ts": 16175,
     "packages/kit/src/views/AddressRiskCheck/utils/addressRiskCheckInputUtils.ts": 24472,
     "packages/kit/src/views/AddressRiskCheck/utils/addressRiskCheckResultUtils.ts": 23057,
+    "packages/kit/src/views/AppClipMarketWeb/index.tsx": 24198,
     "packages/kit/src/views/AppUpdate/components/FeaturedCarousel/FeaturedIndicator.tsx": 260,
     "packages/kit/src/views/AppUpdate/components/FeaturedCarousel/FeaturedSlide.tsx": 14194,
     "packages/kit/src/views/AppUpdate/components/FeaturedCarousel/computeTargetIndex.ts": 13204,
