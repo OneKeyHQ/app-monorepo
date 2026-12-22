@@ -190,7 +190,6 @@ describe('UniversalSearchSettingsItem address book', () => {
     screen: EModalAddressBookRoutes.ListItemModal,
     initial: false,
   };
-  const addressBookTabPage = { ...addressBookPage, pop: true };
 
   it('opens the address book over the Settings list on phones', async () => {
     mockIsTabNavigator = false;
@@ -223,7 +222,7 @@ describe('UniversalSearchSettingsItem address book', () => {
         screen: EModalSettingRoutes.SettingListModal,
         params: {
           screen: ESettingsTabNames.Wallet,
-          params: addressBookTabPage,
+          params: addressBookPage,
         },
       });
     });
@@ -231,6 +230,8 @@ describe('UniversalSearchSettingsItem address book', () => {
     expect(mockRootNavigate).not.toHaveBeenCalled();
   });
 
+  // No `pop`: it would close a contact being edited above the list and lose
+  // what was typed.
   it('opens the address book in the Wallet tab of an already-open Settings modal', async () => {
     mockIsTabNavigator = true;
     mockGetRootState.mockReturnValue({
@@ -252,7 +253,7 @@ describe('UniversalSearchSettingsItem address book', () => {
     await waitFor(() => {
       expect(mockRootNavigate).toHaveBeenCalledWith(
         EModalSettingRoutes.SettingListModal,
-        { screen: ESettingsTabNames.Wallet, params: addressBookTabPage },
+        { screen: ESettingsTabNames.Wallet, params: addressBookPage },
       );
     });
     expect(mockPushModal).not.toHaveBeenCalled();

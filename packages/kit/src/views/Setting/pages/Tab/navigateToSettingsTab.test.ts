@@ -78,7 +78,6 @@ describe('tryNavigateToSettingsTabInModal', () => {
     const page: ISettingsTabPage = {
       screen: EModalAddressBookRoutes.ListItemModal,
       initial: false,
-      pop: true,
     };
 
     expect(

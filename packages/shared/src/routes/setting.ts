@@ -93,8 +93,6 @@ export type ISettingsTabPage = {
   screen: ISettingsPageRoute;
   /** `false` keeps the tab's root page under it. */
   initial?: boolean;
-  /** Return to the page when it is already open in the tab. */
-  pop?: boolean;
 };
 
 export type IModalSettingParamList = {

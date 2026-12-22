@@ -89,12 +89,12 @@ export function UniversalSearchSettingsItem({
     } else if (settingRoute === EModalAddressBookRoutes.ListItemModal) {
       // The address book is a page inside Settings, opened the way Settings
       // opens it: in its category tab on tab layouts, over the Settings list
-      // on phones. `initial: false` keeps the page it came from under it.
+      // on phones. `initial: false` keeps the Settings page under it. No `pop`:
+      // it would close a contact being edited and lose what was typed.
       if (isTabNavigator && sectionName) {
         openSettingsTab(sectionName, {
           screen: settingRoute,
           initial: false,
-          pop: true,
         });
       } else {
         navigation.pushModal(EModalRoutes.SettingModal, {
