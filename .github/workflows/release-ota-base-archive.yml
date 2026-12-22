@@ -593,6 +593,16 @@ jobs:
           else
             CHECK_ARGS+=(--build-id "$EAS_BUILD_ID")
           fi
+          if [ -f "$APPROVAL_RECORD_PATH" ] && [ ! -L "$APPROVAL_RECORD_PATH" ]; then
+            EXPECTED_PACKAGE_SHA256="$(node -e '
+              const fs = require("fs");
+              const rec = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+              process.stdout.write(String(rec.packageSha256 || rec.rendererPackageSha256 || "").trim());
+            ' "$APPROVAL_RECORD_PATH")"
+            if [ -n "$EXPECTED_PACKAGE_SHA256" ]; then
+              CHECK_ARGS+=(--package-sha256 "$EXPECTED_PACKAGE_SHA256")
+            fi
+          fi
           STATUS_JSON="$(node development/scripts/archive-ota-base-bundle.js "${CHECK_ARGS[@]}")"
           echo "$STATUS_JSON"
           IS_CURRENT="$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).current))' "$STATUS_JSON")"
@@ -665,6 +675,7 @@ jobs:
       - name: Archive mobile official OTA base from approved EAS production-store build
         if: ${{ steps.approval-currency.outputs.superseded != 'true' && (matrix.platform == 'ios' || matrix.platform == 'android') }}
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           PLATFORM: ${{ matrix.platform }}
           APP_VERSION: ${{ matrix.app_version }}
@@ -687,6 +698,8 @@ jobs:
             --source-commit "$SOURCE_COMMIT"
             --approval-record-path "$APPROVAL_RECORD_PATH"
             --require-approval-record
+            --repo "$GITHUB_REPOSITORY"
+            --ref "$GITHUB_REF"
           )
           if [ -n "$BUILD_NUMBER" ]; then
             ARGS+=(--build-number "$BUILD_NUMBER")
@@ -765,6 +778,7 @@ jobs:
       - name: Archive desktop official OTA base from verified release renderer
         if: ${{ steps.approval-currency.outputs.superseded != 'true' && matrix.platform == 'desktop' }}
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           APP_VERSION: ${{ matrix.app_version }}
           SOURCE_COMMIT: ${{ matrix.source_commit }}
           BUILD_NUMBER: ${{ matrix.build_number }}
@@ -788,6 +802,8 @@ jobs:
             --source-commit "$SOURCE_COMMIT"
             --approval-record-path "$APPROVAL_RECORD_PATH"
             --require-approval-record
+            --repo "$GITHUB_REPOSITORY"
+            --ref "$GITHUB_REF"
           )
           if [ -n "$BUILD_NUMBER" ]; then
             ARGS+=(--build-number "$BUILD_NUMBER")

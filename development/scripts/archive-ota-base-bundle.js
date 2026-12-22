@@ -574,6 +574,9 @@ function finalizeArchive({
   dryRun,
   registry,
   repository,
+  approvalRepo = '',
+  approvalRef = '',
+  approvalRecordPath = '',
   execFileSyncImpl,
   ...provenance
 }) {
@@ -608,6 +611,36 @@ function finalizeArchive({
             }
           : {}),
       };
+    }
+    if (approvalRepo || approvalRef) {
+      const normalizedApprovalRepo = String(approvalRepo || '').trim();
+      const normalizedApprovalRef = String(approvalRef || '').trim();
+      if (!normalizedApprovalRepo || !normalizedApprovalRef) {
+        throw new Error(
+          'Live OTA base archival pre-push canonical check requires both --repo and --ref',
+        );
+      }
+      const resolvedApprovalPath =
+        String(approvalRecordPath || '').trim() ||
+        `.github/ota-base-approvals/v${provenance.appVersion}-${provenance.platform}.json`;
+      const liveStatus = checkApprovalStillCurrent({
+        repo: normalizedApprovalRepo,
+        ref: normalizedApprovalRef,
+        approvalRecordPath: resolvedApprovalPath,
+        expectedBuildId: String(provenance.buildId || ''),
+        expectedRunId:
+          provenance.platform === 'desktop'
+            ? String(provenance.buildId || '').replace(/^gh-run-/, '')
+            : '',
+        expectedSourceCommit: String(provenance.sourceCommit || ''),
+        expectedPackageSha256: String(provenance.packageSha256 || ''),
+        execFileSyncImpl,
+      });
+      if (!liveStatus.current) {
+        throw new Error(
+          `Refusing GHCR OTA base upload (${provenance.platform} ${provenance.appVersion}): canonical/live approval disagrees with computed artifact digest (${liveStatus.reason})`,
+        );
+      }
     }
     let assetIndexPath = '';
     if (assetIndex) {
@@ -1047,6 +1080,8 @@ function archiveMobileBase({
   requireApprovalRecord,
   easBuildRecord,
   easCliPath,
+  repo = '',
+  ref = '',
   registry = OCI_REGISTRY,
   repository = OCI_REPOSITORY,
   dryRun = false,
@@ -1192,6 +1227,9 @@ function archiveMobileBase({
       dryRun,
       registry,
       repository,
+      approvalRepo: repo,
+      approvalRef: ref,
+      approvalRecordPath,
       execFileSyncImpl,
       appVersion: verified.appVersion,
       platform: verified.platform,
@@ -1741,21 +1779,23 @@ function verifyMobileApprovalProvenance({
         `Checked-out commit ${validHeadSha} is not on protected branch "${headBranch}" tip ${branchHeadSha} (compare status: ${headCompareStatus})`,
       );
     }
-    const liveStatus = checkApprovalStillCurrent({
-      repo: expectedRepo,
-      ref: normalizedRef,
-      approvalRecordPath: normalizedApprovalRelPath,
-      expectedBuildId: String(rawApproval?.buildId || ''),
-      expectedRunId: String(rawApproval?.desktopReleaseRunId || ''),
-      expectedSourceCommit: validSourceCommit,
-      expectedPackageSha256: String(
-        rawApproval?.packageSha256 || rawApproval?.rendererPackageSha256 || '',
-      ),
-      execFileSyncImpl,
-    });
-    if (!liveStatus.current) {
-      throw new Error(`Superseded approval record: ${liveStatus.reason}`);
-    }
+  }
+  // Always verify live approval currency (including canonical `x` digest agreement)
+  // even when checked out at the current tip of a `release/*` branch.
+  const liveStatus = checkApprovalStillCurrent({
+    repo: expectedRepo,
+    ref: normalizedRef,
+    approvalRecordPath: normalizedApprovalRelPath,
+    expectedBuildId: String(rawApproval?.buildId || ''),
+    expectedRunId: String(rawApproval?.desktopReleaseRunId || ''),
+    expectedSourceCommit: validSourceCommit,
+    expectedPackageSha256: String(
+      rawApproval?.packageSha256 || rawApproval?.rendererPackageSha256 || '',
+    ),
+    execFileSyncImpl,
+  });
+  if (!liveStatus.current) {
+    throw new Error(`Superseded approval record: ${liveStatus.reason}`);
   }
   if (validSourceCommit !== branchHeadSha) {
     const sourceCompare = ghApiJson(
@@ -2234,6 +2274,8 @@ function archiveDesktopBase({
   requireApprovalRecord = false,
   allowSkipGpg = false,
   requireProtectedProvenance = false,
+  repo = '',
+  ref = '',
   registry = OCI_REGISTRY,
   repository = OCI_REPOSITORY,
   dryRun = false,
@@ -2369,6 +2411,9 @@ function archiveDesktopBase({
       dryRun,
       registry,
       repository,
+      approvalRepo: repo,
+      approvalRef: ref,
+      approvalRecordPath,
       execFileSyncImpl,
       appVersion: validVersion,
       platform: 'desktop',

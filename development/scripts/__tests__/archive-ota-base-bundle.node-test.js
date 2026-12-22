@@ -478,6 +478,44 @@ test('workflow separation of privilege: only live archive-base grants GITHUB_TOK
     String(archiveWf.jobs['archive-base'].if),
     /refs\/heads\/x.*startsWith\(github\.ref,\s*'refs\/heads\/release\/'\)/,
   );
+  const approvalCurrencyStep = archiveWf.jobs['archive-base'].steps.find(
+    (s) => s.id === 'approval-currency',
+  );
+  const liveMobileStep = archiveWf.jobs['archive-base'].steps.find(
+    (s) =>
+      s.name ===
+      'Archive mobile official OTA base from approved EAS production-store build',
+  );
+  const liveDesktopStep = archiveWf.jobs['archive-base'].steps.find(
+    (s) =>
+      s.name ===
+      'Archive desktop official OTA base from verified release renderer',
+  );
+  assert.ok(approvalCurrencyStep && liveMobileStep && liveDesktopStep);
+  assert.match(String(approvalCurrencyStep.run || ''), /--package-sha256/);
+  for (const [label, step] of [
+    ['approval-currency', approvalCurrencyStep],
+    ['live-mobile', liveMobileStep],
+    ['live-desktop', liveDesktopStep],
+  ]) {
+    const syntax = spawnSync('bash', ['-n'], {
+      input: String(step.run || ''),
+      encoding: 'utf8',
+    });
+    assert.equal(syntax.status, 0, `${label} bash -n failed: ${syntax.stderr}`);
+  }
+  for (const [label, step] of [
+    ['live-mobile', liveMobileStep],
+    ['live-desktop', liveDesktopStep],
+  ]) {
+    assert.match(
+      String(step.env?.GH_TOKEN || ''),
+      /^\$\{\{\s*secrets\.GITHUB_TOKEN\s*\}\}$/,
+      `${label} must expose GH_TOKEN for pre-push canonical approval check`,
+    );
+    assert.match(String(step.run || ''), /--repo "\$GITHUB_REPOSITORY"/);
+    assert.match(String(step.run || ''), /--ref "\$GITHUB_REF"/);
+  }
   assert.ok(archiveWf.jobs['reject-unprotected-ref']);
   assert.equal(
     archiveWf.jobs['reject-unprotected-ref'].permissions.contents,
@@ -2781,3 +2819,256 @@ test('checkApprovalStillCurrent detects current, superseded, and deleted approva
   });
   assert.equal(crossNoXFile.current, true);
 });
+
+test('live mobile/desktop archival and tip verify-approval enforce canonical x artifact digest before pushing to GHCR', () =>
+  withTempDir((tmpDir) => {
+    const repo = 'OneKeyHQ/app-monorepo';
+    const releaseSha = '7'.repeat(40);
+    const xSha = '8'.repeat(40);
+
+    // 1. Mobile IPA: release/6.9.0 approves oldSha (matching downloaded IPA), while canonical x
+    //    corrected packageSha256 for the exact same buildId + sourceCommit -> MUST reject BEFORE oras push!
+    const ipaPath = path.join(tmpDir, 'app.ipa');
+    const ipaStage = path.join(tmpDir, 'ipa-stage');
+    fs.mkdirSync(path.join(ipaStage, 'Payload/OneKey.app'), {
+      recursive: true,
+    });
+    fs.writeFileSync(
+      path.join(ipaStage, 'Payload/OneKey.app/main.jsbundle'),
+      'mobile-main-bundle-bytes',
+    );
+    execFileSync('zip', ['-qr', ipaPath, 'Payload'], { cwd: ipaStage });
+    const actualIpaSha = crypto
+      .createHash('sha256')
+      .update(fs.readFileSync(ipaPath))
+      .digest('hex');
+    const correctedIpaSha = 'f'.repeat(64);
+    assert.notEqual(actualIpaSha, correctedIpaSha);
+
+    const mobileApprovalPath = '.github/ota-base-approvals/v6.9.0-ios.json';
+    const releaseMobileApproval = {
+      schemaVersion: 1,
+      platform: 'ios',
+      appVersion: '6.9.0',
+      buildId: 'eas-ios-digest-001',
+      project: '@onekeyhq/onekey-wallet',
+      sourceCommit: VALID_COMMIT,
+      packageSha256: actualIpaSha,
+      approvedBy: '@reviewer-alice',
+      approvedAt: '2026-12-22T00:00:00Z',
+      storeReleaseRef: 'appstoreconnect://releases/6.9.0',
+    };
+    const xMobileApproval = {
+      ...releaseMobileApproval,
+      packageSha256: correctedIpaSha,
+    };
+
+    const mobileOrasCalls = [];
+    const mobileMockExec = (cmd, args, opts) => {
+      if (cmd === 'oras') {
+        mobileOrasCalls.push(args);
+        throw new Error(
+          'oras MUST NOT be invoked when canonical digest differs',
+        );
+      }
+      if (cmd === 'gh' && args[0] === 'api') {
+        const endpoint = args[1];
+        if (endpoint === `repos/${repo}/branches/release%2F6.9.0`) {
+          return JSON.stringify({
+            protected: true,
+            commit: { sha: releaseSha },
+          });
+        }
+        if (endpoint === `repos/${repo}/branches/x`) {
+          return JSON.stringify({ protected: true, commit: { sha: xSha } });
+        }
+        if (
+          endpoint ===
+          `repos/${repo}/contents/${mobileApprovalPath}?ref=${releaseSha}`
+        ) {
+          return JSON.stringify({
+            type: 'file',
+            encoding: 'base64',
+            content: Buffer.from(
+              JSON.stringify(releaseMobileApproval),
+              'utf8',
+            ).toString('base64'),
+          });
+        }
+        if (
+          endpoint ===
+          `repos/${repo}/contents/${mobileApprovalPath}?ref=${xSha}`
+        ) {
+          return JSON.stringify({
+            type: 'file',
+            encoding: 'base64',
+            content: Buffer.from(
+              JSON.stringify(xMobileApproval),
+              'utf8',
+            ).toString('base64'),
+          });
+        }
+        throw new Error(`Unexpected gh endpoint: ${endpoint}`);
+      }
+      return execFileSync(cmd, args, opts);
+    };
+
+    assert.throws(
+      () =>
+        archiveMobileBase({
+          platform: 'ios',
+          appVersion: '6.9.0',
+          buildId: 'eas-ios-digest-001',
+          sourceCommit: VALID_COMMIT,
+          expectedProject: '@onekeyhq/onekey-wallet',
+          artifactPath: ipaPath,
+          approvalRecord: releaseMobileApproval,
+          approvalRecordPath: mobileApprovalPath,
+          requireApprovalRecord: true,
+          easBuildRecord: {
+            id: 'eas-ios-digest-001',
+            platform: 'IOS',
+            status: 'FINISHED',
+            appVersion: '6.9.0',
+            appBuildVersion: '101',
+            buildProfile: 'production-store',
+            gitCommitHash: VALID_COMMIT,
+            project: { fullName: '@onekeyhq/onekey-wallet' },
+            artifacts: { buildUrl: 'https://expo.dev/mock.ipa' },
+          },
+          repo,
+          ref: 'refs/heads/release/6.9.0',
+          dryRun: false,
+          execFileSyncImpl: mobileMockExec,
+        }),
+      /Refusing GHCR OTA base upload.*canonical branch "x".*packageSha256/,
+    );
+    assert.equal(
+      mobileOrasCalls.length,
+      0,
+      'mobile GHCR push must never run when canonical x corrected packageSha256',
+    );
+
+    // 1b. verifyMobileApprovalProvenance running at exact tip of release/6.9.0
+    //     (headSha === branchHeadSha) MUST also reject canonical x digest conflict!
+    assert.throws(
+      () =>
+        verifyMobileApprovalProvenance({
+          repo,
+          ref: 'refs/heads/release/6.9.0',
+          headSha: releaseSha,
+          sourceCommit: VALID_COMMIT,
+          approvalRecordPath: mobileApprovalPath,
+          approvalRecord: releaseMobileApproval,
+          codeownersContent: '/.github/ @OneKeyHQ/big-fe-reviewer\n',
+          execFileSyncImpl: (cmd, args) => {
+            if (cmd === 'gh' && args[0] === 'api') {
+              const endpoint = args[1];
+              if (
+                endpoint === `repos/${repo}/branches/release%2F6.9.0` ||
+                endpoint === `repos/${repo}/branches/x` ||
+                endpoint.startsWith(`repos/${repo}/contents/`)
+              ) {
+                return mobileMockExec(cmd, args);
+              }
+            }
+            throw new Error(`Unexpected call: ${cmd} ${args.join(' ')}`);
+          },
+        }),
+      /Superseded approval record:.*canonical branch "x".*packageSha256/,
+    );
+
+    // 2. Desktop renderer: release/6.9.0 approval omits rendererPackageSha256 while canonical x
+    //    pins a DIFFERENT rendererPackageSha256 for the same runId + sourceCommit -> MUST reject BEFORE oras push!
+    const rendererDir = path.join(tmpDir, 'desktop-renderer');
+    fs.mkdirSync(rendererDir, { recursive: true });
+    fs.writeFileSync(path.join(rendererDir, 'index.html'), '<html>ok</html>');
+    const desktopApprovalPath =
+      '.github/ota-base-approvals/v6.9.0-desktop.json';
+    const releaseDesktopApproval = {
+      schemaVersion: 1,
+      platform: 'desktop',
+      appVersion: '6.9.0',
+      desktopReleaseRunId: '777888',
+      sourceCommit: VALID_COMMIT,
+      approvedBy: '@reviewer-alice',
+      approvedAt: '2026-12-22T00:00:00Z',
+      releaseRef:
+        'https://github.com/OneKeyHQ/app-monorepo/releases/tag/v6.9.0',
+    };
+    const xDesktopApproval = {
+      ...releaseDesktopApproval,
+      rendererPackageSha256: 'e'.repeat(64),
+    };
+    const desktopOrasCalls = [];
+    const desktopMockExec = (cmd, args) => {
+      if (cmd === 'oras') {
+        desktopOrasCalls.push(args);
+        throw new Error(
+          'oras MUST NOT be invoked when canonical digest differs',
+        );
+      }
+      if (cmd === 'gh' && args[0] === 'api') {
+        const endpoint = args[1];
+        if (endpoint === `repos/${repo}/branches/release%2F6.9.0`) {
+          return JSON.stringify({
+            protected: true,
+            commit: { sha: releaseSha },
+          });
+        }
+        if (endpoint === `repos/${repo}/branches/x`) {
+          return JSON.stringify({ protected: true, commit: { sha: xSha } });
+        }
+        if (
+          endpoint ===
+          `repos/${repo}/contents/${desktopApprovalPath}?ref=${releaseSha}`
+        ) {
+          return JSON.stringify({
+            type: 'file',
+            encoding: 'base64',
+            content: Buffer.from(
+              JSON.stringify(releaseDesktopApproval),
+              'utf8',
+            ).toString('base64'),
+          });
+        }
+        if (
+          endpoint ===
+          `repos/${repo}/contents/${desktopApprovalPath}?ref=${xSha}`
+        ) {
+          return JSON.stringify({
+            type: 'file',
+            encoding: 'base64',
+            content: Buffer.from(
+              JSON.stringify(xDesktopApproval),
+              'utf8',
+            ).toString('base64'),
+          });
+        }
+      }
+      throw new Error(`Unexpected call: ${cmd} ${args.join(' ')}`);
+    };
+
+    assert.throws(
+      () =>
+        archiveDesktopBase({
+          appVersion: '6.9.0',
+          rendererDir,
+          sourceCommit: VALID_COMMIT,
+          buildId: 'gh-run-777888',
+          approvalRecord: releaseDesktopApproval,
+          approvalRecordPath: desktopApprovalPath,
+          requireApprovalRecord: true,
+          repo,
+          ref: 'refs/heads/release/6.9.0',
+          dryRun: false,
+          execFileSyncImpl: desktopMockExec,
+        }),
+      /Refusing GHCR OTA base upload.*canonical branch "x".*rendererPackageSha256/,
+    );
+    assert.equal(
+      desktopOrasCalls.length,
+      0,
+      'desktop GHCR push must never run when canonical x specifies a different rendererPackageSha256',
+    );
+  }));
