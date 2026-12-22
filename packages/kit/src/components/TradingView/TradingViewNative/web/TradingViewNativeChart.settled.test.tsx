@@ -371,14 +371,19 @@ describe('when the web chart is settled', () => {
       onLiquidationMapHover: onHover,
     });
     container.addEventListener('pointerdown', onPress);
-    for (const type of ['pointermove', 'pointerdown']) {
-      const point = { bubbles: true, clientX: -30, clientY: 100 };
+    // It can also come to rest there without a move, as a card over it closes.
+    for (const [type, x] of [
+      ['pointerover', -20],
+      ['pointermove', -30],
+      ['pointerdown', -30],
+    ] as const) {
+      const point = { bubbles: true, clientX: x, clientY: 100 };
       fireEvent(getByTestId('chart-strip'), new MouseEvent(type, point));
       act(() => jest.advanceTimersByTime(32));
+      expect(onHover).toHaveBeenLastCalledWith(
+        expect.objectContaining({ anchor: { x, y: 100 } }),
+      );
     }
-    expect(onHover).toHaveBeenLastCalledWith(
-      expect.objectContaining({ anchor: { x: -30, y: 100 } }),
-    );
     // The plot pans, and a split view gets the press once.
     expect(setPointerCapture.mock.contexts).toEqual([getByTestId('chart')]);
     expect(onPress).toHaveBeenCalledTimes(1);
