@@ -124,7 +124,7 @@ export interface ISwapTwapPreparedPlan {
   requiredApproveAmount: string;
   needsApprove: boolean;
   shouldResetApprove: boolean;
-  preBuiltCreate?: ISwapTwapBuildTxResult;
+  preBuiltCreate: ISwapTwapBuildTxResult;
 }
 
 export interface ISwapTwapOrderTokenInfo {
