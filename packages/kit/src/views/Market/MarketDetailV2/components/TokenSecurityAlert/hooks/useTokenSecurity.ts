@@ -26,6 +26,7 @@ const SECURITY_RESULT_MAX_AGE_MS = 5 * 60 * 1000;
 export const useTokenSecurity = ({
   tokenAddress,
   networkId,
+  isDetailReady,
 }: IUseTokenSecurityParams): IUseTokenSecurityResult => {
   const locale = useLocaleVariant().toLowerCase();
   // Set once this mount has an answer of its own. There is no polling here,
@@ -64,7 +65,11 @@ export const useTokenSecurity = ({
       fetchedKeyRef.current = securitySwrKey;
       return tokenSecurityData || null;
     },
-    [tokenAddress, networkId, securitySwrKey],
+    // The token detail landing asks once more, so a request that went out ahead
+    // of it and failed is sent again. The background service answers from its
+    // cache when that request succeeded or is still pending.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [tokenAddress, networkId, securitySwrKey, isDetailReady],
     {
       initResult: null,
       // A key change already swaps in that token's cached result or null.
