@@ -20,14 +20,13 @@ import type {
   IPrizeCountry,
   IPrizePhoneValue,
 } from '@onekeyhq/shared/src/referralCode/prizeClaim';
+import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 
 import { RedemptionTestIDs } from '../../testIDs';
-import { parsePrizePhone } from '../phone';
+import { isValidPrizePhone, parsePrizePhone } from '../phone';
 import { isCityOptional, isLargeToSmallAddress } from '../utils';
 
 import type { IntlShape } from 'react-intl';
-
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const blankText = (text?: string) => !text?.trim();
 
@@ -104,7 +103,7 @@ export function validatePrizeField(
   switch (field.type) {
     case 'email': {
       const email = String(value).trim();
-      return EMAIL_PATTERN.test(email)
+      return stringUtils.isValidEmail(email)
         ? validateLength(field, email, intl)
         : intl.formatMessage({
             id: ETranslations.redemption_prize_email_invalid__msg,
@@ -114,7 +113,7 @@ export function validatePrizeField(
       const phone = value as IPrizePhoneValue;
       // Check the number that is sent, not the digits as typed.
       const parsed = parsePrizePhone(phone);
-      if (!phone.dialCode || !parsed?.isPossible()) {
+      if (!parsed || !isValidPrizePhone(parsed)) {
         return intl.formatMessage({
           id: ETranslations.redemption_prize_phone_invalid__msg,
         });

@@ -75,3 +75,20 @@ export function parsePrizePhone(
   // E.164 allows at most 15 digits; some plans list longer possible lengths.
   return parsed.number.length <= 16 ? parsed : undefined;
 }
+
+// Fixed shape of every +1 number: area code and exchange both start with 2-9.
+const NORTH_AMERICAN_NUMBER = /^[2-9]\d{2}[2-9]\d{6}$/;
+
+/**
+ * Whether the number fits its country's numbering plan, not just its length.
+ * For +1 the library also checks a list of assigned area codes, which goes
+ * stale in released apps as new ones open; the fixed shape decides there, so
+ * a real number is never turned away.
+ */
+export function isValidPrizePhone(phone: PhoneNumber): boolean {
+  return (
+    phone.isValid() ||
+    (phone.countryCallingCode === '1' &&
+      NORTH_AMERICAN_NUMBER.test(phone.nationalNumber))
+  );
+}

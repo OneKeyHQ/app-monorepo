@@ -1,0 +1,276 @@
+/** @jest-environment jsdom */
+
+import type { ReactElement, ReactNode } from 'react';
+
+import { act, fireEvent, render, screen } from '@testing-library/react';
+
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import type {
+  IPrizeClaimConfig,
+  IPrizeClaimField,
+} from '@onekeyhq/shared/src/referralCode/prizeClaim';
+
+import PrizeClaimPage from './PrizeClaim';
+
+const mockResolve = jest.fn();
+const mockSubmit = jest.fn();
+const mockReplace = jest.fn();
+const mockToast = jest.fn();
+let mockConfig: IPrizeClaimConfig;
+let mockDialog:
+  | { title: string; renderContent: ReactElement; onConfirm: () => void }
+  | undefined;
+
+jest.mock('react-intl', () => {
+  const intl = {
+    locale: 'en-US',
+    formatMessage: ({ id }: { id: string }) => id,
+  };
+  return { useIntl: () => intl };
+});
+jest.mock('@react-navigation/core', () => ({
+  useRoute: () => ({ params: { code: 'CODE', config: mockConfig } }),
+}));
+jest.mock('@onekeyhq/components', () => {
+  const React = jest.requireActual('react') as typeof import('react');
+  const { Controller, FormProvider, useForm, useFormContext } =
+    jest.requireActual('react-hook-form') as typeof import('react-hook-form');
+  const Box = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
+  const Form = ({ form, children }: any) => (
+    <FormProvider {...form}>{children}</FormProvider>
+  );
+  Form.Field = function Field({ name, rules, children }: any) {
+    const { control } = useFormContext();
+    return (
+      <Controller
+        name={name}
+        control={control}
+        rules={rules}
+        render={({ field, fieldState }) => (
+          <>
+            {React.cloneElement(children, {
+              value: field.value,
+              onChange: field.onChange,
+            })}
+            <p>{fieldState.error?.message}</p>
+          </>
+        )}
+      />
+    );
+  };
+  const Input = ({
+    testID,
+    value,
+    onChange,
+    onChangeText,
+  }: {
+    testID: string;
+    value: string;
+    onChange?: (text: string) => void;
+    onChangeText?: (text: string) => void;
+  }) => (
+    <input
+      data-testid={testID}
+      value={value}
+      onChange={(e) => (onChangeText ?? onChange)?.(e.target.value)}
+    />
+  );
+  const Page = Object.assign(Box, {
+    Header: () => null,
+    Body: Box,
+    Footer: ({ onConfirm }: { onConfirm: () => void }) => (
+      <button type="button" onClick={onConfirm}>
+        submit
+      </button>
+    ),
+  });
+  return {
+    // Every @onekeyhq/components path resolves to this mock, hooks/useForm too.
+    useForm,
+    Checkbox: () => null,
+    Dialog: {
+      ScrollView: Box,
+      show: (params: typeof mockDialog) => {
+        mockDialog = params;
+      },
+    },
+    Form,
+    Icon: () => null,
+    Image: () => null,
+    Input,
+    Page,
+    Select: () => null,
+    SizableText: Box,
+    Stack: Box,
+    TextAreaInput: Input,
+    Toast: { error: (params: unknown) => mockToast(params) as unknown },
+    XStack: Box,
+    YStack: Box,
+  };
+});
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {
+    serviceReferralCode: {
+      resolveRedemptionCode: (params: unknown) =>
+        mockResolve(params) as unknown,
+      submitPrizeClaim: (params: unknown) => mockSubmit(params) as unknown,
+    },
+  },
+}));
+jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => {
+  const navigation = {
+    replace: (...args: unknown[]) => mockReplace(...args) as unknown,
+  };
+  return { __esModule: true, default: () => navigation };
+});
+
+const field = (
+  key: string,
+  type: IPrizeClaimField['type'],
+  required = false,
+): IPrizeClaimField => ({ key, type, label: key, required });
+
+const NAME = field('recipientName', 'text');
+const EMAIL = field('email', 'email');
+const ADDRESS = field('address', 'address');
+const TIMEOUT = { success: false, error: { code: -1, message: 'timeout' } };
+
+const inputOf = (key: string) =>
+  screen.getByTestId(`redemption-prize-field-input-${key}`);
+const type = (key: string, value: string) =>
+  fireEvent.change(inputOf(key), { target: { value } });
+
+function open(
+  fields: IPrizeClaimField[],
+  kind: IPrizeClaimConfig['prize']['kind'] = 'physical',
+) {
+  mockConfig = {
+    campaignId: 'c',
+    configVersion: 1,
+    title: 'Campaign',
+    prize: { prizeId: 'p', kind, name: 'Mug' },
+    fields,
+    privacyNotice: '',
+    successTitle: '',
+    endAt: '',
+    countries: [{ code: 'US', name: 'United States', dialCode: '+1' }],
+  };
+  render(<PrizeClaimPage />);
+}
+
+const submitForm = () =>
+  act(async () => {
+    fireEvent.click(screen.getByText('submit'));
+  });
+
+const confirm = () =>
+  act(async () => {
+    mockDialog?.onConfirm();
+  });
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockDialog = undefined;
+});
+
+describe('confirm dialog title', () => {
+  const SHIP = ETranslations.redemption_prize_confirm_ship__title;
+  const DETAILS = ETranslations.redemption_prize_confirm_submit__title;
+  const CLAIM = ETranslations.redemption_btc_confirm_title;
+
+  it('asks about the address only when one is shown', async () => {
+    open([NAME, ADDRESS]);
+    type('address-city', 'Testville');
+    type('address-line1', '1 Test St');
+    await submitForm();
+    expect(mockDialog?.title).toBe(SHIP);
+  });
+
+  it('asks about the details when an optional address is left empty', async () => {
+    open([NAME, ADDRESS]);
+    type('recipientName', 'Ann');
+    await submitForm();
+    expect(mockDialog?.title).toBe(DETAILS);
+  });
+
+  it.each([
+    ['the prize has no fields', [] as IPrizeClaimField[]],
+    ['every field is left empty', [NAME, ADDRESS]],
+  ])('names the prize when %s', async (_name, fields) => {
+    open(fields);
+    await submitForm();
+    expect(mockDialog?.title).toBe(CLAIM);
+    const { container } = render(mockDialog?.renderContent as ReactElement);
+    expect(container.textContent).toBe('Mug');
+  });
+});
+
+it('blocks an email whose domain has an empty part', async () => {
+  open([EMAIL], 'infoOnly');
+  type('email', 'qa@example..com');
+  await submitForm();
+  expect(mockDialog).toBeUndefined();
+  expect(
+    screen.getByText(ETranslations.redemption_prize_email_invalid__msg),
+  ).toBeTruthy();
+
+  await act(async () => {
+    type('email', 'qa@example.com');
+  });
+  await submitForm();
+  expect(mockDialog).toBeDefined();
+});
+
+describe('form changed on the server', () => {
+  const CHANGED = {
+    success: false,
+    error: { code: 100_707, message: 'The form changed.' },
+  };
+
+  it('keeps the reason when loading the new form fails', async () => {
+    mockSubmit.mockResolvedValue(CHANGED);
+    mockResolve.mockResolvedValue(TIMEOUT);
+    open([NAME]);
+    type('recipientName', 'Ann');
+    await submitForm();
+    await confirm();
+    expect(mockToast.mock.calls).toEqual([[{ title: 'The form changed.' }]]);
+    // The answers stay, and submitting again retries the load.
+    expect(inputOf('recipientName')).toHaveProperty('value', 'Ann');
+    mockResolve.mockResolvedValue({
+      success: true,
+      data: {
+        prizeCampaign: { ...mockConfig, configVersion: 2, fields: [EMAIL] },
+      },
+    });
+    await submitForm();
+    await confirm();
+    expect(inputOf('email')).toBeTruthy();
+    expect(mockToast).toHaveBeenCalledTimes(2);
+  });
+
+  it('opens the stored claim without an error', async () => {
+    mockSubmit.mockResolvedValue(CHANGED);
+    mockResolve.mockResolvedValue({
+      success: true,
+      data: { prizeCampaign: { ...mockConfig, myClaim: { claimId: 'x' } } },
+    });
+    open([]);
+    await submitForm();
+    await confirm();
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+    expect(mockToast).not.toHaveBeenCalled();
+  });
+});
+
+it('shows the generic message when the submit itself times out', async () => {
+  mockSubmit.mockResolvedValue(TIMEOUT);
+  open([]);
+  await submitForm();
+  await confirm();
+  expect(mockToast).toHaveBeenCalledWith({
+    title: ETranslations.redemption_prize_submit_failed__msg,
+  });
+  expect(mockResolve).not.toHaveBeenCalled();
+});

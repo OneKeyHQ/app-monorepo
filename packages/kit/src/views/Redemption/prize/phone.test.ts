@@ -1,6 +1,6 @@
 import type { IPrizeClaimField } from '@onekeyhq/shared/src/referralCode/prizeClaim';
 
-import { cleanPhoneInput, parsePrizePhone } from './phone';
+import { cleanPhoneInput, isValidPrizePhone, parsePrizePhone } from './phone';
 import { toSubmitAnswers } from './submit';
 
 const PHONE_FIELD: IPrizeClaimField = {
@@ -113,5 +113,37 @@ describe('prize claim phone numbers', () => {
   it('keeps a leading + only at the start', () => {
     expect(cleanPhoneInput(' +44 (0) 7911-123456')).toBe('+4407911123456');
     expect(cleanPhoneInput('138 0000+1111')).toBe('13800001111');
+  });
+});
+
+describe('isValidPrizePhone', () => {
+  const isValid = (country: string, dialCode: string, typed: string) => {
+    const parsed = parsePrizePhone({ country, dialCode, number: typed });
+    return Boolean(parsed && isValidPrizePhone(parsed));
+  };
+
+  it.each([
+    ['US area code starting with 0', 'US', '+1', '0000000001'],
+    ['US area code starting with 1', 'US', '+1', '1111111111'],
+    ['US exchange starting with 1', 'US', '+1', '2021550147'],
+    ['HK number of the right length only', 'HK', '+852', '00000001'],
+    ['GB number of the right length only', 'GB', '+44', '1111111111'],
+  ])('rejects %s', (_name, country, dialCode, typed) => {
+    expect(isValid(country, dialCode, typed)).toBe(false);
+  });
+
+  it.each([
+    ['US', 'US', '+1', '2025550147'],
+    ['US with the country code typed in front', 'US', '+1', '12025550147'],
+    // Not assigned in the bundled metadata, so isValid() alone rejects it.
+    ['US area code the library does not know', 'US', '+1', '2355550147'],
+    ['CA', 'CA', '+1', '4165550147'],
+    ['CN', 'CN', '+86', '13800001111'],
+    ['CN newer 19x range', 'CN', '+86', '19200001111'],
+    ['HK newer 7x range', 'HK', '+852', '70123456'],
+    ['JP mobile', 'JP', '+81', '090-1234-5678'],
+    ['JP landline', 'JP', '+81', '03-1234-5678'],
+  ])('accepts %s', (_name, country, dialCode, typed) => {
+    expect(isValid(country, dialCode, typed)).toBe(true);
   });
 });
