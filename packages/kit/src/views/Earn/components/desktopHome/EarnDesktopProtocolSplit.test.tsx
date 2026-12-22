@@ -39,6 +39,8 @@ jest.mock('@onekeyhq/components', () => {
     testID,
     role,
     cursor,
+    bg,
+    opacity,
     tabIndex,
     onPress,
     onHoverIn,
@@ -51,6 +53,8 @@ jest.mock('@onekeyhq/components', () => {
     testID?: string;
     role?: string;
     cursor?: string;
+    bg?: string;
+    opacity?: number;
     tabIndex?: number;
     onPress?: () => void;
     onHoverIn?: () => void;
@@ -66,6 +70,8 @@ jest.mock('@onekeyhq/components', () => {
         'data-testid': testID,
         role,
         'data-cursor': cursor,
+        'data-bg': bg,
+        'data-opacity': opacity,
         tabIndex,
         onClick: onPress,
         onMouseEnter: onHoverIn,
@@ -176,4 +182,28 @@ it('shows a share one card, under its legend entry, from the bar too', () => {
   fireEvent.mouseEnter(entry);
   expect(screen.getAllByTestId('split-card')).toHaveLength(1);
   expect(card()?.previousElementSibling).toBe(entry);
+});
+
+// OK-69079: a share pointed at turned its piece of the bar dark and faded the
+// others, so the pointer running along the bar made it flicker. The bar stays
+// as it is, as the wallet's DeFi bar does; the card says which share it is
+it('keeps the bar as it is while a share is pointed at, from the bar or the legend', () => {
+  render(<ProtocolSplit shares={shares} />);
+  const tones = () =>
+    ['morpho', 'spark', '__rest'].map((key) => {
+      const bar = screen.getByTestId(
+        `earn-split-segment-${key}`,
+      ).firstElementChild;
+      return [bar?.getAttribute('data-bg'), bar?.getAttribute('data-opacity')];
+    });
+  const resting = tones();
+
+  fireEvent.mouseEnter(screen.getByTestId('earn-split-segment-spark'));
+  expect(card()?.textContent).toContain('Spark');
+  expect(tones()).toEqual(resting);
+
+  fireEvent.mouseLeave(screen.getByTestId('earn-split-segment-spark'));
+  fireEvent.mouseEnter(screen.getByTestId('earn-split-entry-morpho'));
+  expect(card()?.textContent).toContain('Morpho');
+  expect(tones()).toEqual(resting);
 });

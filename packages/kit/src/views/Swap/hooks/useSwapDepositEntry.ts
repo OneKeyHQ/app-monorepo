@@ -7,6 +7,7 @@ import { blockIfWalletLocalSecretEnvelopeUnavailable } from '@onekeyhq/kit/src/c
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import type { IAccountSelectorActiveAccountInfo } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import type { ITwapTopUpEntry } from '@onekeyhq/shared/src/logger/scopes/wallet/scenes/walletActions';
 import type { IReceiveStockTopUpParams } from '@onekeyhq/shared/src/routes/receive';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
@@ -64,6 +65,7 @@ export function useSwapDepositEntryPress({
   enabled = true,
   preserveAccountForNetwork = false,
   logLowBalance = true,
+  twapEntry,
   getStockTopUp,
 }: {
   token?: ISwapToken;
@@ -79,6 +81,7 @@ export function useSwapDepositEntryPress({
   // (the Pro panel's Top up chip) set false so they do not count the
   // low-balance funnel event.
   logLowBalance?: boolean;
+  twapEntry?: ITwapTopUpEntry;
 }) {
   const navigation = useAppNavigation();
   const intl = useIntl();
@@ -90,6 +93,7 @@ export function useSwapDepositEntryPress({
     enabled,
     preserveAccountForNetwork,
     logLowBalance,
+    twapEntry,
     getStockTopUp,
   });
   latest.current = {
@@ -100,6 +104,7 @@ export function useSwapDepositEntryPress({
     enabled,
     preserveAccountForNetwork,
     logLowBalance,
+    twapEntry,
     getStockTopUp,
   };
   // Selection key of the in-flight on-demand lookup. One lookup per selection:
@@ -207,6 +212,7 @@ export function useSwapDepositEntryPress({
         preserveAccountForNetwork: pressed.preserveAccountForNetwork,
         stockTopUp: latest.current.getStockTopUp?.(),
         logLowBalance: latest.current.logLowBalance,
+        twapEntry: pressed.twapEntry,
       });
       // A pressable entry only ends up here without an account when the
       // on-demand lookup above failed (or the token is gone); say so instead of
