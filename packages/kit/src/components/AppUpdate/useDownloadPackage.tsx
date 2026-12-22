@@ -56,6 +56,7 @@ import {
   rotateUpdateAttemptId,
 } from './updateAnalytics';
 import {
+  hasPendingNativeOperation,
   retainDownloadMutexUntil,
   scheduleAfterPendingNativeOperation,
   withDownloadMutex,
@@ -257,6 +258,51 @@ function getDiffFallbackTargetKey(
   return `${latestVersion ?? ''}:${bundleVersion ?? ''}:${sha256 ?? ''}:${
     diffSha256 ?? ''
   }:${diffSignature ?? ''}`;
+}
+
+function isRecoverableVerifyASCStatus(
+  status: EAppUpdateStatus | undefined,
+): boolean {
+  return (
+    status === EAppUpdateStatus.verifyASC ||
+    status === EAppUpdateStatus.verifyASCFailed
+  );
+}
+
+function getVerifyASCTargetIdentity(
+  info: IAppUpdateInfo | undefined,
+  event?: IUpdateDownloadedEvent | null,
+): string {
+  const fileType = info ? getUpdateFileType(info) : undefined;
+  const isJsBundle = fileType === EUpdateFileType.jsBundle;
+  return [
+    fileType ?? '',
+    asOptionalString(info?.latestVersion) ??
+      asOptionalString(event?.latestVersion) ??
+      '',
+    isJsBundle
+      ? (asOptionalString(info?.jsBundleVersion) ??
+        asOptionalString(event?.bundleVersion) ??
+        '')
+      : '',
+    isJsBundle
+      ? (asOptionalString(info?.jsBundle?.sha256) ??
+        asOptionalString(event?.sha256) ??
+        '')
+      : (asOptionalString(info?.sha256) ??
+        asOptionalString(event?.sha256) ??
+        ''),
+    isJsBundle
+      ? (asOptionalString(info?.jsBundle?.diffSha256) ??
+        asOptionalString(event?.diffSha256) ??
+        '')
+      : '',
+    isJsBundle
+      ? (asOptionalString(info?.jsBundle?.diffSignature) ??
+        asOptionalString(event?.diffSignature) ??
+        '')
+      : '',
+  ].join(':');
 }
 
 export function resetDiffFallbackTargetsForTest() {
@@ -733,15 +779,11 @@ const useDownloadPackageImpl = () => {
     (
       step: 'download' | 'downloadASC' | 'verifyASC' | 'verifyPackage',
       showToastOnBlocked = false,
-      onSettled?: () => void,
     ) =>
       () => {
         defaultLogger.app.appUpdate.log(
           `${step}: blocked by unsettled prior native update operation after bounded wait; preserving resume artifacts`,
         );
-        if (onSettled) {
-          scheduleAfterPendingNativeOperation(onSettled);
-        }
         if (showToastOnBlocked) {
           Toast.error({
             title: intl.formatMessage({
@@ -923,18 +965,63 @@ const useDownloadPackageImpl = () => {
     }
   }, [getSkipGPGVerification, recoverAppShellPackage, verifyPackageInternal]);
 
+  const resumePendingVerifyASC = useCallback(
+    (expectedTarget: string) =>
+      withDownloadMutex(async () => {
+        const currentInfo =
+          await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+        const currentEvent =
+          await backgroundApiProxy.serviceAppUpdate.getDownloadEvent();
+        if (
+          !isRecoverableVerifyASCStatus(currentInfo?.status) ||
+          !currentEvent ||
+          getVerifyASCTargetIdentity(currentInfo, currentEvent) !==
+            expectedTarget
+        ) {
+          defaultLogger.app.appUpdate.log(
+            `verifyASC: skipping late settlement recovery because status=${currentInfo?.status} or target changed`,
+          );
+          return;
+        }
+        await verifyASCInternal();
+      }),
+    [verifyASCInternal],
+  );
+
   const verifyASC = useCallback(
     () =>
       withDownloadMutex(() => verifyASCInternal(), {
-        onPendingTimeout: createPendingMutexTimeoutHandler(
-          'verifyASC',
-          false,
-          () => {
-            void verifyASCInternal();
-          },
-        ),
+        onPendingTimeout: async () => {
+          defaultLogger.app.appUpdate.log(
+            'verifyASC: blocked by unsettled prior native update operation after bounded wait; preserving resume artifacts',
+          );
+          const snapshotInfo =
+            await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+          const snapshotEvent =
+            await backgroundApiProxy.serviceAppUpdate.getDownloadEvent();
+          if (
+            !isRecoverableVerifyASCStatus(snapshotInfo?.status) ||
+            !snapshotEvent
+          ) {
+            defaultLogger.app.appUpdate.log(
+              `verifyASC: skipping deferred recovery registration because status=${snapshotInfo?.status}`,
+            );
+            return;
+          }
+          const expectedTarget = getVerifyASCTargetIdentity(
+            snapshotInfo,
+            snapshotEvent,
+          );
+          if (!hasPendingNativeOperation()) {
+            await verifyASCInternal();
+            return;
+          }
+          scheduleAfterPendingNativeOperation(() => {
+            void resumePendingVerifyASC(expectedTarget);
+          });
+        },
       }),
-    [createPendingMutexTimeoutHandler, verifyASCInternal],
+    [resumePendingVerifyASC, verifyASCInternal],
   );
 
   const downloadASCInternal = useCallback(async () => {

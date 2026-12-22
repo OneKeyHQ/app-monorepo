@@ -19,6 +19,34 @@ containing a merged, PR-reviewed release approval record at:
 - `refs/tags/v*` is **explicitly rejected** for live mobile archival because
   tag creation rules (`Auto-imported tag create protections`) do not bind
   tagged commits to branch PR/CODEOWNERS review history.
+- **Registry write access is enforced outside the dispatched workflow
+  revision**:
+  - No workflow job grants `GITHUB_TOKEN` `packages: write` (all jobs remain
+    `packages: read`).
+  - Live GHCR publication runs exclusively inside the GitHub protected
+    environment `ota-base-archive-publish`, which authenticates `oras login`
+    using the environment-scoped secret `OTA_BASE_GHCR_PUBLISH_TOKEN` and
+    variable `OTA_BASE_GHCR_PUBLISH_USERNAME`.
+  - Required one-time repository/org administrator setup before live archival:
+    1. **GHCR Package Settings** (`ghcr.io/onekeyhq/ota-base-bundle` → Package
+       settings → Manage Actions access): ensure repository `GITHUB_TOKEN`
+       does **not** have `Write` access (keep `Read`-only); grant `Write` only
+       to the dedicated OTA publisher bot/service account or GitHub App.
+    2. **Protected Environment** (Repository Settings → Environments →
+       `ota-base-archive-publish`):
+       - **Deployment branches and tags**: set to _Selected branches and tags_
+         allowing **only** branch patterns `x` and `release/*` (disallow all
+         tags including `v*`, and disallow `hotfix/*`).
+       - **Required reviewers** (recommended): `@OneKeyHQ/big-fe-reviewer` or
+         release admins.
+       - **Environment secret**: `OTA_BASE_GHCR_PUBLISH_TOKEN` (least-privilege
+         token with `write:packages` scoped to
+         `ghcr.io/onekeyhq/ota-base-bundle`).
+       - **Environment variable**: `OTA_BASE_GHCR_PUBLISH_USERNAME` (publisher
+         account username, or `x-access-token` for an installation token).
+  - Read-only dry-runs (`archive-base-dry-run` for desktop and
+    `archive-mobile-dry-run` for mobile) do not use `ota-base-archive-publish`
+    and never receive GHCR write credentials.
 - Active GitHub branch protection rules on `x` and `release/*` enforce
   `requiresCodeOwnerReviews: true` (matching `/.github/ @OneKeyHQ/big-fe-reviewer`
   in [CODEOWNERS](../CODEOWNERS)), `dismissesStaleReviews: true`,

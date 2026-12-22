@@ -322,7 +322,7 @@ test('archiveDesktopBase hashes renderer output with SHA-512, excludes asar-excl
     );
   }));
 
-test('workflow separation of privilege: hot-update workflows stay packages:read while release-ota-base-archive holds protected packages:write', () => {
+test('workflow separation of privilege: no workflow grants GITHUB_TOKEN packages:write and live archival uses protected environment ota-base-archive-publish', () => {
   const nativeWf = YAML.parse(
     fs.readFileSync(
       path.join(REPO_ROOT, '.github/workflows/release-native-bundle.yml'),
@@ -355,15 +355,25 @@ test('workflow separation of privilege: hot-update workflows stay packages:read 
     archiveWf.jobs['archive-base-dry-run'].permissions.packages,
     'read',
   );
+  assert.equal(archiveWf.jobs['archive-base-dry-run'].environment, undefined);
   assert.equal(
     archiveWf.jobs['archive-mobile-dry-run'].permissions.packages,
     'read',
   );
+  assert.equal(archiveWf.jobs['archive-mobile-dry-run'].environment, undefined);
   assert.match(
     String(archiveWf.jobs['archive-mobile-dry-run'].if),
     /github\.ref_protected/,
   );
-  assert.equal(archiveWf.jobs['archive-base'].permissions.packages, 'write');
+  assert.equal(archiveWf.jobs['archive-base'].permissions.packages, 'read');
+  assert.equal(
+    archiveWf.jobs['archive-base'].environment,
+    'ota-base-archive-publish',
+  );
+  assert.match(
+    String(archiveWf.jobs['archive-base'].if),
+    /refs\/heads\/x.*startsWith\(github\.ref,\s*'refs\/heads\/release\/'\)/,
+  );
   assert.ok(archiveWf.jobs['reject-unprotected-ref']);
   assert.equal(
     archiveWf.jobs['reject-unprotected-ref'].permissions.contents,
@@ -381,10 +391,25 @@ test('workflow separation of privilege: hot-update workflows stay packages:read 
     YAML.stringify(archiveWf.jobs['reject-unprotected-ref']),
     /secrets\./u,
   );
+  for (const [jobName, job] of Object.entries(archiveWf.jobs)) {
+    assert.notEqual(
+      job?.permissions?.packages,
+      'write',
+      `release-ota-base-archive.yml job "${jobName}" must never grant GITHUB_TOKEN packages:write`,
+    );
+  }
   assert.equal(
     archiveWf.jobs['archive-base'].permissions['pull-requests'],
     'read',
   );
+  const ghcrLoginStep = archiveWf.jobs['archive-base'].steps.find(
+    (s) => s.name === 'Log in to GHCR',
+  );
+  assert.ok(ghcrLoginStep, 'missing Log in to GHCR step in archive-base');
+  const ghcrLoginYaml = YAML.stringify(ghcrLoginStep);
+  assert.match(ghcrLoginYaml, /secrets\.OTA_BASE_GHCR_PUBLISH_TOKEN/);
+  assert.match(ghcrLoginYaml, /vars\.OTA_BASE_GHCR_PUBLISH_USERNAME/);
+  assert.doesNotMatch(ghcrLoginYaml, /secrets\.GITHUB_TOKEN/);
   const liveArchiveYaml = YAML.stringify(archiveWf.jobs['archive-base']);
   assert.match(
     liveArchiveYaml,
@@ -1753,7 +1778,7 @@ test('verifyMobileApprovalProvenance verifies CODEOWNERS authority, rejects bypa
   assert.doesNotMatch(
     String(refGuardStep.run),
     /refs\/tags\/v\*/,
-    'live archival with packages:write must never execute from unreviewed v* tags',
+    'live archival inside protected environment ota-base-archive-publish must never execute from unreviewed v* tags',
   );
   assert.match(
     String(refGuardStep.run),

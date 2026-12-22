@@ -90,7 +90,9 @@ export function retainDownloadMutexUntil(pending: Promise<unknown>): void {
       pendingNativeOperation = null;
       const callback = pendingSettlementCallback;
       pendingSettlementCallback = null;
-      callback?.();
+      if (!inFlightDownloadPackage) {
+        callback?.();
+      }
     }
   });
 }

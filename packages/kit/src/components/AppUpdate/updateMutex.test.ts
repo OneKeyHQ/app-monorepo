@@ -242,4 +242,59 @@ describe('retainDownloadMutexUntil bounded recovery', () => {
     await Promise.resolve();
     expect(onSettled).toHaveBeenCalledTimes(1);
   });
+
+  test('does not fire deferred settlement callback concurrently when a second waiter is already queued in withDownloadMutex', async () => {
+    jest.useFakeTimers();
+    try {
+      let resolveNative!: () => void;
+      retainDownloadMutexUntil(
+        new Promise<void>((resolve) => {
+          resolveNative = resolve;
+        }),
+      );
+
+      let active = 0;
+      let maxConcurrent = 0;
+      const runWithConcurrencyCheck = jest.fn(async () => {
+        active += 1;
+        maxConcurrent = Math.max(maxConcurrent, active);
+        await Promise.resolve();
+        await Promise.resolve();
+        active -= 1;
+      });
+
+      // Recovery #1 waits full timeout and registers deferred callback.
+      const onSettled = jest.fn(() => {
+        void withDownloadMutex(runWithConcurrencyCheck);
+      });
+      const first = withDownloadMutex(runWithConcurrencyCheck, {
+        pendingWaitTimeoutMs: 5000,
+        onPendingTimeout: () => {
+          scheduleAfterPendingNativeOperation(onSettled);
+        },
+      });
+      await jest.advanceTimersByTimeAsync(5500);
+      await first;
+      expect(runWithConcurrencyCheck).not.toHaveBeenCalled();
+
+      // Recovery #2 starts waiting before the old native call settles.
+      const second = withDownloadMutex(runWithConcurrencyCheck, {
+        pendingWaitTimeoutMs: 5000,
+      });
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(runWithConcurrencyCheck).not.toHaveBeenCalled();
+
+      // Old native call settles while Recovery #2 is waiting: only Recovery #2 runs.
+      resolveNative();
+      await second;
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(onSettled).not.toHaveBeenCalled();
+      expect(runWithConcurrencyCheck).toHaveBeenCalledTimes(1);
+      expect(maxConcurrent).toBe(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

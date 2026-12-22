@@ -5378,6 +5378,287 @@ describe('useDownloadPackage incremental diff orchestration', () => {
     }
   });
 
+  test('second verifyASC recovery waiting when hung native call settles after first recovery timed out runs only once without concurrency', async () => {
+    jest.useFakeTimers();
+    mockPlatformEnv.isNative = true;
+    mockPlatformEnv.isDesktop = false;
+    try {
+      const jsBundle = {
+        downloadUrl: 'https://cdn.onekey.so/full.zip',
+        fileSize: 1024,
+        sha256: 'a'.repeat(64),
+        signature: 'full-sig',
+        diffDownloadUrl: 'https://cdn.onekey.so/diff.zip',
+        diffFileSize: 256,
+        diffSha256: 'b'.repeat(64),
+        diffSignature: 'diff-sig',
+      };
+      const updateInfo = {
+        latestVersion: '1.0.0',
+        jsBundleVersion: '58',
+        jsBundle,
+        status: EAppUpdateStatus.verifyASCFailed,
+        updateStrategy: EUpdateStrategy.manual,
+      };
+      const downloadEvent = {
+        latestVersion: '1.0.0',
+        bundleVersion: '58',
+        downloadUrl: jsBundle.downloadUrl,
+        fileSize: jsBundle.fileSize,
+        sha256: jsBundle.sha256,
+        signature: jsBundle.signature,
+        diffDownloadUrl: jsBundle.diffDownloadUrl,
+        diffFileSize: jsBundle.diffFileSize,
+        diffSha256: jsBundle.diffSha256,
+        diffSignature: jsBundle.diffSignature,
+      };
+      svc.getUpdateInfo.mockResolvedValue(updateInfo);
+      svc.getDownloadEvent.mockResolvedValue(downloadEvent);
+
+      let finishHungVerify!: () => void;
+      let activeVerifyCalls = 0;
+      let maxConcurrentVerifyCalls = 0;
+      let callIndex = 0;
+      bundleUpd.verifyBundleASC.mockReset();
+      bundleUpd.verifyBundleASC.mockImplementation(() => {
+        callIndex += 1;
+        if (callIndex === 1) {
+          return new Promise<void>((resolve) => {
+            finishHungVerify = resolve;
+          });
+        }
+        activeVerifyCalls += 1;
+        maxConcurrentVerifyCalls = Math.max(
+          maxConcurrentVerifyCalls,
+          activeVerifyCalls,
+        );
+        return new Promise<void>((resolve) => {
+          setTimeout(() => {
+            activeVerifyCalls -= 1;
+            resolve();
+          }, 50);
+        });
+      });
+      bundleUpd.verifyBundle.mockResolvedValue(undefined);
+
+      const { result } = renderHook(() => useDownloadPackage());
+
+      // 1. Initial verifyASC hangs and hits the 60m foreground stage timeout.
+      let initialVerify!: Promise<void>;
+      act(() => {
+        initialVerify = result.current.verifyASC();
+      });
+      await act(async () => {
+        for (let i = 0; i < 8; i += 1) {
+          // eslint-disable-next-line no-await-in-loop
+          await Promise.resolve();
+        }
+        await jest.advanceTimersByTimeAsync(60 * 60 * 1000 + 6000);
+        await initialVerify;
+      });
+      expect(bundleUpd.verifyBundleASC).toHaveBeenCalledTimes(1);
+
+      // 2. First recovery waits the full 5s pending mutex timeout and registers
+      //    the deferred settlement callback.
+      let firstRecovery!: Promise<void>;
+      act(() => {
+        firstRecovery = result.current.verifyASC();
+      });
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(5500);
+        await firstRecovery;
+      });
+      expect(bundleUpd.verifyBundleASC).toHaveBeenCalledTimes(1);
+
+      // 3. Second recovery enters withDownloadMutex and is actively waiting
+      //    inside the 5s window when the original hung native call settles.
+      let secondRecovery!: Promise<void>;
+      act(() => {
+        secondRecovery = result.current.verifyASC();
+      });
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1000);
+      });
+      expect(bundleUpd.verifyBundleASC).toHaveBeenCalledTimes(1);
+
+      // 4. Hung native call finally settles: must NOT launch both the late
+      //    callback and the second recovery concurrently (total 2 calls, max concurrency 1).
+      finishHungVerify();
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(7000);
+        await secondRecovery;
+      });
+
+      expect(bundleUpd.verifyBundleASC).toHaveBeenCalledTimes(2);
+      expect(maxConcurrentVerifyCalls).toBe(1);
+      expect(svc.readyToInstall).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('late verifyASC settlement callback skips stale/changed targets and serializes valid recovery through mutex', async () => {
+    jest.useFakeTimers();
+    mockPlatformEnv.isNative = true;
+    mockPlatformEnv.isDesktop = false;
+    try {
+      const baseJsBundle = {
+        downloadUrl: 'https://cdn.onekey.so/full.zip',
+        fileSize: 1024,
+        sha256: 'a'.repeat(64),
+        signature: 'full-sig',
+        diffDownloadUrl: 'https://cdn.onekey.so/diff-v58.zip',
+        diffFileSize: 256,
+        diffSha256: 'b'.repeat(64),
+        diffSignature: 'diff-sig-v58',
+      };
+      const v58Info = {
+        latestVersion: '1.0.0',
+        jsBundleVersion: '58',
+        jsBundle: baseJsBundle,
+        status: EAppUpdateStatus.verifyASCFailed,
+        updateStrategy: EUpdateStrategy.manual,
+      };
+      const v58Event = {
+        latestVersion: '1.0.0',
+        bundleVersion: '58',
+        downloadUrl: baseJsBundle.downloadUrl,
+        fileSize: baseJsBundle.fileSize,
+        sha256: baseJsBundle.sha256,
+        signature: baseJsBundle.signature,
+        diffDownloadUrl: baseJsBundle.diffDownloadUrl,
+        diffFileSize: baseJsBundle.diffFileSize,
+        diffSha256: baseJsBundle.diffSha256,
+        diffSignature: baseJsBundle.diffSignature,
+      };
+
+      // Case A: target version changes to v59 before the hung native call settles.
+      svc.getUpdateInfo.mockResolvedValue(v58Info);
+      svc.getDownloadEvent.mockResolvedValue(v58Event);
+      let finishHungA!: () => void;
+      bundleUpd.verifyBundleASC.mockReset();
+      bundleUpd.verifyBundleASC.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finishHungA = resolve;
+          }),
+      );
+
+      const { result } = renderHook(() => useDownloadPackage());
+      let initA!: Promise<void>;
+      act(() => {
+        initA = result.current.verifyASC();
+      });
+      await act(async () => {
+        for (let i = 0; i < 8; i += 1) {
+          // eslint-disable-next-line no-await-in-loop
+          await Promise.resolve();
+        }
+        await jest.advanceTimersByTimeAsync(60 * 60 * 1000 + 6000);
+        await initA;
+      });
+
+      let timedOutRecoveryA!: Promise<void>;
+      act(() => {
+        timedOutRecoveryA = result.current.verifyASC();
+      });
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(5500);
+        await timedOutRecoveryA;
+      });
+
+      // Before settlement, target moves to a newer bundle version (v59) even while
+      // status is verifyASCFailed. Late callback must reject the stale target.
+      svc.getUpdateInfo.mockResolvedValue({
+        ...v58Info,
+        jsBundleVersion: '59',
+      });
+      svc.getDownloadEvent.mockResolvedValue({
+        ...v58Event,
+        bundleVersion: '59',
+      });
+      svc.verifyASC.mockClear();
+
+      finishHungA();
+      await act(async () => {
+        for (let i = 0; i < 10; i += 1) {
+          // eslint-disable-next-line no-await-in-loop
+          await Promise.resolve();
+        }
+      });
+      expect(bundleUpd.verifyBundleASC).toHaveBeenCalledTimes(1);
+      expect(svc.verifyASC).not.toHaveBeenCalled();
+
+      // Case B: status stays verifyASCFailed for the SAME target -> late callback
+      // runs through withDownloadMutex so an overlapping verifyASC() coalesces.
+      svc.getUpdateInfo.mockResolvedValue(v58Info);
+      svc.getDownloadEvent.mockResolvedValue(v58Event);
+      let finishHungB!: () => void;
+      let finishRecoveredB!: () => void;
+      bundleUpd.verifyBundleASC.mockReset();
+      bundleUpd.verifyBundleASC
+        .mockImplementationOnce(
+          () =>
+            new Promise<void>((resolve) => {
+              finishHungB = resolve;
+            }),
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise<void>((resolve) => {
+              finishRecoveredB = resolve;
+            }),
+        );
+      bundleUpd.verifyBundle.mockResolvedValue(undefined);
+
+      let initB!: Promise<void>;
+      act(() => {
+        initB = result.current.verifyASC();
+      });
+      await act(async () => {
+        for (let i = 0; i < 8; i += 1) {
+          // eslint-disable-next-line no-await-in-loop
+          await Promise.resolve();
+        }
+        await jest.advanceTimersByTimeAsync(60 * 60 * 1000 + 6000);
+        await initB;
+      });
+
+      let timedOutRecoveryB!: Promise<void>;
+      act(() => {
+        timedOutRecoveryB = result.current.verifyASC();
+      });
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(5500);
+        await timedOutRecoveryB;
+      });
+
+      // Settle old native call with no active waiter -> late callback acquires mutex.
+      finishHungB();
+      await act(async () => {
+        for (let i = 0; i < 8; i += 1) {
+          // eslint-disable-next-line no-await-in-loop
+          await Promise.resolve();
+        }
+      });
+      expect(bundleUpd.verifyBundleASC).toHaveBeenCalledTimes(2);
+
+      // An overlapping verifyASC() while late callback is in flight must coalesce.
+      let overlappingCall!: Promise<void>;
+      act(() => {
+        overlappingCall = result.current.verifyASC();
+      });
+      finishRecoveredB();
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(7000);
+        await overlappingCall;
+      });
+      expect(bundleUpd.verifyBundleASC).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test('withForegroundStageTimeout bounds a stalled onTimeout callback so it rejects within grace window', async () => {
     jest.useFakeTimers();
     try {
