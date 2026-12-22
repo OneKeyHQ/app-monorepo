@@ -14,7 +14,9 @@ import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
 import { hasPositiveBorrowBalance } from '../../../Borrow/components/borrowBalance.utils';
+import { canEarnHoldingPayFor } from '../../protocols';
 import { normalizeTaskAccountAddress } from '../../tasks/taskAddress';
+import { getEarnYearlyEstimate } from '../../utils/availableAssetsUtils';
 
 import type {
   IEarnDesktopHoldOffer,
@@ -318,12 +320,65 @@ export function projectCatalog(
     ),
   };
 }
+// A holding's recommendation moved to an offer it can pay for: that offer's
+// rate, and what the balance earns a year at it. Points or a rate not known
+// write no percentage and earn no figure a year
+function recommendOffer(
+  item: IEarnHolding,
+  offer: IEarnHolding['protocols'][number],
+): IEarnHolding {
+  const rate = offer.rate?.kind === 'points' ? undefined : offer.rate?.value;
+  return {
+    ...item,
+    preferredOfferId: offer.offerId,
+    apy: rate ?? '0',
+    aprInfo: offer.aprInfo ?? {
+      normal: {
+        text: rate === undefined ? '—' : `${new BigNumber(rate).toFixed(2)}%`,
+      },
+    },
+    annualEarningsFiatValue:
+      getEarnYearlyEstimate({
+        fiatValue: item.balanceFiatValue,
+        apr: Number(rate ?? 0),
+      }) ?? '0',
+  };
+}
+
 export function projectHolding(
   item: IEarnHolding,
   currency: string,
-): IEarnDesktopHoldRow {
+): IEarnDesktopHoldRow | undefined {
+  const preferred = item.protocols.find(
+    (o) => o.offerId === item.preferredOfferId,
+  );
+  if (!preferred) throw new OneKeyLocalError('Missing preferred holding offer');
+  // The row recommends an offer the token pays for from where it is held: the
+  // server's, else the best rate that can be paid. Where none can, the token
+  // has no row (OK-68935)
+  const heldNetworkIds = item.networks.map((network) => network.networkId);
+  const recommended = canEarnHoldingPayFor(preferred, heldNetworkIds)
+    ? preferred
+    : item.protocols
+        .filter((o) => !o.disable && canEarnHoldingPayFor(o, heldNetworkIds))
+        .toSorted((a, b) =>
+          compareCatalogValues(
+            catalogRateValue(a.rate),
+            catalogRateValue(b.rate),
+            true,
+          ),
+        )[0];
+  if (!recommended) return undefined;
+  const recommendation =
+    recommended === preferred ? item : recommendOffer(item, recommended);
+  // A recommendation moved leads the offers: the row takes its bonus mark
+  // from the first one
+  const protocols =
+    recommended === preferred
+      ? item.protocols
+      : [recommended, ...item.protocols.filter((o) => o !== recommended)];
   const networks = new Map<string, { name: string; logoURI: string }>();
-  const offers = item.protocols.map((offer) =>
+  const offers = protocols.map((offer) =>
     asDesktopOffer(
       offer,
       item,
@@ -332,27 +387,23 @@ export function projectHolding(
       currency,
     ),
   );
-  const preferred = item.protocols.find(
-    (o) => o.offerId === item.preferredOfferId,
-  );
-  if (!preferred) throw new OneKeyLocalError('Missing preferred holding offer');
   return {
     key: item.assetId,
-    asset: getCatalogAsset(item),
+    asset: getCatalogAsset(recommendation),
     offers,
-    recommendation: { item, currency },
+    recommendation: { item: recommendation, currency },
     amount: item.balance,
     fiatValueUsd: currency.toLowerCase() === 'usd' ? item.balanceFiatValue : '',
-    networkIds: item.networks.map((network) => network.networkId),
+    networkIds: heldNetworkIds,
     token: {
       $key: item.assetId,
-      networkId: preferred.networkId,
-      decimals: preferred.token.decimals,
+      networkId: recommended.networkId,
+      decimals: recommended.token.decimals,
       symbol: item.symbol,
       name: item.symbol,
       logoURI: item.logoURI,
-      address: preferred.token.address,
-      isNative: preferred.token.address === '',
+      address: recommended.token.address,
+      isNative: recommended.token.address === '',
     },
   };
 }

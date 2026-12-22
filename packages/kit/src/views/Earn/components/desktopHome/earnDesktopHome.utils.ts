@@ -27,6 +27,7 @@ import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
 import { filterUnsupportedAaveNativeReserveAssets } from '../../../Borrow/components/borrowNativeReserve.utils';
 import { isBorrowAssetVisible } from '../../../Borrow/components/collateralControls.utils';
 import { buildPortfolioSlicesFromEntries } from '../../../Home/components/DeFiListBlock/DeFiPortfolioStats';
+import { canEarnHoldingPayFor } from '../../protocols';
 import { normalizeTaskAccountAddress } from '../../tasks/taskAddress';
 import {
   isEarnDepositOffer,
@@ -1660,6 +1661,10 @@ const getHoldOfferNetworkId = (offer: IEarnDesktopHoldOffer) =>
   offer.kind === 'protocol'
     ? offer.item.network.networkId
     : offer.offer.market.networkId;
+const getHoldOfferProvider = (offer: IEarnDesktopHoldOffer) =>
+  offer.kind === 'protocol'
+    ? offer.item.provider.name
+    : offer.offer.market.provider;
 
 // What Earn offers for one token on every network, the best rate first: each
 // network's offers as collectNetworkOffers counts them there. With networks
@@ -1835,6 +1840,22 @@ export function buildHoldRows({
       const rank = networkIds.indexOf(getHoldOfferNetworkId(offer));
       return rank === -1 ? networkIds.length : rank;
     };
+    // What the token pays for from where it is held leads, the rest after it;
+    // a token that pays for none of its offers has no row (OK-68935)
+    const payable = new Set(
+      offers.filter((offer) =>
+        canEarnHoldingPayFor(
+          {
+            networkId: getHoldOfferNetworkId(offer),
+            provider: getHoldOfferProvider(offer),
+          },
+          networkIds,
+        ),
+      ),
+    );
+    if (!payable.size) {
+      return;
+    }
     rows.push({
       key: symbolKey,
       ...(offersUnavailable && { offersUnavailable }),
@@ -1844,7 +1865,10 @@ export function buildHoldRows({
       networkIds,
       asset,
       offers: offers.toSorted(
-        (a, b) => b.apr - a.apr || heldRank(a) - heldRank(b),
+        (a, b) =>
+          Number(payable.has(b)) - Number(payable.has(a)) ||
+          b.apr - a.apr ||
+          heldRank(a) - heldRank(b),
       ),
     });
   });
@@ -1879,10 +1903,7 @@ export function getHoldRowTarget(row: IEarnDesktopHoldRow): {
   }
   return {
     networkId: getHoldOfferNetworkId(best),
-    provider:
-      best.kind === 'protocol'
-        ? best.item.provider.name
-        : best.offer.market.provider,
+    provider: getHoldOfferProvider(best),
     offerKey: best.key,
   };
 }
