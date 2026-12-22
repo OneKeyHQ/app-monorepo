@@ -9,7 +9,6 @@ import {
   YStack,
   rootNavigationRef,
 } from '@onekeyhq/components';
-import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
 import { useOneKeyWalletDetection } from '@onekeyhq/kit/src/hooks/useWebDapp/useOneKeyWalletDetection';
@@ -120,49 +119,6 @@ const isPerpReferralLandingPage = (
 ): boolean =>
   pageName === EReferralLandingPageName.Perp ||
   pageName === EReferralLandingPageName.Perps;
-
-async function syncPerpReferralCodeForActiveRequest({
-  code,
-  pageName,
-  shouldContinue,
-}: {
-  code: string | undefined;
-  pageName: EReferralLandingPageName | undefined;
-  shouldContinue: () => boolean;
-}) {
-  if (!code) {
-    return true;
-  }
-
-  const nextReferralCode = isPerpReferralLandingPage(pageName)
-    ? code
-    : undefined;
-
-  try {
-    await backgroundApiProxy.simpleDb.perp.setPerpData((prev) => {
-      if (!shouldContinue()) {
-        return prev ?? {};
-      }
-      if (nextReferralCode) {
-        return {
-          ...prev,
-          referralCode: nextReferralCode,
-        };
-      }
-      if (!prev?.referralCode) {
-        return prev ?? {};
-      }
-      const { referralCode, ...rest } = prev;
-      return rest;
-    });
-  } catch (error) {
-    defaultLogger.app.error.log(
-      `Failed to sync referral code to perp DB: ${String(error)}`,
-    );
-  }
-
-  return shouldContinue();
-}
 
 function getReferralLandingRouteParams(
   routeParams: IReferralLandingRouteParams | undefined,
@@ -518,16 +474,9 @@ function ReferralLandingPage() {
         : REFERRAL_UTM_SOURCE.appLanding;
       logEnter(utmSource);
       prefetchReferralAcceptInvite(code);
-
-      if (
-        !(await syncPerpReferralCodeForActiveRequest({
-          code,
-          pageName,
-          shouldContinue: shouldContinueReferralRequest,
-        }))
-      ) {
-        return;
-      }
+      // A link writes no Perps data: the Perps account check signs the stored
+      // referral code without asking, so the invite dialog stores the code
+      // once the user accepts.
 
       const targetTabRoute = pageName
         ? (PAGE_TO_TAB_ROUTE[pageName] ?? ETabRoutes.Market)
@@ -553,6 +502,7 @@ function ReferralLandingPage() {
         }
         void openReferralAcceptInviteWithGuard({
           code,
+          isPerpsInvite: isPerpReferralLandingPage(pageName),
           navigation,
           shouldContinue: shouldContinueReferralRequest,
         });
