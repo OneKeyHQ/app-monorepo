@@ -54,9 +54,12 @@ const PasswordUpdateContainer = ({
         let updatedPassword: string;
         try {
           if (platformEnv.isNative) {
-            appEventBus.emit(EAppEventBusNames.ShowDialogLoading, {
-              title: intl.formatMessage({ id: ETranslations.global_processing }),
+            await backgroundApiProxy.serviceApp.showDialogLoading({
+              title: intl.formatMessage({
+                id: ETranslations.global_processing,
+              }),
               showExitButton: false,
+              disableSystemClose: true,
             });
           }
           const encodeNewPassword =
@@ -71,7 +74,12 @@ const PasswordUpdateContainer = ({
             );
         } finally {
           if (platformEnv.isNative) {
-            appEventBus.emit(EAppEventBusNames.HideDialogLoading, undefined);
+            try {
+              await backgroundApiProxy.serviceApp.hideDialogLoading();
+            } catch (e) {
+              console.error('Failed to hide password update loading:', e);
+              appEventBus.emit(EAppEventBusNames.HideDialogLoading, undefined);
+            }
           }
         }
         onUpdateRes(updatedPassword);
