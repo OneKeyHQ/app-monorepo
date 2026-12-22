@@ -165,6 +165,12 @@ const ROW_GAP = '$3';
 // Every row is as tall as one with a "Deposited" line, so the list keeps one
 // rhythm whichever tokens hold deposits
 const ROW_HEIGHT = 56;
+// Mount the first visible page synchronously and slice off-screen rows across
+// short timer batches so a 100+ token catalog never blocks cold start in one
+// >50ms long task while still reaching full DOM presence for instant filters.
+const INITIAL_MOUNTED_TOKEN_ROWS = 12;
+const TOKEN_ROW_MOUNT_BATCH_SIZE = 10;
+const TOKEN_ROW_MOUNT_BATCH_DELAY_MS = 16;
 const column = (
   flex: number,
   align: 'flex-start' | 'flex-end' = 'flex-start',
@@ -2234,6 +2240,36 @@ function BasicEarnDesktopEarnTab({
   const isFiltered = Boolean(
     searchText.trim() || selectedNetworkIds.length || category !== 'all',
   );
+  const [mountedRowCount, setMountedRowCount] = useState(
+    INITIAL_MOUNTED_TOKEN_ROWS,
+  );
+  const requiresAllRowsMounted =
+    isFiltered ||
+    Boolean(tokenSort || openKey || openRequest || categoryRequest);
+  const effectiveMountedRowCount = requiresAllRowsMounted
+    ? sortedRows.length
+    : Math.min(sortedRows.length, mountedRowCount);
+  useEffect(() => {
+    if (mountedRowCount >= sortedRows.length) {
+      return undefined;
+    }
+    if (requiresAllRowsMounted) {
+      setMountedRowCount(sortedRows.length);
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      setMountedRowCount((current) =>
+        Math.min(sortedRows.length, current + TOKEN_ROW_MOUNT_BATCH_SIZE),
+      );
+    }, TOKEN_ROW_MOUNT_BATCH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [mountedRowCount, requiresAllRowsMounted, sortedRows.length]);
+  const mountedRows =
+    effectiveMountedRowCount >= sortedRows.length
+      ? sortedRows
+      : sortedRows.slice(0, effectiveMountedRowCount);
+  const unmountedRowsSpacerHeight =
+    (sortedRows.length - mountedRows.length) * ROW_HEIGHT;
   let catalogState =
     catalogStates[
       category === 'all' || category === 'fixedIncome' ? category : 'trending'
@@ -2426,8 +2462,9 @@ function BasicEarnDesktopEarnTab({
                       </ListItem>
                     ))
                   : null}
-                {!isSearchEmpty && (!isAssetsLoading || rows.length > 0)
-                  ? sortedRows.map((row) => (
+                {!isSearchEmpty && (!isAssetsLoading || rows.length > 0) ? (
+                  <>
+                    {mountedRows.map((row) => (
                       <TokenRow
                         key={row.key}
                         row={row}
@@ -2439,8 +2476,15 @@ function BasicEarnDesktopEarnTab({
                         )}
                         deposits={deposits}
                       />
-                    ))
-                  : null}
+                    ))}
+                    {unmountedRowsSpacerHeight > 0 ? (
+                      <Stack
+                        testID="earn-desktop-unmounted-rows-spacer"
+                        h={unmountedRowsSpacerHeight}
+                      />
+                    ) : null}
+                  </>
+                ) : null}
               </YStack>
             </YStack>
           </WalletBalancesKnownContext.Provider>
