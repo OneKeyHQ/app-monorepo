@@ -2,7 +2,7 @@ import { useCallback } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { ActionList, type IPageNavigationProp } from '@onekeyhq/components';
+import type { IPageNavigationProp } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -20,6 +20,7 @@ import { HomeTestIDs } from '../../testIDs';
 
 import { RawActions } from './RawActions';
 import { buildWalletHomeSwapInitParams } from './WalletActionSwap.utils';
+import { WalletMoreItem } from './WalletMoreItem';
 
 import type { IActionCustomization } from './types';
 
@@ -82,7 +83,7 @@ function WalletActionSwap({
 
   if (inList) {
     return (
-      <ActionList.Item
+      <WalletMoreItem
         testID={HomeTestIDs.swapButton}
         trackID="wallet-trade"
         icon={customization?.icon ?? 'SwitchHorOutline'}
