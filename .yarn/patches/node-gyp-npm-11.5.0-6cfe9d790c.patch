@@ -1,0 +1,38 @@
+diff --git a/lib/install.js b/lib/install.js
+index ee4adb1e67fcd5ef9aa9926bf9d11e783f793556..7b3c25f0be86fc017b53863046ff67494442d336 100644
+--- a/lib/install.js
++++ b/lib/install.js
+@@ -5,7 +5,7 @@ const os = require('os')
+ const { backOff } = require('exponential-backoff')
+ const tar = require('tar')
+ const path = require('path')
+-const { Transform, promises: { pipeline } } = require('stream')
++const { Transform, promises: { finished, pipeline } } = require('stream')
+ const crypto = require('crypto')
+ const log = require('./log')
+ const semver = require('semver')
+@@ -231,12 +231,18 @@ async function install (gyp, argv) {
+                 contentShasums[filename] = checksum
+                 log.verbose('content checksum', filename, checksum)
+               }),
+-              tar.extract({
+-                strip: 1,
+-                cwd: tarExtractDir,
+-                filter: isValid,
+-                onwarn
+-              })
++              async (source) => {
++                // OneKey patch: backport node-gyp 13.2's tar 8 migration.
++                await tar.extract({
++                  // Keep the download open so the checksum covers the whole archive.
++                  input: source.iterator({ destroyOnReturn: false }),
++                  strip: 1,
++                  cwd: tarExtractDir,
++                  filter: isValid,
++                  onwarn
++                })
++                await finished(source.resume())
++              }
+             )
+           } catch (err) {
+           // something went wrong downloading the tarball?

@@ -1,4 +1,4 @@
-/* cspell:words POSTBUILD prebundle */
+/* cspell:words POSTBUILD prebundle linkpath onwarn */
 
 const { execFile, spawnSync } = require('child_process');
 const crypto = require('crypto');
@@ -749,7 +749,7 @@ describe('web-embed-prebundle', () => {
     const sourceFile = path.join(sourceDirectory, 'index.html');
     fs.writeFileSync(sourceFile, '<html>restored</html>');
     const archivePath = path.join(releaseDirectory, ARCHIVE_NAME);
-    await tar.create.asyncFile(
+    await tar.create(
       {
         cwd: sourceDirectory,
         file: archivePath,
@@ -920,4 +920,79 @@ describe('web-embed-prebundle', () => {
       reference: immutableReference,
     });
   }, 15_000);
+
+  function writeRawTar(file, entries) {
+    const blocks = [];
+    for (const entry of entries) {
+      const body = Buffer.from(entry.body || '');
+      const header = new tar.Header({
+        path: entry.path,
+        type: entry.type,
+        linkpath: entry.linkpath,
+        mode: entry.type === 'Directory' ? 0o755 : 0o644,
+        size: body.length,
+      });
+      header.encode();
+      blocks.push(Buffer.from(header.block), body);
+      blocks.push(Buffer.alloc((512 - (body.length % 512)) % 512));
+    }
+    blocks.push(Buffer.alloc(1024));
+    fs.writeFileSync(file, Buffer.concat(blocks));
+  }
+
+  it('completes async extraction for a link to its ancestor (CVE-2026-140251)', async () => {
+    const archive = path.join(temporaryDirectory, 'deadlock.tar');
+    const extractDir = path.join(temporaryDirectory, 'extract');
+    fs.mkdirSync(extractDir);
+    writeRawTar(archive, [
+      { path: 'a', type: 'Directory' },
+      { path: 'a/b', type: 'Link', linkpath: 'a' },
+      { path: 'after.txt', type: 'File', body: 'after' },
+    ]);
+
+    let timeoutId;
+    try {
+      await Promise.race([
+        tar.extract({ cwd: extractDir, file: archive, onwarn: () => {} }),
+        new Promise((_, reject) => {
+          timeoutId = setTimeout(
+            () => reject(new Error('Async tar extraction deadlocked')),
+            2000,
+          );
+        }),
+      ]);
+    } finally {
+      clearTimeout(timeoutId);
+    }
+    expect(fs.readFileSync(path.join(extractDir, 'after.txt'), 'utf8')).toBe(
+      'after',
+    );
+  });
+
+  it('keeps a chained symlink target inside the extraction root (CVE-2026-140249)', async () => {
+    const archive = path.join(temporaryDirectory, 'escape.tar');
+    const extractDir = path.join(temporaryDirectory, 'extract');
+    fs.mkdirSync(extractDir);
+    fs.writeFileSync(path.join(temporaryDirectory, 'marker.txt'), 'outside');
+    writeRawTar(archive, [
+      { path: 'x', type: 'Directory' },
+      { path: 'x/marker.txt', type: 'File', body: 'inside' },
+      { path: 'x/y', type: 'SymbolicLink', linkpath: '..' },
+      { path: 'l', type: 'SymbolicLink', linkpath: 'x/y/../marker.txt' },
+    ]);
+    await tar.extract({ cwd: extractDir, file: archive, onwarn: () => {} });
+
+    const link = path.join(extractDir, 'l');
+    if (fs.existsSync(link)) {
+      const root = fs.realpathSync(extractDir);
+      expect(fs.realpathSync(link).startsWith(`${root}${path.sep}`)).toBe(true);
+      expect(fs.readFileSync(link, 'utf8')).toBe('inside');
+    }
+    expect(
+      fs.readFileSync(path.join(temporaryDirectory, 'marker.txt'), 'utf8'),
+    ).toBe('outside');
+    expect(fs.readFileSync(path.join(extractDir, 'x/marker.txt'), 'utf8')).toBe(
+      'inside',
+    );
+  });
 });

@@ -917,7 +917,7 @@ async function createArchive({ archivePath, webBuildDirectory }) {
       path.relative(webBuildDirectory, filePath).split(path.sep).join('/'),
     )
     .toSorted();
-  await tar.create.asyncFile(
+  await tar.create(
     {
       cwd: webBuildDirectory,
       file: archivePath,
@@ -926,6 +926,7 @@ async function createArchive({ archivePath, webBuildDirectory }) {
       noMtime: false,
       portable: true,
       prefix: 'web-embed',
+      strict: true,
     },
     relativeFiles,
   );
@@ -1425,16 +1426,13 @@ async function extractArchive({ archivePath, outputDirectory }) {
     path.join(outputParent, `${path.basename(outputDirectory)}.tmp-`),
   );
   try {
-    await tar.extract.asyncFile(
-      {
-        cwd: temporaryDirectory,
-        file: archivePath,
-        filter: createArchiveEntryFilter(),
-        preservePaths: false,
-        strict: true,
-      },
-      [],
-    );
+    await tar.extract({
+      cwd: temporaryDirectory,
+      file: archivePath,
+      filter: createArchiveEntryFilter(),
+      preservePaths: false,
+      strict: true,
+    });
     const extractedDirectory = path.join(temporaryDirectory, 'web-embed');
     const digest = hashFiles(
       listOutputFiles(extractedDirectory),

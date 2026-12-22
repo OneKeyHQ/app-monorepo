@@ -1,6 +1,10 @@
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const { once } = require('node:events');
+const fs = require('node:fs');
+const { createServer } = require('node:http');
 const { createRequire } = require('node:module');
+const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 
@@ -83,4 +87,87 @@ test('patched Forge imports a password-protected signing credential and rejects 
     () => forge.pkcs12.pkcs12FromAsn1(invalid, 'fixture-password'),
     /iteration count/u,
   );
+});
+
+test('locked EAS CLI packs, lists and extracts project archives with tar 8', async () => {
+  const tar = requireEas('tar');
+  const tarPkg = requireEas('tar/package.json');
+  const repository = requireEas('./build/build/utils/repository.js');
+  const { downloadTemplateAsync } = requireEas(
+    './build/commandUtils/new/commands.js',
+  );
+
+  assert.equal(tarPkg.version, '8.1.8');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eas-tar-compat-'));
+  let tarballPath;
+  let metadataPath;
+  try {
+    const vcsClient = {
+      async makeShallowCopyAsync(dest) {
+        fs.mkdirSync(path.join(dest, 'src'), { recursive: true });
+        fs.mkdirSync(path.join(dest, '.git'), { recursive: true });
+        fs.writeFileSync(
+          path.join(dest, 'package.json'),
+          '{"name":"eas-fixture"}\n',
+        );
+        fs.writeFileSync(path.join(dest, 'src/app.js'), 'export {};\n');
+        fs.writeFileSync(path.join(dest, '.git/HEAD'), 'ref: refs/heads/x\n');
+      },
+    };
+    const archive = await repository.makeProjectTarballAsync(vcsClient);
+    tarballPath = archive.path;
+    assert.ok(archive.size > 0 && fs.existsSync(tarballPath));
+
+    const metadata = await repository.makeProjectMetadataFileAsync(tarballPath);
+    metadataPath = metadata.path;
+    const parsed = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
+    assert.ok(parsed.archiveContent.includes('project/package.json'));
+    assert.ok(parsed.archiveContent.includes('project/src/app.js'));
+    assert.ok(!parsed.archiveContent.some((entry) => entry.includes('.git/')));
+
+    let sourceText;
+    let manifestBytes;
+    await tar.list({
+      file: tarballPath,
+      async onEntry(entry) {
+        if (entry.path === 'project/src/app.js') {
+          sourceText = await entry.text();
+        }
+        if (entry.path === 'project/package.json') {
+          manifestBytes = Buffer.from(await entry.arrayBuffer());
+        }
+      },
+    });
+    assert.equal(sourceText, 'export {};\n');
+    assert.equal(
+      JSON.parse(manifestBytes.toString('utf8')).name,
+      'eas-fixture',
+    );
+
+    // Exercise the actual EAS template download path with a local archive.
+    const server = createServer((_request, response) => {
+      response.setHeader('content-type', 'application/gzip');
+      response.end(fs.readFileSync(tarballPath));
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const target = path.join(tmpDir, 'template');
+      await downloadTemplateAsync(target, {
+        tarballUrl: `http://127.0.0.1:${server.address().port}/template.tgz`,
+        version: '1.0.0',
+      });
+      assert.equal(
+        fs.readFileSync(path.join(target, 'src/app.js'), 'utf8'),
+        'export {};\n',
+      );
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  } finally {
+    if (tarballPath) fs.rmSync(tarballPath, { force: true });
+    if (metadataPath) fs.rmSync(metadataPath, { force: true });
+    fs.rmSync(tmpDir, { force: true, recursive: true });
+  }
 });
