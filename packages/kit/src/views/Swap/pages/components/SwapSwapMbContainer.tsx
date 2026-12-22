@@ -181,6 +181,7 @@ const SwapSwapMbContainer = ({
     <>
       {hideOrderTypeSelect ? null : <SwapOrderTypeSelect pageType={pageType} />}
       <SwapQuoteInput
+        fromAmount={fromTokenAmountValue}
         autoFocusFromInput={autoFocusFromInput}
         onSelectToken={onSelectToken}
         selectLoading={fetchLoading}

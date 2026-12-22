@@ -265,6 +265,7 @@ function useAppNavigation<
       params?: {
         screen: keyof IModalParamList[T];
         params?: IModalParamList[T][keyof IModalParamList[T]];
+        initial?: boolean;
       },
     ) => {
       // The pointer does not move when a modal appears, so a hover tooltip
@@ -335,6 +336,8 @@ function useAppNavigation<
       params?: {
         screen: keyof IModalParamList[T];
         params?: IModalParamList[T][keyof IModalParamList[T]];
+        /** `false` keeps the modal's first page under `screen`. */
+        initial?: boolean;
       },
     ) => {
       if (pushModalLockRef.current) return;

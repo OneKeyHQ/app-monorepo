@@ -2,14 +2,22 @@
 import { useState } from 'react';
 import type { PropsWithChildren } from 'react';
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import mockMessages from '@onekeyhq/shared/src/locale/json/zh_CN.json';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   ESwapTwapFormError,
   getSwapTwapProtectionTier,
+  parseSwapTwapQuote,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapQuoteResult } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
@@ -19,6 +27,7 @@ import {
   resolveCompactRateFontSize,
 } from '../../components/LimitRateInput';
 import { useTwapProtectionInput } from '../hooks/useTwapProtectionInput';
+import { createTwapVisit } from '../utils/twapAnalytics';
 
 import {
   TwapActionSection,
@@ -218,8 +227,19 @@ jest.mock('@onekeyhq/components', () => {
     Spinner: () => <span role="progressbar" />,
     Image: () => null,
     Input: MockInput,
-    Notice: ({ description }: { description?: string }) => (
-      <span>{description}</span>
+    Notice: ({
+      type,
+      title,
+      description,
+    }: {
+      type: string;
+      title: string;
+      description?: string;
+    }) => (
+      <div role="alert" data-type={type}>
+        <span>{title}</span>
+        <span>{description}</span>
+      </div>
     ),
     DashText: MockDashText,
     getFontSize: (token?: string) => (token === '$headingLg' ? 18 : 20),
@@ -244,11 +264,14 @@ jest.mock('react-intl', () => {
       locale: intl.locale,
       formatMessage: (
         { id }: { id: ETranslations },
-        values?: { percent: number | string },
+        values?: Record<string, number | string>,
       ) => {
         if (id === 'swap_twap_price_protection__title') return mockMessages[id];
         if (
           id === ETranslations.global_switch ||
+          id === ETranslations.provider_min_amount_required ||
+          id === ETranslations.swap_twap_min_sell_per_part__desc ||
+          id === ETranslations.swap_twap_min_sell_size__title ||
           id === 'swap_twap_price_protection_high__desc' ||
           id === 'swap_twap_min_rate_protection__msg' ||
           id === 'swap_twap_max_rate_protection__msg' ||
@@ -281,7 +304,7 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
 
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
   useActiveAccount: () => ({
-    activeAccount: { account: undefined, wallet: undefined },
+    activeAccount: { wallet: { id: 'wallet-1' } },
   }),
 }));
 
@@ -305,7 +328,7 @@ const mockRecipientInfo = jest.fn<
   []
 >(() => undefined);
 jest.mock('../../hooks/useSwapAccount', () => ({
-  useSwapAddressInfo: () => ({ address: undefined }),
+  useSwapAddressInfo: () => ({ address: '0x1234' }),
   useSwapRecipientAddressInfo: () => mockRecipientInfo(),
 }));
 
@@ -319,6 +342,7 @@ function ControlledTwapSchedule({
   const [parts, setParts] = useState(initialParts);
   return (
     <TwapScheduleControls
+      visitId="visit"
       intervalSeconds={3600}
       onIntervalChange={jest.fn()}
       numberOfParts={parts}
@@ -331,6 +355,35 @@ function ControlledTwapSchedule({
 }
 
 describe('TwapScheduleControls parts input', () => {
+  it.each(['30', ''])(
+    'reports the effective parts on blur with draft "%s"',
+    (draft) => {
+      const track = jest.spyOn(
+        defaultLogger.swap.swapTwap,
+        'swapTwapInteraction',
+      );
+      render(
+        <ControlledTwapSchedule
+          initialParts={2}
+          onPartsChangeSpy={jest.fn()}
+        />,
+      );
+      const input = screen.getByTestId('swap-twap-parts-input');
+      fireEvent.focus(input);
+      fireEvent.change(input, { target: { value: '3' } });
+      fireEvent.change(input, { target: { value: draft } });
+      expect(track).not.toHaveBeenCalled();
+      fireEvent.blur(input);
+      expect(track).toHaveBeenCalledTimes(1);
+      expect(track).toHaveBeenCalledWith({
+        visitId: 'visit',
+        action: 'partsChange',
+        numberOfParts: draft ? 30 : 3,
+      });
+      track.mockRestore();
+    },
+  );
+
   it('commits 3 parts once on change and preserves 3 on blur without reverting to 2', () => {
     const onPartsChange = jest.fn();
     render(
@@ -1353,7 +1406,7 @@ describe('TwapRateProviderRow', () => {
   });
 });
 
-describe('TwapActionSection recipient row', () => {
+describe('TwapActionSection', () => {
   const usdc = {
     networkId: 'evm--1',
     contractAddress: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
@@ -1368,6 +1421,294 @@ describe('TwapActionSection recipient row', () => {
     isNative: true,
   } as ISwapToken;
   const recipient = { showAddress: '0xd8da...a96045', isExtAccount: true };
+
+  it('waits for both tokens before counting an unsupported pair', () => {
+    jest.useFakeTimers();
+    const track = jest.spyOn(defaultLogger.swap.swapTwap, 'swapTwapForm');
+    try {
+      const visit = createTwapVisit();
+      visit.enter('tab', 'compact', false);
+      const props = {
+        visit,
+        fromToken: usdc,
+        fromAmount: '10',
+        quoteLoading: false,
+        formError: ESwapTwapFormError.NONE,
+        onReviewPress: jest.fn(),
+      };
+      const view = render(<TwapActionSection {...props} toToken={undefined} />);
+      act(() => {
+        jest.advanceTimersByTime(600);
+      });
+      expect(track.mock.calls.map(([item]) => item.state)).toEqual(['start']);
+      view.rerender(
+        <TwapActionSection
+          {...props}
+          toToken={{ ...eth, networkId: 'evm--10' }}
+        />,
+      );
+      act(() => {
+        jest.advanceTimersByTime(500);
+      });
+      expect(track.mock.calls.map(([item]) => item.state)).toEqual([
+        'start',
+        'unsupportedPair',
+      ]);
+    } finally {
+      track.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  it('counts stable blockers and actionable quotes once per visit across remounts', () => {
+    jest.useFakeTimers();
+    const track = jest.spyOn(defaultLogger.swap.swapTwap, 'swapTwapForm');
+    try {
+      const visit = createTwapVisit();
+      visit.enter('route', 'tablet', false);
+      const props = {
+        visit,
+        fromToken: usdc,
+        toToken: eth,
+        fromAmount: '10',
+        quoteLoading: false,
+        onReviewPress: jest.fn(),
+        formError: ESwapTwapFormError.NONE,
+        quote: {
+          provider: 'TwapCow',
+          fromTokenInfo: usdc,
+          toTokenInfo: eth,
+          toAmount: '1',
+          raw: {},
+          quoteResultCtx: {
+            cowTwap: {
+              numberOfParts: 2,
+              timeBetweenParts: 3600,
+              partSellAmount: '5000000',
+              totalSellAmount: '10000000',
+              minPartLimit: '1',
+              appDataHash: '',
+              fullAppData: '',
+            },
+          },
+        },
+      };
+      const view = render(
+        <TwapActionSection
+          {...props}
+          quote={undefined}
+          quoteLoading
+          awaitingQuote
+          formError={ESwapTwapFormError.PROTECTION_NOT_CONFIRMED}
+        />,
+      );
+      act(() => {
+        jest.advanceTimersByTime(550);
+      });
+      expect(track.mock.calls.map(([item]) => item.state)).toEqual(['start']);
+      view.rerender(
+        <TwapActionSection
+          {...props}
+          formError={ESwapTwapFormError.PROTECTION_INVALID}
+        />,
+      );
+      view.rerender(
+        <TwapActionSection
+          {...props}
+          formError={ESwapTwapFormError.INSUFFICIENT_BALANCE}
+        />,
+      );
+      act(() => {
+        jest.advanceTimersByTime(550);
+      });
+      view.rerender(<TwapActionSection {...props} />);
+      view.unmount();
+      render(<TwapActionSection {...props} />);
+      expect(track.mock.calls.map(([item]) => item.state)).toEqual([
+        'start',
+        'insufficient_balance',
+        'ready',
+      ]);
+    } finally {
+      track.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  it('waits for a fresh quote before counting a visit as ready', () => {
+    jest.useFakeTimers();
+    const track = jest.spyOn(defaultLogger.swap.swapTwap, 'swapTwapForm');
+    const validQuote = {
+      provider: 'TwapCow',
+      fromTokenInfo: usdc,
+      toTokenInfo: eth,
+      toAmount: '1',
+      raw: {},
+      quoteResultCtx: {
+        cowTwap: {
+          numberOfParts: 2,
+          timeBetweenParts: 3600,
+          partSellAmount: '5000000',
+          totalSellAmount: '10000000',
+          minPartLimit: '1',
+          appDataHash: '',
+          fullAppData: '',
+        },
+      },
+    };
+    try {
+      const failedRefreshVisit = createTwapVisit();
+      failedRefreshVisit.enter('default', 'compact', true);
+      const baseProps = {
+        fromToken: usdc,
+        toToken: eth,
+        fromAmount: '10',
+        quote: validQuote,
+        quoteLoading: false,
+        onReviewPress: jest.fn(),
+        formError: ESwapTwapFormError.NONE,
+      };
+      const firstView = render(
+        <TwapActionSection
+          {...baseProps}
+          visit={failedRefreshVisit}
+          quoteExpired
+        />,
+      );
+      act(() => {
+        jest.advanceTimersByTime(550);
+      });
+      expect(track.mock.calls.map(([item]) => item.state)).toEqual(['start']);
+      firstView.rerender(
+        <TwapActionSection
+          {...baseProps}
+          visit={failedRefreshVisit}
+          quote={undefined}
+          quoteExpired={false}
+          quoteError="Network error"
+        />,
+      );
+      act(() => {
+        jest.advanceTimersByTime(550);
+      });
+      expect(track.mock.calls.map(([item]) => item.state)).toEqual([
+        'start',
+        'quoteError',
+      ]);
+      firstView.unmount();
+
+      track.mockClear();
+      const refreshedVisit = createTwapVisit();
+      refreshedVisit.enter('default', 'compact', true);
+      const secondView = render(
+        <TwapActionSection
+          {...baseProps}
+          visit={refreshedVisit}
+          quoteExpired
+        />,
+      );
+      expect(track.mock.calls.map(([item]) => item.state)).toEqual(['start']);
+      secondView.rerender(
+        <TwapActionSection
+          {...baseProps}
+          visit={refreshedVisit}
+          quoteExpired={false}
+        />,
+      );
+      expect(track.mock.calls.map(([item]) => item.state)).toEqual([
+        'start',
+        'ready',
+      ]);
+    } finally {
+      track.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps the minimum-size warning when the amount also exceeds the balance', () => {
+    const message = '最低金额要求 1.000194 USDC';
+    const quote = parseSwapTwapQuote({
+      info: { provider: 'TwapCow' },
+      fromTokenInfo: usdc,
+      toTokenInfo: eth,
+      errorMessage: message,
+    });
+    const props = {
+      fromToken: usdc,
+      toToken: eth,
+      fromAmount: '10',
+      quoteLoading: false,
+      onReviewPress: jest.fn(),
+    };
+    const overBalance = {
+      ...props,
+      formError: ESwapTwapFormError.INSUFFICIENT_BALANCE,
+    };
+    const { rerender } = render(
+      <TwapActionSection
+        {...props}
+        quote={quote}
+        formError={ESwapTwapFormError.PART_TOO_SMALL}
+      />,
+    );
+    expect(screen.getByRole('alert').dataset.type).toBe('warning');
+    expect(screen.getByText('swap_twap_part_too_small__action')).toBeTruthy();
+
+    rerender(<TwapActionSection {...overBalance} quote={quote} />);
+    expect(screen.getByRole('alert').dataset.type).toBe('warning');
+    expect(screen.getByText('Sell amount too low')).toBeTruthy();
+    expect(
+      screen.getByText('Sell at least 1.000194 USDC per part.'),
+    ).toBeTruthy();
+    expect(screen.queryByText(message)).toBeNull();
+    expect(
+      screen.getByText('swap_page.button_insufficient_balance'),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText('swap_page.provider.rate_unavailable'),
+    ).toBeNull();
+
+    rerender(
+      <TwapActionSection {...overBalance} quoteError="Pair not supported" />,
+    );
+    expect(screen.getByRole('alert').dataset.type).toBe('critical');
+    expect(
+      screen.getByText('swap_page.provider.rate_unavailable'),
+    ).toBeTruthy();
+    expect(screen.queryByText('Sell amount too low')).toBeNull();
+    expect(screen.queryByText(/per part/)).toBeNull();
+  });
+
+  it.each([
+    'Min amount requires 0 USDC',
+    'Min amount requires 1.07 USDT',
+    'Min amount requires 1,000 USDC',
+    'Sell amount does not cover fee (2 USDC)',
+  ])(
+    'preserves the warning without guessing a minimum for %s',
+    (errorMessage) => {
+      render(
+        <TwapActionSection
+          fromToken={usdc}
+          toToken={eth}
+          fromAmount="6"
+          quote={parseSwapTwapQuote({
+            info: { provider: 'TwapCow' },
+            fromTokenInfo: usdc,
+            toTokenInfo: eth,
+            errorMessage,
+          })}
+          quoteLoading={false}
+          formError={ESwapTwapFormError.PART_TOO_SMALL}
+          onReviewPress={jest.fn()}
+        />,
+      );
+      expect(screen.getByRole('alert').dataset.type).toBe('warning');
+      expect(screen.getByText(errorMessage)).toBeTruthy();
+      expect(screen.queryByText(/per part/)).toBeNull();
+    },
+  );
+
   const renderRow = (
     settingOn: boolean,
     info: typeof recipient | undefined,

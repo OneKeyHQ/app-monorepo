@@ -51,7 +51,7 @@ jest.mock('../utils/simpleDisplay', () => {
   };
 });
 
-const loadingQuote = ETranslations.tray_loading_title;
+const pendingQuote = '- -';
 const pushModal = jest.fn();
 const push = jest.fn();
 const useInPagePane = jest.fn((): 'primary' | undefined => undefined);
@@ -96,6 +96,8 @@ const order = {
   coin: 'xyz:GOLD',
   side: 'B',
   orderType: 'Limit',
+  isPositionTpsl: false,
+  isTrigger: false,
   sz: '1',
   limitPx: '10',
 };
@@ -495,7 +497,6 @@ const mocks = {
       return <Box testID="position" onPress={onPress} />;
     },
   },
-  '../components/Simple/SimpleTwapEntry': { SimpleTwapEntry: Empty },
 };
 Object.entries(mocks).forEach(([path, exports]) =>
   jest.doMock(path, () => exports),
@@ -675,10 +676,10 @@ it('sizes the native preview from owned positions or visible orders while positi
     ordinaryOrders = [order];
     view.rerender(<PerpSimpleLayout />);
     expect(rows()).toHaveLength(1);
-    // Active TWAPs share one entry row.
+    // TWAPs do not contribute to the simple preview.
     activeTwapOrders = [twap, twap, twap];
     view.rerender(<PerpSimpleLayout />);
-    expect(rows()).toHaveLength(2);
+    expect(rows()).toHaveLength(1);
     activeTwapOrders = [];
     positionOwner = 'account-a';
     activePositions = Array.from({ length: 7 }, () => position);
@@ -805,6 +806,11 @@ it('shows the matching position leverage on open orders for the same contract', 
   try {
     const view = render(<PerpSimpleLayout />);
     fireEvent.click(view.getByTestId('perps-simple-orders-tab'));
+    expect(
+      within(view.getByTestId('perps-simple-order-ETH')).getByText(
+        ETranslations.perp_long,
+      ),
+    ).toBeTruthy();
     expect(view.getByTestId('perps-simple-order-ETH').textContent).toContain(
       '7x',
     );
@@ -1053,7 +1059,43 @@ it('batches native portfolio rows even when the pager reports a fixed window off
   }
 });
 
-it('removes a finished TWAP from home and market detail before the active snapshot changes', () => {
+it('counts only ordinary perp limits regardless of the position snapshot', () => {
+  const tp = {
+    ...order,
+    coin: 'ETH',
+    orderType: 'Take Profit Market',
+    isTrigger: true,
+    isPositionTpsl: true,
+    reduceOnly: true,
+  };
+  ordinaryOrders = [
+    tp,
+    { ...tp, oid: 2, isPositionTpsl: false },
+    { ...order, oid: 3, isTrigger: true },
+    { ...order, oid: 4, isPositionTpsl: true },
+    { ...order, oid: 5, coin: '@123' },
+    { ...order, oid: 6, orderType: 'Stop Limit' },
+  ];
+  try {
+    const view = render(<PerpSimpleLayout />);
+    expect(view.queryByTestId('perps-simple-orders-tab')).toBeNull();
+    ordinaryOrders = [...ordinaryOrders, { ...order, oid: 7 }];
+    view.rerender(<PerpSimpleLayout />);
+    expect(view.getByTestId('perps-simple-orders-tab').textContent).toBe(
+      `${ETranslations.perp_open_orders_title}1`,
+    );
+    activePositions = [];
+    view.rerender(<PerpSimpleLayout />);
+    expect(view.getByTestId('perps-simple-orders-tab').textContent).toBe(
+      `${ETranslations.perp_open_orders_title}1`,
+    );
+  } finally {
+    activePositions = [position];
+    ordinaryOrders = [order];
+  }
+});
+
+it('excludes active and finished TWAPs from both simple order tabs', () => {
   const { SimpleMarketPortfolio } = jest.requireActual<
     typeof import('../components/Simple/SimpleMarketPortfolio')
   >('../components/Simple/SimpleMarketPortfolio');
@@ -1072,9 +1114,7 @@ it('removes a finished TWAP from home and market detail before the active snapsh
       'perps-simple-market-orders-tab',
     ];
     for (const id of orderTabs) {
-      expect(view.getByTestId(id).textContent).toBe(
-        `${ETranslations.perp_open_orders_title}1`,
-      );
+      expect(view.queryByTestId(id)).toBeNull();
     }
     finishedTwapOrders = [{ ...twap, time: 2, status: { status: 'finished' } }];
     view.rerender(screens());
@@ -1105,7 +1145,10 @@ it('recovers an uncached market list on reconnect and reloads it on pull', async
     const ethRow = within(await page.findByTestId('perps-simple-market-ETH'));
     expect(ethRow.getByText('ETH')).toBeTruthy();
     expect(ethRow.queryAllByText('--')).toHaveLength(0);
-    expect(ethRow.getAllByText(loadingQuote)).toHaveLength(3);
+    expect(
+      ethRow.queryAllByText(ETranslations.tray_loading_title),
+    ).toHaveLength(0);
+    expect(ethRow.getAllByText(pendingQuote)).toHaveLength(3);
     publishQuotes({ markPx: '120', prevDayPx: '100', dayNtlVlm: '500' });
     expect(ethRow.getByText('$120.00')).toBeTruthy();
     expect(ethRow.getByText('+20.00%')).toBeTruthy();
@@ -1247,14 +1290,14 @@ it('shows only ready quote fields and preserves confirmed zero volume and change
     const view = render(<PerpSimpleLayout />);
     const row = within(view.getByTestId('perps-simple-market-BTC'));
     expect(row.getByText('$51.00')).toBeTruthy();
-    expect(row.getAllByText(loadingQuote)).toHaveLength(2);
+    expect(row.getAllByText(pendingQuote)).toHaveLength(2);
     publishQuotes({ markPx: '51', dayNtlVlm: '0', prevDayPx: '51' });
     expect(row.getByText('$0')).toBeTruthy();
     expect(row.getByText('+0.00%')).toBeTruthy();
-    expect(row.queryByText(loadingQuote)).toBeNull();
+    expect(row.queryByText(pendingQuote)).toBeNull();
     publishQuotes({ markPx: '51', dayNtlVlm: '0', prevDayPx: '0' });
     expect(row.getByText('--')).toBeTruthy();
-    expect(row.queryByText(loadingQuote)).toBeNull();
+    expect(row.queryByText(pendingQuote)).toBeNull();
   } finally {
     usePromiseResult.mockReset().mockReturnValue({ run: refresh });
   }
@@ -1307,11 +1350,11 @@ it('resumes pending quote fields when the home regains focus', () => {
   try {
     const view = render(<PerpSimpleLayout />);
     const row = within(view.getByTestId('perps-simple-market-BTC'));
-    expect(row.queryByText(loadingQuote)).toBeNull();
+    expect(row.queryByText(pendingQuote)).toBeNull();
     expect(row.getAllByText('--')).toHaveLength(3);
     homeFocused = true;
     view.rerender(<PerpSimpleLayout />);
-    expect(row.getAllByText(loadingQuote)).toHaveLength(3);
+    expect(row.getAllByText(pendingQuote)).toHaveLength(3);
   } finally {
     homeFocused = true;
     usePromiseResult.mockReset().mockReturnValue({ run: refresh });
@@ -1468,7 +1511,7 @@ it('previews the latest partial quote on the neighboring page when a swipe begin
     expect(eth.getAllByText('--')).toHaveLength(3);
     fireEvent.touchStart(view.getByTestId('perps-simple-market-pager'));
     expect(eth.getByText('$250.00')).toBeTruthy();
-    expect(eth.getAllByText(loadingQuote)).toHaveLength(2);
+    expect(eth.getAllByText(pendingQuote)).toHaveLength(2);
     expect(
       within(view.getByRole('tabpanel')).getByTestId(
         'perps-simple-market-list-perps',

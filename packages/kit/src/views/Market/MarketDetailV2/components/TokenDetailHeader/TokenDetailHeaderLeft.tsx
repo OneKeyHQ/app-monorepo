@@ -173,6 +173,13 @@ export function TokenDetailHeaderLeft({
       />
     ) : null;
 
+  // The route names the network before the token detail lands. Mounting the
+  // alert then starts its request next to the detail request instead of after
+  // the detail response; it draws nothing until the address is on screen.
+  const securityAlert = networkId ? (
+    <TokenSecurityAlert showLeadingDivider hidden={!address} />
+  ) : null;
+
   const shareButton = networkId ? (
     <ShareButton
       networkId={networkId}
@@ -299,9 +306,7 @@ export function TokenDetailHeaderLeft({
 
           {showMediaAndSecurity ? (
             <>
-              {address && networkId ? (
-                <TokenSecurityAlert showLeadingDivider />
-              ) : null}
+              {securityAlert}
 
               {website || twitter || address ? (
                 <>
@@ -418,9 +423,7 @@ export function TokenDetailHeaderLeft({
             {/* Social Links & Security */}
             {desktopDetailVariant !== 'topCoins' && showMediaAndSecurity ? (
               <>
-                {address && networkId ? (
-                  <TokenSecurityAlert showLeadingDivider />
-                ) : null}
+                {securityAlert}
 
                 {website || twitter || address ? (
                   <>

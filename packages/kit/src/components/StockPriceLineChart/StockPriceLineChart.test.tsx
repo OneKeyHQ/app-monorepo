@@ -35,7 +35,7 @@ type IMockChartProps = {
     price: number;
     x: number;
     y: number;
-    zoneLabel?: IChartZoneLabel;
+    zoneLabels?: IChartZoneLabel[];
   }) => void;
 };
 let mockChartProps: IMockChartProps;
@@ -225,19 +225,56 @@ it('keeps the price tooltip clear of a visible protection label and restores it 
     />,
   );
   measure(480);
-  const hover = (y: number, zoneLabel?: IChartZoneLabel) => {
+  const hover = (y: number, zoneLabels?: IChartZoneLabel[]) => {
     act(() =>
-      mockChartProps.onHover({ time: 300, price: 101, x: 340, y, zoneLabel }),
+      mockChartProps.onHover({ time: 300, price: 101, x: 340, y, zoneLabels }),
     );
     return Number.parseFloat(
       view.getByTestId('stock-price-line-chart-hover-label').style.top,
     );
   };
   const original = hover(155);
-  const above = hover(155, { top: 120, bottom: 131 });
+  const above = hover(155, [{ left: 230, right: 310, top: 120, bottom: 131 }]);
   expect(above + 50).toBeLessThan(120);
-  expect(hover(40, { top: 22, bottom: 33 })).toBeGreaterThan(33);
+  expect(
+    hover(40, [{ left: 230, right: 310, top: 22, bottom: 33 }]),
+  ).toBeGreaterThan(33);
   expect(hover(155)).toBe(original);
+});
+
+it('keeps a clamped long quote above the cursor when the caption is to its left', () => {
+  const view = render(
+    <StockPriceLineChart
+      data={data}
+      height={280}
+      testID="simple-chart"
+      valueFormatter={() => '0.0000010205714'}
+      hoverLabelLargePrice
+    />,
+  );
+  measure(320);
+  act(() =>
+    mockChartProps.onHover({
+      time: 300,
+      price: 101,
+      x: 155,
+      y: 85,
+      zoneLabels: [{ top: 29, bottom: 47, left: 6, right: 65 }],
+    }),
+  );
+  const card = view.getByTestId('stock-price-line-chart-hover-label');
+  expect(Number.parseFloat(card.style.top) + 50).toBeLessThan(85);
+  // If the caption really does intersect, the price must clear both it and the pointer.
+  act(() =>
+    mockChartProps.onHover({
+      time: 300,
+      price: 101,
+      x: 155,
+      y: 85,
+      zoneLabels: [{ top: 29, bottom: 47, left: 120, right: 200 }],
+    }),
+  );
+  expect(Number.parseFloat(card.style.top)).toBeGreaterThan(85);
 });
 
 it('widens the web hover card for long reciprocal rates and passes valueFormatter to native scrub labels', () => {

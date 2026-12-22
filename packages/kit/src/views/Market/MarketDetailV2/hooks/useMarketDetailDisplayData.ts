@@ -9,6 +9,7 @@ import type {
   IMarketTokenDetailPreview,
 } from '@onekeyhq/shared/types/marketV2';
 
+import { uniqueImageUris } from '../utils/marketDetailPreview';
 import { isMatchingMarketTokenIdentity } from '../utils/marketTokenIdentity';
 import { resolveIsStockToken } from '../utils/resolveIsStockToken';
 
@@ -110,39 +111,54 @@ export function preserveMarketDetailPreviewImage({
   previewTokenDetail?: IMarketTokenDetail;
   tokenDetail?: IMarketTokenDetail;
 }): IMarketTokenDetail | undefined {
-  const hasPreviewImage = Boolean(
-    previewTokenDetail?.logoUrl || previewTokenDetail?.logoUrls?.length,
-  );
-  const previewImageUris = previewTokenDetail?.logoUrls?.length
-    ? previewTokenDetail.logoUrls
-    : [previewTokenDetail?.logoUrl ?? ''];
-  const fullImageUris = tokenDetail?.logoUrls?.length
-    ? tokenDetail.logoUrls
-    : [tokenDetail?.logoUrl ?? ''];
-  const fullDetailConfirmsPreviewImage = previewImageUris
-    .filter(Boolean)
-    .every((uri) => fullImageUris.includes(uri));
-  // Keeping the preview's source mode must not discard new detail fallbacks.
-  const previewIncludesFullImageSources = fullImageUris
-    .filter(Boolean)
-    .every((uri) => previewImageUris.includes(uri));
+  const previewLogoUrls = uniqueImageUris(previewTokenDetail?.logoUrls ?? []);
+  const previewImageUris =
+    previewLogoUrls.length > 0
+      ? previewLogoUrls
+      : uniqueImageUris([previewTokenDetail?.logoUrl]);
+  const fullImageUris = uniqueImageUris([
+    tokenDetail?.logoUrl,
+    ...(tokenDetail?.logoUrls ?? []),
+  ]);
   if (
     !tokenDetail ||
-    !hasPreviewImage ||
-    !fullDetailConfirmsPreviewImage ||
-    !previewIncludesFullImageSources ||
+    previewImageUris.length === 0 ||
     !isSameTokenIdentity({ previewTokenDetail, tokenDetail })
   ) {
     return tokenDetail;
   }
 
-  // Preserve both the URI and the image component mode used by the preview.
-  // Switching between Image and Image.WithFallbackSources after detail loading
-  // would reload an icon that was already visible in the Market list.
+  const extraFullImageUris = fullImageUris.filter(
+    (uri) => !previewImageUris.includes(uri),
+  );
+  const nextLogoUrl = previewImageUris[0] ?? '';
+  let nextLogoUrls: string[] | undefined;
+  if (extraFullImageUris.length > 0) {
+    nextLogoUrls = [...previewImageUris, ...extraFullImageUris];
+  } else if (previewLogoUrls.length > 0) {
+    nextLogoUrls = previewLogoUrls;
+  }
+  const hasSameLogoUrls =
+    nextLogoUrls === tokenDetail.logoUrls ||
+    (Array.isArray(nextLogoUrls) &&
+      Array.isArray(tokenDetail.logoUrls) &&
+      nextLogoUrls.length === tokenDetail.logoUrls.length &&
+      nextLogoUrls.every(
+        (uri, index) => uri === tokenDetail.logoUrls?.[index],
+      ));
+
+  if (tokenDetail.logoUrl === nextLogoUrl && hasSameLogoUrls) {
+    return tokenDetail;
+  }
+
+  // Keep the already-visible preview source first so detail responses from a
+  // different host or cache-busted URL do not reset the native image view and
+  // flash blank, while appending full-detail URLs as fallbacks if the preview
+  // source fails to load.
   return {
     ...tokenDetail,
-    logoUrl: previewTokenDetail?.logoUrl ?? '',
-    logoUrls: previewTokenDetail?.logoUrls,
+    logoUrl: nextLogoUrl,
+    logoUrls: nextLogoUrls,
   };
 }
 
