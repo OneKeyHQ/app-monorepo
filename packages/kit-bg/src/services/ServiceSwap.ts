@@ -6477,11 +6477,11 @@ export default class ServiceSwap extends ServiceBase {
       amount: requiredAmount,
       isMax: false,
       tokenInfo: {
-        ...cachedToken,
+        ...order.fromToken,
         decimals: tokenDecimals,
         isNative: false,
         address: tokenAddress,
-        name: cachedToken.name ?? cachedToken.symbol,
+        name: order.fromToken.name ?? order.fromToken.symbol,
       },
     };
   }

@@ -1810,6 +1810,39 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     ).rejects.toThrow('token changed');
   });
 
+  it('strips untrusted token logos from the approval payload', async () => {
+    const trustedNetworkLogo = 'https://onekey-asset.com/static/eth.png';
+    const order = buildOrder({
+      fromToken: {
+        ...buildOrder().fromToken,
+        logoURI: 'https://evil.example/token.png',
+        networkLogoURI: trustedNetworkLogo,
+      },
+      lastState: buildServerState({ status: ESwapTwapOrderStatus.OPEN }),
+    });
+    const { service } = createService([order]);
+    jest.spyOn(service, 'fetchApproveAllowanceForDisplay').mockResolvedValue({
+      isApproved: false,
+      allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
+      approveAmounted: '0',
+      shouldApproveAmount: '3',
+    });
+
+    const approval = await service.prepareTwapOrderApproval({
+      orderId: order.id,
+      accountId: 'account',
+      expectedToken: USDC,
+      expectedSpender: COMPOSABLE_COW_POLLER_ADDRESS,
+      retainedAmount: '0',
+      additionalSellAmount: '3',
+    });
+
+    expect(approval?.tokenInfo?.logoURI).toBeUndefined();
+    expect(approval?.tokenInfo).toMatchObject({
+      networkLogoURI: trustedNetworkLogo,
+    });
+  });
+
   it.each([6.5, -1, 1e9])(
     'does not size an allowance with a precision of %d',
     async (tokenDecimals) => {

@@ -236,4 +236,98 @@ describe('SimpleDbEntitySwapTwapOrders (tableStore)', () => {
     await entity.deleteOrder('order-draft');
     expect(await entity.getOrder('order-draft')).toBeUndefined();
   });
+
+  it('sanitizes untrusted image URLs on legacy reads and new writes', async () => {
+    const trustedLogo = 'https://uni.onekey-asset.com/static/usdc.png';
+    const trustedChainLogo = 'https://onekey-asset.com/static/eth.png';
+    const untrustedLogo = 'https://evil.example/tracker.png';
+
+    const store = createIsolatedStore();
+    const legacyOrder = buildOrder('legacy-images', {
+      fromToken: {
+        ...buildOrder('legacy-images').fromToken,
+        logoURI: untrustedLogo,
+        networkLogoURI: trustedChainLogo,
+      },
+      toToken: {
+        ...buildOrder('legacy-images').toToken,
+        logoURI: trustedLogo,
+        networkLogoURI: untrustedLogo,
+      },
+      providerLogo: untrustedLogo,
+      lastState: {
+        singleOrderHash: '0x11',
+        active: true,
+        status: ESwapTwapOrderStatus.OPEN,
+        numberOfParts: 6,
+        timeBetweenParts: 3600,
+        filledParts: 0,
+        totalSellAmount: '120000000000',
+        executedSellAmount: '0',
+        executedBuyAmount: '0',
+        partSellAmount: '20000000000',
+        minPartLimit: '17000000',
+        t0: 1_700_000_000,
+        endTime: 1_700_021_600,
+        sellToken: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+        buyToken: '0x2260fac5e5542a773aa44fbcfedf7c193bc2c599',
+        receiver: '0xAbCdEf0000000000000000000000000000000001',
+        fromTokenInfo: {
+          networkId: 'evm--1',
+          symbol: 'USDC',
+          logoURI: untrustedLogo,
+        },
+        toTokenInfo: {
+          networkId: 'evm--1',
+          symbol: 'WBTC',
+          logoURI: trustedLogo,
+        },
+        parts: [],
+      },
+    });
+    await store.upsertMany([
+      {
+        id: legacyOrder.id,
+        networkId: legacyOrder.networkId,
+        userAddressLower: legacyOrder.userAddress.toLowerCase(),
+        createdAt: legacyOrder.createdAt,
+        updatedAt: legacyOrder.createdAt,
+        payloadJson: JSON.stringify(legacyOrder),
+      },
+    ]);
+
+    const entity = new SimpleDbEntitySwapTwapOrders(store);
+    const single = await entity.getOrder(legacyOrder.id);
+    const [listed] = await entity.getOrders({
+      userAddress: legacyOrder.userAddress,
+    });
+    for (const order of [single, listed]) {
+      expect(order?.fromToken.logoURI).toBeUndefined();
+      expect(order?.fromToken.networkLogoURI).toBe(trustedChainLogo);
+      expect(order?.toToken.logoURI).toBe(trustedLogo);
+      expect(order?.toToken.networkLogoURI).toBeUndefined();
+      expect(order?.providerLogo).toBeUndefined();
+      expect(order?.lastState?.fromTokenInfo?.logoURI).toBeUndefined();
+      expect(order?.lastState?.toTokenInfo?.logoURI).toBe(trustedLogo);
+    }
+
+    const written = buildOrder('written-images', {
+      providerLogo: untrustedLogo,
+      fromToken: {
+        ...buildOrder('written-images').fromToken,
+        logoURI: untrustedLogo,
+      },
+    });
+    await entity.upsertOrder(written);
+    const persisted = await store.getById(written.id);
+    expect(persisted?.payloadJson).not.toContain('evil.example');
+
+    const patched = await entity.patchOrder(written.id, {
+      providerLogo: untrustedLogo,
+    });
+    expect(patched?.providerLogo).toBeUndefined();
+    expect((await store.getById(written.id))?.payloadJson).not.toContain(
+      'evil.example',
+    );
+  });
 });
