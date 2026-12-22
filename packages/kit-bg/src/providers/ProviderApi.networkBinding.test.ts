@@ -17,6 +17,7 @@ import {
 import { TronWeb, utils as tronUtils } from 'tronweb';
 
 import { conflux } from '@onekeyhq/core/src/chains/cfx/sdkCfx';
+import { getPresetNetworks } from '@onekeyhq/shared/src/config/presetNetworks';
 
 import fixtures from './__fixtures__/signingAccounts.json';
 import ProviderApiConflux from './ProviderApiConflux';
@@ -73,7 +74,7 @@ type IConfirmParams = {
   networkId: string;
   signOnly?: boolean;
   encodedTx?: { networkPassphrase?: string };
-  unsignedMessage?: { message?: unknown };
+  unsignedMessage?: { type?: string; message?: unknown };
 };
 type IProxyParams = {
   networkId: string;
@@ -107,7 +108,13 @@ function setup(
   const backgroundApi = {
     serviceDApp: {
       dAppGetConnectedAccountsInfo: jest.fn().mockResolvedValue([connection]),
-      getConnectedNetworks: async () => [{ id: networkId, isTestnet }],
+      getConnectedNetworks: async () => [
+        {
+          ...getPresetNetworks().find((network) => network.id === networkId),
+          id: networkId,
+          isTestnet,
+        },
+      ],
       openSignMessageModal: approve,
       openSignAndSendTransactionModal: approve,
     },
@@ -513,6 +520,17 @@ describe('Tron signTransaction', () => {
   });
 
   it.each([
+    [NILE, '0xcd8690dc'],
+    [MAINNET, '0x2b6653dc'],
+  ])(
+    'tells the dApp the chain id of the connected network %s',
+    async (id, chainId) => {
+      const h = setup('tron', fixtures.tron.address, id);
+      await expect(h.run('tron_chainId')).resolves.toBe(chainId);
+    },
+  );
+
+  it.each([
     [NILE, 'https://nile.trongrid.io'],
     [MAINNET, 'https://api.trongrid.io'],
   ])('hands the dApp a node of the connected network %s', async (id, url) => {
@@ -580,6 +598,45 @@ describe('EVM signTypedData', () => {
       expect(sent.unsignedMessage?.message).toBe(typedData);
     },
   );
+
+  // A dApp may hand typed data over as an object too. The keyrings and the
+  // confirm page read it as a JSON string.
+  describe.each(methods)('typed data given as an object, %s', (method) => {
+    const asObject = (domain: Record<string, unknown>): unknown =>
+      JSON.parse(permit(domain));
+
+    it('is refused for another chain', async () => {
+      const h = setup('evm', address, 'evm--11155111');
+      await h.refuses(method, address, asObject({ chainId: 1 }));
+    });
+
+    it('is confirmed for the connected chain, as a JSON string', async () => {
+      const h = setup('evm', address, 'evm--11155111');
+      const { unsignedMessage } = await h.confirms(
+        method,
+        address,
+        asObject({ chainId: 11_155_111 }),
+      );
+      expect(unsignedMessage?.type).toBe(
+        method === 'eth_signTypedData_v3' ? 'TYPED_DATA_V3' : 'TYPED_DATA_V4',
+      );
+      expect(unsignedMessage?.message).toBe(permit({ chainId: 11_155_111 }));
+    });
+  });
+
+  it('still reads a list of fields as the first version of typed data', async () => {
+    const h = setup('evm', address, 'evm--11155111');
+    const fields = [{ type: 'string', name: 'Message', value: 'Hi' }];
+    const { unsignedMessage } = await h.confirms(
+      'eth_signTypedData',
+      fields,
+      address,
+    );
+    expect(unsignedMessage).toMatchObject({
+      type: 'TYPED_DATA_V1',
+      message: JSON.stringify(fields),
+    });
+  });
 
   it.each(methods)(
     'confirms typed data that names no chain, %s',

@@ -53,6 +53,12 @@ import type {
   IJsonRpcRequest,
 } from '@onekeyfe/cross-inpage-provider-types';
 
+// The keyrings and the confirm page read typed data as a JSON string. A DApp may
+// hand it over as an object too.
+function toTypedDataJson(typedData: unknown) {
+  return typeof typedData === 'string' ? typedData : JSON.stringify(typedData);
+}
+
 function normalizeSigningAddress(address: string) {
   return hexUtils.addHexPrefix(address.toLowerCase());
 }
@@ -751,12 +757,14 @@ class ProviderApiEthereum extends ProviderApiBase {
     this.assertAccountAddress(account, signingAddress, normalizeSigningAddress);
 
     let parsedData = message;
-    try {
-      parsedData = typeof message === 'string' && JSON.parse(message);
-      // eslint-disable-next-line no-empty
-    } catch {}
+    if (typeof message === 'string') {
+      try {
+        parsedData = JSON.parse(message);
+        // eslint-disable-next-line no-empty
+      } catch {}
+    }
 
-    const { types, primaryType, domain } = parsedData;
+    const { types, primaryType, domain } = parsedData ?? {};
     let ethMessageType = EMessageTypesEth.TYPED_DATA_V1;
     if (typeof parsedData === 'object' && (types || primaryType || domain)) {
       ethMessageType = EMessageTypesEth.TYPED_DATA_V4;
@@ -837,7 +845,7 @@ class ProviderApiEthereum extends ProviderApiBase {
     }
     const unsignedMessage: IUnsignedMessageEth = {
       type: EMessageTypesEth.TYPED_DATA_V3,
-      message: messages[1],
+      message: toTypedDataJson(messages[1]),
       payload: messages,
     };
     await this._assertTypedDataForConnectedNetwork({
@@ -895,7 +903,7 @@ class ProviderApiEthereum extends ProviderApiBase {
     }
     const unsignedMessage: IUnsignedMessageEth = {
       type: EMessageTypesEth.TYPED_DATA_V4,
-      message: messages[1],
+      message: toTypedDataJson(messages[1]),
       payload: messages,
     };
     await this._assertTypedDataForConnectedNetwork({
