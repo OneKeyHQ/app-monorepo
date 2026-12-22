@@ -7721,6 +7721,8 @@
   "wallet_gas_sponsor_unavailable_switched_to_network_fee__msg": "Gas sponsor unavailable. Switched to network fee.",
   "wallet_gas_sponsored_transaction_submitted__msg": "Gas-sponsored transaction submitted",
   "wallet_learn_about_sponsored_fees__action": "Learn about sponsored fees",
+  "wallet_more_assets__title": "Assets",
+  "wallet_more_tools__title": "Tools",
   "wallet_no_backup_desc": "Keep your onchain journey safe",
   "wallet_onekey_sponsored__title": "OneKey Sponsored",
   "wallet_saved_network_fee_you_pay_zero__desc": "You pay 0 network fee · Saved ~{amount}",
