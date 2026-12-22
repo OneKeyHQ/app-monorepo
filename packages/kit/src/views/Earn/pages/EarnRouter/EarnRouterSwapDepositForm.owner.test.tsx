@@ -32,6 +32,15 @@ type IConfirmSwap = typeof import('./earnRouterSwap').confirmEarnSwap;
 type IWaitForSwap = typeof import('./earnRouterSwap').waitForEarnSwap;
 let mockRetainedFunding: IRetainedFunding;
 const mockReleaseReservation = jest.fn(async () => undefined);
+const mockMarkFunded = jest.fn(async (deposit: string) => {
+  if (mockRetainedFunding && mockRetainedFunding.status === 'submitted') {
+    mockRetainedFunding = {
+      status: 'funded',
+      txId: mockRetainedFunding.txId,
+      receivedAmount: deposit,
+    };
+  }
+});
 const mockReserveFunding = jest.fn((..._args: unknown[]) => ({
   release: mockReleaseReservation,
   abandon: jest.fn(),
@@ -39,6 +48,7 @@ const mockReserveFunding = jest.fn((..._args: unknown[]) => ({
   markSubmitted: jest.fn(async (txId: string) => {
     mockRetainedFunding = { status: 'submitted', txId };
   }),
+  markFunded: mockMarkFunded,
 }));
 const mockRefreshFunding = jest.fn<Promise<IRetainedFunding>, [string]>();
 const mockReadSwapCredit = jest.fn<
@@ -65,7 +75,18 @@ const mockWaitForSwap = jest.fn<
   ReturnType<IWaitForSwap>,
   Parameters<IWaitForSwap>
 >();
-const mockShowDialog = jest.fn<void, [{ onConfirm: () => Promise<void> }]>();
+type IDialogShowMockArg = {
+  onConfirm?: () => Promise<void>;
+  onClose?: () => void;
+  renderContent?: {
+    props?: {
+      adapter?: {
+        sendSwapTx: (opts?: Record<string, unknown>) => Promise<void>;
+      };
+    };
+  };
+};
+const mockShowDialog = jest.fn<unknown, [IDialogShowMockArg]>();
 const mockRecoverSwapFunding = jest.fn<Promise<unknown>, [string]>();
 // This runtime has the confirmation of the swap's claim open
 let mockOwnConfirmationOpen = false;
@@ -148,8 +169,7 @@ jest.mock('react-intl', () => ({
 }));
 jest.mock('@onekeyhq/components', () => ({
   Dialog: {
-    show: (params: { onConfirm: () => Promise<void> }) =>
-      mockShowDialog(params),
+    show: (params: IDialogShowMockArg) => mockShowDialog(params),
   },
   Notice: ({
     testID,
@@ -202,6 +222,7 @@ jest.mock('@onekeyhq/components', () => ({
   XStack: Box,
   YStack: Box,
   Toast: { error: jest.fn() },
+  rootNavigationRef: { current: null },
   useDeepCompareEffect: useEffect,
   useIsKeyboardShown: () => mockKeyboardShown,
 }));
@@ -506,6 +527,7 @@ jest.mock('./earnRouterSwap', () => ({
     mockConfirmSwap(...args),
   waitForEarnSwap: (...args: Parameters<IWaitForSwap>) =>
     mockWaitForSwap(...args),
+  waitForEarnSwapBalance: (params: unknown) => mockReadBalance(params),
 }));
 jest.mock('./earnRouterSwapHistory', () => ({
   createEarnSwapRecovery: jest.fn(),
@@ -513,6 +535,38 @@ jest.mock('./earnRouterSwapHistory', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/components/PercentageStageOnKeyboard', () => ({
   PercentageStageOnKeyboard: () => null,
+}));
+jest.mock(
+  '@onekeyhq/kit/src/views/Swap/pages/components/SwapReviewDialog',
+  () => ({
+    SwapReviewDialog: () => null,
+  }),
+);
+const mockDirectSwapSend = jest.fn();
+jest.mock(
+  '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/marketDirectSendTx',
+  () => ({
+    buildMarketGasInfoFeeInfo: jest.fn(() => ({})),
+    estimateMarketApproveGasInfos: jest.fn(async () => ({
+      gasInfos: [],
+      gasFeeFiatValue: '0.1',
+    })),
+    estimateMarketDirectGasInfos: jest.fn(async () => ({
+      gasInfos: [],
+      gasFeeFiatValue: '0.1',
+      preparedUnsignedTx: { encodedTx: { to: '0xrouter' } },
+    })),
+    prepareMarketDirectUnsignedTx: jest.fn(async () => ({
+      encodedTx: { to: '0xrouter' },
+    })),
+    sendMarketDirectUnsignedTxs: (...args: unknown[]) =>
+      mockDirectSwapSend(...args) as unknown,
+  }),
+);
+jest.mock('@onekeyhq/kit/src/views/Swap/utils/swapBalanceUtils', () => ({
+  checkSwapLatestBalanceSufficient: jest.fn(async () => ({
+    isSufficient: true,
+  })),
 }));
 jest.mock('../../earnPhoneRollout', () => ({
   useIsEarnPhoneSheet: () => !mockIsDesktopDesign && mockEarnSheetOn,
@@ -995,22 +1049,62 @@ describe.each([
     it.each([false, true])(
       'sends the whole payment across after the provider check (confirmation retry: %s)',
       async (retry) => {
-        mockQuote.mockResolvedValue({
+        const quoteResult = {
+          protocol: 'swap',
+          info: { provider: 'onekey', providerName: 'OneKey' },
+          fromTokenInfo: {
+            networkId: 'evm--56',
+            contractAddress: '0xpay',
+            symbol: 'USDT',
+            decimals: 18,
+            isNative: false,
+          },
+          toTokenInfo: {
+            networkId: 'evm--1',
+            contractAddress: '0xdeposit',
+            symbol: 'USDC',
+            decimals: 6,
+            isNative: false,
+          },
+          fromAmount: '1',
           toAmount: '0.99',
           minToAmount: '0.98',
-        } as IFetchQuoteResult);
+        } as unknown as IFetchQuoteResult;
+        mockQuote.mockResolvedValue(quoteResult);
         mockConfirmSwap.mockImplementation(
           jest.requireActual<typeof import('./earnRouterSwap')>(
             './earnRouterSwap',
           ).confirmEarnSwap,
         );
-        const swapInfo = { orderId: 'order-1' };
+        const swapInfo = {
+          orderId: 'order-1',
+          sender: {
+            amount: '1',
+            token: quoteResult.fromTokenInfo,
+            accountInfo: { accountId: 'payer', networkId: 'evm--56' },
+          },
+          receiver: {
+            amount: '0.99',
+            token: quoteResult.toTokenInfo,
+            accountInfo: { accountId: 'hd-1--0', networkId: 'evm--1' },
+          },
+          accountAddress: '0xowner',
+          receivingAddress: '0xowner',
+          swapBuildResData: { result: quoteResult },
+        };
         mockPrepareSwap.mockReset().mockResolvedValue({
+          buildRes: { result: quoteResult },
           payer: {
             accountId: 'payer',
             networkId: 'evm--56',
             address: '0xowner',
           },
+          receiver: {
+            accountId: 'hd-1--0',
+            networkId: 'evm--1',
+            address: '0xowner',
+          },
+          validUntil: Date.now() + 60_000,
           execution: { encodedTx: { to: '0xrouter' }, swapInfo },
           approvesInfo: [],
         } as unknown as Awaited<ReturnType<IPrepareSwap>>);
@@ -1031,16 +1125,58 @@ describe.each([
           source: payToken,
           fromAmount: '1',
         };
-        mockNavigateToConfirm.mockImplementation(async (params) => {
-          const { onConfirmationFail, onFail, onSuccess } = params as {
-            onConfirmationFail?: (error: Error) => void;
-            onFail: (error: Error) => void;
-            onSuccess: (data: unknown[]) => void;
-          };
-          if (retry)
-            (onConfirmationFail ?? onFail)(new Error('Retry on confirm'));
-          onSuccess([{ signedTx: { txid: '0xbridge', swapInfo } }]);
-        });
+        mockDirectSwapSend.mockReset();
+        if (retry) {
+          mockDirectSwapSend.mockImplementationOnce(
+            async (sendParams: {
+              validateFinalUnsignedTx?: (tx: { uuid: string }) => Promise<void>;
+              onBeforeSignAndSend?: () => Promise<void>;
+            }) => {
+              await sendParams.validateFinalUnsignedTx?.({
+                uuid: 'bridge-try-1',
+              });
+              await sendParams.onBeforeSignAndSend?.();
+              throw Object.assign(new Error('User rejected'), {
+                code: 803,
+                key: 'global.cancel',
+              });
+            },
+          );
+        }
+        mockDirectSwapSend.mockImplementationOnce(
+          async (sendParams: {
+            validateFinalUnsignedTx?: (tx: { uuid: string }) => Promise<void>;
+            onBeforeSignAndSend?: () => Promise<void>;
+          }) => {
+            await sendParams.validateFinalUnsignedTx?.({
+              uuid: 'bridge-try-2',
+            });
+            await sendParams.onBeforeSignAndSend?.();
+            return [{ signedTx: { txid: '0xbridge', swapInfo } }];
+          },
+        );
+        mockShowDialog.mockImplementationOnce(
+          (dialogParams: {
+            onClose?: () => void;
+            renderContent?: {
+              props?: {
+                adapter?: {
+                  sendSwapTx: (opts?: Record<string, unknown>) => Promise<void>;
+                };
+              };
+            };
+          }) => {
+            const adapter = dialogParams.renderContent?.props?.adapter;
+            void (async () => {
+              if (retry) {
+                await adapter?.sendSwapTx({});
+              }
+              await adapter?.sendSwapTx({});
+              dialogParams.onClose?.();
+            })();
+            return { close: async () => dialogParams.onClose?.() };
+          },
+        );
         const onBroadcast = jest.fn();
         let sent: boolean | undefined;
         await act(async () => {
@@ -1055,11 +1191,15 @@ describe.each([
             toAccount: expect.objectContaining({ networkId: 'evm--1' }),
           }),
         );
-        expect(mockNavigateToConfirm).toHaveBeenCalledWith(
+        expect(mockShowDialog).toHaveBeenCalledTimes(1);
+        expect(mockNavigateToConfirm).not.toHaveBeenCalled();
+        expect(mockDirectSwapSend).toHaveBeenCalledWith(
           expect.objectContaining({
-            isInternalSwap: true,
-            encodedTx: { to: '0xrouter' },
-            swapInfo,
+            buildUnsignedParams: expect.objectContaining({
+              isInternalSwap: true,
+              encodedTx: { to: '0xrouter' },
+              swapInfo,
+            }),
           }),
         );
         expect(onBroadcast).toHaveBeenCalledTimes(1);
@@ -1105,9 +1245,58 @@ describe.each([
     });
 
     it('sends nothing where the provider turns the amount down, or the wallet is closed on it', async () => {
-      mockQuote.mockResolvedValue({ toAmount: '0.99' } as IFetchQuoteResult);
+      const quoteResult = {
+        protocol: 'swap',
+        info: { provider: 'onekey', providerName: 'OneKey' },
+        fromTokenInfo: {
+          networkId: 'evm--56',
+          contractAddress: '0xpay',
+          symbol: 'USDT',
+          decimals: 18,
+          isNative: false,
+        },
+        toTokenInfo: {
+          networkId: 'evm--1',
+          contractAddress: '0xdeposit',
+          symbol: 'USDC',
+          decimals: 6,
+          isNative: false,
+        },
+        fromAmount: '1',
+        toAmount: '0.99',
+      } as unknown as IFetchQuoteResult;
+      mockQuote.mockResolvedValue(quoteResult);
       mockPrepareSwap.mockReset().mockResolvedValue({
-        execution: { encodedTx: { to: '0xrouter' }, swapInfo: {} },
+        buildRes: { result: quoteResult },
+        payer: {
+          accountId: 'payer',
+          networkId: 'evm--56',
+          address: '0xowner',
+        },
+        receiver: {
+          accountId: 'hd-1--0',
+          networkId: 'evm--1',
+          address: '0xowner',
+        },
+        validUntil: Date.now() + 60_000,
+        execution: {
+          encodedTx: { to: '0xrouter' },
+          swapInfo: {
+            sender: {
+              amount: '1',
+              token: quoteResult.fromTokenInfo,
+              accountInfo: { accountId: 'payer', networkId: 'evm--56' },
+            },
+            receiver: {
+              amount: '0.99',
+              token: quoteResult.toTokenInfo,
+              accountInfo: { accountId: 'hd-1--0', networkId: 'evm--1' },
+            },
+            accountAddress: '0xowner',
+            receivingAddress: '0xowner',
+            swapBuildResData: { result: quoteResult },
+          },
+        },
         approvesInfo: [],
       } as unknown as Awaited<ReturnType<IPrepareSwap>>);
       const beforeTransfer = jest.fn().mockResolvedValue(false);
@@ -1142,9 +1331,12 @@ describe.each([
         ).confirmEarnSwap,
       );
       beforeTransfer.mockResolvedValue(true);
-      mockNavigateToConfirm.mockImplementation(async (params) => {
-        (params as { onCancel: () => void }).onCancel();
-      });
+      mockShowDialog.mockImplementationOnce(
+        (dialogParams: { onClose?: () => void }) => {
+          void Promise.resolve().then(() => dialogParams.onClose?.());
+          return { close: async () => dialogParams.onClose?.() };
+        },
+      );
       await act(async () => {
         sent = await ways?.sendTransfer?.(way, { onBroadcast });
       });
@@ -1494,6 +1686,63 @@ describe.each([
         expect.objectContaining({ txId: '0xswap' }),
       );
       expect(onSwapped).not.toHaveBeenCalled();
+    });
+
+    it('waits for SwapReviewDialog Done before firing onSwapped when a fast-chain swap lands early', async () => {
+      const dialogDone =
+        Promise.withResolvers<NonNullable<Awaited<ReturnType<IConfirmSwap>>>>();
+      mockQuote.mockResolvedValue({ toAmount: '5' } as IFetchQuoteResult);
+      mockPrepareSwap.mockResolvedValue({
+        execution: { swapInfo: {} },
+      } as Awaited<ReturnType<IPrepareSwap>>);
+      mockConfirmSwap.mockImplementation(async ({ onAccepted }) => {
+        const sent = {
+          signedTx: { txid: '0xfast' },
+          decodedTx: {},
+        } as unknown as NonNullable<Awaited<ReturnType<IConfirmSwap>>>;
+        await onAccepted('0xfast', sent);
+        return dialogDone.promise;
+      });
+      mockWaitForSwap.mockResolvedValue({ receivedAmount: '5' });
+      mockReadBalance.mockResolvedValue('5');
+      mockMarkFunded.mockImplementation(async (deposit: string) => {
+        mockRetainedFunding = {
+          status: 'funded',
+          txId: '0xfast',
+          receivedAmount: deposit,
+        };
+      });
+      const onSwapped = jest.fn();
+      render(
+        <EarnRouterSwapDepositForm
+          {...props}
+          summaryRequest={{ ...summary, provider: 'spark' }}
+          onSwapped={onSwapped}
+        />,
+      );
+      await act(async () => {});
+      await act(async () => jest.advanceTimersByTimeAsync(500));
+      await act(async () => jest.advanceTimersByTimeAsync(350));
+      await act(async () => fireEvent.click(action()));
+      await act(async () => jest.advanceTimersByTimeAsync(0));
+
+      expect(mockMarkFunded).toHaveBeenCalledWith('5');
+      expect(onSwapped).not.toHaveBeenCalled();
+
+      await act(async () => {
+        dialogDone.resolve({
+          signedTx: { txid: '0xfast' },
+          decodedTx: {},
+        } as unknown as NonNullable<Awaited<ReturnType<IConfirmSwap>>>);
+        await dialogDone.promise;
+      });
+      await act(async () => jest.advanceTimersByTimeAsync(0));
+      expect(onSwapped).toHaveBeenCalledWith(
+        expect.objectContaining({
+          amount: '5',
+          fundingTxId: '0xfast',
+        }),
+      );
     });
 
     it('keeps the active CTA and estimate while funding is tracked, and only refreshes the expired preview on press', async () => {

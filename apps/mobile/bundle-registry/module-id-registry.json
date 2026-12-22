@@ -25776,6 +25776,7 @@
     "packages/kit/src/views/Earn/pages/EarnRouter/EarnRouterOffer.tsx": 4217,
     "packages/kit/src/views/Earn/pages/EarnRouter/EarnRouterPayWith.tsx": 15212,
     "packages/kit/src/views/Earn/pages/EarnRouter/EarnRouterSwapDepositForm.tsx": 15150,
+    "packages/kit/src/views/Earn/pages/EarnRouter/EarnSwapReviewDialog.tsx": 16603,
     "packages/kit/src/views/Earn/pages/EarnRouter/EarnWithdrawDone.tsx": 21213,
     "packages/kit/src/views/Earn/pages/EarnRouter/earnBorrowDone.ts": 15096,
     "packages/kit/src/views/Earn/pages/EarnRouter/earnCatalogAssets.ts": 23913,
