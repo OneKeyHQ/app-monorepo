@@ -96,10 +96,6 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
-import {
-  EAppEventBusNames,
-  appEventBus,
-} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EModalRoutes, EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
@@ -119,7 +115,6 @@ import type {
   IEarnUtmParams,
   IProtocolInfo,
 } from '@onekeyhq/shared/types/staking';
-import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
 import type { IToken } from '@onekeyhq/shared/types/token';
 
 import { RetainedTaskFallback } from '../../../components/EarnProtocolForms/RetainedTaskFallback';
@@ -140,7 +135,6 @@ import { useBorrowApiParams } from '../../../hooks/useBorrowApiParams';
 import { useCommittedEarnScopeGuard } from '../../../hooks/useCommittedEarnScopeGuard';
 import { useEtherFiStakeApproval } from '../../../hooks/useEtherFiStakeApproval';
 import { easeModalHeightChanges } from '../../../hooks/useFitModalHeight';
-import { openEarnSwapModal } from '../../../hooks/useHandleSwap';
 import { useStakeAssets } from '../../../hooks/useStakeAssets';
 import { useUniversalStake } from '../../../hooks/useUniversalHooks';
 import { USDaiUsdcDepositForm } from '../../../usdAiFunding/USDaiUsdcDepositForm';
@@ -594,35 +588,11 @@ const StakeSectionContent = ({
     payKey === USD_AI_USDC_PAY_KEY &&
     networkId === getNetworkIdsMap().arbitrum &&
     isUSDai;
-  const isDirectOrZapPayToken = useCallback(
-    (candidate?: IEarnRouterPayToken) => {
-      if (!candidate) return false;
-      if (
-        isUSDai &&
-        candidate.networkId === networkId &&
-        getUSDaiPaymentToken({
-          networkId: candidate.networkId,
-          address: candidate.token.address,
-          isNative: candidate.token.isNative,
-        }) === 'USDC'
-      ) {
-        return true;
-      }
-      const mode = resolvePayMode({
-        payToken: candidate,
-        takesOtherTokens: isPendleProvider || isNativeProvider,
-        zapInputs: payZapInputs,
-        depositNetworkId: networkId,
-      });
-      return mode === 'direct' || mode === 'zap';
-    },
-    [isNativeProvider, isPendleProvider, isUSDai, networkId, payZapInputs],
-  );
   const payToken = useMemo(() => {
     if (!canPayWith) {
       return undefined;
     }
-    if (heldPayToken && isDirectOrZapPayToken(heldPayToken)) {
+    if (heldPayToken) {
       return (
         findPayToken(pay.tokens, heldPayToken.key) ?? {
           ...heldPayToken,
@@ -642,59 +612,62 @@ const StakeSectionContent = ({
       });
     }
     const picked = findPayToken(pay.tokens, payKey);
-    if (picked && isDirectOrZapPayToken(picked)) {
+    if (picked) {
       return picked;
     }
+    // Comparing a kind: the token Pay with stays on. Across networks, where
+    // the wallet holds most of it, as a token's own default is (11-05)
     const preferSymbol = payWith?.preferSymbol?.toLowerCase();
     if (isUSDai) {
       const deposit = pay.tokens.find((item) => item.isDepositToken);
+      const usdc = pay.heldTokens.find(
+        (item) =>
+          item.networkId === networkId &&
+          getUSDaiPaymentToken({
+            networkId: item.networkId,
+            address: item.token.address,
+            isNative: item.token.isNative,
+          }) === 'USDC',
+      );
       if (payWith?.preferDepositToken) return deposit;
-      if (preferSymbol === 'usdc') {
-        const usdc = pay.heldTokens.find(
-          (item) =>
-            item.networkId === networkId &&
-            getUSDaiPaymentToken({
-              networkId: item.networkId,
-              address: item.token.address,
-              isNative: item.token.isNative,
-            }) === 'USDC',
-        );
-        return usdc ?? deposit;
-      }
-      return deposit;
+      return preferSymbol === 'usdc' ? (usdc ?? deposit) : (deposit ?? usdc);
     }
     const preferred = preferSymbol
       ? pay.heldTokens.find(
-          (item) =>
-            item.token.symbol.toLowerCase() === preferSymbol &&
-            isDirectOrZapPayToken(item),
+          (item) => item.token.symbol.toLowerCase() === preferSymbol,
         )
       : undefined;
     if (preferred && isPayAcrossNetworks && preferSymbol) {
-      const acrossPreferred = pickDefaultPayTokenAcrossNetworks(
-        pay.heldTokens.filter(
-          (item) => item.token.symbol.toLowerCase() === preferSymbol,
-        ),
-        preferSymbol,
+      return (
+        pickDefaultPayTokenAcrossNetworks(
+          pay.heldTokens.filter(
+            (item) => item.token.symbol.toLowerCase() === preferSymbol,
+          ),
+          preferSymbol,
+        ) ?? preferred
       );
-      return isDirectOrZapPayToken(acrossPreferred)
-        ? acrossPreferred
-        : preferred;
     }
     if (preferred) {
       return preferred;
     }
     if (!payWith?.preferDepositToken) {
-      return isDirectOrZapPayToken(pay.defaultToken)
-        ? pay.defaultToken
-        : pay.heldTokens.find((item) => item.isDepositToken);
+      return pay.defaultToken;
     }
-    return pay.heldTokens.find((item) => item.isDepositToken);
+    // The deposit's own token; across networks, else the same token where
+    // the wallet holds most of it (the list's next), bridged over
+    const depositKey = depositSymbol.toLowerCase();
+    return (
+      pay.heldTokens.find((item) => item.isDepositToken) ??
+      (isPayAcrossNetworks && depositKey
+        ? pay.heldTokens.find(
+            (item) => item.token.symbol.toLowerCase() === depositKey,
+          )
+        : undefined)
+    );
   }, [
     canPayWith,
     depositSymbol,
     heldPayToken,
-    isDirectOrZapPayToken,
     isPayAcrossNetworks,
     isUSDai,
     pay.defaultToken,
@@ -982,49 +955,9 @@ const StakeSectionContent = ({
     payKey,
     setPayKey,
   ]);
-  const { refresh: refreshPayTokens } = pay;
-  const handleRefreshPayBalance = useCallback(() => {
-    onRefreshTokenInfo?.();
-    if (stakeAssetPolicy.selection !== 'fixed') {
-      void retryStakeAssets();
-    }
-    return refreshPayTokens();
-  }, [
-    onRefreshTokenInfo,
-    refreshPayTokens,
-    retryStakeAssets,
-    stakeAssetPolicy.selection,
-  ]);
-  const isMountedRef = useRef(true);
-  const hasOpenedSwapModalRef = useRef(false);
-  useEffect(() => {
-    isMountedRef.current = true;
-    const onSwapHistoryStatusUpdate = (payload?: {
-      status?: ESwapTxHistoryStatus;
-    }) => {
-      if (
-        hasOpenedSwapModalRef.current &&
-        payload?.status === ESwapTxHistoryStatus.SUCCESS
-      ) {
-        void handleRefreshPayBalance();
-      }
-    };
-    appEventBus.on(
-      EAppEventBusNames.SwapTxHistoryStatusUpdate,
-      onSwapHistoryStatusUpdate,
-    );
-    return () => {
-      isMountedRef.current = false;
-      appEventBus.off(
-        EAppEventBusNames.SwapTxHistoryStatusUpdate,
-        onSwapHistoryStatusUpdate,
-      );
-    };
-  }, [handleRefreshPayBalance]);
-  const activeDepositTokenRef = useRef<IToken | undefined>(tokenInfo?.token);
-
-  // Pay with's picker: direct/zap tokens switch in place; any token requiring
-  // a swap or bridge keeps the form on the target token and opens SwapModal.
+  // Pay with's picker: Swap's, kept to this network, in a modal over the
+  // form. Picking another token starts the amount over, as an amount of the
+  // last token means nothing in this one
   const handlePickPayToken = useCallback(
     async (token: IEarnPayWithToken, isSelectionCurrent: () => boolean) => {
       const isPickCurrent = () =>
@@ -1033,61 +966,8 @@ const StakeSectionContent = ({
         (!pay.isExternalOwner || Boolean(pay.owner?.isCurrent())) &&
         (!pay.owner || pay.owner.isCurrent());
       if (!isPickCurrent()) return;
+      // A pick on another network pays from the wallet's account there
       const pickNetworkId = token.networkId || networkId;
-      const candidateForMode = toPickedPayToken({
-        token:
-          token.payWithAccountId || pickNetworkId === networkId
-            ? token
-            : { ...token, balanceParsed: '0', fiatValue: '0' },
-        tokens: pay.heldTokens,
-        depositToken: payWithDepositToken,
-        depositSymbol,
-        depositNetworkId: networkId,
-        accountId: token.payWithAccountId || accountId,
-      });
-      if (!isDirectOrZapPayToken(candidateForMode)) {
-        const depositTokenToBuy =
-          activeDepositTokenRef.current ?? tokenInfo?.token;
-        if (
-          !depositTokenToBuy ||
-          !Number.isInteger(depositTokenToBuy.decimals) ||
-          depositTokenToBuy.decimals < 0
-        ) {
-          Toast.error({
-            title: intl.formatMessage({
-              id: ETranslations.global_an_error_occurred,
-            }),
-          });
-          return false;
-        }
-        const opened = await openEarnSwapModal({
-          navigation,
-          token: depositTokenToBuy,
-          networkId,
-          fromToken: {
-            ...token,
-            networkId: pickNetworkId,
-          },
-          isCurrent: isPickCurrent,
-          verifyCurrent: pay.owner?.verifyCurrent,
-          onSwapBroadcast: () => {
-            if (isMountedRef.current) {
-              void handleRefreshPayBalance();
-            }
-          },
-          onSwapModalClose: () => {
-            if (isMountedRef.current) {
-              void handleRefreshPayBalance();
-            }
-          },
-        });
-        if (opened) {
-          hasOpenedSwapModalRef.current = true;
-        }
-        return true;
-      }
-
-      // Direct / native-zap / USD.AI USDC selection switches in place
       let sourceAccountId =
         token.payWithAccountId ??
         (pickNetworkId === networkId
@@ -1165,6 +1045,8 @@ const StakeSectionContent = ({
       if (item.key === payToken?.key) {
         return true;
       }
+      // The form is built again for the new token (another path, its own
+      // rows): the modal's height eases through it, as for another protocol
       onAmountChange?.('');
       if (!isPickCurrent()) return;
       easeModalHeightChanges();
@@ -1178,12 +1060,9 @@ const StakeSectionContent = ({
       accountId,
       depositSymbol,
       formOwnerCapability,
-      handleRefreshPayBalance,
-      intl,
-      isDirectOrZapPayToken,
-      isExternalForm,
       isPayAcrossNetworks,
-      navigation,
+      isExternalForm,
+      intl,
       networkId,
       onAmountChange,
       pay.heldTokens,
@@ -1191,10 +1070,9 @@ const StakeSectionContent = ({
       pay.owner,
       pay.pickerOwnerKey,
       payToken?.key,
-      payWithDepositToken,
       setPayKey,
+      payWithDepositToken,
       tokenInfo?.indexedAccountId,
-      tokenInfo?.token,
     ],
   );
   const handleOpenPayWith = useCallback(() => {
@@ -1204,34 +1082,6 @@ const StakeSectionContent = ({
     const pickerRevision = payPickerRevision.current;
     const isPickerCurrent = payPickerScope.capture();
     const acrossNetworks = isPayAcrossNetworks && !isUSDai;
-    let currentSelectedToken:
-      | {
-          address: string;
-          isNative: boolean;
-          networkId: string;
-          payWithAccountId?: string;
-        }
-      | undefined;
-    if (payToken) {
-      currentSelectedToken = {
-        address: payToken.token.address,
-        isNative: Boolean(payToken.token.isNative),
-        networkId: payToken.networkId || networkId,
-        ...(acrossNetworks
-          ? { payWithAccountId: payToken.accountId }
-          : undefined),
-      };
-    } else {
-      const fallbackToken = activeDepositTokenRef.current ?? tokenInfo?.token;
-      if (fallbackToken) {
-        currentSelectedToken = {
-          address: fallbackToken.address,
-          isNative: Boolean(fallbackToken.isNative),
-          networkId,
-          ...(acrossNetworks ? { payWithAccountId: accountId } : undefined),
-        };
-      }
-    }
     navigation.pushModal(EModalRoutes.StakingModal, {
       screen: EModalStakingRoutes.EarnPayWithTokenSelect,
       params: {
@@ -1240,7 +1090,16 @@ const StakeSectionContent = ({
         payTokenAddresses: payTokenAddressesKey
           ? payTokenAddressesKey.split(',')
           : [],
-        selectedToken: currentSelectedToken,
+        selectedToken: payToken
+          ? {
+              address: payToken.token.address,
+              isNative: Boolean(payToken.token.isNative),
+              networkId: payToken.networkId || networkId,
+              ...(acrossNetworks
+                ? { payWithAccountId: payToken.accountId }
+                : undefined),
+            }
+          : undefined,
         acrossNetworks,
         usdAiOnly: isUSDai,
         externalOwner: pay.owner,
@@ -1320,7 +1179,6 @@ const StakeSectionContent = ({
     payPickerScope,
     payToken,
     payTokenAddressesKey,
-    tokenInfo?.token,
   ]);
   // Laid over each form's own token chip
   const payWithTrigger = useMemo(
@@ -1341,19 +1199,15 @@ const StakeSectionContent = ({
         })),
         depositNetworkId: isPayAcrossNetworks ? networkId : undefined,
       });
-  const isUsdAiUsdcPath = Boolean(
-    isUSDai &&
-    payToken &&
-    payToken.networkId === networkId &&
-    getUSDaiPaymentToken({
-      networkId,
-      address: payToken.token.address,
-      isNative: payToken.token.isNative,
-    }) === 'USDC',
-  );
+  // A swap first, or a bridge (a swap on the way where it's another token):
+  // both are the swap path's form
   const isSwapPath =
-    !isUsdAiUsdcPath &&
-    (payMode === 'swapThenDeposit' || payMode === 'bridgeThenDeposit');
+    payMode === 'swapThenDeposit' || payMode === 'bridgeThenDeposit';
+  // The form shown before this one: paying with another token brings the
+  // swap form's line under the box (it grows in), and paying with the token
+  // itself again takes it away (its room closes); the same form drawn again
+  // for another protocol keeps it as it was. Pendle's own form has the line
+  // too ("You receive"), so between its two forms the line stays
   const lastPayModeRef = useRef(payMode);
   const wasSwapPath =
     lastPayModeRef.current === 'swapThenDeposit' ||
@@ -1363,6 +1217,13 @@ const StakeSectionContent = ({
   useEffect(() => {
     lastPayModeRef.current = payMode;
   }, [payMode]);
+  const { refresh: refreshPayTokens } = pay;
+  // Swap's refresh beside a zero balance: the page's balance and Pay with's
+  // list, for a token that just came in
+  const handleRefreshPayBalance = useCallback(() => {
+    onRefreshTokenInfo?.();
+    return refreshPayTokens();
+  }, [onRefreshTokenInfo, refreshPayTokens]);
   const handleSwapped = useCallback(
     ({
       amount,
@@ -1523,9 +1384,6 @@ const StakeSectionContent = ({
       } as IEarnTokenInfo['token'],
     };
   }, [activeStakeAsset, tokenInfo]);
-  activeDepositTokenRef.current =
-    (!prefersUsdAiUsdc ? effectiveStakeTokenInfo?.token : undefined) ??
-    tokenInfo?.token;
 
   const selectedStakeTokenAddress = useMemo(
     () =>
@@ -2882,9 +2740,7 @@ const StakeSectionContent = ({
         accountId={accountId}
         networkId={networkId}
         balance={payToken?.amount ?? '0'}
-        balanceLoading={
-          canPayWith && hasRequiredData && !pay.isLoaded && !payToken
-        }
+        balanceLoading={canPayWith && hasRequiredData && !payToken}
         tokenImageUri={standInImage}
         tokenImageLoading={!standInImage}
         tokenSymbol={standInSymbol}
@@ -2960,12 +2816,12 @@ const StakeSectionContent = ({
     );
   }
 
-  // USD.AI direct USDC mint/deposit form (or legacy swap path if active)
+  // The swap needs the token it buys: the page's own, once it's known
   if (
     !retainedView &&
     !retainedTask &&
     !isRecoveryBlocked &&
-    (isUsdAiUsdcPath || isSwapPath) &&
+    isSwapPath &&
     payToken
   ) {
     const depositTokenToBuy = tokenInfo?.token;

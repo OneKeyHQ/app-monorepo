@@ -1289,7 +1289,6 @@ function EarnLoanRouterPage() {
     startKey: startPayKey,
     startWalletKey: draftOwnerScope ?? trustedFreshPayScope,
     markets,
-    onRefreshCollateralBalance: refresh,
   });
   const isHandoffVerified = Boolean(
     activeHandoff &&
@@ -1523,11 +1522,7 @@ function EarnLoanRouterPage() {
   const { payTokenFor } = payWith;
   const payPathOf = useCallback(
     (item: ILoanRoute): ILoanPayPath => {
-      const token = payTokenFor(
-        item.collateral.symbol,
-        item.market.networkId,
-        item,
-      );
+      const token = payTokenFor(item.collateral.symbol, item.market.networkId);
       const wrapped = getLoanWrappedFundingToken({
         route: item,
         payToken: token,
@@ -1545,11 +1540,7 @@ function EarnLoanRouterPage() {
   // The wallet pays with the collateral there: no swap or bridge first
   const paysDirectly = (item: ILoanRouteItem) =>
     Boolean(
-      payTokenFor(
-        item.route.collateral.symbol,
-        item.route.market.networkId,
-        item.route,
-      ),
+      payTokenFor(item.route.collateral.symbol, item.route.market.networkId),
     ) && payPathOf(item.route) === 'direct';
   // Unpicked, the check goes to the best market Pay with pays directly
   // (the wallet's largest holding of the collateral is there), else to the

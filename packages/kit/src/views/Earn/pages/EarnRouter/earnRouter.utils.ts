@@ -214,12 +214,12 @@ export function getEarnContractBalance(
   };
 }
 
-// Pay with defaults strictly to the offer's deposit token; switching to
-// another token opens the standalone SwapModal instead of an embedded swap.
+// Pay with starts on the deposit token when the wallet holds it, else on the
+// most valuable token the wallet holds on that network
 export function pickDefaultPayToken(
   tokens: IEarnRouterPayToken[],
 ): IEarnRouterPayToken | undefined {
-  return tokens.find((item) => item.isDepositToken);
+  return tokens.find((item) => item.isDepositToken) ?? tokens[0];
 }
 
 /**
@@ -402,33 +402,62 @@ export function canPayEarnDepositWithOtherTokens(
 ) {
   const { depositNetworkId, depositToken, zapInputs } = funding;
   if (zapInputs?.length) return true;
+  // Across networks every token pays: another network's is bridged over
+  // first, and where the protocol runs the deposit itself (Unitas) a token
+  // on its own network is swapped first too, each then deposited on the
+  // next press (12-10)
   if (acrossNetworks) return true;
-  if (!depositNetworkId || depositToken?.decimals === undefined) return false;
-  if (networkUtils.isBTCNetwork(depositNetworkId)) return false;
-  return (
-    Number.isInteger(depositToken.decimals) &&
-    depositToken.decimals >= 0 &&
-    depositToken.decimals <= 255 &&
-    (Boolean(depositToken.isNative) || Boolean(depositToken.address?.trim()))
-  );
+  // On one network the swap and the deposit are one order, which a protocol
+  // that runs the deposit itself can't follow
+  if (funding.supportsSwapFunding === false) return false;
+  if (depositToken?.decimals === undefined) return false;
+  return canVerifyEarnSwapOutput({
+    payNetworkId: depositNetworkId,
+    token: {
+      networkId: depositNetworkId,
+      contractAddress: depositToken.address ?? '',
+      isNative: depositToken.isNative,
+      decimals: depositToken.decimals,
+      balanceMultiplier: depositToken.balanceMultiplier,
+    },
+  });
 }
 
 /**
- * Default Pay with selection across networks: always stays on the deposit
- * token on the offer's own network; picking another token launches SwapModal.
+ * Where Pay with starts when it lists every network (11-05): the token it
+ * starts on (`symbol`: the deposit's, or a kind's while comparing it) where
+ * the wallet holds most of it, else the largest holding of anything (the
+ * 10-21 rule). A bridge before the deposit isn't offered (#312), so given
+ * `funding`, a holding on the deposit's own network that pays for it comes
+ * first (EARN-01): the token itself there, then, with none of it anywhere,
+ * any other there
  */
 export function pickDefaultPayTokenAcrossNetworks(
   tokens: IEarnRouterPayToken[],
-  _symbol: string,
+  symbol: string,
   funding?: IEarnDepositFunding,
 ): IEarnRouterPayToken | undefined {
-  if (funding) {
-    return tokens.find(
-      (item) =>
-        item.networkId === funding.depositNetworkId && item.isDepositToken,
+  const symbolKey = symbol.toLowerCase();
+  const byValue = (a: IEarnRouterPayToken, b: IEarnRouterPayToken) =>
+    new BigNumber(b.fiatValueUsd).comparedTo(a.fiatValueUsd) ?? 0;
+  const paysHere = (items: IEarnRouterPayToken[]) => {
+    if (!funding) return undefined;
+    const local = items.filter(
+      (item) => item.networkId === funding.depositNetworkId,
     );
+    return (
+      local.find((item) => item.isDepositToken) ??
+      local.find((item) => canFundEarnDepositOnNetwork(item, funding))
+    );
+  };
+  const same = tokens
+    .filter((item) => item.token.symbol.toLowerCase() === symbolKey)
+    .toSorted(byValue);
+  if (same.length) {
+    return paysHere(same) ?? same[0];
   }
-  return tokens.find((item) => item.isDepositToken);
+  const all = tokens.toSorted(byValue);
+  return paysHere(all) ?? all[0];
 }
 
 /**
@@ -1014,6 +1043,7 @@ export function buildEarnSwapToken({
     name: token.name ?? token.symbol,
     logoURI: token.logoURI,
     price: priceUsd,
+    ...(priceUsd !== undefined ? { currency: 'usd' } : {}),
   };
 }
 

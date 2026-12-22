@@ -19,24 +19,19 @@ import { preloadEarnPayWithTokenSelect } from '@onekeyhq/kit/src/routes/lazyEarn
 import { isTaskAccountAddress } from '@onekeyhq/kit/src/views/Earn/tasks/taskAccount';
 import { normalizeTaskAccountAddress } from '@onekeyhq/kit/src/views/Earn/tasks/taskAddress';
 import {
+  useCurrencyPersistAtom,
   useSettingsPersistAtom,
   useTokenSelectorFilterPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
-import {
-  EAppEventBusNames,
-  appEventBus,
-} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EModalRoutes, EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 import type { IEarnPayWithToken } from '@onekeyhq/shared/src/routes';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
-import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
 import type { IFetchQuoteResult } from '@onekeyhq/shared/types/swap/types';
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
 import { useCommittedEarnScopeGuard } from '../../../Staking/hooks/useCommittedEarnScopeGuard';
-import { openEarnSwapModal } from '../../../Staking/hooks/useHandleSwap';
 import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
 import {
   EarnFundingUnavailableError,
@@ -185,7 +180,6 @@ export function useLoanPayWith({
   startKey,
   startWalletKey,
   markets,
-  onRefreshCollateralBalance,
 }: {
   route?: ILoanRoute;
   // The account on the market's network: where the collateral lands and is
@@ -205,7 +199,6 @@ export function useLoanPayWith({
   startKey?: string;
   startWalletKey?: string;
   markets: IEarnDesktopMarketReserves[];
-  onRefreshCollateralBalance?: () => void | Promise<unknown>;
 }) {
   const intl = useIntl();
   const navigation = useAppNavigation();
@@ -336,96 +329,15 @@ export function useLoanPayWith({
     keptWrappedPick.token.networkId === networkId
       ? keptWrappedPick.token
       : undefined);
-  // Only direct collateral holdings (including same-market Aave native gateway
-  // wrapped reserves) stay selected in Loans; any other token launches SwapModal.
-  const isDirectLoanPayToken = useCallback(
-    (
-      candidate?: IEarnRouterPayToken,
-      targetRoute: ILoanRoute | undefined = route,
-    ) => {
-      if (!candidate) return false;
-      if (!targetRoute) return true;
-      const wrapped = getLoanWrappedFundingToken({
-        route: targetRoute,
-        payToken: candidate,
-        accountId: candidate.accountId || accountId,
-        markets,
-      });
-      return (
-        getLoanPayPathForToken({
-          route: targetRoute,
-          payToken: candidate,
-          wrappedFundingToken: wrapped,
-        }) === 'direct'
-      );
-    },
-    [accountId, markets, route],
-  );
-  const { heldTokens, refresh: refreshPayHoldings } = pay;
-  const triggerCollateralBalanceRefresh = useCallback(() => {
-    void onRefreshCollateralBalance?.();
-    void refreshPayHoldings();
-  }, [onRefreshCollateralBalance, refreshPayHoldings]);
-  const isMountedRef = useRef(true);
-  const hasOpenedSwapModalRef = useRef(false);
-  useEffect(() => {
-    isMountedRef.current = true;
-    const onSwapHistoryStatusUpdate = (payload?: {
-      status?: ESwapTxHistoryStatus;
-    }) => {
-      if (
-        hasOpenedSwapModalRef.current &&
-        payload?.status === ESwapTxHistoryStatus.SUCCESS
-      ) {
-        triggerCollateralBalanceRefresh();
-      }
-    };
-    appEventBus.on(
-      EAppEventBusNames.SwapTxHistoryStatusUpdate,
-      onSwapHistoryStatusUpdate,
-    );
-    return () => {
-      isMountedRef.current = false;
-      appEventBus.off(
-        EAppEventBusNames.SwapTxHistoryStatusUpdate,
-        onSwapHistoryStatusUpdate,
-      );
-    };
-  }, [triggerCollateralBalanceRefresh]);
+  // What pays for a market's collateral: the token picked, else what the
+  // wallet holds on the market's network, the collateral first, and only
+  // then another network (LOANS-01). The window asks for each market's card
+  // too
+  const { heldTokens } = pay;
   const payTokenFor = useCallback(
-    (
-      collateralSymbol: string,
-      marketNetworkId?: string,
-      targetRoute?: ILoanRoute,
-    ) => {
-      const effectiveRoute =
-        targetRoute ??
-        (route &&
-        marketNetworkId === route.market.networkId &&
-        collateralSymbol.toLowerCase() === route.collateral.symbol.toLowerCase()
-          ? route
-          : undefined);
-      const directPicked =
-        picked &&
-        (!marketNetworkId || picked.networkId === marketNetworkId) &&
-        (effectiveRoute
-          ? isDirectLoanPayToken(picked, effectiveRoute)
-          : isDirectLoanPayToken(picked))
-          ? picked
-          : undefined;
-      const candidate =
-        directPicked ??
-        pickLoanPayToken(heldTokens, collateralSymbol, marketNetworkId);
-      if (
-        candidate &&
-        effectiveRoute &&
-        !isDirectLoanPayToken(candidate, effectiveRoute)
-      ) {
-        return undefined;
-      }
-      return candidate;
-    },
-    [heldTokens, isDirectLoanPayToken, picked, route],
+    (collateralSymbol: string, marketNetworkId?: string) =>
+      picked ?? pickLoanPayToken(heldTokens, collateralSymbol, marketNetworkId),
+    [heldTokens, picked],
   );
   const payToken = collateral
     ? payTokenFor(collateral.symbol, networkId || undefined)
@@ -896,7 +808,8 @@ export function useLoanPayWith({
 
   // ---------- The picker ----------
 
-  const [{ currencyInfo }] = useSettingsPersistAtom();
+  const [{ currencyInfo, useGasAccountByDefault }] = useSettingsPersistAtom();
+  const [{ currencyMap }] = useCurrencyPersistAtom();
   const [{ swapShowLpTokensOnly }] = useTokenSelectorFilterPersistAtom();
   const isWide = useIsEarnDesktopDesign();
   // The picker opens on the market's network: the wallet's tokens there
@@ -952,31 +865,6 @@ export function useLoanPayWith({
       pickerRevisionRef.current += 1;
       const pickerRevision = pickerRevisionRef.current;
       const isPickerCurrent = pickerScope.capture();
-      let currentSelectedToken:
-        | {
-            address: string;
-            isNative: boolean;
-            networkId: string;
-            payWithAccountId?: string;
-          }
-        | undefined;
-      if (payToken) {
-        currentSelectedToken = {
-          address: payToken.token.address,
-          isNative: Boolean(payToken.token.isNative),
-          networkId: payToken.networkId,
-          payWithAccountId:
-            fromAccount?.accountId === payToken.accountId
-              ? fromAccount?.accountId
-              : undefined,
-        };
-      } else if (collateral) {
-        currentSelectedToken = {
-          address: collateral.address,
-          isNative: !collateral.address,
-          networkId,
-        };
-      }
       navigation.pushModal(EModalRoutes.StakingModal, {
         screen: EModalStakingRoutes.EarnPayWithTokenSelect,
         params: {
@@ -985,7 +873,17 @@ export function useLoanPayWith({
           payTokenAddresses: payTokenAddressesKey
             ? payTokenAddressesKey.split(',')
             : [],
-          selectedToken: currentSelectedToken,
+          selectedToken: payToken
+            ? {
+                address: payToken.token.address,
+                isNative: Boolean(payToken.token.isNative),
+                networkId: payToken.networkId,
+                payWithAccountId:
+                  fromAccount?.accountId === payToken.accountId
+                    ? fromAccount?.accountId
+                    : undefined,
+              }
+            : undefined,
           selectedPayWithAccountId: payToken?.accountId,
           verifiedBalance:
             wrappedFundingToken && verifiedWrappedBalance !== undefined
@@ -1040,50 +938,6 @@ export function useLoanPayWith({
                 depositSymbol: collateral?.symbol ?? '',
                 depositNetworkId: networkId,
               };
-              const candidateForMode = toPickedPayToken({
-                ...pickOptions,
-                accountId: tokenAccountId || accountId,
-                token,
-                tokens: heldTokens,
-              });
-              if (!isDirectLoanPayToken(candidateForMode)) {
-                const targetToken = wrappedFundingToken ?? collateral;
-                if (!targetToken) return;
-                const opened = await openEarnSwapModal({
-                  navigation,
-                  token: {
-                    address: targetToken.address,
-                    decimals: targetToken.decimals,
-                    symbol: targetToken.symbol,
-                    name: targetToken.name || targetToken.symbol,
-                    logoURI: targetToken.logoURI,
-                    isNative: !targetToken.address,
-                  },
-                  networkId,
-                  fromToken: {
-                    ...token,
-                    networkId: token.networkId || networkId,
-                  },
-                  isCurrent: () =>
-                    isSelectionCurrent() &&
-                    (!pay.owner || pay.owner.isCurrent()),
-                  verifyCurrent: pay.owner?.verifyCurrent,
-                  onSwapBroadcast: () => {
-                    if (isMountedRef.current) {
-                      triggerCollateralBalanceRefresh();
-                    }
-                  },
-                  onSwapModalClose: () => {
-                    if (isMountedRef.current) {
-                      triggerCollateralBalanceRefresh();
-                    }
-                  },
-                });
-                if (opened) {
-                  hasOpenedSwapModalRef.current = true;
-                }
-                return;
-              }
               const tokenWithoutBalance = {
                 ...token,
                 balanceParsed: '0',
@@ -1226,7 +1080,6 @@ export function useLoanPayWith({
       fromAccount,
       heldTokens,
       isBridging,
-      isDirectLoanPayToken,
       intl,
       loanAccount,
       navigation,
@@ -1244,7 +1097,6 @@ export function useLoanPayWith({
       requestScope,
       scope,
       setPickedKey,
-      triggerCollateralBalanceRefresh,
       wrappedFundingToken,
     ],
   );
@@ -1525,10 +1377,15 @@ export function useLoanPayWith({
           throw new EarnSwapError('cancelled');
         }
         setSwapPhase('confirming');
-        const swapRecovery = createEarnSwapRecovery({ prepared, currencyInfo });
+        let activePrepared = prepared;
+        let waitPromise: ReturnType<typeof waitForEarnSwap> | undefined;
+        const swapRecovery = createEarnSwapRecovery({
+          prepared: activePrepared,
+          currencyInfo,
+        });
         confirmationOwnsReservation = true;
         const sent = await confirmEarnSwap({
-          prepared,
+          prepared: activePrepared,
           reservation,
           fundingKey,
           isCurrent,
@@ -1536,12 +1393,50 @@ export function useLoanPayWith({
           signal,
           navigateToConfirm: navigationToTxConfirm,
           swapRecovery,
+          onPreparedChange: (nextPrepared) => {
+            activePrepared = nextPrepared;
+          },
+          reviewDialog: {
+            intl,
+            currencyInfo,
+            currencyMap,
+            useGasAccountByDefault,
+            rebuildPrepared: async (slippagePercentage) => {
+              const rebuiltPrepared = await prepareEarnSwap({
+                quote: freshQuote,
+                fromToken,
+                toToken,
+                amount: payAmount,
+                account: fromAccount,
+                toAccount,
+                slippageOverride: slippagePercentage,
+              });
+              return {
+                prepared: rebuiltPrepared,
+                swapRecovery: createEarnSwapRecovery({
+                  prepared: rebuiltPrepared,
+                  currencyInfo,
+                }),
+              };
+            },
+          },
           onAccepted: async (acceptedId, accepted) => {
             try {
-              await recordSwap(acceptedId, prepared, accepted);
+              await recordSwap(acceptedId, activePrepared, accepted);
             } catch {
               throw new EarnSwapError('unknown');
             }
+            if (!accepted || !isCurrent() || signal.aborted) return;
+            setSwapPhase('landing');
+            waitPromise = waitForEarnSwap({
+              txId: acceptedId,
+              prepared: activePrepared,
+              toToken,
+              account: fromAccount,
+              toAccount,
+              signal,
+            });
+            void waitPromise.catch(() => undefined);
           },
         });
         if (!sent) {
@@ -1553,14 +1448,15 @@ export function useLoanPayWith({
         if (!isCurrent()) return undefined;
         txId = sent.signedTx.txid;
         setSwapPhase('landing');
-        const { receivedAmount } = await waitForEarnSwap({
-          txId,
-          prepared,
-          toToken,
-          account: fromAccount,
-          toAccount,
-          signal,
-        });
+        const { receivedAmount } = await (waitPromise ??
+          waitForEarnSwap({
+            txId,
+            prepared: activePrepared,
+            toToken,
+            account: fromAccount,
+            toAccount,
+            signal,
+          }));
         if (!receivedAmount) {
           // Landed with no amount to carry on with: its tokens are in the
           // wallet, for the form to take as any balance
@@ -1655,6 +1551,7 @@ export function useLoanPayWith({
       canVerifySwapOutput,
       collateral,
       currencyInfo,
+      currencyMap,
       fromAccount,
       fromToken,
       fundingKey,
@@ -1675,6 +1572,7 @@ export function useLoanPayWith({
       toAccount,
       toToken,
       tokensKey,
+      useGasAccountByDefault,
     ],
   );
 
@@ -1708,6 +1606,12 @@ export function useLoanPayWith({
           navigateToConfirm: navigationToTxConfirm,
           isCurrent: isSendCurrent,
           onBroadcast,
+          reviewDialog: {
+            intl,
+            currencyInfo,
+            currencyMap,
+            useGasAccountByDefault,
+          },
         });
       } catch (error: unknown) {
         if (!isSendCurrent()) return false;
@@ -1723,6 +1627,7 @@ export function useLoanPayWith({
     },
     [
       currencyInfo,
+      currencyMap,
       fromAccount,
       fromToken,
       intl,
@@ -1733,6 +1638,7 @@ export function useLoanPayWith({
       scope,
       toAccount,
       toToken,
+      useGasAccountByDefault,
     ],
   );
 

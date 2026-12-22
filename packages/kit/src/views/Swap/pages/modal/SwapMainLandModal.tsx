@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 
 import { useRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
@@ -54,22 +54,7 @@ const SwapMainLandModalPage = () => {
     marketNonStockTrade,
     closeModalAfterSwapBroadcast,
     onSwapBroadcast,
-    onSwapModalClose,
   } = route.params ?? {};
-  const onSwapModalCloseRef = useRef(onSwapModalClose);
-  onSwapModalCloseRef.current = onSwapModalClose;
-  const isModalMountedRef = useRef(false);
-  useEffect(() => {
-    isModalMountedRef.current = true;
-    return () => {
-      isModalMountedRef.current = false;
-      queueMicrotask(() => {
-        if (!isModalMountedRef.current) {
-          onSwapModalCloseRef.current?.();
-        }
-      });
-    };
-  }, []);
   const { activeAccount } = useActiveAccount({
     num: 0,
   });

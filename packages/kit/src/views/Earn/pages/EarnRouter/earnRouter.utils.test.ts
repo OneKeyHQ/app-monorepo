@@ -399,12 +399,12 @@ describe('pickDefaultPayToken', () => {
     expect(pickDefaultPayToken(tokens.toReversed())?.token.symbol).toBe('USDT');
   });
 
-  it('returns undefined when the deposit token is not held', () => {
+  it('else starts on the most valuable token', () => {
     expect(
       pickDefaultPayToken(
         listPayTokens({ group: ethereumWallet, depositSymbol: 'DAI' }),
-      ),
-    ).toBeUndefined();
+      )?.token.symbol,
+    ).toBe('USDC');
   });
 
   it('has nothing to start on without tokens', () => {
@@ -1655,7 +1655,7 @@ describe('Pay with across networks (11-05)', () => {
     expect(tokens.every((item) => item.accountId === 'hd-1--evm')).toBe(true);
   });
 
-  it('starts only on the deposit token on its deposit network', () => {
+  it('starts on the largest holding of the token on any network', () => {
     const tokens = listPayTokensAcrossNetworks({
       depositToken: { address: USDC },
       groups: [arbitrum, ethereum],
@@ -1663,26 +1663,28 @@ describe('Pay with across networks (11-05)', () => {
       depositNetworkId: 'evm--1',
     });
     const start = pickDefaultPayTokenAcrossNetworks(tokens, 'USDC');
-    expect([
-      start?.token.symbol,
-      start?.networkId,
-      start?.isDepositToken,
-    ]).toEqual(['USDC', 'evm--1', true]);
+    expect([start?.token.symbol, start?.networkId]).toEqual([
+      'USDC',
+      'evm--42161',
+    ]);
   });
 
-  it('returns undefined without the deposit token across networks', () => {
-    const WBTC = '0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599';
+  it('starts on the largest holding of anything without the token', () => {
     const tokens = listPayTokensAcrossNetworks({
-      depositToken: { address: WBTC },
+      depositToken: { address: USDC },
       groups: [arbitrum, ethereum],
       depositSymbol: 'WBTC',
       depositNetworkId: 'evm--1',
     });
-    expect(pickDefaultPayTokenAcrossNetworks(tokens, 'WBTC')).toBeUndefined();
+    const start = pickDefaultPayTokenAcrossNetworks(tokens, 'WBTC');
+    expect([start?.token.symbol, start?.networkId]).toEqual([
+      'ETH',
+      'evm--42161',
+    ]);
   });
 
-  // Pay with defaults strictly to the deposit token on its deposit network;
-  // other tokens open standalone SwapModal when explicitly selected
+  // A bridge before the deposit isn't offered (#312): Pay with starts where
+  // the deposit can run (EARN-01)
   const funding = {
     depositNetworkId: 'evm--1',
     depositToken: { address: USDC, decimals: 6 },
@@ -1703,7 +1705,7 @@ describe('Pay with across networks (11-05)', () => {
     ]).toEqual(['USDC', 'evm--1', true]);
   });
 
-  it('returns undefined when none of the deposit token is held on its network', () => {
+  it('starts on a token that swaps into the deposit on its network when none of it is held', () => {
     const WBTC = '0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599';
     const tokens = listPayTokensAcrossNetworks({
       depositToken: { address: WBTC },
@@ -1715,18 +1717,26 @@ describe('Pay with across networks (11-05)', () => {
       depositNetworkId: 'evm--1',
       depositToken: { address: WBTC, decimals: 8 },
     };
-    expect(
-      pickDefaultPayTokenAcrossNetworks(tokens, 'WBTC', wbtcFunding),
-    ).toBeUndefined();
-    expect(
-      pickDefaultPayTokenAcrossNetworks(tokens, 'WBTC', {
-        ...wbtcFunding,
-        supportsSwapFunding: false,
-      }),
-    ).toBeUndefined();
+    const start = pickDefaultPayTokenAcrossNetworks(
+      tokens,
+      'WBTC',
+      wbtcFunding,
+    );
+    // The largest holding there that a swap can turn into the deposit
+    expect([start?.token.symbol, start?.networkId]).toEqual(['USDC', 'evm--1']);
+    // Where the protocol runs the deposit itself the same holding starts
+    // it, the swap there a step of its own (12-10)
+    const unswappable = pickDefaultPayTokenAcrossNetworks(tokens, 'WBTC', {
+      ...wbtcFunding,
+      supportsSwapFunding: false,
+    });
+    expect([unswappable?.token.symbol, unswappable?.networkId]).toEqual([
+      'USDC',
+      'evm--1',
+    ]);
   });
 
-  it('lets Pay with pick other tokens on multi-token single networks (Solana, EVM native/ERC20) while gating single-network BTC', () => {
+  it('lets Pay with pick other tokens across networks, for a protocol that deposits itself too', () => {
     const solFunding = {
       depositNetworkId: 'sol--101',
       depositToken: {
@@ -1734,32 +1744,36 @@ describe('Pay with across networks (11-05)', () => {
         decimals: 6,
       },
     };
-    const evmNativeFunding = {
-      depositNetworkId: 'evm--1',
-      depositToken: {
-        address: '',
-        isNative: true,
-        decimals: 18,
-      },
-    };
-    const btcFunding = {
-      depositNetworkId: 'btc--0',
-      depositToken: {
-        address: '',
-        isNative: true,
-        decimals: 8,
-      },
-    };
-    expect(canPayEarnDepositWithOtherTokens(solFunding)).toBe(true);
+    // One network: no swap there whose output the form can check
+    expect(canPayEarnDepositWithOtherTokens(solFunding)).toBe(false);
+    // Across networks another network's token is bridged over first
     expect(canPayEarnDepositWithOtherTokens(solFunding, true)).toBe(true);
-    expect(canPayEarnDepositWithOtherTokens(evmNativeFunding)).toBe(true);
-    expect(canPayEarnDepositWithOtherTokens(btcFunding)).toBe(false);
-    expect(canPayEarnDepositWithOtherTokens(btcFunding, true)).toBe(true);
+    // A protocol that runs the deposit itself takes another token in two
+    // steps across networks (12-10), never as one order on one network
+    expect(
+      canPayEarnDepositWithOtherTokens(
+        { ...solFunding, supportsSwapFunding: false },
+        true,
+      ),
+    ).toBe(true);
     expect(
       canPayEarnDepositWithOtherTokens({
         ...funding,
         supportsSwapFunding: false,
       }),
+    ).toBe(false);
+    // A token the provider takes in itself still pays
+    expect(
+      canPayEarnDepositWithOtherTokens(
+        {
+          ...solFunding,
+          supportsSwapFunding: false,
+          zapInputs: [
+            { address: 'So11111111111111111111111111111111111111112' },
+          ],
+        },
+        true,
+      ),
     ).toBe(true);
     expect(canPayEarnDepositWithOtherTokens(funding)).toBe(true);
   });

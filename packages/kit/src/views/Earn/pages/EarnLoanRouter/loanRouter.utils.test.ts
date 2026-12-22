@@ -707,24 +707,33 @@ describe('Pay with across networks', () => {
     expect(pickLoanPayToken(wallet, 'WETH')?.key).toBe(`${BASE_ID}|ETH`);
   });
 
-  it("starts only on the market's network collateral or its wrapped twin", () => {
+  // LOANS-01: a bridge from another network can't run, so the market's own
+  // network comes first
+  it("starts on the market's network: the collateral, else what swaps into it", () => {
     // The smaller holding of the collateral there beats a larger one elsewhere
     expect(pickLoanPayToken(wallet, 'WETH', 'evm--1')?.key).toBe('evm--1|WETH');
     // Its wrapped twin there counts as the collateral
     expect(pickLoanPayToken(wallet, 'ETH', 'evm--1')?.key).toBe('evm--1|WETH');
-    // No collateral there: returns undefined instead of an unrelated swap token
-    expect(pickLoanPayToken(wallet, 'WBTC', BASE_ID)).toBeUndefined();
-    expect(pickLoanPayToken(wallet, 'WBTC', 'evm--1')).toBeUndefined();
+    // No collateral there: the largest holding there, which a swap turns
+    // into it, not the collateral on another network
+    expect(pickLoanPayToken(wallet, 'WBTC', BASE_ID)?.key).toBe(
+      `${BASE_ID}|ETH`,
+    );
+    expect(pickLoanPayToken(wallet, 'WBTC', 'evm--1')?.key).toBe('evm--1|USDC');
   });
 
-  it('does not fall back to another network when no collateral is held on the market network', () => {
-    expect(pickLoanPayToken(wallet, 'WETH', 'evm--42161')).toBeUndefined();
-    expect(pickLoanPayToken(wallet, 'WBTC', 'evm--42161')).toBeUndefined();
+  it('starts on another network only with nothing held on the market network', () => {
+    expect(pickLoanPayToken(wallet, 'WETH', 'evm--42161')?.key).toBe(
+      `${BASE_ID}|ETH`,
+    );
+    expect(pickLoanPayToken(wallet, 'WBTC', 'evm--42161')?.key).toBe(
+      'evm--1|USDC',
+    );
   });
 
-  it('returns undefined when the collateral is not held at all', () => {
-    expect(pickLoanPayToken(wallet, 'WBTC')).toBeUndefined();
-    expect(pickLoanPayToken(wallet, '')).toBeUndefined();
+  it('else starts on the largest holding of anything', () => {
+    expect(pickLoanPayToken(wallet, 'WBTC')?.key).toBe('evm--1|USDC');
+    expect(pickLoanPayToken(wallet, '')?.key).toBe('evm--1|USDC');
     expect(pickLoanPayToken([], 'WBTC')).toBeUndefined();
   });
 
