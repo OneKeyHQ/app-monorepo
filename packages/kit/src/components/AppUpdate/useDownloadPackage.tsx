@@ -748,9 +748,10 @@ export const useDownloadPackage = () => {
   const downloadPackage = useCallback(
     async (options?: {
       userInitiated?: boolean;
-      onForceUpdate?: (version: string) => void;
+      onForceUpdate?: (version: string) => void | Promise<void>;
+      onDownloadStarted?: (target: IAppUpdateInfo) => Promise<void>;
     }) => {
-      return withDownloadMutex(async () => {
+      return withDownloadMutex(async (publishStarted) => {
         let params = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
         const targetVersion = params.latestVersion;
         const isDesktopAppShell =
@@ -776,7 +777,7 @@ export const useDownloadPackage = () => {
             );
           if (checkResult && !checkResult.allowed) {
             if (checkResult.forceUpdateVersion) {
-              options?.onForceUpdate?.(checkResult.forceUpdateVersion);
+              await options?.onForceUpdate?.(checkResult.forceUpdateVersion);
             }
             return;
           }
@@ -822,6 +823,10 @@ export const useDownloadPackage = () => {
           if (canStart === false) {
             return;
           }
+          await publishStarted({
+            ...params,
+            status: EAppUpdateStatus.downloadPackage,
+          });
           const { latestVersion, jsBundleVersion, jsBundle, downloadUrl } =
             params;
           const isJsBundle = fileType === EUpdateFileType.jsBundle;
@@ -967,7 +972,7 @@ export const useDownloadPackage = () => {
             });
           }
         }
-      });
+      }, options?.onDownloadStarted);
     },
     [downloadASCInternal, getSkipGPGVerification, intl],
   );

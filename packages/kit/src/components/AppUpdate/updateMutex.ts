@@ -12,35 +12,60 @@
 // happens synchronously before any await suspension point, so a second
 // caller in any subsequent task / microtask sees the in-flight Promise.
 
-let inFlightDownloadPackage: Promise<void> | null = null;
+import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
 
-/**
- * Returns the in-flight download Promise if one exists, otherwise null.
- * Callers should await the returned promise (matching the original
- * caller's outcome) instead of starting a second native download.
- */
+type IOnDownloadStarted = (target: IAppUpdateInfo) => Promise<void>;
+
+let inFlightDownload: {
+  promise: Promise<void>;
+  started: Promise<IAppUpdateInfo | undefined>;
+} | null = null;
+
 export function getInFlightDownloadPackage(): Promise<void> | null {
-  return inFlightDownloadPackage;
+  return inFlightDownload?.promise ?? null;
 }
 
 /**
- * Wraps `run` so that all concurrent callers share a single in-flight
- * Promise. The first caller starts `run()` and stores the returned
- * Promise (chained with a finalizer that clears the slot); subsequent
- * callers in the same JS tick see the stored Promise and await it
- * directly.
+ * Share the transfer and replay its accepted target to callers joining after
+ * the start. A run that ends before acceptance also settles pending observers.
  */
-export function withDownloadMutex(run: () => Promise<void>): Promise<void> {
-  if (inFlightDownloadPackage) {
-    return inFlightDownloadPackage;
+export function withDownloadMutex(
+  run: (publishStarted: IOnDownloadStarted) => Promise<void>,
+  onDownloadStarted?: IOnDownloadStarted,
+): Promise<void> {
+  if (inFlightDownload) {
+    const { promise, started } = inFlightDownload;
+    if (!onDownloadStarted) return promise;
+    const presentation = started.then(async (target) => {
+      if (target) await onDownloadStarted(target);
+    });
+    // Observe both failures immediately and keep the joining caller pending
+    // until its presentation finishes, even if the transfer fails first.
+    return Promise.all([promise, presentation])
+      .then(() => undefined)
+      .finally(async () => {
+        await Promise.allSettled([presentation]);
+      });
   }
-  inFlightDownloadPackage = run().finally(() => {
-    inFlightDownloadPackage = null;
+
+  let settleStarted!: (target?: IAppUpdateInfo) => void;
+  const started = new Promise<IAppUpdateInfo | undefined>((resolve) => {
+    settleStarted = resolve;
   });
-  return inFlightDownloadPackage;
+  const promise = run(async (target) => {
+    settleStarted(target);
+    await onDownloadStarted?.(target);
+  }).finally(() => {
+    settleStarted();
+    if (inFlightDownload?.promise === promise) {
+      inFlightDownload = null;
+    }
+  });
+  inFlightDownload = { promise, started };
+  return promise;
 }
 
 // Test-only: clears the slot between cases. Not exported from index.ts.
 export function __resetDownloadMutexForTests() {
-  inFlightDownloadPackage = null;
+  inFlightDownload = null;
 }

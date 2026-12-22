@@ -1,13 +1,8 @@
-import { Suspense, lazy, useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import {
-  Dialog,
-  Spinner,
-  Toast,
-  getDialogInstances,
-} from '@onekeyhq/components';
+import { Dialog, Toast } from '@onekeyhq/components';
 import type { IDialogInstance } from '@onekeyhq/components';
 import {
   appIsLocked,
@@ -18,60 +13,25 @@ import {
   EUpdateFileType,
   EUpdateStrategy,
   getUpdateFileType,
-  isUsableUpdateDownloadUrl,
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 
 import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
 
+import { registerDesktopUpdateDialogEscape } from './desktopUpdateDialogEscape.desktop';
 import {
-  hasBlockingUpdateOverlay,
-  tryOpenUpdateDetails,
-} from './updateDetailsHost';
+  closeDesktopUpdateDetails,
+  isDesktopUpdateDetailsOpen,
+  openDesktopUpdateDetails,
+} from './openDesktopUpdateDetails.desktop';
+import { hasBlockingUpdateOverlay } from './updateDetailsHost';
+import {
+  canShowDesktopPackageDetails,
+  shouldOpenStartedDesktopUpdateDetails,
+} from './updateStrategy';
 import { isAutoUpdateStrategy, useAppUpdateInfo } from './useAppUpdate';
-
-const LazyDetails = lazy(async () => {
-  const { UpdateCapsule } =
-    await import('../TabPageHeader/components/UpdateCapsule.desktop');
-  return { default: UpdateCapsule };
-});
-
-function canShowPackageDetails(info: IAppUpdateInfo) {
-  return (
-    getUpdateFileType(info) === EUpdateFileType.appShell &&
-    info.updateStrategy !== EUpdateStrategy.force &&
-    info.updateStrategy !== EUpdateStrategy.seamless &&
-    info.status !== EAppUpdateStatus.manualInstall &&
-    !info.storeUrl &&
-    isUsableUpdateDownloadUrl(info.downloadUrl)
-  );
-}
-
-function UpdateMenuDetails({ close }: { close: () => Promise<void> }) {
-  const { data, onViewReleaseInfo } = useAppUpdateInfo();
-  useEffect(() => {
-    if (
-      data.status === EAppUpdateStatus.done ||
-      data.updateStrategy === EUpdateStrategy.force
-    )
-      void close();
-  }, [close, data.status, data.updateStrategy]);
-  return (
-    <Suspense fallback={<Spinner />}>
-      <LazyDetails
-        data={data}
-        showUpdate
-        detailsOnly
-        onWhatsNew={() => {
-          void close().then(onViewReleaseInfo);
-        }}
-      />
-    </Suspense>
-  );
-}
 
 export function useDesktopUpdateMenu() {
   const intl = useIntl();
@@ -86,55 +46,16 @@ export function useDesktopUpdateMenu() {
   const checkAgain = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
-    if (isLocked) void dialog.current?.close();
+    if (isLocked) {
+      void dialog.current?.close();
+      void closeDesktopUpdateDetails();
+    }
   }, [isLocked]);
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
       void dialog.current?.close();
-    };
-  }, []);
-
-  useEffect(() => {
-    let suppressEscapeKeyUp = false;
-    const resetEscape = () => {
-      suppressEscapeKeyUp = false;
-    };
-    const onEscape = (event: KeyboardEvent) => {
-      const current = dialog.current;
-      if (
-        event.key !== 'Escape' ||
-        event.isComposing ||
-        event.keyCode === 229 ||
-        !current ||
-        lockedRef.current ||
-        hasBlockingUpdateOverlay(true) ||
-        getDialogInstances()
-          .filter((instance) => instance.isExist())
-          .at(-1) !== current
-      )
-        return;
-      suppressEscapeKeyUp = true;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      void current.close();
-    };
-    // Overlay's document capture handler otherwise swallows Escape on web.
-    // Consume the paired keyup so the underlying page's back handler stays idle.
-    const onEscapeKeyUp = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || !suppressEscapeKeyUp) return;
-      resetEscape();
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    };
-    globalThis.addEventListener('keydown', onEscape, true);
-    globalThis.addEventListener('keyup', onEscapeKeyUp, true);
-    globalThis.addEventListener('blur', resetEscape);
-    return () => {
-      globalThis.removeEventListener('keydown', onEscape, true);
-      globalThis.removeEventListener('keyup', onEscapeKeyUp, true);
-      globalThis.removeEventListener('blur', resetEscape);
     };
   }, []);
 
@@ -152,42 +73,47 @@ export function useDesktopUpdateMenu() {
   }, [intl]);
 
   const openDetails = useCallback(
-    (target: IAppUpdateInfo) => {
+    async (target: IAppUpdateInfo) => {
       if (!canPresent() || dialog.current) return;
-      if (tryOpenUpdateDetails(target)) return;
-      const previousFocus = document.activeElement;
-      const close = async () => {
-        await dialog.current?.close();
-      };
-      dialog.current = Dialog.show({
-        testID: 'desktop-update-details-dialog',
-        title: intl.formatMessage({
-          id: ETranslations.app_update_details__title,
-        }),
-        showFooter: false,
-        dismissOnOverlayPress: true,
-        renderContent: <UpdateMenuDetails close={close} />,
-        onClose: () => {
-          dialog.current = undefined;
-          requestAnimationFrame(() => {
-            if (
-              !dialog.current &&
-              !lockedRef.current &&
-              !hasBlockingUpdateOverlay(true) &&
-              previousFocus instanceof HTMLElement &&
-              previousFocus.isConnected &&
-              !previousFocus.closest('[inert]')
-            )
-              previousFocus.focus();
-          });
-        },
+      await openDesktopUpdateDetails(target, {
+        formatMessage: (descriptor) => intl.formatMessage(descriptor),
+        isLocked: lockedRef.current,
+        source: 'menu',
       });
     },
     [canPresent, intl],
   );
 
+  const showConfirmation = useCallback(
+    (props: Parameters<typeof Dialog.confirm>[0]) => {
+      const escape: { release?: () => void } = {};
+      const instance = Dialog.confirm({
+        ...props,
+        onClose: () => {
+          if (dialog.current === instance) dialog.current = undefined;
+          escape.release?.();
+        },
+      });
+      dialog.current = instance;
+      escape.release = registerDesktopUpdateDialogEscape(instance, () => {
+        if (!lockedRef.current) {
+          void (async () => {
+            try {
+              await instance.close();
+            } catch {
+              defaultLogger.update.app.log(
+                'desktopUpdateMenu dialog-close-failed',
+              );
+            }
+          })();
+        }
+      });
+    },
+    [],
+  );
+
   const showLatestVersion = useCallback(() => {
-    dialog.current = Dialog.confirm({
+    showConfirmation({
       title: intl.formatMessage({
         id: ETranslations.update_app_update_latest_version,
       }),
@@ -197,11 +123,8 @@ export function useDesktopUpdateMenu() {
         id: ETranslations.update_app_up_to_date,
       }),
       onConfirmText: intl.formatMessage({ id: ETranslations.global_ok }),
-      onClose: () => {
-        dialog.current = undefined;
-      },
     });
-  }, [intl]);
+  }, [intl, showConfirmation]);
 
   const handlePackageUpdate = useCallback(
     async (response: IAppUpdateInfo) => {
@@ -212,7 +135,7 @@ export function useDesktopUpdateMenu() {
       if (response.status === EAppUpdateStatus.notify && !autoDownload) {
         onUpdateActionWithInfo(response);
       } else {
-        openDetails(response);
+        await openDetails(response);
       }
     },
     [canPresent, onUpdateActionWithInfo, openDetails],
@@ -220,7 +143,7 @@ export function useDesktopUpdateMenu() {
 
   const handleCheckResult = useCallback(
     async (isNeedUpdate: boolean, response: IAppUpdateInfo) => {
-      if (isNeedUpdate && canShowPackageDetails(response)) {
+      if (isNeedUpdate && canShowDesktopPackageDetails(response, true)) {
         await handlePackageUpdate(response);
         return;
       }
@@ -254,7 +177,7 @@ export function useDesktopUpdateMenu() {
   );
 
   const showCheckRetry = useCallback(() => {
-    dialog.current = Dialog.confirm({
+    showConfirmation({
       title: intl.formatMessage({ id: ETranslations.global_update_failed }),
       description: intl.formatMessage({
         id: ETranslations.global_network_error_help_text,
@@ -264,25 +187,17 @@ export function useDesktopUpdateMenu() {
         await close();
         await checkAgain.current();
       },
-      onClose: () => {
-        dialog.current = undefined;
-      },
     });
-  }, [intl]);
+  }, [intl, showConfirmation]);
 
   const handleCheckError = useCallback(async () => {
     if ((await appIsLocked.get()) || !canPresent()) return;
     const local = await backgroundApiProxy.serviceAppUpdate
       .getUpdateInfo()
       .catch(() => undefined);
-    if (
-      local &&
-      local.status !== EAppUpdateStatus.notify &&
-      local.status !== EAppUpdateStatus.done &&
-      canShowPackageDetails(local)
-    ) {
+    if (local && shouldOpenStartedDesktopUpdateDetails(local)) {
       if ((await appIsLocked.get()) || !canPresent()) return;
-      openDetails(local);
+      await openDetails(local);
       Toast.error({
         title: intl.formatMessage({ id: ETranslations.global_network_error }),
       });
@@ -292,7 +207,13 @@ export function useDesktopUpdateMenu() {
   }, [canPresent, intl, openDetails, showCheckRetry]);
 
   const onCheckUpdate = useCallback(async () => {
-    if (checking.current || dialog.current || !canPresent()) return;
+    if (
+      checking.current ||
+      dialog.current ||
+      isDesktopUpdateDetailsOpen() ||
+      !canPresent()
+    )
+      return;
     checking.current = true;
     const loading = Toast.loading({
       title: intl.formatMessage({
@@ -302,13 +223,16 @@ export function useDesktopUpdateMenu() {
     });
     defaultLogger.update.app.log('checkForUpdates');
     try {
-      const { isNeedUpdate, response } = await checkForUpdates();
+      const result = await checkForUpdates().catch(() => undefined);
+      if (!result?.response) {
+        defaultLogger.update.app.log('desktopUpdateMenu check-failed');
+        await handleCheckError();
+        return;
+      }
       if ((await appIsLocked.get()) || !canPresent()) return;
-      if (!response)
-        throw new OneKeyLocalError('Update check returned no result');
-      await handleCheckResult(isNeedUpdate, response);
+      await handleCheckResult(result.isNeedUpdate, result.response);
     } catch {
-      await handleCheckError();
+      defaultLogger.update.app.log('desktopUpdateMenu presentation-failed');
     } finally {
       loading?.close();
       checking.current = false;

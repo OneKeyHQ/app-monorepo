@@ -3,6 +3,8 @@
 // imports now point here.
 
 export {
+  canShowDesktopPackageDetails,
+  isAppUpdateStarted,
   isAutoUpdateStrategy,
   isForceUpdateStrategy,
   isShowAppUpdateUIWhenUpdating,

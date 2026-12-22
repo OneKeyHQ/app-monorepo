@@ -8,6 +8,7 @@ import {
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
+import { __resetDesktopUpdateDetailsForTests } from './openDesktopUpdateDetails.desktop';
 import { registerUpdateDetailsHost } from './updateDetailsHost';
 import { useDesktopUpdateMenu as useNonDesktopUpdateMenu } from './useDesktopUpdateMenu';
 import { useDesktopUpdateMenu } from './useDesktopUpdateMenu.desktop';
@@ -101,7 +102,8 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: { update: { app: { log: jest.fn() } } },
 }));
 
-beforeEach(() => {
+beforeEach(async () => {
+  await __resetDesktopUpdateDetailsForTests();
   jest.clearAllMocks();
   mockLocked = false;
   mockProtected = false;
@@ -229,7 +231,7 @@ test.each([true, false])(
     await act(async () => {
       await result.current();
     });
-    expect(host).toHaveBeenCalledWith(mockInfo);
+    expect(host).toHaveBeenCalledWith(mockInfo, true);
     if (handled) expect(mockDialog).not.toHaveBeenCalled();
     else {
       expect(mockDialog).toHaveBeenCalledWith(
@@ -386,4 +388,81 @@ test('ignores update menu checks outside desktop', async () => {
   expect(mockCheck).not.toHaveBeenCalled();
   expect(mockDialog).not.toHaveBeenCalled();
   expect(mockLoading).not.toHaveBeenCalled();
+});
+
+test.each(['latest', 'offline', 'empty'])(
+  'Escape closes the %s confirmation, consumes its keyup and allows another check',
+  async (outcome) => {
+    const previousAddListener = globalThis.addEventListener;
+    globalThis.addEventListener =
+      EventTarget.prototype.addEventListener.bind(globalThis);
+    const underlyingKeyUp = jest.fn();
+    globalThis.addEventListener('keyup', underlyingKeyUp);
+    try {
+      if (outcome === 'offline')
+        mockCheck.mockRejectedValueOnce(new Error('offline'));
+      else
+        mockCheck.mockResolvedValueOnce({
+          isNeedUpdate: false,
+          response: outcome === 'empty' ? undefined : mockInfo,
+        });
+      mockCheck.mockResolvedValue({ isNeedUpdate: false, response: mockInfo });
+      const { result, unmount } = renderHook(useDesktopUpdateMenu);
+      await act(async () => result.current());
+      const instance = mockDialog.mock.results.at(-1)?.value;
+      const close = jest.spyOn(instance, 'close');
+      const escape = (type: string, isComposing = false) =>
+        globalThis.dispatchEvent(
+          new KeyboardEvent(type, {
+            key: 'Escape',
+            isComposing,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+
+      act(() => {
+        escape('keydown', true);
+        mockProtected = true;
+        escape('keydown');
+        mockProtected = false;
+      });
+      expect(close).not.toHaveBeenCalled();
+
+      await act(async () => {
+        escape('keydown');
+        escape('keyup');
+      });
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(underlyingKeyUp).not.toHaveBeenCalled();
+      await act(async () => result.current());
+      expect(mockCheck).toHaveBeenCalledTimes(2);
+      unmount();
+    } finally {
+      globalThis.removeEventListener('keyup', underlyingKeyUp);
+      globalThis.addEventListener = previousAddListener;
+    }
+  },
+);
+
+test('a failed details lock lookup after a successful check does not show a network retry', async () => {
+  mockCheck.mockResolvedValue({ isNeedUpdate: true, response: mockInfo });
+  const { appIsLocked } = jest.requireMock<
+    typeof import('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock')
+  >('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock');
+  const locked = jest
+    .spyOn(appIsLocked, 'get')
+    .mockResolvedValueOnce(false)
+    .mockResolvedValueOnce(false)
+    .mockRejectedValueOnce(new Error('private details'));
+  try {
+    const { result } = renderHook(useDesktopUpdateMenu);
+    await act(async () => result.current());
+    expect(mockCheck).toHaveBeenCalledTimes(1);
+    expect(mockDialog).not.toHaveBeenCalled();
+    expect(mockLoadingClose).toHaveBeenCalledTimes(1);
+    expect(mockLocalInfo).not.toHaveBeenCalled();
+  } finally {
+    locked.mockRestore();
+  }
 });
