@@ -7726,6 +7726,8 @@ export enum ETranslations {
   wallet_gas_sponsor_unavailable_switched_to_network_fee__msg = 'wallet_gas_sponsor_unavailable_switched_to_network_fee__msg',
   wallet_gas_sponsored_transaction_submitted__msg = 'wallet_gas_sponsored_transaction_submitted__msg',
   wallet_learn_about_sponsored_fees__action = 'wallet_learn_about_sponsored_fees__action',
+  wallet_more_assets__title = 'wallet_more_assets__title',
+  wallet_more_tools__title = 'wallet_more_tools__title',
   wallet_no_backup_desc = 'wallet_no_backup_desc',
   wallet_onekey_sponsored__title = 'wallet_onekey_sponsored__title',
   wallet_saved_network_fee_you_pay_zero__desc = 'wallet_saved_network_fee_you_pay_zero__desc',

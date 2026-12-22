@@ -162,6 +162,8 @@ module.exports = async () => {
       // CLI integration/smoke tests require a built binary and must not run in unit-test CI.
       '\\.integration\\.test\\.ts$',
       '-smoke\\.test\\.ts$',
+      // Node built-in test runner suites (*.node-test.js) run via `node --test` in lint CI.
+      '\\.node-test\\.js$',
       // Browser benchmark self-tests use node:test through an explicit script.
       '<rootDir>/apps/web/e2e/.*\\.test\\.js$',
       '<rootDir>/\\.claude/worktrees/',

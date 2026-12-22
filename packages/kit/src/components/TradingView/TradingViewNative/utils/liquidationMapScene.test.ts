@@ -2,6 +2,7 @@ import { TRADING_VIEW_NATIVE_CHART_TOP_PADDING } from '../chartConstants';
 
 import {
   TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RAIL_WIDTH,
+  clearTradingViewNativeLiquidationMapTotals,
   formatTradingViewNativeLiquidationMapUsd,
   getTradingViewNativeLiquidationMapAxisInset,
   getTradingViewNativeLiquidationMapScene,
@@ -611,6 +612,38 @@ describe('TradingViewNative liquidation map scene', () => {
         ]);
       },
     );
+
+    it('moves a total off marks, towards the price', () => {
+      const box = { width: 20, x: 0 };
+      const rect = (y: number, end: number) => ({ ...box, height: end - y, y });
+      // Both totals are 15 high, 3 from their end of the pane (24 to 224).
+      const clear = (
+        marks = [rect(24, 35), rect(210, 221)],
+        candles: typeof marks = [],
+        shown = buckets,
+      ) => {
+        const style = { guideColor: '#111111', side: 'left' as const };
+        const map = createMap(shown, { ...style, cumulative });
+        const cornerControl = { top: 260, bottom: 290 };
+        const { scene } = buildScene([map], undefined, { cornerControl });
+        clearTradingViewNativeLiquidationMapTotals({
+          getCandles: () => candles,
+          marks,
+          totals: scene.plotTotals,
+        });
+        return scene.plotTotals?.map((total) => total.rect.y);
+      };
+      expect(clear([], [rect(20, 90)])).toEqual([206, 27]);
+      expect(clear()).toEqual([192, 38]);
+      // Past the candles too, each of which starts where the last one ends.
+      const candles = [rect(20, 60), rect(58, 90), rect(180, 220)];
+      expect(clear(undefined, candles)).toEqual([162, 93]);
+      // Under the candles without room, in the pane, not past the other total.
+      const marks = [rect(24, 35)];
+      expect(clear(marks, [rect(20, 200)])).toEqual([206, 38]);
+      expect(clear(marks, [rect(20, 230)], buckets.slice(0, 2))).toEqual([38]);
+      expect(clear([rect(24, 200)])).toEqual([206, 27]);
+    });
 
     it('leaves out ranges already traded through', () => {
       const { scene } = buildScene([
