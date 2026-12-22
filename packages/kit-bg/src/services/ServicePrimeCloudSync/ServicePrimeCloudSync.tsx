@@ -4534,9 +4534,17 @@ class ServicePrimeCloudSync extends ServiceBase {
           remainingAccountById.set(row.id, row);
         }
       }
-      const staleEntries = entries.filter(
-        ([id]) => !remainingAccountById.has(id),
-      );
+      const staleEntries = entries.filter(([id, issue]) => {
+        const row = remainingAccountById.get(id);
+        if (!row) return true;
+        return (
+          issue === 'needsUpdate' &&
+          Boolean(row.localSceneUpdated) &&
+          Boolean(
+            row.rawKey?.startsWith(WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX),
+          )
+        );
+      });
       const attemptedPrunedNeedsUpdate = staleEntries.filter(
         ([, v]) => v === 'needsUpdate',
       ).length;

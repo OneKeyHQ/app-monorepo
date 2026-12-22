@@ -18,6 +18,7 @@ import {
 import { isPreparedAccountDeletion } from './publicAccountSnapshotWriteGuard';
 import ServicePrimeCloudSync from './ServicePrimeCloudSync';
 import {
+  WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX,
   buildWalletAccountsV4AccountKeyFromAccount,
   buildWalletAccountsV4Record,
   coalesceWalletAccountsV4Items,
@@ -831,11 +832,23 @@ describe('wallet-accounts-v4 integration', () => {
       localSceneUpdated: false,
       isDeleted: false,
     } as unknown as IDBCloudSyncItem;
+    const appliedLocalV4Row = {
+      id: 'applied-local-v4-key',
+      dataType: EPrimeCloudSyncDataType.Account,
+      rawKey: `${WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX}hd:local-applied`,
+      data: 'cipher-local-v4',
+      rawData: '',
+      dataTime: 2500,
+      pwdHash,
+      serverUploaded: false,
+      localSceneUpdated: true,
+      isDeleted: false,
+    } as unknown as IDBCloudSyncItem;
     const atomSpy = jest
       .spyOn(primeCloudSyncPersistAtom, 'get')
       .mockResolvedValue({
         publicAccountSnapshotStatus: {
-          needsUpdate: 2,
+          needsUpdate: 3,
           pending: 2,
           conflicts: 0,
           rejected: 0,
@@ -851,6 +864,7 @@ describe('wallet-accounts-v4 integration', () => {
           issues: {
             [unownedStaleRow.id]: 'needsUpdate',
             'already-removed-orphan-id': 'needsUpdate',
+            [appliedLocalV4Row.id]: 'needsUpdate',
             [liveOwnedRow.id]: 'pending',
             [foreignHandoffRow.id]: 'pending',
           },
@@ -880,10 +894,15 @@ describe('wallet-accounts-v4 integration', () => {
         },
       },
       getAllLocalSyncItems: jest.fn(async () => ({
-        items: [unownedStaleRow, liveOwnedRow, foreignHandoffRow],
+        items: [
+          unownedStaleRow,
+          liveOwnedRow,
+          foreignHandoffRow,
+          appliedLocalV4Row,
+        ],
       })),
       collectKnownLocalAccountSyncKeys: jest.fn(
-        async () => new Set<string>([liveOwnedRow.id]),
+        async () => new Set<string>([liveOwnedRow.id, appliedLocalV4Row.id]),
       ),
       publishPublicAccountSnapshotStatus,
     };
@@ -912,11 +931,12 @@ describe('wallet-accounts-v4 integration', () => {
         updates: expect.arrayContaining([
           { id: unownedStaleRow.id },
           { id: 'already-removed-orphan-id' },
+          { id: appliedLocalV4Row.id },
         ]),
       });
       const updatesArg =
         publishPublicAccountSnapshotStatus.mock.calls[0]?.[0]?.updates;
-      expect(updatesArg).toHaveLength(2);
+      expect(updatesArg).toHaveLength(3);
     } finally {
       atomSpy.mockRestore();
       getIssuesSpy.mockRestore();
