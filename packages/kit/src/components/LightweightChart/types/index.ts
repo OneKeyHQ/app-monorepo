@@ -26,7 +26,12 @@ export type ILightweightChartReferenceLineStyle =
   | 'large-dashed'
   | 'sparse-dotted';
 
-export type IChartZoneLabel = { top: number; bottom: number };
+export type IChartZoneLabel = {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+};
 
 export interface ILightweightChartPriceZone {
   price: number;
@@ -296,7 +301,7 @@ export interface ILightweightChartProps {
     time?: number;
     price?: number;
     secondaryPrice?: number;
-    zoneLabel?: IChartZoneLabel;
+    zoneLabels?: IChartZoneLabel[];
     x?: number;
     y?: number;
   }) => void;
