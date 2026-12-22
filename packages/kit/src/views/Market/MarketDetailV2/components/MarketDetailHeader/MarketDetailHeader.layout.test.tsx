@@ -54,7 +54,12 @@ const mockShareButton = jest.fn(
   (_props: ComponentProps<typeof ShareButton>) => undefined,
 );
 const mockShareText = jest.fn();
+const mockToken = jest.fn(
+  (_props: { tokenImageUri?: string; tokenImageUris?: string[] }) => undefined,
+);
 let mockTokenAddress: string | undefined;
+let mockTokenLogoUrl: string | undefined;
+let mockTokenLogoUrls: string[] | undefined;
 let mockIsNative = true;
 let mockStockId: string | undefined;
 let mockNetworkId = 'evm--1';
@@ -225,7 +230,10 @@ jest.mock('@onekeyhq/kit/src/components/TabPageHeader', () => ({
   TabPageHeader: () => <div data-testid="global-header" />,
 }));
 jest.mock('@onekeyhq/kit/src/components/Token', () => ({
-  Token: () => null,
+  Token: (props: { tokenImageUri?: string; tokenImageUris?: string[] }) => {
+    mockToken(props);
+    return null;
+  },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
@@ -282,7 +290,15 @@ jest.mock('../../hooks/useMarketDetailDisplayData', () => ({
     tokenAddress: mockTokenAddress,
     isNative: mockIsNative,
     isStockToken: Boolean(mockStockId),
-    tokenDetail: { symbol: 'ETH', name: 'Ethereum', address: mockTokenAddress },
+    tokenDetail: {
+      symbol: 'ETH',
+      name: 'Ethereum',
+      address: mockTokenAddress,
+      networkId: mockNetworkId,
+      isNative: mockIsNative,
+      logoUrl: mockTokenLogoUrl,
+      logoUrls: mockTokenLogoUrls,
+    },
   }),
 }));
 jest.mock('../../hooks/useMarketDetailWatchlistIdentity', () => ({
@@ -330,6 +346,8 @@ describe('Market detail global navigation', () => {
     mockIsOverlayPage = false;
     mockIsFocused = true;
     mockTokenAddress = undefined;
+    mockTokenLogoUrl = undefined;
+    mockTokenLogoUrls = undefined;
     mockIsNative = true;
     mockStockId = undefined;
     mockNetworkId = 'evm--1';
@@ -776,5 +794,59 @@ describe('Market detail global navigation', () => {
     render(<MarketDetailHeader marketTokenCategory="top_coins" />);
     expect(screen.getByTestId('compact-header')).toBeTruthy();
     expect(screen.queryByTestId('global-header')).toBeNull();
+  });
+
+  it('merges matching routeTokenPreview logo fallbacks behind stableLogoUrls without leaking other tokens', () => {
+    mockWidth = 767;
+    mockIsNative = false;
+    mockNetworkId = 'evm--4663';
+    mockTokenAddress = '0x06e64ed98daf37bf1c552baa77cecbcfe6c90d41';
+    mockTokenLogoUrl = 'https://broken.example.com/detail.png';
+    mockTokenLogoUrls = ['https://broken.example.com/detail.png'];
+
+    const view = render(
+      <MarketDetailHeader
+        routeTokenPreview={{
+          address: mockTokenAddress,
+          networkId: mockNetworkId,
+          name: 'butthole',
+          symbol: 'butthole',
+          decimals: 18,
+          tokenImageUri: 'https://working.example.com/list.png',
+          selectedAt: 1,
+        }}
+      />,
+    );
+
+    expect(mockToken).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tokenImageUri: 'https://broken.example.com/detail.png',
+        tokenImageUris: [
+          'https://broken.example.com/detail.png',
+          'https://working.example.com/list.png',
+        ],
+      }),
+    );
+
+    view.rerender(
+      <MarketDetailHeader
+        routeTokenPreview={{
+          address: '0xother',
+          networkId: mockNetworkId,
+          name: 'Other',
+          symbol: 'OTHER',
+          decimals: 18,
+          tokenImageUri: 'https://other.example.com/list.png',
+          selectedAt: 2,
+        }}
+      />,
+    );
+
+    expect(mockToken).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tokenImageUri: 'https://broken.example.com/detail.png',
+        tokenImageUris: ['https://broken.example.com/detail.png'],
+      }),
+    );
   });
 });

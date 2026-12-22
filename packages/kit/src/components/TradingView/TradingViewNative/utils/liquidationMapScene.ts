@@ -81,7 +81,7 @@ interface ILiquidationMapColumn {
   direction: 1 | -1;
   left: number;
   width: number;
-  target: 'axis' | 'plot' | 'overlay';
+  target: 'axis' | 'plot' | 'overlay' | 'strip';
   // A rail covers what is under it and shows its inner edge.
   isRail: boolean;
   // Where the side totals sit, at the docked edge of the plot or rail.
@@ -107,6 +107,8 @@ export interface ITradingViewNativeLiquidationMapScene {
   plotCommands: ITradingViewNativeChartSceneCommand[];
   /** Drawn last, over everything else. */
   overlayCommands: ITradingViewNativeChartSceneCommand[];
+  /** A rail on the left, which ends where the plot starts. */
+  stripCommands?: ITradingViewNativeChartSceneCommand[];
   /**
    * What `overlayCommands` cover, a rail's strip: a line or a label under it
    * cannot be seen, so it takes no press there.
@@ -270,14 +272,14 @@ function getColumn({
       side === 'right' && canvasWidth - priceAxisX >= railWidth
         ? canvasWidth
         : plotRight;
-    const left = side === 'left' ? plotLeft : right - railWidth;
+    const left = (side === 'left' ? plotLeft : right) - railWidth;
     return {
       direction: side === 'left' ? 1 : -1,
       edgeX: side === 'left' ? left : left + railWidth,
       isRail: true,
       labelEdgeX: side === 'left' ? left : left + railWidth,
       left,
-      target: 'overlay',
+      target: side === 'left' ? 'strip' : 'overlay',
       width: railWidth,
     };
   }
@@ -438,6 +440,9 @@ export function getTradingViewNativeLiquidationMapScene({
         commands = scene.axisCommands;
       } else if (column.target === 'overlay') {
         commands = scene.overlayCommands;
+      } else if (column.target === 'strip') {
+        commands = [];
+        scene.stripCommands = commands;
       }
       const paintIdPrefix = `liquidationMap:${map.id}`;
 
