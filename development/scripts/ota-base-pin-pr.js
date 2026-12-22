@@ -7,7 +7,12 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
-const { checkApprovalStillCurrent } = require('./archive-ota-base-bundle');
+const {
+  checkApprovalStillCurrent,
+  validateDesktopReleaseApprovalRecord,
+  validateMobileReleaseApprovalRecord,
+  verifyReleaseApprovalProvenance,
+} = require('./archive-ota-base-bundle');
 const {
   OCI_REGISTRY,
   OCI_REPOSITORY,
@@ -414,6 +419,207 @@ function syncPinnedManifestPr({
     platform: validated.platform,
   });
 
+  const requireBaseRef = () => {
+    const ref = gh.getBranchRef(expectedRepo, normalizedBase);
+    if (!ref.exists) {
+      throw new Error(
+        `Base branch "${normalizedBase}" not found in ${expectedRepo}`,
+      );
+    }
+    return ref;
+  };
+
+  // 1. Snapshot base branch `x` once; any mid-flight move of `x` aborts before writes.
+  const baseRef = requireBaseRef();
+  const baseFile = gh.getFileAtRef(expectedRepo, recordPath, baseRef.sha);
+  let verifiedCanonicalOverride = null;
+
+  const verifyCanonicalApprovalAtBase = () => {
+    const canonicalCheck = checkApprovalStillCurrent({
+      ...expectedApprovalCheck,
+      ref: canonicalBaseRef,
+      checkCanonicalBase: false,
+    });
+    if (
+      !canonicalCheck.current ||
+      !canonicalCheck.latestApproval ||
+      !canonicalCheck.branchHeadSha
+    ) {
+      return null;
+    }
+    if (canonicalCheck.branchHeadSha !== baseRef.sha) {
+      throw new Error(
+        `Base branch "${normalizedBase}" moved (${baseRef.sha} -> ${canonicalCheck.branchHeadSha}) during canonical approval verification; aborting reconciliation.`,
+      );
+    }
+    const validApproval =
+      validated.platform === 'desktop'
+        ? validateDesktopReleaseApprovalRecord(canonicalCheck.latestApproval, {
+            appVersion: validated.appVersion,
+            runId: expectedRunId,
+            sourceCommit: validated.sourceCommit,
+            buildNumber: validated.buildNumber || '',
+          })
+        : validateMobileReleaseApprovalRecord(canonicalCheck.latestApproval, {
+            platform: validated.platform,
+            appVersion: validated.appVersion,
+            buildId: validated.buildId,
+            sourceCommit: validated.sourceCommit,
+            buildNumber: validated.buildNumber || '',
+            expectedProject: validated.project || '',
+          });
+    const approvedPkgSha =
+      validApproval.packageSha256 || validApproval.rendererPackageSha256 || '';
+    if (approvedPkgSha && approvedPkgSha !== validated.packageSha256) {
+      throw new Error(
+        `Canonical approval package SHA-256 mismatch: expected "${validated.packageSha256}", got "${approvedPkgSha}"`,
+      );
+    }
+    const codeownersFile = gh.getFileAtRef(
+      expectedRepo,
+      '.github/CODEOWNERS',
+      canonicalCheck.branchHeadSha,
+    );
+    if (!codeownersFile.exists || !codeownersFile.content.trim()) {
+      throw new Error(
+        `Missing .github/CODEOWNERS at canonical ${canonicalBaseRef} revision ${canonicalCheck.branchHeadSha}; refusing cross-ref override`,
+      );
+    }
+    const provenance = verifyReleaseApprovalProvenance({
+      repo: expectedRepo,
+      ref: canonicalBaseRef,
+      headSha: canonicalCheck.branchHeadSha,
+      sourceCommit: validated.sourceCommit,
+      approvalRecordPath: resolvedApprovalPath,
+      approvalRecord: canonicalCheck.latestApproval,
+      codeownersContent: codeownersFile.content,
+      execFileSyncImpl,
+    });
+    return {
+      branchHeadSha: canonicalCheck.branchHeadSha,
+      approvalCommitSha: provenance.approvalCommitSha,
+    };
+  };
+
+  const assertBaseAndCanonicalUnchanged = (actionLabel) => {
+    const liveBaseRef = requireBaseRef();
+    if (liveBaseRef.sha !== baseRef.sha) {
+      throw new Error(
+        `Base branch "${normalizedBase}" moved (${baseRef.sha} -> ${liveBaseRef.sha}) before ${actionLabel}; aborting reconciliation so existing managed branches and PRs remain untouched.`,
+      );
+    }
+    if (!verifiedCanonicalOverride) return;
+    const latest = checkApprovalStillCurrent({
+      ...expectedApprovalCheck,
+      ref: canonicalBaseRef,
+      checkCanonicalBase: false,
+    });
+    if (
+      !latest.current ||
+      latest.branchHeadSha !== verifiedCanonicalOverride.branchHeadSha
+    ) {
+      throw new Error(
+        `Canonical ${canonicalBaseRef} approval revision changed before ${actionLabel} (${verifiedCanonicalOverride.branchHeadSha} -> ${latest.branchHeadSha || 'unverified'}; ${latest.reason || 'changed'}); aborting reconciliation so existing managed PRs remain untouched.`,
+      );
+    }
+  };
+
+  const assertPrHeadUnchanged = (targetPr, expectedHeadSha) => {
+    const liveHeadBranch = String(targetPr?.head?.ref || '');
+    const liveHeadRef = liveHeadBranch
+      ? gh.getBranchRef(expectedRepo, liveHeadBranch)
+      : { exists: false, sha: '' };
+    if (!liveHeadRef.exists || liveHeadRef.sha !== expectedHeadSha) {
+      throw new Error(
+        `Open PR #${targetPr.number} ("${liveHeadBranch}") changed head SHA (${expectedHeadSha} -> ${liveHeadRef.sha || 'missing'}) before automated closure; refusing to close PR so concurrent or human commits are preserved.`,
+      );
+    }
+  };
+
+  const inspectManagedBranch = (headSha, currentBaseFile) => {
+    const compare = gh.api(
+      `repos/${expectedRepo}/compare/${encodeURIComponent(normalizedBase)}...${headSha}`,
+      {
+        jq: '{status: .status, total_commits: .total_commits, merge_base_sha: .merge_base_commit.sha, files: [.files[].filename], commitMessages: [.commits[].commit.message]}',
+      },
+    );
+    const files = Array.isArray(compare?.files) ? compare.files : [];
+    const commitMessages = Array.isArray(compare?.commitMessages)
+      ? compare.commitMessages
+      : [];
+    const isEmptyAncestor =
+      files.length === 0 &&
+      Number(compare?.total_commits ?? 0) === 0 &&
+      (compare?.status === 'behind' || compare?.status === 'identical');
+    const mergeBaseSha = String(compare?.merge_base_sha || '')
+      .trim()
+      .toLowerCase();
+    let baseManifestChanged = false;
+    if (!isEmptyAncestor && compare?.status === 'diverged') {
+      const mergeBaseFile =
+        COMMIT_SHA_RE.test(mergeBaseSha) &&
+        gh.getFileAtRef(expectedRepo, recordPath, mergeBaseSha);
+      baseManifestChanged = Boolean(
+        mergeBaseFile
+          ? mergeBaseFile.exists !== Boolean(currentBaseFile?.exists) ||
+              (mergeBaseFile.exists &&
+                mergeBaseFile.content !== currentBaseFile.content)
+          : currentBaseFile?.exists,
+      );
+    }
+    return {
+      status: String(compare?.status || ''),
+      files,
+      commitMessages,
+      isSingleTargetFile: files.length === 1 && files[0] === recordPath,
+      isEmptyAncestor,
+      allCommitsManaged:
+        commitMessages.length > 0 &&
+        commitMessages.every((msg) =>
+          String(msg || '')
+            .trim()
+            .startsWith(managedPrefix),
+        ),
+      baseManifestChanged,
+    };
+  };
+
+  const assertBranchManagedOnly = (branchName, branchInfo) => {
+    if (
+      (!branchInfo.isSingleTargetFile && !branchInfo.isEmptyAncestor) ||
+      (!branchInfo.isEmptyAncestor && !branchInfo.allCommitsManaged)
+    ) {
+      throw new Error(
+        `Refusing to update existing branch "${branchName}": branch contains non-automated or out-of-scope changes (files=[${branchInfo.files.join(', ')}], commits=${branchInfo.commitMessages.length}). Preserve or delete "${branchName}" manually before retrying.`,
+      );
+    }
+  };
+
+  const closeManagedPr = (
+    targetPr,
+    expectedHeadSha,
+    noticeTitle,
+    noticeDetail,
+  ) => {
+    assertBaseAndCanonicalUnchanged(`closing obsolete PR #${targetPr.number}`);
+    assertPrHeadUnchanged(targetPr, expectedHeadSha);
+    const closureNotice = [
+      '> [!WARNING]',
+      `> **Closed automatically (${noticeTitle})**: ${noticeDetail}${workflowRunUrl ? ` (${workflowRunUrl})` : ''}.`,
+      '',
+    ].join('\n');
+    const existingBody = String(targetPr.body || '');
+    const closedBody = existingBody.startsWith(
+      '> [!WARNING]\n> **Closed automatically',
+    )
+      ? existingBody
+      : `${closureNotice}${existingBody}`;
+    gh.api(`repos/${expectedRepo}/pulls/${targetPr.number}`, {
+      method: 'PATCH',
+      body: { state: 'closed', body: closedBody },
+    });
+  };
+
   const assertNoCrossRefPrConflict = (targetPr) => {
     if (!targetPr || !resolvedApprovalRef) return;
     const prApprovalRef = extractApprovalRefFromPrBody(targetPr.body);
@@ -427,23 +633,14 @@ function syncPinnedManifestPr({
         checkCanonicalBase: false,
       });
     } catch (error) {
-      if (isGhNotFoundError(error)) {
-        // Originating release branch no longer exists -> no active conflict.
-        return;
-      }
+      if (isGhNotFoundError(error)) return;
       throw error;
     }
     if (!originCheck.current && !originCheck.deleted) {
-      // If the conflicting PR is bound to a release/* branch, resolve via a fresh
-      // live check on canonical `x` (covering both `x` and matching `release/*`
-      // callers while blocking mid-flight switches and missing-`x` conflicts).
       if (/^refs\/heads\/release\/.+$/.test(prApprovalRef)) {
-        const canonicalCheck = checkApprovalStillCurrent({
-          ...expectedApprovalCheck,
-          ref: canonicalBaseRef,
-          checkCanonicalBase: false,
-        });
-        if (canonicalCheck.current) {
+        const verified = verifyCanonicalApprovalAtBase();
+        if (verified) {
+          verifiedCanonicalOverride = verified;
           return;
         }
       }
@@ -467,47 +664,18 @@ function syncPinnedManifestPr({
           `Base branch "${normalizedBase}" already pins ${validated.buildId} (${validated.manifestDigest}), but open PR #${stalePr.number} ("${staleHeadBranch}") could not be verified for automated closure. Inspect and close PR #${stalePr.number} manually.`,
         );
       }
-      const staleCompare = gh.api(
-        `repos/${expectedRepo}/compare/${encodeURIComponent(normalizedBase)}...${staleHeadRef.sha}`,
-        {
-          jq: '{status: .status, total_commits: .total_commits, files: [.files[].filename], commitMessages: [.commits[].commit.message]}',
-        },
-      );
-      const staleFiles = Array.isArray(staleCompare?.files)
-        ? staleCompare.files
-        : [];
-      const staleMessages = Array.isArray(staleCompare?.commitMessages)
-        ? staleCompare.commitMessages
-        : [];
-      const staleIsManagedSingleFile =
-        staleFiles.length === 1 &&
-        staleFiles[0] === recordPath &&
-        staleMessages.length > 0 &&
-        staleMessages.every((msg) =>
-          String(msg || '')
-            .trim()
-            .startsWith(managedPrefix),
-        );
-      if (!staleIsManagedSingleFile) {
+      const staleInfo = inspectManagedBranch(staleHeadRef.sha, null);
+      if (!staleInfo.isSingleTargetFile || !staleInfo.allCommitsManaged) {
         throw new Error(
-          `Base branch "${normalizedBase}" already pins ${validated.buildId} (${validated.manifestDigest}), but open PR #${stalePr.number} ("${staleHeadBranch}") contains non-automated or out-of-scope changes (files=[${staleFiles.join(', ')}], commits=${staleMessages.length}). Inspect and close PR #${stalePr.number} manually.`,
+          `Base branch "${normalizedBase}" already pins ${validated.buildId} (${validated.manifestDigest}), but open PR #${stalePr.number} ("${staleHeadBranch}") contains non-automated or out-of-scope changes (files=[${staleInfo.files.join(', ')}], commits=${staleInfo.commitMessages.length}). Inspect and close PR #${stalePr.number} manually.`,
         );
       }
-      const closureNotice = [
-        '> [!WARNING]',
-        `> **Closed automatically (obsolete replacement PR)**: live release approval returned to build \`${validated.buildId}\` (\`${validated.manifestDigest}\`), which is already pinned on \`${normalizedBase}\`${workflowRunUrl ? ` (${workflowRunUrl})` : ''}.`,
-        '',
-      ].join('\n');
-      const existingBody = String(stalePr.body || '');
-      const closedBody = existingBody.startsWith(
-        '> [!WARNING]\n> **Closed automatically',
-      )
-        ? existingBody
-        : `${closureNotice}${existingBody}`;
-      gh.api(`repos/${expectedRepo}/pulls/${stalePr.number}`, {
-        method: 'PATCH',
-        body: { state: 'closed', body: closedBody },
-      });
+      closeManagedPr(
+        stalePr,
+        staleHeadRef.sha,
+        'obsolete replacement PR',
+        `live release approval returned to build \`${validated.buildId}\` (\`${validated.manifestDigest}\`), which is already pinned on \`${normalizedBase}\``,
+      );
       closedObsoletePrNumbers.push(stalePr.number);
       closedObsoletePrUrls.push(String(stalePr.html_url || ''));
     }
@@ -525,9 +693,6 @@ function syncPinnedManifestPr({
     };
   };
 
-  // 1. Inspect base branch `x` and any open managed PR(s) for this target
-  //    (including replacement -8hex branches created after a prior squash-merge).
-  const baseFile = gh.getFileAtRef(expectedRepo, recordPath, normalizedBase);
   const openTargetPrs = gh.listOpenPrsForPrefix(
     expectedRepo,
     defaultHeadBranch,
@@ -537,38 +702,101 @@ function syncPinnedManifestPr({
     return reconcileAlreadyPinnedOnBase(openTargetPrs);
   }
 
-  // 2. Inspect the selected open PR (if any) and its head branch.
-  const existingPr = openTargetPrs[0] || null;
-  if (existingPr?.head?.ref) {
-    headBranch = String(existingPr.head.ref);
+  // 2. Inspect open PRs: prefer a non-conflicting PR, and mark any managed PR
+  //    whose base manifest diverged on `x` for clean replacement without force-push.
+  let existingPr = null;
+  let existingHead = { exists: false, sha: '' };
+  let existingHeadInfo = null;
+  const conflictedPrsToClose = [];
+  const conflictedBranches = new Set();
+
+  for (const pr of openTargetPrs) {
+    const prHeadBranch = String(pr?.head?.ref || '');
+    const prHeadRef = prHeadBranch
+      ? gh.getBranchRef(expectedRepo, prHeadBranch)
+      : { exists: false, sha: '' };
+    const prHeadInfo = prHeadRef.exists
+      ? inspectManagedBranch(prHeadRef.sha, baseFile)
+      : null;
+    if (prHeadInfo?.baseManifestChanged) {
+      assertNoCrossRefPrConflict(pr);
+      assertBranchManagedOnly(prHeadBranch, prHeadInfo);
+      conflictedPrsToClose.push({ pr, headSha: prHeadRef.sha });
+      conflictedBranches.add(prHeadBranch);
+    } else if (!existingPr) {
+      existingPr = pr;
+      headBranch = prHeadBranch || headBranch;
+      existingHead = prHeadRef;
+      existingHeadInfo = prHeadInfo;
+    }
   }
-  let existingHead = gh.getBranchRef(expectedRepo, headBranch);
+
+  if (!existingPr && conflictedPrsToClose.length === 0) {
+    existingHead = gh.getBranchRef(expectedRepo, headBranch);
+    existingHeadInfo = existingHead.exists
+      ? inspectManagedBranch(existingHead.sha, baseFile)
+      : null;
+  }
+
+  const finalizePrResult = (result) => {
+    if (conflictedPrsToClose.length === 0) return result;
+    const closed = conflictedPrsToClose.map(({ pr: oldPr, headSha }) => {
+      closeManagedPr(
+        oldPr,
+        headSha,
+        'superseded conflicted pin PR',
+        `base branch \`${normalizedBase}\` updated \`${recordPath}\`; replaced by clean PR #${result.prNumber} (${result.prUrl}) for build \`${validated.buildId}\` (\`${validated.manifestDigest}\`)`,
+      );
+      return oldPr;
+    });
+    return {
+      ...result,
+      closedSupersededPrNumbers: closed.map((p) => p.number),
+      closedSupersededPrUrls: closed.map((p) => String(p.html_url || '')),
+    };
+  };
 
   const ensureOpenPr = (commitSha, mutatedBranch) => {
-    if (existingPr) {
-      const needsMetadataUpdate =
-        mutatedBranch ||
-        existingPr.title !== title ||
-        String(existingPr.body || '') !== body;
-      if (needsMetadataUpdate) {
-        gh.api(`repos/${expectedRepo}/pulls/${existingPr.number}`, {
-          method: 'PATCH',
-          body: { title, body },
-        });
-      }
-      return {
-        status: mutatedBranch ? 'pr_updated' : 'pr_already_up_to_date',
+    const buildResult = (status, pr) =>
+      finalizePrResult({
+        status,
         baseBranch: normalizedBase,
         headBranch,
         recordPath,
         manifestDigest: validated.manifestDigest,
         commitSha,
-        prNumber: existingPr.number,
-        prUrl: String(existingPr.html_url || ''),
-      };
+        prNumber: pr?.number ?? null,
+        prUrl: String(pr?.html_url || ''),
+      });
+    const updatePrMetadata = (pr) => {
+      assertBaseAndCanonicalUnchanged(`updating PR #${pr.number}`);
+      gh.api(`repos/${expectedRepo}/pulls/${pr.number}`, {
+        method: 'PATCH',
+        body: { title, body },
+      });
+    };
+
+    if (existingPr) {
+      if (
+        mutatedBranch ||
+        existingPr.title !== title ||
+        String(existingPr.body || '') !== body
+      ) {
+        updatePrMetadata(existingPr);
+      }
+      return buildResult(
+        mutatedBranch ? 'pr_updated' : 'pr_already_up_to_date',
+        existingPr,
+      );
     }
 
     try {
+      assertBaseAndCanonicalUnchanged(
+        `creating OTA base pin PR on "${headBranch}"`,
+      );
+      conflictedPrsToClose.forEach(({ pr, headSha }) =>
+        assertPrHeadUnchanged(pr, headSha),
+      );
       const created = gh.api(`repos/${expectedRepo}/pulls`, {
         method: 'POST',
         body: {
@@ -579,34 +807,13 @@ function syncPinnedManifestPr({
           maintainer_can_modify: true,
         },
       });
-      return {
-        status: 'pr_created',
-        baseBranch: normalizedBase,
-        headBranch,
-        recordPath,
-        manifestDigest: validated.manifestDigest,
-        commitSha,
-        prNumber: created?.number ?? null,
-        prUrl: String(created?.html_url || ''),
-      };
+      return buildResult('pr_created', created);
     } catch (error) {
       if (isGhAlreadyExistsError(error)) {
         const raced = gh.listOpenPrs(expectedRepo, headBranch, normalizedBase);
         if (raced[0]) {
-          gh.api(`repos/${expectedRepo}/pulls/${raced[0].number}`, {
-            method: 'PATCH',
-            body: { title, body },
-          });
-          return {
-            status: 'pr_updated',
-            baseBranch: normalizedBase,
-            headBranch,
-            recordPath,
-            manifestDigest: validated.manifestDigest,
-            commitSha,
-            prNumber: raced[0].number,
-            prUrl: String(raced[0].html_url || ''),
-          };
+          updatePrMetadata(raced[0]);
+          return buildResult('pr_updated', raced[0]);
         }
       }
       throw new Error(
@@ -617,33 +824,9 @@ function syncPinnedManifestPr({
   };
 
   let existingIsEmptyAncestor = false;
-  if (existingHead.exists) {
-    const headCompare = gh.api(
-      `repos/${expectedRepo}/compare/${encodeURIComponent(normalizedBase)}...${existingHead.sha}`,
-      {
-        jq: '{status: .status, total_commits: .total_commits, files: [.files[].filename], commitMessages: [.commits[].commit.message]}',
-      },
-    );
-    const changedFiles = Array.isArray(headCompare?.files)
-      ? headCompare.files
-      : [];
-    const commitMessages = Array.isArray(headCompare?.commitMessages)
-      ? headCompare.commitMessages
-      : [];
-    const isSingleTargetFile =
-      changedFiles.length === 1 && changedFiles[0] === recordPath;
-    existingIsEmptyAncestor =
-      changedFiles.length === 0 &&
-      Number(headCompare?.total_commits ?? 0) === 0 &&
-      (headCompare?.status === 'behind' || headCompare?.status === 'identical');
-    const allCommitsManaged =
-      commitMessages.length > 0 &&
-      commitMessages.every((msg) =>
-        String(msg || '')
-          .trim()
-          .startsWith(managedPrefix),
-      );
-
+  let needsReplacementBranch = conflictedPrsToClose.length > 0 && !existingPr;
+  if (existingHead.exists && existingHeadInfo) {
+    existingIsEmptyAncestor = existingHeadInfo.isEmptyAncestor;
     const headFile = gh.getFileAtRef(
       expectedRepo,
       recordPath,
@@ -652,118 +835,88 @@ function syncPinnedManifestPr({
     if (
       headFile.exists &&
       headFile.content === recordContent &&
-      isSingleTargetFile &&
-      allCommitsManaged &&
-      (!baseFile.exists || existingPr || headCompare?.status === 'ahead')
+      existingHeadInfo.isSingleTargetFile &&
+      existingHeadInfo.allCommitsManaged &&
+      !existingHeadInfo.baseManifestChanged &&
+      (!baseFile.exists || existingPr || existingHeadInfo.status === 'ahead')
     ) {
-      // Branch already has the exact target record and touches ONLY recordPath.
-      // Avoid pushing a new commit so any in-progress human CODEOWNERS review is preserved,
-      // and allow retries to open a PR when a prior run created the branch ahead of `x`
-      // before failing to open the PR.
+      assertNoCrossRefPrConflict(existingPr);
       return ensureOpenPr(existingHead.sha, false);
     }
 
-    // Before mutating an existing open PR for a different build, ensure another
-    // protected branch does not still hold an active conflicting approval.
     assertNoCrossRefPrConflict(existingPr);
+    assertBranchManagedOnly(headBranch, existingHeadInfo);
 
-    // Never overwrite an existing branch unless we verify it is exclusively
-    // managed by this automation and touches no files outside recordPath.
-    if (
-      (!isSingleTargetFile && !existingIsEmptyAncestor) ||
-      (!existingIsEmptyAncestor && !allCommitsManaged)
-    ) {
-      throw new Error(
-        `Refusing to update existing branch "${headBranch}": branch contains non-automated or out-of-scope changes (files=[${changedFiles.join(', ')}], commits=${commitMessages.length}). Preserve or delete "${headBranch}" manually before retrying.`,
-      );
-    }
-
-    // After a prior pin PR is squash-merged into `x` and its branch is retained,
-    // `headBranch` is diverged from `x` while `x` already carries `recordPath`.
-    // Parenting a replacement on that stale branch causes an add/add merge conflict.
-    // Instead, leave the retained branch untouched and open the replacement PR from
-    // a fresh branch based directly on current `x`.
     if (
       !existingPr &&
       !existingIsEmptyAncestor &&
-      baseFile.exists &&
-      headCompare?.status === 'diverged'
+      (existingHeadInfo.baseManifestChanged ||
+        (baseFile.exists && existingHeadInfo.status === 'diverged'))
     ) {
-      const shortDigestHex = validated.manifestDigest
-        .slice('sha256:'.length, 'sha256:'.length + 8)
-        .toLowerCase();
-      headBranch = `${defaultHeadBranch}-${shortDigestHex}`;
-      existingHead = gh.getBranchRef(expectedRepo, headBranch);
-      if (existingHead.exists) {
-        const replacementCompare = gh.api(
-          `repos/${expectedRepo}/compare/${encodeURIComponent(normalizedBase)}...${existingHead.sha}`,
-          {
-            jq: '{status: .status, total_commits: .total_commits, files: [.files[].filename], commitMessages: [.commits[].commit.message]}',
-          },
-        );
-        const repFiles = Array.isArray(replacementCompare?.files)
-          ? replacementCompare.files
-          : [];
-        const repMessages = Array.isArray(replacementCompare?.commitMessages)
-          ? replacementCompare.commitMessages
-          : [];
-        const repSingle = repFiles.length === 1 && repFiles[0] === recordPath;
-        const repManaged =
-          repMessages.length > 0 &&
-          repMessages.every((msg) =>
-            String(msg || '')
-              .trim()
-              .startsWith(managedPrefix),
-          );
-        const repFile = gh.getFileAtRef(
+      needsReplacementBranch = true;
+    }
+  }
+
+  if (needsReplacementBranch) {
+    const shortHex = (seed) =>
+      crypto.createHash('sha256').update(seed).digest('hex').slice(0, 8);
+    const candidateBranches = [
+      ...new Set([
+        `${defaultHeadBranch}-${validated.manifestDigest.slice(7, 15).toLowerCase()}`,
+        `${defaultHeadBranch}-${shortHex(`${validated.manifestDigest}:${baseFile.sha || 'none'}`)}`,
+        `${defaultHeadBranch}-${shortHex(`${validated.manifestDigest}:${baseRef.sha}`)}`,
+      ]),
+    ].filter((name) => !conflictedBranches.has(name));
+
+    let selected = false;
+    for (const candidate of candidateBranches) {
+      const candidateRef = gh.getBranchRef(expectedRepo, candidate);
+      if (!candidateRef.exists) {
+        headBranch = candidate;
+        existingHead = candidateRef;
+        existingIsEmptyAncestor = false;
+        selected = true;
+        break;
+      }
+      const candidateInfo = inspectManagedBranch(candidateRef.sha, baseFile);
+      assertBranchManagedOnly(candidate, candidateInfo);
+      if (!candidateInfo.baseManifestChanged) {
+        headBranch = candidate;
+        existingHead = candidateRef;
+        existingIsEmptyAncestor = candidateInfo.isEmptyAncestor;
+        const candidateFile = gh.getFileAtRef(
           expectedRepo,
           recordPath,
-          existingHead.sha,
+          candidateRef.sha,
         );
         if (
-          repFile.exists &&
-          repFile.content === recordContent &&
-          repSingle &&
-          repManaged
+          candidateFile.exists &&
+          candidateFile.content === recordContent &&
+          candidateInfo.isSingleTargetFile &&
+          candidateInfo.allCommitsManaged
         ) {
-          return ensureOpenPr(existingHead.sha, false);
+          return ensureOpenPr(candidateRef.sha, false);
         }
-        if (!repSingle || !repManaged) {
-          throw new Error(
-            `Refusing to update existing replacement branch "${headBranch}": branch contains non-automated or out-of-scope changes.`,
-          );
-        }
+        selected = true;
+        break;
       }
+    }
+    if (!selected) {
+      throw new Error(
+        `Unable to allocate a clean replacement branch for ${recordPath} against "${normalizedBase}" without force-pushing.`,
+      );
     }
   }
 
   // 3. Build a clean, GitHub-signed single-file commit on a valid temporary staging ref
-  //    (no leading dot in path segments) and update headBranch ONLY via strict
-  //    fast-forward (`force: false`) — never force-pushing so concurrent commits
-  //    cannot be silently overwritten.
-  const baseRef = gh.getBranchRef(expectedRepo, normalizedBase);
-  if (!baseRef.exists) {
-    throw new Error(
-      `Base branch "${normalizedBase}" not found in ${expectedRepo}`,
-    );
-  }
-  const baseFileAtSha = gh.getFileAtRef(expectedRepo, recordPath, baseRef.sha);
-  if (baseFileAtSha.exists && baseFileAtSha.content === recordContent) {
-    return reconcileAlreadyPinnedOnBase(openTargetPrs);
-  }
-
-  // When updating an existing managed branch with active commits, parent directly on
-  // the verified existingHead.sha so PATCH force:false atomically rejects any
-  // concurrent commit that lands between compare and ref update.
-  // When creating a new branch or updating an already-merged ancestor branch,
-  // parent directly on current baseRef.sha (still a strict fast-forward).
+  //    and update headBranch ONLY via strict fast-forward (`force: false`).
   const parentSha =
     existingHead.exists && !existingIsEmptyAncestor
       ? existingHead.sha
       : baseRef.sha;
   const parentFile =
     parentSha === baseRef.sha
-      ? baseFileAtSha
+      ? baseFile
       : gh.getFileAtRef(expectedRepo, recordPath, parentSha);
 
   const suffix =
@@ -831,6 +984,10 @@ function syncPinnedManifestPr({
       }
     }
 
+    conflictedPrsToClose.forEach(({ pr, headSha }) =>
+      assertPrHeadUnchanged(pr, headSha),
+    );
+    assertBaseAndCanonicalUnchanged(`updating managed branch "${headBranch}"`);
     if (existingHead.exists) {
       try {
         gh.api(

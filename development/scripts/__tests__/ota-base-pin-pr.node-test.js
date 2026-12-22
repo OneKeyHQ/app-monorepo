@@ -71,6 +71,9 @@ function createRealGitGhSimulator(tmpDir, { hooks = {} } = {}) {
 
   const openPrs = [];
   let nextPrNumber = 100;
+  let nextMergedPrNumber = 500;
+  const mergedPrsByCommit = new Map();
+  const mergedPrsByNumber = new Map();
   const apiLog = [];
 
   const commitFilesOnBranch = (branch, filesMap, message) => {
@@ -87,6 +90,50 @@ function createRealGitGhSimulator(tmpDir, { hooks = {} } = {}) {
     return sha;
   };
 
+  const recordMergedApprovalPr = (
+    commitSha,
+    {
+      baseRef = 'x',
+      author = 'pr-author',
+      reviewer = 'reviewer-alice',
+      reviewerType = 'User',
+      reviewState = 'APPROVED',
+      reviewDecision = 'APPROVED',
+      onBehalfOfTeams = [],
+      files = [],
+      headSha = commitSha,
+    } = {},
+  ) => {
+    const number = (nextMergedPrNumber += 1);
+    const pr = {
+      number,
+      base: { ref: baseRef, repo: { full_name: 'OneKeyHQ/app-monorepo' } },
+      head: { sha: headSha },
+      user: { login: author },
+      merged_at: '2026-12-22T00:00:00Z',
+      merge_commit_sha: commitSha,
+      files: files.map((filename) => ({ filename, status: 'modified' })),
+      reviewDecision,
+      reviews: reviewer
+        ? [
+            {
+              state: reviewState,
+              author: { login: reviewer, __typename: reviewerType },
+              commit: { oid: headSha },
+              onBehalfOf: {
+                nodes: onBehalfOfTeams.map((combinedSlug) => ({
+                  combinedSlug,
+                })),
+              },
+            },
+          ]
+        : [],
+    };
+    mergedPrsByCommit.set(commitSha.toLowerCase(), pr);
+    mergedPrsByNumber.set(number, pr);
+    return pr;
+  };
+
   const makeGhError = (status, message) => {
     const err = new Error(`gh: ${message} (HTTP ${status})`);
     err.stderr = `gh: ${message} (HTTP ${status})`;
@@ -98,11 +145,18 @@ function createRealGitGhSimulator(tmpDir, { hooks = {} } = {}) {
     assert.equal(args[0], 'api');
     let method = 'GET';
     let endpoint = '';
+    const fieldVars = {};
     for (let i = 1; i < args.length; i += 1) {
       if (args[i] === '--method') {
         method = args[(i += 1)];
       } else if (args[i] === '--jq' || args[i] === '--input') {
         i += 1;
+      } else if (args[i] === '-f' || args[i] === '-F') {
+        const pair = String(args[(i += 1)] || '');
+        const eqIdx = pair.indexOf('=');
+        if (eqIdx > 0) {
+          fieldVars[pair.slice(0, eqIdx)] = pair.slice(eqIdx + 1);
+        }
       } else if (!endpoint) {
         endpoint = args[i];
       }
@@ -110,12 +164,64 @@ function createRealGitGhSimulator(tmpDir, { hooks = {} } = {}) {
     const body = opts.input ? JSON.parse(opts.input) : null;
     apiLog.push({ method, endpoint, body });
 
+    if (endpoint === 'graphql') {
+      const prNum = Number(fieldVars.number);
+      const pr = mergedPrsByNumber.get(prNum);
+      if (!pr) {
+        return JSON.stringify({ data: { repository: { pullRequest: null } } });
+      }
+      return JSON.stringify({
+        data: {
+          repository: {
+            pullRequest: {
+              reviewDecision: pr.reviewDecision,
+              reviews: {
+                pageInfo: { hasNextPage: false, endCursor: null },
+                nodes: pr.reviews,
+              },
+            },
+          },
+        },
+      });
+    }
+
     const repoPrefix = 'repos/OneKeyHQ/app-monorepo/';
     assert.ok(
       endpoint.startsWith(repoPrefix),
       `unexpected endpoint: ${endpoint}`,
     );
     const sub = endpoint.slice(repoPrefix.length);
+
+    // GET commits?sha=<sha>&path=<path>
+    if (sub.startsWith('commits?') && method === 'GET') {
+      const params = new URLSearchParams(sub.slice('commits?'.length));
+      const sha = params.get('sha') || 'x';
+      const filePath = params.get('path') || '';
+      const foundSha = git([
+        'log',
+        '-n',
+        '1',
+        '--format=%H',
+        sha,
+        '--',
+        filePath,
+      ]);
+      return JSON.stringify(foundSha ? [{ sha: foundSha }] : []);
+    }
+
+    // GET commits/<sha>/pulls
+    if (/^commits\/[0-9a-f]{40}\/pulls/i.test(sub) && method === 'GET') {
+      const commitSha = sub.slice('commits/'.length, 'commits/'.length + 40);
+      const pr = mergedPrsByCommit.get(commitSha.toLowerCase());
+      return JSON.stringify(pr ? [pr] : []);
+    }
+
+    // GET pulls/<num>/files
+    if (/^pulls\/\d+\/files/.test(sub) && method === 'GET') {
+      const num = Number(sub.match(/^pulls\/(\d+)\/files/)[1]);
+      const pr = mergedPrsByNumber.get(num);
+      return JSON.stringify(pr ? pr.files : []);
+    }
 
     // GET branches/<branch>
     if (sub.startsWith('branches/') && method === 'GET') {
@@ -262,6 +368,7 @@ function createRealGitGhSimulator(tmpDir, { hooks = {} } = {}) {
       return JSON.stringify({
         status,
         total_commits: commitMessages.length,
+        merge_base_sha: mergeBase,
         files,
         commitMessages,
       });
@@ -328,6 +435,7 @@ function createRealGitGhSimulator(tmpDir, { hooks = {} } = {}) {
     repoDir,
     git,
     commitFilesOnBranch,
+    recordMergedApprovalPr,
     openPrs,
     apiLog,
     execFileSyncImpl,
@@ -1335,17 +1443,7 @@ test('syncPinnedManifestPr reconciles open replacement PR when approval reverts 
 test('canonical x approval supersedes a managed release-branch PR (via x or matching release/*) for update and already-pinned close while preserving human-commit guards', () =>
   withTempDir((tmpDir) => {
     const approvalPath = '.github/ota-base-approvals/v6.9.0-ios.json';
-    const recordA = makePinnedRecord({
-      manifestDigest: `sha256:${'a'.repeat(64)}`,
-      buildId: 'eas-ios-canon-A',
-      packageSha256: '4'.repeat(64),
-    });
-    const recordB = makePinnedRecord({
-      manifestDigest: `sha256:${'b'.repeat(64)}`,
-      buildId: 'eas-ios-release-B',
-      packageSha256: '5'.repeat(64),
-    });
-    const makeApproval = (record) =>
+    const makeApproval = (record, overrides = {}) =>
       JSON.stringify({
         schemaVersion: 1,
         platform: 'ios',
@@ -1357,13 +1455,52 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
         approvedBy: '@reviewer-alice',
         approvedAt: '2026-12-22T00:00:00Z',
         storeReleaseRef: `appstoreconnect://releases/${record.buildId}`,
+        ...overrides,
       });
 
     const setupCase = (
       name,
-      { pinned, matchingRelease = false, human = false },
+      {
+        pinned,
+        matchingRelease = false,
+        human = false,
+        approvalOverrides = {},
+        prReviewOpts = {},
+        skipCodeowners = false,
+        skipMergedPr = false,
+        pinCOnBase = false,
+      },
     ) => {
       const sim = createRealGitGhSimulator(path.join(tmpDir, name));
+      if (!skipCodeowners) {
+        sim.commitFilesOnBranch(
+          'x',
+          {
+            '.github/CODEOWNERS':
+              '.github/ota-base-approvals/ @reviewer-alice\n',
+          },
+          'chore: add CODEOWNERS',
+        );
+      }
+      const sourceCommit = sim.git(['rev-parse', 'x']);
+      const recordA = makePinnedRecord({
+        manifestDigest: `sha256:${'a'.repeat(64)}`,
+        buildId: 'eas-ios-canon-A',
+        sourceCommit,
+        packageSha256: '4'.repeat(64),
+      });
+      const recordB = makePinnedRecord({
+        manifestDigest: `sha256:${'b'.repeat(64)}`,
+        buildId: 'eas-ios-release-B',
+        sourceCommit,
+        packageSha256: '5'.repeat(64),
+      });
+      const recordC = makePinnedRecord({
+        manifestDigest: `sha256:${'c'.repeat(64)}`,
+        buildId: 'eas-ios-base-C',
+        sourceCommit,
+        packageSha256: '6'.repeat(64),
+      });
       if (pinned) {
         sim.commitFilesOnBranch(
           'x',
@@ -1389,6 +1526,15 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
       });
       assert.equal(prB.status, 'pr_created');
       assert.equal(prB.prNumber, 101);
+      if (pinCOnBase) {
+        sim.commitFilesOnBranch(
+          'x',
+          {
+            '.github/ota-base-manifests/v6.9.0-ios.json': `${JSON.stringify(recordC, null, 2)}\n`,
+          },
+          'chore: separate PR pins C on x',
+        );
+      }
       if (human) {
         sim.commitFilesOnBranch(
           'ota-base-manifest/v6.9.0-ios',
@@ -1396,15 +1542,22 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
           'chore: manual edit on pin branch',
         );
       }
-      sim.commitFilesOnBranch(
+      const approvalCommitSha = sim.commitFilesOnBranch(
         'x',
-        { [approvalPath]: makeApproval(recordA) },
+        { [approvalPath]: makeApproval(recordA, approvalOverrides) },
         'chore: approve canonical A on x',
       );
+      if (!skipMergedPr) {
+        sim.recordMergedApprovalPr(approvalCommitSha, {
+          baseRef: 'x',
+          files: [approvalPath],
+          ...prReviewOpts,
+        });
+      }
       if (matchingRelease) {
         sim.git(['branch', 'release/6.9.0-rc', 'x']);
       }
-      return sim;
+      return { sim, recordA, recordB, recordC };
     };
 
     for (const pinned of [false, true]) {
@@ -1412,10 +1565,10 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
         const callerRef = matchingRelease
           ? 'refs/heads/release/6.9.0-rc'
           : 'refs/heads/x';
-        const sim = setupCase(`ok-${pinned}-${matchingRelease}`, {
-          pinned,
-          matchingRelease,
-        });
+        const { sim, recordA, recordB } = setupCase(
+          `ok-${pinned}-${matchingRelease}`,
+          { pinned, matchingRelease },
+        );
         const res = syncPinnedManifestPr({
           repo: 'OneKeyHQ/app-monorepo',
           pinnedRecord: recordA,
@@ -1464,7 +1617,13 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
       }
 
       // Human commits on the release PR must still fail closed on both update and close paths.
-      const simHuman = setupCase(`human-${pinned}`, { pinned, human: true });
+      const { sim: simHuman, recordA: recHuman } = setupCase(
+        `human-${pinned}`,
+        {
+          pinned,
+          human: true,
+        },
+      );
       const humanSha = simHuman.git([
         'rev-parse',
         'refs/heads/ota-base-manifest/v6.9.0-ios',
@@ -1473,7 +1632,7 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
         () =>
           syncPinnedManifestPr({
             repo: 'OneKeyHQ/app-monorepo',
-            pinnedRecord: recordA,
+            pinnedRecord: recHuman,
             approvalRef: 'refs/heads/x',
             approvalRecordPath: approvalPath,
             randomSuffix: '444444444444',
@@ -1489,7 +1648,11 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
 
       // Mid-flight switch: if x approves A at Step 0 but reverts to B before PR
       // inspection, the fresh x check must refuse to update or close the release PR.
-      const simMove = setupCase(`move-${pinned}`, { pinned });
+      const {
+        sim: simMove,
+        recordA: recMoveA,
+        recordB: recMoveB,
+      } = setupCase(`move-${pinned}`, { pinned });
       const branchShaBeforeMove = simMove.git([
         'rev-parse',
         'refs/heads/ota-base-manifest/v6.9.0-ios',
@@ -1500,7 +1663,7 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
         () =>
           syncPinnedManifestPr({
             repo: 'OneKeyHQ/app-monorepo',
-            pinnedRecord: recordA,
+            pinnedRecord: recMoveA,
             approvalRef: 'refs/heads/x',
             approvalRecordPath: approvalPath,
             randomSuffix: '555555555555',
@@ -1509,7 +1672,7 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
                 switchedToB = true;
                 simMove.commitFilesOnBranch(
                   'x',
-                  { [approvalPath]: makeApproval(recordB) },
+                  { [approvalPath]: makeApproval(recMoveB) },
                   'chore: x switches back to B mid-flight',
                 );
               }
@@ -1529,5 +1692,301 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
           .some((c) => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(c.method)),
         false,
       );
+
+      // 5015668900: invalid schemaVersion:2, missing CODEOWNERS, or non-PR/non-CODEOWNERS
+      // canonical x record must fail closed for both update and close paths.
+      for (const badCase of [
+        {
+          tag: 'bad-schema',
+          opts: {
+            pinned,
+            matchingRelease: true,
+            approvalOverrides: { schemaVersion: 2 },
+          },
+          pattern: /schemaVersion must be 1/,
+        },
+        {
+          tag: 'no-codeowners',
+          opts: { pinned, matchingRelease: true, skipCodeowners: true },
+          pattern: /Missing \.github\/CODEOWNERS/,
+        },
+        {
+          tag: 'non-pr',
+          opts: { pinned, matchingRelease: true, skipMergedPr: true },
+          pattern: /was not merged via a pull request/,
+        },
+        {
+          tag: 'wrong-codeowner',
+          opts: {
+            pinned,
+            matchingRelease: true,
+            approvalOverrides: { approvedBy: '@outsider-bob' },
+            prReviewOpts: { reviewer: 'outsider-bob' },
+          },
+          pattern: /lacks verified time-of-approval CODEOWNERS authority/,
+        },
+      ]) {
+        const { sim: badSim, recordA: badRecA } = setupCase(
+          `${badCase.tag}-${pinned}`,
+          badCase.opts,
+        );
+        const beforeSha = badSim.git([
+          'rev-parse',
+          'refs/heads/ota-base-manifest/v6.9.0-ios',
+        ]);
+        const logStart = badSim.apiLog.length;
+        assert.throws(
+          () =>
+            syncPinnedManifestPr({
+              repo: 'OneKeyHQ/app-monorepo',
+              pinnedRecord: badRecA,
+              approvalRef: 'refs/heads/release/6.9.0-rc',
+              approvalRecordPath: approvalPath,
+              randomSuffix: '666666666666',
+              execFileSyncImpl: badSim.execFileSyncImpl,
+            }),
+          badCase.pattern,
+        );
+        assert.equal(badSim.openPrs[0].state, 'open');
+        assert.equal(
+          badSim.git(['rev-parse', 'refs/heads/ota-base-manifest/v6.9.0-ios']),
+          beforeSha,
+        );
+        assert.equal(
+          badSim.apiLog
+            .slice(logStart)
+            .some((c) => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(c.method)),
+          false,
+        );
+      }
+
+      // 5015669047 + late x drift & late human commit races immediately before writes/closure:
+      // (a) x switches A->B OR pins C (keeping approval A) right after compare/staging -> abort.
+      // (b) human commit lands on PR #101 after inspectManagedBranch -> abort closure.
+      const lateKinds = pinned
+        ? ['switch-to-b', 'pin-c-keep-a', 'human-before-close']
+        : ['switch-to-b', 'pin-c-keep-a'];
+      for (const lateKind of lateKinds) {
+        const {
+          sim: lateSim,
+          recordA: lateA,
+          recordB: lateB,
+          recordC: lateC,
+        } = setupCase(`late-${lateKind}-${pinned}`, { pinned });
+        const beforeBranchSha = lateSim.git([
+          'rev-parse',
+          'refs/heads/ota-base-manifest/v6.9.0-ios',
+        ]);
+        let injected = false;
+        assert.throws(
+          () =>
+            syncPinnedManifestPr({
+              repo: 'OneKeyHQ/app-monorepo',
+              pinnedRecord: lateA,
+              approvalRef: 'refs/heads/x',
+              approvalRecordPath: approvalPath,
+              randomSuffix: '777777777777',
+              execFileSyncImpl: (cmd, args, opts) => {
+                const res = lateSim.execFileSyncImpl(cmd, args, opts);
+                const endpoint = String(
+                  args.find((a) => a.startsWith('repos/')) || '',
+                );
+                const methodIdx = args.indexOf('--method');
+                const method = methodIdx >= 0 ? args[methodIdx + 1] : 'GET';
+                const triggerHit = pinned
+                  ? !injected && endpoint.includes('/compare/x...')
+                  : !injected &&
+                    method === 'PUT' &&
+                    endpoint.includes('/contents/');
+                if (triggerHit) {
+                  injected = true;
+                  if (lateKind === 'switch-to-b') {
+                    lateSim.commitFilesOnBranch(
+                      'x',
+                      { [approvalPath]: makeApproval(lateB) },
+                      'chore: late x switch to B',
+                    );
+                  } else if (lateKind === 'pin-c-keep-a') {
+                    lateSim.commitFilesOnBranch(
+                      'x',
+                      {
+                        '.github/ota-base-manifests/v6.9.0-ios.json': `${JSON.stringify(lateC, null, 2)}\n`,
+                      },
+                      'chore: late x pin C while approval stays A',
+                    );
+                  } else {
+                    lateSim.commitFilesOnBranch(
+                      'ota-base-manifest/v6.9.0-ios',
+                      { 'notes/late-human.txt': 'do not close\n' },
+                      'chore: late human commit',
+                    );
+                  }
+                }
+                return res;
+              },
+            }),
+          lateKind === 'human-before-close'
+            ? /changed head SHA.*before automated closure/
+            : /Base branch "x" moved.*before/,
+        );
+        assert.equal(injected, true);
+        assert.equal(lateSim.openPrs[0].state, 'open');
+        if (lateKind !== 'human-before-close') {
+          assert.equal(
+            lateSim.git([
+              'rev-parse',
+              'refs/heads/ota-base-manifest/v6.9.0-ios',
+            ]),
+            beforeBranchSha,
+          );
+        }
+      }
     }
+
+    // 5015669112: release PR added B before manifest existed on x -> separate PR pinned C on x ->
+    // canonical x approves A -> reconciles cleanly from current x without force-push, real Git
+    // clean merge succeeds, closes conflicted PR #101, and retries remain idempotent (including
+    // repairing an already-conflicted A branch and guarding late human commits).
+    const {
+      sim: simConflict,
+      recordA: confA,
+      recordC: confC,
+    } = setupCase('conflict-reconcile', {
+      pinned: false,
+      matchingRelease: true,
+      pinCOnBase: true,
+    });
+    const reconciled = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: confA,
+      approvalRef: 'refs/heads/release/6.9.0-rc',
+      approvalRecordPath: approvalPath,
+      randomSuffix: '888888888888',
+      execFileSyncImpl: simConflict.execFileSyncImpl,
+    });
+    assert.equal(reconciled.status, 'pr_created');
+    assert.equal(reconciled.prNumber, 102);
+    assert.deepEqual(reconciled.closedSupersededPrNumbers, [101]);
+    assert.equal(simConflict.openPrs[0].state, 'closed');
+    assert.equal(simConflict.openPrs[1].state, 'open');
+    assert.equal(
+      simConflict.apiLog.some(
+        (c) => c.method === 'PATCH' && c.body?.force === true,
+      ),
+      false,
+      'must never force-push when reconciling conflicted PR',
+    );
+    // Real Git clean merge into x (which holds C) must succeed with zero add/add conflicts.
+    simConflict.git(['checkout', 'x']);
+    simConflict.git(['merge', '--no-commit', '--no-ff', reconciled.headBranch]);
+    const mergedManifest = JSON.parse(
+      fs.readFileSync(
+        path.join(
+          simConflict.repoDir,
+          '.github/ota-base-manifests/v6.9.0-ios.json',
+        ),
+        'utf8',
+      ),
+    );
+    assert.equal(mergedManifest.buildId, confA.buildId);
+    simConflict.git(['merge', '--abort']);
+
+    // Idempotent retry on reconciled PR #102 performs zero writes.
+    const logBeforeCleanRetry = simConflict.apiLog.length;
+    const cleanRetry = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: confA,
+      approvalRef: 'refs/heads/release/6.9.0-rc',
+      approvalRecordPath: approvalPath,
+      execFileSyncImpl: simConflict.execFileSyncImpl,
+    });
+    assert.equal(cleanRetry.status, 'pr_already_up_to_date');
+    assert.equal(cleanRetry.prNumber, 102);
+    assert.equal(
+      simConflict.apiLog
+        .slice(logBeforeCleanRetry)
+        .some((c) => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(c.method)),
+      false,
+    );
+
+    // Retry repair: PR #101 ALREADY holds A from before manifest existed on x -> separate PR pins C ->
+    // retrying A must NOT falsely return pr_already_up_to_date; it opens clean PR #102 and closes #101.
+    const simRetryRepair = createRealGitGhSimulator(
+      path.join(tmpDir, 'retry-repair-a'),
+    );
+    const prA1 = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: confA,
+      randomSuffix: '999999999991',
+      execFileSyncImpl: simRetryRepair.execFileSyncImpl,
+    });
+    assert.equal(prA1.status, 'pr_created');
+    assert.equal(prA1.prNumber, 101);
+    simRetryRepair.commitFilesOnBranch(
+      'x',
+      {
+        '.github/ota-base-manifests/v6.9.0-ios.json': `${JSON.stringify(confC, null, 2)}\n`,
+      },
+      'chore: pin C on x while PR #101 has A',
+    );
+    const repaired = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: confA,
+      randomSuffix: '999999999992',
+      execFileSyncImpl: simRetryRepair.execFileSyncImpl,
+    });
+    assert.equal(repaired.status, 'pr_created');
+    assert.equal(repaired.prNumber, 102);
+    assert.deepEqual(repaired.closedSupersededPrNumbers, [101]);
+    assert.equal(simRetryRepair.openPrs[0].state, 'closed');
+    simRetryRepair.git(['checkout', 'x']);
+    simRetryRepair.git([
+      'merge',
+      '--no-commit',
+      '--no-ff',
+      repaired.headBranch,
+    ]);
+    simRetryRepair.git(['merge', '--abort']);
+
+    // Conflicted PR with late human commit after inspectManagedBranch must abort before closing #101.
+    const { sim: simConfHuman, recordA: confHumanA } = setupCase(
+      'conflict-late-human',
+      { pinned: false, pinCOnBase: true },
+    );
+    let injectedHuman = false;
+    assert.throws(
+      () =>
+        syncPinnedManifestPr({
+          repo: 'OneKeyHQ/app-monorepo',
+          pinnedRecord: confHumanA,
+          approvalRef: 'refs/heads/x',
+          approvalRecordPath: approvalPath,
+          randomSuffix: 'aaaaaaaaaaaa',
+          execFileSyncImpl: (cmd, args, opts) => {
+            const res = simConfHuman.execFileSyncImpl(cmd, args, opts);
+            const methodIdx = args.indexOf('--method');
+            const method = methodIdx >= 0 ? args[methodIdx + 1] : 'GET';
+            const endpoint = String(
+              args.find((a) => a.startsWith('repos/')) || '',
+            );
+            if (
+              !injectedHuman &&
+              method === 'PUT' &&
+              endpoint.includes('/contents/')
+            ) {
+              injectedHuman = true;
+              simConfHuman.commitFilesOnBranch(
+                'ota-base-manifest/v6.9.0-ios',
+                { 'notes/human-race.txt': 'keep open\n' },
+                'chore: human commit during conflict reconciliation',
+              );
+            }
+            return res;
+          },
+        }),
+      /changed head SHA.*before automated closure/,
+    );
+    assert.equal(injectedHuman, true);
+    assert.equal(simConfHuman.openPrs[0].state, 'open');
+    assert.equal(simConfHuman.openPrs.length, 1);
   }));
