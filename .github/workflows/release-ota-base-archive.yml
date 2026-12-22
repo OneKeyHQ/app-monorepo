@@ -148,7 +148,7 @@ jobs:
             process.stdout.write(
               `${v.rendererArtifactId} ${v.rendererArtifactDigest || '-'} ${v.provenanceArtifactId} ${v.provenanceArtifactDigest || '-'}\n`,
             );
-            NODE
+          NODE
           )
           download_and_verify() {
             local artifact_id="$1"
@@ -516,7 +516,7 @@ jobs:
             process.stdout.write(
               `${v.rendererArtifactId} ${v.rendererArtifactDigest || '-'} ${v.provenanceArtifactId} ${v.provenanceArtifactDigest || '-'}\n`,
             );
-            NODE
+          NODE
           )
           download_and_verify() {
             local artifact_id="$1"

@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -1775,4 +1775,93 @@ test('verifyMobileApprovalProvenance verifies CODEOWNERS authority, rejects bypa
     /missing a valid non-empty buildId/,
     'dry-run must fail closed when a checked-in approval record is corrupt or missing buildId',
   );
+
+  // 8. All bash run blocks in release-ota-base-archive.yml must pass bash -n, and both
+  //    desktop download steps must have column-0 NODE heredoc terminators and read all 4 fields cleanly.
+  const desktopStepJobs = ['archive-base-dry-run', 'archive-base'];
+  for (const [jobName, job] of Object.entries(archiveWf.jobs || {})) {
+    for (const step of job.steps || []) {
+      if (typeof step.run === 'string') {
+        const syntaxCheck = spawnSync('bash', ['-n'], {
+          input: step.run,
+          encoding: 'utf8',
+        });
+        assert.equal(
+          syntaxCheck.status,
+          0,
+          `bash -n failed for ${jobName} / ${step.name}: ${syntaxCheck.stderr}`,
+        );
+        assert.equal(
+          syntaxCheck.stderr,
+          '',
+          `unexpected bash -n warning for ${jobName} / ${step.name}: ${syntaxCheck.stderr}`,
+        );
+      }
+    }
+  }
+
+  for (const jobName of desktopStepJobs) {
+    const step = archiveWf.jobs[jobName].steps.find((s) =>
+      /Verify and download approved desktop release renderer artifact/.test(
+        String(s.name || ''),
+      ),
+    );
+    assert.ok(step, `missing desktop download step in ${jobName}`);
+    const script = String(step.run);
+    assert.match(
+      script,
+      /^NODE$/m,
+      `${jobName} desktop heredoc terminator NODE must be at column 0 after YAML indentation removal`,
+    );
+    const readBlockMatch = script.match(
+      /^read -r RENDERER_ARTIFACT_ID RENDERER_DIGEST PROV_ARTIFACT_ID PROV_DIGEST < <\([\s\S]*?^\)$/m,
+    );
+    assert.ok(
+      readBlockMatch,
+      `missing desktop artifact read block in ${jobName}`,
+    );
+
+    const mockCases = [
+      {
+        payload: {
+          rendererArtifactId: 501,
+          rendererArtifactDigest: 'sha256:aaa111',
+          provenanceArtifactId: 502,
+          provenanceArtifactDigest: 'sha256:bbb222',
+        },
+        expected: '501|sha256:aaa111|502|sha256:bbb222\n',
+      },
+      {
+        payload: {
+          rendererArtifactId: 601,
+          rendererArtifactDigest: '',
+          provenanceArtifactId: 602,
+          provenanceArtifactDigest: null,
+        },
+        expected: '601|-|602|-\n',
+      },
+    ];
+    for (const tc of mockCases) {
+      const testScript = [
+        'set -euo pipefail',
+        readBlockMatch[0],
+        'printf "%s|%s|%s|%s\\n" "$RENDERER_ARTIFACT_ID" "$RENDERER_DIGEST" "$PROV_ARTIFACT_ID" "$PROV_DIGEST"',
+      ].join('\n');
+      const res = spawnSync('bash', ['-c', testScript], {
+        env: { ...process.env, VERIFIED_JSON: JSON.stringify(tc.payload) },
+        encoding: 'utf8',
+      });
+      assert.equal(
+        res.status,
+        0,
+        `${jobName} desktop read block failed: ${res.stderr}`,
+      );
+      assert.equal(
+        res.stderr,
+        '',
+        `${jobName} desktop read block emitted stderr: ${res.stderr}`,
+      );
+      assert.equal(res.stdout, tc.expected);
+    }
+  }
 });
