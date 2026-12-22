@@ -167,6 +167,8 @@ export interface ISwapTwapOrderState {
   sellToken: string;
   buyToken: string;
   receiver: string;
+  // Whole-order CoW Explorer event ID supplied by `/swap/v1/twap-orders` (OK-70036).
+  cowEventId?: string;
   fromTokenInfo?: ISwapTwapOrderTokenInfo;
   toTokenInfo?: ISwapTwapOrderTokenInfo;
   parts: ISwapTwapOrderPart[];
@@ -192,6 +194,8 @@ export interface ISwapTwapLocalOrder {
   twapSalt: string;
   twapStaticInput: string;
   cowTwapHash?: string;
+  // Whole-order CoW Explorer event ID supplied by `/swap/v1/twap-orders` (OK-70036).
+  cowEventId?: string;
   createTxId: string;
   createdAt: number;
   fromToken: ISwapToken;
