@@ -112,10 +112,7 @@ import {
   buildKeyboardPressProps,
   usePressableSurface,
 } from './earnDesktopPressable';
-import {
-  EarnDesktopEmptyPlaceholder,
-  EarnDesktopSearchEmpty,
-} from './EarnDesktopSearchEmpty';
+import { EarnDesktopSearchEmpty } from './EarnDesktopSearchEmpty';
 import { EarnDesktopSearchField } from './EarnDesktopSearchField';
 import { EarnDesktopSortLabel } from './EarnDesktopSortLabel';
 import { warmEarnProtocolDetails, warmLendingReserve } from './earnDesktopWarm';
@@ -1467,43 +1464,6 @@ function TokenFold({
 // switching the filter re-renders the "Fixed Rate" lines and not their rows
 const FixedIncomeOnlyContext = createContext(false);
 
-// One of the table's rows as an outline in its own columns, where a list
-// with nothing to show, or that could not be read, has its rows (D100)
-function TableGhostRow({ index }: { index: number }) {
-  return (
-    <ListItem minHeight={ROW_HEIGHT} gap={ROW_GAP}>
-      <XStack {...COLUMNS.asset} ai="center" gap="$3">
-        <EarnDesktopEmptyPlaceholder width={32} height={32} />
-        <EarnDesktopEmptyPlaceholder width={[64, 51, 58][index]} />
-      </XStack>
-      <XStack {...COLUMNS.network} {...WIDE_ONLY} gap="$1">
-        {(index === 0 ? [0, 1, 2] : [0, 1]).map((item) => (
-          <EarnDesktopEmptyPlaceholder key={item} width={20} height={20} />
-        ))}
-      </XStack>
-      <WalletColumn column={COLUMNS.balance}>
-        {/* The design's 6 px between a balance's two lines */}
-        <YStack ai="flex-end" gap="$1.5">
-          <EarnDesktopEmptyPlaceholder width={[64, 51, 58][index]} />
-          <EarnDesktopEmptyPlaceholder
-            width={[44, 35, 40][index]}
-            height={10}
-          />
-        </YStack>
-      </WalletColumn>
-      <Stack {...COLUMNS.apr}>
-        <EarnDesktopEmptyPlaceholder width={[80, 64, 72][index]} />
-      </Stack>
-      <Stack w={END_COLUMN_WIDTH} flexShrink={0}>
-        <EarnDesktopEmptyPlaceholder width={16} height={16} />
-      </Stack>
-    </ListItem>
-  );
-}
-const TABLE_GHOST_ROWS = [0, 1, 2].map((index) => (
-  <TableGhostRow key={index} index={index} />
-));
-
 function FixedRateLine() {
   const intl = useIntl();
   const isFixedIncomeOnly = useContext(FixedIncomeOnlyContext);
@@ -1839,7 +1799,6 @@ function BasicEarnDesktopEarnTab({
 }) {
   const intl = useIntl();
   const media = useMedia();
-  const earnCopy = useEarnDesktopHomeCopy();
   const [category, setCategory] = useState<ITokenCategory>('all');
   const [searchText, setSearchText] = useState('');
   const [selectedNetworkIds, setSelectedNetworkIds] = useState<string[]>([]);
@@ -2286,11 +2245,16 @@ function BasicEarnDesktopEarnTab({
   const needsClassification =
     !catalogRows && (category === 'stable' || category === 'other');
   const missingClassification = Boolean(needsClassification && !isStableListIn);
+  // The whole catalog read again under networks picked: the list is on its
+  // way, not empty, until it is in
+  const isWholeCatalogLoading = filtering && catalogStates.all === 'loading';
   const isAssetsLoading =
     catalogState === 'loading' ||
+    isWholeCatalogLoading ||
     (missingClassification && !hasStableListError);
   const isEmpty =
     catalogState === 'ready' &&
+    !isWholeCatalogLoading &&
     !missingClassification &&
     (!rows.length || (filtering && !filteredCatalog.rows.length));
   const isSearchEmpty = Boolean(
@@ -2311,15 +2275,22 @@ function BasicEarnDesktopEarnTab({
     setSelectedNetworkIds([]);
   }, []);
   // A list that could not be read says so under the header, where its rows
-  // are: in their outlines when none came, in one line over those that did
+  // are: in one line, alone when none came and over those that did
   const hasCatalogError = catalogState === 'unavailable';
+  // With networks picked the list reads its own catalog. The whole one, which
+  // the cards over the tabs come from too, failing is said here as well: the
+  // line over the tabs leaves it to this list (OK-69806)
+  const hasWholeCatalogError = filtering && catalogStates.all === 'unavailable';
   const hasClassificationError = needsClassification && hasStableListError;
-  const hasListError = hasCatalogError || hasClassificationError;
+  const hasListError =
+    hasCatalogError || hasWholeCatalogError || hasClassificationError;
   const retryFiltered = filteredCatalog.retry;
+  // One Retry reads every list that failed again
   const retryListReads = useCallback(async () => {
     await Promise.all([
-      ...(hasCatalogError
-        ? [filtering ? retryFiltered() : onRetryCatalog()]
+      ...(hasCatalogError && filtering ? [retryFiltered()] : []),
+      ...((hasCatalogError && !filtering) || hasWholeCatalogError
+        ? [onRetryCatalog()]
         : []),
       ...(hasClassificationError ? [retryStableList()] : []),
     ]);
@@ -2327,24 +2298,22 @@ function BasicEarnDesktopEarnTab({
     filtering,
     retryFiltered,
     hasCatalogError,
+    hasWholeCatalogError,
     hasClassificationError,
     onRetryCatalog,
     retryStableList,
   ]);
-  let listError: ReactNode = null;
-  if (hasListError) {
-    const showsGhost = !rows.length && !isSearchEmpty;
-    const error = (
+  const listError = hasListError ? (
+    <XStack px="$5">
       <EarnAccountMarketsError
         testID="earn-tokens-retry"
-        title={earnCopy.loadFailed}
-        ghost={showsGhost ? TABLE_GHOST_ROWS : undefined}
         onRetry={retryListReads}
-        isRetrying={hasCatalogError && isRetryingCatalog}
+        isRetrying={
+          (hasCatalogError || hasWholeCatalogError) && isRetryingCatalog
+        }
       />
-    );
-    listError = showsGhost ? error : <XStack px="$5">{error}</XStack>;
-  }
+    </XStack>
+  ) : null;
 
   return (
     <YStack gap="$4">
@@ -2424,16 +2393,13 @@ function BasicEarnDesktopEarnTab({
                     kind="tokens"
                     testID="earn-desktop-earn-clear-search"
                     onClear={() => setSearchText('')}
-                  >
-                    {TABLE_GHOST_ROWS}
-                  </EarnDesktopSearchEmpty>
+                  />
                 ) : null}
                 {isEmpty && !isSearchEmpty && !hasListError ? (
                   <EarnListEmptyState
                     isFiltered={isFiltered}
                     onReset={isFiltered ? handleResetFilters : undefined}
                     resetTestID="earn-desktop-earn-reset"
-                    ghost={TABLE_GHOST_ROWS}
                   />
                 ) : null}
                 {!isSearchEmpty &&

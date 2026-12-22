@@ -12,8 +12,6 @@ import {
   formatPerpLiquidationMapPrice,
   formatPerpLiquidationMapUsd,
   formatPerpLiquidationMapWhatIfLabel,
-  getMockPerpLiquidationMap,
-  getMockPerpLiquidationMapSnapshot,
   getPerpLiquidationMapBucketGroups,
   getPerpLiquidationMapCardData,
   getPerpLiquidationMapSettings,
@@ -256,98 +254,24 @@ describe('getPerpLiquidationMapBucketGroups', () => {
     expect(groups[0]?.buckets).toHaveLength(1);
     expect(groups[0]?.buckets[0]?.notionalUsd).toBe(25);
   });
-});
-
-describe('getMockPerpLiquidationMap', () => {
-  const ARGS = { coin: 'BTC', markPrice: 76_440 };
-  const sum = (total: number, value: number) => total + value;
-
-  it('returns the same map for the same coin and price', () => {
-    expect(getMockPerpLiquidationMap(ARGS)).toEqual(
-      getMockPerpLiquidationMap(ARGS),
-    );
-    expect(
-      getMockPerpLiquidationMap({ ...ARGS, coin: 'ETH' }).groups,
-    ).not.toEqual(getMockPerpLiquidationMap(ARGS).groups);
-  });
-
-  it('has the shape of the real map, with every group adding up alike', () => {
-    const map = getMockPerpLiquidationMap(ARGS);
-    const totals = map.grid.groupSizes.map((groupSize) => {
-      const group = map.groups[String(groupSize)];
-      expect(group).toBeDefined();
-      const sides = group ? [group.long, group.short] : [];
-      for (const side of sides) {
-        expect(side.count).toHaveLength(side.k.length);
-        expect(side.iso).toHaveLength(side.k.length);
-        expect(side.max).toHaveLength(side.k.length);
-        expect(side.k.every((level) => level % groupSize === 0)).toBe(true);
-      }
-      return {
-        count: sides.flatMap((side) => side.count).reduce(sum, 0),
-        notional: sides
-          .flatMap((side) =>
-            map.tiers.flatMap((_, tier) => side[`t${tier}`] ?? []),
-          )
-          .map(Number)
-          .reduce(sum, 0),
-      };
-    });
-
-    for (const total of totals) {
-      expect(total.count).toBe(totals[0]?.count);
-      // Each level rounds to whole dollars on its own.
-      expect(
-        Math.abs(total.notional - (totals[0]?.notional ?? 0)),
-      ).toBeLessThan(400);
-    }
-  });
-
-  it('keeps its levels in place while the price moves a little', () => {
-    const levelsOf = (markPrice: number) =>
-      getMockPerpLiquidationMap({ ...ARGS, markPrice }).groups['1']?.short.k;
-    // 76,440 and 76,500 are within half a percent of each other.
-    expect(levelsOf(76_500)?.slice(10)).toEqual(levelsOf(76_440)?.slice(10));
-  });
-
-  it('changes a few levels from one snapshot to the next', () => {
-    const notionalOf = (snapshotId: string) => {
-      const map = getMockPerpLiquidationMap({ ...ARGS, snapshotId });
-      const side = map.groups['1']?.long;
-      return new Map(
-        side?.k.map((level, index) => [level, Number(side.t0?.[index])]) ?? [],
-      );
-    };
-    const before = notionalOf('mock.1');
-    const after = notionalOf('mock.2');
-    let same = 0;
-    let changed = 0;
-    for (const [level, notional] of after) {
-      if (before.get(level) === notional) same += 1;
-      else changed += 1;
-    }
-    expect(changed).toBeGreaterThan(0);
-    expect(same).toBeGreaterThan(changed);
-  });
-
-  it('spreads most levels over more than one position size', () => {
-    const map = getMockPerpLiquidationMap(ARGS);
-    const side = map.groups['1']?.short;
-    const tiersUsed =
-      side?.k.map(
-        (_, index) =>
-          map.tiers.filter((__, tier) => Number(side[`t${tier}`]?.[index]) > 0)
-            .length,
-      ) ?? [];
-    const stacked = tiersUsed.filter((count) => count > 1).length;
-    expect(stacked).toBeGreaterThan(tiersUsed.length / 2);
-  });
 
   it('draws around the mark price whatever its magnitude', () => {
-    for (const markPrice of [76_440, 0.012_345]) {
-      const [fine] = getPerpLiquidationMapBucketGroups(
-        getMockPerpLiquidationMap({ ...ARGS, markPrice }),
-      );
+    const levels = BTC_SAMPLE.groups['1']!;
+    // The level of the grid each price falls in.
+    for (const [markPrice, markLevel] of [
+      [76_440, 22_494],
+      [0.012_345, -8792],
+    ]) {
+      const [fine] = getPerpLiquidationMapBucketGroups({
+        ...BTC_SAMPLE,
+        markAtSnapshot: String(markPrice),
+        groups: {
+          '1': {
+            long: { ...levels.long, k: [markLevel - 100, markLevel - 1] },
+            short: { ...levels.short, k: [markLevel + 1, markLevel + 100] },
+          },
+        },
+      });
       const buckets = fine?.buckets ?? [];
 
       expect(buckets.some((bucket) => bucket.side === 'long')).toBe(true);
@@ -383,6 +307,12 @@ describe('liquidation map snapshots', () => {
         snapshot.asOf + 5.5 * 60_000,
       ),
     ).toEqual({ interval: 12, untilNext: 7 });
+    expect(
+      getPerpLiquidationMapSnapshotMinutes(
+        snapshot,
+        snapshot.asOf + 9 * 60_000 + 20_000,
+      ),
+    ).toEqual({ interval: 12, untilNext: 3 });
     // A late snapshot never counts down past the last minute.
     expect(
       getPerpLiquidationMapSnapshotMinutes(
@@ -390,18 +320,6 @@ describe('liquidation map snapshots', () => {
         snapshot.nextAtEstimate + 90_000,
       ),
     ).toEqual({ interval: 12, untilNext: 1 });
-  });
-
-  it('gives the mock a snapshot every 12 minutes', () => {
-    const now = Date.UTC(2026, 11, 1, 6, 57, 20);
-    const snapshot = getMockPerpLiquidationMapSnapshot(now);
-
-    expect(snapshot.asOf).toBe(Date.UTC(2026, 11, 1, 6, 48));
-    expect(snapshot.nextAtEstimate).toBe(Date.UTC(2026, 11, 1, 7, 0));
-    expect(getPerpLiquidationMapSnapshotMinutes(snapshot, now)).toEqual({
-      interval: 12,
-      untilNext: 3,
-    });
   });
 });
 

@@ -499,6 +499,8 @@ export type IEarnFeeRowState =
   /** A bridge or swap brings the fee coin in: EarnWaysFundingValue */
   | 'funding'
   | 'short'
+  /** The estimate failed: the row asks again */
+  | 'failed'
   | 'amount';
 
 /**
@@ -512,6 +514,7 @@ export function resolveEarnFeeRowState({
   isSponsored,
   isFunding,
   isFeeShort,
+  isFailed,
 }: {
   canEstimate: boolean;
   isLoading?: boolean;
@@ -520,6 +523,8 @@ export function resolveEarnFeeRowState({
   /** The fee's ways run a bridge or swap (phase 'funding', purpose 'fee') */
   isFunding?: boolean;
   isFeeShort?: boolean;
+  /** The last estimate for what is on screen failed */
+  isFailed?: boolean;
 }): IEarnFeeRowState {
   if (!canEstimate) return 'dash';
   if (isSponsored) return 'sponsored';
@@ -527,7 +532,8 @@ export function resolveEarnFeeRowState({
   if (isFeeShort) return 'short';
   const fee = new BigNumber(feeFiatValue ?? '');
   if (fee.isFinite() && fee.gte(0)) return 'amount';
-  return isLoading ? 'loading' : 'dash';
+  if (isLoading) return 'loading';
+  return isFailed ? 'failed' : 'dash';
 }
 
 /**

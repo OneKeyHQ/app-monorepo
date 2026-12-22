@@ -162,3 +162,16 @@ describe('useSwapAmountKeypadPane', () => {
     expect(store.getState()).toMatchObject({ paneX: 100, paneWidth: 900 });
   });
 });
+
+it('blurs the registered native field on outside touch, scroll and action', () => {
+  const store = createSwapAmountKeypadStore();
+  const blur = jest.fn();
+  store.setRaised(true, blur);
+  store.handlePageTouchStart(touch(1));
+  store.handleScrollBeginDrag();
+  store.lower();
+  store.setRaised(false);
+  store.lower();
+  expect(blur).toHaveBeenCalledTimes(3);
+  expect(dismiss).not.toHaveBeenCalled();
+});

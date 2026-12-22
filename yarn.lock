@@ -10217,14 +10217,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-auto-size-input@npm:6.9.0-alpha.609":
-  version: 6.9.0-alpha.609
-  resolution: "@onekeyfe/react-native-auto-size-input@npm:6.9.0-alpha.609"
+"@onekeyfe/react-native-auto-size-input@npm:6.9.0-20":
+  version: 6.9.0-20
+  resolution: "@onekeyfe/react-native-auto-size-input@npm:6.9.0-20"
   peerDependencies:
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/456547c06d18cc24137b8f5ba364c5d47a4b5004eaf376f9754d41de836d3e66025b5f8a71fbacb1ada489a0114129260a010eae15c446670ae7b1696e97869c
+  checksum: 10/105432bf92ee8ae87f9afc8a27acd4c15f62610e44c4119193069cfd5327e0dece9aa45b49416eb810a8e00aae4c357d5f9384da461dc5821c1048a74250937a
   languageName: node
   linkType: hard
 
@@ -11130,6 +11130,7 @@ __metadata:
     date-fns: "npm:2.30.0"
     fuse.js: "npm:^7.0.0"
     jsonc-parser: "npm:3.2.0"
+    libphonenumber-js: "npm:1.13.18"
     lightweight-charts: "npm:5.2.0"
     mime: "npm:^3.0.0"
     react-async-hook: "npm:^4.0.0"
@@ -11155,7 +11156,7 @@ __metadata:
     "@lavamoat/react-native-lockdown": "npm:3.0.0"
     "@notifee/react-native": "npm:9.1.8"
     "@onekeyfe/react-native-app-update": "npm:6.9.0-16"
-    "@onekeyfe/react-native-auto-size-input": "npm:6.9.0-alpha.609"
+    "@onekeyfe/react-native-auto-size-input": "npm:6.9.0-20"
     "@onekeyfe/react-native-background-thread": "npm:6.9.0-16"
     "@onekeyfe/react-native-ble-utils": "npm:0.1.9"
     "@onekeyfe/react-native-bottom-tabs": "npm:6.9.0-16"
@@ -28019,13 +28020,13 @@ __metadata:
   linkType: hard
 
 "cross-spawn@npm:^7.0.1, cross-spawn@npm:^7.0.2, cross-spawn@npm:^7.0.3, cross-spawn@npm:^7.0.6":
-  version: 7.0.6
-  resolution: "cross-spawn@npm:7.0.6"
+  version: 7.1.2
+  resolution: "cross-spawn@npm:7.1.2"
   dependencies:
     path-key: "npm:^3.1.0"
     shebang-command: "npm:^2.0.0"
     which: "npm:^2.0.1"
-  checksum: 10/0d52657d7ae36eb130999dffff1168ec348687b48dd38e2ff59992ed916c88d328cf1d07ff4a4a10bc78de5e1c23f04b306d569e42f7a2293915c081e4dfee86
+  checksum: 10/04a29c96a6d2323485bc227bce1449be989bc574d53574f6edf49996b06d701c89aee8ddff58190aea30c127368e70cad11a0f1ee24f71a9debe243a354c0341
   languageName: node
   linkType: hard
 
@@ -38123,6 +38124,13 @@ __metadata:
     prelude-ls: "npm:^1.2.1"
     type-check: "npm:~0.4.0"
   checksum: 10/2e4720ff79f21ae08d42374b0a5c2f664c5be8b6c8f565bb4e1315c96ed3a8acaa9de788ffed82d7f2378cf36958573de07ef92336cb5255ed74d08b8318c9ee
+  languageName: node
+  linkType: hard
+
+"libphonenumber-js@npm:1.13.18":
+  version: 1.13.18
+  resolution: "libphonenumber-js@npm:1.13.18"
+  checksum: 10/5009fe4eb29835270dad7606c06eea46e1f79ed01951598c5baecd94660a1bf1540fef12c0e22e1e5a966a6e10f4e8f770bc0422df22897d23f15e60bfa41253
   languageName: node
   linkType: hard
 

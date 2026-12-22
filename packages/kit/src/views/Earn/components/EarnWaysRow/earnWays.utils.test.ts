@@ -578,6 +578,14 @@ describe('the fee row', () => {
     expect(state({})).toBe('amount');
     expect(state({ feeFiatValue: undefined, isLoading: true })).toBe('loading');
     expect(state({ feeFiatValue: undefined })).toBe('dash');
+    // OK-69218: an estimate that failed is not a dash; one asked again, or
+    // answered since, is no longer failed
+    expect(state({ feeFiatValue: undefined, isFailed: true })).toBe('failed');
+    expect(
+      state({ feeFiatValue: undefined, isFailed: true, isLoading: true }),
+    ).toBe('loading');
+    expect(state({ isFailed: true })).toBe('amount');
+    expect(state({ canEstimate: false, isFailed: true })).toBe('dash');
   });
 
   // QA 048, 055: before an amount the window read its label over a dash
@@ -590,6 +598,7 @@ describe('the fee row', () => {
     expect(shows('sponsored')).toBe(true);
     expect(shows('funding')).toBe(true);
     expect(shows('short')).toBe(true);
+    expect(shows('failed')).toBe(true);
     // A zero estimate counts as none, as the row draws it
     expect(showsEarnFeeRow({ state: 'amount', feeFiatValue: '0' })).toBe(false);
     expect(showsEarnFeeRow({ state: 'amount', feeFiatValue: undefined })).toBe(

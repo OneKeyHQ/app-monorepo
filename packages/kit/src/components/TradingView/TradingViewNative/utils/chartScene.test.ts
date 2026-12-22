@@ -761,6 +761,7 @@ describe('TradingViewNative shared chart scene', () => {
       liquidationMapPointer?: { x: number; y: number } | null,
       crosshair = { visible: false, x: 0, y: 0 },
       lastTradedPrice?: number,
+      viewport = { offset: 0, zoomScale: 1 },
     ) =>
       buildTradingViewNativeChartScene({
         candleIntervalSeconds: 3600,
@@ -797,7 +798,7 @@ describe('TradingViewNative shared chart scene', () => {
         measureTextWidth: (text) => text.length * 6,
         candleLabels: CANDLE_LABELS,
         points: POINTS,
-        viewport: { offset: 0, zoomScale: 1 },
+        viewport,
         watermarkOpacity: 0.16,
         width: 320,
       });
@@ -849,6 +850,32 @@ describe('TradingViewNative shared chart scene', () => {
       ]);
       // Bars under the candles cover nothing.
       expect(buildWithMap().overlayRects).toEqual([]);
+    });
+
+    it('starts the highest and the lowest price beside a rail over their candles', () => {
+      // Panned until the candles with them are 19.5 and 13.5 from the left.
+      const labelOf = (text: string, side?: 'left') => {
+        const { commands } = buildWithMap(
+          side ? { layout: 'rail', side } : {},
+          undefined,
+          undefined,
+          undefined,
+          { offset: -240, zoomScale: 1 },
+        );
+        const index = commands.findIndex(
+          (command) =>
+            command.kind === 'text' &&
+            command.font === 'legend' &&
+            command.text === text,
+        );
+        return commands.slice(index - 1, index + 1);
+      };
+      expect(labelOf('105.00')).toMatchObject([{ x2: 27.5 }, { x: 30.5 }]);
+      // The rail covers the plot up to 64; a line still starts at its candle.
+      const beside = [{ x2: 72 }, { x: 75 }];
+      expect(labelOf('105.00', 'left')).toMatchObject(beside);
+      expect(labelOf('97.00', 'left')).toMatchObject(beside);
+      expect(labelOf('97.00', 'left')[0]).toMatchObject({ x1: 13.5 });
     });
 
     it('follows the pointer given for it, over the crosshair', () => {

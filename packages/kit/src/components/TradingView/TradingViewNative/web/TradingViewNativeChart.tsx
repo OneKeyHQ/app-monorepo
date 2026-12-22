@@ -33,7 +33,10 @@ import { useDrawingCanvasText } from '../drawings/useDrawingCanvasText';
 import { IndicatorPaneHandles } from '../indicatorPanes/IndicatorPaneHandles';
 import { useIndicatorPanes } from '../indicatorPanes/useIndicatorPanes';
 import { useTradingViewNativeChartSettled } from '../layouts/useTradingViewNativeChartSettled';
-import { TradingViewNativeMultiChartControlsContext } from '../multiChart/TradingViewNativeMultiChartPanelContext';
+import {
+  TradingViewNativeEdgeControlContext,
+  TradingViewNativeMultiChartControlsContext,
+} from '../multiChart/TradingViewNativeMultiChartPanelContext';
 import { useMobileChartAxes } from '../useMobileChartAxes';
 import { getTradingViewNativeChartComponentPriceAxisLabel } from '../utils/chartComponentTree';
 import {
@@ -299,6 +302,7 @@ export const TradingViewNativeChart = memo(
     // left of all charts, outside this chart's root.
     const controlsSlot = useContext(TradingViewNativeMultiChartControlsContext);
     const sharedDrawingTools = controlsSlot?.drawingTools;
+    const edgeControlRef = useContext(TradingViewNativeEdgeControlContext);
     // In a split view: the chart's panel can fill the grid.
     const maximize = controlsSlot?.maximize;
     // Whether each of the last two presses in the chart was on the plot
@@ -709,7 +713,8 @@ export const TradingViewNativeChart = memo(
     const hasLiquidationMap = useMemo(
       () =>
         chartComponents.some(
-          (component) => component.type === 'liquidationMap',
+          (component) =>
+            component.type === 'liquidationMap' && !component.props.emptyNote,
         ),
       [chartComponents],
     );
@@ -841,6 +846,7 @@ export const TradingViewNativeChart = memo(
                 bottom: toggleBottom,
               }
             : undefined,
+          edgeControl: edgeControlRef?.current,
           mainSeriesLabel: compareMainSeriesLabel,
           pinnedPriceRange:
             referenceLinePriceRange ??
@@ -1048,6 +1054,7 @@ export const TradingViewNativeChart = memo(
         fonts,
         drawingsEnabled,
         drawingText,
+        edgeControlRef,
         getReferenceLeft,
         isToggleOver,
         toolbarBottomInset,

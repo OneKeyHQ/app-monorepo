@@ -135,6 +135,11 @@ export interface ITradingViewNativeReferenceLineComponent {
     pending?: ITradingViewNativeReferenceLineAction['type'];
     style: ITradingViewNativeChartLineStyle | 'dotted';
     title: string;
+    /**
+     * Keeps the line's price on the axis in its place and in sight: the
+     * labels of compared symbols stack clear of it, as of the main series'.
+     */
+    reservesPriceLabel?: boolean;
     /** Opt into an outlined label with an optional quantity segment. */
     label?: {
       variant?: 'order';
@@ -308,6 +313,8 @@ export interface ITradingViewNativeLiquidationMapComponent {
     backgroundColor?: string;
     /** Marks ranges that grew, shrank or appeared since the previous snapshot. */
     showChanges?: boolean;
+    /** Said on the map's side of the plot while `groups` has nothing to draw. */
+    emptyNote?: { text: string; color: string; backgroundColor: string };
   };
 }
 
