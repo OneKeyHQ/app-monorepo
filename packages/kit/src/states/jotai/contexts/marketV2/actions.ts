@@ -29,6 +29,7 @@ import {
   contextAtomMethod,
   isNativeAtom,
   marketPerpsResolutionAtom,
+  marketV2StorageReadyAtom,
   marketWatchListV2Atom,
   marketWatchListV2RefreshRequestIdAtom,
   networkIdAtom,
@@ -780,7 +781,10 @@ class ContextJotaiActionsMarketV2 extends ContextJotaiActionsBase {
     ) {
       return;
     }
-    return this.flushWatchListV2Atom.call(set, data.data);
+    this.flushWatchListV2Atom.call(set, data.data);
+    if (!get(marketV2StorageReadyAtom())) {
+      set(marketV2StorageReadyAtom(), true);
+    }
   });
 
   isInWatchListV2 = contextAtomMethod(
