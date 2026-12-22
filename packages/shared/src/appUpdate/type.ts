@@ -28,8 +28,9 @@ const ALLOWED_DESKTOP_UPDATE_HOST_SUFFIXES = [
   '.onekey-asset.com',
   '.onekey.so',
   '.onekeycn.com',
-  '.onekeytest.com',
 ] as const;
+
+const DEV_ONLY_DESKTOP_UPDATE_HOST_SUFFIXES = ['.onekeytest.com'] as const;
 
 export function isAllowedDesktopUpdateUrl(url: URL): boolean {
   if (
@@ -41,7 +42,14 @@ export function isAllowedDesktopUpdateUrl(url: URL): boolean {
     return false;
   }
   const hostname = url.hostname.toLowerCase();
-  return ALLOWED_DESKTOP_UPDATE_HOST_SUFFIXES.some(
+  const allowedSuffixes =
+    process.env.NODE_ENV !== 'production'
+      ? [
+          ...ALLOWED_DESKTOP_UPDATE_HOST_SUFFIXES,
+          ...DEV_ONLY_DESKTOP_UPDATE_HOST_SUFFIXES,
+        ]
+      : ALLOWED_DESKTOP_UPDATE_HOST_SUFFIXES;
+  return allowedSuffixes.some(
     (suffix) => hostname.endsWith(suffix) && hostname.length > suffix.length,
   );
 }

@@ -11,6 +11,7 @@ import {
   getBundleExtractDir,
 } from '@onekeyhq/desktop/app/bundle';
 import { resolveBundlePath } from '@onekeyhq/desktop/app/libs/bundlePaths';
+import { isAllowedDesktopUpdateUrl } from '@onekeyhq/shared/src/appUpdate/type';
 import {
   EUpdateErrorCode,
   UPDATE_ERROR_WIRE_PREFIX,
@@ -38,7 +39,16 @@ const mockStore = {
   setNativeBuildNumber: jest.fn(),
 };
 const mockDownload = jest.fn(
-  async (opts: { targetPath: string; identity?: string; url?: string }) => ({
+  async (opts: {
+    targetPath: string;
+    identity?: string;
+    url?: string;
+    transport?: (
+      url: string,
+      headers: Record<string, string>,
+      signal?: AbortSignal,
+    ) => Promise<unknown>;
+  }) => ({
     filePath: opts.targetPath,
     totalBytes: 1,
   }),
@@ -1163,5 +1173,70 @@ test('verifyExtractedBundle classifies malformed unsigned metadata.json as INTEG
     } else {
       process.env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION = previous;
     }
+  }
+});
+
+test('downloadBundle passes isAllowedDesktopUpdateUrl to requestUpdateUrl transport', async () => {
+  const { requestUpdateUrl } = jest.requireMock<{
+    requestUpdateUrl: jest.Mock;
+  }>('./electronUpdateRequest');
+  requestUpdateUrl.mockClear();
+
+  await api.downloadBundle({
+    latestVersion: '6.6.0',
+    bundleVersion: '302',
+    downloadUrl: 'https://cdn.onekey.so/bundle.zip',
+    sha256: 'a'.repeat(64),
+  });
+
+  const transport = mockDownload.mock.calls[0]?.[0]?.transport;
+  expect(typeof transport).toBe('function');
+  const controller = new AbortController();
+  await transport?.(
+    'https://cdn.onekey.so/bundle.zip',
+    { Accept: 'application/zip' },
+    controller.signal,
+  );
+  expect(requestUpdateUrl).toHaveBeenCalledWith(
+    'https://cdn.onekey.so/bundle.zip',
+    { Accept: 'application/zip' },
+    controller.signal,
+    undefined,
+    isAllowedDesktopUpdateUrl,
+  );
+});
+
+test('isAllowedDesktopUpdateUrl blocks .onekeytest.com in production builds and allows it in non-production builds', () => {
+  const prevNodeEnv = process.env.NODE_ENV;
+  try {
+    process.env.NODE_ENV = 'production';
+    expect(
+      isAllowedDesktopUpdateUrl(
+        new URL('https://cdn.onekeytest.com/bundle.zip'),
+      ),
+    ).toBe(false);
+    expect(
+      isAllowedDesktopUpdateUrl(
+        new URL('https://web.onekey-asset.com/bundle.zip'),
+      ),
+    ).toBe(true);
+    expect(
+      isAllowedDesktopUpdateUrl(new URL('https://cdn.onekey.so/bundle.zip')),
+    ).toBe(true);
+    expect(
+      isAllowedDesktopUpdateUrl(new URL('https://cdn.onekeycn.com/bundle.zip')),
+    ).toBe(true);
+
+    process.env.NODE_ENV = 'development';
+    expect(
+      isAllowedDesktopUpdateUrl(
+        new URL('https://cdn.onekeytest.com/bundle.zip'),
+      ),
+    ).toBe(true);
+    expect(
+      isAllowedDesktopUpdateUrl(new URL('https://evil.example/bundle.zip')),
+    ).toBe(false);
+  } finally {
+    process.env.NODE_ENV = prevNodeEnv;
   }
 });

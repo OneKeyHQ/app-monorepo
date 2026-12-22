@@ -1,6 +1,7 @@
 import { EventEmitter } from 'events';
 import { Readable } from 'stream';
 
+import { isAllowedDesktopUpdateUrl } from '@onekeyhq/shared/src/appUpdate/type';
 import { EUpdateErrorCode } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 
 import { requestUpdateUrl } from './electronUpdateRequest';
@@ -352,4 +353,52 @@ test('validateUrl rejects untrusted initial URL and untrusted HTTPS redirect bef
     message: expect.stringContaining('"code":"SECURITY_REJECTED"'),
   });
   expect(mockRequest).toHaveBeenCalledTimes(1);
+});
+
+test('isAllowedDesktopUpdateUrl with requestUpdateUrl rejects .onekeytest.com in production (initial and redirect)', async () => {
+  const prevNodeEnv = process.env.NODE_ENV;
+  try {
+    process.env.NODE_ENV = 'production';
+
+    await expect(
+      requestUpdateUrl(
+        'https://cdn.onekeytest.com/bundle.zip',
+        {},
+        undefined,
+        60_000,
+        isAllowedDesktopUpdateUrl,
+      ),
+    ).rejects.toMatchObject({
+      message: expect.stringContaining('"code":"SECURITY_REJECTED"'),
+    });
+    expect(mockRequest).not.toHaveBeenCalled();
+
+    mockRequest.mockImplementationOnce(({ url }: { url: string }) => {
+      const req = requestFor(url);
+      req.end.mockImplementation(() => {
+        req.emit(
+          'redirect',
+          302,
+          'GET',
+          'https://cdn.onekeytest.com/redirected-bundle.zip',
+        );
+      });
+      return req;
+    });
+
+    await expect(
+      requestUpdateUrl(
+        'https://cdn.onekey.so/bundle.zip',
+        {},
+        undefined,
+        60_000,
+        isAllowedDesktopUpdateUrl,
+      ),
+    ).rejects.toMatchObject({
+      message: expect.stringContaining('"code":"SECURITY_REJECTED"'),
+    });
+    expect(mockRequest).toHaveBeenCalledTimes(1);
+  } finally {
+    process.env.NODE_ENV = prevNodeEnv;
+  }
 });

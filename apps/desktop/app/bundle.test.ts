@@ -767,3 +767,114 @@ test.each(['../outside', 'bad/version', 'a..b'])(
     }
   },
 );
+
+test('getMetadata refuses symlinked metadata.json even when allowSkipGPG is enabled', async () => {
+  const prevEnv = process.env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bundle-meta-symlink-'));
+  try {
+    const buildDir = path.join(tmpDir, 'build');
+    fs.mkdirSync(buildDir, { recursive: true });
+    const outsideFile = path.join(tmpDir, 'outside.json');
+    fs.writeFileSync(
+      outsideFile,
+      JSON.stringify({ 'index.html': 'hash' }),
+      'utf8',
+    );
+    fs.symlinkSync(outsideFile, path.join(tmpDir, 'metadata.json'));
+
+    process.env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION = 'true';
+    jest.mocked(getDevSettingsEnabled).mockReturnValue(true);
+    jest.mocked(getSkipGPGVerification).mockReturnValue(true);
+
+    await expect(
+      getMetadata({
+        bundleDir: buildDir,
+        appVersion: '1.0.0',
+        bundleVersion: '7701116',
+        signature: '',
+      }),
+    ).rejects.toThrow('Refusing to read non-regular file');
+  } finally {
+    if (prevEnv === undefined) {
+      delete process.env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION;
+    } else {
+      process.env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION = prevEnv;
+    }
+    jest.mocked(getDevSettingsEnabled).mockReturnValue(false);
+    jest.mocked(getSkipGPGVerification).mockReturnValue(false);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('getMetadata verifies signed metadata sha256 case-insensitively with constant-time comparison', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bundle-meta-case-'));
+  const readSpy = jest.spyOn(openpgp, 'readCleartextMessage');
+  try {
+    const buildDir = path.join(tmpDir, 'build');
+    fs.mkdirSync(buildDir, { recursive: true });
+    const metadataPath = path.join(tmpDir, 'metadata.json');
+    const content = JSON.stringify({ 'index.html': 'verified_sha512' });
+    fs.writeFileSync(metadataPath, content, 'utf8');
+    const uppercaseSha256 = crypto
+      .createHash('sha256')
+      .update(Buffer.from(content, 'utf8'))
+      .digest('hex')
+      .toUpperCase();
+
+    readSpy.mockResolvedValueOnce({
+      verify: async () => [{ verified: Promise.resolve(true) }],
+      getText: () =>
+        JSON.stringify({
+          fileName: 'metadata.json',
+          sha256: `  ${uppercaseSha256}  `,
+          appVersion: '1.0.0',
+          bundleVersion: '7701116',
+          appType: 'electron',
+        }),
+    } as unknown as openpgp.CleartextMessage);
+
+    const metadata = await getMetadata({
+      bundleDir: buildDir,
+      appVersion: '1.0.0',
+      bundleVersion: '7701116',
+      signature: 'signed-msg',
+    });
+    expect(metadata).toEqual({ 'index.html': 'verified_sha512' });
+  } finally {
+    readSpy.mockRestore();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('readMetadataFileSha256 strictly rejects missing fileName or appType even when expected is omitted', async () => {
+  const readSpy = jest.spyOn(openpgp, 'readCleartextMessage');
+  try {
+    readSpy.mockResolvedValueOnce({
+      verify: async () => [{ verified: Promise.resolve(true) }],
+      getText: () =>
+        JSON.stringify({
+          sha256:
+            'bf3734ac6e59388fe23c40ce2960b6fd197c596af05dd08b3ccc8b201b78c52b',
+          appType: 'electron',
+        }),
+    } as unknown as openpgp.CleartextMessage);
+    await expect(readMetadataFileSha256('signed-msg')).rejects.toThrow(
+      'Invalid signed metadata fileName',
+    );
+
+    readSpy.mockResolvedValueOnce({
+      verify: async () => [{ verified: Promise.resolve(true) }],
+      getText: () =>
+        JSON.stringify({
+          fileName: 'metadata.json',
+          sha256:
+            'bf3734ac6e59388fe23c40ce2960b6fd197c596af05dd08b3ccc8b201b78c52b',
+        }),
+    } as unknown as openpgp.CleartextMessage);
+    await expect(readMetadataFileSha256('signed-msg')).rejects.toThrow(
+      'Invalid signed metadata appType',
+    );
+  } finally {
+    readSpy.mockRestore();
+  }
+});

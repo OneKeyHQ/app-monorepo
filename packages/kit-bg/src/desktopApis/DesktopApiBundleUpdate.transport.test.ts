@@ -2,6 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
+import { isAllowedDesktopUpdateUrl } from '@onekeyhq/shared/src/appUpdate/type';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   EUpdateErrorCode,
@@ -75,7 +76,7 @@ afterEach(() => {
   fs.rmSync(mockUserData, { recursive: true, force: true });
 });
 
-test('bundle production download forwards only public headers, size, and Electron transport', async () => {
+test('bundle production download forwards only public headers, size, and allowlisted Electron transport', async () => {
   const api = await createApi();
   await api.downloadBundle({ ...params, fileSize: 3 * 1024 * 1024 });
   expect(mockDownloadNodeFile).toHaveBeenCalledWith(
@@ -83,8 +84,23 @@ test('bundle production download forwards only public headers, size, and Electro
       headers: { 'User-Agent': 'OneKey-test', Accept: 'application/zip' },
       expectedBytes: 3 * 1024 * 1024,
       expectedSha256: params.sha256,
-      transport: mockRequestUpdateUrl,
+      transport: expect.any(Function),
     }),
+  );
+  const transport = mockDownloadNodeFile.mock.calls[0][0].transport;
+  expect(transport).toBeDefined();
+  const controller = new AbortController();
+  await transport?.(
+    'https://cdn.onekey.so/bundle.zip',
+    { Accept: 'application/zip' },
+    controller.signal,
+  );
+  expect(mockRequestUpdateUrl).toHaveBeenCalledWith(
+    'https://cdn.onekey.so/bundle.zip',
+    { Accept: 'application/zip' },
+    controller.signal,
+    undefined,
+    isAllowedDesktopUpdateUrl,
   );
   await api.downloadBundle({ ...params, bundleVersion: '124', fileSize: 0 });
   expect(mockDownloadNodeFile.mock.calls[1][0].expectedBytes).toBeUndefined();

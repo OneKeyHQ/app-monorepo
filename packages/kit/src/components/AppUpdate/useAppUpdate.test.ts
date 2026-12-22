@@ -1817,6 +1817,7 @@ describe('useDownloadPackage', () => {
       const onFail = jest.fn();
       svc.getUpdateInfo.mockResolvedValue({
         latestVersion: '2.0.0',
+        status: EAppUpdateStatus.ready,
         updateStrategy: EUpdateStrategy.manual,
       });
 
@@ -1837,6 +1838,7 @@ describe('useDownloadPackage', () => {
       const onFail = jest.fn();
       svc.getUpdateInfo.mockResolvedValue({
         latestVersion: '2.0.0',
+        status: EAppUpdateStatus.ready,
         downloadUrl: 'https://cdn.onekey.so/app-2.0.0.exe',
         installSource: 'quit',
         updateStrategy: EUpdateStrategy.manual,
@@ -1874,6 +1876,7 @@ describe('useDownloadPackage', () => {
       svc.getUpdateInfo.mockResolvedValue({
         latestVersion: '1.0.0',
         jsBundleVersion: '5',
+        status: EAppUpdateStatus.ready,
         updateStrategy: EUpdateStrategy.manual,
         downloadedEvent: { latestVersion: '1.0.0', bundleVersion: '5' },
       });
@@ -1885,7 +1888,7 @@ describe('useDownloadPackage', () => {
       });
 
       expect(bundleUpd.installBundle).toHaveBeenCalled();
-      expect(svc.getUpdateInfo).toHaveBeenCalledTimes(2);
+      expect(svc.getUpdateInfo).toHaveBeenCalledTimes(1);
       expect(svc.processPendingInstallTask).not.toHaveBeenCalled();
       expect(onSuccess).toHaveBeenCalled();
     });
@@ -1896,6 +1899,7 @@ describe('useDownloadPackage', () => {
       svc.getUpdateInfo.mockResolvedValue({
         latestVersion: '1.0.0',
         jsBundleVersion: '5',
+        status: EAppUpdateStatus.ready,
         updateStrategy: EUpdateStrategy.manual,
         downloadedEvent: undefined,
       });
@@ -1916,6 +1920,7 @@ describe('useDownloadPackage', () => {
       const onFail = jest.fn();
       svc.getUpdateInfo.mockResolvedValue({
         latestVersion: '2.0.0',
+        status: EAppUpdateStatus.ready,
         updateStrategy: EUpdateStrategy.manual,
       });
       appUpd.installPackage.mockRejectedValue(new Error('Install failed'));
@@ -1937,6 +1942,7 @@ describe('useDownloadPackage', () => {
       mockPlatformEnv.isDesktop = true;
       svc.getUpdateInfo.mockResolvedValue({
         latestVersion: '2.0.0',
+        status: EAppUpdateStatus.ready,
         updateStrategy: EUpdateStrategy.manual,
       });
       svc.reconcileAppShellPackage.mockResolvedValue({
@@ -1966,6 +1972,7 @@ describe('useDownloadPackage', () => {
       const onFail = jest.fn();
       svc.getUpdateInfo.mockResolvedValue({
         latestVersion: '2.0.0',
+        status: EAppUpdateStatus.ready,
         updateStrategy: EUpdateStrategy.silent,
       });
       appUpd.installPackage.mockRejectedValue(new Error('Install failed'));
@@ -1986,6 +1993,7 @@ describe('useDownloadPackage', () => {
       mockPlatformEnv.isDesktop = true;
       svc.getUpdateInfo.mockResolvedValue({
         latestVersion: '2.0.0',
+        status: EAppUpdateStatus.ready,
         updateStrategy: EUpdateStrategy.manual,
       });
       svc.reconcileAppShellPackage.mockResolvedValue({
@@ -2011,7 +2019,10 @@ describe('useDownloadPackage', () => {
     });
 
     test('a bundle restart failure does not unlock an in-flight app shell installation', async () => {
-      svc.getUpdateInfo.mockResolvedValue({ latestVersion: '2.0.0' });
+      svc.getUpdateInfo.mockResolvedValue({
+        latestVersion: '2.0.0',
+        status: EAppUpdateStatus.ready,
+      });
       let finishInstall: (started: boolean) => void = () => {};
       appUpd.installPackage.mockImplementationOnce(
         () =>
@@ -2042,6 +2053,7 @@ describe('useDownloadPackage', () => {
       svc.getUpdateInfo.mockResolvedValue({
         latestVersion: '1.0.0',
         jsBundleVersion: '24910529',
+        status: EAppUpdateStatus.ready,
         updateStrategy: EUpdateStrategy.silent,
         downloadedEvent: { downloadUrl: 'https://cdn.onekey.so/bundle.zip' },
       });
@@ -2066,6 +2078,7 @@ describe('useDownloadPackage', () => {
       svc.getUpdateInfo.mockResolvedValue({
         latestVersion: '1.0.0',
         jsBundleVersion: '24910529',
+        status: EAppUpdateStatus.ready,
         updateStrategy: EUpdateStrategy.silent,
         downloadedEvent: { downloadUrl: 'https://cdn.onekey.so/bundle.zip' },
       });
@@ -2151,6 +2164,7 @@ describe('useDownloadPackage', () => {
       svc.getUpdateInfo.mockResolvedValue({
         latestVersion: '1.0.0',
         jsBundleVersion: '24910529',
+        status: EAppUpdateStatus.ready,
         updateStrategy: EUpdateStrategy.silent,
         downloadedEvent: params,
       });
@@ -6509,5 +6523,169 @@ describe('useDownloadPackage incremental diff orchestration', () => {
       diffFileSize: 512,
       diffSignature: 'real-diff-sig',
     });
+  });
+
+  test('verifyASC refreshUrl syncs fileSize and replacement diff metadata, and clears stale diff when removed', async () => {
+    const fullSha = 'a'.repeat(64);
+    const oldDiffSha = 'b'.repeat(64);
+    const newDiffSha = 'c'.repeat(64);
+    const initialEvent = {
+      latestVersion: '1.0.0',
+      bundleVersion: '50',
+      downloadUrl: 'https://cdn.onekey.so/full-50.zip?sig=old',
+      fileSize: 1000,
+      sha256: fullSha,
+      signature: 'full-sig',
+      diffDownloadUrl: 'https://cdn.onekey.so/diff-50-old.zip?sig=old',
+      diffFileSize: 100,
+      diffSha256: oldDiffSha,
+      diffSignature: 'diff-sig-old',
+    };
+    svc.getUpdateInfo.mockResolvedValue({
+      latestVersion: '1.0.0',
+      jsBundleVersion: '50',
+      status: EAppUpdateStatus.verifyASC,
+      updateStrategy: EUpdateStrategy.seamless,
+      jsBundle: { ...initialEvent },
+      downloadedEvent: { ...initialEvent },
+    });
+    svc.getDownloadEvent.mockResolvedValue({ ...initialEvent });
+
+    const http403 = createUpdateError({
+      code: EUpdateErrorCode.httpError,
+      httpStatus: 403,
+      step: 'verifyASC',
+    });
+
+    // Case 1: replacement diff identity + updated fileSize
+    svc.refreshDownloadUrlForRetry.mockResolvedValueOnce({
+      refreshed: true,
+      jsBundleDownloadUrl: 'https://cdn.onekey.so/full-50.zip?sig=new1',
+      jsBundleFileSize: 2048,
+      jsBundleDiffDownloadUrl: 'https://cdn.onekey.so/diff-50-new.zip?sig=new1',
+      jsBundleDiffFileSize: 256,
+      jsBundleDiffSha256: newDiffSha,
+      jsBundleDiffSignature: 'diff-sig-new',
+    });
+    bundleUpd.verifyBundleASC
+      .mockRejectedValueOnce(http403)
+      .mockResolvedValueOnce(undefined);
+    bundleUpd.verifyBundle.mockResolvedValue(undefined);
+
+    const { result } = renderHook(() => useDownloadPackage());
+    await act(async () => {
+      const p = result.current.verifyASC();
+      for (let i = 0; i < 10; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await jest.advanceTimersByTimeAsync(1000);
+      }
+      await p;
+    });
+
+    expect(bundleUpd.clearDownload).toHaveBeenCalledTimes(1);
+    expect(bundleUpd.verifyBundleASC).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        downloadUrl: 'https://cdn.onekey.so/full-50.zip?sig=new1',
+        fileSize: 2048,
+        diffDownloadUrl: 'https://cdn.onekey.so/diff-50-new.zip?sig=new1',
+        diffFileSize: 256,
+        diffSha256: newDiffSha,
+        diffSignature: 'diff-sig-new',
+      }),
+    );
+
+    // Case 2: server removes diff metadata on refresh
+    bundleUpd.clearDownload.mockClear();
+    bundleUpd.verifyBundleASC.mockClear();
+    svc.refreshDownloadUrlForRetry.mockResolvedValueOnce({
+      refreshed: true,
+      jsBundleDownloadUrl: 'https://cdn.onekey.so/full-50.zip?sig=new2',
+      jsBundleFileSize: 4096,
+      jsBundleDiffDownloadUrl: undefined,
+      jsBundleDiffFileSize: undefined,
+      jsBundleDiffSha256: undefined,
+      jsBundleDiffSignature: undefined,
+    });
+    bundleUpd.verifyBundleASC
+      .mockRejectedValueOnce(http403)
+      .mockResolvedValueOnce(undefined);
+
+    await act(async () => {
+      const p = result.current.verifyASC();
+      for (let i = 0; i < 10; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await jest.advanceTimersByTimeAsync(1000);
+      }
+      await p;
+    });
+
+    expect(bundleUpd.clearDownload).toHaveBeenCalledTimes(1);
+    expect(bundleUpd.verifyBundleASC).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        downloadUrl: 'https://cdn.onekey.so/full-50.zip?sig=new2',
+        fileSize: 4096,
+        diffDownloadUrl: undefined,
+        diffFileSize: undefined,
+        diffSha256: undefined,
+        diffSignature: undefined,
+      }),
+    );
+  });
+
+  test('installPackage skips when status is not ready and aborts if target changes during desktop precheck', async () => {
+    const onSuccess = jest.fn();
+    const onFail = jest.fn();
+    svc.getUpdateInfo.mockResolvedValueOnce({
+      latestVersion: '2.0.0',
+      status: EAppUpdateStatus.verifyPackage,
+      updateStrategy: EUpdateStrategy.manual,
+    });
+
+    const { result } = renderHook(() => useDownloadPackage());
+    await act(async () => {
+      await result.current.installPackage(onSuccess, onFail);
+    });
+    expect(appUpd.installPackage).not.toHaveBeenCalled();
+    expect(bundleUpd.installBundle).not.toHaveBeenCalled();
+    expect(onSuccess).not.toHaveBeenCalled();
+
+    // Desktop precheck race: target changes while awaiting recordInstallSource
+    mockPlatformEnv.isDesktop = true;
+    svc.getUpdateInfo
+      .mockResolvedValueOnce({
+        latestVersion: '2.0.0',
+        status: EAppUpdateStatus.ready,
+        downloadUrl: 'https://cdn.onekey.so/app-2.0.0.exe',
+        installSource: 'quit',
+        updateStrategy: EUpdateStrategy.manual,
+      })
+      .mockResolvedValueOnce({
+        latestVersion: '3.0.0',
+        status: EAppUpdateStatus.notify,
+        downloadUrl: 'https://cdn.onekey.so/app-3.0.0.exe',
+        updateStrategy: EUpdateStrategy.manual,
+      });
+
+    await act(async () => {
+      await result.current.installPackage(onSuccess, onFail, {
+        userInitiated: true,
+        installSource: 'capsule',
+      });
+    });
+
+    expect(svc.recordInstallSource).toHaveBeenCalledWith(
+      'capsule',
+      '2.0.0',
+      'https://cdn.onekey.so/app-2.0.0.exe',
+    );
+    expect(appUpd.installPackage).not.toHaveBeenCalled();
+    expect(svc.restoreInstallSource).toHaveBeenCalledWith(
+      'capsule',
+      'quit',
+      '2.0.0',
+      'https://cdn.onekey.so/app-2.0.0.exe',
+    );
   });
 });
