@@ -91,10 +91,7 @@ interface ILiquidationMapColumn {
 /** A side's total, drawn on the plot under the candles and what marks them. */
 export interface ITradingViewNativeLiquidationMapTotal {
   /** Its background, marker and text: they move with `rect`. */
-  commands: Extract<
-    ITradingViewNativeChartSceneCommand,
-    { kind: 'rect' | 'text' }
-  >[];
+  commands: { y: number }[];
   /** How far towards the price it can move. */
   limitY: number;
   rect: ITradingViewNativeChartSceneRect;
@@ -1017,8 +1014,10 @@ export function getTradingViewNativeLiquidationMapScene({
                   boxY = clearY;
                 }
               }
-              const totalCommands: ITradingViewNativeLiquidationMapTotal['commands'] =
-                [];
+              const totalCommands: Extract<
+                ITradingViewNativeChartSceneCommand,
+                { kind: 'rect' | 'text' }
+              >[] = [];
               if (props.backgroundColor) {
                 const backgroundPaintId = `${paintIdPrefix}:totalBackground`;
                 customPaintStyles[backgroundPaintId] = getPaintStyle(
@@ -1075,9 +1074,11 @@ export function getTradingViewNativeLiquidationMapScene({
                   commands: totalCommands,
                   limitY:
                     path.side === 'short'
-                      ? ((column.direction === 1
-                          ? cornerControl?.top
-                          : undefined) ?? paneBottom)
+                      ? Math.min(
+                          (column.direction === 1 && cornerControl?.top) ||
+                            paneBottom,
+                          paneBottom,
+                        )
                       : paneTop - TOTAL_LABEL_HEIGHT,
                   rect: {
                     height: TOTAL_LABEL_HEIGHT,
@@ -1182,12 +1183,13 @@ function overlaps(
 }
 
 /**
- * Moves a total that a label or a trade mark is drawn over towards the price,
- * to the first place clear of them and of the candles, or of them alone where
- * the candles leave no room. It stays where there is no room at all.
+ * Moves a total that a mark is drawn over towards the price, to the first
+ * place clear of the marks, the lines and the candles, or of all but the
+ * candles where they leave no room. It stays where there is no room at all.
  */
 export function clearTradingViewNativeLiquidationMapTotals({
   getCandles,
+  lines = [],
   marks,
   totals = [],
 }: {
@@ -1196,6 +1198,8 @@ export function clearTradingViewNativeLiquidationMapTotals({
     left: number,
     right: number,
   ) => ITradingViewNativeChartSceneRect[];
+  /** Price lines and their labels: no total moves under one. */
+  lines?: readonly ITradingViewNativeChartSceneRect[];
   marks: readonly ITradingViewNativeChartSceneRect[];
   totals?: readonly ITradingViewNativeLiquidationMapTotal[];
 }) {
@@ -1221,9 +1225,10 @@ export function clearTradingViewNativeLiquidationMapTotals({
       return undefined;
     };
     if (marks.some((mark) => overlaps(rect, mark))) {
+      const taken = [...marks, ...lines];
       const y =
-        findY([...marks, ...getCandles(rect.x, rect.x + rect.width)]) ??
-        findY(marks) ??
+        findY([...taken, ...getCandles(rect.x, rect.x + rect.width)]) ??
+        findY(taken) ??
         rect.y;
       for (const command of commands) command.y += y - rect.y;
       rect.y = y;

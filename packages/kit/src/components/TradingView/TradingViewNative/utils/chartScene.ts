@@ -2269,6 +2269,7 @@ export function buildTradingViewNativeChartScene({
       }
       return rects;
     },
+    lines: chartComponentCommandLayers.lineRects,
     marks: [...liquidationMapTotalMarks, ...tradeMarkRects],
     totals: liquidationMap.plotTotals,
   });

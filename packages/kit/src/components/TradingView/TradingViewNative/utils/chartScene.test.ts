@@ -23,6 +23,7 @@ import {
   getTradingViewNativePriceY,
 } from './chartLayout';
 import {
+  type IBuildTradingViewNativeChartSceneOptions,
   buildTradingViewNativeChartScene,
   getTradingViewNativeChartScenePaintStyles,
 } from './chartScene';
@@ -762,16 +763,12 @@ describe('TradingViewNative shared chart scene', () => {
       crosshair = { visible: false, x: 0, y: 0 },
       lastTradedPrice?: number,
       viewport = { offset: 0, zoomScale: 1 },
-      marks: { id: string; label: 'B' | 'S'; time: number }[] = [],
+      others: IBuildTradingViewNativeChartSceneOptions['chartComponents'] = [],
     ) =>
       buildTradingViewNativeChartScene({
         candleIntervalSeconds: 3600,
         chartComponents: [
-          {
-            id: 'marks',
-            type: 'tradeMarks',
-            props: { marks: marks.map((mark) => ({ ...mark, text: '' })) },
-          },
+          ...others,
           {
             id: 'map',
             type: 'liquidationMap',
@@ -888,7 +885,27 @@ describe('TradingViewNative shared chart scene', () => {
     it.each(['area', 'line'] as const)(
       'moves a total with the %s off the highest price and trade marks',
       (style) => {
-        const topOf = (side: 'left' | 'right', markedPoint?: number) => {
+        const mark = { id: 'B', label: 'B' as const, text: '' };
+        const line = { color: '#111', interactive: false, title: 'Long' };
+        const others: IBuildTradingViewNativeChartSceneOptions['chartComponents'] =
+          [
+            {
+              id: 'trades',
+              type: 'tradeMarks',
+              props: { marks: [{ ...mark, time: POINTS[0].t }] },
+            },
+            {
+              id: 'position',
+              type: 'referenceLine',
+              props: {
+                ...line,
+                style: 'dashed',
+                anchor: { type: 'price', price: 103 },
+                label: { backgroundColor: '#fff', color: '#111', offset: 0 },
+              },
+            },
+          ];
+        const expectTop = (y: number, side: 'left' | 'right', count = 0) => {
           const { commands } = buildWithMap(
             {
               backgroundColor: '#ffffff',
@@ -900,30 +917,25 @@ describe('TradingViewNative shared chart scene', () => {
             undefined,
             101,
             { offset: -240, zoomScale: 1 },
-            markedPoint === undefined
-              ? []
-              : [{ id: 'B', label: 'B', time: POINTS[markedPoint].t }],
+            others?.slice(0, count),
           );
-          // The text and the background move as one.
-          const [text] = commands.flatMap((command) =>
-            command.kind === 'text' && command.text === 'S $1K'
-              ? [command.y - 11]
-              : [],
-          );
-          expect(commands).toContainEqual(
-            expect.objectContaining({
-              customPaintId: 'liquidationMap:map:totalBackground',
-              y: text,
-            }),
-          );
-          return text;
+          const customPaintId = 'liquidationMap:map:totalBackground';
+          // The background and the text move as one.
+          for (const part of [
+            { customPaintId, y: expect.closeTo(y) as number },
+            { text: 'S $1K', y: expect.closeTo(y + 11) as number },
+          ]) {
+            expect(commands).toContainEqual(expect.objectContaining(part));
+          }
         };
         const top = TRADING_VIEW_NATIVE_CHART_TOP_PADDING;
         // The label of the highest price is 11 high, its middle at the top.
-        expect(topOf('left')).toBe(top + 5.5 + 3);
+        expectTop(top + 5.5 + 3, 'left');
         // The mark over the first candle ends at 60.34.
-        expect(topOf('left', 0)).toBeCloseTo(60.34 + 3);
-        expect(topOf('right', 0)).toBe(top + 3);
+        expectTop(60.34 + 3, 'left', 1);
+        expectTop(top + 3, 'right', 1);
+        // The label of the position is 24 high, its middle at 70.
+        expectTop(82 + 3, 'left', 2);
       },
     );
 
