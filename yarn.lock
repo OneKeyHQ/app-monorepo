@@ -10609,17 +10609,17 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@onekeyfe/zcash-keys@npm:0.1.0":
-  version: 0.1.0
-  resolution: "@onekeyfe/zcash-keys@npm:0.1.0"
-  checksum: 10/8447fbeb36790ecc7e2e96d2d08d44b045c87c5a4055f66d9fe1701e3535188ce600fe0a89724a4fa97e6bb04319bd8b1af80533cfa97ecdaa86884f1acef967
+"@onekeyfe/zcash-keys@npm:0.1.2":
+  version: 0.1.2
+  resolution: "@onekeyfe/zcash-keys@npm:0.1.2"
+  checksum: 10/b91ee778a031029c6b3a9bc4f7edb62919a22c5ae6e6a25c986ccd7beb76288a95bb36d19a1c2e4541347623716a59a041601335a319e0617ca5b79e94414e8f
   languageName: node
   linkType: hard
 
-"@onekeyfe/zcash-runtime@npm:0.1.0":
-  version: 0.1.0
-  resolution: "@onekeyfe/zcash-runtime@npm:0.1.0"
-  checksum: 10/4d5c94d55a081ff661ceebe8553e09ec328ba6ff4723dafcdedf69fd6a5b6777e2a5fdbeda3dcf15b27c1861cf960af4e93a09842862093800790ec1a150afb6
+"@onekeyfe/zcash-runtime@npm:0.1.2":
+  version: 0.1.2
+  resolution: "@onekeyfe/zcash-runtime@npm:0.1.2"
+  checksum: 10/078cdddd268cd992bbe928c70c22262a4a8e1fff4510322180e5679c83eb825b9663063a864a3ae83bd2ec56d26016adf88ba4b2254474daa2ec0c75757dc778
   languageName: node
   linkType: hard
 
@@ -11009,8 +11009,8 @@ __metadata:
     "@onekeyfe/kaspa-core-lib": "npm:^1.0.3"
     "@onekeyfe/kaspa-wasm": "npm:^1.0.2"
     "@onekeyfe/monero-runtime": "npm:0.1.0"
-    "@onekeyfe/zcash-keys": "npm:0.1.0"
-    "@onekeyfe/zcash-runtime": "npm:0.1.0"
+    "@onekeyfe/zcash-keys": "npm:0.1.2"
+    "@onekeyfe/zcash-runtime": "npm:0.1.2"
     "@solana/spl-token": "npm:^0.4.8"
     "@solana/web3.js": "npm:1.98.2"
     "@starcoin/starcoin": "npm:^2.3.7"

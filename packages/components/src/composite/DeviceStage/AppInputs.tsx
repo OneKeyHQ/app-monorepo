@@ -374,14 +374,8 @@ export interface IPassphraseFormProps {
    * it opens obeys the same Keep-accessible choice, hence the option.
    */
   onAttachPin?: (options?: { keepAccessible: boolean }) => void;
-  /**
-   * Where the Keep-accessible switch starts, in create mode: the person's
-   * remembered choice, which the integration layer keeps in a persisted
-   * setting. Read at mount and on each `resetSignal`, never live, so a
-   * background settings sync cannot flip the switch mid-entry. Omitted,
-   * ON — the first-run default.
-   */
-  initialKeepAccessible?: boolean;
+  keepAccessible: boolean;
+  onKeepAccessibleChange: (next: boolean) => void;
   /** Only adds early ASCII feedback for new Pro2/Neo wallets. */
   asciiCreationFeedback?: boolean;
   /**
@@ -392,18 +386,8 @@ export interface IPassphraseFormProps {
   allowProtocolV2Utf8?: boolean;
   /** One-line inline failure under the rules, mirroring the PIN pad's. */
   error?: string;
-  /** Fresh-visit signal, the PIN pad's own: parked presenters bump it
-   * per activation to stand in for a remount's clean slate. It fires as
-   * the card is LEFT, which is right for clearing the entry (a secret
-   * must not linger in a parked form) and wrong for the seed below. */
+  /** Clear the secret as soon as the card is left, even when parked. */
   resetSignal?: number;
-  /**
-   * Bumped as the card is ENTERED. The Keep-accessible seed is sampled
-   * here, not on `resetSignal`: the exit signal fires before the save of
-   * that same exit has broadcast the remembered choice back, so sampling
-   * there read the value from before the person's last change.
-   */
-  activationSignal?: number;
 }
 
 /**
@@ -419,24 +403,15 @@ export function PassphraseForm({
   onSwitchToDevice,
   onAttachPin,
   error,
-  initialKeepAccessible,
+  keepAccessible,
+  onKeepAccessibleChange,
   asciiCreationFeedback,
   allowProtocolV2Utf8,
   resetSignal,
-  activationSignal,
 }: IPassphraseFormProps) {
   const intl = useIntl();
   const [value, setValue] = useState('');
   const [secure, setSecure] = useState(true);
-  // The seed is the person's remembered choice (the integration layer's
-  // persisted setting); ON is the first-run default. It is sampled, not
-  // bound: a fresh activation reads whatever the preference is then, but
-  // a setting that changes while the form is up must not move the switch
-  // under the person's hand.
-  const seedKeepAccessible = initialKeepAccessible ?? true;
-  const seedKeepAccessibleRef = useRef(seedKeepAccessible);
-  seedKeepAccessibleRef.current = seedKeepAccessible;
-  const [keepAccessible, setKeepAccessible] = useState(seedKeepAccessible);
   const [validationError, setValidationError] = useState<string | undefined>(
     undefined,
   );
@@ -447,9 +422,6 @@ export function PassphraseForm({
     setSecure(true);
     setValidationError(undefined);
   }, [resetSignal]);
-  useEffect(() => {
-    setKeepAccessible(seedKeepAccessibleRef.current);
-  }, [activationSignal]);
   const toggleSecure = useCallback(() => setSecure((state) => !state), []);
   // Only create carries the preference out — verify creates nothing, so
   // its exits leave the options absent (the live flow's split).
@@ -614,7 +586,7 @@ export function PassphraseForm({
             id: ETranslations.device_stage_keep_wallet__title,
           })}
           value={keepAccessible}
-          onChange={setKeepAccessible}
+          onChange={onKeepAccessibleChange}
         />
       ) : null}
       <Button
