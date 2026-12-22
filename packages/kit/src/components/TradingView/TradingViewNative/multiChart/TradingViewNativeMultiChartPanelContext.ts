@@ -46,6 +46,11 @@ export interface ITradingViewNativeMultiChartMaximize {
   toggle: () => void;
 }
 
+/** The pointer over a divider, null once it left the divider or drags it. */
+export type ITradingViewNativeDividerPointerListener = (
+  pointer: { clientX: number; clientY: number } | null,
+) => void;
+
 export interface ITradingViewNativeMultiChartControlsSlot {
   /**
    * Places the chart's controls row. The grid shows one row above all panels,
@@ -59,6 +64,11 @@ export interface ITradingViewNativeMultiChartControlsSlot {
    */
   renderIntervalControl: (control: ReactNode) => ReactNode;
   drawingTools: ITradingViewNativeMultiChartDrawingTools;
+  /**
+   * Called as the pointer moves over a divider. It takes the pointer from the
+   * edges of the charts beside it, which can still show what is under it.
+   */
+  dividerPointerListeners?: Set<ITradingViewNativeDividerPointerListener>;
   /**
    * Maximizing the panel, from the chart's corner button or a double click on
    * its plot. Absent while the grid shows a single chart.

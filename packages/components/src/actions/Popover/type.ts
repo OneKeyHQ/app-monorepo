@@ -54,6 +54,11 @@ export interface IPopoverProps {
   /** Disable when sheet content owns its bounded scrolling region. */
   sheetContentScrollable?: boolean;
   /**
+   * Native sheet only. `card` (default) floats the content in an inset card;
+   * `edge` attaches it to the screen edges with a grabber, like a Dialog.
+   */
+  nativeSheetVariant?: 'card' | 'edge';
+  /**
    * Native only. `auto` (default) anchors the panel to `renderTrigger` in
    * expanded windows (>= 768 wide) and uses a sheet below that, like web;
    * `sheet` always uses a sheet; `anchored` always anchors. Without

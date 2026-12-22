@@ -54,6 +54,16 @@ export const EARN_HALF_BUTTON: IButtonProps = {
   flexGrow: 1,
   flexBasis: 0,
 };
+// The details page keeps its footer's own button size, large only on a
+// narrow screen: the second button beside it takes the same. A Button reads
+// its size from a media query too, as the page footer's own buttons do
+type IMediaSizedButtonProps = IButtonProps & {
+  $md?: IButtonProps['$md'] & Pick<IButtonProps, 'size'>;
+};
+const PAGE_SECOND_BUTTON: IMediaSizedButtonProps = {
+  size: 'medium',
+  $md: { size: 'large' },
+};
 
 // The guide's pointer at the wide window's button: the card stands 12 px
 // over the footer's edge, the 50 px button's middle 37 px over it
@@ -185,7 +195,9 @@ export function EarnFormFooter({
         <Page.FooterActions
           p={0}
           onConfirmText={confirmText}
-          cancelButton={renderSecondary()}
+          cancelButton={renderSecondary(
+            isInModalContext ? undefined : PAGE_SECOND_BUTTON,
+          )}
           buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
           confirmButtonProps={{
             ...buttonProps,

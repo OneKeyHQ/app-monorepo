@@ -339,11 +339,23 @@ export function findMarketTabStack(state?: INavigationStateNode) {
   );
 }
 
-export function getCurrentMarketStockDetailRoute() {
+function getCurrentMarketTabRoute() {
   const navigation = rootNavigationRef.current as INavigationLike | undefined;
   const stack = findMarketTabStack(navigation?.getRootState?.());
   const routes = stack?.routes ?? [];
-  const current = routes[stack?.index ?? routes.length - 1];
+  return routes[stack?.index ?? routes.length - 1];
+}
+
+/**
+ * Whether navigating the Market tab to this route updates the page it already
+ * shows. That page keeps its state, such as the picked chart range.
+ */
+export function isCurrentMarketTabRoute(routeName: string) {
+  return getCurrentMarketTabRoute()?.name === routeName;
+}
+
+export function getCurrentMarketStockDetailRoute() {
+  const current = getCurrentMarketTabRoute();
   if (
     !canReuseMarketDetailRoute(
       current?.name,

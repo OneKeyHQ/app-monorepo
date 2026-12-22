@@ -54,6 +54,7 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
 
 const params: IWithdrawParams = {
   userAccountId: 'wallet-a',
+  userAddress: address,
   destinationId: 'arbitrum',
   amount: '10',
   expectedRoute: 'bridge',

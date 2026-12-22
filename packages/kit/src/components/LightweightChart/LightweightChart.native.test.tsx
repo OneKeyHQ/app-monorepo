@@ -567,6 +567,64 @@ it('reports the current plot width when a protection label moves off scale', () 
   expect(reportWidth).toHaveBeenCalledTimes(2);
 });
 
+it('reports a line drawn without a handler to the first one it gets', () => {
+  const frames: (() => void)[] = [];
+  const originalRequestAnimationFrame = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (callback) =>
+    frames.push(() => callback(0));
+  try {
+    const chart = (onChartDrawn?: (drawnAt: number) => void) => (
+      <LightweightChart
+        data={chartData}
+        height={280}
+        onChartDrawn={onChartDrawn}
+      />
+    );
+    const { rerender } = render(chart());
+    flush();
+    expect(frames).toHaveLength(0);
+    const onChartDrawn = jest.fn();
+    rerender(chart(onChartDrawn));
+    flush();
+    frames.forEach((run) => run());
+    expect(onChartDrawn).toHaveBeenCalledTimes(1);
+    // A handler that replaces it is not told again.
+    rerender(chart(jest.fn()));
+    flush();
+    expect(frames).toHaveLength(1);
+  } finally {
+    globalThis.requestAnimationFrame = originalRequestAnimationFrame;
+  }
+});
+
+it('reports the frame after its first line is drawn, once', () => {
+  const frames: (() => void)[] = [];
+  const originalRequestAnimationFrame = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (callback) =>
+    frames.push(() => callback(0));
+  jest.spyOn(Date, 'now').mockReturnValue(1234);
+  try {
+    const onChartDrawn = jest.fn();
+    const chart = (data: typeof chartData) => (
+      <LightweightChart data={data} height={280} onChartDrawn={onChartDrawn} />
+    );
+    const { rerender } = render(chart([]));
+    flush();
+    expect(frames).toHaveLength(0);
+    rerender(chart(chartData));
+    flush();
+    expect(onChartDrawn).not.toHaveBeenCalled();
+    frames.forEach((run) => run());
+    expect(onChartDrawn.mock.calls).toEqual([[1234]]);
+    rerender(chart([...chartData]));
+    flush();
+    expect(frames).toHaveLength(1);
+  } finally {
+    globalThis.requestAnimationFrame = originalRequestAnimationFrame;
+    jest.restoreAllMocks();
+  }
+});
+
 it('splits dotted-area lines by priceZone, draws hoverZone on scrub, widens tooltip for long prices, and reports plot width', () => {
   const onPlotWidthChange = jest.fn();
   const options: NonNullable<ILightweightChartProps['nativeScrubOptions']> = {

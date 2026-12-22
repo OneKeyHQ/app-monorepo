@@ -37,6 +37,10 @@ export class SwapQuoteScene extends BaseScene {
   @LogToServer({ level: 'info' })
   @LogToLocal({ level: 'info' })
   public swapQuote({
+    visitId,
+    trigger,
+    durationMs,
+    reason,
     walletType,
     status,
     quoteType,
@@ -55,6 +59,10 @@ export class SwapQuoteScene extends BaseScene {
     stockTokenSymbol,
     stockTokenAddress,
   }: {
+    visitId?: string;
+    trigger?: 'input' | 'manual' | 'expired';
+    durationMs?: number;
+    reason?: 'partTooSmall' | 'providerError' | 'noQuote' | 'requestFailed';
     walletType: string;
     status: ESwapEventAPIStatus;
     message?: string;
@@ -67,8 +75,8 @@ export class SwapQuoteScene extends BaseScene {
     receivedTokenSymbol: string;
     isAddReceiveAddress: boolean;
     isSmartMode: boolean;
-    fromAddress: string;
-    toAddress: string;
+    fromAddress?: string;
+    toAddress?: string;
     tradeSide?: string;
     stockTokenSymbol?: string;
     stockTokenAddress?: string;
@@ -78,6 +86,7 @@ export class SwapQuoteScene extends BaseScene {
     const isXmrQuote =
       isXmrSwapNetwork(sourceChain) || isXmrSwapNetwork(receivedChain);
     return {
+      ...(visitId ? { visitId, trigger, durationMs, reason } : {}),
       walletType,
       status,
       // Provider error details can contain addresses or the quote URL.

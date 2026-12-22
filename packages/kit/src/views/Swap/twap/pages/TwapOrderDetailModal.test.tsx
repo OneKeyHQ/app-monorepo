@@ -9,6 +9,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IReceiveStockTopUpParams } from '@onekeyhq/shared/src/routes/receive';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
@@ -63,6 +64,7 @@ type IFee = { common: { fee: string } };
 const mockEstimate = jest.fn<Promise<IFee>, []>();
 const mockBuildRemoveTx = jest.fn<Promise<ISwapTwapEvmTx>, []>();
 const mockPop = jest.fn();
+const mockTradeAgain = jest.fn();
 const mockFocused = jest.fn();
 const mockSend = jest.fn<Promise<{ txid: string }>, [unknown]>();
 const mockAllowance = jest.fn<
@@ -256,6 +258,7 @@ jest.mock('@react-navigation/core', () => ({
       orderId: mockInitialOrder.id,
       orderItem: mockInitialOrder,
       initialFunding: mockInitialFunding,
+      onTradeAgain: mockTradeAgain,
     },
   }),
   useNavigation: () => ({ isFocused: mockFocused }),
@@ -298,6 +301,7 @@ jest.mock('../../components/SwapTxHistoryAvatar', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => () => ({
   pop: mockPop,
+  popStack: jest.fn(),
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
   useRouteIsFocused: () => true,
@@ -655,6 +659,10 @@ describe('TWAP order details', () => {
 
   it('updates the explorer destination when the refreshed order supplies a new cowEventId', async () => {
     const lookup = jest.spyOn(axios, 'post');
+    const event = jest.spyOn(
+      defaultLogger.swap.swapTwap,
+      'swapTwapOrderAction',
+    );
     await renderExplorerOrder(cowEvent.eventId);
     expect(explorerButton()).toBeTruthy();
 
@@ -664,6 +672,13 @@ describe('TWAP order details', () => {
     expect(lookup).not.toHaveBeenCalled();
     expect(openUrlExternal).not.toHaveBeenCalled();
     fireEvent.click(explorerButton());
+    expect(
+      event.mock.calls.filter(([item]) => item.action === 'detail'),
+    ).toHaveLength(1);
+    expect(event).toHaveBeenLastCalledWith({
+      action: 'explorer',
+      networkId: mockOrder.networkId,
+    });
     expect(openUrlExternal).toHaveBeenCalledWith(
       `https://explorer.cow.fi/twap/${updatedEventId}`,
     );
@@ -749,6 +764,10 @@ describe('TWAP order details', () => {
   });
 
   it('keeps a failed cancellation open for another try', async () => {
+    const event = jest.spyOn(
+      defaultLogger.swap.swapTwap,
+      'swapTwapOrderAction',
+    );
     const { confirm } = await openCancel();
     mockSend.mockRejectedValueOnce(new Error('failed'));
     await act(async () => {
@@ -763,6 +782,25 @@ describe('TWAP order details', () => {
     expect(mockSend).toHaveBeenCalledTimes(2);
     expect(mockSnapshot.cancelTxId).toBe('0xcancel');
     expect(mockPop).toHaveBeenCalledTimes(1);
+    expect(
+      event.mock.calls
+        .map(([item]) => item)
+        .filter((item) => item.action.startsWith('cancel')),
+    ).toEqual([
+      { action: 'cancelOpen', networkId: mockOrder.networkId },
+      { action: 'cancelConfirm', networkId: mockOrder.networkId },
+      {
+        action: 'cancelResult',
+        networkId: mockOrder.networkId,
+        status: 'failed',
+      },
+      { action: 'cancelConfirm', networkId: mockOrder.networkId },
+      {
+        action: 'cancelResult',
+        networkId: mockOrder.networkId,
+        status: 'submitted',
+      },
+    ]);
   });
 
   it('does not pop another route after a late submission', async () => {
@@ -1060,6 +1098,20 @@ describe('TWAP order details', () => {
     ).toBeTruthy();
     fireEvent.click(screen.getByText(ETranslations.global_support));
     expect(showIntercom).toHaveBeenCalledTimes(2);
+    const again = jest.spyOn(
+      defaultLogger.swap.swapHistoryTradeAgain,
+      'swapHistoryTradeAgainClick',
+    );
+    fireEvent.click(screen.getByText(ETranslations.swap_button_trade_again));
+    expect(mockTradeAgain).toHaveBeenCalledTimes(1);
+    expect(again).toHaveBeenCalledTimes(1);
+    expect(again).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: 'twapOrderDetail',
+        swapType: 'twap',
+        status: ESwapTwapOrderStatus.FILLED,
+      }),
+    );
     expect(mockPop).not.toHaveBeenCalled();
     expect(mockSend).not.toHaveBeenCalled();
     mockNetworks = [{ networkId: mockOrder.networkId, supportTwap: false }];
@@ -1105,6 +1157,7 @@ describe('TWAP order details', () => {
     openShortOrder();
     await act(async () => {});
     expect(mockDepositEntry.mock.lastCall?.[0]).toMatchObject({
+      twapEntry: 'orderDetail',
       preserveAccountForNetwork: true,
     });
     expect(topUpRequest()).toEqual(
