@@ -75,6 +75,7 @@ jest.mock('../utils/swapAmountUtils', () => mockAutoStub());
 jest.mock('../utils/swapErrorUtils', () => mockAutoStub());
 jest.mock('../twap/utils/twapDisplayUtils', () => mockAutoStub());
 jest.mock('./SwapPreQuoteIntro', () => mockAutoStub());
+jest.mock('./SwapTxHistoryAvatar', () => mockAutoStub());
 jest.mock('./SwapProviderListItem', () => () => null);
 jest.mock('./SwapRefreshButton', () => () => null);
 
