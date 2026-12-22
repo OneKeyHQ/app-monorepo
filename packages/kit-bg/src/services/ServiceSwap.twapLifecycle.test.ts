@@ -2,16 +2,20 @@ import { Interface, defaultAbiCoder } from '@ethersproject/abi';
 import { AddressZero, HashZero } from '@ethersproject/constants';
 import axios from 'axios';
 
+import { ethers } from '@onekeyhq/core/src/chains/evm/sdkEvm/ethers';
 import {
   OneKeyLocalError,
   OneKeyServerApiError,
 } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { createMemoryStorage } from '@onekeyhq/shared/src/test-utils/mocks/memoryStorage';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import {
   applySwapTwapTerms,
   getSwapTwapTradeAgainPrefill,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
+import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
 import {
   COMPOSABLE_COW_POLLER_ADDRESS,
   COW_VAULT_RELAYER_ADDRESS,
@@ -24,6 +28,13 @@ import type {
   ISwapTwapOrderState,
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
+import { EDecodedTxStatus, EReplaceTxType } from '@onekeyhq/shared/types/tx';
+
+import { SimpleDbEntityLocalHistory } from '../dbs/simple/entity/SimpleDbEntityLocalHistory';
+import { settingsAtom } from '../states/jotai/atoms';
+import { globalJotaiStorageReadyHandler } from '../states/jotai/jotaiStorage';
+import { vaultFactory } from '../vaults/factory';
+import EvmVault from '../vaults/impls/evm/Vault';
 
 import ServiceSwap from './ServiceSwap';
 import {
@@ -255,6 +266,11 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
   const client = axios.create();
   const post = jest.spyOn(client, 'post');
   const getDelegationCode = jest.fn().mockResolvedValue('0x');
+  const getBroadcastRecord = jest.fn();
+  const historyStorage = createMemoryStorage(null);
+  const localHistory = new SimpleDbEntityLocalHistory();
+  Object.assign(localHistory, { appStorage: historyStorage });
+  const getAccountAddressForApi = jest.fn().mockResolvedValue(USER_ADDRESS);
   const getOrders = jest.fn(
     async ({
       networkId,
@@ -299,7 +315,8 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
     backgroundApi: {
       serviceDApp: { proxyRPCCall },
       serviceAccount: {
-        getAccountAddressForApi: jest.fn().mockResolvedValue(USER_ADDRESS),
+        getAccountAddressForApi,
+        getAccountXpub: jest.fn().mockResolvedValue(''),
         getAccountDeviceSafe: jest.fn().mockResolvedValue(undefined),
       },
       serviceApproval: { getDelegationCode },
@@ -309,6 +326,8 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
           .mockResolvedValue({ 'X-OneKey-Wallet-Type': 'hd' }),
       },
       simpleDb: {
+        broadcastRecords: { getRecord: getBroadcastRecord },
+        localHistory,
         swapTwapOrders: {
           getOrders,
           getOrder: jest.fn(async (id: string) => ordersById.get(id)),
@@ -325,12 +344,17 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
   });
   jest.spyOn(service, 'getClient').mockResolvedValue(client);
   return {
+    client,
     service,
     post,
     proxyRPCCall,
     patchOrder,
     ordersById,
     getDelegationCode,
+    getBroadcastRecord,
+    localHistory,
+    historyStorage,
+    getAccountAddressForApi,
   };
 }
 
@@ -344,6 +368,535 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
 
   afterAll(() => {
     globalThis.$onekeyIsInBackground = previousBackgroundScope;
+  });
+
+  it('only turns off the recipient that still owns the shared switch in background', async () => {
+    globalJotaiStorageReadyHandler.resolveReady(true);
+    const { service } = createService();
+    const initial = await settingsAtom.get();
+    try {
+      await service.selectSwapRecipient('first');
+      const stale = await settingsAtom.get();
+      expect(stale.swapToAnotherAccountSwitchOn).toBe(true);
+      await service.selectSwapRecipient('second');
+      // A third window saves slippage before it receives the new selection.
+      const updated = { ...stale, swapSlippagePercentageCustomValue: 7 };
+      await settingsAtom.set(updated);
+      await service.clearSwapRecipientSelection('first');
+      expect(await settingsAtom.get()).toBe(updated);
+      await service.clearSwapRecipientSelection('second');
+      expect(await settingsAtom.get()).toEqual({
+        ...updated,
+        swapToAnotherAccountSwitchOn: false,
+      });
+    } finally {
+      await settingsAtom.set(initial);
+    }
+  });
+
+  const attempt = {
+    uuid: 'wrap-id',
+    accountId: 'hd-1--evm--1',
+    networkId: 'evm--1',
+  };
+  const signedWrap = {
+    rawTx: '0x1234',
+    txid: '0x56570de287d73cd1cb6092bb8fdee6173974955fdef345ae579ee9f475ea7432',
+  };
+  function wrapService() {
+    const fixture = createService();
+    jest.spyOn(vaultFactory, 'getVault').mockResolvedValue(
+      new EvmVault({
+        accountId: attempt.accountId,
+        networkId: attempt.networkId,
+        backgroundApi: fixture.service.backgroundApi,
+      }),
+    );
+    return fixture;
+  }
+
+  it('recovers even an unacknowledged wrap hash and refuses unrelated or unreadable records', async () => {
+    const { service, getBroadcastRecord } = wrapService();
+    const read = () => service.getTwapWrapAttemptTxId(attempt);
+    await expect(read()).resolves.toBeUndefined();
+    const record = {
+      ...attempt,
+      signedTx: signedWrap,
+      isBroadcast: false,
+    };
+    getBroadcastRecord
+      .mockResolvedValueOnce(record)
+      .mockResolvedValueOnce({ ...record, accountId: 'hd-2--evm--1' })
+      .mockResolvedValueOnce({ ...record, networkId: 'evm--8453' })
+      .mockResolvedValueOnce({ ...record, signedTx: {} })
+      .mockResolvedValueOnce({
+        ...record,
+        signedTx: { ...signedWrap, txid: CREATE_TX_ID },
+      })
+      .mockRejectedValueOnce(new Error('Unavailable'));
+    await expect(read()).resolves.toBe(signedWrap.txid);
+    await expect(read()).rejects.toThrow();
+    await expect(read()).rejects.toThrow();
+    await expect(read()).rejects.toThrow();
+    await expect(read()).rejects.toThrow();
+    await expect(read()).rejects.toThrow('Unavailable');
+  });
+
+  it('only accepts a mined wrap receipt matching the submitted transaction', async () => {
+    const { service, getBroadcastRecord, proxyRPCCall } = wrapService();
+    const record = { ...attempt, signedTx: signedWrap, isBroadcast: true };
+    const read = () =>
+      service.fetchTwapWrapReceipt({
+        ...attempt,
+        txId: signedWrap.txid,
+        amount: '1',
+        userAddress: USER_ADDRESS,
+      });
+    const receipt = {
+      transactionHash: signedWrap.txid,
+      from: USER_ADDRESS,
+      to: WETH,
+      blockHash: SINGLE_ORDER_HASH,
+      blockNumber: '0x12',
+      status: '0x0',
+    };
+    // A matching sender and wrapper alone cannot authorize a second deposit.
+    proxyRPCCall.mockResolvedValue([receipt]);
+    await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+    getBroadcastRecord.mockResolvedValue({
+      ...record,
+      signedTx: { ...signedWrap, rawTx: '0x5678' },
+    });
+    await expect(read()).rejects.toThrow();
+    getBroadcastRecord.mockResolvedValue(record);
+    proxyRPCCall.mockResolvedValueOnce([
+      { ...receipt, transactionHash: CANCEL_TX_ID },
+    ]);
+    await expect(
+      service.fetchTwapWrapReceipt({
+        ...attempt,
+        userAddress: USER_ADDRESS,
+        amount: '1',
+        txId: CANCEL_TX_ID,
+      }),
+    ).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+    for (const invalid of [
+      null,
+      {},
+      { ...receipt, status: '0x2' },
+      { ...receipt, blockHash: null },
+      { ...receipt, blockHash: `0x${'0'.repeat(64)}` },
+      { ...receipt, blockNumber: '0x0' },
+      { ...receipt, transactionHash: CANCEL_TX_ID },
+      { ...receipt, to: USDC },
+      { ...receipt, from: USDC, status: '0x1' },
+    ]) {
+      proxyRPCCall.mockResolvedValueOnce([invalid]);
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+    }
+    proxyRPCCall
+      .mockResolvedValueOnce([receipt])
+      .mockResolvedValueOnce([{ ...receipt, status: '0x1' }])
+      .mockResolvedValueOnce([null]);
+    // Wallet may have submitted the signed deposit and then falsely reported
+    // a revert. The hash authenticates the bytes, not the node's verdict.
+    await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+    await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+    expect(proxyRPCCall).toHaveBeenCalledWith(
+      expect.objectContaining({
+        networkId: 'evm--1',
+        request: expect.objectContaining({
+          method: 'eth_getTransactionReceipt',
+          params: [signedWrap.txid],
+        }),
+      }),
+    );
+  });
+
+  describe('native wrap speed-ups', () => {
+    const value = '0xde0b6b3a7640000';
+    const data = `0xd0e30db0${defaultAbiCoder.encode(['uint256'], [value]).slice(2)}`;
+    // Synthetic signature bytes and a recovered test address. No wallet or private key.
+    const rawTx = ethers.utils.serializeTransaction(
+      {
+        chainId: 1,
+        nonce: 42,
+        to: WETH,
+        data,
+        value,
+        gasLimit: 60_000,
+        gasPrice: 1,
+      },
+      { r: '0x01', s: '0x02', v: 27 },
+    );
+    const { from, hash } = ethers.utils.parseTransaction(rawTx);
+    if (!from || !hash) throw new OneKeyLocalError('Invalid wrap fixture');
+    const request = { ...attempt, userAddress: from, txId: hash, amount: '1' };
+    const hashes = [hash, CREATE_TX_ID, CANCEL_TX_ID];
+    const historyScope = {
+      networkId: attempt.networkId,
+      accountAddress: from,
+      xpub: '',
+    };
+    const ids = hashes.map((txid) =>
+      accountUtils.buildLocalHistoryId({ ...historyScope, txid }),
+    );
+
+    async function speedUp(minedIndex = 2, replacementCount = 2) {
+      const {
+        service,
+        proxyRPCCall,
+        getBroadcastRecord,
+        getAccountAddressForApi,
+        localHistory,
+        historyStorage,
+      } = wrapService();
+      const rows = hashes.map(
+        (txid, index): IAccountHistoryTx => ({
+          id: ids[index],
+          isLocalCreated: true,
+          replacedPrevId: ids[index - 1],
+          replacedType: index ? EReplaceTxType.SpeedUp : undefined,
+          decodedTx: {
+            owner: request.userAddress,
+            signer: request.userAddress,
+            status: EDecodedTxStatus.Pending,
+            actions: [],
+            extraInfo: null,
+            accountId: attempt.accountId,
+            networkId: attempt.networkId,
+            txid,
+            nonce: 42,
+          },
+        }),
+      );
+      getAccountAddressForApi.mockResolvedValue(from);
+      getBroadcastRecord.mockResolvedValue({
+        ...attempt,
+        signedTx: { rawTx, txid: hash },
+        isBroadcast: true,
+      });
+      const save = (row: IAccountHistoryTx) =>
+        localHistory.saveLocalHistoryPendingTxs({
+          ...historyScope,
+          txs: [row],
+        });
+      // ServiceHistory drops the old pending row without persisting it in
+      // confirmed history. Only the newest row and its predecessor ID remain.
+      for (const [index, row] of rows
+        .slice(0, replacementCount + 1)
+        .entries()) {
+        const prev = rows[index - 1];
+        if (prev) {
+          prev.decodedTx.status = EDecodedTxStatus.Dropped;
+          prev.replacedNextId = row.id;
+          await localHistory.batchUpdateLocalHistoryTxs([
+            { ...historyScope, confirmedTxs: [prev] },
+          ]);
+        }
+        await save(row);
+      }
+      const mined = hashes[minedIndex];
+      const block = {
+        from,
+        to: WETH,
+        blockHash: SINGLE_ORDER_HASH,
+        blockNumber: '0x12',
+      };
+      const receipt = { ...block, transactionHash: mined, status: '0x1' };
+      const transaction = {
+        ...block,
+        hash: mined,
+        chainId: '0x1',
+        nonce: '0x2a',
+        input: data,
+        value,
+      };
+      const responses = new Map<string, unknown>([
+        ['eth_getTransactionReceipt', receipt],
+        ['eth_getTransactionByHash', transaction],
+      ]);
+      proxyRPCCall.mockImplementation(
+        async ({
+          request: rpc,
+        }: {
+          request: { method: string; params: unknown[] };
+        }) => {
+          if (!responses.has(rpc.method)) {
+            throw new OneKeyLocalError('Unexpected RPC');
+          }
+          return [rpc.params[0] === mined ? responses.get(rpc.method) : null];
+        },
+      );
+      return {
+        read: () => service.fetchTwapWrapReceipt(request),
+        unacknowledged: () =>
+          getBroadcastRecord.mockResolvedValue({
+            ...attempt,
+            signedTx: { rawTx, txid: hash },
+            isBroadcast: false,
+          }),
+        proxyRPCCall,
+        rows,
+        receipt,
+        transaction,
+        responses,
+        localHistory,
+        historyStorage,
+        save,
+        getBroadcastRecord,
+      };
+    }
+
+    it('checks the original transaction body even without a local record', async () => {
+      const { read, transaction, getBroadcastRecord, responses } =
+        await speedUp(0);
+      getBroadcastRecord.mockResolvedValue(undefined);
+      for (const change of [
+        { hash: CANCEL_TX_ID },
+        { from: USER_ADDRESS },
+        { to: USDC },
+        { chainId: '0x2105' },
+        { value: '0x1' },
+        { input: '0xd0e30db0' },
+        { blockHash: TWAP_SALT },
+        { blockNumber: '0x13' },
+      ]) {
+        responses.set('eth_getTransactionByHash', {
+          ...transaction,
+          ...change,
+        });
+        await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+      }
+      responses.set('eth_getTransactionByHash', transaction);
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.SUCCESS);
+    });
+
+    it.each([0, 1, 2])(
+      'accepts the original or the matching speed-up that mined at position %i',
+      async (index) => {
+        const { read, localHistory } = await speedUp(index);
+        await expect(
+          localHistory.getAccountLocalHistoryPendingTxs(historyScope),
+        ).resolves.toMatchObject([{ id: ids[2], replacedPrevId: ids[1] }]);
+        await expect(
+          localHistory.getAccountLocalHistoryConfirmedTxs(historyScope),
+        ).resolves.toEqual([]);
+        await expect(read()).resolves.toBe(ESwapTxHistoryStatus.SUCCESS);
+      },
+    );
+
+    it('checks replacements even if the original hash lookup fails or is malformed', async () => {
+      const { read, proxyRPCCall } = await speedUp();
+      proxyRPCCall.mockRejectedValueOnce(
+        new OneKeyLocalError('Original unavailable'),
+      );
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.SUCCESS);
+      proxyRPCCall.mockResolvedValueOnce([{}]);
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.SUCCESS);
+    });
+
+    it('checks the mined intermediate wrap even when the newest hash lookup fails', async () => {
+      const { read, proxyRPCCall } = await speedUp(1);
+      proxyRPCCall
+        .mockResolvedValueOnce([null])
+        .mockRejectedValueOnce(new OneKeyLocalError('Receipt unavailable'));
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.SUCCESS);
+    });
+
+    it('recovers a mined intermediate wrap after history refresh removes replacement labels', async () => {
+      const { read, localHistory, rows, transaction } = await speedUp(1);
+      const mined = {
+        id: ids[1],
+        decodedTx: { ...rows[1].decodedTx, status: EDecodedTxStatus.Confirmed },
+      };
+      await localHistory.batchUpdateLocalHistoryTxs([
+        {
+          ...historyScope,
+          confirmedTxs: [rows[2]],
+          confirmedTxsToSave: [mined],
+        },
+      ]);
+      await expect(
+        localHistory.getAccountLocalHistoryPendingTxs(historyScope),
+      ).resolves.toEqual([]);
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.SUCCESS);
+      transaction.value = '0x1';
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+    });
+
+    it('recognizes the first speed-up both before and after local confirmation', async () => {
+      const { read, localHistory, rows } = await speedUp(1, 1);
+      const latest = rows[1];
+      await expect(
+        localHistory.getAccountLocalHistoryPendingTxs(historyScope),
+      ).resolves.toMatchObject([{ id: latest.id, replacedPrevId: ids[0] }]);
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.SUCCESS);
+      latest.decodedTx.status = EDecodedTxStatus.Confirmed;
+      await localHistory.batchUpdateLocalHistoryTxs([
+        {
+          ...historyScope,
+          confirmedTxs: [latest],
+          confirmedTxsToSave: [latest],
+        },
+      ]);
+      await expect(
+        localHistory.getAccountLocalHistoryPendingTxs(historyScope),
+      ).resolves.toEqual([]);
+      await expect(
+        localHistory.getAccountLocalHistoryConfirmedTxs(historyScope),
+      ).resolves.toMatchObject([{ id: latest.id, replacedPrevId: ids[0] }]);
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.SUCCESS);
+    });
+
+    it.each([
+      { hash: CREATE_TX_ID },
+      { from: USER_ADDRESS },
+      { to: DAI },
+      { chainId: '0x2105' },
+      { nonce: '0x2b' },
+      { value: '0xde0b6b3a7640001' },
+      { input: '0xd0e30db0' },
+      { blockHash: TWAP_SALT },
+      { blockNumber: '0x11' },
+    ])('does not accept a different mined transaction (%j)', async (change) => {
+      const { read, transaction } = await speedUp();
+      Object.assign(transaction, change);
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+    });
+
+    it('distinguishes an absent deposit from a reported revert or competing cancellation before replay', async () => {
+      const {
+        read,
+        unacknowledged,
+        rows,
+        save,
+        proxyRPCCall,
+        receipt,
+        localHistory,
+      } = await speedUp();
+      unacknowledged();
+      await save({ ...rows[2], replacedType: EReplaceTxType.Cancel });
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+      await localHistory.clearLocalHistoryPendingTxs();
+      proxyRPCCall.mockResolvedValueOnce([
+        { ...receipt, transactionHash: hash, status: '0x0' },
+      ]);
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+      proxyRPCCall.mockResolvedValueOnce([{}]);
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+      await expect(read()).resolves.toBe('unseen');
+    });
+
+    it('does not treat an incoming top-up with the same nonce as a competing deposit', async () => {
+      const { read, unacknowledged, rows, localHistory } = await speedUp();
+      unacknowledged();
+      const incoming = {
+        id: ids[1],
+        decodedTx: {
+          ...rows[1].decodedTx,
+          signer: USER_ADDRESS,
+          to: from,
+          status: EDecodedTxStatus.Confirmed,
+        },
+      };
+      await localHistory.batchUpdateLocalHistoryTxs([
+        {
+          ...historyScope,
+          confirmedTxs: [rows[2]],
+          confirmedTxsToSave: [incoming],
+        },
+      ]);
+      await expect(
+        localHistory.getAccountLocalHistoryConfirmedTxs(historyScope),
+      ).resolves.toMatchObject([{ id: ids[1] }]);
+      await expect(read()).resolves.toBe('unseen');
+    });
+
+    it('does not relay over a cancellation recorded for the same address under a different account ID', async () => {
+      const { read, unacknowledged, rows, save } = await speedUp();
+      unacknowledged();
+      await save({
+        ...rows[2],
+        replacedType: EReplaceTxType.Cancel,
+        decodedTx: { ...rows[2].decodedTx, accountId: 'watch-only' },
+      });
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+    });
+
+    it('verifies the same signer when the address cache predates an account reimport', async () => {
+      const { read, rows, save } = await speedUp();
+      await save({
+        ...rows[2],
+        decodedTx: { ...rows[2].decodedTx, accountId: 'watch-only' },
+      });
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.SUCCESS);
+    });
+
+    it('does not count an explicit cancellation as a wrap', async () => {
+      const { read, rows, save } = await speedUp();
+      await save({ ...rows[2], replacedType: EReplaceTxType.Cancel });
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+    });
+
+    it('recognizes a speed-up mined before a competing cancellation', async () => {
+      const { read, rows, save } = await speedUp(1);
+      await save({ ...rows[2], replacedType: EReplaceTxType.Cancel });
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.SUCCESS);
+    });
+
+    it.each([
+      { networkId: 'evm--8453' },
+      { accountId: 'hd-2--evm--1', signer: USER_ADDRESS },
+      { accountId: 'hd-2--evm--1', signer: '' },
+      { nonce: 41 },
+    ])(
+      'rejects a replacement from a different history scope (%j)',
+      async (change) => {
+        const { read, rows, save } = await speedUp();
+        await save({
+          ...rows[2],
+          decodedTx: { ...rows[2].decodedTx, ...change },
+        });
+        await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+      },
+    );
+
+    it('does not accept an unbound original hash, absent history or a reverted replacement', async () => {
+      const { read, localHistory, getBroadcastRecord, receipt } =
+        await speedUp();
+      getBroadcastRecord.mockResolvedValueOnce(undefined);
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+      receipt.status = '0x0';
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+      receipt.status = '0x1';
+      await localHistory.clearLocalHistoryPendingTxs();
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+    });
+
+    it('refuses a replacement if the original hash no longer matches its signed bytes', async () => {
+      const { read, getBroadcastRecord, historyStorage } = await speedUp();
+      historyStorage.getItem.mockClear();
+      getBroadcastRecord.mockResolvedValueOnce({
+        ...attempt,
+        signedTx: { rawTx: '0x1234', txid: hash },
+        isBroadcast: true,
+      });
+      await expect(read()).rejects.toThrow('TWAP wrap hash does not match');
+      expect(historyStorage.getItem).not.toHaveBeenCalled();
+    });
+
+    it('can reconcile the same attempt after a transient history failure and missing transaction body', async () => {
+      const { read, historyStorage, responses, transaction } = await speedUp();
+      historyStorage.getItem.mockRejectedValueOnce(
+        new OneKeyLocalError('History unavailable'),
+      );
+      await expect(read()).rejects.toThrow('History unavailable');
+      responses.set('eth_getTransactionByHash', null);
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.PENDING);
+      responses.set('eth_getTransactionByHash', transaction);
+      await expect(read()).resolves.toBe(ESwapTxHistoryStatus.SUCCESS);
+    });
   });
 
   afterEach(() => {
@@ -1763,6 +2316,36 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       },
     };
   }
+
+  it('rejects a failed TWAP review build and accepts a successful retry without creating a draft', async () => {
+    const { service, client, post, ordersById } = createService();
+    const params = buildRegistrationParams();
+    jest.spyOn(client, 'get').mockResolvedValue({
+      data: { data: { isApproved: true } },
+    });
+    const error = new OneKeyServerApiError({
+      code: 422,
+      message: 'Account not supported',
+    });
+    post
+      .mockRejectedValueOnce(error)
+      .mockResolvedValueOnce({ data: { data: {} } })
+      .mockResolvedValueOnce(buildCreateResponse(params));
+
+    await expect(service.prepareTwapReviewPlan(params)).rejects.toBe(error);
+    await expect(service.prepareTwapReviewPlan(params)).rejects.toThrow(
+      'TWAP create transaction is missing',
+    );
+    const plan = await service.prepareTwapReviewPlan(params);
+    expect(plan.preBuiltCreate.tx.to).toBe(COMPOSABLE_COW_ADDRESS);
+    expect(plan.needsApprove).toBe(false);
+    expect(post.mock.calls.map(([url]) => url)).toEqual([
+      '/swap/v1/build-tx',
+      '/swap/v1/build-tx',
+      '/swap/v1/build-tx',
+    ]);
+    expect(ordersById.size).toBe(0);
+  });
 
   it('passes account eligibility to build-tx and propagates a rejection without creating a draft', async () => {
     const { service, post, ordersById, getDelegationCode } = createService();

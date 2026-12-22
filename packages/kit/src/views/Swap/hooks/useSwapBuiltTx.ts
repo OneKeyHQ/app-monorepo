@@ -132,10 +132,21 @@ import type {
 } from '@onekeyhq/shared/types/tx';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
+import { useIsMounted } from '../../../hooks/useIsMounted';
 import { useSignatureConfirm } from '../../../hooks/useSignatureConfirm';
 import {
   type ISwapTokenPair,
+  swapFromTokenAmountAtom,
+  swapToAnotherAccountAddressAtom,
+  swapToTokenAmountAtom,
+  swapTwapIntervalSecondsAtom,
+  swapTwapNumberOfPartsAtom,
+  swapTwapPriceProtectionPercentAtom,
+  swapTwapProtectionDraftAtom,
+  swapTwapProtectionRateAtom,
+  swapTypeSwitchAtom,
   useSwapBuildTxFetchingAtom,
+  useSwapContextData,
   useSwapFromTokenAmountAtom,
   useSwapLimitExpirationTimeAtom,
   useSwapLimitPartiallyFillAtom,
@@ -146,6 +157,7 @@ import {
   useSwapRecentTokenPairAttribution,
   useSwapStepNetFeeLevelAtom,
   useSwapStepsAtom,
+  useSwapToAnotherAccountAddressAtom,
   useSwapToAnotherAccountSwitch,
   useSwapToTokenAmountAtom,
   useSwapTypeSwitchAtom,
@@ -305,6 +317,7 @@ type IEstimateNetworkFeeOptions = {
 };
 
 type IUseSwapBuildTxOptions = {
+  isFocused?: boolean;
   reviewAnalyticsRef?: { current: ISwapReviewAnalytics | undefined };
   onSwapBroadcast?: (isReviewCurrent?: () => boolean) => void | Promise<void>;
   marketSwapApprovalFlowId?: string;
@@ -431,6 +444,7 @@ function getSwapCreateFrom({
  * @returns An object with `preSwapStepsStart` to initiate the swap steps process and `cancelLimitOrder` to cancel a limit order.
  */
 export function useSwapBuildTx({
+  isFocused,
   reviewAnalyticsRef,
   onSwapBroadcast,
   marketSwapApprovalFlowId,
@@ -553,7 +567,10 @@ export function useSwapBuildTx({
   const [, setSwapQuoteResultList] = useSwapQuoteListAtom();
   const [proInput, setSwapProFromAmount] = useSwapProInputAmountAtom();
   const [, setSwapQuoteEventTotalCount] = useSwapQuoteEventTotalCountAtom();
-  const [, setRecipientEnabled] = useSwapToAnotherAccountSwitch();
+  const { store } = useSwapContextData();
+  const isMounted = useIsMounted();
+  const [recipientEnabled, setRecipientEnabled, resetRecipient] =
+    useSwapToAnotherAccountSwitch();
   const { navigationToMessageConfirm, navigationToTxConfirm } =
     useSignatureConfirm({
       accountId: fromAccountId ?? '',
@@ -566,22 +583,19 @@ export function useSwapBuildTx({
   const reviewPreparationRequestIdRef = useRef(0);
   const xmrSubmittedReviewsRef = useRef(new WeakSet<IFetchQuoteResult>());
   const reviewSessionRef = useRef({ active: false });
-  const reviewOwnerRef = useRef({
+  const payer = {
     fromAccountId,
     fromAccountNetworkId,
     fromUserAddress,
-    toAccountId,
-    toUserAddress,
-  });
-  reviewOwnerRef.current = {
-    fromAccountId,
-    fromAccountNetworkId,
-    fromUserAddress,
-    toAccountId,
-    toUserAddress,
   };
+  const reviewOwner = { ...payer, toAccountId, toUserAddress };
+  const reviewOwnerRef = useRef(reviewOwner);
+  reviewOwnerRef.current = reviewOwner;
+  const isTwap = swapTypeSwitch === ESwapTabSwitchType.TWAP;
   const inputIdentity = {
-    ...reviewOwnerRef.current,
+    // TWAP tracks the selected recipient directly in captureTwapReviewInput.
+    // Another Swap can change the resolved TO account via the shared switch.
+    ...(isTwap ? payer : reviewOwner),
     fromToken: [fromToken?.networkId, fromToken?.contractAddress],
     toToken: [toToken?.networkId, toToken?.contractAddress],
     amount: focusSwapPro
@@ -702,27 +716,130 @@ export function useSwapBuildTx({
     [],
   );
 
+  const clearAmounts = useCallback(() => {
+    setSwapFromTokenAmount({ value: '', isInput: false });
+    setSwapToTokenAmount({ value: '', isInput: false });
+  }, [setSwapFromTokenAmount, setSwapToTokenAmount]);
+
+  // Keep ownership above the responsive TWAP layout. A delayed create must
+  // never consume a newer draft or a recipient selected again at the same address.
+  const [recipientDraft] = useSwapToAnotherAccountAddressAtom();
+  type ITwapReview = {
+    clearedRecipient?: typeof recipientDraft;
+    consumeOnReturn?: () => void;
+  };
+  const twapReviewRef = useRef<ITwapReview | undefined>(undefined);
+  const twapReady = isTwap && Boolean(fromAccountId && fromUserAddress);
+  useEffect(() => {
+    const review = twapReviewRef.current;
+    if (!twapReady || !review) return;
+    if (review.consumeOnReturn) {
+      const consume = review.consumeOnReturn;
+      review.consumeOnReturn = undefined;
+      consume();
+      return;
+    }
+    // A different Swap surface can own the shared switch until we regain focus.
+    if (!isFocused || !review.clearedRecipient) return;
+    const unchanged = recipientDraft === review.clearedRecipient;
+    review.clearedRecipient = undefined;
+    if (unchanged && recipientEnabled) setRecipientEnabled(false);
+  }, [
+    isFocused,
+    twapReady,
+    recipientDraft,
+    recipientEnabled,
+    setRecipientEnabled,
+  ]);
+
+  const captureTwapReviewInput = useCallback(
+    (receivingAddress: string) => {
+      const review: ITwapReview = {};
+      twapReviewRef.current = review;
+      const isCurrent = () =>
+        isMounted.current && twapReviewRef.current === review;
+      const identity = inputIdentityRef.current;
+      const input = store?.get(swapFromTokenAmountAtom());
+      const recipient = store?.get(swapToAnotherAccountAddressAtom());
+      const protectionDraft = store?.get(swapTwapProtectionDraftAtom());
+      const readSchedule = () => [
+        store?.get(swapTwapIntervalSecondsAtom()),
+        store?.get(swapTwapNumberOfPartsAtom()),
+        // A fixed rate can outlive a quote and its derived percentage.
+        store?.get(swapTwapProtectionRateAtom()) ??
+          store?.get(swapTwapPriceProtectionPercentAtom()),
+      ];
+      const schedule = readSchedule();
+      const consumeInput = () => {
+        if (
+          !isCurrent() ||
+          !store ||
+          !input ||
+          store.get(swapToAnotherAccountAddressAtom()) !== recipient
+        ) {
+          return;
+        }
+        // Tab switches park the exact input object. Recheck it once the
+        // restored network's payer is resolved, leaving the active tab alone.
+        const current = inputIdentityRef.current;
+        if (
+          store.get(swapTypeSwitchAtom()) !== ESwapTabSwitchType.TWAP ||
+          !current.fromAccountId ||
+          !current.fromUserAddress
+        ) {
+          review.consumeOnReturn = consumeInput;
+          return;
+        }
+        const edit = store.get(swapTwapProtectionDraftAtom());
+        if (
+          (edit && !edit.displayOnly && edit !== protectionDraft) ||
+          !isEqual(identity, current) ||
+          store.get(swapFromTokenAmountAtom()) !== input ||
+          !isEqual(schedule, readSchedule())
+        ) {
+          return;
+        }
+        clearAmounts();
+        if (recipientEnabled && recipient?.address === receivingAddress) {
+          const cleared = {
+            ...recipient,
+            address: undefined,
+            networkId: undefined,
+            accountInfo: undefined,
+          };
+          if (recipient.enabled !== undefined) {
+            cleared.enabled = false;
+          } else {
+            review.clearedRecipient = cleared;
+          }
+          store.set(swapToAnotherAccountAddressAtom(), cleared);
+        }
+      };
+      return { isCurrent, consumeInput };
+    },
+    [clearAmounts, isMounted, recipientEnabled, store],
+  );
+
+  const clearSubmittedRecipient = useCallback(() => {
+    // Selecting the same address again creates a new local draft.
+    if (store?.get(swapToAnotherAccountAddressAtom()) === recipientDraft) {
+      resetRecipient();
+    }
+  }, [recipientDraft, resetRecipient, store]);
+
   const clearQuoteData = useCallback(() => {
-    setSwapFromTokenAmount({
-      value: '',
-      isInput: false,
-    }); // send success, clear from token amount
-    setSwapToTokenAmount({
-      value: '',
-      isInput: false,
-    }); // send success, clear to token amount
+    clearAmounts();
     setSwapProFromAmount('');
     setSwapQuoteResultList([]);
     setSwapQuoteEventTotalCount({
       count: 0,
     });
-    setRecipientEnabled(false);
+    clearSubmittedRecipient();
   }, [
-    setRecipientEnabled,
-    setSwapFromTokenAmount,
+    clearAmounts,
+    clearSubmittedRecipient,
     setSwapQuoteEventTotalCount,
     setSwapQuoteResultList,
-    setSwapToTokenAmount,
     setSwapProFromAmount,
   ]);
 
@@ -5712,6 +5829,11 @@ export function useSwapBuildTx({
       }
       if (!reviewGuard.execution) {
         const inputAtConfirmation = inputIdentityRef.current;
+        const amountAtom =
+          inputAtConfirmation.direction === 'to'
+            ? swapToTokenAmountAtom()
+            : swapFromTokenAmountAtom();
+        const amountAtConfirmation = store?.get(amountAtom);
         const preSwapData = cloneDeep(requestedPreSwapData);
         if (preSwapData.swapBuildResultData) {
           preSwapData.swapBuildResultData.reviewQuoteResult = quoteResultFinal;
@@ -5724,11 +5846,23 @@ export function useSwapBuildTx({
             quoteResult: quoteResultFinal,
           },
           consumeInput: () => {
-            if (
-              session === reviewSessionRef.current &&
-              inputAtConfirmation === inputIdentityRef.current
-            ) {
+            if (session !== reviewSessionRef.current) return;
+            const current = inputIdentityRef.current;
+            if (inputAtConfirmation === current) {
               clearQuoteData();
+            } else if (
+              platformEnv.isExtensionUi &&
+              recipientDraft.address &&
+              recipientDraft.address === toUserAddress &&
+              store?.get(amountAtom) === amountAtConfirmation &&
+              isEqual(
+                { ...current, toAccountId, toUserAddress },
+                inputAtConfirmation,
+              )
+            ) {
+              // A remote switch toggle can change only the resolved TO account.
+              // Keep the new quote, but retire our submitted local recipient.
+              clearSubmittedRecipient();
             }
           },
           isQuoteValid: swapStepsValues?.isQuoteValid,
@@ -6398,6 +6532,9 @@ export function useSwapBuildTx({
     },
     [
       clearQuoteData,
+      clearSubmittedRecipient,
+      recipientDraft.address,
+      store,
       goBackQrCodeModal,
       swapSteps.steps,
       swapSteps.preSwapData,
@@ -6424,6 +6561,7 @@ export function useSwapBuildTx({
   );
 
   return {
+    captureTwapReviewInput,
     preSwapStepsStart,
     cancelLimitOrder,
     preSwapBeforeStepActions,
