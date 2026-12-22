@@ -757,21 +757,31 @@ class SceneDelegate: ExpoAppSceneDelegate {
       fatalError("The app delegate must create the React Native factory before connecting its scene.")
     }
 
-    // Record foreground intent BEFORE any potentially synchronous cold-link/subscriber
+    // Record foreground activation BEFORE any potentially synchronous cold-link/subscriber
     // dispatch or RN surface initialization, ONLY when the scene connection already
     // proves foreground activation (`.foregroundActive` / `.foregroundInactive`), even
     // if iOS originally prewarmed this process (`ActivePrewarm=1` remains set in process
-    // env after the user opens the app). Keep ambiguous `.unattached` / `.background`
-    // scene connections neutral until `sceneWillEnterForeground` / `sceneDidBecomeActive`.
-    let hasProvenForegroundActivation =
-      windowScene.activationState == .foregroundActive ||
-      windowScene.activationState == .foregroundInactive
-    if hasProvenForegroundActivation {
+    // env after the user opens the app). Active scenes enter active foreground booting
+    // immediately so a synchronous main-thread block during RN startup is counted by the
+    // 25s watchdog; inactive scenes record intent only; ambiguous `.unattached` /
+    // `.background` scene connections remain neutral until lifecycle callbacks fire.
+    switch windowScene.activationState {
+    case .foregroundActive:
+      let resolution = BootRecoveryCoordinator.shared.handleForegroundActive(window: window)
+      if case .showRecovery = resolution {
+        presentRecoveryIfNeeded()
+        return
+      }
+    case .foregroundInactive:
       let resolution = BootRecoveryCoordinator.shared.handleForegroundIntent()
       if case .showRecovery = resolution {
         presentRecoveryIfNeeded()
         return
       }
+    case .background, .unattached:
+      break
+    @unknown default:
+      break
     }
 
     // Preserve notification launch options alongside the scene-only link data.

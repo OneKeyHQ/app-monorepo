@@ -1,12 +1,14 @@
 /** @jest-environment jsdom */
 import { createElement } from 'react';
-import type { PropsWithChildren } from 'react';
+import type { MutableRefObject, PropsWithChildren } from 'react';
 
 import { act, renderHook } from '@testing-library/react';
 
 import { IOSBootRecoveryMainUIVisibilityProvider } from './iosBootRecoveryVisibilityContext';
 import { useIOSBootRecoveryMainUILayout as useNonNativeLayout } from './useIOSBootRecoveryMainUILayout';
 import { useIOSBootRecoveryMainUILayout } from './useIOSBootRecoveryMainUILayout.native';
+
+import type { IBootRecoveryInteractiveOperationController } from './useIOSBootRecoveryMainUILayout';
 
 const mockState: {
   platformOS: 'ios' | 'android';
@@ -962,5 +964,310 @@ describe('useIOSBootRecoveryMainUILayout', () => {
       useNonNativeLayout({ source: 'NavigationContainer' }),
     );
     expect(result.current).toBeUndefined();
+  });
+
+  it('hands off active laid-out token to a bounded interactive operation lease, ends on unmount/hide/collapse, and falls back to revoke on legacy native', async () => {
+    const iosMod = {
+      markMainUIReady: jest.fn(async () => true),
+      markMainUIReadyWithToken: jest.fn<
+        Promise<boolean>,
+        [number, string, boolean, string]
+      >(async () => true),
+      revokeMainUIReady: jest.fn<Promise<boolean>, [number, string]>(
+        async () => true,
+      ),
+      beginInteractiveOperation: jest.fn<
+        Promise<boolean>,
+        [number, string, string, string, number]
+      >(async () => true),
+      endInteractiveOperation: jest.fn<Promise<boolean>, [number, string]>(
+        async () => true,
+      ),
+      getRuntimeGeneration: jest.fn(async () => 31),
+    };
+    mockState.nativeModules = { OneKeyBootRecovery: iosMod };
+
+    const controllerRef: MutableRefObject<IBootRecoveryInteractiveOperationController | null> =
+      { current: null };
+    let inheritedVisible = true;
+
+    const { result, rerender, unmount } = renderHook(
+      ({ canReport }: { canReport: boolean }) =>
+        useIOSBootRecoveryMainUILayout({
+          source: 'AppResetStartupGate',
+          enabled: true,
+          canReport,
+          operationControllerRef: controllerRef,
+        }),
+      {
+        initialProps: { canReport: true },
+        wrapper: ({ children }: PropsWithChildren) =>
+          createElement(
+            IOSBootRecoveryMainUIVisibilityProvider,
+            { visible: inheritedVisible },
+            children,
+          ),
+      },
+    );
+
+    // Before layout, beginInteractiveOperation is a no-op (proves layout required).
+    await act(async () => {
+      await Promise.resolve();
+      const endNoOp = controllerRef.current?.beginInteractiveOperation({
+        maxDurationMs: 60_000,
+      });
+      endNoOp?.();
+    });
+    expect(iosMod.beginInteractiveOperation).not.toHaveBeenCalled();
+
+    // Positive layout reports token #1.
+    await act(async () => {
+      result.current?.({
+        nativeEvent: { layout: { width: 390, height: 844 } },
+      });
+      await Promise.resolve();
+    });
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+    const token1 = iosMod.markMainUIReadyWithToken.mock.calls[0][3];
+
+    // Begin operation + transition canReport -> false: transfers token without racing revokeMainUIReady.
+    let endOp: (() => void) | undefined;
+    await act(async () => {
+      endOp = controllerRef.current?.beginInteractiveOperation({
+        maxDurationMs: 60_000,
+      });
+      rerender({ canReport: false });
+      await Promise.resolve();
+    });
+    expect(iosMod.beginInteractiveOperation).toHaveBeenCalledTimes(1);
+    const [opGen, opSource, opSourceToken, opToken1, opDuration] =
+      iosMod.beginInteractiveOperation.mock.calls[0];
+    expect(opGen).toBe(31);
+    expect(opSource).toBe('AppResetStartupGate');
+    expect(opSourceToken).toBe(token1);
+    expect(opToken1).toMatch(/^AppResetStartupGate#op/);
+    expect(opDuration).toBe(60_000);
+    expect(iosMod.revokeMainUIReady).not.toHaveBeenCalled();
+
+    // Ending operation + restoring canReport -> true calls endInteractiveOperation and mints fresh token #2.
+    await act(async () => {
+      endOp?.();
+      rerender({ canReport: true });
+      await Promise.resolve();
+    });
+    expect(iosMod.endInteractiveOperation).toHaveBeenCalledWith(31, opToken1);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(2);
+    const token2 = iosMod.markMainUIReadyWithToken.mock.calls[1][3];
+    expect(token2).not.toBe(token1);
+
+    // Inherited visibility becoming false during an active operation ends the lease synchronously.
+    await act(async () => {
+      controllerRef.current?.beginInteractiveOperation({
+        maxDurationMs: 60_000,
+      });
+      rerender({ canReport: false });
+      await Promise.resolve();
+    });
+    const opTokenHidden = iosMod.beginInteractiveOperation.mock.calls[1][3];
+    inheritedVisible = false;
+    rerender({ canReport: false });
+    expect(iosMod.endInteractiveOperation).toHaveBeenCalledWith(
+      31,
+      opTokenHidden,
+    );
+
+    // Restore visibility, start another lease, then unmount -> ends synchronously.
+    inheritedVisible = true;
+    await act(async () => {
+      rerender({ canReport: true });
+      await Promise.resolve();
+    });
+    await act(async () => {
+      controllerRef.current?.beginInteractiveOperation({
+        maxDurationMs: 60_000,
+      });
+      rerender({ canReport: false });
+      await Promise.resolve();
+    });
+    const opTokenUnmount = iosMod.beginInteractiveOperation.mock.calls[2][3];
+    unmount();
+    expect(iosMod.endInteractiveOperation).toHaveBeenCalledWith(
+      31,
+      opTokenUnmount,
+    );
+    expect(controllerRef.current).toBeNull();
+
+    // Legacy native binary without beginInteractiveOperation falls back to revokeMainUIReady.
+    const legacyMod = {
+      markMainUIReady: jest.fn(async () => true),
+      markMainUIReadyWithToken: jest.fn<
+        Promise<boolean>,
+        [number, string, boolean, string]
+      >(async () => true),
+      revokeMainUIReady: jest.fn<Promise<boolean>, [number, string]>(
+        async () => true,
+      ),
+      getRuntimeGeneration: jest.fn(async () => 32),
+    };
+    mockState.nativeModules = { OneKeyBootRecovery: legacyMod };
+    const legacyControllerRef: MutableRefObject<IBootRecoveryInteractiveOperationController | null> =
+      { current: null };
+    const legacyHook = renderHook(
+      ({ canReport }: { canReport: boolean }) =>
+        useIOSBootRecoveryMainUILayout({
+          source: 'AppResetStartupGate',
+          enabled: true,
+          canReport,
+          operationControllerRef: legacyControllerRef,
+        }),
+      { initialProps: { canReport: true } },
+    );
+    await act(async () => {
+      await Promise.resolve();
+      legacyHook.result.current?.({
+        nativeEvent: { layout: { width: 390, height: 844 } },
+      });
+      await Promise.resolve();
+    });
+    const legacyToken = legacyMod.markMainUIReadyWithToken.mock.calls[0][3];
+    await act(async () => {
+      legacyControllerRef.current?.beginInteractiveOperation({
+        maxDurationMs: 60_000,
+      });
+      legacyHook.rerender({ canReport: false });
+      await Promise.resolve();
+    });
+    expect(legacyMod.revokeMainUIReady).toHaveBeenCalledWith(32, legacyToken);
+    legacyHook.unmount();
+  });
+
+  it('revokes original token on rejected/false native begin, blocks onLayout/AppState re-mint before commit, and handles completion-before-ACK', async () => {
+    let resolveBegin!: (accepted: boolean) => void;
+    const iosMod = {
+      markMainUIReady: jest.fn(async () => true),
+      markMainUIReadyWithToken: jest.fn<
+        Promise<boolean>,
+        [number, string, boolean, string]
+      >(async () => true),
+      revokeMainUIReady: jest.fn<Promise<boolean>, [number, string]>(
+        async () => true,
+      ),
+      beginInteractiveOperation: jest.fn<
+        Promise<boolean>,
+        [number, string, string, string, number]
+      >(
+        () =>
+          new Promise<boolean>((resolve) => {
+            resolveBegin = resolve;
+          }),
+      ),
+      endInteractiveOperation: jest.fn<Promise<boolean>, [number, string]>(
+        async () => true,
+      ),
+      getRuntimeGeneration: jest.fn(async () => 41),
+    };
+    mockState.nativeModules = { OneKeyBootRecovery: iosMod };
+
+    const controllerRef: MutableRefObject<IBootRecoveryInteractiveOperationController | null> =
+      { current: null };
+
+    const { result, rerender, unmount } = renderHook(
+      ({ canReport }: { canReport: boolean }) =>
+        useIOSBootRecoveryMainUILayout({
+          source: 'AppResetStartupGate',
+          enabled: true,
+          canReport,
+          operationControllerRef: controllerRef,
+        }),
+      { initialProps: { canReport: true } },
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      result.current?.({
+        nativeEvent: { layout: { width: 390, height: 844 } },
+      });
+      await Promise.resolve();
+    });
+    const token1 = iosMod.markMainUIReadyWithToken.mock.calls[0][3];
+
+    // 1. Start operation, BEFORE React commits canReport=false:
+    //    both onLayout and AppState 'active' callbacks MUST NOT re-mint a new token!
+    let endOp!: () => void;
+    act(() => {
+      endOp =
+        controllerRef.current?.beginInteractiveOperation({
+          maxDurationMs: 350_000,
+        }) ?? (() => undefined);
+      result.current?.({
+        nativeEvent: { layout: { width: 390, height: 844 } },
+      });
+      mockState.appStateListeners.forEach((listener) => listener('active'));
+    });
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+    expect(iosMod.revokeMainUIReady).not.toHaveBeenCalled();
+
+    // 2. Native returns accepted=false (early guard rejection):
+    //    MUST safely revoke original token1!
+    await act(async () => {
+      rerender({ canReport: false });
+      resolveBegin(false);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledWith(41, token1);
+
+    // Restore canReport=true -> fresh token2 minted.
+    await act(async () => {
+      rerender({ canReport: true });
+      await Promise.resolve();
+    });
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(2);
+    const token2 = iosMod.markMainUIReadyWithToken.mock.calls[1][3];
+    expect(token2).not.toBe(token1);
+
+    // 3. Completion before ACK: endOp() runs before beginInteractiveOperation resolves false.
+    //    Calls endInteractiveOperation, restores fresh token3 when canReport flips true
+    //    (even if canReport flips true BEFORE endOp!), and late false ACK only revokes old token2.
+    let resolveBegin2!: (accepted: boolean) => void;
+    iosMod.beginInteractiveOperation.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveBegin2 = resolve;
+        }),
+    );
+    let endOp2!: () => void;
+    act(() => {
+      endOp2 =
+        controllerRef.current?.beginInteractiveOperation({
+          maxDurationMs: 350_000,
+        }) ?? (() => undefined);
+    });
+    const opToken2 = iosMod.beginInteractiveOperation.mock.calls[1][3];
+
+    // Out-of-order: canReport stays/becomes true before endOp2 runs, then endOp2 runs.
+    act(() => {
+      rerender({ canReport: true });
+    });
+    // Still blocked while activeOperation is set.
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(2);
+    act(() => {
+      endOp2();
+    });
+    expect(iosMod.endInteractiveOperation).toHaveBeenCalledWith(41, opToken2);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(3);
+    const token3 = iosMod.markMainUIReadyWithToken.mock.calls[2][3];
+    expect(token3).not.toBe(token2);
+
+    // Late false ACK revokes only the old token2, NOT the new token3!
+    await act(async () => {
+      resolveBegin2(false);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledWith(41, token2);
+    expect(iosMod.revokeMainUIReady).not.toHaveBeenCalledWith(41, token3);
+    endOp();
+    unmount();
   });
 });

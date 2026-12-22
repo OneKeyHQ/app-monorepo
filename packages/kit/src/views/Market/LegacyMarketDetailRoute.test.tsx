@@ -5,6 +5,7 @@ import type { ComponentProps, ReactNode } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { useIOSBootRecoveryMainUIVisibility } from '@onekeyhq/shared/src/modules/BootRecovery/iosBootRecoveryVisibilityContext';
 
 import LegacyMarketDetailRoute from './LegacyMarketDetailRoute';
 import { getLegacyMarketDetailV2RouteParams } from './utils/legacyMarketNetwork';
@@ -12,6 +13,7 @@ import { getLegacyMarketDetailV2RouteParams } from './utils/legacyMarketNetwork'
 const mockRetry = jest.fn();
 const mockUsePromiseResult = jest.mocked(usePromiseResult);
 let lastPageReportIOSBootRecoveryReady: boolean | undefined;
+let lastPageBootRecoveryVisible: boolean | undefined;
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({
@@ -29,6 +31,7 @@ jest.mock('@onekeyhq/components', () => {
     reportIOSBootRecoveryReady?: boolean;
   }) => {
     lastPageReportIOSBootRecoveryReady = reportIOSBootRecoveryReady;
+    lastPageBootRecoveryVisible = useIOSBootRecoveryMainUIVisibility();
     return <div>{children}</div>;
   };
   Page.Header = () => <div />;
@@ -84,6 +87,7 @@ describe('LegacyMarketDetailRoute', () => {
   beforeEach(() => {
     mockRetry.mockReset();
     lastPageReportIOSBootRecoveryReady = undefined;
+    lastPageBootRecoveryVisible = undefined;
     mockUsePromiseResult.mockReturnValue({
       result: { status: 'error' },
       isLoading: false,
@@ -150,10 +154,11 @@ describe('LegacyMarketDetailRoute', () => {
     expect(getLegacyMarketDetailV2RouteParams).not.toHaveBeenCalled();
     expect(screen.queryByTestId('market-detail-v2')).toBeNull();
     expect(screen.getByTestId('spinner')).toBeTruthy();
-    expect(lastPageReportIOSBootRecoveryReady).toBe(false);
+    expect(lastPageReportIOSBootRecoveryReady).toBeUndefined();
+    expect(lastPageBootRecoveryVisible).toBe(false);
   });
 
-  it('opts out of iOS boot recovery readiness on the pending spinner-only shell', () => {
+  it('keeps layout tracking enabled and gates reporting via visibility provider on the pending spinner-only shell', () => {
     mockUsePromiseResult.mockReturnValue({
       result: { status: 'pending' },
       isLoading: true,
@@ -173,10 +178,11 @@ describe('LegacyMarketDetailRoute', () => {
     render(<LegacyMarketDetailRoute {...props} />);
 
     expect(screen.getByTestId('spinner')).toBeTruthy();
-    expect(lastPageReportIOSBootRecoveryReady).toBe(false);
+    expect(lastPageReportIOSBootRecoveryReady).toBeUndefined();
+    expect(lastPageBootRecoveryVisible).toBe(false);
   });
 
-  it('shows a retry action when the legacy detail request fails', () => {
+  it('shows a retry action and enables boot recovery visibility when the legacy detail request fails', () => {
     const props = {
       route: {
         key: 'legacy-market-detail',
@@ -193,5 +199,6 @@ describe('LegacyMarketDetailRoute', () => {
     expect(mockRetry).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('spinner')).toBeNull();
     expect(lastPageReportIOSBootRecoveryReady).toBeUndefined();
+    expect(lastPageBootRecoveryVisible).toBe(true);
   });
 });

@@ -18,6 +18,17 @@ interface IOneKeyBootRecoveryNativeModule {
     sourceToken: string,
   ): Promise<boolean>;
   revokeMainUIReady?(generation: number, sourceToken: string): Promise<boolean>;
+  beginInteractiveOperation?(
+    generation: number,
+    source: string,
+    sourceToken: string,
+    operationToken: string,
+    maxDurationMs: number,
+  ): Promise<boolean>;
+  endInteractiveOperation?(
+    generation: number,
+    operationToken: string,
+  ): Promise<boolean>;
   waitForMainUIStabilityProbe?(
     generation: number,
     sourceToken: string,
@@ -48,22 +59,32 @@ interface IOneKeyBootRecoveryNativeModule {
 function getIOSBootRecoveryModule():
   | IOneKeyBootRecoveryNativeModule
   | undefined {
-  if (Platform.OS !== 'ios') {
-    return undefined;
-  }
+  if (Platform.OS !== 'ios') return undefined;
   const mod = (
-    NativeModules as {
-      OneKeyBootRecovery?: IOneKeyBootRecoveryNativeModule;
-    }
+    NativeModules as { OneKeyBootRecovery?: IOneKeyBootRecoveryNativeModule }
   )?.OneKeyBootRecovery;
-  if (!mod || typeof mod.markMainUIReady !== 'function') {
-    return undefined;
-  }
-  return mod;
+  return mod && typeof mod.markMainUIReady === 'function' ? mod : undefined;
 }
 
 function isBackgroundRuntime(): boolean {
   return Boolean(platformEnv.isNativeBackgroundThread);
+}
+
+function getIOSMainBootRecoveryModule():
+  | IOneKeyBootRecoveryNativeModule
+  | undefined {
+  return isBackgroundRuntime() ? undefined : getIOSBootRecoveryModule();
+}
+
+function isValidGeneration(
+  generation: number | null | undefined,
+): generation is number {
+  return typeof generation === 'number' && generation > 0;
+}
+
+function trimNonEmpty(value?: string): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : undefined;
 }
 
 const mainRuntimeGenerationCache = new WeakMap<
@@ -79,19 +100,13 @@ async function fetchRuntimeGeneration(
     if (typeof iosModule.getRuntimeGenerationForRuntime === 'function') {
       const generation =
         await iosModule.getRuntimeGenerationForRuntime(runtime);
-      return typeof generation === 'number' && generation > 0
-        ? generation
-        : null;
+      return isValidGeneration(generation) ? generation : null;
     }
-    if (runtime === 'background') {
-      return null;
-    }
+    if (runtime === 'background') return null;
   }
-  if (typeof iosModule.getRuntimeGeneration !== 'function') {
-    return null;
-  }
+  if (typeof iosModule.getRuntimeGeneration !== 'function') return null;
   const generation = await iosModule.getRuntimeGeneration();
-  return typeof generation === 'number' && generation > 0 ? generation : null;
+  return isValidGeneration(generation) ? generation : null;
 }
 
 const BootRecovery = {
@@ -99,13 +114,19 @@ const BootRecovery = {
     return Boolean(getIOSBootRecoveryModule());
   },
 
+  isIOSInteractiveOperationAvailable(): boolean {
+    const iosModule = getIOSMainBootRecoveryModule();
+    return Boolean(
+      typeof iosModule?.beginInteractiveOperation === 'function' &&
+      typeof iosModule?.endInteractiveOperation === 'function',
+    );
+  },
+
   markBackgroundRuntimeReady(source = 'js', generation?: number | null): void {
     const iosModule = getIOSBootRecoveryModule();
-    if (!iosModule) {
-      return;
-    }
+    if (!iosModule) return;
     if (typeof iosModule.markRuntimeReadyWithGeneration === 'function') {
-      if (typeof generation === 'number' && generation > 0) {
+      if (isValidGeneration(generation)) {
         iosModule.markRuntimeReadyWithGeneration(generation, source);
       }
       return;
@@ -117,18 +138,14 @@ const BootRecovery = {
     runtime?: 'main' | 'background',
   ): Promise<number | null> {
     const iosModule = getIOSBootRecoveryModule();
-    if (!iosModule) {
-      return null;
-    }
+    if (!iosModule) return null;
     if (!isBackgroundRuntime() && (runtime === 'main' || !runtime)) {
       const cached = mainRuntimeGenerationCache.get(iosModule);
-      if (cached) {
-        return cached;
-      }
+      if (cached) return cached;
       const promise = fetchRuntimeGeneration(iosModule, 'main')
         .catch(() => null)
         .then((generation) => {
-          if (typeof generation !== 'number' || generation <= 0) {
+          if (!isValidGeneration(generation)) {
             if (mainRuntimeGenerationCache.get(iosModule) === promise) {
               mainRuntimeGenerationCache.delete(iosModule);
             }
@@ -148,17 +165,15 @@ const BootRecovery = {
     generation: number | null | undefined,
     sourceToken?: string,
   ): Promise<boolean> {
-    const iosModule = getIOSBootRecoveryModule();
+    const iosModule = getIOSMainBootRecoveryModule();
     if (
       !iosModule?.markMainUIReady ||
-      isBackgroundRuntime() ||
       !hasLayout ||
-      typeof generation !== 'number' ||
-      generation <= 0
+      !isValidGeneration(generation)
     ) {
       return false;
     }
-    const normalizedToken = sourceToken?.trim();
+    const normalizedToken = trimNonEmpty(sourceToken);
     if (
       normalizedToken &&
       typeof iosModule.markMainUIReadyWithToken === 'function'
@@ -174,28 +189,25 @@ const BootRecovery = {
         typeof iosModule.waitForMainUIStabilityProbe === 'function' &&
         typeof iosModule.ackMainUIStabilityProbe === 'function'
       ) {
-        const runStabilityProbeLoop = async () => {
-          // Each wait is held native-side until the next fresh valid challenge
-          // or null (revoked/generation-changed/terminal), with no polling.
+        // Native holds each wait until the next valid challenge or null.
+        void (async () => {
           while (true) {
             const challenge = await iosModule.waitForMainUIStabilityProbe?.(
               generation,
               normalizedToken,
             );
-            if (typeof challenge !== 'string' || challenge.length === 0) {
-              return;
-            }
-            const acknowledged = await iosModule.ackMainUIStabilityProbe?.(
-              generation,
-              normalizedToken,
-              challenge,
-            );
-            if (acknowledged) {
+            if (!challenge) return;
+            if (
+              await iosModule.ackMainUIStabilityProbe?.(
+                generation,
+                normalizedToken,
+                challenge,
+              )
+            ) {
               return;
             }
           }
-        };
-        void runStabilityProbeLoop().catch(() => undefined);
+        })().catch(() => undefined);
       }
       return accepted;
     }
@@ -206,18 +218,63 @@ const BootRecovery = {
     generation: number | null | undefined,
     sourceToken: string,
   ): Promise<boolean> {
-    const iosModule = getIOSBootRecoveryModule();
-    const normalizedToken = sourceToken.trim();
+    const iosModule = getIOSMainBootRecoveryModule();
+    const token = trimNonEmpty(sourceToken);
     if (
       !iosModule?.revokeMainUIReady ||
-      isBackgroundRuntime() ||
-      typeof generation !== 'number' ||
-      generation <= 0 ||
-      !normalizedToken
+      !isValidGeneration(generation) ||
+      !token
     ) {
       return false;
     }
-    return iosModule.revokeMainUIReady(generation, normalizedToken);
+    return iosModule.revokeMainUIReady(generation, token);
+  },
+
+  async beginInteractiveOperation(
+    generation: number | null | undefined,
+    source: string,
+    sourceToken: string,
+    operationToken: string,
+    maxDurationMs: number,
+  ): Promise<boolean> {
+    const iosModule = getIOSMainBootRecoveryModule();
+    const normSource = trimNonEmpty(source);
+    const normSourceToken = trimNonEmpty(sourceToken);
+    const normOpToken = trimNonEmpty(operationToken);
+    if (
+      !iosModule?.beginInteractiveOperation ||
+      !isValidGeneration(generation) ||
+      !normSource ||
+      !normSourceToken ||
+      !normOpToken ||
+      !Number.isFinite(maxDurationMs) ||
+      maxDurationMs <= 0
+    ) {
+      return false;
+    }
+    return iosModule.beginInteractiveOperation(
+      generation,
+      normSource,
+      normSourceToken,
+      normOpToken,
+      maxDurationMs,
+    );
+  },
+
+  async endInteractiveOperation(
+    generation: number | null | undefined,
+    operationToken: string,
+  ): Promise<boolean> {
+    const iosModule = getIOSMainBootRecoveryModule();
+    const opToken = trimNonEmpty(operationToken);
+    if (
+      !iosModule?.endInteractiveOperation ||
+      !isValidGeneration(generation) ||
+      !opToken
+    ) {
+      return false;
+    }
+    return iosModule.endInteractiveOperation(generation, opToken);
   },
 
   async preparePlannedRestart(
@@ -230,10 +287,8 @@ const BootRecovery = {
     generation?: number;
   }> {
     const iosModule = getIOSBootRecoveryModule();
-    if (!iosModule?.preparePlannedRestart) {
-      return { usedCoordinator: false };
-    }
-    const normalizedMode = mode?.trim();
+    if (!iosModule?.preparePlannedRestart) return { usedCoordinator: false };
+    const normalizedMode = trimNonEmpty(mode);
     const result =
       normalizedMode &&
       typeof iosModule.preparePlannedRestartWithMode === 'function'
@@ -251,20 +306,17 @@ const BootRecovery = {
     const iosModule = getIOSBootRecoveryModule();
     if (iosModule?.markMainUIReady) {
       // On new iOS native, never let background runtime clear foreground state.
-      if (isBackgroundRuntime()) {
-        return;
-      }
+      if (isBackgroundRuntime()) return;
       void BootRecovery.getRuntimeGeneration('main')
-        .then((generation) => {
-          if (typeof generation === 'number' && generation > 0) {
-            return iosModule.markMainUIReady?.(
-              generation,
-              'legacy_markBootSuccess',
-              true,
-            );
-          }
-          return false;
-        })
+        .then((generation) =>
+          isValidGeneration(generation)
+            ? iosModule.markMainUIReady?.(
+                generation,
+                'legacy_markBootSuccess',
+                true,
+              )
+            : false,
+        )
         .catch(() => undefined);
       return;
     }

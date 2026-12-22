@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import type { ComponentType, ReactNode } from 'react';
 
 import { OverlayView } from '@onekeyfe/react-native-native-overlay';
@@ -16,6 +16,7 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import BootRecovery from '@onekeyhq/shared/src/modules/BootRecovery';
 import { IOSBootRecoveryMainUIVisibilityProvider } from '@onekeyhq/shared/src/modules/BootRecovery/iosBootRecoveryVisibilityContext';
 import { useIOSBootRecoveryMainUILayout } from '@onekeyhq/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout';
+import type { IBootRecoveryInteractiveOperationController } from '@onekeyhq/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout';
 import {
   EAppRestartMode,
   appRestart,
@@ -89,6 +90,11 @@ let bootstrapStateVersion = 0;
 const NATIVE_STORAGE_BOOTSTRAP_TIMEOUT_MS = 65_000;
 const NATIVE_STORAGE_BOOTSTRAP_TIMEOUT_MESSAGE =
   'Native storage bootstrap timed out after 65 seconds';
+// Bounded lease durations for user-initiated storage repair on iOS:
+// repair/emergency runs legacy AsyncStorage scan/commit plus full storage
+// bootstrap (65s timeout) and Jotai hydration; close/restart only restarts.
+const STORAGE_REPAIR_OPERATION_MAX_DURATION_MS = 90_000;
+const STORAGE_REPAIR_RESTART_OPERATION_MAX_DURATION_MS = 15_000;
 
 function notifySubscribers() {
   bootstrapStateVersion += 1;
@@ -488,8 +494,10 @@ function startStorageRepair(
     | 'restart'
     | 'emergency' = 'prepare',
   force = false,
+  onFinally?: () => void,
 ) {
   if (storageRepairPromise) {
+    onFinally?.();
     return storageRepairPromise;
   }
   // Invalidate the old reconciliation loop before touching the storage owner.
@@ -670,6 +678,7 @@ function startStorageRepair(
         storageRepairPromise = undefined;
       }
       storageRepairInProgress = restartScheduled;
+      onFinally?.();
       notifySubscribers();
     });
   storageRepairPromise = nextPromise;
@@ -785,6 +794,8 @@ function returnFromStorageRecovery() {
 
 export function NativeStorageBootstrapRoot(props: Record<string, unknown>) {
   const backRequestRef = useRef<(() => void) | null>(null);
+  const operationControllerRef =
+    useRef<IBootRecoveryInteractiveOperationController | null>(null);
   useSyncExternalStore(subscribeBootstrapState, getBootstrapStateVersion);
   const requestedRecoveryTarget = useSyncExternalStore(
     subscribeNativeStorageRecovery,
@@ -801,7 +812,22 @@ export function NativeStorageBootstrapRoot(props: Record<string, unknown>) {
   const handleInteractiveRecoveryLayout = useIOSBootRecoveryMainUILayout({
     source: 'NativeStorageBootstrapErrorScreen',
     enabled: showInteractiveRecoveryUI,
+    canReport: !storageRepairInProgress,
+    operationControllerRef,
   });
+  const handleStartStorageRepair = useCallback<
+    INativeStorageBootstrapErrorScreenProps['startStorageRepair']
+  >((target, action = 'prepare', force = false) => {
+    const endOperation = storageRepairPromise
+      ? undefined
+      : operationControllerRef.current?.beginInteractiveOperation({
+          maxDurationMs:
+            action === 'close' || action === 'restart'
+              ? STORAGE_REPAIR_RESTART_OPERATION_MAX_DURATION_MS
+              : STORAGE_REPAIR_OPERATION_MAX_DURATION_MS,
+        });
+    return startStorageRepair(target, action, force, endOperation);
+  }, []);
   useEffect(() => {
     if (showError && !ErrorScreenComponent && !errorScreenLoadFailed) {
       void loadErrorScreen();
@@ -825,7 +851,7 @@ export function NativeStorageBootstrapRoot(props: Record<string, unknown>) {
           storageRepairError={storageRepairError}
           storageRepairSummary={storageRepairSummary}
           hasAppComponent={Boolean(AppComponent)}
-          startStorageRepair={startStorageRepair}
+          startStorageRepair={handleStartStorageRepair}
           retryBootstrapAfterFailure={retryBootstrapAfterFailure}
           restartAfterBootstrapFailure={restartAfterBootstrapFailure}
           releaseStorageRecoveryTestFault={releaseStorageRecoveryTestFault}

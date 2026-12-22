@@ -278,6 +278,8 @@ struct BootRecoveryStateMachineTests {
     try testForegroundBootingInactivePersistenceAndSettlement()
     try testMissingLedgerProtectedUserStorageProbeAndDeferral()
     testColdForegroundIntentInactiveMarkerAndSettlementRegressions()
+    testActiveSceneConnectionPreflightWatchdogAndCrashAccounting()
+    testInteractiveStartupOperationLeaseBoundsAndLifecycle()
     print("BootRecoveryStateMachineTests: ALL \(checks) checks passed")
   }
 
@@ -7289,6 +7291,917 @@ struct BootRecoveryStateMachineTests {
       _ = sm1.onForegroundActive(hasValidLayoutSurface: true)
       expect(store.saveCount == savesBeforeActive + 1, "direct-active: persists once with inactive=false")
       expect(store.record?.foregroundBootingInactive == false, "direct-active: marker is false")
+    }
+  }
+
+  private static func testActiveSceneConnectionPreflightWatchdogAndCrashAccounting() {
+    let id = builtinId
+
+    // 1. Active scene connection BEFORE cold-link/RN surface: main-thread block for >= 25s
+    //    never reaches replay, yet the watchdog still counts foregroundHang and reaches recovery at threshold.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+
+      // Seed 1 prior failure so the hang reaches threshold 2.
+      let seed = makeMachine(persistence: store, clock: clock)
+      _ = seed.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      _ = seed.onForegroundActive(hasValidLayoutSurface: true)
+
+      let sm = makeMachine(persistence: store, clock: clock)
+      let launch = sm.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      expect(launch.record.confirmedFailureCount == 1, "active-scene-block: seeded count=1")
+
+      // completeSceneConnection sees .foregroundActive -> calls onForegroundActive(hasValidLayoutSurface: false)
+      // BEFORE cold-link dispatch and factory.startReactNative.
+      let preflight = sm.onForegroundActive(hasValidLayoutSurface: false)
+      expect(preflight == .proceedNormal, "active-scene-block: preflight proceeds")
+      expect(sm.currentRecord.phase == .foregroundBooting, "active-scene-block: enters foregroundBooting")
+      expect(sm.currentRecord.foregroundBootingInactive == false, "active-scene-block: marked active immediately")
+      expect(sm.isForegroundActive, "active-scene-block: isForegroundActive=true before RN start")
+
+      // Scene surface init checkpoint runs around startReactNative without perturbing active booting.
+      sm.onBeginSceneSurfaceInitialization()
+      expect(sm.currentRecord.phase == .foregroundBooting, "active-scene-block: surface init keeps foregroundBooting")
+
+      // Suppose startReactNative blocks the main thread for 25s so replay never runs.
+      clock.advance(25.0)
+      let eval = sm.evaluateTimers()
+      expect(
+        eval == .foregroundHangDetected(confirmedFailureCount: 2),
+        "active-scene-block: 25s watchdog counts hang even before active replay"
+      )
+      expect(sm.currentRecord.phase == .foregroundHang, "active-scene-block: transitions to foregroundHang")
+      expect(store.record?.confirmedFailureCount == 2, "active-scene-block: persisted count=2")
+
+      // At threshold, bounded active grace expires -> showRecovery.
+      clock.advance(7.0)
+      if case .showRecovery = sm.evaluateTimers() {
+        expect(true, "active-scene-block: reaches showRecovery after threshold grace")
+      } else {
+        expect(false, "active-scene-block: expected showRecovery after threshold grace")
+      }
+    }
+
+    // 2. Active scene connection blocked and killed abnormally before 25s (even without Sentry) counts +1.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm1 = makeMachine(persistence: store, clock: clock)
+      _ = sm1.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      _ = sm1.onForegroundActive(hasValidLayoutSurface: false)
+      sm1.onBeginSceneSurfaceInitialization()
+      expect(store.record?.phase == .foregroundBooting, "active-scene-kill: persisted foregroundBooting")
+      expect(store.record?.foregroundBootingInactive == false, "active-scene-kill: active marker false")
+
+      let sm2 = makeMachine(persistence: store, clock: clock)
+      let l2 = sm2.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      expect(l2.record.confirmedFailureCount == 1, "active-scene-kill: abnormal exit during active connect counts +1")
+      expect(l2.record.lastOutcome == .settledForegroundAbnormalExit, "active-scene-kill: abnormal exit outcome")
+    }
+
+    // 3. Active scene connection normal completion + idempotent replay (intent -> active with real surface)
+    //    preserves elapsed hang timer and reaches healthy cleanly.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeMachine(persistence: store, clock: clock)
+      _ = sm.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      _ = sm.onForegroundActive(hasValidLayoutSurface: false)
+      sm.onBeginSceneSurfaceInitialization()
+      clock.advance(3.0)
+      sm.onEndSceneSurfaceInitialization()
+
+      // Replay from resumeDeferredSceneConnectionIfNeeded: intent then active(validLayout: true).
+      expect(sm.onForegroundIntent() == .proceedNormal, "active-scene-replay: intent replay is idempotent")
+      expect(sm.currentRecord.foregroundBootingInactive == false, "active-scene-replay: intent replay keeps active flag")
+      expect(sm.onForegroundActive(hasValidLayoutSurface: true) == .proceedNormal, "active-scene-replay: active replay proceeds")
+      expect(sm.hasNativeWindowSurface, "active-scene-replay: updates native window surface to true")
+
+      // Verify hang timer was NOT reset by replay: advancing 22s more (3 + 22 = 25s) fires hang if UI absent.
+      clock.advance(21.0)
+      if case .pending(let nextDelay) = sm.evaluateTimers() {
+        expect(abs(nextDelay - 1.0) < 0.05, "active-scene-replay: preserves original active segment start (1s left)")
+      } else {
+        expect(false, "active-scene-replay: expected pending with ~1s remaining")
+      }
+
+      // Now UI reports ready -> stability completes -> healthy.
+      markCoreRuntimesReady(sm)
+      expect(
+        sm.onMainUIReady(
+          generation: sm.runtimeGeneration,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: "BasicPage#active-replay"
+        ),
+        "active-scene-replay: accepts UI ready"
+      )
+      clock.advance(5.0)
+      _ = sm.evaluateTimers()
+      let challenge = sm.pendingStabilityChallenge?.challenge ?? ""
+      expect(!challenge.isEmpty, "active-scene-replay: issues stability challenge")
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: sm.runtimeGeneration,
+          sourceToken: "BasicPage#active-replay",
+          challenge: challenge,
+          hasNativeWindowSurface: true
+        ),
+        "active-scene-replay: ack succeeds"
+      )
+      expect(sm.currentRecord.phase == .healthy, "active-scene-replay: settles healthy")
+    }
+
+    // 4. Latched recovery gate on active scene connection returns showRecovery before RN startup and on replay.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm0 = makeMachine(persistence: store, clock: clock)
+      _ = sm0.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm0.onRequestForcedRecovery(source: "dev_settings")
+
+      let sm1 = makeMachine(persistence: store, clock: clock)
+      let launch = sm1.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      expect(launch.shouldLatchRecoveryGate, "active-scene-recovery: gate latched")
+      if case .showRecovery = sm1.onForegroundActive(hasValidLayoutSurface: false) {
+        expect(true, "active-scene-recovery: active preflight returns showRecovery")
+      } else {
+        expect(false, "active-scene-recovery: expected showRecovery")
+      }
+      if case .showRecovery = sm1.onForegroundIntent() {
+        expect(true, "active-scene-recovery: replay intent also returns showRecovery")
+      } else {
+        expect(false, "active-scene-recovery: expected replay showRecovery")
+      }
+    }
+
+    // 5. Inactive scene connection uses intent only: does NOT start 25s watchdog while inactive,
+    //    stays neutral on non-crash kill, counts confirmedNativeCrash, and starts watchdog once active.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm1 = makeMachine(persistence: store, clock: clock)
+      _ = sm1.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      expect(sm1.onForegroundIntent() == .proceedNormal, "inactive-scene: intent proceeds")
+      expect(sm1.currentRecord.foregroundBootingInactive == true, "inactive-scene: inactive marker set")
+      expect(!sm1.isForegroundActive, "inactive-scene: not foreground active")
+      clock.advance(40.0)
+      expect(sm1.evaluateTimers() == .idle, "inactive-scene: 25s watchdog stays idle while inactive")
+
+      // Non-crash death while inactive -> neutral (+0).
+      let sm2 = makeMachine(persistence: store, clock: clock)
+      let l2 = sm2.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      expect(l2.record.confirmedFailureCount == 0, "inactive-scene: non-crash kill while inactive is neutral")
+      expect(l2.record.lastOutcome == .settledInterrupted, "inactive-scene: settles interrupted")
+
+      // Confirmed native crash while inactive -> counts (+1).
+      _ = sm2.onForegroundIntent()
+      let sm3 = makeMachine(persistence: store, clock: clock)
+      let l3 = sm3.onProcessLaunch(identity: id, crashEvidence: .confirmedNativeCrash, isHarnessMode: false)
+      expect(l3.record.confirmedFailureCount == 1, "inactive-scene: confirmed native crash while inactive counts +1")
+      expect(l3.record.lastOutcome == .settledForegroundAbnormalExit, "inactive-scene: settles abnormal exit")
+    }
+
+    // 6. Unattached/background scene connection remains neutral before foreground callbacks,
+    //    while surface init still protects against confirmed native crashes.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm1 = makeMachine(persistence: store, clock: clock)
+      _ = sm1.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      markCoreRuntimesReady(sm1)
+      expect(sm1.currentRecord.phase == .backgroundReady, "neutral-scene: reached backgroundReady")
+      sm1.onBeginSceneSurfaceInitialization()
+      expect(sm1.currentRecord.phase == .initializing, "neutral-scene: surface init reverts to initializing")
+      sm1.onEndSceneSurfaceInitialization()
+      expect(sm1.currentRecord.phase == .backgroundReady, "neutral-scene: restores backgroundReady")
+
+      // Confirmed crash during unattached surface init still counts as early crash (+1).
+      sm1.onBeginSceneSurfaceInitialization()
+      let sm2 = makeMachine(persistence: store, clock: clock)
+      let l2 = sm2.onProcessLaunch(identity: id, crashEvidence: .confirmedNativeCrash, isHarnessMode: false)
+      expect(l2.record.confirmedFailureCount == 1, "neutral-scene: crash during surface init counts +1")
+      expect(l2.record.lastOutcome == .settledEarlyCrash, "neutral-scene: settles early crash")
+    }
+  }
+
+  private static func testInteractiveStartupOperationLeaseBoundsAndLifecycle() {
+    let id = builtinId
+
+    func makeActiveGateMachine(
+      persistence: InMemoryPersistence,
+      clock: FakeClock,
+      seedPriorFailures: Int = 1,
+      maxAppResetLeaseSeconds: TimeInterval = 360.0,
+      maxStorageRepairLeaseSeconds: TimeInterval = 90.0
+    ) -> BootRecoveryStateMachine {
+      var cfg = BootRecoveryConfig.default
+      cfg.maxAppResetOperationLeaseSeconds = maxAppResetLeaseSeconds
+      cfg.maxStorageRepairOperationLeaseSeconds = maxStorageRepairLeaseSeconds
+      for _ in 0..<seedPriorFailures {
+        let seed = makeMachine(persistence: persistence, clock: clock, config: cfg)
+        _ = seed.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+        _ = seed.onForegroundActive(hasValidLayoutSurface: true)
+      }
+      let sm = makeMachine(persistence: persistence, clock: clock, config: cfg)
+      let launch = sm.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      expect(
+        launch.record.confirmedFailureCount == seedPriorFailures,
+        "op-lease-setup: seeded count=\(seedPriorFailures)"
+      )
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      markCoreRuntimesReady(sm)
+      return sm
+    }
+
+    // 1. Click before 5s + slow valid 30s recoveryDrain + sequential local cleanup (> 60s, e.g. 105s)
+    //    + failure/restored layout -> healthy without false hang or false healthy while busy.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeActiveGateMachine(persistence: store, clock: clock, seedPriorFailures: 1)
+
+      clock.advance(1.0)
+      expect(
+        sm.onMainUIReady(
+          generation: 1,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "AppResetStartupGate",
+          sourceToken: "AppResetStartupGate#1"
+        ),
+        "op-lease-slow-reset: initial gate layout accepted"
+      )
+
+      // User clicks Continue at t=2s (before 5s stability completes).
+      clock.advance(1.0)
+      let started = sm.onBeginInteractiveOperation(
+        generation: 1,
+        source: "AppResetStartupGate",
+        sourceToken: "AppResetStartupGate#1",
+        operationToken: "AppResetStartupGate#op1",
+        maxDurationSeconds: 350.0,
+        hasNativeWindowSurface: true
+      )
+      expect(started, "op-lease-slow-reset: bounded 350s lease accepted")
+      expect(sm.hasActiveInteractiveOperation, "op-lease-slow-reset: lease active")
+      expect(sm.activeMainUIReadyTokens.isEmpty, "op-lease-slow-reset: atomically revoked working UI token")
+      expect(sm.revokedMainUIReadyTokens.contains("AppResetStartupGate#1"), "op-lease-slow-reset: tombstoned token")
+      expect(sm.currentRecord.phase == .foregroundBooting, "op-lease-slow-reset: NOT falsely marked healthy")
+      expect(sm.currentRecord.confirmedFailureCount == 1, "op-lease-slow-reset: preserves prior failure count=1")
+      expect(sm.currentRecord.attemptSettled == false, "op-lease-slow-reset: attempt remains unsettled")
+      expect(sm.currentRecord.foregroundBootingInactive == false, "op-lease-slow-reset: stays foreground active")
+
+      // Advance 30s (recoveryDrain) + 75s (5 slow 15s sequential cleanup stages) = 105s (> 60s!).
+      clock.advance(30.0)
+      if case .pending(let delayAfterDrain) = sm.evaluateTimers() {
+        expect(abs(delayAfterDrain - 320.0) < 0.05, "op-lease-slow-reset: 320s remaining after 30s drain")
+      } else {
+        expect(false, "op-lease-slow-reset: expected pending after 30s drain")
+      }
+      clock.advance(75.0)
+      if case .pending(let delayAfterCleanup) = sm.evaluateTimers() {
+        expect(abs(delayAfterCleanup - 245.0) < 0.05, "op-lease-slow-reset: 245s remaining at 105s (> 60s)")
+      } else {
+        expect(false, "op-lease-slow-reset: expected pending at 105s, not hang or recovery")
+      }
+      expect(sm.currentRecord.phase == .foregroundBooting, "op-lease-slow-reset: still foregroundBooting at 107s")
+      expect(sm.currentRecord.confirmedFailureCount == 1, "op-lease-slow-reset: failure count unchanged at 107s")
+      expect(sm.pendingStabilityChallenge == nil, "op-lease-slow-reset: disabled UI never receives stability probe")
+
+      // Reset fails at t=107s -> ends lease, restores interactive controls with fresh token without new layout.
+      expect(
+        sm.onEndInteractiveOperation(generation: 1, operationToken: "AppResetStartupGate#op1"),
+        "op-lease-slow-reset: end lease accepted"
+      )
+      expect(!sm.hasActiveInteractiveOperation, "op-lease-slow-reset: lease cleared")
+      // 23s of original 25s hang budget remain (2s elapsed before click).
+      if case .pending(let delay) = sm.evaluateTimers() {
+        expect(abs(delay - 23.0) < 0.05, "op-lease-slow-reset: resumed remaining 23s hang budget")
+      } else {
+        expect(false, "op-lease-slow-reset: expected pending 23s after lease end")
+      }
+
+      // Restored gate reports fresh token -> 5s stability + ACK -> healthy!
+      expect(
+        sm.onMainUIReady(
+          generation: 1,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "AppResetStartupGate",
+          sourceToken: "AppResetStartupGate#2"
+        ),
+        "op-lease-slow-reset: fresh token accepted on failure restore"
+      )
+      clock.advance(5.0)
+      _ = sm.evaluateTimers()
+      let challenge = sm.pendingStabilityChallenge?.challenge ?? ""
+      expect(!challenge.isEmpty, "op-lease-slow-reset: stability challenge issued after restore")
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: 1,
+          sourceToken: "AppResetStartupGate#2",
+          challenge: challenge,
+          hasNativeWindowSurface: true
+        ),
+        "op-lease-slow-reset: stability ack accepted"
+      )
+      expect(sm.currentRecord.phase == .healthy, "op-lease-slow-reset: settles healthy after restored controls stabilize")
+      expect(sm.currentRecord.confirmedFailureCount == 0, "op-lease-slow-reset: clears prior failure count only after verified healthy")
+    }
+
+    // 2. Success restart clears lease, bumps generation, and rejects old-generation begin/end calls.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeActiveGateMachine(persistence: store, clock: clock, seedPriorFailures: 1)
+      clock.advance(1.0)
+      _ = sm.onMainUIReady(
+        generation: 1,
+        hasJSLayout: true,
+        hasNativeWindowSurface: true,
+        source: "AppResetStartupGate",
+        sourceToken: "AppResetStartupGate#1"
+      )
+      clock.advance(1.0)
+      expect(
+        sm.onBeginInteractiveOperation(
+          generation: 1,
+          source: "AppResetStartupGate",
+          sourceToken: "AppResetStartupGate#1",
+          operationToken: "AppResetStartupGate#op1",
+          maxDurationSeconds: 60.0,
+          hasNativeWindowSurface: true
+        ),
+        "op-lease-restart: started"
+      )
+      clock.advance(30.0)
+
+      // Reset completes and triggers BackgroundThread.restart(all):auth.resetData.
+      sm.onHostReloadWillStart(identity: id, reason: "BackgroundThread.restart(all):auth.resetData")
+      expect(sm.runtimeGeneration == 2, "op-lease-restart: generation bumped to 2")
+      expect(!sm.hasActiveInteractiveOperation, "op-lease-restart: lease cleared on reload")
+      expect(
+        !sm.onEndInteractiveOperation(generation: 1, operationToken: "AppResetStartupGate#op1"),
+        "op-lease-restart: stale generation end rejected"
+      )
+      expect(
+        !sm.onBeginInteractiveOperation(
+          generation: 1,
+          source: "AppResetStartupGate",
+          sourceToken: "AppResetStartupGate#1",
+          operationToken: "AppResetStartupGate#op2",
+          maxDurationSeconds: 60.0,
+          hasNativeWindowSurface: true
+        ),
+        "op-lease-restart: stale generation begin rejected"
+      )
+      // Fresh generation 2 has normal 25s watchdog active immediately.
+      clock.advance(25.0)
+      expect(
+        sm.evaluateTimers() == .foregroundHangDetected(confirmedFailureCount: 2),
+        "op-lease-restart: generation 2 watchdog fires normally at 25s if post-restart UI hangs"
+      )
+    }
+
+    // 3. Unmount / early end tombstone prevents late in-flight begin from activating lease while still revoking token.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeActiveGateMachine(persistence: store, clock: clock, seedPriorFailures: 1)
+      _ = sm.onMainUIReady(
+        generation: 1,
+        hasJSLayout: true,
+        hasNativeWindowSurface: true,
+        source: "AppResetStartupGate",
+        sourceToken: "AppResetStartupGate#1"
+      )
+      // Unmount sends end before begin hops through main queue.
+      expect(
+        sm.onEndInteractiveOperation(generation: 1, operationToken: "AppResetStartupGate#op-early"),
+        "op-lease-unmount: early end tombstoned"
+      )
+      let started = sm.onBeginInteractiveOperation(
+        generation: 1,
+        source: "AppResetStartupGate",
+        sourceToken: "AppResetStartupGate#1",
+        operationToken: "AppResetStartupGate#op-early",
+        maxDurationSeconds: 60.0,
+        hasNativeWindowSurface: true
+      )
+      expect(!started, "op-lease-unmount: late begin rejected by tombstone")
+      expect(!sm.hasActiveInteractiveOperation, "op-lease-unmount: no active lease")
+      expect(sm.activeMainUIReadyTokens.isEmpty, "op-lease-unmount: source token still revoked")
+    }
+
+    // 4. Hang after hard cap (360s default, clamped even if caller requests huge timeout, non-stackable).
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeActiveGateMachine(
+        persistence: store,
+        clock: clock,
+        seedPriorFailures: 1,
+        maxAppResetLeaseSeconds: 360.0
+      )
+      clock.advance(2.0)
+      _ = sm.onMainUIReady(
+        generation: 1,
+        hasJSLayout: true,
+        hasNativeWindowSurface: true,
+        source: "AppResetStartupGate",
+        sourceToken: "AppResetStartupGate#1"
+      )
+      // Request 9999s -> clamped to 360s hard cap.
+      expect(
+        sm.onBeginInteractiveOperation(
+          generation: 1,
+          source: "AppResetStartupGate",
+          sourceToken: "AppResetStartupGate#1",
+          operationToken: "AppResetStartupGate#op-cap",
+          maxDurationSeconds: 9999.0,
+          hasNativeWindowSurface: true
+        ),
+        "op-lease-cap: accepted with clamped 360s cap"
+      )
+
+      // At cap (t=362s): lease expires, resumes remaining 23s hang budget.
+      clock.advance(360.0)
+      if case .pending(let delay) = sm.evaluateTimers() {
+        expect(abs(delay - 23.0) < 0.05, "op-lease-cap: expires at 360s cap with 23s remaining")
+      } else {
+        expect(false, "op-lease-cap: expected pending 23s at exact cap expiry")
+      }
+      expect(!sm.hasActiveInteractiveOperation, "op-lease-cap: lease cleared on expiry")
+
+      // Cannot re-extend startup in same generation after cap is exhausted!
+      _ = sm.onMainUIReady(
+        generation: 1,
+        hasJSLayout: true,
+        hasNativeWindowSurface: true,
+        source: "AppResetStartupGate",
+        sourceToken: "AppResetStartupGate#2"
+      )
+      let reextend = sm.onBeginInteractiveOperation(
+        generation: 1,
+        source: "AppResetStartupGate",
+        sourceToken: "AppResetStartupGate#2",
+        operationToken: "AppResetStartupGate#op-cap-2",
+        maxDurationSeconds: 350.0,
+        hasNativeWindowSurface: true
+      )
+      expect(!reextend, "op-lease-cap: cumulative generation cap prevents infinite extension")
+      expect(sm.activeMainUIReadyTokens.isEmpty, "op-lease-cap: denied re-extension still revokes token")
+
+      // Advancing remaining 23s detects hang -> count=2 -> grace expires -> showRecovery!
+      clock.advance(23.0)
+      expect(
+        sm.evaluateTimers() == .foregroundHangDetected(confirmedFailureCount: 2),
+        "op-lease-cap: real hang detected after cap + remaining budget"
+      )
+      clock.advance(7.0)
+      if case .showRecovery = sm.evaluateTimers() {
+        expect(true, "op-lease-cap: reaches showRecovery after threshold hang")
+      } else {
+        expect(false, "op-lease-cap: expected showRecovery")
+      }
+    }
+
+    // 4b. Single-jump overshoot past cap + remaining budget detects hang immediately.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeActiveGateMachine(
+        persistence: store,
+        clock: clock,
+        seedPriorFailures: 1,
+        maxAppResetLeaseSeconds: 360.0
+      )
+      clock.advance(2.0)
+      _ = sm.onMainUIReady(
+        generation: 1,
+        hasJSLayout: true,
+        hasNativeWindowSurface: true,
+        source: "AppResetStartupGate",
+        sourceToken: "AppResetStartupGate#1"
+      )
+      _ = sm.onBeginInteractiveOperation(
+        generation: 1,
+        source: "AppResetStartupGate",
+        sourceToken: "AppResetStartupGate#1",
+        operationToken: "AppResetStartupGate#op-overshoot",
+        maxDurationSeconds: 360.0,
+        hasNativeWindowSurface: true
+      )
+      clock.advance(385.0) // 360s cap + 25s overshoot (2 + 25 = 27s >= 25s)
+      expect(
+        sm.evaluateTimers() == .foregroundHangDetected(confirmedFailureCount: 2),
+        "op-lease-overshoot: immediate hang detection when timer wakes past cap+budget"
+      )
+    }
+
+    // 5. Unauthorized / missing-token / non-allowlisted callers are rejected and cannot pause watchdog.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeActiveGateMachine(persistence: store, clock: clock, seedPriorFailures: 0)
+
+      // 5a. Non-allowlisted source ("BasicPage") with valid token -> rejected (and token revoked).
+      _ = sm.onMainUIReady(
+        generation: 1,
+        hasJSLayout: true,
+        hasNativeWindowSurface: true,
+        source: "BasicPage",
+        sourceToken: "BasicPage#1"
+      )
+      expect(
+        !sm.onBeginInteractiveOperation(
+          generation: 1,
+          source: "BasicPage",
+          sourceToken: "BasicPage#1",
+          operationToken: "BasicPage#op1",
+          maxDurationSeconds: 60.0,
+          hasNativeWindowSurface: true
+        ),
+        "op-lease-auth: non-allowlisted BasicPage rejected"
+      )
+      expect(!sm.hasActiveInteractiveOperation, "op-lease-auth: no lease created for BasicPage")
+
+      // 5b. Allowlisted source without an active laid-out token -> rejected.
+      expect(
+        !sm.onBeginInteractiveOperation(
+          generation: 1,
+          source: "AppResetStartupGate",
+          sourceToken: "AppResetStartupGate#nonexistent",
+          operationToken: "AppResetStartupGate#op-missing",
+          maxDurationSeconds: 60.0,
+          hasNativeWindowSurface: true
+        ),
+        "op-lease-auth: missing/unlaid-out token rejected"
+      )
+      expect(!sm.hasActiveInteractiveOperation, "op-lease-auth: no lease without prior layout token")
+
+      // 5c. Missing native window surface -> rejected.
+      _ = sm.onMainUIReady(
+        generation: 1,
+        hasJSLayout: true,
+        hasNativeWindowSurface: true,
+        source: "AppResetStartupGate",
+        sourceToken: "AppResetStartupGate#2"
+      )
+      expect(
+        !sm.onBeginInteractiveOperation(
+          generation: 1,
+          source: "AppResetStartupGate",
+          sourceToken: "AppResetStartupGate#2",
+          operationToken: "AppResetStartupGate#op-nosurface",
+          maxDurationSeconds: 60.0,
+          hasNativeWindowSurface: false
+        ),
+        "op-lease-auth: missing native surface rejected"
+      )
+      expect(sm.activeMainUIReadyTokens.isEmpty, "op-lease-auth: token still revoked when surface invalid")
+    }
+
+    // 6. Active confirmed crashes (and active abnormal kills) during ongoing lease STILL count (+1)!
+    for evidence in [PreviousCrashEvidence.confirmedNativeCrash, .noNativeCrash] {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm1 = makeActiveGateMachine(persistence: store, clock: clock, seedPriorFailures: 1)
+      clock.advance(1.0)
+      _ = sm1.onMainUIReady(
+        generation: 1,
+        hasJSLayout: true,
+        hasNativeWindowSurface: true,
+        source: "AppResetStartupGate",
+        sourceToken: "AppResetStartupGate#1"
+      )
+      clock.advance(1.0)
+      expect(
+        sm1.onBeginInteractiveOperation(
+          generation: 1,
+          source: "AppResetStartupGate",
+          sourceToken: "AppResetStartupGate#1",
+          operationToken: "AppResetStartupGate#op-crash",
+          maxDurationSeconds: 60.0,
+          hasNativeWindowSurface: true
+        ),
+        "op-lease-crash-\(evidence.rawValue): lease active"
+      )
+      clock.advance(10.0)
+      // Process dies while foreground active during reset.
+      let sm2 = makeMachine(persistence: store, clock: clock)
+      let l2 = sm2.onProcessLaunch(identity: id, crashEvidence: evidence, isHarnessMode: false)
+      expect(
+        l2.record.confirmedFailureCount == 2,
+        "op-lease-crash-\(evidence.rawValue): active crash/kill still counts (+1 -> 2)"
+      )
+      expect(l2.shouldLatchRecoveryGate, "op-lease-crash-\(evidence.rawValue): reaches recovery threshold")
+      expect(
+        l2.record.lastOutcome == .settledForegroundAbnormalExit,
+        "op-lease-crash-\(evidence.rawValue): settles as foreground abnormal exit"
+      )
+    }
+
+    // 7. Background / interruption during active lease clears lease and stays neutral (+0),
+    //    while a confirmed native crash after resignActive still counts (+1).
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm1 = makeActiveGateMachine(persistence: store, clock: clock, seedPriorFailures: 1)
+      clock.advance(2.0)
+      _ = sm1.onMainUIReady(
+        generation: 1,
+        hasJSLayout: true,
+        hasNativeWindowSurface: true,
+        source: "AppResetStartupGate",
+        sourceToken: "AppResetStartupGate#1"
+      )
+      _ = sm1.onBeginInteractiveOperation(
+        generation: 1,
+        source: "AppResetStartupGate",
+        sourceToken: "AppResetStartupGate#1",
+        operationToken: "AppResetStartupGate#op-bg",
+        maxDurationSeconds: 60.0,
+        hasNativeWindowSurface: true
+      )
+      clock.advance(30.0) // 30s into ongoing lease (still under 60s cap)
+      sm1.onWillResignActive()
+      expect(!sm1.hasActiveInteractiveOperation, "op-lease-bg: cleared on resignActive")
+      expect(sm1.currentRecord.foregroundBootingInactive == true, "op-lease-bg: marked inactive on resignActive")
+
+      sm1.onDidEnterBackground()
+      expect(sm1.currentRecord.phase == .interrupted, "op-lease-bg: background transition is neutral interrupted")
+      expect(sm1.currentRecord.confirmedFailureCount == 1, "op-lease-bg: prior count preserved (+0)")
+
+      let sm2 = makeMachine(persistence: store, clock: clock)
+      let l2 = sm2.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      expect(l2.record.confirmedFailureCount == 1, "op-lease-bg: next launch preserves count=1 (+0)")
+      expect(!l2.shouldLatchRecoveryGate, "op-lease-bg: does not falsely trigger recovery")
+    }
+
+    // 8. Duplicate onForegroundActive, window-surface updates, and core-readiness callbacks while
+    //    lease is active MUST NOT restart active hang accounting (so resign/background stays neutral).
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeActiveGateMachine(persistence: store, clock: clock, seedPriorFailures: 1)
+      clock.advance(2.0)
+      _ = sm.onMainUIReady(
+        generation: 1,
+        hasJSLayout: true,
+        hasNativeWindowSurface: true,
+        source: "AppResetStartupGate",
+        sourceToken: "AppResetStartupGate#1"
+      )
+      expect(
+        sm.onBeginInteractiveOperation(
+          generation: 1,
+          source: "AppResetStartupGate",
+          sourceToken: "AppResetStartupGate#1",
+          operationToken: "AppResetStartupGate#op-dup-active",
+          maxDurationSeconds: 350.0,
+          hasNativeWindowSurface: true
+        ),
+        "op-lease-dup-active: started"
+      )
+
+      // Duplicate callbacks while lease is active must NOT start activeSegmentStartMonotonic.
+      clock.advance(3.0)
+      expect(sm.onForegroundActive(hasValidLayoutSurface: true) == .proceedNormal, "op-lease-dup-active: duplicate active")
+      sm.onNativeWindowSurfaceUpdated(hasValidNativeSurface: true)
+      sm.onBackgroundRuntimeReady(source: "main_storage_bootstrap", generation: 1)
+
+      // Advance 40s (> 25s hang threshold) while lease is still active, then resign/background.
+      clock.advance(40.0)
+      sm.onWillResignActive()
+      expect(sm.currentRecord.phase == .foregroundBooting, "op-lease-dup-active: resign stays foregroundBooting")
+      expect(sm.currentRecord.foregroundBootingInactive == true, "op-lease-dup-active: resign sets inactive marker (no fake hang)")
+      sm.onDidEnterBackground()
+      expect(sm.currentRecord.phase == .interrupted, "op-lease-dup-active: background settles neutral interrupted, NOT foregroundHang")
+      expect(sm.currentRecord.confirmedFailureCount == 1, "op-lease-dup-active: count preserved (+0)")
+    }
+
+    // 9. Native stability proof / challenge / healthy settlement cannot succeed through unrelated or
+    //    pre-existing tokens while an interactive operation lease is active.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeActiveGateMachine(persistence: store, clock: clock, seedPriorFailures: 1)
+      clock.advance(1.0)
+      _ = sm.onMainUIReady(
+        generation: 1,
+        hasJSLayout: true,
+        hasNativeWindowSurface: true,
+        source: "AppResetStartupGate",
+        sourceToken: "AppResetStartupGate#1"
+      )
+      // Add an unrelated second visible token that already reaches the 5s stability challenge.
+      _ = sm.onMainUIReady(
+        generation: 1,
+        hasJSLayout: true,
+        hasNativeWindowSurface: true,
+        source: "BasicPage",
+        sourceToken: "BasicPage#sibling"
+      )
+      clock.advance(5.0)
+      _ = sm.evaluateTimers()
+      let preLeaseChallenge = sm.pendingStabilityChallenge?.challenge ?? ""
+      expect(!preLeaseChallenge.isEmpty, "op-lease-stability-guard: pre-lease challenge issued")
+
+      // Starting lease MUST invalidate pre-existing stability window/challenge and block ACK/healthy.
+      expect(
+        sm.onBeginInteractiveOperation(
+          generation: 1,
+          source: "AppResetStartupGate",
+          sourceToken: "AppResetStartupGate#1",
+          operationToken: "AppResetStartupGate#op-guard",
+          maxDurationSeconds: 350.0,
+          hasNativeWindowSurface: true
+        ),
+        "op-lease-stability-guard: lease started"
+      )
+      expect(sm.pendingStabilityChallenge == nil, "op-lease-stability-guard: cleared pre-lease challenge")
+      expect(
+        !sm.onMainUIStabilityProbeAck(
+          generation: 1,
+          sourceToken: "BasicPage#sibling",
+          challenge: preLeaseChallenge,
+          hasNativeWindowSurface: true
+        ),
+        "op-lease-stability-guard: stale challenge ack rejected while lease active"
+      )
+
+      // Even after 10s with sibling token and legacy markBootSuccess, lease blocks healthy settlement!
+      _ = sm.onLegacyMarkBootSuccessObserved(hasValidLayoutSurface: true, observedGeneration: 1)
+      clock.advance(10.0)
+      if case .pending = sm.evaluateTimers() {
+        expect(true, "op-lease-stability-guard: remains pending during lease")
+      } else {
+        expect(false, "op-lease-stability-guard: must not become healthy during active lease")
+      }
+      expect(sm.currentRecord.phase == .foregroundBooting, "op-lease-stability-guard: never marks healthy while busy")
+      expect(sm.pendingStabilityChallenge == nil, "op-lease-stability-guard: never issues stability probe while busy")
+    }
+
+    // 10. Resign/background -> resume while same operation still runs resumes ONLY remaining bounded
+    //     lease (never fresh cap, never counting background time); ending while backgrounded cancels resume.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeActiveGateMachine(
+        persistence: store,
+        clock: clock,
+        seedPriorFailures: 1,
+        maxAppResetLeaseSeconds: 100.0
+      )
+      clock.advance(2.0)
+      _ = sm.onMainUIReady(
+        generation: 1,
+        hasJSLayout: true,
+        hasNativeWindowSurface: true,
+        source: "AppResetStartupGate",
+        sourceToken: "AppResetStartupGate#1"
+      )
+      expect(
+        sm.onBeginInteractiveOperation(
+          generation: 1,
+          source: "AppResetStartupGate",
+          sourceToken: "AppResetStartupGate#1",
+          operationToken: "AppResetStartupGate#op-suspend",
+          maxDurationSeconds: 100.0,
+          hasNativeWindowSurface: true
+        ),
+        "op-lease-resume: started 100s lease"
+      )
+
+      // Run 40s active, then background for 300s (background time must NOT count as hang or cap).
+      clock.advance(40.0)
+      sm.onWillResignActive()
+      sm.onDidEnterBackground()
+      expect(!sm.hasActiveInteractiveOperation, "op-lease-resume: active lease cleared on background")
+      expect(sm.hasSuspendedInteractiveOperation, "op-lease-resume: remaining 60s suspended")
+      expect(sm.currentRecord.phase == .interrupted, "op-lease-resume: neutral interrupted while backgrounded")
+      clock.advance(300.0)
+
+      // Return to foreground active while same operation is still running -> resumes ONLY remaining 60s!
+      expect(sm.onForegroundActive(hasValidLayoutSurface: true) == .proceedNormal, "op-lease-resume: returns active")
+      expect(sm.hasActiveInteractiveOperation, "op-lease-resume: resumed active lease")
+      expect(!sm.hasSuspendedInteractiveOperation, "op-lease-resume: consumed suspended slot")
+      if case .pending(let delay) = sm.evaluateTimers() {
+        expect(abs(delay - 60.0) < 0.05, "op-lease-resume: resumed strictly remaining 60s (NOT fresh 100s)")
+      } else {
+        expect(false, "op-lease-resume: expected pending 60s")
+      }
+
+      // Advance past remaining 60s -> expires cap; full 25s active budget for this new foreground attempt runs -> hang!
+      clock.advance(60.0)
+      if case .pending(let hangDelay) = sm.evaluateTimers() {
+        expect(abs(hangDelay - 25.0) < 0.05, "op-lease-resume: cap exhausted after remaining 60s, 25s hang budget resumes")
+      } else {
+        expect(false, "op-lease-resume: expected 25s hang budget after cap exhausted")
+      }
+      clock.advance(25.0)
+      expect(
+        sm.evaluateTimers() == .foregroundHangDetected(confirmedFailureCount: 2),
+        "op-lease-resume: real hang caught after remaining lease cap expires"
+      )
+    }
+
+    // 10b. Ending operation while backgrounded clears suspended lease so foreground resume runs normal watchdog.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let sm = makeActiveGateMachine(persistence: store, clock: clock, seedPriorFailures: 1)
+      clock.advance(2.0)
+      _ = sm.onMainUIReady(
+        generation: 1,
+        hasJSLayout: true,
+        hasNativeWindowSurface: true,
+        source: "AppResetStartupGate",
+        sourceToken: "AppResetStartupGate#1"
+      )
+      _ = sm.onBeginInteractiveOperation(
+        generation: 1,
+        source: "AppResetStartupGate",
+        sourceToken: "AppResetStartupGate#1",
+        operationToken: "AppResetStartupGate#op-bg-end",
+        maxDurationSeconds: 350.0,
+        hasNativeWindowSurface: true
+      )
+      clock.advance(10.0)
+      sm.onWillResignActive()
+      sm.onDidEnterBackground()
+      expect(sm.hasSuspendedInteractiveOperation, "op-lease-bg-end: suspended on background")
+      expect(
+        sm.onEndInteractiveOperation(generation: 1, operationToken: "AppResetStartupGate#op-bg-end"),
+        "op-lease-bg-end: end while backgrounded accepted"
+      )
+      expect(!sm.hasSuspendedInteractiveOperation, "op-lease-bg-end: cleared suspended lease")
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      expect(!sm.hasActiveInteractiveOperation, "op-lease-bg-end: does not resume ended operation")
+    }
+
+    // 11. Pre-runtime NativeStorageBootstrapErrorScreen bounded 90s repair lease:
+    //     works even when core runtimes failed, revokes working token, survives >25s repair,
+    //     and clamps to 90s cap (never AppReset's 360s cap).
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      var cfg = BootRecoveryConfig.default
+      cfg.maxAppResetOperationLeaseSeconds = 360.0
+      cfg.maxStorageRepairOperationLeaseSeconds = 90.0
+      let seed = makeMachine(persistence: store, clock: clock, config: cfg)
+      _ = seed.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      _ = seed.onForegroundActive(hasValidLayoutSurface: true)
+
+      let sm = makeMachine(persistence: store, clock: clock, config: cfg)
+      _ = sm.onProcessLaunch(identity: id, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+      // Intentionally DO NOT call markCoreRuntimesReady(sm): storage bootstrap failed pre-runtime!
+      clock.advance(2.0)
+      expect(
+        sm.onMainUIReady(
+          generation: 1,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "NativeStorageBootstrapErrorScreen",
+          sourceToken: "NativeStorageBootstrapErrorScreen#1"
+        ),
+        "op-lease-storage: pre-runtime error screen layout accepted"
+      )
+      expect(
+        sm.onBeginInteractiveOperation(
+          generation: 1,
+          source: "NativeStorageBootstrapErrorScreen",
+          sourceToken: "NativeStorageBootstrapErrorScreen#1",
+          operationToken: "NativeStorageBootstrapErrorScreen#op1",
+          maxDurationSeconds: 300.0, // requests 300s -> must clamp to 90s storage cap!
+          hasNativeWindowSurface: true
+        ),
+        "op-lease-storage: pre-runtime repair lease accepted"
+      )
+      expect(sm.activeMainUIReadyTokens.isEmpty, "op-lease-storage: working spinner token revoked")
+      clock.advance(45.0) // > 25s startup watchdog
+      if case .pending(let delay) = sm.evaluateTimers() {
+        expect(abs(delay - 45.0) < 0.05, "op-lease-storage: clamped to 90s cap (45s left)")
+      } else {
+        expect(false, "op-lease-storage: expected pending 45s")
+      }
+      // At 90s cap + remaining 23s hang budget -> detects hang!
+      clock.advance(45.0)
+      if case .pending(let hangDelay) = sm.evaluateTimers() {
+        expect(abs(hangDelay - 23.0) < 0.05, "op-lease-storage: 90s cap expired, 23s hang left")
+      } else {
+        expect(false, "op-lease-storage: expected 23s hang budget after 90s cap")
+      }
+      clock.advance(23.0)
+      expect(
+        sm.evaluateTimers() == .foregroundHangDetected(confirmedFailureCount: 2),
+        "op-lease-storage: stalled repair caught after 90s cap + remaining budget"
+      )
     }
   }
 }

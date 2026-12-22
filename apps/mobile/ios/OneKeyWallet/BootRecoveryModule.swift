@@ -76,6 +76,42 @@ final class BootRecoveryModule: NSObject {
     }
   }
 
+  @objc(beginInteractiveOperation:source:sourceToken:operationToken:maxDurationMs:resolver:rejecter:)
+  func beginInteractiveOperation(
+    _ generation: NSNumber,
+    source: String,
+    sourceToken: String,
+    operationToken: String,
+    maxDurationMs: NSNumber,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    BootRecoveryCoordinator.shared.handleBeginInteractiveOperation(
+      generation: generation.intValue,
+      source: source,
+      sourceToken: sourceToken,
+      operationToken: operationToken,
+      maxDurationMs: maxDurationMs.doubleValue
+    ) { accepted in
+      resolve(accepted)
+    }
+  }
+
+  @objc(endInteractiveOperation:operationToken:resolver:rejecter:)
+  func endInteractiveOperation(
+    _ generation: NSNumber,
+    operationToken: String,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    BootRecoveryCoordinator.shared.handleEndInteractiveOperation(
+      generation: generation.intValue,
+      operationToken: operationToken
+    ) { accepted in
+      resolve(accepted)
+    }
+  }
+
   @objc(waitForMainUIStabilityProbe:sourceToken:resolver:rejecter:)
   func waitForMainUIStabilityProbe(
     _ generation: NSNumber,

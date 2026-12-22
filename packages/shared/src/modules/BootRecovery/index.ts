@@ -1,34 +1,36 @@
 // Desktop/Web: recovery is handled via desktopApi IPC, not native module
 const BootRecovery = {
-  isIOSLifecycleCoordinatorAvailable(): boolean {
-    return false;
-  },
-  markBackgroundRuntimeReady(
+  isIOSLifecycleCoordinatorAvailable: (): boolean => false,
+  isIOSInteractiveOperationAvailable: (): boolean => false,
+  markBackgroundRuntimeReady: (
     _source?: string,
     _generation?: number | null,
-  ): void {
-    // iOS native coordinator only
-  },
-  async getRuntimeGeneration(
+  ): void => undefined,
+  getRuntimeGeneration: async (
     _runtime?: 'main' | 'background',
-  ): Promise<number | null> {
-    return null;
-  },
-  async reportMainUIReady(
+  ): Promise<number | null> => null,
+  reportMainUIReady: async (
     _source: string,
     _hasLayout: boolean,
     _generation: number | null | undefined,
     _sourceToken?: string,
-  ): Promise<boolean> {
-    return false;
-  },
-  async revokeMainUIReady(
+  ): Promise<boolean> => false,
+  revokeMainUIReady: async (
     _generation: number | null | undefined,
     _sourceToken: string,
-  ): Promise<boolean> {
-    return false;
-  },
-  async preparePlannedRestart(
+  ): Promise<boolean> => false,
+  beginInteractiveOperation: async (
+    _generation: number | null | undefined,
+    _source: string,
+    _sourceToken: string,
+    _operationToken: string,
+    _maxDurationMs: number,
+  ): Promise<boolean> => false,
+  endInteractiveOperation: async (
+    _generation: number | null | undefined,
+    _operationToken: string,
+  ): Promise<boolean> => false,
+  preparePlannedRestart: async (
     _reason: string,
     _mode?: string,
   ): Promise<{
@@ -36,9 +38,7 @@ const BootRecovery = {
     confirmedFailureCount?: number;
     phase?: string;
     generation?: number;
-  }> {
-    return { usedCoordinator: false };
-  },
+  }> => ({ usedCoordinator: false }),
   markBootSuccess(): void {
     globalThis.desktopApi?.markBootSuccess?.();
   },
@@ -46,7 +46,6 @@ const BootRecovery = {
     globalThis.desktopApi?.setConsecutiveBootFailCount?.(count);
   },
   async getAndClearRecoveryAction(): Promise<string> {
-    // Desktop reports Sentry directly from main process, no JS-layer flag needed
     return '';
   },
 };

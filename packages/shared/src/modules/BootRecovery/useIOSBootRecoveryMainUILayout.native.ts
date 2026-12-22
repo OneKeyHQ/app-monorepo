@@ -10,17 +10,18 @@ import type {
   IUseIOSBootRecoveryMainUILayoutParams,
 } from './useIOSBootRecoveryMainUILayout';
 
-let nextSourceTokenSeq = 0;
+let nextTokenSeq = 0;
 
-function mintSourceToken(source: string): string {
-  nextSourceTokenSeq += 1;
-  return `${source}#${nextSourceTokenSeq}`;
+function mintToken(source: string, prefix = ''): string {
+  nextTokenSeq += 1;
+  return `${source}#${prefix}${nextTokenSeq}`;
 }
 
 interface ITrackingState {
   generation: number | null;
   hasLayout: boolean;
   token: string | null;
+  activeOperationToken: string | null;
   pendingGeneration: boolean;
   hasRetriedGeneration: boolean;
 }
@@ -30,6 +31,7 @@ export function useIOSBootRecoveryMainUILayout({
   enabled = true,
   canReport = true,
   navigation,
+  operationControllerRef,
 }: IUseIOSBootRecoveryMainUILayoutParams):
   | ((event: IBootRecoveryLayoutEvent) => void)
   | undefined {
@@ -41,12 +43,11 @@ export function useIOSBootRecoveryMainUILayout({
   const shouldReport = isLayoutTracked && canReport && isInheritedVisible;
 
   const shouldReportRef = useRef(false);
+  const reportIfReadyRef = useRef<() => void>(() => undefined);
 
   const revokeActiveToken = useCallback(() => {
     const state = trackingRef.current;
-    if (!state?.token) {
-      return;
-    }
+    if (!state?.token) return;
     const { token, generation } = state;
     state.token = null;
     if (generation !== null) {
@@ -56,7 +57,73 @@ export function useIOSBootRecoveryMainUILayout({
     }
   }, []);
 
-  const reportIfReadyRef = useRef<() => void>(() => undefined);
+  const endActiveOperation = useCallback((shouldRepublish = false) => {
+    const state = trackingRef.current;
+    if (!state?.activeOperationToken) return;
+    const { activeOperationToken, generation } = state;
+    state.activeOperationToken = null;
+    if (generation !== null) {
+      void BootRecovery.endInteractiveOperation(
+        generation,
+        activeOperationToken,
+      ).catch(() => undefined);
+    }
+    if (shouldRepublish) reportIfReadyRef.current();
+  }, []);
+
+  const beginInteractiveOperation = useCallback(
+    ({ maxDurationMs }: { maxDurationMs: number }) => {
+      const state = trackingRef.current;
+      if (
+        !state ||
+        !shouldReportRef.current ||
+        !state.hasLayout ||
+        state.generation === null ||
+        !state.token ||
+        !Number.isFinite(maxDurationMs) ||
+        maxDurationMs <= 0 ||
+        !BootRecovery.isIOSInteractiveOperationAvailable()
+      ) {
+        return () => undefined;
+      }
+      endActiveOperation();
+      const { generation, token: sourceToken } = state;
+      // Transfer token ownership to native lease (which atomically revokes it)
+      // so the subsequent canReport=false commit cannot race revokeMainUIReady.
+      state.token = null;
+      const operationToken = mintToken(source, 'op');
+      state.activeOperationToken = operationToken;
+      void BootRecovery.beginInteractiveOperation(
+        generation,
+        source,
+        sourceToken,
+        operationToken,
+        maxDurationMs,
+      )
+        .catch(() => false)
+        .then((accepted) => {
+          if (accepted) return;
+          void BootRecovery.revokeMainUIReady(generation, sourceToken).catch(
+            () => undefined,
+          );
+          if (
+            trackingRef.current === state &&
+            state.activeOperationToken === operationToken
+          ) {
+            state.activeOperationToken = null;
+          }
+        });
+      return () => {
+        if (
+          trackingRef.current === state &&
+          state.activeOperationToken === operationToken
+        ) {
+          endActiveOperation(true);
+        }
+      };
+    },
+    [endActiveOperation, source],
+  );
 
   const requestGenerationIfNeeded = useCallback(function fetchGeneration(
     state: ITrackingState,
@@ -72,9 +139,7 @@ export function useIOSBootRecoveryMainUILayout({
     void BootRecovery.getRuntimeGeneration('main')
       .catch(() => null)
       .then((gen) => {
-        if (trackingRef.current !== state) {
-          return;
-        }
+        if (trackingRef.current !== state) return;
         state.pendingGeneration = false;
         if (typeof gen === 'number' && gen > 0) {
           state.generation = gen;
@@ -92,14 +157,19 @@ export function useIOSBootRecoveryMainUILayout({
 
   const reportIfReady = useCallback(() => {
     const state = trackingRef.current;
-    if (!state || !shouldReportRef.current || !state.hasLayout) {
+    if (
+      !state ||
+      !shouldReportRef.current ||
+      !state.hasLayout ||
+      state.activeOperationToken
+    ) {
       return;
     }
     if (state.generation === null) {
       requestGenerationIfNeeded(state);
       return;
     }
-    state.token ??= mintSourceToken(source);
+    state.token ??= mintToken(source);
     void BootRecovery.reportMainUIReady(
       source,
       true,
@@ -110,18 +180,15 @@ export function useIOSBootRecoveryMainUILayout({
 
   reportIfReadyRef.current = reportIfReady;
 
-  // Reuse the cached owning main JS runtime generation so later mounts or
-  // refocuses in an older JS host during reload never claim a replacement
-  // host's generation. Runs in useLayoutEffect so disable/unmount revokes
-  // readiness synchronously on React commit.
+  // Bind cached owning main JS generation once per tracked mount; revoke
+  // readiness and end any active operation synchronously on disable/unmount.
   useLayoutEffect(() => {
-    if (!isLayoutTracked) {
-      return undefined;
-    }
+    if (!isLayoutTracked) return undefined;
     const state: ITrackingState = {
       generation: null,
       hasLayout: false,
       token: null,
+      activeOperationToken: null,
       pendingGeneration: false,
       hasRetriedGeneration: false,
     };
@@ -131,15 +198,31 @@ export function useIOSBootRecoveryMainUILayout({
     return () => {
       if (trackingRef.current === state) {
         revokeActiveToken();
+        endActiveOperation();
         trackingRef.current = null;
       }
     };
-  }, [isLayoutTracked, requestGenerationIfNeeded, revokeActiveToken]);
+  }, [
+    endActiveOperation,
+    isLayoutTracked,
+    requestGenerationIfNeeded,
+    revokeActiveToken,
+  ]);
+
+  useLayoutEffect(() => {
+    if (!operationControllerRef) return undefined;
+    operationControllerRef.current = isLayoutTracked
+      ? { beginInteractiveOperation }
+      : null;
+    return () => {
+      operationControllerRef.current = null;
+    };
+  }, [beginInteractiveOperation, isLayoutTracked, operationControllerRef]);
 
   // Focus/canReport, inherited visibility, direct navigation focus/blur, and
   // AppState gate reporting and listener lifetime while preserving layout
-  // evidence and the owning generation. Direct navigation listeners revoke
-  // synchronously on blur even under freezeOnBlur without a React commit.
+  // evidence and owning generation. Direct blur listeners revoke synchronously
+  // even under freezeOnBlur without a React commit.
   useLayoutEffect(() => {
     let appStateSubscription:
       | ReturnType<typeof AppState.addEventListener>
@@ -153,20 +236,17 @@ export function useIOSBootRecoveryMainUILayout({
         revokeActiveToken();
         return;
       }
-      if (!appStateSubscription) {
-        appStateSubscription = AppState.addEventListener(
-          'change',
-          (nextState) => {
-            if (nextState === 'active') {
-              reportIfReadyRef.current();
-            }
-          },
-        );
-      }
+      appStateSubscription ??= AppState.addEventListener(
+        'change',
+        (nextState) => {
+          if (nextState === 'active') reportIfReadyRef.current();
+        },
+      );
       reportIfReadyRef.current();
     };
 
     if (!shouldReport) {
+      if (!isInheritedVisible) endActiveOperation();
       updateVisibility(false);
       return undefined;
     }
@@ -197,14 +277,18 @@ export function useIOSBootRecoveryMainUILayout({
       unsubscribeBlur();
       updateVisibility(false);
     };
-  }, [navigation, revokeActiveToken, shouldReport]);
+  }, [
+    endActiveOperation,
+    isInheritedVisible,
+    navigation,
+    revokeActiveToken,
+    shouldReport,
+  ]);
 
   const handleLayout = useCallback(
     (event: IBootRecoveryLayoutEvent) => {
       const state = trackingRef.current;
-      if (!isLayoutTracked || !state) {
-        return;
-      }
+      if (!isLayoutTracked || !state) return;
       const { width, height } = event.nativeEvent.layout;
       if (width > 0 && height > 0) {
         state.hasLayout = true;
@@ -212,9 +296,10 @@ export function useIOSBootRecoveryMainUILayout({
       } else {
         state.hasLayout = false;
         revokeActiveToken();
+        endActiveOperation();
       }
     },
-    [isLayoutTracked, reportIfReady, revokeActiveToken],
+    [endActiveOperation, isLayoutTracked, reportIfReady, revokeActiveToken],
   );
 
   return isLayoutTracked ? handleLayout : undefined;

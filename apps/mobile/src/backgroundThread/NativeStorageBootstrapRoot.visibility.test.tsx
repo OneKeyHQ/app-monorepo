@@ -19,6 +19,14 @@ const mockReportMainUIReady = jest.fn<
 const mockRevokeMainUIReady = jest.fn<Promise<void>, [number, string]>(
   async () => undefined,
 );
+const mockBeginInteractiveOperation = jest.fn<
+  Promise<boolean>,
+  [number, string, string, string, number]
+>(async () => true);
+const mockEndInteractiveOperation = jest.fn<Promise<boolean>, [number, string]>(
+  async () => true,
+);
+let mockInteractiveOperationAvailable = false;
 const mockGetRuntimeGeneration = jest.fn(async () => 42);
 const mockMarkBackgroundRuntimeReady = jest.fn<void, unknown[]>(
   () => undefined,
@@ -28,6 +36,7 @@ jest.mock('@onekeyhq/shared/src/modules/BootRecovery', () => ({
   __esModule: true,
   default: {
     isIOSLifecycleCoordinatorAvailable: () => true,
+    isIOSInteractiveOperationAvailable: () => mockInteractiveOperationAvailable,
     getRuntimeGeneration: () => mockGetRuntimeGeneration(),
     markBackgroundRuntimeReady: (...args: unknown[]) =>
       mockMarkBackgroundRuntimeReady(...args),
@@ -39,6 +48,22 @@ jest.mock('@onekeyhq/shared/src/modules/BootRecovery', () => ({
     ) => mockReportMainUIReady(source, ready, generation, token),
     revokeMainUIReady: (generation: number, token: string) =>
       mockRevokeMainUIReady(generation, token),
+    beginInteractiveOperation: (
+      generation: number,
+      source: string,
+      sourceToken: string,
+      operationToken: string,
+      maxDurationMs: number,
+    ) =>
+      mockBeginInteractiveOperation(
+        generation,
+        source,
+        sourceToken,
+        operationToken,
+        maxDurationMs,
+      ),
+    endInteractiveOperation: (generation: number, operationToken: string) =>
+      mockEndInteractiveOperation(generation, operationToken),
   },
 }));
 
@@ -46,6 +71,7 @@ jest.mock('@onekeyhq/shared/src/modules/BootRecovery/index.native', () => ({
   __esModule: true,
   default: {
     isIOSLifecycleCoordinatorAvailable: () => true,
+    isIOSInteractiveOperationAvailable: () => mockInteractiveOperationAvailable,
     getRuntimeGeneration: () => mockGetRuntimeGeneration(),
     markBackgroundRuntimeReady: (...args: unknown[]) =>
       mockMarkBackgroundRuntimeReady(...args),
@@ -57,6 +83,22 @@ jest.mock('@onekeyhq/shared/src/modules/BootRecovery/index.native', () => ({
     ) => mockReportMainUIReady(source, ready, generation, token),
     revokeMainUIReady: (generation: number, token: string) =>
       mockRevokeMainUIReady(generation, token),
+    beginInteractiveOperation: (
+      generation: number,
+      source: string,
+      sourceToken: string,
+      operationToken: string,
+      maxDurationMs: number,
+    ) =>
+      mockBeginInteractiveOperation(
+        generation,
+        source,
+        sourceToken,
+        operationToken,
+        maxDurationMs,
+      ),
+    endInteractiveOperation: (generation: number, operationToken: string) =>
+      mockEndInteractiveOperation(generation, operationToken),
   },
 }));
 
@@ -70,13 +112,18 @@ jest.mock(
     ),
 );
 
+const mockCallNativeStorage = jest.fn<Promise<unknown>, [unknown]>(
+  async () => undefined,
+);
+const mockAppRestart = jest.fn<Promise<void>, [unknown]>(async () => undefined);
+
 jest.mock('@onekeyhq/shared/src/modules3rdParty/appRestart', () => ({
-  appRestart: jest.fn(async () => undefined),
+  appRestart: (options: unknown) => mockAppRestart(options),
   EAppRestartMode: { All: 'all' },
 }));
 
 jest.mock('@onekeyhq/shared/src/storage/nativeStorageBridge', () => ({
-  callNativeStorage: jest.fn(async () => undefined),
+  callNativeStorage: (request: unknown) => mockCallNativeStorage(request),
 }));
 
 jest.mock('@onekeyhq/shared/src/travelMode', () => ({
@@ -210,10 +257,45 @@ jest.mock('../../App', () => ({
   default: () => <MockRetainedApp />,
 }));
 
-function MockErrorScreen({ onBack }: { onBack?: () => void }) {
+function MockErrorScreen({
+  onBack,
+  storageRepairInProgress,
+  startStorageRepair,
+}: {
+  onBack?: () => void;
+  storageRepairInProgress?: boolean;
+  startStorageRepair?: (
+    target: 'appStorage' | 'jotai',
+    action?:
+      | 'prepare'
+      | 'complete'
+      | 'reset'
+      | 'close'
+      | 'restart'
+      | 'emergency',
+  ) => Promise<void>;
+}) {
   const visible = useIOSBootRecoveryMainUIVisibility();
   return (
-    <div data-testid="recovery-error-screen" data-visible={String(visible)}>
+    <div
+      data-testid="recovery-error-screen"
+      data-visible={String(visible)}
+      data-repair-in-progress={String(Boolean(storageRepairInProgress))}
+    >
+      <button
+        data-testid="recovery-error-screen-start-repair"
+        onClick={() => void startStorageRepair?.('appStorage')}
+        type="button"
+      >
+        Start Repair
+      </button>
+      <button
+        data-testid="recovery-error-screen-start-restart"
+        onClick={() => void startStorageRepair?.('appStorage', 'restart')}
+        type="button"
+      >
+        Restart Repair
+      </button>
       <button
         data-testid="recovery-error-screen-back"
         onClick={onBack}
@@ -248,8 +330,17 @@ async function flushMicrotasks(turns = 8) {
 
 describe('NativeStorageBootstrapRoot iOS boot recovery visibility', () => {
   beforeEach(() => {
+    mockInteractiveOperationAvailable = false;
+    mockGetRuntimeGeneration.mockReset();
+    mockGetRuntimeGeneration.mockResolvedValue(42);
     mockReportMainUIReady.mockClear();
     mockRevokeMainUIReady.mockClear();
+    mockBeginInteractiveOperation.mockClear();
+    mockBeginInteractiveOperation.mockResolvedValue(true);
+    mockEndInteractiveOperation.mockClear();
+    mockEndInteractiveOperation.mockResolvedValue(true);
+    mockCallNativeStorage.mockReset();
+    mockAppRestart.mockReset();
     mockErrorScreenModuleGetter = () => ({
       NativeStorageBootstrapErrorScreen: MockErrorScreen,
     });
@@ -388,5 +479,181 @@ describe('NativeStorageBootstrapRoot iOS boot recovery visibility', () => {
       'main_storage_bootstrap',
       42,
     );
+  });
+
+  it('revokes error-screen readiness while storageRepairInProgress is true and resumes with a fresh token without a new layout when controls return', async () => {
+    let rejectRepair!: (error: Error) => void;
+    mockCallNativeStorage.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectRepair = reject;
+        }),
+    );
+
+    render(<NativeStorageBootstrapRoot />);
+    await flushMicrotasks();
+
+    act(() => {
+      requestNativeStorageRecovery('appStorage');
+    });
+    await flushMicrotasks();
+
+    // 1. Error screen mounts and lays out -> reports token #1.
+    const layoutTrigger = screen.getByTestId(
+      'storage-recovery-interactive-trigger-layout',
+    );
+    act(() => {
+      fireEvent.click(layoutTrigger);
+    });
+    expect(mockReportMainUIReady).toHaveBeenCalledTimes(1);
+    const [source1, ready1, gen1, token1] = mockReportMainUIReady.mock.calls[0];
+    expect(source1).toBe('NativeStorageBootstrapErrorScreen');
+    expect(ready1).toBe(true);
+    expect(gen1).toBe(42);
+    expect(mockRevokeMainUIReady).not.toHaveBeenCalled();
+
+    // 2. Starting repair replaces controls with a spinner (storageRepairInProgress=true):
+    //    revokes token #1 synchronously while preserving layout tracking wrapper.
+    act(() => {
+      fireEvent.click(screen.getByTestId('recovery-error-screen-start-repair'));
+    });
+    expect(
+      screen
+        .getByTestId('recovery-error-screen')
+        .getAttribute('data-repair-in-progress'),
+    ).toBe('true');
+    expect(
+      screen.getByTestId('storage-recovery-interactive-trigger-layout'),
+    ).toBeTruthy();
+    expect(mockRevokeMainUIReady).toHaveBeenCalledTimes(1);
+    expect(mockRevokeMainUIReady).toHaveBeenCalledWith(42, token1);
+
+    // Even a new layout event while repair is still running must not report readiness.
+    act(() => {
+      fireEvent.click(
+        screen.getByTestId('storage-recovery-interactive-trigger-layout'),
+      );
+    });
+    expect(mockReportMainUIReady).toHaveBeenCalledTimes(1);
+
+    // 3. Repair fails -> controls return (storageRepairInProgress=false):
+    //    resumes readiness WITHOUT another onLayout using a fresh non-stale token.
+    await act(async () => {
+      rejectRepair(new OneKeyLocalError('repair failed'));
+      for (let i = 0; i < 8; i += 1) {
+        await Promise.resolve();
+      }
+    });
+    expect(
+      screen
+        .getByTestId('recovery-error-screen')
+        .getAttribute('data-repair-in-progress'),
+    ).toBe('false');
+    expect(mockReportMainUIReady).toHaveBeenCalledTimes(2);
+    const [source2, ready2, gen2, token2] = mockReportMainUIReady.mock.calls[1];
+    expect(source2).toBe('NativeStorageBootstrapErrorScreen');
+    expect(ready2).toBe(true);
+    expect(gen2).toBe(42);
+    expect(token2).not.toBe(token1);
+  });
+
+  it('hands off error-screen readiness into a bounded 90s storage repair lease on new iOS native, ends before restoring controls, and keeps readiness revoked when restart is scheduled', async () => {
+    mockInteractiveOperationAvailable = true;
+    const callOrder: string[] = [];
+    mockEndInteractiveOperation.mockImplementation(async () => {
+      callOrder.push('endInteractiveOperation');
+      return true;
+    });
+    mockReportMainUIReady.mockImplementation(async () => {
+      callOrder.push('reportMainUIReady');
+    });
+
+    let rejectRepair!: (error: Error) => void;
+    mockCallNativeStorage.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectRepair = reject;
+        }),
+    );
+
+    render(<NativeStorageBootstrapRoot />);
+    await flushMicrotasks();
+
+    act(() => {
+      requestNativeStorageRecovery('appStorage');
+    });
+    await flushMicrotasks();
+
+    act(() => {
+      fireEvent.click(
+        screen.getByTestId('storage-recovery-interactive-trigger-layout'),
+      );
+    });
+    expect(mockReportMainUIReady).toHaveBeenCalledTimes(1);
+    const token1 = mockReportMainUIReady.mock.calls[0][3];
+    callOrder.length = 0;
+
+    // Starting repair hands off token #1 to the bounded 90s lease (no racing revokeMainUIReady).
+    act(() => {
+      fireEvent.click(screen.getByTestId('recovery-error-screen-start-repair'));
+    });
+    expect(mockBeginInteractiveOperation).toHaveBeenCalledTimes(1);
+    expect(mockBeginInteractiveOperation).toHaveBeenCalledWith(
+      42,
+      'NativeStorageBootstrapErrorScreen',
+      token1,
+      expect.stringMatching(/^NativeStorageBootstrapErrorScreen#op/),
+      90_000,
+    );
+    const opToken1 = mockBeginInteractiveOperation.mock.calls[0][3];
+    expect(mockRevokeMainUIReady).not.toHaveBeenCalled();
+
+    // Layout event while repair is running MUST NOT re-mint readiness.
+    act(() => {
+      fireEvent.click(
+        screen.getByTestId('storage-recovery-interactive-trigger-layout'),
+      );
+    });
+    expect(mockReportMainUIReady).toHaveBeenCalledTimes(1);
+
+    // Repair fails -> ends lease strictly BEFORE restoring readiness with fresh token #2!
+    await act(async () => {
+      rejectRepair(new OneKeyLocalError('repair failed'));
+      for (let i = 0; i < 8; i += 1) {
+        await Promise.resolve();
+      }
+    });
+    expect(mockEndInteractiveOperation).toHaveBeenCalledWith(42, opToken1);
+    expect(mockReportMainUIReady).toHaveBeenCalledTimes(2);
+    const token2 = mockReportMainUIReady.mock.calls[1][3];
+    expect(token2).not.toBe(token1);
+    expect(callOrder).toEqual(['endInteractiveOperation', 'reportMainUIReady']);
+
+    // Restart action uses 15s bounded lease and keeps storageRepairInProgress=true
+    // after restart is scheduled so readiness is not re-reported.
+    mockAppRestart.mockResolvedValueOnce(undefined);
+    await act(async () => {
+      fireEvent.click(
+        screen.getByTestId('recovery-error-screen-start-restart'),
+      );
+      for (let i = 0; i < 8; i += 1) {
+        await Promise.resolve();
+      }
+    });
+    expect(mockBeginInteractiveOperation).toHaveBeenCalledTimes(2);
+    expect(mockBeginInteractiveOperation).toHaveBeenLastCalledWith(
+      42,
+      'NativeStorageBootstrapErrorScreen',
+      token2,
+      expect.stringMatching(/^NativeStorageBootstrapErrorScreen#op/),
+      15_000,
+    );
+    expect(mockEndInteractiveOperation).toHaveBeenCalledTimes(2);
+    expect(mockReportMainUIReady).toHaveBeenCalledTimes(2);
+    expect(
+      screen
+        .getByTestId('recovery-error-screen')
+        .getAttribute('data-repair-in-progress'),
+    ).toBe('true');
   });
 });

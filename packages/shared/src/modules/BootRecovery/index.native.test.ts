@@ -580,4 +580,147 @@ describe('BootRecovery native compatibility bridge', () => {
     expect(await BootRecovery.getRuntimeGeneration('main')).toBe(6);
     expect(iosMod.getRuntimeGenerationForRuntime).toHaveBeenCalledTimes(4);
   });
+
+  it('forwards interactive startup operation lease calls on new iOS main runtime and fails closed on background, Android, or legacy native', async () => {
+    const iosMod = {
+      markMainUIReady: jest.fn(async () => true),
+      beginInteractiveOperation: jest.fn(async () => true),
+      endInteractiveOperation: jest.fn(async () => true),
+    };
+    const { BootRecovery } = loadModule({
+      platformOS: 'ios',
+      iosNativeModule: iosMod,
+      runtimeKind: 'main',
+    });
+
+    expect(BootRecovery.isIOSInteractiveOperationAvailable()).toBe(true);
+    expect(
+      await BootRecovery.beginInteractiveOperation(
+        4,
+        ' AppResetStartupGate ',
+        ' AppResetStartupGate#1 ',
+        ' AppResetStartupGate#op1 ',
+        60_000,
+      ),
+    ).toBe(true);
+    expect(iosMod.beginInteractiveOperation).toHaveBeenCalledWith(
+      4,
+      'AppResetStartupGate',
+      'AppResetStartupGate#1',
+      'AppResetStartupGate#op1',
+      60_000,
+    );
+    expect(
+      await BootRecovery.endInteractiveOperation(
+        4,
+        ' AppResetStartupGate#op1 ',
+      ),
+    ).toBe(true);
+    expect(iosMod.endInteractiveOperation).toHaveBeenCalledWith(
+      4,
+      'AppResetStartupGate#op1',
+    );
+
+    // Invalid inputs fail closed without invoking native.
+    iosMod.beginInteractiveOperation.mockClear();
+    iosMod.endInteractiveOperation.mockClear();
+    expect(
+      await BootRecovery.beginInteractiveOperation(
+        0,
+        'AppResetStartupGate',
+        't1',
+        'op1',
+        60_000,
+      ),
+    ).toBe(false);
+    expect(
+      await BootRecovery.beginInteractiveOperation(
+        4,
+        'AppResetStartupGate',
+        't1',
+        'op1',
+        0,
+      ),
+    ).toBe(false);
+    expect(
+      await BootRecovery.beginInteractiveOperation(
+        4,
+        'AppResetStartupGate',
+        't1',
+        'op1',
+        Number.NaN,
+      ),
+    ).toBe(false);
+    expect(await BootRecovery.endInteractiveOperation(4, '   ')).toBe(false);
+    expect(iosMod.beginInteractiveOperation).not.toHaveBeenCalled();
+    expect(iosMod.endInteractiveOperation).not.toHaveBeenCalled();
+
+    // Background runtime is blocked.
+    jest.resetModules();
+    const bgLoaded = loadModule({
+      platformOS: 'ios',
+      iosNativeModule: iosMod,
+      runtimeKind: 'background',
+    });
+    expect(bgLoaded.BootRecovery.isIOSInteractiveOperationAvailable()).toBe(
+      false,
+    );
+    expect(
+      await bgLoaded.BootRecovery.beginInteractiveOperation(
+        4,
+        'AppResetStartupGate',
+        't1',
+        'op1',
+        60_000,
+      ),
+    ).toBe(false);
+    expect(await bgLoaded.BootRecovery.endInteractiveOperation(4, 'op1')).toBe(
+      false,
+    );
+
+    // Legacy iOS binary without operation methods fails closed cleanly.
+    jest.resetModules();
+    const legacyLoaded = loadModule({
+      platformOS: 'ios',
+      iosNativeModule: {
+        markMainUIReady: jest.fn(async () => true),
+      },
+      runtimeKind: 'main',
+    });
+    expect(legacyLoaded.BootRecovery.isIOSInteractiveOperationAvailable()).toBe(
+      false,
+    );
+    expect(
+      await legacyLoaded.BootRecovery.beginInteractiveOperation(
+        4,
+        'AppResetStartupGate',
+        't1',
+        'op1',
+        60_000,
+      ),
+    ).toBe(false);
+    expect(
+      await legacyLoaded.BootRecovery.endInteractiveOperation(4, 'op1'),
+    ).toBe(false);
+
+    // Android fails closed even if module exists.
+    jest.resetModules();
+    const androidLoaded = loadModule({
+      platformOS: 'android',
+      iosNativeModule: iosMod,
+      runtimeKind: 'main',
+    });
+    expect(
+      androidLoaded.BootRecovery.isIOSInteractiveOperationAvailable(),
+    ).toBe(false);
+    expect(
+      await androidLoaded.BootRecovery.beginInteractiveOperation(
+        4,
+        'AppResetStartupGate',
+        't1',
+        'op1',
+        60_000,
+      ),
+    ).toBe(false);
+  });
 });

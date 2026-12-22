@@ -25,6 +25,19 @@ RCT_EXTERN_METHOD(revokeMainUIReady:(nonnull NSNumber *)generation
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 
+RCT_EXTERN_METHOD(beginInteractiveOperation:(nonnull NSNumber *)generation
+                  source:(NSString *)source
+                  sourceToken:(NSString *)sourceToken
+                  operationToken:(NSString *)operationToken
+                  maxDurationMs:(nonnull NSNumber *)maxDurationMs
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+
+RCT_EXTERN_METHOD(endInteractiveOperation:(nonnull NSNumber *)generation
+                  operationToken:(NSString *)operationToken
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+
 RCT_EXTERN_METHOD(waitForMainUIStabilityProbe:(nonnull NSNumber *)generation
                   sourceToken:(NSString *)sourceToken
                   resolver:(RCTPromiseResolveBlock)resolve

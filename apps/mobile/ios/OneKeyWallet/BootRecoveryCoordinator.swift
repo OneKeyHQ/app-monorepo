@@ -535,6 +535,72 @@ final class BootRecoveryCoordinator {
     }
   }
 
+  func handleBeginInteractiveOperation(
+    generation: Int,
+    source: String,
+    sourceToken: String,
+    operationToken: String,
+    maxDurationMs: Double,
+    completion: ((Bool) -> Void)? = nil
+  ) {
+    let trimmedSource = source.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedSourceToken = sourceToken.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedOperationToken = operationToken.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard generation > 0, !trimmedSourceToken.isEmpty else {
+      completion?(false)
+      return
+    }
+
+    // Hop through main queue to preserve strict FIFO ordering with handleMainUIReady
+    // and verify the live native window surface before granting a bounded lease.
+    // Even if source/operationToken/duration are invalid, forwarding into
+    // onBeginInteractiveOperation guarantees trimmedSourceToken is revoked.
+    DispatchQueue.main.async { [weak self] in
+      guard let self else {
+        completion?(false)
+        return
+      }
+      let nativeWindowValid = Self.inspectWindowLayoutOnMain(window: nil)
+      self.queue.async {
+        let accepted = self.stateMachine.onBeginInteractiveOperation(
+          generation: generation,
+          source: trimmedSource,
+          sourceToken: trimmedSourceToken,
+          operationToken: trimmedOperationToken,
+          maxDurationSeconds: maxDurationMs / 1000.0,
+          hasNativeWindowSurface: nativeWindowValid
+        )
+        self.rescheduleTimerLocked()
+        completion?(accepted)
+      }
+    }
+  }
+
+  func handleEndInteractiveOperation(
+    generation: Int,
+    operationToken: String,
+    completion: ((Bool) -> Void)? = nil
+  ) {
+    let trimmedToken = operationToken.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard generation > 0, !trimmedToken.isEmpty else {
+      completion?(false)
+      return
+    }
+
+    queue.async { [weak self] in
+      guard let self else {
+        completion?(false)
+        return
+      }
+      let accepted = self.stateMachine.onEndInteractiveOperation(
+        generation: generation,
+        operationToken: trimmedToken
+      )
+      self.rescheduleTimerLocked()
+      completion?(accepted)
+    }
+  }
+
   func handleWaitForMainUIStabilityProbe(
     generation: Int,
     sourceToken: String,
@@ -691,6 +757,7 @@ final class BootRecoveryCoordinator {
         "runtimeGeneration": self.stateMachine.runtimeGeneration,
         "backgroundRuntimeGeneration": self.stateMachine.backgroundRuntimeGeneration,
         "isForegroundActive": self.stateMachine.isForegroundActive,
+        "hasActiveInteractiveOperation": self.stateMachine.hasActiveInteractiveOperation,
         "recoveryCompletedAwaitingRestart": self.stateMachine.recoveryCompletedAwaitingRestart,
       ])
     }
@@ -984,6 +1051,7 @@ final class BootRecoveryCoordinator {
     let canDeliverChallenge =
       (stateMachine.currentRecord.phase == .foregroundBooting
         || stateMachine.currentRecord.phase == .foregroundHang)
+      && !stateMachine.hasActiveInteractiveOperation
       && stateMachine.isForegroundActive
       && stateMachine.hasNativeWindowSurface
 

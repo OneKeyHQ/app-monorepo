@@ -334,6 +334,15 @@ struct BootRecoveryConfig: Equatable, Sendable {
   var navigationHandoffGraceSeconds: TimeInterval
   var reentryRecoveryAckGraceSeconds: TimeInterval
   var healthyPersistRetryDelaySeconds: TimeInterval
+  /// Hard per-generation cumulative cap for resumed App Reset operations on iOS.
+  /// Derived from ServiceApp.resetAppInternal iOS sequential stage limits:
+  /// 30s recoveryDrain + 3s liveActivityCleanup + 2x1s optional cleanups +
+  /// 21x15s local/DB/marker/restart stages = 350s, plus 10s IPC/scheduling margin.
+  var maxAppResetOperationLeaseSeconds: TimeInterval
+  /// Hard per-generation cumulative cap for user-initiated NativeStorageBootstrapRoot
+  /// repair operations on iOS. Derived from NATIVE_STORAGE_BOOTSTRAP_TIMEOUT_MS (65s)
+  /// plus 25s for legacy AsyncStorage scan/repair commit.
+  var maxStorageRepairOperationLeaseSeconds: TimeInterval
   /// When true (dual-thread iOS), transitioning initializing -> backgroundReady requires
   /// both main and background core checkpoints. When false, main core checkpoint suffices.
   var requiresBackgroundRuntimeCheckpoint: Bool
@@ -345,6 +354,8 @@ struct BootRecoveryConfig: Equatable, Sendable {
     navigationHandoffGraceSeconds: TimeInterval = 1.0,
     reentryRecoveryAckGraceSeconds: TimeInterval = 2.0,
     healthyPersistRetryDelaySeconds: TimeInterval = 1.0,
+    maxAppResetOperationLeaseSeconds: TimeInterval = 360.0,
+    maxStorageRepairOperationLeaseSeconds: TimeInterval = 90.0,
     requiresBackgroundRuntimeCheckpoint: Bool
   ) {
     self.failureThreshold = failureThreshold
@@ -353,6 +364,8 @@ struct BootRecoveryConfig: Equatable, Sendable {
     self.navigationHandoffGraceSeconds = navigationHandoffGraceSeconds
     self.reentryRecoveryAckGraceSeconds = reentryRecoveryAckGraceSeconds
     self.healthyPersistRetryDelaySeconds = healthyPersistRetryDelaySeconds
+    self.maxAppResetOperationLeaseSeconds = maxAppResetOperationLeaseSeconds
+    self.maxStorageRepairOperationLeaseSeconds = maxStorageRepairOperationLeaseSeconds
     self.requiresBackgroundRuntimeCheckpoint = requiresBackgroundRuntimeCheckpoint
   }
 
@@ -363,6 +376,8 @@ struct BootRecoveryConfig: Equatable, Sendable {
     navigationHandoffGraceSeconds: 1.0,
     reentryRecoveryAckGraceSeconds: 2.0,
     healthyPersistRetryDelaySeconds: 1.0,
+    maxAppResetOperationLeaseSeconds: 360.0,
+    maxStorageRepairOperationLeaseSeconds: 90.0,
     requiresBackgroundRuntimeCheckpoint: true
   )
 }
@@ -1013,11 +1028,34 @@ final class BootRecoveryStateMachine {
   private static let preRuntimeInteractiveRecoverySources: Set<String> = [
     "NativeStorageBootstrapErrorScreen",
   ]
+  /// Narrow allowlist of interactive startup gates permitted to hand off an active,
+  /// laid-out, visible readiness token into a bounded user-initiated operation lease
+  /// (AppResetStartupGate resumed reset/cancel and NativeStorageBootstrapErrorScreen
+  /// storage repair).
+  private static let interactiveOperationAllowedSources: Set<String> = [
+    "AppResetStartupGate",
+    "NativeStorageBootstrapErrorScreen",
+  ]
 
   private struct NavigationStabilityHandoffCandidate {
     let generation: Int
     let stabilityStartMonotonic: TimeInterval
     let expiresAtMonotonic: TimeInterval
+  }
+
+  private struct InteractiveStartupOperationLease: Equatable {
+    let generation: Int
+    let source: String
+    let operationToken: String
+    let startedAtMonotonic: TimeInterval
+    let deadlineMonotonic: TimeInterval
+  }
+
+  private struct SuspendedInteractiveStartupOperation: Equatable {
+    let generation: Int
+    let source: String
+    let operationToken: String
+    let remainingDurationSeconds: TimeInterval
   }
 
   private struct PendingVerifiedHealthyProof: Equatable {
@@ -1088,7 +1126,20 @@ final class BootRecoveryStateMachine {
 
   private var activeSegmentStartMonotonic: TimeInterval? = nil
   private var accumulatedActiveHangSeconds: TimeInterval = 0
+  private var activeInteractiveOperation: InteractiveStartupOperationLease? = nil
+  private var suspendedInteractiveOperation: SuspendedInteractiveStartupOperation? = nil
+  private var endedInteractiveOperationTokens: Set<String> = []
+  private var consumedInteractiveOperationSeconds: TimeInterval = 0
+  private var consumedInteractiveOperationSecondsBySource: [String: TimeInterval] = [:]
   private var stabilityStartMonotonic: TimeInterval? = nil
+
+  var hasActiveInteractiveOperation: Bool {
+    activeInteractiveOperation != nil
+  }
+
+  var hasSuspendedInteractiveOperation: Bool {
+    suspendedInteractiveOperation != nil
+  }
   private var navigationHandoffCandidate: NavigationStabilityHandoffCandidate? = nil
   private(set) var stabilityEpoch: Int = 0
   private(set) var pendingStabilityChallenge: BootRecoveryStabilityChallenge? = nil
@@ -1919,7 +1970,10 @@ final class BootRecoveryStateMachine {
         )
         return
       }
-      if isForegroundActive, currentRecord.phase == .foregroundBooting, activeSegmentStartMonotonic == nil {
+      if isForegroundActive,
+         currentRecord.phase == .foregroundBooting,
+         activeSegmentStartMonotonic == nil,
+         activeInteractiveOperation == nil {
         activeSegmentStartMonotonic = monotonicNow()
       }
       log(
@@ -2187,9 +2241,6 @@ final class BootRecoveryStateMachine {
 
     let now = monotonicNow()
     if currentRecord.phase == .foregroundBooting {
-      if activeSegmentStartMonotonic == nil {
-        activeSegmentStartMonotonic = now
-      }
       if currentRecord.foregroundBootingInactive {
         currentRecord.foregroundBootingInactive = false
         currentRecord.lastUpdatedAtEpochMs = nowEpochMs()
@@ -2197,6 +2248,35 @@ final class BootRecoveryStateMachine {
         log(
           "foreground_active: cleared foregroundBootingInactive count=\(currentRecord.confirmedFailureCount)"
         )
+      }
+      if activeInteractiveOperation == nil,
+         let suspended = suspendedInteractiveOperation {
+        suspendedInteractiveOperation = nil
+        if hasValidLayoutSurface,
+           suspended.generation == runtimeGeneration,
+           !endedInteractiveOperationTokens.contains(suspended.operationToken),
+           !currentRecord.attemptSettled,
+           accumulatedActiveHangSeconds < config.foregroundHangTimeoutSeconds {
+          let remainingBudget = remainingInteractiveOperationBudget(for: suspended.source)
+          let resumeDuration = min(suspended.remainingDurationSeconds, remainingBudget)
+          if resumeDuration > 0 {
+            activeSegmentStartMonotonic = nil
+            invalidateStabilityWindow()
+            activeInteractiveOperation = InteractiveStartupOperationLease(
+              generation: runtimeGeneration,
+              source: suspended.source,
+              operationToken: suspended.operationToken,
+              startedAtMonotonic: now,
+              deadlineMonotonic: now + resumeDuration
+            )
+            log(
+              "interactive_operation resumed: source=\(suspended.source) opToken=\(suspended.operationToken) gen=\(runtimeGeneration) remaining=\(String(format: "%.2f", resumeDuration))s"
+            )
+          }
+        }
+      }
+      if activeSegmentStartMonotonic == nil && activeInteractiveOperation == nil {
+        activeSegmentStartMonotonic = now
       }
     }
     if currentRecord.phase == .foregroundHang && reentryRecoveryGraceArmed && reentryRecoveryGraceStartMonotonic == nil {
@@ -2211,6 +2291,14 @@ final class BootRecoveryStateMachine {
     let wasForegroundActive = isForegroundActive
     let hadCurrentHealthyProof = isPendingVerifiedHealthyProofCurrent()
     let now = monotonicNow()
+    if activeInteractiveOperation != nil {
+      endActiveInteractiveOperation(
+        now: now,
+        reason: persistInactiveMarker ? "resign_active" : "background",
+        resumeHangBudget: false,
+        preserveSuspendedForResume: true
+      )
+    }
     if hadCurrentHealthyProof {
       // UI was already verified healthy and was only retrying a failed ledger write.
       // Reset accumulated hang time before invalidating the proof so subsequent
@@ -2309,6 +2397,15 @@ final class BootRecoveryStateMachine {
     if hasValidNativeSurface {
       maybeStartStabilityWindow(now: now)
     } else {
+      suspendedInteractiveOperation = nil
+      if activeInteractiveOperation != nil {
+        endActiveInteractiveOperation(
+          now: now,
+          reason: "native_surface_lost",
+          resumeHangBudget: true,
+          preserveSuspendedForResume: false
+        )
+      }
       if hadCurrentHealthyProof {
         resetHangBudgetForInvalidatedHealthyProof(now: now, keepActiveSegmentRunning: true)
       }
@@ -2495,6 +2592,196 @@ final class BootRecoveryStateMachine {
     return true
   }
 
+  /// Atomically hands off a currently active, visible, laid-out readiness token from an
+  /// allowlisted interactive startup gate into a strictly bounded user-initiated operation
+  /// lease (e.g., resuming an interrupted App Reset whose recoveryDrain stage alone allows 30s).
+  ///
+  /// - Always revokes `sourceToken` (even when the lease is rejected) so disabled working UI
+  ///   can never settle startup as `.healthy`.
+  /// - Never marks `.healthy`, never clears prior failure count, and keeps `phase == .foregroundBooting`
+  ///   with `attemptSettled == false` so active confirmed crashes or abnormal kills still count.
+  /// - Enforces generation ownership, allowlisted source, active foreground + live native window,
+  ///   non-stacking, and a hard per-generation cumulative cap (`maxInteractiveOperationLeaseSeconds`).
+  @discardableResult
+  func onBeginInteractiveOperation(
+    generation: Int,
+    source: String,
+    sourceToken: String,
+    operationToken: String,
+    maxDurationSeconds: TimeInterval,
+    hasNativeWindowSurface: Bool
+  ) -> Bool {
+    guard !isHarnessMode, !isDeferredForProtectedData, !recoveryGateLatched, !recoveryCompletedAwaitingRestart else {
+      return false
+    }
+
+    guard generation == runtimeGeneration else {
+      log(
+        "interactive_operation_begin rejected: stale_generation provided=\(generation) current=\(runtimeGeneration) source=\(source)"
+      )
+      return false
+    }
+
+    let trimmedSource = source.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedSourceToken = sourceToken.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedOperationToken = operationToken.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedSourceToken.isEmpty else {
+      return false
+    }
+
+    let priorSource = activeMainUIReadyTokens[trimmedSourceToken]
+    let tokenWasEligible =
+      !trimmedSource.isEmpty &&
+      priorSource != nil &&
+      priorSource == trimmedSource &&
+      isActiveTokenEligibleForHealthy(trimmedSourceToken)
+
+    // Always revoke the working UI's readiness token even if the lease is denied.
+    _ = onMainUIReadyRevoked(generation: generation, sourceToken: trimmedSourceToken)
+    navigationHandoffCandidate = nil
+
+    guard !trimmedSource.isEmpty, !trimmedOperationToken.isEmpty else {
+      return false
+    }
+
+    guard currentRecord.phase == .foregroundBooting, !currentRecord.attemptSettled else {
+      log(
+        "interactive_operation_begin rejected: phase=\(currentRecord.phase.rawValue) settled=\(currentRecord.attemptSettled) source=\(trimmedSource)"
+      )
+      return false
+    }
+
+    guard isForegroundActive else {
+      log("interactive_operation_begin rejected: not_foreground_active source=\(trimmedSource)")
+      return false
+    }
+
+    self.hasNativeWindowSurface = hasNativeWindowSurface
+    guard hasNativeWindowSurface else {
+      invalidateStabilityWindow()
+      log("interactive_operation_begin rejected: missing_native_surface source=\(trimmedSource)")
+      return false
+    }
+
+    guard Self.interactiveOperationAllowedSources.contains(trimmedSource) else {
+      log("interactive_operation_begin rejected: disallowed_source source=\(trimmedSource)")
+      return false
+    }
+
+    guard tokenWasEligible else {
+      log(
+        "interactive_operation_begin rejected: missing_or_ineligible_token source=\(trimmedSource) token=\(trimmedSourceToken)"
+      )
+      return false
+    }
+
+    guard !endedInteractiveOperationTokens.contains(trimmedOperationToken) else {
+      log(
+        "interactive_operation_begin rejected: already_ended_operation opToken=\(trimmedOperationToken)"
+      )
+      return false
+    }
+
+    guard activeInteractiveOperation == nil else {
+      log(
+        "interactive_operation_begin rejected: operation_already_active source=\(trimmedSource)"
+      )
+      return false
+    }
+
+    guard maxDurationSeconds.isFinite, maxDurationSeconds > 0 else {
+      log(
+        "interactive_operation_begin rejected: invalid_duration duration=\(maxDurationSeconds)"
+      )
+      return false
+    }
+
+    let now = monotonicNow()
+    let currentElapsed = currentActiveElapsedSeconds(now: now)
+    guard currentElapsed < config.foregroundHangTimeoutSeconds else {
+      log(
+        "interactive_operation_begin rejected: hang_already_elapsed elapsed=\(String(format: "%.2f", currentElapsed))s"
+      )
+      return false
+    }
+
+    let remainingBudget = remainingInteractiveOperationBudget(for: trimmedSource)
+    guard remainingBudget > 0 else {
+      let sourceCap = maxInteractiveOperationCapSeconds(for: trimmedSource)
+      log(
+        "interactive_operation_begin rejected: generation_budget_exhausted source=\(trimmedSource) consumed=\(String(format: "%.2f", consumedInteractiveOperationSeconds))s sourceCap=\(sourceCap)s"
+      )
+      return false
+    }
+
+    let clampedDuration = min(maxDurationSeconds, remainingBudget)
+    accumulatedActiveHangSeconds = currentElapsed
+    activeSegmentStartMonotonic = nil
+    suspendedInteractiveOperation = nil
+    invalidateStabilityWindow()
+    activeInteractiveOperation = InteractiveStartupOperationLease(
+      generation: runtimeGeneration,
+      source: trimmedSource,
+      operationToken: trimmedOperationToken,
+      startedAtMonotonic: now,
+      deadlineMonotonic: now + clampedDuration
+    )
+    log(
+      "interactive_operation started: source=\(trimmedSource) opToken=\(trimmedOperationToken) gen=\(runtimeGeneration) duration=\(String(format: "%.2f", clampedDuration))s remainingBudgetAfter=\(String(format: "%.2f", max(0, remainingBudget - clampedDuration)))s accumulatedHang=\(String(format: "%.2f", accumulatedActiveHangSeconds))s"
+    )
+    return true
+  }
+
+  /// Ends a previously started (or still-in-flight) interactive startup operation lease for
+  /// the current generation, recording a per-generation tombstone and resuming active hang
+  /// accounting immediately.
+  @discardableResult
+  func onEndInteractiveOperation(
+    generation: Int,
+    operationToken: String
+  ) -> Bool {
+    guard !isHarnessMode, !isDeferredForProtectedData, !recoveryGateLatched, !recoveryCompletedAwaitingRestart else {
+      return false
+    }
+
+    guard generation == runtimeGeneration else {
+      log(
+        "interactive_operation_end rejected: stale_generation provided=\(generation) current=\(runtimeGeneration) opToken=\(operationToken)"
+      )
+      return false
+    }
+
+    guard currentRecord.phase != .recoveryShown && currentRecord.phase != .healthy else {
+      return false
+    }
+
+    let trimmedOperationToken = operationToken.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedOperationToken.isEmpty else {
+      return false
+    }
+
+    endedInteractiveOperationTokens.insert(trimmedOperationToken)
+    if suspendedInteractiveOperation?.operationToken == trimmedOperationToken {
+      suspendedInteractiveOperation = nil
+      log(
+        "interactive_operation_end cleared_suspended: opToken=\(trimmedOperationToken) gen=\(runtimeGeneration)"
+      )
+    }
+    if let lease = activeInteractiveOperation, lease.operationToken == trimmedOperationToken {
+      endActiveInteractiveOperation(
+        now: monotonicNow(),
+        reason: "ended",
+        resumeHangBudget: true,
+        preserveSuspendedForResume: false
+      )
+    } else {
+      log(
+        "interactive_operation_end tombstoned: opToken=\(trimmedOperationToken) gen=\(runtimeGeneration)"
+      )
+    }
+    return true
+  }
+
   /// Confirms a main-JS roundtrip for a pending tokenized stability challenge after native 5s
   /// active visible stability has elapsed. Only transitions to `.healthy` when the generation,
   /// active stability epoch, challenge token, visible source token, active state, and native
@@ -2544,6 +2831,11 @@ final class BootRecoveryStateMachine {
 
     guard isForegroundActive else {
       log("stability_probe_ack rejected: not_foreground_active token=\(token)")
+      return false
+    }
+
+    guard activeInteractiveOperation == nil else {
+      log("stability_probe_ack rejected: interactive_operation_active token=\(token)")
       return false
     }
 
@@ -2667,6 +2959,26 @@ final class BootRecoveryStateMachine {
       navigationHandoffCandidate = nil
     }
 
+    if let lease = activeInteractiveOperation {
+      if lease.generation != runtimeGeneration ||
+         currentRecord.phase != .foregroundBooting ||
+         currentRecord.attemptSettled {
+        endActiveInteractiveOperation(
+          now: now,
+          reason: "invalidated",
+          resumeHangBudget: false,
+          preserveSuspendedForResume: false
+        )
+      } else if now >= lease.deadlineMonotonic {
+        endActiveInteractiveOperation(
+          now: now,
+          reason: "cap_expired",
+          resumeHangBudget: true,
+          preserveSuspendedForResume: false
+        )
+      }
+    }
+
     // 0. Retry pending verified healthy persistence if previous ledger write failed.
     if let proof = pendingVerifiedHealthyProof {
       if !isPendingVerifiedHealthyProofCurrent() {
@@ -2687,7 +2999,9 @@ final class BootRecoveryStateMachine {
     let hasCurrentHealthyProof = isPendingVerifiedHealthyProofCurrent()
 
     // 1. Check 5s active stability window (can recover from foregroundBooting or foregroundHang).
+    // Never settle healthy or issue stability challenges while a bounded user operation lease is active.
     if !hasCurrentHealthyProof,
+       activeInteractiveOperation == nil,
        (currentRecord.phase == .foregroundBooting || currentRecord.phase == .foregroundHang),
        hasCurrentGenerationUIReadiness(),
        hasNativeWindowSurface {
@@ -2733,8 +3047,9 @@ final class BootRecoveryStateMachine {
 
     // 2. Check foreground hang timeout (only once per foreground attempt).
     // Never count a fake foreground hang after UI was already verified healthy and is only
-    // retrying a failed ledger write.
+    // retrying a failed ledger write, or while a bounded user-initiated operation lease is active.
     if !healthyProofActiveAfterStep1,
+       activeInteractiveOperation == nil,
        currentRecord.phase == .foregroundBooting && !currentRecord.attemptSettled {
       let activeElapsed = currentActiveElapsedSeconds(now: now)
       if activeElapsed >= config.foregroundHangTimeoutSeconds {
@@ -2755,6 +3070,7 @@ final class BootRecoveryStateMachine {
       nextDelay = nextDelay.map { min($0, remaining) } ?? remaining
     }
     if !healthyProofActiveAfterStep1,
+       activeInteractiveOperation == nil,
        (currentRecord.phase == .foregroundBooting || currentRecord.phase == .foregroundHang),
        let start = stabilityStartMonotonic,
        pendingStabilityChallenge == nil,
@@ -2773,16 +3089,21 @@ final class BootRecoveryStateMachine {
     }
     if !healthyProofActiveAfterStep1,
        currentRecord.phase == .foregroundBooting && !currentRecord.attemptSettled {
-      let activeElapsed = currentActiveElapsedSeconds(now: now)
-      let remaining: TimeInterval
-      if activeElapsed >= config.foregroundHangTimeoutSeconds,
-         let candidate = navigationHandoffCandidate,
-         now < candidate.expiresAtMonotonic {
-        remaining = max(0.05, candidate.expiresAtMonotonic - now)
+      if let lease = activeInteractiveOperation {
+        let remaining = max(0.05, lease.deadlineMonotonic - now)
+        nextDelay = nextDelay.map { min($0, remaining) } ?? remaining
       } else {
-        remaining = max(0.05, config.foregroundHangTimeoutSeconds - activeElapsed)
+        let activeElapsed = currentActiveElapsedSeconds(now: now)
+        let remaining: TimeInterval
+        if activeElapsed >= config.foregroundHangTimeoutSeconds,
+           let candidate = navigationHandoffCandidate,
+           now < candidate.expiresAtMonotonic {
+          remaining = max(0.05, candidate.expiresAtMonotonic - now)
+        } else {
+          remaining = max(0.05, config.foregroundHangTimeoutSeconds - activeElapsed)
+        }
+        nextDelay = nextDelay.map { min($0, remaining) } ?? remaining
       }
-      nextDelay = nextDelay.map { min($0, remaining) } ?? remaining
     }
 
     if let nextDelay {
@@ -3018,6 +3339,8 @@ final class BootRecoveryStateMachine {
 
   private func transitionToRecoveryShown(reason: String) {
     clearReentryRecoveryGrace()
+    activeInteractiveOperation = nil
+    suspendedInteractiveOperation = nil
     pendingVerifiedHealthyProof = nil
     invalidateStabilityWindow()
     activeSegmentStartMonotonic = nil
@@ -3031,6 +3354,82 @@ final class BootRecoveryStateMachine {
     )
   }
 
+  private func maxInteractiveOperationCapSeconds(for source: String) -> TimeInterval {
+    switch source {
+    case "AppResetStartupGate":
+      return max(0, config.maxAppResetOperationLeaseSeconds)
+    case "NativeStorageBootstrapErrorScreen":
+      return max(0, config.maxStorageRepairOperationLeaseSeconds)
+    default:
+      return 0
+    }
+  }
+
+  private func maxGlobalInteractiveOperationCapSeconds() -> TimeInterval {
+    max(
+      max(0, config.maxAppResetOperationLeaseSeconds),
+      max(0, config.maxStorageRepairOperationLeaseSeconds)
+    )
+  }
+
+  private func remainingInteractiveOperationBudget(for source: String) -> TimeInterval {
+    let sourceCap = maxInteractiveOperationCapSeconds(for: source)
+    let sourceConsumed = consumedInteractiveOperationSecondsBySource[source] ?? 0
+    let sourceRemaining = max(0, sourceCap - sourceConsumed)
+    let globalRemaining = max(
+      0,
+      maxGlobalInteractiveOperationCapSeconds() - consumedInteractiveOperationSeconds
+    )
+    return min(sourceRemaining, globalRemaining)
+  }
+
+  private func endActiveInteractiveOperation(
+    now: TimeInterval,
+    reason: String,
+    resumeHangBudget: Bool,
+    preserveSuspendedForResume: Bool
+  ) {
+    guard let lease = activeInteractiveOperation else { return }
+    let effectiveEnd = min(now, lease.deadlineMonotonic)
+    let consumed = max(0, effectiveEnd - lease.startedAtMonotonic)
+    consumedInteractiveOperationSeconds += consumed
+    consumedInteractiveOperationSecondsBySource[lease.source] =
+      (consumedInteractiveOperationSecondsBySource[lease.source] ?? 0) + consumed
+    let overshoot = max(0, now - lease.deadlineMonotonic)
+    if overshoot > 0,
+       isForegroundActive,
+       currentRecord.phase == .foregroundBooting,
+       !currentRecord.attemptSettled {
+      accumulatedActiveHangSeconds += overshoot
+    }
+    let remainingOnLease = max(0, lease.deadlineMonotonic - effectiveEnd)
+    let remainingBudget = remainingInteractiveOperationBudget(for: lease.source)
+    let resumableRemaining = min(remainingOnLease, remainingBudget)
+    activeInteractiveOperation = nil
+    if preserveSuspendedForResume,
+       overshoot == 0,
+       resumableRemaining > 0,
+       !endedInteractiveOperationTokens.contains(lease.operationToken) {
+      suspendedInteractiveOperation = SuspendedInteractiveStartupOperation(
+        generation: lease.generation,
+        source: lease.source,
+        operationToken: lease.operationToken,
+        remainingDurationSeconds: resumableRemaining
+      )
+    } else if !preserveSuspendedForResume {
+      suspendedInteractiveOperation = nil
+    }
+    if resumeHangBudget,
+       isForegroundActive,
+       currentRecord.phase == .foregroundBooting,
+       !currentRecord.attemptSettled {
+      activeSegmentStartMonotonic = now
+    }
+    log(
+      "interactive_operation ended: reason=\(reason) source=\(lease.source) opToken=\(lease.operationToken) gen=\(lease.generation) consumed=\(String(format: "%.2f", consumed))s totalConsumed=\(String(format: "%.2f", consumedInteractiveOperationSeconds))s overshoot=\(String(format: "%.2f", overshoot))s suspendedRemaining=\(String(format: "%.2f", suspendedInteractiveOperation?.remainingDurationSeconds ?? 0))s"
+    )
+  }
+
   private func clearCurrentGenerationUIReadiness() {
     mainUIReadyGeneration = nil
     pendingLegacyUIReadyGeneration = nil
@@ -3038,6 +3437,11 @@ final class BootRecoveryStateMachine {
     hasUntokenizedJSLayoutEvidence = false
     activeMainUIReadyTokens.removeAll()
     revokedMainUIReadyTokens.removeAll()
+    activeInteractiveOperation = nil
+    suspendedInteractiveOperation = nil
+    endedInteractiveOperationTokens.removeAll()
+    consumedInteractiveOperationSeconds = 0
+    consumedInteractiveOperationSecondsBySource.removeAll()
     pendingStabilityChallenge = nil
     pendingVerifiedHealthyProof = nil
     navigationHandoffCandidate = nil
@@ -3057,6 +3461,7 @@ final class BootRecoveryStateMachine {
   ) {
     accumulatedActiveHangSeconds = 0
     if keepActiveSegmentRunning,
+       activeInteractiveOperation == nil,
        isForegroundActive,
        currentRecord.phase == .foregroundBooting {
       activeSegmentStartMonotonic = now
@@ -3071,6 +3476,7 @@ final class BootRecoveryStateMachine {
       !isHarnessMode,
       !recoveryGateLatched,
       !recoveryCompletedAwaitingRestart,
+      activeInteractiveOperation == nil,
       isForegroundActive,
       hasNativeWindowSurface,
       (currentRecord.phase == .foregroundBooting || currentRecord.phase == .foregroundHang),
@@ -3163,6 +3569,7 @@ final class BootRecoveryStateMachine {
     restoredStabilityStart: TimeInterval? = nil
   ) {
     guard
+      activeInteractiveOperation == nil,
       isForegroundActive,
       hasNativeWindowSurface,
       hasCurrentGenerationUIReadiness(),
