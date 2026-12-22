@@ -34,6 +34,8 @@ import { requireMarketAssetVariant } from '@onekeyhq/shared/src/utils/marketAsse
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { IMarketTokenDetailPreview } from '@onekeyhq/shared/types/marketV2';
 
+import { getMarketToken24hQuote } from '../utils/tokenListHelpers';
+
 import type { IMarketToken as IMarketHomeToken } from '../MarketTokenData';
 
 interface IMarketToken extends Partial<IMarketHomeToken> {
@@ -115,12 +117,14 @@ export function useToDetailPage(hookOptions?: IUseToDetailPageOptions) {
       return undefined;
     }
 
+    const homeItem = item as IMarketHomeToken;
     const tokenDetailPreview = buildMarketTokenDetailPreview({
-      ...(item as IMarketHomeToken),
+      ...homeItem,
       address: previewAddress,
       networkId: item.networkId,
       symbol: item.symbol,
       isNative: item.isNative,
+      ...getMarketToken24hQuote(homeItem),
     });
 
     return tokenDetailPreview;
@@ -239,8 +243,8 @@ export function useToDetailPage(hookOptions?: IUseToDetailPageOptions) {
                 price:
                   resolvedItem.price ?? resolvedItem.tokenDetailPreview?.price,
                 change24h:
-                  resolvedItem.change24h ??
-                  resolvedItem.tokenDetailPreview?.change24h,
+                  getMarketToken24hQuote(resolvedItem as IMarketHomeToken)
+                    .change24h ?? resolvedItem.tokenDetailPreview?.change24h,
               },
             }
           : undefined),
