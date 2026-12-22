@@ -10,6 +10,18 @@ import type { ITradingViewNativeCandleTimeMode } from '../types';
 
 // Candle helpers shared by the main series and the compared symbols.
 
+export function getHistoryTimeFrom({
+  candleCount,
+  intervalSeconds,
+  timeTo,
+}: {
+  candleCount: number;
+  intervalSeconds: number;
+  timeTo: number;
+}) {
+  return Math.max(timeTo - intervalSeconds * candleCount, 0);
+}
+
 export function normalizeKLinePoints(points: IMarketTokenKLineDataPoint[]) {
   return points
     .filter(
