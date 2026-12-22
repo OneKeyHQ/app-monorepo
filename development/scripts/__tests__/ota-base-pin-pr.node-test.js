@@ -514,6 +514,7 @@ function createRealGitGhSimulator(tmpDir, { hooks = {} } = {}) {
     commitCodeownersOnX,
     commitReviewedApprovalOnX,
     recordMergedApprovalPr,
+    mergedPrsByCommit,
     openPrs,
     apiLog,
     execFileSyncImpl,
@@ -3412,7 +3413,7 @@ test('aborts close, branch update, metadata PATCH, and replacement create when t
     }
   }));
 
-test('validates canonical x approval (and memoizes on immutable base SHA) when a release caller updates or closes a same-build x-bound PR (5017623978)', () =>
+test('validates canonical x approval on every write boundary (including renamed team with unchanged base SHA) for x-bound PRs, direct x jobs, and canonical overrides (5017623978, 5017790104)', () =>
   withTempDir((tmpDir) => {
     const approvalPath = '.github/ota-base-approvals/v6.9.0-ios.json';
     const manifestPath = '.github/ota-base-manifests/v6.9.0-ios.json';
@@ -3435,6 +3436,10 @@ test('validates canonical x approval (and memoizes on immutable base SHA) when a
       { xState: 'missing-pr', expectedError: /not merged via a pull request/i },
       {
         xState: 'unauthorized-reviewer',
+        expectedError: /CODEOWNERS|code owner|onBehalfOf/i,
+      },
+      {
+        xState: 'renamed-team-mid-run',
         expectedError: /CODEOWNERS|code owner|onBehalfOf/i,
       },
       { xState: 'valid', expectedError: null },
@@ -3483,17 +3488,18 @@ test('validates canonical x approval (and memoizes on immutable base SHA) when a
             : {};
 
         // Put a same-build (targetRec) approval on x with the test's provenance state.
+        let targetApprovalSha = '';
         if (xState === 'invalid-schema') {
           const broken = makeApprovalObj(targetRec);
           delete broken.storeReleaseRef;
-          sim.commitReviewedApprovalOnX(
+          targetApprovalSha = sim.commitReviewedApprovalOnX(
             approvalPath,
             JSON.stringify(broken),
             'chore: invalid schema approval B on x',
             { extraFiles },
           );
         } else if (xState === 'missing-pr') {
-          sim.commitFilesOnBranch(
+          targetApprovalSha = sim.commitFilesOnBranch(
             'x',
             {
               ...extraFiles,
@@ -3502,14 +3508,14 @@ test('validates canonical x approval (and memoizes on immutable base SHA) when a
             'chore: direct unreviewed push approval B on x',
           );
         } else if (xState === 'unauthorized-reviewer') {
-          sim.commitReviewedApprovalOnX(
+          targetApprovalSha = sim.commitReviewedApprovalOnX(
             approvalPath,
             JSON.stringify(makeApprovalObj(targetRec)),
             'chore: unauthorized approval B on x',
             { extraFiles, onBehalfOfTeams: [] },
           );
         } else {
-          sim.commitReviewedApprovalOnX(
+          targetApprovalSha = sim.commitReviewedApprovalOnX(
             approvalPath,
             JSON.stringify(makeApprovalObj(targetRec)),
             'chore: valid reviewed approval B on x',
@@ -3530,6 +3536,7 @@ test('validates canonical x approval (and memoizes on immutable base SHA) when a
           'refs/heads/ota-base-manifest/v6.9.0-ios',
         ]);
         const logStart = sim.apiLog.length;
+        let renamedTeam = false;
         const runRelease = () =>
           syncPinnedManifestPr({
             repo: 'OneKeyHQ/app-monorepo',
@@ -3537,11 +3544,30 @@ test('validates canonical x approval (and memoizes on immutable base SHA) when a
             approvalRef: 'refs/heads/release/6.9.0',
             approvalRecordPath: approvalPath,
             randomSuffix: 'ddddddd22222',
-            execFileSyncImpl: sim.execFileSyncImpl,
+            execFileSyncImpl: (cmd, args, opts) => {
+              const res = sim.execFileSyncImpl(cmd, args, opts);
+              if (
+                xState === 'renamed-team-mid-run' &&
+                !renamedTeam &&
+                args.includes('graphql')
+              ) {
+                // Rename attesting team on GitHub after first provenance check WITHOUT moving x.
+                renamedTeam = true;
+                const mergedPr = sim.mergedPrsByCommit.get(
+                  targetApprovalSha.toLowerCase(),
+                );
+                mergedPr.reviews[0].onBehalfOf.nodes[0].combinedSlug =
+                  'onekeyhq/renamed-reviewers';
+              }
+              return res;
+            },
           });
 
         if (expectedError) {
           assert.throws(runRelease, expectedError);
+          if (xState === 'renamed-team-mid-run') {
+            assert.equal(renamedTeam, true);
+          }
           assert.equal(sim.openPrs[0].state, 'open');
           assert.equal(
             sim.git(['rev-parse', 'refs/heads/ota-base-manifest/v6.9.0-ios']),
@@ -3567,16 +3593,269 @@ test('validates canonical x approval (and memoizes on immutable base SHA) when a
             assert.equal(res.status, 'pr_updated');
             assert.equal(res.prNumber, 101);
           }
-          // Provenance GraphQL query must run once and memoize on pinned immutable baseRef.sha.
+          // Provenance must refresh at write boundaries rather than relying on a stale SHA cache.
           const graphqlCalls = sim.apiLog
             .slice(logStart)
             .filter((c) => c.endpoint === 'graphql');
-          assert.equal(
-            graphqlCalls.length,
-            1,
-            `${mode}/valid should memoize canonical x provenance on pinned base SHA`,
+          assert.ok(
+            graphqlCalls.length >= 2,
+            `${mode}/valid should refresh canonical x provenance at write boundaries`,
           );
         }
+      }
+    }
+
+    // Direct x job AND prior canonical override job must both abort if team slug is
+    // renamed mid-run without moving x.
+    for (const callerMode of ['direct-x', 'canonical-override']) {
+      const sim = createRealGitGhSimulator(
+        path.join(tmpDir, `renamed-${callerMode}`),
+      );
+      const src = sim.git(['rev-parse', 'x']);
+      const recA = makePinnedRecord({
+        manifestDigest: `sha256:${'a'.repeat(64)}`,
+        buildId: 'eas-ios-team-A',
+        sourceCommit: src,
+        packageSha256: '4'.repeat(64),
+      });
+      const recB = makePinnedRecord({
+        manifestDigest: `sha256:${'b'.repeat(64)}`,
+        buildId: 'eas-ios-team-B',
+        sourceCommit: src,
+        packageSha256: '5'.repeat(64),
+      });
+      sim.git(['branch', 'release/6.9.0', src]);
+      sim.commitFilesOnBranch(
+        'release/6.9.0',
+        { [approvalPath]: JSON.stringify(makeApprovalObj(recA)) },
+        'chore: approve A on release/6.9.0',
+      );
+      const prA = syncPinnedManifestPr({
+        repo: 'OneKeyHQ/app-monorepo',
+        pinnedRecord: recA,
+        approvalRef: 'refs/heads/release/6.9.0',
+        approvalRecordPath: approvalPath,
+        randomSuffix: 'ddddddd33333',
+        execFileSyncImpl: sim.execFileSyncImpl,
+      });
+      assert.equal(prA.prNumber, 101);
+
+      const approvalSha = sim.commitReviewedApprovalOnX(
+        approvalPath,
+        JSON.stringify(makeApprovalObj(recB)),
+        'chore: approve B on x',
+      );
+      if (callerMode === 'canonical-override') {
+        sim.git(['branch', 'release/6.9.0-rc', src]);
+        sim.commitFilesOnBranch(
+          'release/6.9.0-rc',
+          { [approvalPath]: JSON.stringify(makeApprovalObj(recB)) },
+          'chore: approve B on release/6.9.0-rc',
+        );
+      }
+
+      const beforeSha = sim.git([
+        'rev-parse',
+        'refs/heads/ota-base-manifest/v6.9.0-ios',
+      ]);
+      const logStart = sim.apiLog.length;
+      let renamedTeam = false;
+      assert.throws(
+        () =>
+          syncPinnedManifestPr({
+            repo: 'OneKeyHQ/app-monorepo',
+            pinnedRecord: recB,
+            approvalRef:
+              callerMode === 'direct-x'
+                ? 'refs/heads/x'
+                : 'refs/heads/release/6.9.0-rc',
+            approvalRecordPath: approvalPath,
+            randomSuffix: 'ddddddd44444',
+            execFileSyncImpl: (cmd, args, opts) => {
+              const res = sim.execFileSyncImpl(cmd, args, opts);
+              if (!renamedTeam && args.includes('graphql')) {
+                renamedTeam = true;
+                const mergedPr = sim.mergedPrsByCommit.get(
+                  approvalSha.toLowerCase(),
+                );
+                mergedPr.reviews[0].onBehalfOf.nodes[0].combinedSlug =
+                  'onekeyhq/renamed-reviewers';
+              }
+              return res;
+            },
+          }),
+        /CODEOWNERS|code owner|onBehalfOf/i,
+      );
+      assert.equal(renamedTeam, true);
+      assert.equal(
+        sim.git(['rev-parse', 'refs/heads/ota-base-manifest/v6.9.0-ios']),
+        beforeSha,
+      );
+      assert.equal(
+        sim.apiLog
+          .slice(logStart)
+          .some(
+            (c) => c.method === 'PATCH' && c.endpoint.includes('/pulls/101'),
+          ),
+        false,
+      );
+    }
+  }));
+
+test('rechecks linked release branch tips at write boundaries when no canonical x override authorizes conflict (5017796325)', () =>
+  withTempDir((tmpDir) => {
+    const approvalPath = '.github/ota-base-approvals/v6.9.0-ios.json';
+    const manifestPath = '.github/ota-base-manifests/v6.9.0-ios.json';
+    const makeApproval = (rec) =>
+      JSON.stringify({
+        schemaVersion: 1,
+        platform: 'ios',
+        appVersion: '6.9.0',
+        buildId: rec.buildId,
+        project: '@onekeyhq/onekey-wallet',
+        sourceCommit: rec.sourceCommit,
+        packageSha256: rec.packageSha256,
+        approvedBy: '@reviewer-alice',
+        approvedAt: '2026-12-22T00:00:00Z',
+        storeReleaseRef: `appstoreconnect://releases/${rec.buildId}`,
+      });
+
+    for (const mode of ['close', 'update', 'canonical-override']) {
+      const sim = createRealGitGhSimulator(path.join(tmpDir, mode));
+      const src = sim.git(['rev-parse', 'x']);
+      const recA = makePinnedRecord({
+        manifestDigest: `sha256:${'a'.repeat(64)}`,
+        buildId: 'eas-ios-link-A',
+        sourceCommit: src,
+        packageSha256: '4'.repeat(64),
+      });
+      const recB = makePinnedRecord({
+        manifestDigest: `sha256:${'b'.repeat(64)}`,
+        buildId: 'eas-ios-link-B',
+        sourceCommit: src,
+        packageSha256: '5'.repeat(64),
+      });
+      if (mode === 'close') {
+        sim.commitFilesOnBranch(
+          'x',
+          { [manifestPath]: `${JSON.stringify(recA, null, 2)}\n` },
+          'chore: pin A on x',
+        );
+      }
+      sim.git(['branch', 'release/6.9.0', src]);
+      sim.commitFilesOnBranch(
+        'release/6.9.0',
+        { [approvalPath]: makeApproval(recB) },
+        'chore: approve B on release/6.9.0',
+      );
+      const prB = syncPinnedManifestPr({
+        repo: 'OneKeyHQ/app-monorepo',
+        pinnedRecord: recB,
+        approvalRef: 'refs/heads/release/6.9.0',
+        approvalRecordPath: approvalPath,
+        randomSuffix: 'ccccccc11111',
+        execFileSyncImpl: sim.execFileSyncImpl,
+      });
+      assert.equal(prB.prNumber, 101);
+
+      if (mode === 'canonical-override') {
+        // Canonical x approves A (superseding release/6.9.0 which stays on B).
+        sim.commitReviewedApprovalOnX(
+          approvalPath,
+          makeApproval(recA),
+          'chore: canonical x approves A',
+        );
+      } else {
+        // Align release/6.9.0 to A so initial cross-ref check passes, with NO approval on x.
+        sim.commitFilesOnBranch(
+          'release/6.9.0',
+          { [approvalPath]: makeApproval(recA) },
+          'chore: align release/6.9.0 to A',
+        );
+      }
+
+      sim.git(['branch', 'release/6.9.0-rc', src]);
+      sim.commitFilesOnBranch(
+        'release/6.9.0-rc',
+        { [approvalPath]: makeApproval(recA) },
+        'chore: approve A on release/6.9.0-rc',
+      );
+
+      const beforeSha = sim.git([
+        'rev-parse',
+        'refs/heads/ota-base-manifest/v6.9.0-ios',
+      ]);
+      const logStart = sim.apiLog.length;
+      let armed = false;
+      let switchedLinked = false;
+      const runCaller = () =>
+        syncPinnedManifestPr({
+          repo: 'OneKeyHQ/app-monorepo',
+          pinnedRecord: recA,
+          approvalRef: 'refs/heads/release/6.9.0-rc',
+          approvalRecordPath: approvalPath,
+          randomSuffix: 'ccccccc22222',
+          execFileSyncImpl: (cmd, args, opts) => {
+            const res = sim.execFileSyncImpl(cmd, args, opts);
+            const methodIdx = args.indexOf('--method');
+            const method = methodIdx >= 0 ? args[methodIdx + 1] : 'GET';
+            const endpoint = String(
+              args.find((a) => a.startsWith('repos/')) || '',
+            );
+            if (
+              (mode === 'close' && endpoint.includes('/compare/x...')) ||
+              (mode !== 'close' &&
+                method === 'PUT' &&
+                endpoint.includes(`/contents/${manifestPath}`))
+            ) {
+              armed = true;
+            }
+            // Mutate linked release/6.9.0 RIGHT DURING its approval read inside assertWriteBoundary.
+            if (
+              armed &&
+              !switchedLinked &&
+              method === 'GET' &&
+              endpoint.includes('/branches/release%2F6.9.0') &&
+              !endpoint.includes('6.9.0-rc')
+            ) {
+              switchedLinked = true;
+              sim.commitFilesOnBranch(
+                'release/6.9.0',
+                {
+                  [approvalPath]: makeApproval(recB),
+                  'notes/switched.txt': 'switched back to B\n',
+                },
+                'chore: linked release/6.9.0 switches back to B mid-read',
+              );
+            }
+            return res;
+          },
+        });
+
+      if (mode === 'canonical-override') {
+        const res = runCaller();
+        assert.equal(switchedLinked, true);
+        assert.equal(res.status, 'pr_updated');
+        assert.equal(res.prNumber, 101);
+      } else {
+        assert.throws(
+          runCaller,
+          /Approval branch "release\/6\.9\.0" moved or was deleted/,
+        );
+        assert.equal(switchedLinked, true);
+        assert.equal(sim.openPrs[0].state, 'open');
+        assert.equal(
+          sim.git(['rev-parse', 'refs/heads/ota-base-manifest/v6.9.0-ios']),
+          beforeSha,
+        );
+        assert.equal(
+          sim.apiLog
+            .slice(logStart)
+            .some(
+              (c) => c.method === 'PATCH' && c.endpoint.includes('/pulls/101'),
+            ),
+          false,
+        );
       }
     }
   }));
