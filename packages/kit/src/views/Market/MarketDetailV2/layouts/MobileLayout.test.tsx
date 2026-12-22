@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import { act, render } from '@testing-library/react';
 
@@ -19,6 +19,8 @@ let mockViewportLayout:
 const mockSimpleChart = jest.fn();
 const mockNativeChart = jest.fn();
 const mockWebViewChart = jest.fn();
+const mockUseTokenSecurity = jest.fn();
+let mockIsStockRoute = true;
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -74,6 +76,7 @@ jest.mock('@onekeyhq/components', () => {
     },
     TabBar: () => null,
     Skeleton: Stack,
+    Spinner: () => null,
     HeaderScrollGestureContext: React.createContext({
       excludeStartEdgeWidth: 0,
     }),
@@ -185,13 +188,18 @@ jest.mock('../components/MarketTradingView/LazyMarketTradingView', () => ({
     return null;
   },
 }));
+jest.mock('../components/TokenSecurityAlert/hooks', () => ({
+  useTokenSecurity: (params: unknown) => {
+    mockUseTokenSecurity(params);
+  },
+}));
 jest.mock('../hooks/StockDetailContext', () => {
   const { useStockPriceSourceState } = jest.requireActual<
     typeof import('../hooks/stockPriceSourceState')
   >('../hooks/stockPriceSourceState');
   return {
     useStockDetail: () => ({
-      isStockRoute: true,
+      isStockRoute: mockIsStockRoute,
       stockId: 'AAPL',
       stockDetail: mockStockDetail,
       priceSource: useStockPriceSourceState({
@@ -252,6 +260,42 @@ const renderLayout = () => (
     onChartSwitch={jest.fn()}
   />
 );
+
+it('asks for the security report while a native token page waits for its first detail', () => {
+  const renderPending = (
+    props?: Partial<ComponentProps<typeof MobileLayout>>,
+  ) => (
+    <MobileLayout
+      disableTrade
+      isChartFullscreen={false}
+      isTradingViewNative
+      onChartFullscreenChange={jest.fn()}
+      onChartSwitch={jest.fn()}
+      isInitialContentPending
+      networkId="sol--101"
+      tokenAddress="route"
+      {...props}
+    />
+  );
+  mockIsStockRoute = false;
+  try {
+    const view = render(renderPending());
+    expect(view.getByTestId('market-detail-initial-loading')).toBeTruthy();
+    expect(mockUseTokenSecurity).toHaveBeenLastCalledWith({
+      tokenAddress: 'route',
+      networkId: 'sol--101',
+    });
+
+    // A native coin has no contract, and a Swap lookup may still rewrite it.
+    mockUseTokenSecurity.mockClear();
+    view.rerender(renderPending({ isNative: true }));
+    view.rerender(renderPending({ isLayoutPending: true }));
+    expect(view.getByTestId('market-detail-initial-loading')).toBeTruthy();
+    expect(mockUseTokenSecurity).not.toHaveBeenCalled();
+  } finally {
+    mockIsStockRoute = true;
+  }
+});
 
 it('resizes both read-only extension pages to their measured viewport', () => {
   const isExtension = jest.replaceProperty(platformEnv, 'isExtension', true);

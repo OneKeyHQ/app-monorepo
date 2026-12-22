@@ -88,6 +88,7 @@ import {
 } from '../components/MarketDetailFooterFrame';
 import { resolveMarketDetailHeaderIdentity } from '../components/MarketDetailHeader/marketDetailHeaderIdentity';
 import { LazyMobileMarketTradingView } from '../components/MarketTradingView/LazyMarketTradingView';
+import { useTokenSecurity } from '../components/TokenSecurityAlert/hooks';
 import { useStockDetail } from '../hooks/StockDetailContext';
 import { useMarketDetailDisplayData } from '../hooks/useMarketDetailDisplayData';
 import { useMarketDetailPortfolioData } from '../hooks/useMarketDetailPortfolioData';
@@ -144,6 +145,17 @@ function ModuleLoadingFallback({ minHeight }: { minHeight?: number }) {
       <Spinner size="large" />
     </Stack>
   );
+}
+
+// Draws nothing. The price header owns the security request and is not
+// mounted while the page waits behind its first spinner, so this asks for the
+// report meanwhile and the header starts from the result.
+function TokenSecurityRequest(props: {
+  tokenAddress: string;
+  networkId: string;
+}) {
+  useTokenSecurity(props);
+  return null;
 }
 
 // Large Button: 12pt vertical padding x2, 24pt line, 1pt border x2.
@@ -1308,6 +1320,12 @@ export function MobileLayout({
         testID="market-detail-initial-loading"
       >
         <Spinner size="large" />
+        {isLayoutPending || routeIsNative ? null : (
+          <TokenSecurityRequest
+            tokenAddress={routeTokenAddress}
+            networkId={routeNetworkId}
+          />
+        )}
       </Stack>
     );
   }
