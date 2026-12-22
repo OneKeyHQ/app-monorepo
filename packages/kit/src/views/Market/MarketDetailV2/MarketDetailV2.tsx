@@ -49,6 +49,7 @@ import { MARKET_TOP_COINS_CATEGORY_ID } from '@onekeyhq/shared/src/consts/market
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
+import { IOSBootRecoveryMainUIVisibilityProvider } from '@onekeyhq/shared/src/modules/BootRecovery/iosBootRecoveryVisibilityContext';
 import { isFoldableIPhone } from '@onekeyhq/shared/src/modules/DualScreenInfo/isFoldableIPhone';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ERootRoutes } from '@onekeyhq/shared/src/routes';
@@ -212,6 +213,7 @@ function MarketDetail({
     selectedTokenVariant,
     isTokenVariantPending,
     stockPreview,
+    priceSource,
   } = useStockDetail();
   const [currentTokenDetailPreview] = useTokenDetailPreviewAtom();
   const isRouteFocused = useIsFocused();
@@ -560,6 +562,21 @@ function MarketDetail({
     return () => clearTimeout(timer);
   }, [isDesktopLayout, isStockRoute]);
 
+  const isInitialContentPending =
+    !hasValidInitialContentPreview &&
+    (isTokenVariantPending || isInitialTokenDetailPending);
+  const isSwapAssetLookupError =
+    isResolvingSwapAsset && lookupError === lookupScope;
+  const isBodyVisible = usesInPageHeader || isHeaderHeightSettled;
+  const isMobileInitialLoading =
+    !marketAssetLoadingPreview &&
+    (isResolvingSwapAsset ||
+      (isInitialContentPending &&
+        (!isStockRoute || !priceSource?.isPriceSourceReady)));
+  const isIOSBootRecoveryMainUIVisible =
+    !platformEnv.isNativeIOS ||
+    (isBodyVisible && (isSwapAssetLookupError || !isMobileInitialLoading));
+
   return (
     <BtcMetadataProvider>
       {isMarketAssetResolving ? null : (
@@ -584,80 +601,81 @@ function MarketDetail({
         stockTarget={isStockRoute ? tokenDetailTarget : undefined}
         retainedTokenTarget={tokenDetailTarget}
       />
-      <Page>
-        {isChartFullscreen && !platformEnv.isNative ? (
-          <Page.Header headerShown={false} />
-        ) : (
-          <MarketDetailHeader
-            showFavoriteButton={showFavoriteButton}
-            marketTokenCategory={marketTokenCategory}
-            pendingMarketAsset={marketAssetLoadingPreview}
-            routeTokenPreview={tokenDetailPreview}
-          />
-        )}
-
-        <Page.Body
-          pt={isChartFullscreen && !platformEnv.isNative ? 0 : bodyPaddingTop}
-          // Hidden only while the session's first header measurement settles.
-          opacity={usesInPageHeader || isHeaderHeightSettled ? 1 : 0}
-          testID={MarketTestIDs.detailPage}
-        >
-          {isResolvingSwapAsset && lookupError === lookupScope ? (
-            <Stack
-              flex={1}
-              alignItems="center"
-              justifyContent="center"
-              gap="$3"
-            >
-              <SizableText>
-                {intl.formatMessage({
-                  id: ETranslations.global_an_error_occurred,
-                })}
-              </SizableText>
-              <Button
-                testID="market-asset-lookup-retry"
-                onPress={() => {
-                  setLookupError(undefined);
-                  setLookupAttempt((attempt) => attempt + 1);
-                }}
-              >
-                {intl.formatMessage({ id: ETranslations.global_retry })}
-              </Button>
-            </Stack>
+      <IOSBootRecoveryMainUIVisibilityProvider
+        visible={isIOSBootRecoveryMainUIVisible}
+      >
+        <Page>
+          {isChartFullscreen && !platformEnv.isNative ? (
+            <Page.Header headerShown={false} />
           ) : (
-            <MarketDetailResponsiveLayout
-              active={
-                shouldOwnSharedMarketDetailState && !isMarketAssetResolving
-              }
-              isLayoutPending={isResolvingSwapAsset}
-              pendingMarketAsset={marketAssetLoadingPreview}
-              retryMarketAsset={retryMarketAsset}
-              disablePerpsBanner={skipMarketDataFetch}
-              isInitialContentPending={
-                !hasValidInitialContentPreview &&
-                (isTokenVariantPending || isInitialTokenDetailPending)
-              }
-              isDesktopLayout={isDesktopLayout}
-              isChartFullscreen={isChartFullscreen}
-              isTradingViewNative={isTradingViewNative}
-              onChartSwitch={onChartSwitch}
-              onChartFullscreenChange={onChartFullscreenChange}
-              isNative={isNativeBoolean}
-              networkId={networkId}
-              tokenAddress={tokenAddress}
-              isTokenDetailRequestPending={isInitialTokenDetailPending}
-              marketTokenId={marketTokenId}
-              marketAssetDetail={marketAssetDetail}
-              isMarketAssetDetailLoading={isMarketAssetDetailLoading}
-              marketTokenCategory={marketTokenCategory}
+            <MarketDetailHeader
               showFavoriteButton={showFavoriteButton}
-              disableTrade={shouldDisableTrade}
-              initialSection={initialSection}
-              onInitialSectionShown={handleInitialSectionShown}
+              marketTokenCategory={marketTokenCategory}
+              pendingMarketAsset={marketAssetLoadingPreview}
+              routeTokenPreview={tokenDetailPreview}
             />
           )}
-        </Page.Body>
-      </Page>
+
+          <Page.Body
+            pt={isChartFullscreen && !platformEnv.isNative ? 0 : bodyPaddingTop}
+            // Hidden only while the session's first header measurement settles.
+            opacity={isBodyVisible ? 1 : 0}
+            testID={MarketTestIDs.detailPage}
+          >
+            {isSwapAssetLookupError ? (
+              <Stack
+                flex={1}
+                alignItems="center"
+                justifyContent="center"
+                gap="$3"
+              >
+                <SizableText>
+                  {intl.formatMessage({
+                    id: ETranslations.global_an_error_occurred,
+                  })}
+                </SizableText>
+                <Button
+                  testID="market-asset-lookup-retry"
+                  onPress={() => {
+                    setLookupError(undefined);
+                    setLookupAttempt((attempt) => attempt + 1);
+                  }}
+                >
+                  {intl.formatMessage({ id: ETranslations.global_retry })}
+                </Button>
+              </Stack>
+            ) : (
+              <MarketDetailResponsiveLayout
+                active={
+                  shouldOwnSharedMarketDetailState && !isMarketAssetResolving
+                }
+                isLayoutPending={isResolvingSwapAsset}
+                pendingMarketAsset={marketAssetLoadingPreview}
+                retryMarketAsset={retryMarketAsset}
+                disablePerpsBanner={skipMarketDataFetch}
+                isInitialContentPending={isInitialContentPending}
+                isDesktopLayout={isDesktopLayout}
+                isChartFullscreen={isChartFullscreen}
+                isTradingViewNative={isTradingViewNative}
+                onChartSwitch={onChartSwitch}
+                onChartFullscreenChange={onChartFullscreenChange}
+                isNative={isNativeBoolean}
+                networkId={networkId}
+                tokenAddress={tokenAddress}
+                isTokenDetailRequestPending={isInitialTokenDetailPending}
+                marketTokenId={marketTokenId}
+                marketAssetDetail={marketAssetDetail}
+                isMarketAssetDetailLoading={isMarketAssetDetailLoading}
+                marketTokenCategory={marketTokenCategory}
+                showFavoriteButton={showFavoriteButton}
+                disableTrade={shouldDisableTrade}
+                initialSection={initialSection}
+                onInitialSectionShown={handleInitialSectionShown}
+              />
+            )}
+          </Page.Body>
+        </Page>
+      </IOSBootRecoveryMainUIVisibilityProvider>
     </BtcMetadataProvider>
   );
 }
