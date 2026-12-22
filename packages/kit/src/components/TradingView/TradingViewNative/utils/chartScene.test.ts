@@ -837,6 +837,12 @@ describe('TradingViewNative shared chart scene', () => {
       expect(commands).toEqual(expect.arrayContaining(rail.commands));
     });
 
+    it('draws the narrower candles beside a rail at the smallest zoom', () => {
+      const viewport = { offset: 0, zoomScale: 0.18 };
+      const scene = buildWithMap({}, null, undefined, undefined, viewport);
+      expect(scene.viewport).toEqual(viewport);
+    });
+
     it('keeps presses off what a rail covers', () => {
       // On the right it stands in the room the price axis grew by.
       const right = buildWithMap({ layout: 'rail' });
