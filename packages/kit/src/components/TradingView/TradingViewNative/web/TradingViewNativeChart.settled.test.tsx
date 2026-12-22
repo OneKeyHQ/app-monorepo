@@ -37,6 +37,7 @@ let mockCanvas:
   | { candles: number; drawings?: string[]; panes: string[] }
   | undefined;
 let mockViewport = { offset: 0, zoomScale: 1 };
+let mockCornerControl: { right: number } | undefined;
 // What else a draw returns, for the test that needs it.
 let mockScene: object | undefined;
 
@@ -61,18 +62,21 @@ jest.mock('@onekeyhq/components', () => ({
 jest.mock('./drawTradingViewNativeCanvasChart', () => ({
   drawTradingViewNativeCanvasChart: ({
     chartDrawings,
+    cornerControl,
     liquidationMapPointer,
     points,
     runtimeState,
     subIndicatorPanes,
   }: {
     chartDrawings?: { id: string }[];
+    cornerControl: typeof mockCornerControl;
     liquidationMapPointer: { x: number; y: number } | null;
     points: unknown[];
     runtimeState: { viewport: typeof mockViewport };
     subIndicatorPanes: IPanes;
   }) => {
     mockViewport = runtimeState.viewport;
+    mockCornerControl = cornerControl;
     mockCanvas = {
       candles: points.length,
       drawings: chartDrawings?.map(({ id }) => id),
@@ -415,6 +419,31 @@ describe('when the web chart is settled', () => {
     }
     act(() => jest.advanceTimersByTime(32));
     expect(mockViewport.offset - beside.offset).toBeCloseTo(40);
+  });
+
+  it('tells a map on the left how far the button of the tools reaches', async () => {
+    const { rerender } = await renderChart();
+    const drawWith = (layout: 'dock' | 'rail', isCollapsed: boolean) => {
+      const map = { groups: [], longColor: '', shortColor: '' };
+      const props = { ...map, layout, side: 'left' } as const;
+      rerender(
+        <Chart
+          chartComponents={[{ id: 'map', type: 'liquidationMap', props }]}
+          drawingToolsCollapse={{
+            isCollapsed,
+            onCollapsedChange: () => undefined,
+          }}
+        />,
+      );
+      act(() => jest.advanceTimersByTime(32));
+      return mockCornerControl?.right;
+    };
+    expect([drawWith('dock', false), drawWith('dock', true)]).toEqual([7, 26]);
+    // From the plot, which starts 64 px past the strip of a rail.
+    expect([drawWith('rail', true), drawWith('rail', false)]).toEqual([
+      26 - 64,
+      7 - 64,
+    ]);
   });
 
   it('draws nothing for a shortcut on the strip of a rail', async () => {
