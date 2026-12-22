@@ -1,3 +1,6 @@
+import type { PropsWithChildren } from 'react';
+import { createElement } from 'react';
+
 import memoizee from 'memoizee';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -6,6 +9,7 @@ import {
   atom,
   createJotaiContext,
 } from '@onekeyhq/kit/src/states/jotai/utils/createJotaiContext';
+import type { IJotaiContextStore } from '@onekeyhq/kit/src/states/jotai/utils/createJotaiContext';
 import {
   EAmountEnterType,
   ESlippageSetting,
@@ -22,17 +26,36 @@ import type {
 import type { IMarketSelectedDeriveType } from './marketDeriveType';
 
 const {
-  Provider: ProviderJotaiContextMarketV2,
+  Provider: ProviderMarketShared,
   contextAtom,
   contextAtomComputed,
   contextAtomMethod,
+} = createJotaiContext();
+// What one token page shows and requests. A context of its own, so that a page
+// can bring its own store where several token pages stay mounted.
+const {
+  Provider: ProviderMarketDetail,
+  contextAtom: detailAtom,
+  contextAtomComputed: detailAtomComputed,
+  contextAtomMethod: detailAtomMethod,
   useContextData: useMarketV2ContextData,
 } = createJotaiContext();
-export {
-  ProviderJotaiContextMarketV2,
-  contextAtomMethod,
-  useMarketV2ContextData,
-};
+export { contextAtomMethod, detailAtomMethod, useMarketV2ContextData };
+
+export function ProviderJotaiContextMarketV2({
+  store,
+  detailStore = store,
+  children,
+}: PropsWithChildren<{
+  store?: IJotaiContextStore;
+  detailStore?: IJotaiContextStore;
+}>) {
+  return createElement(
+    ProviderMarketShared,
+    { store },
+    createElement(ProviderMarketDetail, { store: detailStore }, children),
+  );
+}
 
 export const { atom: basicMarketWatchListV2Atom, useContextAtom } =
   contextAtom<IMarketWatchListDataV2>({ data: [] });
@@ -46,38 +69,38 @@ export const { atom: marketWatchListV2RefreshRequestIdAtom } =
   contextAtom<number>(0);
 
 // Token Detail Atoms
-export const { atom: tokenDetailAtom, use: useTokenDetailAtom } = contextAtom<
+export const { atom: tokenDetailAtom, use: useTokenDetailAtom } = detailAtom<
   IMarketTokenDetail | undefined
 >(undefined);
 
 export const { atom: tokenDetailSymbolAtom, use: useTokenDetailSymbolAtom } =
-  contextAtomComputed((get) => get(tokenDetailAtom())?.symbol);
+  detailAtomComputed((get) => get(tokenDetailAtom())?.symbol);
 
 export const { atom: tokenDetailPreviewAtom, use: useTokenDetailPreviewAtom } =
-  contextAtom<IMarketTokenDetailPreview | undefined>(undefined);
+  detailAtom<IMarketTokenDetailPreview | undefined>(undefined);
 
 export const { atom: tokenDetailLoadingAtom, use: useTokenDetailLoadingAtom } =
-  contextAtom<boolean>(false);
+  detailAtom<boolean>(false);
 
-export const { atom: tokenDetailRequestIdAtom } = contextAtom<number>(0);
+export const { atom: tokenDetailRequestIdAtom } = detailAtom<number>(0);
 
 // Which SWR scope the detail in `tokenDetailAtom` belongs to. The scope
 // carries the currency and locale, so the same token in another language is a
 // different scope and its cached copy still has to be seeded.
-export const { atom: tokenDetailSwrScopeAtom } = contextAtom<
-  string | undefined
->(undefined);
+export const { atom: tokenDetailSwrScopeAtom } = detailAtom<string | undefined>(
+  undefined,
+);
 
 export const {
   atom: tokenDetailWebsocketAtom,
   use: useTokenDetailWebsocketAtom,
-} = contextAtom<IMarketTokenDetailWebsocket | undefined>(undefined);
+} = detailAtom<IMarketTokenDetailWebsocket | undefined>(undefined);
 
-export const { atom: perpsInfoAtom, use: usePerpsInfoAtom } = contextAtom<
+export const { atom: perpsInfoAtom, use: usePerpsInfoAtom } = detailAtom<
   IMarketPerpsInfo | undefined
 >(undefined);
 
-export const { atom: marketPerpsResolutionAtom } = contextAtom<
+export const { atom: marketPerpsResolutionAtom } = detailAtom<
   | {
       networkId: string;
       tokenAddress: string;
@@ -89,15 +112,15 @@ export const { atom: marketPerpsResolutionAtom } = contextAtom<
 >(undefined);
 
 export const { atom: tokenAddressAtom, use: useTokenAddressAtom } =
-  contextAtom<string>('');
+  detailAtom<string>('');
 
 export const { atom: networkIdAtom, use: useNetworkIdAtom } =
-  contextAtom<string>('');
+  detailAtom<string>('');
 
 export const {
   atom: marketPerpsInfoStatusAtom,
   use: useMarketPerpsInfoStatusAtom,
-} = contextAtomComputed((get) => {
+} = detailAtomComputed((get) => {
   const resolution = get(marketPerpsResolutionAtom());
   const detail = get(tokenDetailAtom());
   const hasRetainedDetail =
@@ -132,7 +155,7 @@ export const {
 });
 
 export const { atom: isNativeAtom, use: useIsNativeAtom } =
-  contextAtom<boolean>(false);
+  detailAtom<boolean>(false);
 
 export const { atom: showWatchlistOnlyAtom, use: useShowWatchlistOnlyAtom } =
   contextAtom<boolean>(false);
