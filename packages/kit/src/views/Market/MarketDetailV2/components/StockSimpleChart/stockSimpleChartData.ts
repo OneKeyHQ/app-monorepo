@@ -444,6 +444,60 @@ export function resolveStockSimpleChartHeadlinePreviousClose({
   return getMarketStockPreviousClose(stockDetail);
 }
 
+// How old a share range's last point can get while its line is still running.
+// The feed only returns closed buckets stamped with their start, so the tail is
+// up to two buckets old, plus room for feed lag and the paced refresh. Daily
+// buckets carry their session's close instead: today's is ahead of the clock
+// until the market closes, and never trails it while running.
+const STOCK_SHARE_CHART_TAIL_SLACK_SECONDS = 10 * 60;
+const STOCK_SHARE_CHART_LIVE_TAIL_SECONDS: Record<
+  IStockSimpleChartRange,
+  number
+> = {
+  '1H': 2 * 60 + STOCK_SHARE_CHART_TAIL_SLACK_SECONDS,
+  '1D': 2 * 60 + STOCK_SHARE_CHART_TAIL_SLACK_SECONDS,
+  '1W': 2 * 15 * 60 + STOCK_SHARE_CHART_TAIL_SLACK_SECONDS,
+  '1M': 2 * 60 * 60 + STOCK_SHARE_CHART_TAIL_SLACK_SECONDS,
+  '1Y': 0,
+  '5Y': 0,
+  All: 0,
+};
+
+/**
+ * Whether a share range without a session is still gaining points. The quote's
+ * timestamp cannot tell: it moves in steps of minutes during the day and stays
+ * at the regular close overnight, so it trails a line that is running.
+ */
+export function isStockSimpleChartRangeLive({
+  marketSession,
+  nowSeconds,
+  points,
+  priceMode,
+  range,
+  session,
+}: {
+  // The raw backend enum on the quote's market status, e.g. `PRE_MARKET`.
+  marketSession?: string;
+  nowSeconds: number;
+  points: IMarketTokenChart;
+  priceMode: 'share' | 'token';
+  range: IStockSimpleChartRange;
+  session?: IStockSimpleChartSession;
+}): boolean {
+  if (priceMode !== 'share' || session) {
+    return false;
+  }
+  // Only 1D carries overnight buckets; the other ranges stop at post-market.
+  if (marketSession === 'OVERNIGHT' && range !== '1D') {
+    return false;
+  }
+  const lastTimestamp = points.at(-1)?.[0];
+  return (
+    lastTimestamp !== undefined &&
+    nowSeconds - lastTimestamp <= STOCK_SHARE_CHART_LIVE_TAIL_SECONDS[range]
+  );
+}
+
 // The line ends on a live pulse while the asset is trading. Crypto trades
 // around the clock, so it always pulses; a stock only pulses while its market
 // is open.

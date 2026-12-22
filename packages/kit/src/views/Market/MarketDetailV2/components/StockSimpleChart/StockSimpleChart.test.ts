@@ -8,6 +8,7 @@ import {
   buildStockSimpleChartScopeKey,
   fetchStockSimpleChartPoints,
   hasStockSimpleChartSessions,
+  isStockSimpleChartRangeLive,
   isStockSimpleChartRangeUp,
   isStockSimpleChartSessionFromPreviousDay,
   isStockSimpleChartSessionRunning,
@@ -1346,6 +1347,63 @@ describe('resolveStockSimpleChartRangeChange', () => {
         latest: 4,
       }),
     ).toBe(false);
+  });
+});
+
+describe('isStockSimpleChartRangeLive', () => {
+  it.each([
+    // Regular hours: the feed's last closed bucket trails the clock.
+    ['1D', 'REGULAR', '2026-12-21T19:04:00Z', '2026-12-21T19:06:11Z', true],
+    ['1W', 'REGULAR', '2026-12-21T18:30:00Z', '2026-12-21T19:06:11Z', true],
+    ['1M', 'REGULAR', '2026-12-21T17:00:00Z', '2026-12-21T19:06:11Z', true],
+    // Today's daily bucket is stamped with the coming close.
+    ['1Y', 'REGULAR', '2026-12-21T21:00:00Z', '2026-12-21T19:06:11Z', true],
+    ['5Y', 'REGULAR', '2026-12-21T21:00:00Z', '2026-12-21T19:06:11Z', true],
+    [
+      '1Y',
+      'POST_MARKET',
+      '2026-12-21T21:00:00Z',
+      '2026-12-21T21:06:00Z',
+      false,
+    ],
+    // Only 1D has overnight buckets.
+    ['1D', 'OVERNIGHT', '2026-12-22T02:42:00Z', '2026-12-22T02:45:03Z', true],
+    ['1W', 'OVERNIGHT', '2026-12-22T00:45:00Z', '2026-12-22T02:01:00Z', false],
+    ['1M', 'OVERNIGHT', '2026-12-22T00:00:00Z', '2026-12-22T02:01:00Z', false],
+    // The feed stopped.
+    ['1D', 'REGULAR', '2026-12-21T18:00:00Z', '2026-12-21T19:06:11Z', false],
+    ['1W', 'REGULAR', '2026-12-21T18:00:00Z', '2026-12-21T19:06:11Z', false],
+    ['1M', 'REGULAR', '2026-12-21T16:00:00Z', '2026-12-21T19:06:11Z', false],
+  ] as const)(
+    'reads %s in %s with a tail at %s as of %s as live: %s',
+    (range, marketSession, tail, now, expected) => {
+      expect(
+        isStockSimpleChartRangeLive({
+          marketSession,
+          nowSeconds: Date.parse(now) / 1000,
+          points: [[Date.parse(tail) / 1000, 141]],
+          priceMode: 'share',
+          range,
+        }),
+      ).toBe(expected);
+    },
+  );
+
+  it('leaves sessions, tokens and empty series to their own rules', () => {
+    const live = {
+      nowSeconds: 1_800_000_060,
+      points: [[1_800_000_000, 141]] as [number, number][],
+      priceMode: 'share' as const,
+      range: '1D' as const,
+    };
+    expect(isStockSimpleChartRangeLive(live)).toBe(true);
+    expect(isStockSimpleChartRangeLive({ ...live, session: 'regular' })).toBe(
+      false,
+    );
+    expect(isStockSimpleChartRangeLive({ ...live, priceMode: 'token' })).toBe(
+      false,
+    );
+    expect(isStockSimpleChartRangeLive({ ...live, points: [] })).toBe(false);
   });
 });
 
