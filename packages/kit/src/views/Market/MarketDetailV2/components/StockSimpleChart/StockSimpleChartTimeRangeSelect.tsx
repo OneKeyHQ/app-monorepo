@@ -27,6 +27,7 @@ import {
   STOCK_SHARE_SIMPLE_CHART_RANGES,
   STOCK_SHARE_TRADING_DAY_SIMPLE_CHART_RANGES,
   STOCK_SIMPLE_CHART_SESSIONS,
+  STOCK_SIMPLE_CHART_TRADING_DAY_SELECTION,
   TOKEN_SIMPLE_CHART_RANGES,
   getStockSimpleChartSessionWindow,
   resolveStockSimpleChartDefaultSelection,
@@ -47,12 +48,6 @@ const SESSION_ICONS: Record<IStockSimpleChartSession, IKeyOfIcons> = {
   regular: 'SunOutline',
   postMarket: 'SunDownOutline',
   fullHours: 'ClockTimeHistoryOutline',
-};
-
-// A listing without sessions opens on its trading-day 1D, as before sessions.
-const STOCK_SIMPLE_CHART_TRADING_DAY_SELECTION: IStockSimpleChartSelection = {
-  range: '1D',
-  lastSession: 'fullHours',
 };
 
 type IStockChartSelectionRef = {

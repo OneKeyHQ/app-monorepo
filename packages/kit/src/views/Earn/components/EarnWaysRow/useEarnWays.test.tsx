@@ -1346,3 +1346,46 @@ it('degrades to Receive and logs sanitized workflowDiagnostic warnings when capa
   expect(loggedPayloads).not.toContain('0xusdc');
   expect(loggedPayloads).not.toContain('184.77');
 });
+
+it.each([
+  ['Swap', 'swapSupportTimedOut'],
+  ['Buy', 'buySupportTimedOut'],
+  ['network', 'networkMetaTimedOut'],
+] as const)(
+  'offers Receive, and every way whose check answered, when the %s check never answers (OK-69147)',
+  async (probe, reason) => {
+    const never = <T,>() => new Promise<T>(() => {});
+    if (probe === 'Swap') mockSwapSupport.mockImplementation(never);
+    if (probe === 'Buy') mockBuySupport.mockImplementation(never);
+    if (probe === 'network') mockGetNetworksByIds.mockImplementation(never);
+    jest.useFakeTimers();
+    try {
+      const { result, unmount } = renderWays({ pairOutsideWays: true });
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(4999);
+      });
+      // Still waiting on it: nothing blinks in yet
+      expect(result.current.visible).toBe(false);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1);
+      });
+      expect(result.current.visible).toBe(true);
+      const keys = result.current.ways.map((way) => way.key);
+      expect(keys).toContain('receive');
+      expect(keys.includes('card')).toBe(probe !== 'Buy');
+      expect(result.current.button).toBeDefined();
+      expect(mockWorkflowDiagnostic).toHaveBeenCalledWith(
+        {
+          flow: 'earn',
+          step: 'probeEarnWays',
+          reason,
+          networkId: 'evm--42161',
+        },
+        undefined,
+      );
+      unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  },
+);

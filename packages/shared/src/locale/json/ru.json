@@ -7721,6 +7721,8 @@
   "wallet_gas_sponsor_unavailable_switched_to_network_fee__msg": "Спонсор gas недоступен. Переключено на комиссию сети.",
   "wallet_gas_sponsored_transaction_submitted__msg": "Транзакция со спонсируемым gas отправлена",
   "wallet_learn_about_sponsored_fees__action": "Подробнее о спонсируемых комиссиях",
+  "wallet_more_assets__title": "Активы",
+  "wallet_more_tools__title": "Инструменты",
   "wallet_no_backup_desc": "Обезопасьте своё путешествие в сети",
   "wallet_onekey_sponsored__title": "Спонсируется OneKey",
   "wallet_saved_network_fee_you_pay_zero__desc": "Вы платите 0 сетевых сборов · Сэкономлено ~{amount}",

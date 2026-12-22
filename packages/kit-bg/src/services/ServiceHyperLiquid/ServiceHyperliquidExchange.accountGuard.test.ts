@@ -1,3 +1,5 @@
+import { EventEmitter } from 'events';
+
 import { ExchangeClient } from '@nktkas/hyperliquid';
 // oxlint-disable-next-line no-restricted-imports -- Test creates isolated Jotai atoms for store fixtures.
 import { atom, createStore } from 'jotai';
@@ -19,6 +21,7 @@ import type {
 import { ETriggerOrderType } from '@onekeyhq/shared/types/hyperliquid/types';
 import type { IBuilderFeeRequest } from '@onekeyhq/shared/types/hyperliquid/types';
 
+import { externalWalletDisconnectedAccountIdsAtom } from '../../states/jotai/atoms/account';
 import {
   perpsAbstractionModeAtom,
   perpsAccountLoadingInfoAtom,
@@ -164,6 +167,9 @@ jest.mock('./hyperLiquidApiClients', () => ({
   },
 }));
 jest.mock('../../states/jotai/atoms', () => ({
+  perpsCommonConfigPersistAtom: {
+    get: async () => ({ perpConfigCommon: { withdrawChannel: 'legacy' } }),
+  },
   perpsUserConfigPersistAtom: {
     get: async () => mockUserSettings,
     set: async (update: (prev: IUserSettings) => IUserSettings) => {
@@ -1829,7 +1835,12 @@ describe('ServiceHyperliquidExchange account guard', () => {
     const api = {
       ...backgroundApi,
       serviceHyperliquidExchange: service,
-      serviceSend: { signMessage },
+      serviceSend: { signMessage, signMessageInternal: signMessage },
+      serviceDappSide: {
+        onAccountDisconnect: jest.fn<() => void, [string, () => void]>(() =>
+          jest.fn(),
+        ),
+      },
       serviceAccount: {
         getAccount: jest
           .fn()
@@ -1864,6 +1875,182 @@ describe('ServiceHyperliquidExchange account guard', () => {
     );
     return { api: walletApi, signMessage, request };
   }
+
+  describe('external wallet signing', () => {
+    const accountId = 'external--60--test';
+    const owner = { userAccountId: accountId, userAddress: ADDRESS_A };
+    function prepareExternalSigner() {
+      const fixture = prepareSignerLookup(ADDRESS_A);
+      mockActiveAccountState.value = { accountId, accountAddress: ADDRESS_A };
+      fixture.api.serviceAccount.getAccount
+        .mockReset()
+        .mockResolvedValue({ address: ADDRESS_A });
+      return fixture;
+    }
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it.each(['approveAgent', 'approveBuilderFee', 'withdraw', 'accountMode'])(
+      'rejects an overdue %s signature before the SDK can submit it',
+      async (operation) => {
+        jest.useFakeTimers();
+        const { api, request, signMessage } = prepareExternalSigner();
+        signMessage.mockImplementationOnce(async () => {
+          jest.setSystemTime(Date.now() + 121_000);
+          return `0x${'11'.repeat(64)}1b`;
+        });
+        const run = async () => {
+          if (operation === 'withdraw') {
+            Object.assign(api, {
+              serviceHyperliquid: {
+                ...api.serviceHyperliquid,
+                updatePerpsConfigByServerSilently: async () => ({}),
+              },
+            });
+            return service.withdraw({
+              ...owner,
+              amount: '10',
+              destinationId: 'arbitrum',
+              expectedRoute: 'bridge',
+            });
+          }
+          if (operation === 'accountMode') {
+            return service.setAbstractionWithUserWallet({
+              ...owner,
+              abstraction: 'unifiedAccount',
+            });
+          }
+          await service.setup(owner);
+          if (operation === 'approveBuilderFee') {
+            return service.approveBuilderFee({
+              builder: ADDRESS_A,
+              maxFeeRate: '0.01%',
+            });
+          }
+          return service.approveAgent({
+            agent: ADDRESS_B,
+            agentName: EHyperLiquidAgentName.OneKeyAgent1,
+            authorize: true,
+          });
+        };
+        await expect(run()).rejects.toThrow(
+          ETranslations.communication_timeout,
+        );
+        expect(signMessage).toHaveBeenCalledTimes(1);
+        expect(request).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(['approveAgent', 'approveBuilderFee'])(
+      'preserves a plain external wallet error during %s without submitting',
+      async (operation) => {
+        const { request, signMessage } = prepareExternalSigner();
+        const error = {
+          code: 117,
+          message: '请先断开 DApp，再重新连接',
+          autoToast: true,
+        };
+        signMessage.mockRejectedValueOnce(error);
+        await service.setup(owner);
+        const result =
+          operation === 'approveBuilderFee'
+            ? service.approveBuilderFee({
+                builder: ADDRESS_A,
+                maxFeeRate: '0.01%',
+              })
+            : service.approveAgent({
+                agent: ADDRESS_B,
+                agentName: EHyperLiquidAgentName.OneKeyAgent1,
+                authorize: true,
+              });
+        await expect(result).rejects.toBe(error);
+        expect(signMessage).toHaveBeenCalledTimes(1);
+        expect(request).not.toHaveBeenCalled();
+      },
+    );
+
+    it('preserves the original provider Error for builder approval', async () => {
+      const { request, signMessage } = prepareExternalSigner();
+      const error = Object.assign(new Error('Wallet rejected request'), {
+        code: 4001,
+      });
+      signMessage.mockRejectedValueOnce(error);
+      await service.setup(owner);
+      await expect(
+        service.approveBuilderFee({ builder: ADDRESS_A, maxFeeRate: '0.01%' }),
+      ).rejects.toBe(error);
+      expect(request).not.toHaveBeenCalled();
+    });
+
+    it.each(['before preparation', 'before signing'])(
+      'rejects a withdrawal if the same external account changes address %s',
+      async (stage) => {
+        const { api, request, signMessage } = prepareExternalSigner();
+        Object.assign(api.serviceHyperliquid, {
+          updatePerpsConfigByServerSilently: async () => ({}),
+        });
+        if (stage === 'before signing') {
+          api.serviceAccount.getAccount
+            .mockResolvedValueOnce({ address: ADDRESS_A })
+            .mockResolvedValue({ address: ADDRESS_B });
+        } else {
+          // The default returns A again, so a transient A → B → A switch must also fail.
+          api.serviceAccount.getAccount.mockResolvedValueOnce({
+            address: ADDRESS_B,
+          });
+        }
+        await expect(
+          service.withdraw({
+            ...owner,
+            amount: '10',
+            destinationId: 'arbitrum',
+            expectedRoute: 'bridge',
+          }),
+        ).rejects.toThrow(ETranslations.active_trading_account_changed__msg);
+        expect(signMessage).not.toHaveBeenCalled();
+        expect(request).not.toHaveBeenCalled();
+      },
+    );
+
+    it('discards an injected signature after disconnect starts, even before the account is removed', async () => {
+      const { api, request, signMessage } = prepareExternalSigner();
+      const signature = createDeferred<string>();
+      signMessage.mockReturnValueOnce(signature.promise);
+      const result = service.setAbstractionWithUserWallet({
+        ...owner,
+        abstraction: 'unifiedAccount',
+      });
+      await flush();
+      const watch = api.serviceDappSide.onAccountDisconnect;
+      expect(watch).toHaveBeenCalledWith(accountId, expect.any(Function));
+      const [, disconnect] = watch.mock.calls[0];
+      disconnect();
+      await expect(result).rejects.toThrow(
+        ETranslations.global_connet_error_try_again,
+      );
+      signature.resolve(`0x${'11'.repeat(64)}1b`);
+      await flush();
+      expect(watch.mock.results[0].value).toHaveBeenCalledTimes(1);
+      expect(request).not.toHaveBeenCalled();
+    });
+
+    it('stops an injected wallet signature when the provider disconnects', async () => {
+      const { request, signMessage } = prepareExternalSigner();
+      signMessage.mockRejectedValueOnce({
+        code: 4900,
+        message: 'Disconnected',
+      });
+      await expect(
+        service.setAbstractionWithUserWallet({
+          ...owner,
+          abstraction: 'unifiedAccount',
+        }),
+      ).rejects.toThrow(ETranslations.global_connet_error_try_again);
+      expect(request).not.toHaveBeenCalled();
+    });
+  });
 
   it('stops enable-trading signing when the selection changes during signer address lookup', async () => {
     const { request, signMessage } = prepareSignerLookup(ADDRESS_B);
@@ -2082,11 +2269,151 @@ describe('ServiceHyperliquidExchange account guard', () => {
           agentName,
           agentAddress,
         });
-      return { checker, revoke, request, signMessage, wait };
+      return { api, checker, revoke, request, signMessage, wait };
     }
 
     afterEach(() => {
+      jest.useRealTimers();
       jest.restoreAllMocks();
+    });
+
+    function prepareWalletConnectRemoval() {
+      const removal = prepareRemoval('external--60--test');
+      const topic = 'agent-session';
+      const client = Object.assign(new EventEmitter(), {
+        session: { keys: [topic] },
+        core: { expirer: new EventEmitter() },
+      });
+      Object.assign(removal.api, {
+        serviceWalletConnect: {
+          dappSide: { getSharedClient: async () => client },
+        },
+      });
+      removal.api.serviceAccount.getAccount.mockResolvedValue({
+        address: ADDRESS_A,
+        connectionInfo: { walletConnect: { topic } },
+      });
+      return { ...removal, client, topic };
+    }
+
+    it.each(['session_delete', 'expirer_deleted', 'account disconnected'])(
+      'stops signing on %s for the matching WalletConnect session only',
+      async (event) => {
+        const { revoke, signMessage, request, client, topic } =
+          prepareWalletConnectRemoval();
+        const signature = createDeferred<string>();
+        signMessage.mockReturnValueOnce(signature.promise);
+        const result = revoke();
+        await flush();
+        expect(signMessage).toHaveBeenCalledTimes(1);
+        client.emit('session_delete', { topic: 'other' });
+        client.core.expirer.emit('expirer_deleted', { target: 'topic:other' });
+        await flush();
+        expect(client.listenerCount('session_delete')).toBe(1);
+        if (event === 'session_delete') {
+          client.emit(event, { topic });
+        } else if (event === 'expirer_deleted') {
+          client.session.keys = [];
+          client.core.expirer.emit(event, { target: `topic:${topic}` });
+        } else {
+          jotaiDefaultStore.set(
+            externalWalletDisconnectedAccountIdsAtom.atom(),
+            {
+              'external--60--test': true,
+            },
+          );
+          jotaiDefaultStore.set(
+            externalWalletDisconnectedAccountIdsAtom.atom(),
+            {},
+          );
+        }
+        await expect(result).rejects.toThrow(
+          ETranslations.feedback_walletconnect_session_disconnected,
+        );
+        signature.resolve(`0x${'11'.repeat(64)}1b`);
+        await flush();
+        expect(request).not.toHaveBeenCalled();
+        expect(client.listenerCount('session_delete')).toBe(0);
+        expect(client.core.expirer.listenerCount('expirer_deleted')).toBe(0);
+      },
+    );
+
+    it('stops monitoring the wallet once the revocation signature is accepted', async () => {
+      const { revoke, request, client, topic } = prepareWalletConnectRemoval();
+      request.mockReset().mockImplementation(async () => {
+        expect(client.listenerCount('session_delete')).toBe(0);
+        expect(client.core.expirer.listenerCount('expirer_deleted')).toBe(0);
+        client.emit('session_delete', { topic });
+        mockExtraAgents.mockResolvedValue([]);
+        return approvalSuccess;
+      });
+      await expect(revoke()).resolves.toBeUndefined();
+      expect(request).toHaveBeenCalledTimes(1);
+    });
+
+    it('handles a disconnect rejection before the session deletion event', async () => {
+      const { revoke, signMessage, request, client } =
+        prepareWalletConnectRemoval();
+      signMessage.mockRejectedValueOnce({
+        code: 6000,
+        message: 'User disconnected.',
+      });
+      await expect(revoke()).rejects.toThrow(
+        ETranslations.feedback_walletconnect_session_disconnected,
+      );
+      expect(client.listenerCount('session_delete')).toBe(0);
+      expect(request).not.toHaveBeenCalled();
+    });
+
+    it('keeps a wallet rejection distinct from a disconnect', async () => {
+      const { revoke, signMessage, request, client } =
+        prepareWalletConnectRemoval();
+      const rejection = Object.assign(new Error('User rejected'), {
+        code: 4001,
+      });
+      signMessage.mockRejectedValueOnce(rejection);
+      await expect(revoke()).rejects.toBe(rejection);
+      expect(client.listenerCount('session_delete')).toBe(0);
+      expect(request).not.toHaveBeenCalled();
+    });
+
+    it('discards a signature that arrives past the deadline before timers resume', async () => {
+      jest.useFakeTimers();
+      const { revoke, signMessage, request, client } =
+        prepareWalletConnectRemoval();
+      signMessage.mockImplementationOnce(async () => {
+        jest.setSystemTime(Date.now() + 121_000);
+        return `0x${'11'.repeat(64)}1b`;
+      });
+      await expect(revoke()).rejects.toThrow(
+        ETranslations.communication_timeout,
+      );
+      expect(client.listenerCount('session_delete')).toBe(0);
+      expect(request).not.toHaveBeenCalled();
+    });
+
+    it('times out an external revocation, releases the lock and ignores a late signature', async () => {
+      jest.useFakeTimers();
+      const { revoke, signMessage, request } =
+        prepareRemoval('external--60--test');
+      const signature = createDeferred<string>();
+      signMessage.mockReturnValueOnce(signature.promise);
+      const result = revoke();
+      await jest.advanceTimersByTimeAsync(119_999);
+      expect(signMessage).toHaveBeenCalledTimes(1);
+      await Promise.all([
+        expect(result).rejects.toThrow(ETranslations.communication_timeout),
+        jest.advanceTimersByTimeAsync(1),
+      ]);
+      signature.resolve(`0x${'11'.repeat(64)}1b`);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(request).not.toHaveBeenCalled();
+      mockExtraAgents.mockResolvedValue([]);
+      await expect(revoke()).rejects.toThrow(
+        ETranslations.perp_active_agent_changed__msg,
+      );
+      expect(signMessage).toHaveBeenCalledTimes(1);
+      expect(request).not.toHaveBeenCalled();
     });
 
     it.each([hd, 'imported--60--test'])(

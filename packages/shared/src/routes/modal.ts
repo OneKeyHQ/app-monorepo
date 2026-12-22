@@ -122,7 +122,9 @@ export type IModalParamList = {
   [EModalRoutes.ReferFriendsModal]: IModalReferFriendsParamList;
   [EModalRoutes.ScanQrCodeModal]: IScanQrCodeModalParamList;
   [EModalRoutes.SendModal]: IModalSendParamList;
-  [EModalRoutes.SettingModal]: IModalSettingParamList;
+  // The Settings stack also hosts the address book pages.
+  [EModalRoutes.SettingModal]: IModalSettingParamList &
+    IModalAddressBookParamList;
   [EModalRoutes.ShortcutsModal]: IModalShortcutsParamList;
   [EModalRoutes.SignatureConfirmModal]: IModalSignatureConfirmParamList;
   [EModalRoutes.StakingModal]: IModalStakingParamList;

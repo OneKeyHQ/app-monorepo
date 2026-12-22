@@ -17,6 +17,8 @@ export type IStackedBarSegment = {
   /** Network IDs the protocol spans. Tooltip surfaces multi-chain
    * logos when length > 1; transparent in single-chain contexts. */
   networkIds: string[];
+  /** Underlying protocol keys represented by this segment. */
+  protocolKeys: string[];
 };
 
 export function buildStackedBarSegments(
@@ -30,5 +32,6 @@ export function buildStackedBarSegments(
     sliceLabel: s.label,
     netWorth: s.netWorth,
     networkIds: s.networkIds,
+    protocolKeys: s.protocolKeys ?? [s.key],
   }));
 }
