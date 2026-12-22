@@ -25,6 +25,7 @@ import {
   getLocalTimeOffsetSeconds,
 } from '../LightweightChart/utils/localTimeScale';
 import { getChartPriceFormatBase } from '../LightweightChart/utils/priceFormatBase';
+import { overlapsZoneLabel } from '../LightweightChart/utils/referenceLineLabel';
 
 import type {
   IChartZoneLabel,
@@ -294,7 +295,7 @@ type IChartHoverData = {
   time: number;
   // The same point on the chart's own time scale.
   chartTime: number;
-  zoneLabel?: IChartZoneLabel;
+  zoneLabels?: IChartZoneLabel[];
   price: number;
   x: number;
   y: number;
@@ -325,6 +326,7 @@ export function StockPriceLineChart({
   priceScaleMinimumWidth = 0,
   compactPriceAxis,
   onPlotWidthChange,
+  onChartDrawn,
   valueFormatter,
   showCurrentPriceLabel,
   priceScaleFormat,
@@ -364,6 +366,10 @@ export function StockPriceLineChart({
   priceScaleMinimumWidth?: number;
   compactPriceAxis?: boolean;
   onPlotWidthChange?: (width: number) => void;
+  // Native only: the first frame with a line is drawn, with its time. A
+  // handler set after that is told about the next frame, but not one that
+  // replaces another.
+  onChartDrawn?: (drawnAt: number) => void;
   // A pair is denominated in its quote asset on both the axis and the tooltip.
   valueFormatter?: (value: number) => string;
   // Pins the latest price to the price axis on the line's full-strength color,
@@ -502,13 +508,13 @@ export function StockPriceLineChart({
       price,
       x,
       y,
-      zoneLabel,
+      zoneLabels,
     }: {
       time?: number;
       price?: number;
       x?: number;
       y?: number;
-      zoneLabel?: IChartZoneLabel;
+      zoneLabels?: IChartZoneLabel[];
     }) => {
       if (
         clearHoverOnTouchEnd &&
@@ -527,7 +533,7 @@ export function StockPriceLineChart({
         setHoverData({
           time: toUtcTimestampRef.current?.(time) ?? time,
           chartTime: time,
-          zoneLabel,
+          zoneLabels,
           price,
           x,
           y,
@@ -831,17 +837,27 @@ export function StockPriceLineChart({
       chartWidth - tooltipWidth - HOVER_TOOLTIP_EDGE_INSET,
     );
     let top = Math.max(HOVER_TOOLTIP_EDGE_INSET, hoverData.y - rise);
-    const label = hoverData.zoneLabel;
-    if (
-      label &&
-      top < label.bottom + HOVER_TOOLTIP_EDGE_INSET &&
-      top + rise > label.top - HOVER_TOOLTIP_EDGE_INSET
-    ) {
-      const above = label.top - rise - HOVER_TOOLTIP_EDGE_INSET;
+    // Only labels in the card's final column can obstruct the quote.
+    let firstTop = Infinity;
+    let lastBottom = -Infinity;
+    for (const label of hoverData.zoneLabels ?? []) {
+      if (overlapsZoneLabel(clampedLeft, tooltipWidth, label)) {
+        firstTop = Math.min(firstTop, label.top);
+        lastBottom = Math.max(lastBottom, label.bottom);
+      }
+    }
+    const above = firstTop - rise - HOVER_TOOLTIP_EDGE_INSET;
+    const below = lastBottom + HOVER_TOOLTIP_EDGE_INSET;
+    if (top > above && top < below) {
+      const underCursor =
+        clampedLeft <= hoverData.x && hoverData.x <= clampedLeft + tooltipWidth;
       top =
         above >= HOVER_TOOLTIP_EDGE_INSET
           ? above
-          : label.bottom + HOVER_TOOLTIP_EDGE_INSET;
+          : Math.max(
+              below,
+              underCursor ? hoverData.y + HOVER_TOOLTIP_EDGE_INSET : 0,
+            );
     }
     return {
       left: clampedLeft - translateX,
@@ -917,6 +933,7 @@ export function StockPriceLineChart({
           compactPriceAxis && useNativeScrub && hoverLabelShowsPrice
         }
         onPlotWidthChange={onPlotWidthChange}
+        onChartDrawn={onChartDrawn}
         timeScaleRightOffsetPixels={timeScaleRightOffsetPixels}
         priceFormatter={priceFormatter}
         priceTickFormatter={priceTickFormatter}

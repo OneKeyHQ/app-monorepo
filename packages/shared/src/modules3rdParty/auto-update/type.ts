@@ -11,6 +11,10 @@ export interface IDownloadPackageParams {
   sha256?: string;
   sha512?: string;
   signature?: string;
+  diffDownloadUrl?: string;
+  diffFileSize?: number;
+  diffSha256?: string;
+  diffSignature?: string;
   headers?: Record<string, string>;
   targetVersion?: string;
   /** Desktop only: effective only when ONEKEY_ALLOW_SKIP_GPG_VERIFICATION is enabled */
@@ -23,9 +27,14 @@ export type IUpdateDownloadedEvent =
       | 'latestVersion'
       | 'downloadUrl'
       | 'bundleVersion'
+      | 'fileSize'
       | 'sha256'
       | 'sha512'
       | 'signature'
+      | 'diffDownloadUrl'
+      | 'diffFileSize'
+      | 'diffSha256'
+      | 'diffSignature'
     >
   | undefined;
 

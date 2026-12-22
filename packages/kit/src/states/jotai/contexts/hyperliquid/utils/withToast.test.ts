@@ -182,6 +182,44 @@ describe('withToast', () => {
     },
   );
 
+  it.each([EActionType.SET_ACCOUNT_MODE, EActionType.WITHDRAW])(
+    'settles a wallet error once without a second automatic toast for %s',
+    async (actionType) => {
+      jest.useFakeTimers();
+      try {
+        const settle = jest.fn(() => true);
+        jest
+          .mocked(Toast.loading)
+          .mockReturnValueOnce({ close: jest.fn(), settle });
+        const operation = Promise.withResolvers<void>();
+        const error = {
+          code: 117,
+          message: 'Wallet disconnected',
+          autoToast: true,
+        };
+        const result = withToast({
+          actionType,
+          asyncFn: () => operation.promise,
+          args: ['10'],
+        });
+        await jest.advanceTimersByTimeAsync(300);
+        operation.reject(error);
+        await expect(result).rejects.toBe(error);
+        expect(error.autoToast).toBe(false);
+        await jest.advanceTimersByTimeAsync(301);
+        expect(settle).toHaveBeenCalledTimes(1);
+        expect(settle).toHaveBeenCalledWith(
+          'error',
+          { title: error.message },
+          { showAtFront: true },
+        );
+        expect(Toast.error).not.toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
+
   it('settles an order error while the locale lookup is pending', async () => {
     jest.useFakeTimers();
     const locale = Promise.withResolvers<{

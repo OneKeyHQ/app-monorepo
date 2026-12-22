@@ -29,8 +29,24 @@ export type ISwapReviewOpen = Omit<ISwapReviewAnalyticsContext, 'orderId'> & {
   createFrom: string;
   walletType: string;
   supportPreBuild: boolean;
-  needApprove: boolean;
+  // TWAP resolves approval during preparation, after the dialog opens.
+  needApprove?: boolean;
+  visitId?: string;
+  numberOfParts?: number;
+  intervalSeconds?: number;
+  protectionMode?: 'default' | 'percent' | 'rate';
+  protectionRange?:
+    | 'below1'
+    | '1to5'
+    | '5to15'
+    | '15to25'
+    | '25to40'
+    | '40plus';
+  highProtectionConfirmed?: boolean;
+  isAddReceiveAddress?: boolean;
   openDelayMs: number;
+  // Time spent on the optional pre-review tip, included in openDelayMs.
+  tipWaitMs?: number;
 };
 
 export type ISwapReviewReady = ISwapReviewAnalyticsContext &
@@ -38,6 +54,9 @@ export type ISwapReviewReady = ISwapReviewAnalyticsContext &
     status: 'ready' | 'error' | 'fallback';
     supportPreBuild: boolean;
     totalMs: number;
+    needApprove?: boolean;
+    needWrap?: boolean;
+    blockedReason?: 'gasShortfall' | 'preparationFailed';
     failedStage?: ISwapReviewStage;
     message?: string;
   };

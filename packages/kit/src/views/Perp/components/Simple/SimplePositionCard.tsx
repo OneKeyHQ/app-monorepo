@@ -105,7 +105,7 @@ export function SimplePositionCard({
       <YStack gap="$1.5">
         <XStack justifyContent="space-between" alignItems="center" gap="$2">
           <XStack gap="$1.5" alignItems="center" flex={1} minWidth={0}>
-            <SimpleSideLabel positionSize={position.szi} />
+            <SimpleSideLabel positionSize={position.szi} badge />
             <SizableText size="$headingMd" numberOfLines={1} flexShrink={1}>
               {parseDexCoin(position.coin).displayName}
             </SizableText>

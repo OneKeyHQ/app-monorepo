@@ -2,6 +2,7 @@ import type { ESwapTxHistoryStatus, IQuoteTip, ISwapToken } from './types';
 
 // Provider id the swap server uses for CoW Swap TWAP orders.
 export const SWAP_TWAP_PROVIDER = 'TwapCow';
+export const COW_SWAP_PROVIDER_NAME = 'Cow Swap';
 export const COW_VAULT_RELAYER_ADDRESS =
   '0xC92E8bdf79f0507f65a392b0ab4667716BFE0110';
 // Same CREATE2 address on every chain. The EOA approves this contract;
@@ -167,6 +168,8 @@ export interface ISwapTwapOrderState {
   sellToken: string;
   buyToken: string;
   receiver: string;
+  // Whole-order CoW Explorer event ID supplied by `/swap/v1/twap-orders` (OK-70036).
+  cowEventId?: string;
   fromTokenInfo?: ISwapTwapOrderTokenInfo;
   toTokenInfo?: ISwapTwapOrderTokenInfo;
   parts: ISwapTwapOrderPart[];
@@ -192,6 +195,8 @@ export interface ISwapTwapLocalOrder {
   twapSalt: string;
   twapStaticInput: string;
   cowTwapHash?: string;
+  // Whole-order CoW Explorer event ID supplied by `/swap/v1/twap-orders` (OK-70036).
+  cowEventId?: string;
   createTxId: string;
   createdAt: number;
   fromToken: ISwapToken;

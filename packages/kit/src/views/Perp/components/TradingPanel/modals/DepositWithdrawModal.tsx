@@ -1632,6 +1632,7 @@ function DepositWithdrawContent({
         await withdraw({
           tradingUiMode,
           userAccountId: selectedAccount.accountId || '',
+          userAddress: selectedAccount.accountAddress,
           amount,
           destinationId: withdrawDestinationId,
           expectedRoute:

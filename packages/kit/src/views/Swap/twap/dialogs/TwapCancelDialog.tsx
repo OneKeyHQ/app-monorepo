@@ -41,6 +41,7 @@ import type { ISwapStep } from '@onekeyhq/shared/types/swap/types';
 import PreSwapInfoItem from '../../components/PreSwapInfoItem';
 import PreSwapStep from '../../components/PreSwapStep';
 import { SwapProviderMirror } from '../../pages/SwapProviderMirror';
+import { logTwapOrderAction } from '../utils/twapAnalytics';
 import {
   getSafeTwapErrorToastTitle,
   isTwapUserCancelledError,
@@ -192,6 +193,10 @@ function TwapCancelDialogContent({
     if (executing || preparing) return;
     setExecuting(true);
     setStepStatus(ESwapStepStatus.LOADING);
+    const { networkId } = order;
+    logTwapOrderAction({ action: 'cancelConfirm', networkId });
+    let sent = false;
+    let recorded = false;
 
     try {
       const removeTx =
@@ -208,9 +213,16 @@ function TwapCancelDialogContent({
           value: removeTx.value,
         },
       });
+      sent = true;
       await backgroundApiProxy.serviceSwap.markTwapOrderCancelSent({
         orderId: order.id,
         cancelTxId: cancelRes.txid || 'cancelled',
+      });
+      recorded = true;
+      logTwapOrderAction({
+        action: 'cancelResult',
+        networkId,
+        status: cancelRes.txid ? 'submitted' : 'unverified',
       });
       onOrderUpdated?.();
       if (!mountedRef.current) return;
@@ -218,6 +230,14 @@ function TwapCancelDialogContent({
       onSubmitted();
     } catch (err) {
       const cancelledByUser = isTwapUserCancelledError(err);
+      if (!recorded) {
+        const status = cancelledByUser ? 'rejected' : 'failed';
+        logTwapOrderAction({
+          action: 'cancelResult',
+          networkId,
+          status: sent ? 'recordFailed' : status,
+        });
+      }
       if (mountedRef.current) {
         setStepStatus(
           cancelledByUser ? ESwapStepStatus.READY : ESwapStepStatus.FAILED,
@@ -431,5 +451,6 @@ export function showTwapCancelDialog({
       </AccountSelectorProviderMirror>
     ),
   });
+  logTwapOrderAction({ action: 'cancelOpen', networkId: order.networkId });
   return dialog;
 }

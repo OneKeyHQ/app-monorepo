@@ -18,32 +18,51 @@ import { Toast } from '@onekeyhq/components';
 import type { IEncodedTx, IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { IWrappedInfo } from '@onekeyhq/kit-bg/src/vaults/types';
-import { OneKeyServerApiError } from '@onekeyhq/shared/src/errors';
+import {
+  OneKeyLocalError,
+  OneKeyServerApiError,
+} from '@onekeyhq/shared/src/errors';
 import { createSwapReviewSigningFailure } from '@onekeyhq/shared/src/errors/swapReviewQuoteExpired';
 import { withBroadcastTxContext } from '@onekeyhq/shared/src/errors/utils/broadcastTxErrorUtils';
 import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import enMessages from '@onekeyhq/shared/src/locale/json/en_US.json';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import {
   COMPOSABLE_COW_POLLER_ADDRESS,
   type ISwapTwapPreparedPlan,
   SWAP_TWAP_PROVIDER,
 } from '@onekeyhq/shared/types/swap/twapTypes';
-import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
+import {
+  ESwapSource,
+  ESwapTxHistoryStatus,
+  type IQuoteTip,
+} from '@onekeyhq/shared/types/swap/types';
 
 import { showTwapReviewDialog } from './TwapReviewDialog';
 
+let mockDismissReview: () => void;
 jest.mock('@onekeyhq/components', () => {
   const Stack = ({ children }: PropsWithChildren) => <div>{children}</div>;
   return {
     Dialog: {
-      show: ({ renderContent }: { renderContent: ReactElement }) => {
+      show: ({
+        renderContent,
+        onClose,
+      }: {
+        renderContent: ReactElement;
+        onClose: () => void;
+      }) => {
         const { unmount } = render(
           <IntlProvider locale="en" messages={enMessages}>
             <>{renderContent}</>
           </IntlProvider>,
         );
-        return { close: unmount };
+        mockDismissReview = () => {
+          unmount();
+          onClose();
+        };
+        return { close: mockDismissReview };
       },
     },
     // Let clicks through so the test exercises the execution guard as well.
@@ -66,6 +85,7 @@ jest.mock('@onekeyhq/components', () => {
         {children}
       </button>
     ),
+    useMedia: () => ({ md: false }),
     XStack: Stack,
     YStack: Stack,
     SizableText: ({
@@ -85,6 +105,7 @@ jest.mock('@onekeyhq/components', () => {
     Select: ({ onChange }: { onChange: (value: string) => void }) => (
       <select onChange={(event) => onChange(event.target.value)}>
         <option value="1">Normal</option>
+        <option value="0">Slow</option>
         <option value="2">Fast</option>
       </select>
     ),
@@ -108,7 +129,10 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
 }));
 const mockPrepare = jest.fn<Promise<ISwapTwapPreparedPlan>, []>();
 const mockRegister = jest.fn<
-  Promise<{ built: ISwapTwapPreparedPlan['preBuiltCreate'] }>,
+  Promise<{
+    built: ISwapTwapPreparedPlan['preBuiltCreate'];
+    alreadyBroadcastTxId?: string;
+  }>,
   []
 >();
 const mockReceipt = jest.fn<
@@ -232,13 +256,27 @@ const built = {
   orderId: 'order-id',
 };
 
-function openReview({ native = false, accountId = 'hd-1--evm--1' } = {}) {
+function openReview({
+  native = false,
+  accountId = 'hd-1--evm--1',
+  receivingAddress,
+  quoteShowTip,
+  swapSource,
+}: {
+  native?: boolean;
+  accountId?: string;
+  receivingAddress?: string;
+  quoteShowTip?: IQuoteTip;
+  swapSource?: ESwapSource;
+} = {}) {
   showTwapReviewDialog({
     title: 'Review',
     onOrderCreated: mockCreated,
     snapshot: {
+      swapSource,
       accountId,
       userAddress,
+      receivingAddress,
       storeName: EJotaiContextStoreNames.swap,
       fromToken: native ? eth : fromToken,
       toToken,
@@ -247,6 +285,7 @@ function openReview({ native = false, accountId = 'hd-1--evm--1' } = {}) {
       intervalSeconds: 300,
       priceProtectionPercent: 5,
       quote: {
+        quoteShowTip,
         provider: SWAP_TWAP_PROVIDER,
         fromTokenInfo: native ? weth : fromToken,
         shouldWrappedToken: native ? weth : undefined,
@@ -256,18 +295,89 @@ function openReview({ native = false, accountId = 'hd-1--evm--1' } = {}) {
       },
     },
   });
-  return screen.getByRole('button');
+  return screen.getByRole(
+    'button',
+    quoteShowTip ? { name: 'Continue' } : undefined,
+  );
 }
 
 beforeEach(() => {
   jest.clearAllMocks();
 });
 
+it('times the visible tip separately while preparing the review in parallel', async () => {
+  jest.useFakeTimers();
+  const open = jest.spyOn(defaultLogger.swap.swapReview, 'swapReviewOpen');
+  const ready = jest.spyOn(defaultLogger.swap.swapReview, 'swapReviewReady');
+  const close = jest.spyOn(defaultLogger.swap.swapReview, 'swapReviewClose');
+  const swapSource = ESwapSource.TOKEN_DETAIL;
+  try {
+    mockPrepare.mockResolvedValueOnce({
+      effectiveSellToken: fromToken,
+      allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
+      requiredApproveAmount: '10',
+      needsApprove: false,
+      shouldResetApprove: false,
+      preBuiltCreate: built,
+    });
+    const proceed = openReview({
+      quoteShowTip: { title: 'Check price' },
+      swapSource,
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(8000);
+    });
+    expect(mockPrepare).toHaveBeenCalledTimes(1);
+    expect(open).not.toHaveBeenCalled();
+    expect(ready).not.toHaveBeenCalled();
+    fireEvent.click(proceed);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open.mock.calls[0][0]).toMatchObject({
+      swapSource,
+      tipWaitMs: 8000,
+      openDelayMs: 8000,
+    });
+    expect(ready.mock.calls[0][0]).toMatchObject({
+      swapSource,
+      status: 'ready',
+      totalMs: 0,
+    });
+    mockDismissReview();
+    expect(close.mock.calls[0][0]).toMatchObject({ swapSource });
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('leaves a cancelled tip outside the review funnel', () => {
+  const open = jest.spyOn(defaultLogger.swap.swapReview, 'swapReviewOpen');
+  const close = jest.spyOn(defaultLogger.swap.swapReview, 'swapReviewClose');
+  const cancel = jest.spyOn(
+    defaultLogger.swap.valueDropTip,
+    'valueDropTipCancel',
+  );
+  mockPrepare.mockReturnValueOnce(
+    Promise.withResolvers<ISwapTwapPreparedPlan>().promise,
+  );
+  openReview({
+    quoteShowTip: { title: 'Check price', showCancelButton: true },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(open).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
+});
+
 it('suppresses a late build error from a closed review', async () => {
+  const close = jest.spyOn(defaultLogger.swap.swapReview, 'swapReviewClose');
   const stale = Promise.withResolvers<ISwapTwapPreparedPlan>();
   mockPrepare.mockReturnValueOnce(stale.promise);
   openReview();
-  cleanup();
+  mockDismissReview();
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(close).toHaveBeenCalledWith(
+    expect.objectContaining({ closeStage: 'loading', closeReason: 'user' }),
+  );
 
   const error = Object.assign(new Error('Build failed'), { autoToast: true });
   await act(async () => {
@@ -290,6 +400,12 @@ it('keeps an automatically reported build failure blocked without a second toast
 });
 
 it('blocks creation after preparation fails and allows it after a successful reopen', async () => {
+  const ready = jest.spyOn(defaultLogger.swap.swapReview, 'swapReviewReady');
+  const open = jest.spyOn(defaultLogger.swap.swapReview, 'swapReviewOpen');
+  const confirm = jest.spyOn(
+    defaultLogger.swap.swapReview,
+    'swapReviewConfirm',
+  );
   const first = Promise.withResolvers<ISwapTwapPreparedPlan>();
   mockPrepare.mockReturnValueOnce(first.promise).mockResolvedValueOnce({
     effectiveSellToken: fromToken,
@@ -320,7 +436,10 @@ it('blocks creation after preparation fails and allows it after a successful reo
   expect(mockRegister).not.toHaveBeenCalled();
 
   cleanup();
-  const reopened = openReview();
+  const reopened = openReview({
+    swapSource: ESwapSource.WALLET_HOME,
+    receivingAddress: userAddress.replace('f', 'F'),
+  });
   await waitFor(() =>
     expect(reopened.getAttribute('aria-disabled')).toBe('false'),
   );
@@ -328,6 +447,22 @@ it('blocks creation after preparation fails and allows it after a successful reo
     fireEvent.click(reopened);
   });
   expect(mockRegister).toHaveBeenCalledTimes(1);
+  expect(open).toHaveBeenCalledTimes(2);
+  expect(open.mock.calls[1][0].isAddReceiveAddress).toBe(false);
+  expect(open.mock.calls[1][0]).not.toHaveProperty('tipWaitMs');
+  expect(confirm.mock.calls[0][0].swapSource).toBe(ESwapSource.WALLET_HOME);
+  expect(open.mock.calls[0][0]).toMatchObject({
+    swapType: 'TWAP',
+    numberOfParts: 2,
+    intervalSeconds: 300,
+    protectionRange: '5to15',
+  });
+  expect(ready.mock.calls.map(([event]) => event.status)).toEqual([
+    'error',
+    'ready',
+  ]);
+  expect(ready.mock.calls[0][0].blockedReason).toBe('preparationFailed');
+  expect(ready.mock.calls[1][0].needApprove).toBe(false);
 });
 
 describe('native TWAP wrap', () => {
@@ -395,7 +530,103 @@ describe('native TWAP wrap', () => {
     expect(mockCreated).toHaveBeenCalledWith({ createTxId });
   }
 
+  it('records the gas blocker and the first usable fee preset in the same review', async () => {
+    cleanup();
+    const ready = jest
+      .spyOn(defaultLogger.swap.swapReview, 'swapReviewReady')
+      .mockClear();
+    const confirm = jest.spyOn(
+      defaultLogger.swap.swapReview,
+      'swapReviewConfirm',
+    );
+    // Two steps fit in 0.00018 ETH only after switching to the lower fee.
+    const fees = {
+      ...estimate(),
+      gas: [...estimate('0.5').gas, ...estimate('1').gas],
+    };
+    for (let i = 0; i < 2; i += 1) {
+      mockBalance.mockResolvedValueOnce([{ balanceParsed: '1.00018' }]);
+      mockEstimate.mockResolvedValueOnce(fees).mockResolvedValueOnce(fees);
+    }
+    const button = openReview({ native: true });
+    await waitForElementToBeRemoved(() => screen.queryByRole('progressbar'));
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '0' } });
+    await waitForElementToBeRemoved(() => screen.queryByRole('progressbar'));
+    mockReceipt.mockResolvedValue(ESwapTxHistoryStatus.SUCCESS);
+    await submit();
+    const { reviewSessionId } = confirm.mock.calls[0][0];
+    expect(
+      ready.mock.calls.map(([item]) => [
+        item.reviewSessionId,
+        item.status,
+        item.blockedReason,
+      ]),
+    ).toEqual([
+      [reviewSessionId, 'error', 'gasShortfall'],
+      [reviewSessionId, 'ready', undefined],
+    ]);
+    expect(mockCreated).toHaveBeenCalledTimes(1);
+  });
+
+  it('links retries to a single confirmation and records only the persisted submission', async () => {
+    const confirm = jest.spyOn(
+      defaultLogger.swap.swapReview,
+      'swapReviewConfirm',
+    );
+    const close = jest.spyOn(defaultLogger.swap.swapReview, 'swapReviewClose');
+    const report = jest.spyOn(
+      defaultLogger.swap.swapTwap,
+      'swapTwapSubmitResult',
+    );
+    await submit();
+    await finishPendingWrap();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    const { reviewSessionId } = confirm.mock.calls[0][0];
+    expect(report.mock.calls.map(([event]) => event)).toEqual([
+      {
+        reviewSessionId,
+        attempt: 1,
+        status: 'pending',
+        stage: 'wrap',
+        durationMs: expect.any(Number),
+      },
+      {
+        reviewSessionId,
+        attempt: 2,
+        status: 'recorded',
+        stage: 'persist',
+        hasTxId: true,
+        durationMs: expect.any(Number),
+      },
+    ]);
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it('records recovery without sending a second transaction even when reporting throws', async () => {
+    mockRegister.mockResolvedValueOnce({
+      built,
+      alreadyBroadcastTxId: createTxId,
+    });
+    const report = jest
+      .spyOn(defaultLogger.swap.swapTwap, 'swapTwapSubmitResult')
+      .mockImplementationOnce(() => {
+        throw new OneKeyLocalError('telemetry unavailable');
+      });
+    await submit();
+    expect(mockSend).not.toHaveBeenCalled();
+    expect(mockCreated).toHaveBeenCalledWith({ createTxId });
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(report).toHaveBeenCalledWith(
+      expect.objectContaining({ stage: 'persist', status: 'recorded' }),
+    );
+  });
+
   it('starts one wrap for two clicks in the same render', async () => {
+    const report = jest.spyOn(
+      defaultLogger.swap.swapTwap,
+      'swapTwapSubmitResult',
+    );
     const confirm = screen.getByRole('button');
     expect(confirm.getAttribute('aria-disabled')).toBe('false');
     await act(async () => {
@@ -405,6 +636,7 @@ describe('native TWAP wrap', () => {
     });
     expect(mockRegister).toHaveBeenCalledTimes(1);
     expect(sentTransactions()).toMatchObject([wrap]);
+    expect(report).toHaveBeenCalledTimes(1);
   });
 
   it('rechecks the original hash across pending and unavailable receipts before creating', async () => {
@@ -489,26 +721,37 @@ describe('native TWAP wrap', () => {
     },
   );
 
-  it('reconciles the signed hash after an uncertain broadcast error', async () => {
-    mockSend
-      .mockReset()
-      .mockRejectedValueOnce(
-        withBroadcastTxContext(new Error('Network timeout'), {
-          networkId: eth.networkId,
-          txId,
+  it.each(['Network timeout', 'User cancelled'])(
+    'reconciles the signed hash after an uncertain broadcast error (%s)',
+    async (message) => {
+      const report = jest.spyOn(
+        defaultLogger.swap.swapTwap,
+        'swapTwapSubmitResult',
+      );
+      mockSend
+        .mockReset()
+        .mockRejectedValueOnce(
+          withBroadcastTxContext(new Error(message), {
+            networkId: eth.networkId,
+            txId,
+          }),
+        )
+        .mockResolvedValue(createTxId);
+      await submit();
+      await finishPendingWrap();
+      expect(report.mock.calls.map(([item]) => item.status)).toEqual([
+        'pending',
+        'recorded',
+      ]);
+      expect(mockSend).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          preserveBroadcastTxIdOnError: true,
+          isTwapWrap: true,
         }),
-      )
-      .mockResolvedValue(createTxId);
-    await submit();
-    await finishPendingWrap();
-    expect(mockSend).toHaveBeenNthCalledWith(
-      1,
-      expect.objectContaining({
-        preserveBroadcastTxIdOnError: true,
-        isTwapWrap: true,
-      }),
-    );
-  });
+      );
+    },
+  );
 
   it.each(['Retry', 'Create TWAP order'])(
     'lets %s sign again after an internal device fails before broadcast',
@@ -546,6 +789,10 @@ describe('native TWAP wrap', () => {
 
   it('blocks another external deposit on a lost response but permits a rejected signature to retry', async () => {
     cleanup();
+    const report = jest.spyOn(
+      defaultLogger.swap.swapTwap,
+      'swapTwapSubmitResult',
+    );
     openReview({ native: true, accountId: `external--60--${userAddress}` });
     await waitForElementToBeRemoved(() => screen.queryByRole('progressbar'));
     mockSend
@@ -562,12 +809,24 @@ describe('native TWAP wrap', () => {
     });
     expect(mockSend).toHaveBeenCalledTimes(2);
     expect(mockCreated).not.toHaveBeenCalled();
+    expect(report.mock.calls.map(([item]) => item.status)).toEqual([
+      'rejected',
+      'failed',
+    ]);
   });
 
   it('does not treat cancellation text in a lost internal response as proof of no submission', async () => {
+    const report = jest.spyOn(
+      defaultLogger.swap.swapTwap,
+      'swapTwapSubmitResult',
+    );
     mockSend.mockReset().mockRejectedValueOnce(new Error('User cancelled'));
     await submit();
     await submit();
+    expect(report.mock.calls.map(([item]) => item.status)).toEqual([
+      'pending',
+      'pending',
+    ]);
     expect(sentTransactions()).toMatchObject([wrap]);
     expect(mockAttempt).toHaveBeenCalled();
   });
