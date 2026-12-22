@@ -61,7 +61,6 @@ import {
 import { resolveTradingViewNativeIndicatorQuickBarState } from '../TradingViewChartControls/indicatorSelector/nativeIndicatorQuickBarState';
 import { TradingViewNativeIntervalDropdown } from '../TradingViewChartControls/intervalSelector/NativeIntervalDropdown';
 import { TradingViewChartLoadingMask } from '../TradingViewChartLoadingMask';
-import { useChartDrawnHandler } from '../utils/useChartDrawnHandler';
 
 import {
   TRADING_VIEW_NATIVE_COMPACT_PRICE_AXIS_TICK_COUNT,
@@ -1623,14 +1622,16 @@ const TradingViewNativeContent = memo(
       () => setChartAvailability({ key: chartSessionKey, unavailable: true }),
       [chartSessionKey],
     );
-    const handleChartDrawn = useChartDrawnHandler((drawnAt) => {
-      if (!isChartUnavailable) {
+    // The frame's report can wait for a busy JS thread, so it carries the flag
+    // of the render that drew it.
+    const handleChartDrawn = useCallback(
+      (drawnAt: number) =>
         onChartShown?.({
           isKeptData: isShowingRecentChartData,
           shownAt: drawnAt,
-        });
-      }
-    });
+        }),
+      [isShowingRecentChartData, onChartShown],
+    );
     const chartRuntimeRef = useMemo<ITradingViewNativeChartProps['runtimeRef']>(
       () => ({ current: null }),
       // Native interval changes reset the viewport without remounting the canvas.

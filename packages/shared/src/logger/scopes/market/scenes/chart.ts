@@ -7,7 +7,8 @@ export class MarketChartScene extends BaseScene {
   @LogToLocal({ level: 'info' })
   public detailChartShown(params: {
     chart: 'candles' | 'line';
-    // From the tap on the token to the first frame with its chart.
+    // From the JS handler of the tap on the token to the first frame with its
+    // chart. A wait for a busy JS thread before that handler is not included.
     durationMs: number;
     // The first time this session that the token shows this chart.
     isFirstOpen: boolean;

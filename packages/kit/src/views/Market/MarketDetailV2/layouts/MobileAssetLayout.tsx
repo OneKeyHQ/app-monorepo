@@ -98,7 +98,6 @@ import { useStockPriceSource } from '../hooks/useStockPriceSource';
 import { useMarketTradingViewParams } from '../hooks/useTokenDetail';
 import { useTradingViewSubIndicatorCount } from '../hooks/useTradingViewSubIndicatorCount';
 import { getMarketDetailTradingViewNativeSource } from '../utils/getMarketDetailTradingViewNativeSource';
-import { finishMarketDetailChartOpen } from '../utils/marketDetailChartOpenTiming';
 import {
   resolveMarketDetailFooterMode,
   resolveMarketMobileDetailKind,
@@ -131,6 +130,7 @@ import {
 import type { IMarketDetailResponsiveLayoutProps } from './MarketDetailResponsiveLayout.types';
 import type { SwapPanel } from '../components/SwapPanel/SwapPanel';
 import type { SwapPanelWrap } from '../components/SwapPanel/SwapPanelWrap';
+import type { IMarketDetailShownChart } from '../utils/marketDetailChartOpenTiming';
 
 type ISwapPanelProps = ComponentProps<typeof SwapPanel>;
 type ISwapPanelWrapProps = ComponentProps<typeof SwapPanelWrap>;
@@ -367,6 +367,7 @@ export interface IMobileLayoutProps {
   isChartFullscreen: boolean;
   isTradingViewNative: boolean;
   onChartFullscreenChange: (isFullscreen: boolean) => void;
+  onChartShown?: (chart: IMarketDetailShownChart) => void;
   onChartSwitch: () => void;
   isNative?: boolean;
   networkId?: string;
@@ -388,6 +389,7 @@ export function MobileLayout({
   isChartFullscreen,
   isTradingViewNative: preferredIsTradingViewNative,
   onChartFullscreenChange,
+  onChartShown,
   onChartSwitch,
   isNative: routeIsNative = false,
   networkId: routeNetworkId = '',
@@ -487,13 +489,8 @@ export function MobileLayout({
   });
   const handleChartShown = useCallback(
     (chart: { isKeptData: boolean; shownAt: number }) =>
-      finishMarketDetailChartOpen({
-        ...chart,
-        chart: isSimpleChart ? 'line' : 'candles',
-        networkId,
-        tokenAddress,
-      }),
-    [isSimpleChart, networkId, tokenAddress],
+      onChartShown?.({ ...chart, chart: isSimpleChart ? 'line' : 'candles' }),
+    [isSimpleChart, onChartShown],
   );
   const marketTradingViewParams = useMarketTradingViewParams({
     tokenAddress,

@@ -87,6 +87,17 @@ it.each([
   });
 });
 
+it('matches an EVM address in another case, and no other address', async () => {
+  mockFetch.mockResolvedValue(response(1));
+  const evmRequest = { ...request, networkId: 'evm--1', tokenAddress: '0xAbC' };
+  sendMarketKLineRequestEarly(evmRequest);
+  await fetchMarketTokenKLine({ ...evmRequest, tokenAddress: '0xabc' });
+  expect(mockFetch).toHaveBeenCalledTimes(1);
+  sendMarketKLineRequestEarly(request);
+  await fetchMarketTokenKLine({ ...request, tokenAddress: 'tokena' });
+  expect(mockFetch).toHaveBeenCalledTimes(3);
+});
+
 it('answers a range that starts at 0 for the longest interval', async () => {
   mockFetch.mockResolvedValue(response(1));
   sendMarketKLineRequestEarly({ ...request, interval: '1M', timeFrom: 0 });

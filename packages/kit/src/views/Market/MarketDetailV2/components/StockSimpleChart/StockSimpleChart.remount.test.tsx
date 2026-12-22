@@ -187,9 +187,14 @@ it('reports the frame its line was drawn in, and whether an earlier open loaded 
   first.unmount();
 
   now += 61_000;
-  mockFetchPoints.mockReturnValueOnce(deferred<IMarketTokenChart>().promise);
+  const refresh = deferred<IMarketTokenChart>();
+  mockFetchPoints.mockReturnValueOnce(refresh.promise);
   render(chart);
-  mockOnChartDrawn?.(1300);
+  const onKeptChartDrawn = mockOnChartDrawn;
+  // The refresh can arrive before the report of the kept line's frame.
+  await act(async () => refresh.resolve(points));
+  await waitFor(() => expect(mockOnChartDrawn).not.toBe(onKeptChartDrawn));
+  onKeptChartDrawn?.(1300);
   expect(onChartShown).toHaveBeenLastCalledWith({
     isKeptData: true,
     shownAt: 1300,

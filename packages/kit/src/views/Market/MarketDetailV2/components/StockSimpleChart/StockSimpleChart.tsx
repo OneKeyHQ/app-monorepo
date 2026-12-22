@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -12,7 +12,6 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import { StockPriceLineChart } from '@onekeyhq/kit/src/components/StockPriceLineChart';
-import { useChartDrawnHandler } from '@onekeyhq/kit/src/components/TradingView/utils/useChartDrawnHandler';
 import { useIsMounted } from '@onekeyhq/kit/src/hooks/useIsMounted';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import type { IMarketPriceSource } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -820,11 +819,12 @@ export function StockSimpleChartContent({
     onRangeChange?.(active ? rangeChange : undefined);
   }, [active, onRangeChange, rangeChange]);
   const [mountedAt] = useState(() => Date.now());
-  const handleChartDrawn = useChartDrawnHandler((drawnAt) =>
-    onChartShown?.({
-      isKeptData: seriesLoadedAt !== undefined && seriesLoadedAt < mountedAt,
-      shownAt: drawnAt,
-    }),
+  const isKeptData = seriesLoadedAt !== undefined && seriesLoadedAt < mountedAt;
+  // The frame's report can wait for a busy JS thread, so it carries the flag of
+  // the render that drew it.
+  const handleChartDrawn = useCallback(
+    (drawnAt: number) => onChartShown?.({ isKeptData, shownAt: drawnAt }),
+    [isKeptData, onChartShown],
   );
   // Unmounting (Pro mode, leaving the page) hands the header back to 24h.
   useEffect(() => () => reportRangeChange(undefined), [reportRangeChange]);

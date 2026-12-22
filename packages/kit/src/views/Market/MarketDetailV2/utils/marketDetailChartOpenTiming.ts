@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { getTradingViewNativeMarketTokenKey } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/getTradingViewNativeSource';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -6,10 +6,22 @@ import { LRUCache } from '@onekeyhq/shared/src/utils/cacheUtils';
 
 type IMarketDetailChartToken = { networkId: string; tokenAddress: string };
 
+export type IMarketDetailShownChart = {
+  chart: 'candles' | 'line';
+  isKeptData: boolean;
+  shownAt: number;
+};
+
 // The last token the user tapped, until its chart is on screen or the user
 // leaves it or picks another chart.
 let pendingOpen:
-  | { isRequestedEarly: boolean; openedAt: number; tokenKey: string }
+  | {
+      isRequestedEarly: boolean;
+      openedAt: number;
+      // The page the tap opened, once it has the focus.
+      page?: object;
+      tokenKey: string;
+    }
   | undefined;
 const shownCharts = new LRUCache<string, true>({ max: 200 });
 
@@ -25,61 +37,64 @@ export function startMarketDetailChartOpen({
   };
 }
 
-export function finishMarketDetailChartOpen({
-  chart,
-  isKeptData,
-  shownAt,
-  ...token
-}: IMarketDetailChartToken & {
-  chart: 'candles' | 'line';
-  isKeptData: boolean;
-  shownAt: number;
-}) {
-  const tokenKey = getTradingViewNativeMarketTokenKey(token);
-  if (pendingOpen?.tokenKey !== tokenKey) {
-    return;
-  }
-  const { isRequestedEarly, openedAt } = pendingOpen;
-  pendingOpen = undefined;
-  const chartKey = `${chart}:${tokenKey}`;
-  const isFirstOpen = !shownCharts.has(chartKey);
-  shownCharts.set(chartKey, true);
-  defaultLogger.market.chart.detailChartShown({
-    chart,
-    durationMs: shownAt - openedAt,
-    isFirstOpen,
-    isKeptData,
-    isRequestedEarly,
-  });
-}
-
 /** The chart this open was timed for will not be the next one on screen. */
 export function abandonMarketDetailChartOpen() {
   pendingOpen = undefined;
 }
 
-/** For the detail page: leaving it before its chart shows ends the timing. */
+/**
+ * For the detail page: takes over the timing of the tap that opened it, until
+ * the user leaves. Returns the handler for the page's chart, which by then can
+ * be that of the token's asset.
+ */
 export function useMarketDetailChartOpenVisit({
   isFocused,
   networkId,
   tokenAddress,
 }: IMarketDetailChartToken & { isFocused: boolean }) {
-  const tokenKeyRef = useRef('');
-  tokenKeyRef.current = getTradingViewNativeMarketTokenKey({
+  const tokenKey = getTradingViewNativeMarketTokenKey({
     networkId,
     tokenAddress,
   });
+  const [page] = useState(() => ({}));
   useEffect(() => {
-    if (!isFocused) {
+    const open = pendingOpen;
+    if (!isFocused || !open || open.page) {
       return undefined;
     }
+    if (open.tokenKey !== tokenKey) {
+      abandonMarketDetailChartOpen();
+      return undefined;
+    }
+    open.page = page;
     return () => {
-      // A page that another token's page replaces leaves after that tap.
-      if (pendingOpen?.tokenKey === tokenKeyRef.current) {
+      // A newer tap can already have replaced it, on the same token too.
+      if (pendingOpen === open) {
         abandonMarketDetailChartOpen();
       }
     };
-  }, [isFocused]);
+  }, [isFocused, page, tokenKey]);
+
+  return useCallback(
+    ({ chart, isKeptData, shownAt }: IMarketDetailShownChart) => {
+      if (pendingOpen?.page !== page) {
+        return;
+      }
+      const { isRequestedEarly, openedAt, tokenKey: openKey } = pendingOpen;
+      pendingOpen = undefined;
+      const chartKey = `${chart}:${openKey}`;
+      const isFirstOpen = !shownCharts.has(chartKey);
+      shownCharts.set(chartKey, true);
+      defaultLogger.market.chart.detailChartShown({
+        chart,
+        durationMs: shownAt - openedAt,
+        isFirstOpen,
+        isKeptData,
+        isRequestedEarly,
+      });
+    },
+    [page],
+  );
 }
 
 export function clearMarketDetailChartOpenTiming() {

@@ -365,7 +365,8 @@ export function StockPriceLineChart({
   priceScaleMinimumWidth?: number;
   compactPriceAxis?: boolean;
   onPlotWidthChange?: (width: number) => void;
-  // Native only: the first frame with a line is drawn, with its time.
+  // Native only: the first frame with a line is drawn, with its time. A new
+  // handler is told about the next frame.
   onChartDrawn?: (drawnAt: number) => void;
   // A pair is denominated in its quote asset on both the axis and the tooltip.
   valueFormatter?: (value: number) => string;

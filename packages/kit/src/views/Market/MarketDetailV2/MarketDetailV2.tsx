@@ -307,7 +307,7 @@ function MarketDetail({
   const networkId = selectedTokenVariant?.networkId ?? routeNetworkId;
   const isNativeBoolean = routeIsNative;
   const disableTrade = params.disableTrade;
-  useMarketDetailChartOpenVisit({
+  const handleChartShown = useMarketDetailChartOpenVisit({
     isFocused: isVisitFocused,
     networkId: routeNetworkId,
     tokenAddress: routeTokenAddress,
@@ -648,6 +648,7 @@ function MarketDetail({
               isTradingViewNative={isTradingViewNative}
               onChartSwitch={onChartSwitch}
               onChartFullscreenChange={onChartFullscreenChange}
+              onChartShown={handleChartShown}
               isNative={isNativeBoolean}
               networkId={networkId}
               tokenAddress={tokenAddress}

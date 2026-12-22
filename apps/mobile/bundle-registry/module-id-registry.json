@@ -24124,7 +24124,6 @@
     "packages/kit/src/components/TradingView/utils/tradingViewLocaleMap.ts": 16622,
     "packages/kit/src/components/TradingView/utils/tradingViewTimezone.ts": 20818,
     "packages/kit/src/components/TradingView/utils/tradingViewUrl.ts": 14166,
-    "packages/kit/src/components/TradingView/utils/useChartDrawnHandler.ts": 23342,
     "packages/kit/src/components/TutorialsList/TutorialsList.tsx": 15527,
     "packages/kit/src/components/TutorialsList/index.tsx": 5581,
     "packages/kit/src/components/TxAction/TxActionCommon.tsx": 13054,

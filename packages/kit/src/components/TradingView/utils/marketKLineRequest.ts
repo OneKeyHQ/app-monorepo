@@ -3,6 +3,8 @@ import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes'
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import type { IMarketTokenKLineResponse } from '@onekeyhq/shared/types/marketV2';
 
+import { getTradingViewNativeMarketTokenKey } from '../TradingViewNative/data/getTradingViewNativeSource';
+
 export interface IMarketKLineRequest {
   interval: string;
   networkId: string;
@@ -30,8 +32,8 @@ function canAnswerMarketKLineRequest(
 ) {
   const age = request.timeTo - early.timeTo;
   return (
-    early.tokenAddress === request.tokenAddress &&
-    early.networkId === request.networkId &&
+    getTradingViewNativeMarketTokenKey(early) ===
+      getTradingViewNativeMarketTokenKey(request) &&
     early.interval === request.interval &&
     age >= 0 &&
     age <= EARLY_REQUEST_MAX_AGE_SECONDS &&

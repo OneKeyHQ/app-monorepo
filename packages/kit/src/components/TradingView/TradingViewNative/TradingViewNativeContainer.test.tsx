@@ -2057,7 +2057,7 @@ describe('TradingViewNativeContainer', () => {
     const getChartProps = () =>
       mockTradingViewNativeChart.mock.lastCall?.[0] as Pick<
         ITradingViewNativeChartProps,
-        'onChartDrawn' | 'onChartUnavailable'
+        'onChartDrawn'
       >;
     // The loading state covers what the chart draws.
     mockDataState = { status: 'loading' };
@@ -2078,16 +2078,15 @@ describe('TradingViewNativeContainer', () => {
     mockPoints = [{ ...mockPoints[0], c: 101 }];
     rerender(renderChart(handleChartShown));
     expect(getChartProps().onChartDrawn).toBe(onChartDrawn);
-
-    // A chart that failed to draw shows a text in its place.
-    act(() => getChartProps().onChartUnavailable?.());
-    onChartDrawn?.(1300);
-    expect(handleChartShown).toHaveBeenCalledTimes(1);
     unmount();
 
     mockIsShowingRecentChartData = true;
     const kept = render(renderChart(handleChartShown));
-    getChartProps().onChartDrawn?.(1400);
+    const { onChartDrawn: onKeptChartDrawn } = getChartProps();
+    // The refresh can arrive before the report of the kept candles' frame.
+    mockIsShowingRecentChartData = false;
+    kept.rerender(renderChart(handleChartShown));
+    onKeptChartDrawn?.(1400);
     expect(handleChartShown).toHaveBeenLastCalledWith({
       isKeptData: true,
       shownAt: 1400,
