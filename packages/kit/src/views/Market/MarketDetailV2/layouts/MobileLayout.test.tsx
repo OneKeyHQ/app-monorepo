@@ -12,6 +12,7 @@ import { MobileLayout } from './MobileLayout';
 let mockStockDetail: { marketStatus: { isOpen: boolean } } | undefined;
 let mockStockDetailError = false;
 let mockIsStockRoute = true;
+let mockTokenAddress = '0xaapl';
 let mockCurrencyId = 'usd';
 let mockTabSceneWindow = { width: 402, height: 874 };
 let mockSafeAreaInsets = { top: 0, bottom: 0 };
@@ -257,7 +258,7 @@ jest.mock('../hooks/StockDetailContext', () => {
 jest.mock('../hooks/useMarketDetailDisplayData', () => ({
   useMarketDetailDisplayData: () => ({
     networkId: 'evm--1',
-    tokenAddress: '0xaapl',
+    tokenAddress: mockTokenAddress,
   }),
 }));
 jest.mock('../hooks/useMarketKlineLivePrice', () => ({
@@ -295,10 +296,10 @@ jest.mock('./MobileSimpleChart', () => {
   };
 });
 
-const renderLayout = () => (
+const renderLayout = (isChartFullscreen = false) => (
   <MobileLayout
     disableTrade
-    isChartFullscreen={false}
+    isChartFullscreen={isChartFullscreen}
     isTradingViewNative={mockPreferNative}
     onChartFullscreenChange={jest.fn()}
     onChartSwitch={jest.fn()}
@@ -515,6 +516,112 @@ it('refreshes Android viewport height when safe-area insets or orientation chang
     view.unmount();
   } finally {
     mockIsStockRoute = true;
+    mockTabSceneWindow = { width: 402, height: 874 };
+    mockSafeAreaInsets = { top: 0, bottom: 0 };
+    isNative.restore();
+    isNativeIOS.restore();
+    isNativeAndroid.restore();
+  }
+});
+
+it('keeps the measured portrait viewport during regular iPhone fullscreen rotation', () => {
+  const isNative = jest.replaceProperty(platformEnv, 'isNative', true);
+  const isNativeIOS = jest.replaceProperty(platformEnv, 'isNativeIOS', true);
+  const isNativeAndroid = jest.replaceProperty(
+    platformEnv,
+    'isNativeAndroid',
+    false,
+  );
+  jest.clearAllMocks();
+  mockIsStockRoute = false;
+  mockTokenAddress = '0xiphone-fullscreen';
+  mockChartMode = 'pro';
+  mockPreferNative = true;
+  mockTabSceneWindow = { width: 393, height: 852 };
+  mockSafeAreaInsets = { top: 59, bottom: 34 };
+  mockPageViewportLayout = undefined;
+  try {
+    const view = render(renderLayout(false));
+    act(() => {
+      mockPageViewportLayout?.({
+        nativeEvent: { layout: { width: 393, height: 680 } },
+      });
+    });
+    const portraitChartHeight =
+      view.container
+        .querySelector('[data-stack-height]')
+        ?.getAttribute('data-stack-height') ?? undefined;
+    expect(portraitChartHeight).toBeTruthy();
+
+    // Entering fullscreen rotates the iPhone window to landscape; keep the
+    // measured portrait height instead of shrinking the inline chart.
+    mockTabSceneWindow = { width: 852, height: 393 };
+    mockSafeAreaInsets = { top: 0, bottom: 21 };
+    view.rerender(renderLayout(true));
+    expect(
+      view.container
+        .querySelector('[data-stack-height]')
+        ?.getAttribute('data-stack-height'),
+    ).toBe(portraitChartHeight);
+
+    view.unmount();
+  } finally {
+    mockIsStockRoute = true;
+    mockTokenAddress = '0xaapl';
+    mockTabSceneWindow = { width: 402, height: 874 };
+    mockSafeAreaInsets = { top: 0, bottom: 0 };
+    isNative.restore();
+    isNativeIOS.restore();
+    isNativeAndroid.restore();
+  }
+});
+
+it('isolates cached header heights per token identity', () => {
+  const isNative = jest.replaceProperty(platformEnv, 'isNative', true);
+  const isNativeIOS = jest.replaceProperty(platformEnv, 'isNativeIOS', false);
+  const isNativeAndroid = jest.replaceProperty(
+    platformEnv,
+    'isNativeAndroid',
+    true,
+  );
+  jest.clearAllMocks();
+  mockIsStockRoute = false;
+  mockChartMode = 'simple';
+  mockPreferNative = true;
+  mockCurrencyId = 'usd';
+  mockTabSceneWindow = { width: 412, height: 915 };
+  mockSafeAreaInsets = { top: 24, bottom: 16 };
+  mockHeaderLayout = undefined;
+  try {
+    mockTokenAddress = '0xtagged';
+    const taggedView = render(renderLayout());
+    const baselineEstimate =
+      mockMobileInformationTabs.mock.calls.at(-1)?.[0].initialHeaderHeight;
+    act(() => {
+      mockHeaderLayout?.({
+        nativeEvent: { layout: { width: 412, height: 524 } },
+      });
+    });
+    taggedView.unmount();
+
+    mockMobileInformationTabs.mockClear();
+    mockTokenAddress = '0xuntagged';
+    const untaggedView = render(renderLayout());
+    expect(mockMobileInformationTabs).toHaveBeenLastCalledWith({
+      initialHeaderHeight: baselineEstimate,
+    });
+    untaggedView.unmount();
+
+    mockMobileInformationTabs.mockClear();
+    mockTokenAddress = '0xtagged';
+    const taggedRemount = render(renderLayout());
+    expect(mockMobileInformationTabs).toHaveBeenLastCalledWith({
+      initialHeaderHeight: 524,
+    });
+    taggedRemount.unmount();
+  } finally {
+    mockIsStockRoute = true;
+    mockTokenAddress = '0xaapl';
     mockTabSceneWindow = { width: 402, height: 874 };
     mockSafeAreaInsets = { top: 0, bottom: 0 };
     isNative.restore();

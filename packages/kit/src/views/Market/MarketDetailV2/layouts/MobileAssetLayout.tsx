@@ -212,6 +212,17 @@ const swapPanelFooterLoadingFallback = platformEnv.isNative ? (
 // without hiding the pager or jumping after the first layout pass.
 const measuredPageViewportHeights = new Map<string, number>();
 const measuredHeaderHeights = new Map<string, number>();
+const MAX_MEASURED_HEADER_HEIGHT_ENTRIES = 64;
+
+function rememberMeasuredHeaderHeight(key: string, height: number) {
+  measuredHeaderHeights.delete(key);
+  measuredHeaderHeights.set(key, height);
+  while (measuredHeaderHeights.size > MAX_MEASURED_HEADER_HEIGHT_ENTRIES) {
+    const oldestKey = measuredHeaderHeights.keys().next().value;
+    if (oldestKey === undefined) break;
+    measuredHeaderHeights.delete(oldestKey);
+  }
+}
 
 function getPageViewportCacheKey({
   windowWidth,
@@ -243,12 +254,14 @@ function getPageViewportCacheKey({
 
 function getHeaderHeightCacheKey({
   pageViewportCacheKey,
+  tokenKey,
   detailKind,
   hasConvertedPriceRow,
   isSimpleChart,
   chartSubIndicatorCount,
 }: {
   pageViewportCacheKey: string;
+  tokenKey: string;
   detailKind: string;
   hasConvertedPriceRow: boolean;
   isSimpleChart: boolean;
@@ -256,6 +269,7 @@ function getHeaderHeightCacheKey({
 }) {
   return [
     pageViewportCacheKey,
+    tokenKey,
     detailKind,
     hasConvertedPriceRow ? 'converted' : 'usd',
     isSimpleChart ? 'simple' : `pro:${chartSubIndicatorCount}`,
@@ -710,13 +724,24 @@ export function MobileLayout({
       ? (measuredPageViewportHeights.get(pageViewportCacheKey) ?? 0)
       : 0,
   }));
+  // Only the fullscreen chart leaves portrait on regular iPhones. Foldable
+  // iPhones rotate the whole app, so landscape is a real page layout there.
+  const preservesPortraitLayout =
+    platformEnv.isNativeIOS &&
+    !platformEnv.isNativeIOSPad &&
+    !isFoldableIPhone();
+  const preserveInlineViewport =
+    preservesPortraitLayout &&
+    (isChartFullscreen || windowWidth > windowHeight);
   const cachedPageViewportHeight = platformEnv.isNative
     ? (measuredPageViewportHeights.get(pageViewportCacheKey) ?? 0)
     : 0;
-  const pageViewportHeight =
-    measuredViewport.key === pageViewportCacheKey
-      ? measuredViewport.height
-      : cachedPageViewportHeight;
+  let pageViewportHeight = cachedPageViewportHeight;
+  if (preserveInlineViewport && measuredViewport.height > 0) {
+    pageViewportHeight = measuredViewport.height;
+  } else if (measuredViewport.key === pageViewportCacheKey) {
+    pageViewportHeight = measuredViewport.height;
+  }
 
   // Skip top inset for iOS modal pages, as modal has its own safe area handling
   const isIOSModalPage = platformEnv.isNativeIOS && isModalPage;
@@ -798,16 +823,6 @@ export function MobileLayout({
     : tradingViewSubIndicatorCount;
   const isTradingViewScrollLocked =
     isTradingViewIndicatorsDialogOpen || isTradingViewInteractionOverlayOpen;
-
-  // Only the fullscreen chart leaves portrait on regular iPhones. Foldable
-  // iPhones rotate the whole app, so landscape is a real page layout there.
-  const preservesPortraitLayout =
-    platformEnv.isNativeIOS &&
-    !platformEnv.isNativeIOSPad &&
-    !isFoldableIPhone();
-  const preserveInlineViewport =
-    preservesPortraitLayout &&
-    (isChartFullscreen || windowWidth > windowHeight);
 
   const handleContainerLayout = useCallback(
     (event: { nativeEvent: { layout: { height: number; width: number } } }) => {
@@ -977,8 +992,13 @@ export function MobileLayout({
   const hasConvertedPriceRow = Boolean(
     platformEnv.isNative && detailKind !== 'stock' && currencyInfo.id !== 'usd',
   );
+  const headerTokenKey =
+    detailKind === 'stock'
+      ? `stock:${stockId ?? ''}`
+      : `${networkId}:${tokenAddress}:${isNative ? 'native' : 'token'}`;
   const headerHeightCacheKey = getHeaderHeightCacheKey({
     pageViewportCacheKey,
+    tokenKey: headerTokenKey,
     detailKind,
     hasConvertedPriceRow,
     isSimpleChart,
@@ -989,6 +1009,7 @@ export function MobileLayout({
     (event: { nativeEvent: { layout: { height: number; width: number } } }) => {
       if (
         !platformEnv.isNative ||
+        Boolean(pendingMarketAsset) ||
         isChartFullscreen ||
         (preservesAndroidTabHeight && Keyboard.isVisible()) ||
         preserveInlineViewport ||
@@ -1004,12 +1025,13 @@ export function MobileLayout({
       }
       const nextHeight = Math.ceil(event.nativeEvent.layout.height);
       if (nextHeight > 0) {
-        measuredHeaderHeights.set(headerHeightCacheKey, nextHeight);
+        rememberMeasuredHeaderHeight(headerHeightCacheKey, nextHeight);
       }
     },
     [
       headerHeightCacheKey,
       isChartFullscreen,
+      pendingMarketAsset,
       preserveInlineViewport,
       preservesAndroidTabHeight,
       preservesPortraitLayout,
