@@ -4588,9 +4588,12 @@ class ServicePrimeCloudSync extends ServiceBase {
           }
         : undefined;
       if (remainingFlags) {
+        const prunedIds = prunedOk
+          ? new Set(staleEntries.map(([id]) => id))
+          : undefined;
         for (const [id, v] of entries) {
-          const row =
-            v === 'needsUpdate' ? remainingAccountById.get(id) : undefined;
+          if (v !== 'needsUpdate' || prunedIds?.has(id)) continue;
+          const row = remainingAccountById.get(id);
           if (!row) continue;
           if (row.localSceneUpdated) remainingFlags.sceneUpdated += 1;
           if (row.pendingPublicAccountDeletionAt)
