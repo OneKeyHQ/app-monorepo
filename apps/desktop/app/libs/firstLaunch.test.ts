@@ -5,7 +5,8 @@ import path from 'node:path';
 import { app } from 'electron';
 
 import {
-  DESKTOP_FIRST_LAUNCH_MARKER_FILE,
+  DESKTOP_FIRST_LAUNCH_DIR,
+  DESKTOP_FIRST_LAUNCH_FILE,
   evaluateDesktopFirstLaunch,
   initDesktopFirstLaunch,
   isDesktopFirstLaunch,
@@ -28,6 +29,14 @@ describe('Desktop firstLaunch', () => {
     return dir;
   }
 
+  function markerPathFor(userDataDir: string): string {
+    return path.join(
+      userDataDir,
+      DESKTOP_FIRST_LAUNCH_DIR,
+      DESKTOP_FIRST_LAUNCH_FILE,
+    );
+  }
+
   beforeEach(() => {
     resetDesktopFirstLaunchForTest();
   });
@@ -39,28 +48,28 @@ describe('Desktop firstLaunch', () => {
     }
   });
 
-  it('returns true once for a clean userData dir and false on subsequent launches (marker survives resets)', () => {
+  it('returns true once for a fresh install regardless of unrelated OS/Electron files, then false on subsequent launches', () => {
     const userDataDir = createTempDir();
     fs.writeFileSync(path.join(userDataDir, '.DS_Store'), '');
     fs.mkdirSync(path.join(userDataDir, 'Crashpad'));
+    fs.mkdirSync(path.join(userDataDir, 'DawnCache'));
 
     expect(evaluateDesktopFirstLaunch({ userDataDir })).toBe(true);
-    const markerPath = path.join(userDataDir, DESKTOP_FIRST_LAUNCH_MARKER_FILE);
-    expect(fs.existsSync(markerPath)).toBe(true);
-    expect(fs.readFileSync(markerPath, 'utf8')).toBe('');
+    const markerPath = markerPathFor(userDataDir);
+    expect(fs.readFileSync(markerPath, 'utf8')).toBe('1');
 
-    // Subsequent launch (or restart after Reset App, which never removes the marker)
+    // Subsequent launch (and post-Reset launches, since Reset never deletes the marker)
     expect(evaluateDesktopFirstLaunch({ userDataDir })).toBe(false);
   });
 
-  it('returns false for existing installations or pre-feature Reset App userData and writes the marker', () => {
-    const userDataDir = createTempDir();
-    fs.writeFileSync(path.join(userDataDir, 'OneKey.json'), '{}');
+  it('returns false when OneKey legacy storage exists (upgrade or pre-feature Reset App) and persists the marker', () => {
+    for (const marker of ['OneKey.json', 'IndexedDB', 'Local Storage']) {
+      const userDataDir = createTempDir();
+      fs.writeFileSync(path.join(userDataDir, marker), '');
 
-    expect(evaluateDesktopFirstLaunch({ userDataDir })).toBe(false);
-    expect(
-      fs.existsSync(path.join(userDataDir, DESKTOP_FIRST_LAUNCH_MARKER_FILE)),
-    ).toBe(true);
+      expect(evaluateDesktopFirstLaunch({ userDataDir })).toBe(false);
+      expect(fs.existsSync(markerPathFor(userDataDir))).toBe(true);
+    }
   });
 
   it('returns true when userData directory does not exist yet (fresh OS install / clean reinstall)', () => {
@@ -80,21 +89,15 @@ describe('Desktop firstLaunch', () => {
     expect(evaluateDesktopFirstLaunch({ userDataDir, isE2E: true })).toBe(
       false,
     );
-    expect(
-      fs.existsSync(path.join(userDataDir, DESKTOP_FIRST_LAUNCH_MARKER_FILE)),
-    ).toBe(false);
+    expect(fs.existsSync(markerPathFor(userDataDir))).toBe(false);
   });
 
-  it('fails closed on unreadable userData or write errors', () => {
+  it('fails closed when atomic marker creation fails', () => {
     const userDataDir = createTempDir();
-    jest.spyOn(fs, 'readdirSync').mockImplementationOnce(() => {
-      throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
-    });
-    expect(evaluateDesktopFirstLaunch({ userDataDir })).toBe(false);
-
     jest.spyOn(fs, 'writeFileSync').mockImplementationOnce(() => {
       throw Object.assign(new Error('EEXIST'), { code: 'EEXIST' });
     });
+
     expect(evaluateDesktopFirstLaunch({ userDataDir })).toBe(false);
   });
 
@@ -106,7 +109,6 @@ describe('Desktop firstLaunch', () => {
     initDesktopFirstLaunch();
     expect(isDesktopFirstLaunch()).toBe(true);
 
-    // Calling init again is a no-op within the same process
     initDesktopFirstLaunch();
     expect(isDesktopFirstLaunch()).toBe(true);
   });
