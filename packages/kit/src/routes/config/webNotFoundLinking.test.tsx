@@ -148,3 +148,35 @@ it('keeps the generated Swap entry ID out of the URL in both directions', () => 
   };
   expect(getPathFromState(localState, linking.config)).toBe('/swap?tab=swap');
 });
+
+it('keeps the market App Clip invocation URL on its web fallback route', () => {
+  const invocation =
+    '/clip/market?click_id=0123456789ABCDEFGHIJKL&utm_source=website';
+  globalThis.history.replaceState(null, '', invocation);
+  try {
+    const { result } = renderHook(() => useRouterConfig());
+    const { containerProps, routerConfig } = result.current;
+    const { linking } = containerProps;
+    assert.ok(linking?.getStateFromPath && linking.getPathFromState);
+    const parsed = linking.getStateFromPath(invocation, linking.config);
+    assert.ok(parsed);
+    const stack = StackRouter({ initialRouteName: ERootRoutes.Main });
+    const rehydrated = stack.getRehydratedState(
+      { index: parsed.index, routes: parsed.routes },
+      {
+        routeNames: routerConfig.map(({ name }) => name),
+        routeParamList: {},
+        routeGetIdList: {},
+      },
+    );
+    expect(rehydrated.routes[rehydrated.index].name).toBe(
+      ERootRoutes.AppClipMarketWeb,
+    );
+    expect(linking.getPathFromState(rehydrated, linking.config)).toBe(
+      invocation,
+    );
+  } finally {
+    clearWebRouteNotFoundState();
+    globalThis.history.replaceState(null, '', '/');
+  }
+});

@@ -339,6 +339,11 @@ export const buildAllowList = (
       showUrl: true,
       showParams: true,
     };
+    // Safari passes this original URL (including click_id) to the App Clip.
+    rules['/clip/market'] = {
+      showUrl: true,
+      showParams: true,
+    };
   }
 
   if (platformEnv.isDev) {

@@ -67,6 +67,22 @@ const buildOAuthCallbackWebRouter = () => {
   ].filter(Boolean);
 };
 
+const buildAppClipMarketWebRouter = () => {
+  const AppClipMarketWebPage = LazyLoad(
+    () => import('@onekeyhq/kit/src/views/AppClipMarketWeb'),
+  );
+  return platformEnv.isWeb
+    ? [
+        {
+          name: ERootRoutes.AppClipMarketWeb,
+          component: AppClipMarketWebPage,
+          rewrite: '/clip/market',
+          exact: true,
+        },
+      ]
+    : [];
+};
+
 export const rootRouter: IRootStackNavigatorConfig<ERootRoutes, any>[] = [
   {
     name: ERootRoutes.Main,
@@ -165,6 +181,7 @@ export const rootRouter: IRootStackNavigatorConfig<ERootRoutes, any>[] = [
     : []),
   ...buildPermissionRouter(),
   ...buildOAuthCallbackWebRouter(),
+  ...buildAppClipMarketWebRouter(),
 ];
 
 // Web linking needs the wildcard route to survive root stack rehydration.
@@ -207,6 +224,7 @@ export const useRootRouter = () => {
 
       ...buildPermissionRouter(),
       ...buildOAuthCallbackWebRouter(),
+      ...buildAppClipMarketWebRouter(),
     ],
     [tabRouter],
   );
