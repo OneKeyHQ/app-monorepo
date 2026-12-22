@@ -23,4 +23,6 @@ export enum ERootRoutes {
 
   // web-only OAuth popup callback landing page (OAUTH_CALLBACK_WEB_PATH)
   OAuthCallbackWeb = 'OAuthCallbackWeb',
+
+  AppClipMarketWeb = 'AppClipMarketWeb',
 }

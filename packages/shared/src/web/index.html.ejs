@@ -120,15 +120,13 @@
       <% } %>
       <% if ( platform === 'web' ) { %>
         <script>
-          // Referral invite links (/r/<code>/...) offer the App Clip card in
-          // iOS Safari. The banner meta is read from the parsed head, so it is
-          // added here, during parsing, and only on referral paths: every web
-          // route shares this template, and the App Clip only handles /r/ and
-          // /clip/ URLs. IDs match the App Store listing and the App Clip target.
+          // Offer the App Clip card in iOS Safari for both supported invocation
+          // experiences. Keep the banner in the parsed head so Safari can use
+          // the original invocation URL, including short-link attribution.
           (function () {
-            // Same shapes as the App Clip's referral parser:
-            // /r/<code>, /r/<code>/app and /r/<code>/app/<page>.
+            // Match AppClipInvocation in AppClipModel.swift.
             if (
+              location.pathname !== '/clip/market' &&
               !/^\/r\/[A-Za-z0-9_-]{1,32}(\/app(\/[A-Za-z0-9_-]{0,32})?)?\/?$/.test(
                 location.pathname
               )

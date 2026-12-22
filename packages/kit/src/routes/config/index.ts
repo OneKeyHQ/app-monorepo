@@ -217,6 +217,16 @@ const useBuildLinking = (): LinkingOptions<any> => {
         ) {
           return `${globalThis.location.pathname}${globalThis.location.search}`;
         }
+        // Safari invokes the App Clip with the original page URL. Keep the
+        // exact short-link parameters while the web landing page is focused.
+        if (
+          platformEnv.isWeb &&
+          globalThis.location?.pathname === '/clip/market' &&
+          state.routes[state.index ?? state.routes.length - 1]?.name ===
+            ERootRoutes.AppClipMarketWeb
+        ) {
+          return `${globalThis.location.pathname}${globalThis.location.search}`;
+        }
         const defaultPath = normalizeMarketTokenDetailPath(
           getPathFromStateDefault(state, options),
         );
