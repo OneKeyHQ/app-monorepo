@@ -768,6 +768,7 @@ export function useSwapTwapQuote({
   // quote has to be replaced: it is no longer offered for review, and a new one
   // is asked for unless a recent request is already bringing it.
   const quoteReceivedAt = quoteState?.receivedAt;
+  const quoteExpired = Boolean(quote && isExpired(quoteReceivedAt));
   const refreshExpiredQuote = useCallback(() => {
     if (!isExpired(quoteReceivedAt)) {
       return false;
@@ -821,6 +822,7 @@ export function useSwapTwapQuote({
     priceProtectionConfirmed,
     setPriceProtectionConfirmed,
     quote,
+    quoteExpired,
     displayQuote,
     quoteLoading,
     quoteError,

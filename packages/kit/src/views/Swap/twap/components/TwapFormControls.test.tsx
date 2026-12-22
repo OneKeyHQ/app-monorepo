@@ -1535,6 +1535,96 @@ describe('TwapActionSection', () => {
     }
   });
 
+  it('waits for a fresh quote before counting a visit as ready', () => {
+    jest.useFakeTimers();
+    const track = jest.spyOn(defaultLogger.swap.swapTwap, 'swapTwapForm');
+    const validQuote = {
+      provider: 'TwapCow',
+      fromTokenInfo: usdc,
+      toTokenInfo: eth,
+      toAmount: '1',
+      raw: {},
+      quoteResultCtx: {
+        cowTwap: {
+          numberOfParts: 2,
+          timeBetweenParts: 3600,
+          partSellAmount: '5000000',
+          totalSellAmount: '10000000',
+          minPartLimit: '1',
+          appDataHash: '',
+          fullAppData: '',
+        },
+      },
+    };
+    try {
+      const failedRefreshVisit = createTwapVisit();
+      failedRefreshVisit.enter('default', 'compact', true);
+      const baseProps = {
+        fromToken: usdc,
+        toToken: eth,
+        fromAmount: '10',
+        quote: validQuote,
+        quoteLoading: false,
+        onReviewPress: jest.fn(),
+        formError: ESwapTwapFormError.NONE,
+      };
+      const firstView = render(
+        <TwapActionSection
+          {...baseProps}
+          visit={failedRefreshVisit}
+          quoteExpired
+        />,
+      );
+      act(() => {
+        jest.advanceTimersByTime(550);
+      });
+      expect(track.mock.calls.map(([item]) => item.state)).toEqual(['start']);
+      firstView.rerender(
+        <TwapActionSection
+          {...baseProps}
+          visit={failedRefreshVisit}
+          quote={undefined}
+          quoteExpired={false}
+          quoteError="Network error"
+        />,
+      );
+      act(() => {
+        jest.advanceTimersByTime(550);
+      });
+      expect(track.mock.calls.map(([item]) => item.state)).toEqual([
+        'start',
+        'quoteError',
+      ]);
+      firstView.unmount();
+
+      track.mockClear();
+      const refreshedVisit = createTwapVisit();
+      refreshedVisit.enter('default', 'compact', true);
+      const secondView = render(
+        <TwapActionSection
+          {...baseProps}
+          visit={refreshedVisit}
+          quoteExpired
+        />,
+      );
+      expect(track.mock.calls.map(([item]) => item.state)).toEqual(['start']);
+      secondView.rerender(
+        <TwapActionSection
+          {...baseProps}
+          visit={refreshedVisit}
+          quoteExpired={false}
+        />,
+      );
+      expect(track.mock.calls.map(([item]) => item.state)).toEqual([
+        'start',
+        'ready',
+      ]);
+    } finally {
+      track.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
   it('keeps the minimum-size warning when the amount also exceeds the balance', () => {
     const message = '最低金额要求 1.000194 USDC';
     const quote = parseSwapTwapQuote({

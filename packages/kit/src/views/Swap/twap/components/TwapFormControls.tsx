@@ -600,6 +600,7 @@ export const TwapActionSection = memo(function TwapActionSection({
   toToken,
   fromAmount,
   quote,
+  quoteExpired,
   quoteLoading,
   quoteError,
   formError,
@@ -610,6 +611,7 @@ export const TwapActionSection = memo(function TwapActionSection({
   toToken?: ISwapToken;
   fromAmount: string;
   quote?: ISwapTwapQuoteResult;
+  quoteExpired?: boolean;
   quoteLoading: boolean;
   quoteError?: string;
   formError: ESwapTwapFormError;
@@ -795,13 +797,13 @@ export const TwapActionSection = memo(function TwapActionSection({
     visit.form('start', payNetwork);
     if (!state || loading) return undefined;
     if (state === 'ready') {
-      visit.form(state, payNetwork);
+      if (!quoteExpired) visit.form(state, payNetwork);
       return undefined;
     }
     // Only count a blocker once it remains visible for 500 ms.
     const timer = setTimeout(() => visit.form(state, payNetwork), 500);
     return () => clearTimeout(timer);
-  }, [hasPositiveAmount, loading, payNetwork, state, visit]);
+  }, [hasPositiveAmount, loading, payNetwork, quoteExpired, state, visit]);
 
   const rawServerError = (quote?.errorMessage ?? quoteError ?? '').trim();
   // Hide raw untranslated server i18n keys (e.g. `twap__part_amount_too_small`).

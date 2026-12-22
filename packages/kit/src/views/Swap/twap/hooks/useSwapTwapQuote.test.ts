@@ -1618,6 +1618,7 @@ describe('useSwapTwapQuote', () => {
       const { result } = await renderWithExpiredQuote();
       await elapse(delay);
       expect(result.current.quote).toBeDefined();
+      expect(result.current.quoteExpired).toBe(true);
 
       act(() => {
         expect(result.current.refreshExpiredQuote()).toBe(true);
@@ -1632,6 +1633,7 @@ describe('useSwapTwapQuote', () => {
         await Promise.resolve();
       });
       expect(result.current.quote).toBeDefined();
+      expect(result.current.quoteExpired).toBe(false);
       expect(result.current.quoteLoading).toBe(false);
       expect(event.mock.calls.map(([item]) => item.trigger)).toEqual([
         'input',
@@ -1669,6 +1671,7 @@ describe('useSwapTwapQuote', () => {
         await Promise.resolve();
       });
       expect(result.current.quote).toBeDefined();
+      expect(result.current.quoteExpired).toBe(false);
       expect(result.current.quoteLoading).toBe(false);
     });
 
