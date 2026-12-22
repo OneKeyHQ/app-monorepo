@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { getTradingViewNativeMarketRequestTokenKey } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/getTradingViewNativeSource';
+import { getTradingViewNativeMarketTokenKey } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/getTradingViewNativeSource';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { LRUCache } from '@onekeyhq/shared/src/utils/cacheUtils';
 
@@ -33,7 +33,7 @@ export function startMarketDetailChartOpen({
   pendingOpen = {
     isRequestedEarly,
     openedAt,
-    tokenKey: getTradingViewNativeMarketRequestTokenKey(token),
+    tokenKey: getTradingViewNativeMarketTokenKey(token),
   };
 }
 
@@ -53,7 +53,7 @@ export function useMarketDetailChartOpenVisit({
   networkId,
   tokenAddress,
 }: IMarketDetailChartToken & { isFocused: boolean }) {
-  const tokenKey = getTradingViewNativeMarketRequestTokenKey({
+  const tokenKey = getTradingViewNativeMarketTokenKey({
     networkId,
     tokenAddress,
   });
