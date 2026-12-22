@@ -246,15 +246,12 @@ jest.mock('@onekeyhq/kit/src/views/Staking/components/EarnFormFooter', () => ({
     );
   },
 }));
-jest.mock(
-  '@onekeyhq/kit/src/views/Staking/components/EarnAmountKeypad',
-  () => ({
-    EarnAmountKeypad: (props: IMockKeypadProps) => {
-      mockKeypadProps = props;
-      return <div data-testid="borrow-keys" />;
-    },
-  }),
-);
+jest.mock('@onekeyhq/kit/src/components/AmountKeypad/EarnAmountKeypad', () => ({
+  EarnAmountKeypad: (props: IMockKeypadProps) => {
+    mockKeypadProps = props;
+    return <div data-testid="borrow-keys" />;
+  },
+}));
 jest.mock('@onekeyhq/kit/src/components/PercentageStageOnKeyboard', () => ({
   PercentageStageOnKeyboard: () => null,
 }));

@@ -14,6 +14,7 @@ import { Keyboard } from 'react-native';
 
 import { Stack, YStack } from '@onekeyhq/components';
 import type { IButtonProps } from '@onekeyhq/components';
+import { EarnAmountKeypad } from '@onekeyhq/kit/src/components/AmountKeypad/EarnAmountKeypad';
 import { PercentageStageOnKeyboard } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
 import { useEarnDesktopHomeCopy } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopHomeCopy';
 import {
@@ -31,7 +32,6 @@ import { useEarnWaysNeed } from '@onekeyhq/kit/src/views/Earn/components/EarnWay
 import { useIsEarnPhoneSheet } from '@onekeyhq/kit/src/views/Earn/earnPhoneRollout';
 import { isEarnOwnerGuardedAccount } from '@onekeyhq/kit/src/views/Earn/hooks/earnOwnerGuard';
 import { useIsEarnWideDesktop } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
-import { EarnAmountKeypad } from '@onekeyhq/kit/src/views/Staking/components/EarnAmountKeypad';
 import {
   EARN_FOOT_ROW_INSET,
   EarnFormFooter,

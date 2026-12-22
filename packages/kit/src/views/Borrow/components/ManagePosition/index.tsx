@@ -12,6 +12,7 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
+import { useAmountKeypadRaise } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise';
 import { useAmountInputFocus } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus';
 import { buildKeyboardPressProps } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopPressable';
 import { isEarnDesktopDesignPlatform } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
@@ -21,7 +22,6 @@ import {
   EarnFormCompactContext,
   EarnFormSummaryPart,
 } from '@onekeyhq/kit/src/views/Staking/components/UniversalStake/EarnFormSummary';
-import { useAmountKeypadRaise } from '@onekeyhq/kit/src/views/Staking/hooks/useAmountKeypadRaise';
 import { useCommittedEarnScopeGuard } from '@onekeyhq/kit/src/views/Staking/hooks/useCommittedEarnScopeGuard';
 import { getTypedAmountValue } from '@onekeyhq/kit/src/views/Staking/utils/utils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';

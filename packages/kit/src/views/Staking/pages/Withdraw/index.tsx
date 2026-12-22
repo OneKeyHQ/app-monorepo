@@ -6,6 +6,10 @@ import { useIntl } from 'react-intl';
 import { Page, YStack, usePreventRemove } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
+import {
+  EarnFormPageTouchContext,
+  useEarnFormPageTouch,
+} from '@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -31,10 +35,6 @@ import {
 import { DiscoveryBrowserProviderMirror } from '../../../Discovery/components/DiscoveryBrowserProviderMirror';
 import { EarnWithdrawForm } from '../../components/EarnProtocolForms/Withdraw';
 import { useIsEarnPhoneWithdraw } from '../../components/UniversalWithdraw/phone/useIsEarnPhoneWithdraw';
-import {
-  EarnFormPageTouchContext,
-  useEarnFormPageTouch,
-} from '../../hooks/useAmountKeypadRaise';
 import { useEarnWithdrawAssets } from '../../hooks/useEarnWithdrawAssets';
 import { useUniversalWithdraw } from '../../hooks/useUniversalHooks';
 import { resolveStakeTokenAddress } from '../../utils/utils';

@@ -9,6 +9,10 @@ import { Page, XStack, YStack } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
+import {
+  EarnFormPageTouchContext,
+  useEarnFormPageTouch,
+} from '@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -100,10 +104,6 @@ import { EarnOutcomeCarryContext } from '../../components/UniversalStake/EarnFor
 import { EarnWithdrawPhoneLayout } from '../../components/UniversalWithdraw/phone/EarnWithdrawPhoneLayout';
 import { useIsEarnPhoneWithdraw } from '../../components/UniversalWithdraw/phone/useIsEarnPhoneWithdraw';
 import { getWithdrawDoneHeaderControls } from '../../components/UniversalWithdraw/phone/withdrawDoneHeaderControls';
-import {
-  EarnFormPageTouchContext,
-  useEarnFormPageTouch,
-} from '../../hooks/useAmountKeypadRaise';
 import { useCommittedEarnScopeGuard } from '../../hooks/useCommittedEarnScopeGuard';
 import {
   easeModalHeightChanges,

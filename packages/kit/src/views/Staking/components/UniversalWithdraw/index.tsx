@@ -31,6 +31,8 @@ import {
 import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AmountRejectShake } from '@onekeyhq/kit/src/components/AmountKeypad';
+import { EarnAmountKeypad } from '@onekeyhq/kit/src/components/AmountKeypad/EarnAmountKeypad';
+import { useAmountKeypadRaise } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise';
 import {
   PercentageStageOnKeyboard,
   calcPercentBalance,
@@ -98,7 +100,6 @@ import type { IToken } from '@onekeyhq/shared/types/token';
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
 import { getUniversalWithdrawProtocolPlan } from '../../earnWithdrawTask/types';
-import { useAmountKeypadRaise } from '../../hooks/useAmountKeypadRaise';
 import { useCommittedEarnScopeGuard } from '../../hooks/useCommittedEarnScopeGuard';
 import { useEarnActionGuard } from '../../hooks/useEarnActionGuard';
 import { usePendleLayoutState } from '../../hooks/usePendleLayoutState';
@@ -113,7 +114,6 @@ import {
   readEarnCheckAmountResponse,
 } from '../../utils/utils';
 import { CalculationListItem } from '../CalculationList';
-import { EarnAmountKeypad } from '../EarnAmountKeypad';
 import { EarnFormFooter, useIsEarnActionInline } from '../EarnFormFooter';
 import { EstimateNetworkFee } from '../EstimateNetworkFee';
 import { useEarnFeeSponsored } from '../EstimateNetworkFee/useEarnFeeSponsored';

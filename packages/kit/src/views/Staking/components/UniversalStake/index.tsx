@@ -45,6 +45,8 @@ import {
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { IAmountInputFormItemProps } from '@onekeyhq/kit/src/components/AmountInput';
 import { AmountRejectShake } from '@onekeyhq/kit/src/components/AmountKeypad';
+import { EarnAmountKeypad } from '@onekeyhq/kit/src/components/AmountKeypad/EarnAmountKeypad';
+import { useAmountKeypadRaise } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise';
 import {
   PercentageStageOnKeyboard,
   calcPercentBalance,
@@ -141,7 +143,6 @@ import { queryRetainedTaskStatus } from '../../earnDepositTask/queryRetainedTask
 import { isRetryableDepositRecordingStatus } from '../../earnDepositTask/state';
 import { useDepositTask } from '../../earnDepositTask/useDepositTask';
 import { getDepositTaskOwnerKey } from '../../earnDepositTask/useRetainedDepositTask';
-import { useAmountKeypadRaise } from '../../hooks/useAmountKeypadRaise';
 import { useCommittedEarnScopeGuard } from '../../hooks/useCommittedEarnScopeGuard';
 import { useEarnActionGuard } from '../../hooks/useEarnActionGuard';
 import { useEarnPermitApprove } from '../../hooks/useEarnPermitApprove';
@@ -164,7 +165,6 @@ import {
 } from '../../utils/utils';
 import { BtcFeeRateInput } from '../BtcFeeRateInput';
 import { CalculationListItem } from '../CalculationList';
-import { EarnAmountKeypad } from '../EarnAmountKeypad';
 import {
   EARN_FOOT_ROW_INSET,
   EarnFormFooter,

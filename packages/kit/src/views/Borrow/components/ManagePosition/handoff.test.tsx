@@ -11,9 +11,9 @@ import {
   waitFor,
 } from '@testing-library/react';
 
+import { EarnFormPageTouchContext } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise';
+import type { IEarnFormPageTouchTarget } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise';
 import { ManagePosition } from '@onekeyhq/kit/src/views/Borrow/components/ManagePosition';
-import { EarnFormPageTouchContext } from '@onekeyhq/kit/src/views/Staking/hooks/useAmountKeypadRaise';
-import type { IEarnFormPageTouchTarget } from '@onekeyhq/kit/src/views/Staking/hooks/useAmountKeypadRaise';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useManagePositionContext } from './ManagePositionContext';

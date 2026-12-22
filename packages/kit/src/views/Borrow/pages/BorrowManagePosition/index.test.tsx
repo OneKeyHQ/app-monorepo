@@ -211,8 +211,8 @@ jest.mock(
     const { useContext, useEffect } =
       jest.requireActual<typeof import('react')>('react');
     const { EarnFormPageTouchContext } = jest.requireActual<
-      typeof import('../../../Staking/hooks/useAmountKeypadRaise')
-    >('../../../Staking/hooks/useAmountKeypadRaise');
+      typeof import('@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise')
+    >('@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise');
     return {
       ManagePositionContent: (props: IContentProps) => {
         const { onBorrowDone, onHeaderRightChange } = props;
