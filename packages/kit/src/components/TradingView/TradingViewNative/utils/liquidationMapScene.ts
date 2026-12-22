@@ -1,4 +1,7 @@
-import { TRADING_VIEW_NATIVE_CHART_TOP_PADDING } from '../chartConstants';
+import {
+  TRADING_VIEW_NATIVE_CHART_TOP_PADDING,
+  TRADING_VIEW_NATIVE_PRICE_BUTTON_REACH,
+} from '../chartConstants';
 
 import { getTradingViewNativePriceY } from './chartLayout';
 
@@ -56,6 +59,9 @@ const TOTAL_LABEL_TEXT_OPACITY = 0.92;
 const TOTAL_LABEL_FONT: ITradingViewNativeChartSceneFont =
   'liquidationMapLabel';
 const TOTAL_LABEL_BASELINE_OFFSET = 3.5;
+// The price button follows the crosshair along the end of the plot. A text
+// there would be covered, or have to move each time the button comes by.
+const PRICE_BUTTON_SPACE = TRADING_VIEW_NATIVE_PRICE_BUTTON_REACH + 2;
 // The size of the totals, but not monospace: that is too wide for a panel.
 const EMPTY_NOTE_FONT: ITradingViewNativeChartSceneFont = 'dataPanel';
 // Where the drawing tools toggle ends, from the left edge of the chart.
@@ -250,13 +256,14 @@ function getColumn({
 
   const layout = props.layout ?? 'dock';
   const plotRight = plotLeft + plotWidth;
+  const labelRight = plotRight - PRICE_BUTTON_SPACE;
   const railWidth = TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RAIL_WIDTH;
   if (layout === 'axis' && canvasWidth > priceAxisX) {
     return {
       direction: -1,
       edgeX: canvasWidth,
       isRail: false,
-      labelEdgeX: plotRight,
+      labelEdgeX: labelRight,
       left: priceAxisX,
       target: 'axis',
       width: canvasWidth - priceAxisX,
@@ -293,7 +300,7 @@ function getColumn({
     direction: side === 'left' ? 1 : -1,
     edgeX: side === 'left' ? plotLeft : plotRight,
     isRail: false,
-    labelEdgeX: side === 'left' ? plotLeft : plotRight,
+    labelEdgeX: side === 'left' ? plotLeft : labelRight,
     left: side === 'left' ? plotLeft : plotRight - width,
     target: 'plot',
     width,
@@ -385,7 +392,7 @@ export function getTradingViewNativeLiquidationMapScene({
       // would say the opposite.
       const x = isLeft
         ? plotLeft
-        : Math.max(plotLeft, plotLeft + plotWidth - width);
+        : Math.max(plotLeft, plotLeft + plotWidth - PRICE_BUTTON_SPACE - width);
       // Where the longs total sits, over a control in the corner if it can.
       const labelSpace = TOTAL_LABEL_INSET + TOTAL_LABEL_HEIGHT;
       let y = paneBottom - labelSpace;

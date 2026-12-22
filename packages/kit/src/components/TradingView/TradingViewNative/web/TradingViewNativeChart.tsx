@@ -63,6 +63,7 @@ import {
 import { getTradingViewNativeDataUpdateMetadata } from '../utils/chartViewport';
 import { getTradingViewNativeCompareAxisColumnLabel } from '../utils/compareScene';
 import {
+  TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RAIL_WIDTH,
   TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RIBBON_WIDTH,
   getTradingViewNativeLiquidationMapAxisInset,
 } from '../utils/liquidationMapScene';
@@ -420,17 +421,23 @@ export const TradingViewNativeChart = memo(
         initialZoomScale,
       }),
     );
-    const hasRightRibbon = useMemo(
-      () =>
-        chartComponents.some(
-          (component) =>
-            component.type === 'liquidationMap' &&
-            component.props.layout === 'ribbons' &&
-            component.props.side !== 'left' &&
-            component.props.groups.some((group) => group.buckets.length > 0),
-        ),
-      [chartComponents],
-    );
+    // Ribbons cover the end of the plot, and so does a rail without a price
+    // axis to stand on: the price button stands beside them.
+    const coveredPlotEnd = useMemo(() => {
+      for (const { type, props } of chartComponents) {
+        if (
+          type === 'liquidationMap' &&
+          props.side !== 'left' &&
+          props.groups.some((group) => group.buckets.length > 0)
+        ) {
+          if (props.layout === 'ribbons')
+            return TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RIBBON_WIDTH;
+          if (props.layout === 'rail' && !chartSettings.options.yAxis)
+            return TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RAIL_WIDTH;
+        }
+      }
+      return 0;
+    }, [chartComponents, chartSettings.options.yAxis]);
     const priceSelection = useChartPriceSelection({
       canvasRef,
       enabled:
@@ -442,9 +449,7 @@ export const TradingViewNativeChart = memo(
       onSelect: onPriceSelect,
       pointerLeaveRef: priceSelectionLeaveRef,
       projectionRef: drawingProjectionRef,
-      rightInset: hasRightRibbon
-        ? TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RIBBON_WIDTH
-        : 0,
+      rightInset: coveredPlotEnd,
       scopeKey: drawingStorageKey,
     });
     const {
