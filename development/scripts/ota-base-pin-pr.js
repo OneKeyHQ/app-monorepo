@@ -640,9 +640,26 @@ function syncPinnedManifestPr({
         );
       }
     }
-    // Recheck `x` again LAST — immediately before any ref write, PR mutation, or closure —
-    // so a concurrent move on `x` during remote approval reads cannot slip past the guard.
-    assertBaseUnchanged(actionLabel);
+    return String(liveCallerApproval?.branchHeadSha || '')
+      .trim()
+      .toLowerCase();
+  };
+
+  const assertTriggerBranchUnchanged = (expectedTriggerSha, actionLabel) => {
+    if (!resolvedApprovalRef || resolvedApprovalRef === canonicalBaseRef) {
+      return;
+    }
+    const triggerBranch = resolvedApprovalRef.slice('refs/heads/'.length);
+    const liveTriggerRef = gh.getBranchRef(expectedRepo, triggerBranch);
+    if (
+      !COMMIT_SHA_RE.test(expectedTriggerSha) ||
+      !liveTriggerRef.exists ||
+      liveTriggerRef.sha !== expectedTriggerSha
+    ) {
+      throw new Error(
+        `Approval branch "${triggerBranch}" moved or was deleted (${expectedTriggerSha || 'unverified'} -> ${liveTriggerRef.sha || 'missing'}) before ${actionLabel}; aborting reconciliation so existing managed branches and PRs remain untouched.`,
+      );
+    }
   };
 
   const assertPrHeadUnchanged = (targetPr, expectedHeadSha) => {
@@ -718,7 +735,14 @@ function syncPinnedManifestPr({
 
   const assertLivePrSnapshot = (
     prNumber,
-    { headBranch: expectedHeadBranch, headSha, expectedBody = null, label },
+    {
+      headBranch: expectedHeadBranch,
+      headSha,
+      expectedTitle = null,
+      expectedBody = null,
+      label,
+      action = 'automated closure',
+    },
   ) => {
     const livePr =
       prNumber && gh.api(`repos/${expectedRepo}/pulls/${prNumber}`);
@@ -730,11 +754,11 @@ function syncPinnedManifestPr({
       String(livePr?.head?.ref || '') !== expectedHeadBranch ||
       String(livePr?.head?.sha || '').toLowerCase() !==
         String(headSha || '').toLowerCase() ||
+      (expectedTitle !== null &&
+        String(livePr?.title || '') !== expectedTitle) ||
       (expectedBody !== null && String(livePr?.body || '') !== expectedBody)
     ) {
-      throw new Error(
-        `${label} changed or closed before automated closure; aborting closure.`,
-      );
+      throw new Error(`${label} changed or closed before ${action}; aborting.`);
     }
   };
 
@@ -768,6 +792,18 @@ function syncPinnedManifestPr({
     }
   };
 
+  const assertWriteBoundary = (
+    actionLabel,
+    { crossRefPrs = [], afterCrossRef = null } = {},
+  ) => {
+    const validatedTriggerSha = assertBaseAndCanonicalUnchanged(actionLabel);
+    crossRefPrs.filter(Boolean).forEach((pr) => assertNoCrossRefPrConflict(pr));
+    if (afterCrossRef) afterCrossRef();
+    assertTriggerBranchUnchanged(validatedTriggerSha, actionLabel);
+    // Recheck `x` LAST — immediately before any ref write, PR mutation, or closure.
+    assertBaseUnchanged(actionLabel);
+  };
+
   const closeManagedPr = (
     targetPr,
     expectedHeadSha,
@@ -777,17 +813,19 @@ function syncPinnedManifestPr({
   ) => {
     const closeLabel = `closing obsolete PR #${targetPr.number}`;
     assertPrHeadUnchanged(targetPr, expectedHeadSha);
-    assertBaseAndCanonicalUnchanged(closeLabel);
-    assertNoCrossRefPrConflict(targetPr);
-    if (verifyAfterApproval) verifyAfterApproval();
-    assertLivePrSnapshot(targetPr.number, {
-      headBranch: String(targetPr?.head?.ref || ''),
-      headSha: expectedHeadSha,
-      expectedBody: String(targetPr.body || ''),
-      label: `Open PR #${targetPr.number}`,
+    assertWriteBoundary(closeLabel, {
+      crossRefPrs: [targetPr],
+      afterCrossRef: () => {
+        if (verifyAfterApproval) verifyAfterApproval();
+        assertLivePrSnapshot(targetPr.number, {
+          headBranch: String(targetPr?.head?.ref || ''),
+          headSha: expectedHeadSha,
+          expectedBody: String(targetPr.body || ''),
+          label: `Open PR #${targetPr.number}`,
+        });
+        assertPrHeadUnchanged(targetPr, expectedHeadSha);
+      },
     });
-    assertPrHeadUnchanged(targetPr, expectedHeadSha);
-    assertBaseUnchanged(closeLabel);
     const closureNotice = [
       '> [!WARNING]',
       `> **Closed automatically (${noticeTitle})**: ${noticeDetail}${workflowRunUrl ? ` (${workflowRunUrl})` : ''}.`,
@@ -931,9 +969,20 @@ function syncPinnedManifestPr({
       });
     const updatePrMetadata = (pr) => {
       const label = `updating PR #${pr.number}`;
-      assertBaseAndCanonicalUnchanged(label);
-      assertNoCrossRefPrConflict(pr);
-      assertBaseUnchanged(label);
+      assertWriteBoundary(label, {
+        crossRefPrs: [pr],
+        afterCrossRef: () => {
+          assertLivePrSnapshot(pr.number, {
+            headBranch,
+            headSha: commitSha,
+            expectedTitle: String(pr.title || ''),
+            expectedBody: String(pr.body || ''),
+            label: `Open PR #${pr.number}`,
+            action: label,
+          });
+          assertPrHeadUnchanged(pr, commitSha);
+        },
+      });
       gh.api(`repos/${expectedRepo}/pulls/${pr.number}`, {
         method: 'PATCH',
         body: { title, body },
@@ -959,9 +1008,9 @@ function syncPinnedManifestPr({
       conflictedPrsToClose.forEach(({ pr, headSha }) =>
         assertPrHeadUnchanged(pr, headSha),
       );
-      assertBaseAndCanonicalUnchanged(createLabel);
-      conflictedPrsToClose.forEach(({ pr }) => assertNoCrossRefPrConflict(pr));
-      assertBaseUnchanged(createLabel);
+      assertWriteBoundary(createLabel, {
+        crossRefPrs: conflictedPrsToClose.map(({ pr }) => pr),
+      });
       const created = gh.api(`repos/${expectedRepo}/pulls`, {
         method: 'POST',
         body: {
@@ -1153,10 +1202,9 @@ function syncPinnedManifestPr({
     conflictedPrsToClose.forEach(({ pr, headSha }) =>
       assertPrHeadUnchanged(pr, headSha),
     );
-    assertBaseAndCanonicalUnchanged(refLabel);
-    if (existingPr) assertNoCrossRefPrConflict(existingPr);
-    conflictedPrsToClose.forEach(({ pr }) => assertNoCrossRefPrConflict(pr));
-    assertBaseUnchanged(refLabel);
+    assertWriteBoundary(refLabel, {
+      crossRefPrs: [existingPr, ...conflictedPrsToClose.map(({ pr }) => pr)],
+    });
     if (existingHead.exists) {
       try {
         gh.api(
