@@ -276,14 +276,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: ${{ inputs.platform != '' && fromJSON(format('["{0}"]', inputs.platform)) || fromJSON('["ios","android"]') }}
+        platform: ${{ inputs.platform == 'ios' && fromJSON('["ios"]') || inputs.platform == 'android' && fromJSON('["android"]') || inputs.platform == '' && fromJSON('["ios","android"]') || fromJSON('["invalid"]') }}
         node-version: [24.x]
 
     steps:
       - name: Show executed time
+        env:
+          PLATFORM: ${{ matrix.platform }}
         run: |
+          set -euo pipefail
+          if [[ "$PLATFORM" != "ios" && "$PLATFORM" != "android" ]]; then
+            echo "::error::Invalid platform: $PLATFORM (expected 'ios' or 'android')"
+            exit 1
+          fi
           echo "Executed at: $(date '+%Y-%m-%d %H:%M:%S')"
-          echo "Building platform: ${{ matrix.platform }}"
+          echo "Building platform: $PLATFORM"
 
       - name: Checkout Source Code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -356,25 +363,57 @@ jobs:
           sentry_dsn_ext: ${{ secrets.SENTRY_DSN_EXT }}
 
       - name: 'Setup ENV'
+        env:
+          PREPARE_BUNDLE_VERSION: ${{ needs.prepare-bundle-version.outputs.build_bundle_version }}
         run: |
-          eval "$(node -e 'const v=require("./apps/desktop/package.json").version; console.log("pkg_version="+v)')"
-          echo '$pkg_version='$pkg_version
-          echo "PKG_VERSION=$pkg_version" >> $GITHUB_ENV
+          set -euo pipefail
+          pkg_version=$(node -p "require('./apps/desktop/package.json').version")
+          if [[ ! "$pkg_version" =~ ^[0-9A-Za-z._-]+$ ]]; then
+            echo "::error::Invalid package version format: $pkg_version"
+            exit 1
+          fi
+          echo "pkg_version=$pkg_version"
+          printf 'PKG_VERSION=%s\n' "$pkg_version" >> "$GITHUB_ENV"
           artifacts_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          echo "ARTIFACTS_URL=$artifacts_url" >> $GITHUB_ENV
+          printf 'ARTIFACTS_URL=%s\n' "$artifacts_url" >> "$GITHUB_ENV"
           # Pull from the precursor `prepare-bundle-version` job so iOS and
           # Android matrix arms share one value. The `Override params from
           # caller` step below still wins for workflow_call invocations.
-          echo "BUILD_BUNDLE_VERSION=${{ needs.prepare-bundle-version.outputs.build_bundle_version }}" >> $GITHUB_ENV
+          if [ -n "$PREPARE_BUNDLE_VERSION" ]; then
+            if [[ ! "$PREPARE_BUNDLE_VERSION" =~ ^[0-9]+$ ]]; then
+              echo "::error::Invalid prepare-bundle-version value: $PREPARE_BUNDLE_VERSION"
+              exit 1
+            fi
+            printf 'BUILD_BUNDLE_VERSION=%s\n' "$PREPARE_BUNDLE_VERSION" >> "$GITHUB_ENV"
+          fi
 
       - name: Override params from caller
         if: ${{ inputs.build_number }}
+        env:
+          INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
+          INPUT_BUILD_BUNDLE_VERSION: ${{ inputs.build_bundle_version }}
         run: |
-          echo "BUILD_NUMBER=${{ inputs.build_number }}" >> $GITHUB_ENV
-          echo "BUILD_BUNDLE_VERSION=${{ inputs.build_bundle_version }}" >> $GITHUB_ENV
+          set -euo pipefail
+          if [[ ! "$INPUT_BUILD_NUMBER" =~ ^[0-9A-Za-z._-]+$ ]]; then
+            echo "::error::Invalid build_number format: $INPUT_BUILD_NUMBER"
+            exit 1
+          fi
+          if [[ ! "$INPUT_BUILD_BUNDLE_VERSION" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid build_bundle_version format: $INPUT_BUILD_BUNDLE_VERSION"
+            exit 1
+          fi
+          printf 'BUILD_NUMBER=%s\n' "$INPUT_BUILD_NUMBER" >> "$GITHUB_ENV"
+          printf 'BUILD_BUNDLE_VERSION=%s\n' "$INPUT_BUILD_BUNDLE_VERSION" >> "$GITHUB_ENV"
           # Also update .env file since shared-env already wrote the old values
-          sed -i "s/^BUNDLE_VERSION=.*/BUNDLE_VERSION=${{ inputs.build_bundle_version }}/" .env
-          sed -i "s/^CI_BUILD_NUMBER=.*/CI_BUILD_NUMBER=${{ inputs.build_number }}/" .env
+          node -e '
+            const fs = require("node:fs");
+            const buildNumber = process.env.INPUT_BUILD_NUMBER;
+            const bundleVersion = process.env.INPUT_BUILD_BUNDLE_VERSION;
+            let content = fs.readFileSync(".env", "utf8");
+            content = content.replace(/^BUNDLE_VERSION=.*/m, () => "BUNDLE_VERSION=" + bundleVersion);
+            content = content.replace(/^CI_BUILD_NUMBER=.*/m, () => "CI_BUILD_NUMBER=" + buildNumber);
+            fs.writeFileSync(".env", content);
+          '
 
       - name: Resolve branch and commit
         env:
@@ -382,7 +421,10 @@ jobs:
           INPUT_COMMIT: ${{ inputs.commit }}
           WR_BRANCH: ${{ github.event.workflow_run.head_branch }}
           WR_COMMIT: ${{ github.event.workflow_run.head_sha }}
+          GH_REF_NAME: ${{ github.ref_name }}
+          GH_SHA: ${{ github.sha }}
         run: |
+          set -euo pipefail
           if [ -n "$INPUT_BRANCH" ]; then
             BRANCH="$INPUT_BRANCH"
             COMMIT="$INPUT_COMMIT"
@@ -390,8 +432,8 @@ jobs:
             BRANCH="$WR_BRANCH"
             COMMIT="$WR_COMMIT"
           else
-            BRANCH="${{ github.ref_name }}"
-            COMMIT="${{ github.sha }}"
+            BRANCH="$GH_REF_NAME"
+            COMMIT="$GH_SHA"
           fi
           # Validate commit SHA format to prevent env injection
           if [[ ! "$COMMIT" =~ ^[0-9a-f]{7,40}$ ]]; then
@@ -588,14 +630,20 @@ jobs:
           ENABLE_NATIVE_BACKGROUND_THREAD: 'true'
           # iOS-only: the native Onramper SDK never runs on Android, so the
           # Android arm must not embed the pair.
+          PLATFORM: ${{ matrix.platform }}
           ONRAMPER_CLIENT_ID: ${{ matrix.platform == 'ios' && secrets.ONRAMPER_CLIENT_ID || '' }}
           ONRAMPER_API_KEY: ${{ matrix.platform == 'ios' && secrets.ONRAMPER_API_KEY || '' }}
         run: |
+          set -euo pipefail
           if [ -z "$JPUSH_KEY" ]; then
             echo "::error::JPUSH_KEY is required to build native bundles"
             exit 1
           fi
-          yarn app:build-bundle:${{ matrix.platform }}
+          if [[ "$PLATFORM" != "ios" && "$PLATFORM" != "android" ]]; then
+            echo "::error::Invalid platform: $PLATFORM"
+            exit 1
+          fi
+          yarn "app:build-bundle:${PLATFORM}"
 
       - name: Validate split-bundle integrity
         # Hard gate: fails the job if any segment ships un-rewritten Metro
@@ -672,10 +720,13 @@ jobs:
       # artifact (instead of job outputs) because matrix jobs cannot expose
       # per-arm outputs reliably.
       - name: Stash QA upload metadata
+        env:
+          PLATFORM: ${{ matrix.platform }}
         run: |
+          set -euo pipefail
           mkdir -p ./qa-upload-meta
           jq -n \
-            --arg artifact_name "release-native-bundle-${{ matrix.platform }}-zips-${BUILD_APP_VERSION}-${BUILD_NUMBER}-${BUILD_BUNDLE_VERSION}-${COMMIT}" \
+            --arg artifact_name "release-native-bundle-${PLATFORM}-zips-${BUILD_APP_VERSION}-${BUILD_NUMBER}-${BUILD_BUNDLE_VERSION}-${COMMIT}" \
             --arg commit "$COMMIT" \
             --arg branch "$BRANCH" \
             --arg commit_message "$COMMIT_MESSAGE" \
@@ -735,7 +786,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: ${{ inputs.platform != '' && fromJSON(format('["{0}"]', inputs.platform)) || fromJSON('["ios","android"]') }}
+        platform: ${{ inputs.platform == 'ios' && fromJSON('["ios"]') || inputs.platform == 'android' && fromJSON('["android"]') || inputs.platform == '' && fromJSON('["ios","android"]') || fromJSON('["invalid"]') }}
     steps:
       - name: Download QA upload metadata
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -746,18 +797,35 @@ jobs:
       - name: Read metadata
         id: meta
         run: |
+          set -euo pipefail
           meta=./qa-upload-meta/meta.json
-          {
-            echo "artifact_name=$(jq -r .artifact_name "$meta")"
-            echo "commit=$(jq -r .commit "$meta")"
-            echo "branch=$(jq -r .branch "$meta")"
-          } >> "$GITHUB_OUTPUT"
-          DELIMITER=$(uuidgen)
-          {
-            echo "commit_message<<${DELIMITER}"
-            jq -r .commit_message "$meta"
-            echo "${DELIMITER}"
-          } >> "$GITHUB_OUTPUT"
+          artifact_name="$(jq -r '.artifact_name // ""' "$meta")"
+          commit="$(jq -r '.commit // ""' "$meta")"
+          branch="$(jq -r '.branch // ""' "$meta")"
+          commit_message="$(jq -r '.commit_message // ""' "$meta")"
+          if [[ ! "$commit" =~ ^[0-9a-f]{7,40}$ ]]; then
+            echo "::error::Invalid commit SHA in QA upload metadata: $commit"
+            exit 1
+          fi
+          if [[ "$artifact_name" == *$'\n'* || "$artifact_name" == *$'\r'* || -z "$artifact_name" ]]; then
+            echo "::error::Invalid artifact_name in QA upload metadata"
+            exit 1
+          fi
+          write_output() {
+            local key="$1"
+            local val="$2"
+            local delim
+            delim="EOF_$(uuidgen)"
+            {
+              printf '%s<<%s\n' "$key" "$delim"
+              printf '%s\n' "$val"
+              printf '%s\n' "$delim"
+            } >> "$GITHUB_OUTPUT"
+          }
+          write_output "artifact_name" "$artifact_name"
+          write_output "commit" "$commit"
+          write_output "branch" "$branch"
+          write_output "commit_message" "$commit_message"
 
       - name: Download bundle zips
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0

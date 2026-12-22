@@ -189,17 +189,52 @@ jobs:
             local zip_path="${RUNNER_TEMP}/artifact-${artifact_id}.zip"
             rm -rf "$zip_path" "$dest_dir"
             mkdir -p "$dest_dir"
-            gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" > "$zip_path"
-            if [[ "$expected_digest" != "-" ]]; then
-              local expected_hex="${expected_digest#sha256:}"
-              local actual_hex
-              actual_hex="$(sha256sum "$zip_path" | awk '{print $1}')"
-              if [[ "${actual_hex,,}" != "${expected_hex,,}" ]]; then
-                echo "::error::Artifact ${artifact_id} zip sha256 mismatch: expected ${expected_hex}, got ${actual_hex}"
-                exit 1
-              fi
+            if [[ ! "$expected_digest" =~ ^sha256:[0-9a-fA-F]{64}$ ]]; then
+              echo "::error::Artifact ${artifact_id} is missing a valid sha256 digest: ${expected_digest}"
+              exit 1
             fi
-            unzip -qo "$zip_path" -d "$dest_dir"
+            gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" > "$zip_path"
+            local expected_hex="${expected_digest#sha256:}"
+            local actual_hex
+            actual_hex="$(sha256sum "$zip_path" | awk '{print $1}')"
+            if [[ "${actual_hex,,}" != "${expected_hex,,}" ]]; then
+              echo "::error::Artifact ${artifact_id} zip sha256 mismatch: expected ${expected_hex}, got ${actual_hex}"
+              exit 1
+            fi
+            python3 - "$zip_path" "$dest_dir" <<'PY'
+          import os, stat, sys, zipfile
+          zip_path, dest_dir = sys.argv[1], os.path.realpath(sys.argv[2])
+          max_entries = 16384
+          max_bytes = 512 * 1024 * 1024
+          total_bytes = 0
+          with zipfile.ZipFile(zip_path, "r") as zf:
+              infos = zf.infolist()
+              if len(infos) == 0 or len(infos) > max_entries:
+                  raise SystemExit(f"Invalid zip entry count: {len(infos)}")
+              for info in infos:
+                  name = info.filename
+                  if "\x00" in name or "\\" in name or name.startswith("/") or ".." in name.split("/"):
+                      raise SystemExit(f"Unsafe zip entry path: {name}")
+                  mode = (info.external_attr >> 16) & 0o170000
+                  if mode == stat.S_IFLNK:
+                      raise SystemExit(f"Refusing symlink entry in zip: {name}")
+                  target = os.path.realpath(os.path.join(dest_dir, name))
+                  if target != dest_dir and not target.startswith(dest_dir + os.sep):
+                      raise SystemExit(f"Zip entry escapes destination: {name}")
+                  if info.is_dir():
+                      os.makedirs(target, exist_ok=True)
+                      continue
+                  os.makedirs(os.path.dirname(target), exist_ok=True)
+                  with zf.open(info, "r") as src, open(target, "wb") as dst:
+                      while True:
+                          chunk = src.read(65536)
+                          if not chunk:
+                              break
+                          total_bytes += len(chunk)
+                          if total_bytes > max_bytes:
+                              raise SystemExit(f"Zip uncompressed size exceeds limit ({max_bytes})")
+                          dst.write(chunk)
+          PY
             rm -f "$zip_path"
           }
           download_and_verify "$RENDERER_ARTIFACT_ID" "$RENDERER_DIGEST" "${RUNNER_TEMP}/desktop-renderer-archive"
@@ -664,6 +699,85 @@ jobs:
             --source-commit "$SOURCE_COMMIT" \
             --approval-record-path "$APPROVAL_RECORD_PATH"
 
+      - name: Verify and download approved desktop release renderer artifact
+        if: ${{ steps.approval-currency.outputs.superseded != 'true' && matrix.platform == 'desktop' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DESKTOP_RELEASE_RUN_ID: ${{ matrix.desktop_release_run_id }}
+          SOURCE_COMMIT: ${{ matrix.source_commit }}
+        run: |
+          set -euo pipefail
+          VERIFIED_JSON="$(node development/scripts/archive-ota-base-bundle.js verify-desktop-run \
+            --run-id "$DESKTOP_RELEASE_RUN_ID" \
+            --source-commit "$SOURCE_COMMIT" \
+            --repo "$GITHUB_REPOSITORY")"
+          echo "$VERIFIED_JSON"
+          read -r RENDERER_ARTIFACT_ID RENDERER_DIGEST PROV_ARTIFACT_ID PROV_DIGEST < <(
+            node - "$VERIFIED_JSON" <<'NODE'
+            const v = JSON.parse(process.argv[2]);
+            process.stdout.write(
+              `${v.rendererArtifactId} ${v.rendererArtifactDigest || '-'} ${v.provenanceArtifactId} ${v.provenanceArtifactDigest || '-'}\n`,
+            );
+          NODE
+          )
+          download_and_verify() {
+            local artifact_id="$1"
+            local expected_digest="$2"
+            local dest_dir="$3"
+            local zip_path="${RUNNER_TEMP}/artifact-${artifact_id}.zip"
+            rm -rf "$zip_path" "$dest_dir"
+            mkdir -p "$dest_dir"
+            if [[ ! "$expected_digest" =~ ^sha256:[0-9a-fA-F]{64}$ ]]; then
+              echo "::error::Artifact ${artifact_id} is missing a valid sha256 digest: ${expected_digest}"
+              exit 1
+            fi
+            gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" > "$zip_path"
+            local expected_hex="${expected_digest#sha256:}"
+            local actual_hex
+            actual_hex="$(sha256sum "$zip_path" | awk '{print $1}')"
+            if [[ "${actual_hex,,}" != "${expected_hex,,}" ]]; then
+              echo "::error::Artifact ${artifact_id} zip sha256 mismatch: expected ${expected_hex}, got ${actual_hex}"
+              exit 1
+            fi
+            python3 - "$zip_path" "$dest_dir" <<'PY'
+          import os, stat, sys, zipfile
+          zip_path, dest_dir = sys.argv[1], os.path.realpath(sys.argv[2])
+          max_entries = 16384
+          max_bytes = 512 * 1024 * 1024
+          total_bytes = 0
+          with zipfile.ZipFile(zip_path, "r") as zf:
+              infos = zf.infolist()
+              if len(infos) == 0 or len(infos) > max_entries:
+                  raise SystemExit(f"Invalid zip entry count: {len(infos)}")
+              for info in infos:
+                  name = info.filename
+                  if "\x00" in name or "\\" in name or name.startswith("/") or ".." in name.split("/"):
+                      raise SystemExit(f"Unsafe zip entry path: {name}")
+                  mode = (info.external_attr >> 16) & 0o170000
+                  if mode == stat.S_IFLNK:
+                      raise SystemExit(f"Refusing symlink entry in zip: {name}")
+                  target = os.path.realpath(os.path.join(dest_dir, name))
+                  if target != dest_dir and not target.startswith(dest_dir + os.sep):
+                      raise SystemExit(f"Zip entry escapes destination: {name}")
+                  if info.is_dir():
+                      os.makedirs(target, exist_ok=True)
+                      continue
+                  os.makedirs(os.path.dirname(target), exist_ok=True)
+                  with zf.open(info, "r") as src, open(target, "wb") as dst:
+                      while True:
+                          chunk = src.read(65536)
+                          if not chunk:
+                              break
+                          total_bytes += len(chunk)
+                          if total_bytes > max_bytes:
+                              raise SystemExit(f"Zip uncompressed size exceeds limit ({max_bytes})")
+                          dst.write(chunk)
+          PY
+            rm -f "$zip_path"
+          }
+          download_and_verify "$RENDERER_ARTIFACT_ID" "$RENDERER_DIGEST" "${RUNNER_TEMP}/desktop-renderer-archive"
+          download_and_verify "$PROV_ARTIFACT_ID" "$PROV_DIGEST" "${RUNNER_TEMP}/desktop-renderer-provenance"
+
       - name: Log in to GHCR
         if: ${{ steps.approval-currency.outputs.superseded != 'true' }}
         env:
@@ -730,50 +844,6 @@ jobs:
             echo '```'
             echo "</details>"
           } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Verify and download approved desktop release renderer artifact
-        if: ${{ steps.approval-currency.outputs.superseded != 'true' && matrix.platform == 'desktop' }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DESKTOP_RELEASE_RUN_ID: ${{ matrix.desktop_release_run_id }}
-          SOURCE_COMMIT: ${{ matrix.source_commit }}
-        run: |
-          set -euo pipefail
-          VERIFIED_JSON="$(node development/scripts/archive-ota-base-bundle.js verify-desktop-run \
-            --run-id "$DESKTOP_RELEASE_RUN_ID" \
-            --source-commit "$SOURCE_COMMIT" \
-            --repo "$GITHUB_REPOSITORY")"
-          echo "$VERIFIED_JSON"
-          read -r RENDERER_ARTIFACT_ID RENDERER_DIGEST PROV_ARTIFACT_ID PROV_DIGEST < <(
-            node - "$VERIFIED_JSON" <<'NODE'
-            const v = JSON.parse(process.argv[2]);
-            process.stdout.write(
-              `${v.rendererArtifactId} ${v.rendererArtifactDigest || '-'} ${v.provenanceArtifactId} ${v.provenanceArtifactDigest || '-'}\n`,
-            );
-          NODE
-          )
-          download_and_verify() {
-            local artifact_id="$1"
-            local expected_digest="$2"
-            local dest_dir="$3"
-            local zip_path="${RUNNER_TEMP}/artifact-${artifact_id}.zip"
-            rm -rf "$zip_path" "$dest_dir"
-            mkdir -p "$dest_dir"
-            gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" > "$zip_path"
-            if [[ "$expected_digest" != "-" ]]; then
-              local expected_hex="${expected_digest#sha256:}"
-              local actual_hex
-              actual_hex="$(sha256sum "$zip_path" | awk '{print $1}')"
-              if [[ "${actual_hex,,}" != "${expected_hex,,}" ]]; then
-                echo "::error::Artifact ${artifact_id} zip sha256 mismatch: expected ${expected_hex}, got ${actual_hex}"
-                exit 1
-              fi
-            fi
-            unzip -qo "$zip_path" -d "$dest_dir"
-            rm -f "$zip_path"
-          }
-          download_and_verify "$RENDERER_ARTIFACT_ID" "$RENDERER_DIGEST" "${RUNNER_TEMP}/desktop-renderer-archive"
-          download_and_verify "$PROV_ARTIFACT_ID" "$PROV_DIGEST" "${RUNNER_TEMP}/desktop-renderer-provenance"
 
       - name: Archive desktop official OTA base from verified release renderer
         if: ${{ steps.approval-currency.outputs.superseded != 'true' && matrix.platform == 'desktop' }}
