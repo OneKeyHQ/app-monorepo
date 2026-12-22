@@ -4,6 +4,8 @@ import { generateUUID } from '../../utils/miscUtils';
 import { createMessengerApi } from './messengerApi';
 import { intercomRecord } from './messengerModels';
 
+import type { IIntercomMessengerSession } from './messengerTypes';
+
 export type IIntercomVisitor = {
   anonymousId: string;
   anonymousSession: string;
@@ -13,7 +15,9 @@ export type IIntercomVisitor = {
 type IClientOptions = {
   appId: string;
   assertCurrent: () => Promise<void>;
-  getIdentity: () => Promise<{ token?: string; language: string }>;
+  getIdentity: () => Promise<{ token?: string }>;
+  // The language the app shows now. A boot commits it for every request.
+  getLanguage: () => string;
   loadVisitor: () => Promise<IIntercomVisitor | undefined>;
   saveVisitor: (visitor: IIntercomVisitor) => Promise<void>;
   // `visitorId` is the anonymous visitor the request was sent for; `boot`
@@ -135,10 +139,31 @@ export function createMessengerClient(options: IClientOptions) {
       controllers.delete(controller);
     }
   };
+  const createApi = (ready: () => Promise<void>) =>
+    createMessengerApi({
+      assertCurrent,
+      onRead: options.onRead,
+      request: async (
+        path: string,
+        parameters?: Record<string, unknown>,
+      ): Promise<unknown> => {
+        await ready();
+        const data = await post(path, parameters);
+        return path === 'new_conversation_content'
+          ? {
+              ...intercomRecord(data),
+              inbound_conversations_disabled: inboundDisabled,
+              messenger_configuration: messengerConfiguration,
+            }
+          : data;
+      },
+    });
+  let api: IIntercomMessengerSession;
   const boot = async () => {
     await assertCurrent();
     if (
       bootedAt &&
+      identity?.language === options.getLanguage() &&
       Date.now() - bootedAt < 5 * 60_000 &&
       (identity?.token || (visitor && visitor.expiresAt > Date.now() + 60_000))
     )
@@ -148,7 +173,8 @@ export function createMessengerClient(options: IClientOptions) {
         // The identity and visitor of this boot stay provisional until it
         // finishes. Requests meanwhile keep the committed ones or wait for the
         // boot, so the old client never talks as a visitor this boot replaces.
-        const nextIdentity = await options.getIdentity();
+        const language = options.getLanguage();
+        const nextIdentity = { ...(await options.getIdentity()), language };
         await assertCurrent();
         let nextVisitor: IIntercomVisitor | undefined;
         if (!nextIdentity.token) {
@@ -194,6 +220,9 @@ export function createMessengerClient(options: IClientOptions) {
           await options.saveVisitor(nextVisitor);
           await assertCurrent();
         }
+        // The same identity in another language gets a new session object, so
+        // what the previous one answered is never shown as this language's.
+        if (identity && identity.language !== language) api = createApi(boot);
         identity = nextIdentity;
         visitor = nextVisitor;
         bootedAt = Date.now();
@@ -205,9 +234,14 @@ export function createMessengerClient(options: IClientOptions) {
       });
     }
     await booting;
+    // The language may have changed while this boot was on its way.
+    if (identity?.language !== options.getLanguage()) await boot();
   };
+  api = createApi(boot);
   return {
     boot,
+    // The language the last boot committed.
+    getLanguage: () => identity?.language,
     assertCurrent,
     async setContext(metadata: { instanceId?: string; requestId?: string }) {
       const key = metadata.requestId ?? '';
@@ -223,24 +257,9 @@ export function createMessengerClient(options: IClientOptions) {
         throw error;
       }
     },
-    api: createMessengerApi({
-      assertCurrent,
-      onRead: options.onRead,
-      request: async (
-        path: string,
-        parameters?: Record<string, unknown>,
-      ): Promise<unknown> => {
-        await boot();
-        const data = await post(path, parameters);
-        return path === 'new_conversation_content'
-          ? {
-              ...intercomRecord(data),
-              inbound_conversations_disabled: inboundDisabled,
-              messenger_configuration: messengerConfiguration,
-            }
-          : data;
-      },
-    }),
+    get api() {
+      return api;
+    },
     dispose() {
       disposed = true;
       identity = undefined;
