@@ -4,6 +4,7 @@ import fs from 'fs';
 import http from 'http';
 import path from 'path';
 
+import { stripSensitiveHeaders } from '@onekeyfe/react-native-range-downloader/node';
 import { BrowserWindow, app, autoUpdater, dialog, shell } from 'electron';
 import logger from 'electron-log/main';
 import { readCleartextMessage, readKey } from 'openpgp';
@@ -45,11 +46,7 @@ import { withCustomUAHeaders } from '@onekeyhq/shared/src/request/customUA';
 
 import { getDownloadedFileAvailability } from './appUpdatePackageAvailability';
 import { requestUpdateUrl } from './electronUpdateRequest';
-import {
-  classifyNodeError,
-  downloadNodeFile,
-  stripSensitiveHeaders,
-} from './nodeDownload';
+import { classifyNodeError, downloadNodeFile } from './nodeDownload';
 
 import type { IDesktopApi } from './base/types';
 
