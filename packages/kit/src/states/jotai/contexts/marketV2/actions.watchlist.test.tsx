@@ -409,4 +409,108 @@ describe('marketV2 watchlist actions', () => {
     expect(result.current.watchList.data).not.toBe(missingFlagRef);
     expect(result.current.watchList.data).toEqual([zeroAddrNonNative]);
   });
+
+  it('marks watchlist storage ready when refreshWatchListV2 finishes before atom mount and skips duplicate initial read', async () => {
+    mockGetWatchList.mockResolvedValueOnce({ data: [btc] });
+
+    const { Wrapper } = createWrapper();
+    const { result: actionsOnly } = renderHook(
+      () => useWatchListV2Actions().current,
+      { wrapper: Wrapper },
+    );
+    await act(async () => {
+      await actionsOnly.current.refreshWatchListV2();
+    });
+    expect(mockGetWatchList).toHaveBeenCalledTimes(1);
+
+    const { result: subscribed } = renderHook(
+      () => useMarketWatchListV2Atom(),
+      {
+        wrapper: Wrapper,
+      },
+    );
+    expect(subscribed.current[0].isMounted).toBe(true);
+    expect(subscribed.current[0].data).toEqual([btc]);
+    expect(mockGetWatchList).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks empty watchlist storage ready when refreshWatchListV2 resolves with no items', async () => {
+    mockGetWatchList.mockResolvedValueOnce({ data: [] });
+
+    const { Wrapper } = createWrapper();
+    const { result: actionsOnly } = renderHook(
+      () => useWatchListV2Actions().current,
+      { wrapper: Wrapper },
+    );
+    await act(async () => {
+      await actionsOnly.current.refreshWatchListV2();
+    });
+
+    const { result: subscribed } = renderHook(
+      () => useMarketWatchListV2Atom(),
+      {
+        wrapper: Wrapper,
+      },
+    );
+    expect(subscribed.current[0].isMounted).toBe(true);
+    expect(subscribed.current[0].data).toEqual([]);
+    expect(mockGetWatchList).toHaveBeenCalledTimes(1);
+  });
+
+  it('deduplicates concurrent initial refreshWatchListV2 and atom mount into one storage read', async () => {
+    const initialRead = deferred<{ data: IMarketWatchListItemV2[] }>();
+    mockGetWatchList.mockImplementationOnce(() => initialRead.promise);
+
+    const { Wrapper } = createWrapper();
+    const { result: actionsOnly } = renderHook(
+      () => useWatchListV2Actions().current,
+      { wrapper: Wrapper },
+    );
+
+    let pendingRefresh!: Promise<void>;
+    act(() => {
+      pendingRefresh = actionsOnly.current.refreshWatchListV2();
+    });
+
+    const { result: subscribed } = renderHook(
+      () => useMarketWatchListV2Atom(),
+      {
+        wrapper: Wrapper,
+      },
+    );
+    expect(subscribed.current[0].isMounted).toBe(false);
+    expect(mockGetWatchList).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      initialRead.resolve({ data: [btc, eth] });
+      await pendingRefresh;
+    });
+    expect(subscribed.current[0].isMounted).toBe(true);
+    expect(subscribed.current[0].data).toEqual([btc, eth]);
+    expect(mockGetWatchList).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks watchlist storage ready when initial refreshWatchListV2 fails so UI does not hang', async () => {
+    mockGetWatchList.mockRejectedValueOnce(new Error('storage failure'));
+
+    const { Wrapper } = createWrapper();
+    const { result: actionsOnly } = renderHook(
+      () => useWatchListV2Actions().current,
+      { wrapper: Wrapper },
+    );
+    await act(async () => {
+      await expect(actionsOnly.current.refreshWatchListV2()).rejects.toThrow(
+        'storage failure',
+      );
+    });
+
+    const { result: subscribed } = renderHook(
+      () => useMarketWatchListV2Atom(),
+      {
+        wrapper: Wrapper,
+      },
+    );
+    expect(subscribed.current[0].isMounted).toBe(true);
+    expect(subscribed.current[0].data).toEqual([]);
+  });
 });

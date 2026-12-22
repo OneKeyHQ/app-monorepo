@@ -14,6 +14,8 @@ import { MarketHomeV2 } from './MarketHomeV2';
 
 let mockBannerLoading = true;
 let mockCategoryLoading = false;
+let mockSelectedMarketTab: 'watchlist' | 'trending' | 'perps' = 'trending';
+let mockWatchlistStorageReady = true;
 let mockSelectedSpotCategory: string | undefined;
 let mockSpotCategories: IMarketSpotCategory[];
 let mockIsNative = true;
@@ -112,7 +114,7 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   EJotaiContextStoreNames: {},
   useMarketSelectedTabAtom: () => [
     {
-      tab: 'trending',
+      tab: mockSelectedMarketTab,
       selectedSpotCategory: mockSelectedSpotCategory,
     },
     mockSetSelection,
@@ -146,6 +148,7 @@ jest.mock(
   }),
 );
 jest.mock('../../../states/jotai/contexts/marketV2', () => ({
+  useMarketV2StorageReadyAtom: () => [mockWatchlistStorageReady],
   useWatchListV2Actions: () => mockActions,
 }));
 jest.mock('../hooks', () => ({
@@ -205,6 +208,8 @@ jest.mock('./layouts/MobileLayout', () => ({
 }));
 beforeEach(() => {
   platformEnv.isDesktop = false;
+  mockSelectedMarketTab = 'trending';
+  mockWatchlistStorageReady = true;
   mockSelectedSpotCategory = undefined;
   mockSpotCategories = [];
   mockIsNative = true;
@@ -212,6 +217,7 @@ beforeEach(() => {
   mockRootRoutersLength = 1;
   mockRouteName = ETabMarketRoutes.TabMarket;
   mockWindowControlsOffset = 0;
+  mockActions.current.refreshWatchListV2.mockClear();
 });
 
 it.each([false, true])(
@@ -376,4 +382,32 @@ it('keeps the native search row pinned beside the window controls', () => {
   expect(header?.getAttribute('data-padding-top')).toBe('44');
   expect(header?.getAttribute('data-position')).toBeNull();
   expect(mockLayoutProps?.searchHeader).toBeUndefined();
+});
+
+it('keeps the native loading fallback on Watchlist tab until watchlist storage is ready', () => {
+  mockBannerLoading = false;
+  mockCategoryLoading = false;
+  mockSelectedMarketTab = 'watchlist';
+  mockWatchlistStorageReady = false;
+
+  const screen = render(<MarketHomeV2 />);
+  expect(screen.getByTestId('loading')).toBeTruthy();
+  expect(screen.queryByTestId('pager')).toBeNull();
+  expect(mockActions.current.refreshWatchListV2).toHaveBeenCalledTimes(1);
+
+  mockWatchlistStorageReady = true;
+  screen.rerender(<MarketHomeV2 />);
+  expect(screen.queryByTestId('loading')).toBeNull();
+  expect(screen.getByTestId('pager')).toBeTruthy();
+});
+
+it('does not block non-Watchlist native tabs while watchlist storage is still hydrating', () => {
+  mockBannerLoading = false;
+  mockCategoryLoading = false;
+  mockSelectedMarketTab = 'trending';
+  mockWatchlistStorageReady = false;
+
+  const screen = render(<MarketHomeV2 />);
+  expect(screen.queryByTestId('loading')).toBeNull();
+  expect(screen.getByTestId('pager')).toBeTruthy();
 });

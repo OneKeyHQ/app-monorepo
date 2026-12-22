@@ -39,7 +39,10 @@ import {
   getFoldableIPhoneHeaderTop,
 } from '../../../components/TabPageHeader/headerLayout';
 import { LegacyUniversalSearchInput } from '../../../components/TabPageHeader/LegacyUniversalSearchInput';
-import { useWatchListV2Actions } from '../../../states/jotai/contexts/marketV2';
+import {
+  useMarketV2StorageReadyAtom,
+  useWatchListV2Actions,
+} from '../../../states/jotai/contexts/marketV2';
 import { useMarketBasicConfig } from '../hooks';
 import { resolveMarketHomeNetworkSelection } from '../hooks/marketNetworkUtils';
 import {
@@ -74,14 +77,19 @@ import type { ILiquidityFilter, IMarketCategoryItem } from './types';
 markMarketPerf('market-home-module-eval');
 preloadMarketHomeTokenListSeed();
 
-function useRefreshWatchListV2OnFocus(isFocused: boolean) {
+function useRefreshWatchListV2OnFocus(
+  isFocused: boolean,
+  shouldEnsureWatchlistReady = false,
+) {
   const actions = useWatchListV2Actions();
 
   useEffect(() => {
-    if (isFocused) {
-      void actions.current.refreshWatchListV2();
+    if (isFocused || shouldEnsureWatchlistReady) {
+      void Promise.resolve(actions.current.refreshWatchListV2()).catch(
+        () => undefined,
+      );
     }
-  }, [actions, isFocused]);
+  }, [actions, isFocused, shouldEnsureWatchlistReady]);
 }
 
 const useMarketHomeLayoutProps = () => {
@@ -116,6 +124,7 @@ const useMarketHomeLayoutProps = () => {
     { tab: selectedMarketTab, selectedSpotCategory, spotCategoryToSelect },
     setMarketSelectedTab,
   ] = useMarketSelectedTabAtom();
+  const [isWatchlistStorageReady] = useMarketV2StorageReadyAtom();
 
   // Track market entry analytics
   useMarketHomePageEnterAnalytics();
@@ -356,13 +365,25 @@ const useMarketHomeLayoutProps = () => {
     ],
   );
 
+  const shouldWaitForWatchlistReady = Boolean(
+    platformEnv.isNative &&
+    selectedMarketTab === 'watchlist' &&
+    !isWatchlistStorageReady,
+  );
+
   return useMemo(
     () => ({
       md,
       layoutProps,
       shouldWaitForSpotCategoryReady,
+      shouldWaitForWatchlistReady,
     }),
-    [md, layoutProps, shouldWaitForSpotCategoryReady],
+    [
+      md,
+      layoutProps,
+      shouldWaitForSpotCategoryReady,
+      shouldWaitForWatchlistReady,
+    ],
   );
 };
 
@@ -404,13 +425,18 @@ function MarketHomeLayoutContent({
   const { isLoading: isBannerPending } = useMarketBannerState();
   markMarketPerf('market-home-base-layout-render');
   useMarketRenderCommitProbe('MarketHome.BaseLayout');
-  const { md, layoutProps, shouldWaitForSpotCategoryReady } =
-    useMarketHomeLayoutProps();
+  const {
+    md,
+    layoutProps,
+    shouldWaitForSpotCategoryReady,
+    shouldWaitForWatchlistReady,
+  } = useMarketHomeLayoutProps();
   const isFocused = useRouteIsFocused();
-  useRefreshWatchListV2OnFocus(isFocused);
+  useRefreshWatchListV2OnFocus(isFocused, shouldWaitForWatchlistReady);
 
   if (
     shouldWaitForSpotCategoryReady ||
+    shouldWaitForWatchlistReady ||
     (platformEnv.isNative && isBannerPending)
   ) {
     return (
@@ -589,12 +615,16 @@ function BaseMarketHomeWithProvider({
   tabsRef?: React.RefObject<IAppPagerRef | null>;
   nestedPager?: boolean;
 }) {
-  const { layoutProps, shouldWaitForSpotCategoryReady } =
-    useMarketHomeLayoutProps();
-  useRefreshWatchListV2OnFocus(isFocused);
+  const {
+    layoutProps,
+    shouldWaitForSpotCategoryReady,
+    shouldWaitForWatchlistReady,
+  } = useMarketHomeLayoutProps();
+  useRefreshWatchListV2OnFocus(isFocused, shouldWaitForWatchlistReady);
   const { isLoading: isBannerPending } = useMarketBannerState();
   if (
     shouldWaitForSpotCategoryReady ||
+    shouldWaitForWatchlistReady ||
     (platformEnv.isNative && isBannerPending)
   ) {
     return platformEnv.isNative ? (

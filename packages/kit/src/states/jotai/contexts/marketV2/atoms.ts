@@ -45,6 +45,11 @@ export const {
 export const { atom: marketWatchListV2RefreshRequestIdAtom } =
   contextAtom<number>(0);
 
+export const { atom: marketWatchListV2InFlightReadAtom } = contextAtom<{
+  requestId: number;
+  promise: Promise<IMarketWatchListDataV2>;
+} | null>(null);
+
 // Token Detail Atoms
 export const { atom: tokenDetailAtom, use: useTokenDetailAtom } = contextAtom<
   IMarketTokenDetail | undefined
@@ -193,16 +198,38 @@ export const marketWatchListV2Atom = memoizee(() =>
     }),
     (get, set, arg: any) => {
       if (arg === INIT) {
-        void backgroundApiProxy.serviceMarketV2
-          .getMarketWatchListV2()
+        if (get(marketV2StorageReadyAtom())) {
+          return;
+        }
+        const requestId = get(marketWatchListV2RefreshRequestIdAtom());
+        const inFlight = get(marketWatchListV2InFlightReadAtom());
+        if (inFlight && inFlight.requestId === requestId) {
+          void inFlight.promise.catch(() => {
+            if (!get(marketV2StorageReadyAtom())) {
+              set(marketV2StorageReadyAtom(), true);
+            }
+          });
+          return;
+        }
+        const promise =
+          backgroundApiProxy.serviceMarketV2.getMarketWatchListV2();
+        set(marketWatchListV2InFlightReadAtom(), { requestId, promise });
+        void promise
           .then((data) => {
-            set(basicMarketWatchListV2Atom(), data);
+            if (get(marketWatchListV2RefreshRequestIdAtom()) === requestId) {
+              set(basicMarketWatchListV2Atom(), data);
+            }
             set(marketV2StorageReadyAtom(), true);
           })
           .catch((error) => {
             console.error('Failed to fetch initial watchlist data:', error);
             // Still set as ready even if failed, to avoid hanging the UI
             set(marketV2StorageReadyAtom(), true);
+          })
+          .finally(() => {
+            if (get(marketWatchListV2InFlightReadAtom())?.promise === promise) {
+              set(marketWatchListV2InFlightReadAtom(), null);
+            }
           });
       } else {
         set(basicMarketWatchListV2Atom(), arg);

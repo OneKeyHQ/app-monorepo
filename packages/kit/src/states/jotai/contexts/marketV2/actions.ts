@@ -29,7 +29,9 @@ import {
   contextAtomMethod,
   isNativeAtom,
   marketPerpsResolutionAtom,
+  marketV2StorageReadyAtom,
   marketWatchListV2Atom,
+  marketWatchListV2InFlightReadAtom,
   marketWatchListV2RefreshRequestIdAtom,
   networkIdAtom,
   perpsInfoAtom,
@@ -770,17 +772,43 @@ class ContextJotaiActionsMarketV2 extends ContextJotaiActionsBase {
     if (watchOps.size) {
       return;
     }
-    const requestId = get(marketWatchListV2RefreshRequestIdAtom()) + 1;
+    const currentRequestId = get(marketWatchListV2RefreshRequestIdAtom());
+    const inFlight = get(marketWatchListV2InFlightReadAtom());
+    if (
+      !get(marketV2StorageReadyAtom()) &&
+      inFlight &&
+      inFlight.requestId === currentRequestId
+    ) {
+      await inFlight.promise;
+      return;
+    }
+    const requestId = currentRequestId + 1;
     set(marketWatchListV2RefreshRequestIdAtom(), requestId);
-    const data =
-      await backgroundApiProxy.serviceMarketV2.getMarketWatchListV2();
+    const promise = backgroundApiProxy.serviceMarketV2.getMarketWatchListV2();
+    set(marketWatchListV2InFlightReadAtom(), { requestId, promise });
+    let data;
+    try {
+      data = await promise;
+    } catch (error) {
+      if (!get(marketV2StorageReadyAtom())) {
+        set(marketV2StorageReadyAtom(), true);
+      }
+      throw error;
+    } finally {
+      if (get(marketWatchListV2InFlightReadAtom())?.promise === promise) {
+        set(marketWatchListV2InFlightReadAtom(), null);
+      }
+    }
     if (
       watchOps.size ||
       get(marketWatchListV2RefreshRequestIdAtom()) !== requestId
     ) {
       return;
     }
-    return this.flushWatchListV2Atom.call(set, data.data);
+    this.flushWatchListV2Atom.call(set, data.data);
+    if (!get(marketV2StorageReadyAtom())) {
+      set(marketV2StorageReadyAtom(), true);
+    }
   });
 
   isInWatchListV2 = contextAtomMethod(
