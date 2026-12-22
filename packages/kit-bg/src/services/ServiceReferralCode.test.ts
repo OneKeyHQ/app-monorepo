@@ -1060,6 +1060,27 @@ describe('ServiceReferralCode wallet creation records', () => {
     expect(queue()).toEqual([]);
   });
 
+  test('keeps a wallet queued if its device cannot be read for now', async () => {
+    const { service, serviceAccount, send, queue } = setup({
+      wallets: [ledger],
+      stored: { walletCreationRecordTimestamps: {} },
+    });
+    serviceAccount.getDevice.mockRejectedValueOnce(new Error('read failed'));
+
+    await service.migrateCreationRecordsIfNeeded();
+    expect(send).not.toHaveBeenCalled();
+    expect(queue()).toEqual(['hw-ledger']);
+
+    serviceAccount.getDevice.mockResolvedValue({
+      createdAt: Date.parse('2026-03-01T00:00:00.000Z'),
+    });
+    await service.migrateCreationRecordsIfNeeded();
+    expect(send).toHaveBeenCalledWith([
+      recordOf('hw-ledger', '2026-03-01T00:00:00.000Z'),
+    ]);
+    expect(queue()).toEqual([]);
+  });
+
   // Setup stores the real time while a launch is still sending an older one.
   test('keeps a wallet queued if its creation time changed while sending', async () => {
     const { service, send, queue } = setup({ wallets: [hd] });

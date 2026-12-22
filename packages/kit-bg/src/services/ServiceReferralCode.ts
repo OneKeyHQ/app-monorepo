@@ -1628,14 +1628,12 @@ class ServiceReferralCode extends ServiceBase {
 
     let deviceCreatedAt: number | undefined;
     if (wallet.associatedDevice) {
-      try {
-        const device = await this.backgroundApi.serviceAccount.getDevice({
-          dbDeviceId: wallet.associatedDevice,
-        });
-        deviceCreatedAt = device?.createdAt;
-      } catch {
-        deviceCreatedAt = undefined;
-      }
+      // A failed read throws: the fallback below is stored for good, so it must
+      // not stand in for a time that can be read later.
+      const device = await this.backgroundApi.serviceAccount.getDevice({
+        dbDeviceId: wallet.associatedDevice,
+      });
+      deviceCreatedAt = device?.createdAt;
     }
 
     const walletCreatedAt = resolveWalletCreatedAtForCreationRecord({
