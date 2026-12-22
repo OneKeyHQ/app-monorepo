@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 import type { ComponentProps, ReactNode } from 'react';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
@@ -540,4 +540,54 @@ it('says none of a token as a quiet 0 once the balances are read, and nothing be
     />,
   );
   expect(screen.getAllByTestId('earn-desktop-wallet-none')).toHaveLength(1);
+});
+
+it('slices large token lists across short batches on cold start and mounts all rows immediately on search', () => {
+  jest.useFakeTimers();
+  try {
+    const manyAssets = Array.from({ length: 25 }, (_, i) => ({
+      symbol: `TOK${i}`,
+      name: `Token ${i}`,
+      logoURI: '',
+      apr: '1',
+      aprWithoutFee: '1',
+      tags: [],
+      rewardUnit: '',
+      protocols: [],
+    }));
+    const { unmount } = render(
+      <EarnDesktopEarnTab {...props} trendingAssets={manyAssets} />,
+    );
+    expect(screen.getByTestId('earn-desktop-row-earn:TOK0')).toBeTruthy();
+    expect(screen.getByTestId('earn-desktop-row-earn:TOK11')).toBeTruthy();
+    expect(screen.queryByTestId('earn-desktop-row-earn:TOK12')).toBeNull();
+    expect(
+      screen.getByTestId('earn-desktop-unmounted-rows-spacer'),
+    ).toBeTruthy();
+
+    act(() => {
+      jest.advanceTimersByTime(16);
+    });
+    expect(screen.getByTestId('earn-desktop-row-earn:TOK21')).toBeTruthy();
+    expect(screen.queryByTestId('earn-desktop-row-earn:TOK24')).toBeNull();
+
+    act(() => {
+      jest.advanceTimersByTime(16);
+    });
+    expect(screen.getByTestId('earn-desktop-row-earn:TOK24')).toBeTruthy();
+    expect(
+      screen.queryByTestId('earn-desktop-unmounted-rows-spacer'),
+    ).toBeNull();
+    unmount();
+
+    // Searching before batches finish mounts the full list synchronously
+    render(<EarnDesktopEarnTab {...props} trendingAssets={manyAssets} />);
+    expect(screen.queryByTestId('earn-desktop-row-earn:TOK24')).toBeNull();
+    fireEvent.change(screen.getByRole('textbox'), {
+      target: { value: 'TOK24' },
+    });
+    expect(screen.getByTestId('earn-desktop-row-earn:TOK24')).toBeTruthy();
+  } finally {
+    jest.useRealTimers();
+  }
 });

@@ -18,6 +18,7 @@ import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes'
 
 import { SwapOrdersEmpty } from '../../components/SwapOrdersEmpty';
 import { SwapOrderTabsPanel } from '../../components/SwapOrderTabsPanel';
+import { logTwapOrderAction } from '../utils/twapAnalytics';
 import {
   formatTwapNextPartWarning,
   groupTwapOrdersByDay,
@@ -200,7 +201,19 @@ export const TwapOrderListDialogBody = memo(function TwapOrderListDialogBody({
             value: 'history',
           },
         ]}
-        onChange={(value) => setActiveTab(value as ITwapOrderPanelTab)}
+        onChange={(value) => {
+          if (
+            (value === 'open' || value === 'history') &&
+            value !== activeTab
+          ) {
+            logTwapOrderAction({
+              action: 'switchTab',
+              source: 'historyDialog',
+              tab: value,
+            });
+            setActiveTab(value);
+          }
+        }}
         value={activeTab}
       />
       {/* The Limit dialog shows its empty state without extra padding. */}

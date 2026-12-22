@@ -179,6 +179,7 @@ describe('SimpleDbEntityPerp split storage', () => {
       'hyperliquidMaxBuilderFee',
       'agentTTL',
       'referralCode',
+      'serverReferralCode',
       'configVersion',
       'hyperliquidCustomSettings',
       'hyperliquidCustomLocalStorage',

@@ -3,11 +3,15 @@ import { getTradingViewNativeWhitelistedHyperliquidSource } from './tradingViewN
 import type { ITradingViewNativeHyperliquidWhitelistBranch } from './tradingViewNativeHyperliquidWhitelist';
 import type { ITradingViewNativeSource } from '../types';
 
-function normalizeMarketTokenAddress(tokenAddress: string) {
-  const normalizedTokenAddress = tokenAddress.trim();
-  return normalizedTokenAddress.startsWith('0x')
-    ? normalizedTokenAddress.toLowerCase()
-    : normalizedTokenAddress;
+/**
+ * Folds the case of hex addresses, but not of the names after them on Move
+ * chains (`0x42::pool::LP<0x2::sui::SUI>`), where another case is another token.
+ */
+export function normalizeTradingViewNativeAddress(address: string) {
+  const trimmedAddress = address.trim();
+  return trimmedAddress.startsWith('0x')
+    ? trimmedAddress.replace(/\b0x[0-9a-f]+/gi, (hex) => hex.toLowerCase())
+    : trimmedAddress;
 }
 
 function normalizeMarketSymbol(symbol: string) {
@@ -21,27 +25,9 @@ export function getTradingViewNativeMarketTokenKey({
   Extract<ITradingViewNativeSource, { kind: 'market' }>,
   'networkId' | 'tokenAddress'
 >) {
-  return `market:${networkId.trim()}:${normalizeMarketTokenAddress(
+  return `market:${networkId.trim()}:${normalizeTradingViewNativeAddress(
     tokenAddress,
   )}`;
-}
-
-/**
- * Tells the tokens of two requests apart. Folds the case of hex addresses, but
- * not of the names after them on Move chains (`0x42::pool::LP<0x2::sui::SUI>`),
- * where another case is another token. The key above folds both and has to stay
- * as it is: saved drawings are stored under it.
- */
-export function getTradingViewNativeMarketRequestTokenKey({
-  networkId,
-  tokenAddress,
-}: Parameters<typeof getTradingViewNativeMarketTokenKey>[0]) {
-  const address = tokenAddress.trim();
-  return `${networkId.trim()}:${
-    address.startsWith('0x')
-      ? address.replace(/\b0x[0-9a-f]+/gi, (hex) => hex.toLowerCase())
-      : address
-  }`;
 }
 
 export function getTradingViewNativeSourceKey(
@@ -58,7 +44,7 @@ export function getTradingViewNativeSourceKey(
   }
   const marketTokenKey = getTradingViewNativeMarketTokenKey(source);
   const hasTokenAddress = Boolean(
-    normalizeMarketTokenAddress(source.tokenAddress),
+    normalizeTradingViewNativeAddress(source.tokenAddress),
   );
   const marketSourceKey = `${marketTokenKey}${
     hasTokenAddress ? '' : `:${normalizeMarketSymbol(source.symbol)}`

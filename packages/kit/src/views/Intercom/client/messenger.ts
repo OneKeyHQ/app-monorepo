@@ -68,6 +68,9 @@ type IIntercomResponses = {
 // Retiring it drops the answers and, through the session generation, remounts
 // every support screen, so nothing rendered for the previous identity survives.
 let responses: Partial<IIntercomResponses> = {};
+// The session that gave them. The client starts another one, for the same
+// identity, when the app's language changes.
+let respondedSession: IIntercomMessengerSession | undefined;
 let sessionGeneration = 0;
 const sessionListeners = new Set<() => void>();
 // The anonymous visitor the live client booted; undefined for a JWT session.
@@ -128,6 +131,12 @@ function hasLiveVisitor(userId: string | null | undefined) {
   );
 }
 
+// After a language change the live session's answers are in the old language.
+// The next boot renews it in the new one; identity and unread replies stay.
+function isLanguageCurrent() {
+  return client?.getLanguage() === getIntercomLanguageOverride();
+}
+
 function invalidate() {
   revision += 1;
   const retired = !!client;
@@ -144,6 +153,7 @@ function invalidate() {
   if (retired) {
     sessionGeneration += 1;
     responses = {};
+    respondedSession = undefined;
     sessionListeners.forEach((listener) => listener());
   }
 }
@@ -407,15 +417,15 @@ export async function createIntercomMessengerSession(
         });
       },
       getIdentity: async () => {
-        const [credentials, language] = await Promise.all([
-          expectedUserId ? getIntercomCredentials(expectedUserId) : undefined,
-          getIntercomLanguageOverride(),
-        ]);
+        const credentials = expectedUserId
+          ? await getIntercomCredentials(expectedUserId)
+          : undefined;
         await assertCurrent();
         if (expectedUserId && !credentials)
           throw new OneKeyLocalError('Support identity is unavailable');
-        return { token: credentials?.token, language };
+        return { token: credentials?.token };
       },
+      getLanguage: getIntercomLanguageOverride,
       loadVisitor: () =>
         storageOperation(async () => {
           await assertCurrent();
@@ -492,6 +502,7 @@ export function peekIntercomMessengerSession(expectedUserId: string | null) {
     identityTransition ||
     identitySyncRequired ||
     isLocked() ||
+    !isLanguageCurrent() ||
     !hasLiveVisitor(expectedUserId)
   )
     return undefined;
@@ -503,14 +514,22 @@ export function getIntercomResponseCache<K extends keyof IIntercomResponses>(
   key: K,
 ) {
   if (!session) return undefined;
-  // A retired client never shows answers nor keeps a late one; an anonymous
-  // one serves them only while its visitor stays valid.
+  // A retired client or a session in another language never shows answers nor
+  // keeps a late one; an anonymous one serves them only while its visitor
+  // stays valid.
   const live = () =>
-    session === client?.api && !isLocked() && hasLiveVisitor(owner);
+    session === client?.api &&
+    !isLocked() &&
+    isLanguageCurrent() &&
+    hasLiveVisitor(owner);
   return {
-    read: () => (live() ? responses[key] : undefined),
+    read: () =>
+      live() && respondedSession === session ? responses[key] : undefined,
     save: (data: IIntercomResponses[K]) => {
-      if (live()) responses[key] = data;
+      if (!live()) return;
+      if (respondedSession !== session) responses = {};
+      respondedSession = session;
+      responses[key] = data;
     },
   };
 }

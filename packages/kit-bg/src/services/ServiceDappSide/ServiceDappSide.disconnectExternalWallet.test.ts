@@ -110,10 +110,25 @@ describe('ServiceDappSide.disconnectExternalWallet', () => {
     });
     serviceRef.current = service;
 
-    await service.disconnectExternalWallet({
+    const onDisconnect = jest.fn();
+    const other = jest.fn();
+    const stop = service.onAccountDisconnect(account.id, onDisconnect);
+    const stopOther = service.onAccountDisconnect('another-account', other);
+    const disconnect = service.disconnectExternalWallet({
       account: undefined,
       accountId: account.id,
     });
+    expect(onDisconnect).toHaveBeenCalledTimes(1);
+    expect(removeAccount).not.toHaveBeenCalled();
+    const during = jest.fn();
+    const stopDuring = service.onAccountDisconnect(account.id, during);
+    expect(during).toHaveBeenCalledTimes(1);
+    await disconnect;
+    expect(onDisconnect).toHaveBeenCalledTimes(1);
+    expect(other).not.toHaveBeenCalled();
+    stop();
+    stopOther();
+    stopDuring();
 
     expect(
       removeHyperLiquidAgentCredentialsByUserAddresses,

@@ -5067,6 +5067,43 @@ describe('UniversalWithdraw share approval continuation', () => {
         );
       });
 
+      // A stake picked again after another is a new pick: the withdrawal
+      // pressed for it before the other was picked ends without clearing
+      // what the form holds for it now
+      it('leaves a stake picked again its amount and its button when its earlier withdrawal ends', async () => {
+        const screen = render(
+          <UniversalWithdraw {...stakeProps('stake-a', '1')} />,
+        );
+        const button = await settle(screen);
+        const amount = () =>
+          (screen.getByLabelText('amount') as unknown as { value: string })
+            .value;
+        const earlierWithdrawal = deferred<boolean>();
+        mockConfirm.mockReturnValueOnce(earlierWithdrawal.promise);
+        fireEvent.click(button);
+        await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+
+        screen.rerender(<UniversalWithdraw {...stakeProps('stake-b', '2')} />);
+        await waitForCheckOf('stake-b', '2');
+        screen.rerender(<UniversalWithdraw {...stakeProps('stake-a', '1')} />);
+        await waitForCheckOf('stake-a', '1');
+        await settle(screen);
+        expect(amount()).toBe('1');
+
+        await act(async () => {
+          earlierWithdrawal.resolve(true);
+        });
+        expect(amount()).toBe('1');
+        expect(button.hasAttribute('disabled')).toBe(false);
+        expect(button.getAttribute('data-loading')).toBe('false');
+
+        fireEvent.click(button);
+        await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(2));
+        expect(mockConfirm.mock.calls[1][0]).toEqual(
+          expect.objectContaining({ amount: '1' }),
+        );
+      });
+
       it('still starts over after a withdrawal of the stake that stays picked', async () => {
         const screen = render(
           <UniversalWithdraw {...stakeProps('stake-a', '1')} />,

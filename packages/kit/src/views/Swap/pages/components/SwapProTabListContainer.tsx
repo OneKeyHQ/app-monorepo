@@ -35,6 +35,7 @@ import type {
 } from '@onekeyhq/shared/types/swap/types';
 
 import { useSwapProSupportNetworksTokenList } from '../../hooks/useSwapPro';
+import { logTwapOrderAction } from '../../twap/utils/twapAnalytics';
 
 import LimitOrderList from './LimitOrderList';
 import SwapMarketHistoryList from './SwapMarketHistoryList';
@@ -71,18 +72,25 @@ function SwapProTabListSkeleton() {
   );
 }
 
-function getSwapProAnalyticsTab(tab: ETabName | string) {
-  if (tab === ETabName.Positions) {
-    return ESwapProAnalyticsTab.POSITIONS;
-  }
-  if (tab === ETabName.SwapProOpenOrders) {
-    return ESwapProAnalyticsTab.OPEN_ORDERS;
-  }
-  if (tab === ETabName.SwapOrderHistory) {
-    return ESwapProAnalyticsTab.ORDER_HISTORY;
-  }
-  return undefined;
-}
+const analyticsTabs: {
+  [key in ETabName]?: {
+    pro: ESwapProAnalyticsTab;
+    twap: 'positions' | 'open' | 'history';
+  };
+} = {
+  [ETabName.Positions]: {
+    pro: ESwapProAnalyticsTab.POSITIONS,
+    twap: 'positions',
+  },
+  [ETabName.SwapProOpenOrders]: {
+    pro: ESwapProAnalyticsTab.OPEN_ORDERS,
+    twap: 'open',
+  },
+  [ETabName.SwapOrderHistory]: {
+    pro: ESwapProAnalyticsTab.ORDER_HISTORY,
+    twap: 'history',
+  },
+};
 
 const SwapProTabListContainer = memo(
   ({
@@ -163,19 +171,28 @@ const SwapProTabListContainer = memo(
           return;
         }
         setActiveTab(tab);
+        const selected = analyticsTabs[tab];
+        if (!selected) return;
+        if (swapTypeSwitch === ESwapTabSwitchType.TWAP) {
+          logTwapOrderAction({
+            action: 'switchTab',
+            source: 'native',
+            tab: selected.twap,
+          });
+          return;
+        }
         if (!focusSwapPro) {
           return;
         }
-        const fromTab = getSwapProAnalyticsTab(activeTab);
-        const toTab = getSwapProAnalyticsTab(tab);
-        if (fromTab && toTab) {
+        const fromTab = analyticsTabs[activeTab]?.pro;
+        if (fromTab) {
           defaultLogger.swap.swapPro.swapProTabSwitch({
             fromTab,
-            toTab,
+            toTab: selected.pro,
           });
         }
       },
-      [activeTab, focusSwapPro, setActiveTab],
+      [activeTab, focusSwapPro, setActiveTab, swapTypeSwitch],
     );
 
     const changeTabToLimitOrderList = useCallback(() => {

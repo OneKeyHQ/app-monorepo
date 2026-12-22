@@ -1061,6 +1061,36 @@ describe('TradingViewNative K-line data state machine', () => {
     expect(again.result.current.isShowingRecentChartData).toBe(false);
   });
 
+  it('does not show a Move token the recent candles of one that differs in case', async () => {
+    const network = { networkId: 'sui--mainnet' };
+    mockFetchHistory
+      .mockResolvedValueOnce(buildResponse(100, 100_000))
+      .mockReturnValueOnce(
+        createDeferred<IMarketTokenKLineResponse | null>().promise,
+      );
+    const first = renderHook(() =>
+      useTradingViewNativeKLine({
+        source: buildMarketSource({
+          ...network,
+          tokenAddress: '0x42::pool::USD',
+        }),
+      }),
+    );
+    await waitFor(() => expect(first.result.current.points[0]?.c).toBe(100));
+    first.unmount();
+
+    const other = renderHook(() =>
+      useTradingViewNativeKLine({
+        source: buildMarketSource({
+          ...network,
+          tokenAddress: '0x42::pool::Usd',
+        }),
+      }),
+    );
+    expect(other.result.current.points).toEqual([]);
+    expect(other.result.current.dataState.status).toBe('loading');
+  });
+
   it('draws recent single-value candles as a line again when a Market chart opens again', async () => {
     mockHistoryBatchSize = 2;
     mockHistoryRequestCandleCount = 2;
