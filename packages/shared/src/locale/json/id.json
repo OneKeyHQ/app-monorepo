@@ -3511,7 +3511,7 @@
   "market_chart_candle_summary_high__title": "Tinggi",
   "market_chart_candle_summary_low__title": "Rendah",
   "market_chart_candle_summary_open__title": "Buka",
-  "market_chart_candle_summary_volume__title": "Vol",
+  "market_chart_candle_summary_volume__title": "Volume",
   "market_chart_compare__title": "Bandingkan token",
   "market_chart_compare_limit__msg": "Bandingkan hingga {max} token",
   "market_chart_compare_new_pane__action": "Subgrafik baru",

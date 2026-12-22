@@ -3511,7 +3511,7 @@
   "market_chart_candle_summary_high__title": "Hoch",
   "market_chart_candle_summary_low__title": "Tief",
   "market_chart_candle_summary_open__title": "Eröffn.",
-  "market_chart_candle_summary_volume__title": "Vol.",
+  "market_chart_candle_summary_volume__title": "Volumen",
   "market_chart_compare__title": "Token vergleichen",
   "market_chart_compare_limit__msg": "Bis zu {max} Token vergleichen",
   "market_chart_compare_new_pane__action": "Neues Subchart",

@@ -3511,7 +3511,7 @@
   "market_chart_candle_summary_high__title": "Max",
   "market_chart_candle_summary_low__title": "Min",
   "market_chart_candle_summary_open__title": "Apert.",
-  "market_chart_candle_summary_volume__title": "Vol.",
+  "market_chart_candle_summary_volume__title": "Volume",
   "market_chart_compare__title": "Confronta token",
   "market_chart_compare_limit__msg": "Confronta fino a {max} token",
   "market_chart_compare_new_pane__action": "Nuovo sottografico",

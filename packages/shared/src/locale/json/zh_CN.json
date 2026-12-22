@@ -3511,7 +3511,7 @@
   "market_chart_candle_summary_high__title": "高",
   "market_chart_candle_summary_low__title": "低",
   "market_chart_candle_summary_open__title": "开",
-  "market_chart_candle_summary_volume__title": "量",
+  "market_chart_candle_summary_volume__title": "成交量",
   "market_chart_compare__title": "对比代币",
   "market_chart_compare_limit__msg": "最多对比 {max} 个代币",
   "market_chart_compare_new_pane__action": "新副图",

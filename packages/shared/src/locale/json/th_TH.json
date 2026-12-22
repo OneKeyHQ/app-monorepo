@@ -3511,7 +3511,7 @@
   "market_chart_candle_summary_high__title": "สูง",
   "market_chart_candle_summary_low__title": "ต่ำ",
   "market_chart_candle_summary_open__title": "เปิด",
-  "market_chart_candle_summary_volume__title": "ปริมาณ",
+  "market_chart_candle_summary_volume__title": "ปริมาณการซื้อขาย",
   "market_chart_compare__title": "เปรียบเทียบโทเค็น",
   "market_chart_compare_limit__msg": "เปรียบเทียบได้สูงสุด {max} โทเค็น",
   "market_chart_compare_new_pane__action": "กราฟย่อยใหม่",
