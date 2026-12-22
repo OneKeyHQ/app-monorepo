@@ -264,39 +264,51 @@ function createGhClient(execFileSyncImpl) {
     return Array.isArray(list) ? list : [];
   };
 
-  const listOpenPrsForPrefix = (repo, branchPrefix, baseBranch) => {
-    const baseParam = encodeURIComponent(baseBranch);
-    const expectedRepoLower = repo.toLowerCase();
-    const allMatches = [];
+  const listAllPages = (baseEndpoint) => {
+    const sep = baseEndpoint.includes('?') ? '&' : '?';
+    const items = [];
     for (let page = 1; page <= MAX_OPEN_PR_PAGES; page += 1) {
       const list = api(
-        `repos/${repo}/pulls?state=open&base=${baseParam}&per_page=${OPEN_PR_PAGE_SIZE}&page=${page}`,
+        `${baseEndpoint}${sep}per_page=${OPEN_PR_PAGE_SIZE}&page=${page}`,
       );
       if (!Array.isArray(list)) {
         throw new Error(
-          `Unexpected GitHub pulls response on page ${page} for ${repo} (base=${baseBranch})`,
+          `Unexpected GitHub list response on page ${page} for ${baseEndpoint}`,
         );
       }
-      allMatches.push(
-        ...list.filter((pr) => {
-          const headRef = String(pr?.head?.ref || '');
-          const headRepo = String(pr?.head?.repo?.full_name || '');
-          return (
-            headRepo.toLowerCase() === expectedRepoLower &&
-            isManagedPinPrBranchName(headRef, branchPrefix)
-          );
-        }),
-      );
+      items.push(...list);
       if (list.length < OPEN_PR_PAGE_SIZE) {
-        return allMatches;
+        return items;
       }
     }
     throw new Error(
-      `Exceeded ${MAX_OPEN_PR_PAGES} pages (${MAX_OPEN_PR_PAGES * OPEN_PR_PAGE_SIZE} PRs) scanning open PRs targeting "${baseBranch}" in ${repo}; refusing to risk duplicate OTA pin PR creation`,
+      `Exceeded ${MAX_OPEN_PR_PAGES} pages (${MAX_OPEN_PR_PAGES * OPEN_PR_PAGE_SIZE} items) scanning ${baseEndpoint}; refusing to risk incomplete OTA pin PR reconciliation`,
     );
   };
 
-  return { api, getFileAtRef, getBranchRef, listOpenPrs, listOpenPrsForPrefix };
+  const listOpenPrsForPrefix = (repo, branchPrefix, baseBranch) => {
+    const baseParam = encodeURIComponent(baseBranch);
+    const expectedRepoLower = repo.toLowerCase();
+    return listAllPages(
+      `repos/${repo}/pulls?state=open&base=${baseParam}`,
+    ).filter((pr) => {
+      const headRef = String(pr?.head?.ref || '');
+      const headRepo = String(pr?.head?.repo?.full_name || '');
+      return (
+        headRepo.toLowerCase() === expectedRepoLower &&
+        isManagedPinPrBranchName(headRef, branchPrefix)
+      );
+    });
+  };
+
+  return {
+    api,
+    getFileAtRef,
+    getBranchRef,
+    listAllPages,
+    listOpenPrs,
+    listOpenPrsForPrefix,
+  };
 }
 
 function syncPinnedManifestPr({
@@ -480,11 +492,15 @@ function syncPinnedManifestPr({
         `Canonical approval package SHA-256 mismatch: expected "${validated.packageSha256}", got "${approvedPkgSha}"`,
       );
     }
-    const approvalCommits = gh.api(
-      `repos/${expectedRepo}/commits?sha=${canonicalCheck.branchHeadSha}&path=${encodeURIComponent(resolvedApprovalPath)}&per_page=1`,
-    );
+    const lastCommitForPath = (sha, filePath) => {
+      const list = gh.api(
+        `repos/${expectedRepo}/commits?sha=${sha}&path=${encodeURIComponent(filePath)}&per_page=1`,
+      );
+      return Array.isArray(list) ? list[0] : null;
+    };
     const governingBaseSha = String(
-      approvalCommits?.[0]?.parents?.[0]?.sha || '',
+      lastCommitForPath(canonicalCheck.branchHeadSha, resolvedApprovalPath)
+        ?.parents?.[0]?.sha || '',
     )
       .trim()
       .toLowerCase();
@@ -525,6 +541,44 @@ function syncPinnedManifestPr({
         `Canonical ${canonicalBaseRef} approval lacks submission-time onBehalfOf team CODEOWNERS attestation (got "${provenance?.codeOwnerAuthority?.type || 'none'}")`,
       );
     }
+    // Prove via GitHub server-assigned timestamps (never git author/committer or JSON dates)
+    // that .github/CODEOWNERS at governingBaseSha merged on `x` before the exact final-head
+    // APPROVED review whose onBehalfOf team attestation authorized this approval.
+    const lower = (v) =>
+      String(v || '')
+        .trim()
+        .toLowerCase();
+    const reviewSubmittedMs = Date.parse(
+      String(provenance?.approvalReviewSubmittedAt || ''),
+    );
+    const codeownersCommitSha = lower(
+      lastCommitForPath(governingBaseSha, '.github/CODEOWNERS')?.sha,
+    );
+    const codeownersPr =
+      COMMIT_SHA_RE.test(codeownersCommitSha) &&
+      gh
+        .listAllPages(
+          `repos/${expectedRepo}/commits/${codeownersCommitSha}/pulls`,
+        )
+        .find(
+          (pr) =>
+            lower(pr?.base?.repo?.full_name) === expectedRepo.toLowerCase() &&
+            String(pr?.base?.ref || '').trim() === normalizedBase &&
+            Boolean(pr?.merged_at) &&
+            lower(pr?.merge_commit_sha) === codeownersCommitSha,
+        );
+    const codeownersMergedMs = Date.parse(
+      String(codeownersPr?.merged_at || ''),
+    );
+    if (
+      !Number.isFinite(reviewSubmittedMs) ||
+      !Number.isFinite(codeownersMergedMs) ||
+      !(codeownersMergedMs < reviewSubmittedMs)
+    ) {
+      throw new Error(
+        `Unable to prove .github/CODEOWNERS team ownership at ${governingBaseSha} predates approval review submission on PR #${provenance.pullRequestNumber} (CODEOWNERS PR #${codeownersPr?.number || 'unverified'} merged=${codeownersPr?.merged_at || 'unknown'}, review submitted=${provenance?.approvalReviewSubmittedAt || 'unknown'}); refusing canonical reconciliation`,
+      );
+    }
     return {
       branchHeadSha: canonicalCheck.branchHeadSha,
       approvalCommitSha: provenance.approvalCommitSha,
@@ -540,13 +594,17 @@ function syncPinnedManifestPr({
     }
   }
 
-  const assertBaseAndCanonicalUnchanged = (actionLabel) => {
+  const assertBaseUnchanged = (actionLabel) => {
     const liveBaseRef = requireBaseRef();
     if (liveBaseRef.sha !== baseRef.sha) {
       throw new Error(
         `Base branch "${normalizedBase}" moved (${baseRef.sha} -> ${liveBaseRef.sha}) before ${actionLabel}; aborting reconciliation so existing managed branches and PRs remain untouched.`,
       );
     }
+  };
+
+  const assertBaseAndCanonicalUnchanged = (actionLabel) => {
+    assertBaseUnchanged(actionLabel);
     const liveCallerApproval =
       resolvedApprovalRef &&
       checkApprovalStillCurrent({
@@ -580,6 +638,9 @@ function syncPinnedManifestPr({
         );
       }
     }
+    // Recheck `x` again LAST — immediately before any ref write, PR mutation, or closure —
+    // so a concurrent move on `x` during remote approval reads cannot slip past the guard.
+    assertBaseUnchanged(actionLabel);
   };
 
   const assertPrHeadUnchanged = (targetPr, expectedHeadSha) => {
@@ -659,8 +720,8 @@ function syncPinnedManifestPr({
     noticeTitle,
     noticeDetail,
   ) => {
-    assertBaseAndCanonicalUnchanged(`closing obsolete PR #${targetPr.number}`);
     assertPrHeadUnchanged(targetPr, expectedHeadSha);
+    assertBaseAndCanonicalUnchanged(`closing obsolete PR #${targetPr.number}`);
     const closureNotice = [
       '> [!WARNING]',
       `> **Closed automatically (${noticeTitle})**: ${noticeDetail}${workflowRunUrl ? ` (${workflowRunUrl})` : ''}.`,
@@ -849,11 +910,11 @@ function syncPinnedManifestPr({
     }
 
     try {
-      assertBaseAndCanonicalUnchanged(
-        `creating OTA base pin PR on "${headBranch}"`,
-      );
       conflictedPrsToClose.forEach(({ pr, headSha }) =>
         assertPrHeadUnchanged(pr, headSha),
+      );
+      assertBaseAndCanonicalUnchanged(
+        `creating OTA base pin PR on "${headBranch}"`,
       );
       const created = gh.api(`repos/${expectedRepo}/pulls`, {
         method: 'POST',

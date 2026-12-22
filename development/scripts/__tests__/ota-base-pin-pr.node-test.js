@@ -102,6 +102,8 @@ function createRealGitGhSimulator(tmpDir, { hooks = {} } = {}) {
       onBehalfOfTeams = ['onekeyhq/big-fe-reviewer'],
       files = [],
       headSha = commitSha,
+      mergedAt = '2026-12-22T00:05:00Z',
+      submittedAt = '2026-12-22T00:04:00Z',
     } = {},
   ) => {
     const number = (nextMergedPrNumber += 1);
@@ -110,7 +112,7 @@ function createRealGitGhSimulator(tmpDir, { hooks = {} } = {}) {
       base: { ref: baseRef, repo: { full_name: 'OneKeyHQ/app-monorepo' } },
       head: { sha: headSha },
       user: { login: author },
-      merged_at: '2026-12-22T00:00:00Z',
+      merged_at: mergedAt,
       merge_commit_sha: commitSha,
       files: files.map((filename) => ({ filename, status: 'modified' })),
       reviewDecision,
@@ -118,6 +120,7 @@ function createRealGitGhSimulator(tmpDir, { hooks = {} } = {}) {
         ? [
             {
               state: reviewState,
+              submittedAt,
               author: { login: reviewer, __typename: reviewerType },
               commit: { oid: headSha },
               onBehalfOf: {
@@ -134,6 +137,26 @@ function createRealGitGhSimulator(tmpDir, { hooks = {} } = {}) {
     return pr;
   };
 
+  const commitCodeownersOnX = (
+    content,
+    message = 'chore: add CODEOWNERS',
+    { mergedAt = '2026-12-20T00:00:00Z', skipPr = false } = {},
+  ) => {
+    const sha = commitFilesOnBranch(
+      'x',
+      { '.github/CODEOWNERS': content },
+      message,
+    );
+    if (!skipPr) {
+      recordMergedApprovalPr(sha, {
+        baseRef: 'x',
+        files: ['.github/CODEOWNERS'],
+        mergedAt,
+      });
+    }
+    return sha;
+  };
+
   const commitReviewedApprovalOnX = (
     approvalPath,
     approvalContent,
@@ -141,13 +164,8 @@ function createRealGitGhSimulator(tmpDir, { hooks = {} } = {}) {
     { extraFiles = {}, ...reviewOpts } = {},
   ) => {
     if (!fs.existsSync(path.join(repoDir, '.github/CODEOWNERS'))) {
-      commitFilesOnBranch(
-        'x',
-        {
-          '.github/CODEOWNERS':
-            '.github/ota-base-approvals/ @OneKeyHQ/big-fe-reviewer\n',
-        },
-        'chore: add CODEOWNERS',
+      commitCodeownersOnX(
+        '.github/ota-base-approvals/ @OneKeyHQ/big-fe-reviewer\n',
       );
     }
     const sha = commitFilesOnBranch(
@@ -470,6 +488,7 @@ function createRealGitGhSimulator(tmpDir, { hooks = {} } = {}) {
     repoDir,
     git,
     commitFilesOnBranch,
+    commitCodeownersOnX,
     commitReviewedApprovalOnX,
     recordMergedApprovalPr,
     openPrs,
@@ -1547,13 +1566,8 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
     ) => {
       const sim = createRealGitGhSimulator(path.join(tmpDir, name));
       if (!skipCodeowners) {
-        sim.commitFilesOnBranch(
-          'x',
-          {
-            '.github/CODEOWNERS':
-              '.github/ota-base-approvals/ @OneKeyHQ/big-fe-reviewer\n',
-          },
-          'chore: add CODEOWNERS',
+        sim.commitCodeownersOnX(
+          '.github/ota-base-approvals/ @OneKeyHQ/big-fe-reviewer\n',
         );
       }
       const sourceCommit = sim.git(['rev-parse', 'x']);
@@ -2098,14 +2112,43 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
         onBehalfOfTeams: ['onekeyhq/big-fe-reviewer'],
         pattern: null,
       },
+      // 5016447658: team CODEOWNERS grant merged AFTER review submission (before approval PR merge)
+      // must fail closed even when approval JSON approvedAt claims a later time.
+      {
+        tag: 'pre-merge-team-grant-after-review',
+        initialCodeowners:
+          '.github/ota-base-approvals/ @OneKeyHQ/big-fe-reviewer\n',
+        codeownersMergedAt: '2026-12-22T10:05:00Z',
+        reviewSubmittedAt: '2026-12-22T10:00:00Z',
+        approvalMergedAt: '2026-12-22T10:10:00Z',
+        approvalOverrides: { approvedAt: '2026-12-22T12:00:00Z' },
+        onBehalfOfTeams: ['onekeyhq/big-fe-reviewer'],
+        pattern:
+          /Unable to prove \.github\/CODEOWNERS team ownership.*predates approval review submission/,
+      },
+      // 5016447658: direct push to .github/CODEOWNERS without merged PR on x cannot prove
+      // server-side merge time -> fail closed.
+      {
+        tag: 'unverified-codeowners-direct-push',
+        initialCodeowners:
+          '.github/ota-base-approvals/ @OneKeyHQ/big-fe-reviewer\n',
+        skipCodeownersPr: true,
+        onBehalfOfTeams: ['onekeyhq/big-fe-reviewer'],
+        pattern: /Unable to prove \.github\/CODEOWNERS team ownership/,
+      },
     ]) {
       const simGrant = createRealGitGhSimulator(
         path.join(tmpDir, grantCase.tag),
       );
-      simGrant.commitFilesOnBranch(
-        'x',
-        { '.github/CODEOWNERS': grantCase.initialCodeowners },
+      simGrant.commitCodeownersOnX(
+        grantCase.initialCodeowners,
         'chore: initial CODEOWNERS',
+        {
+          ...(grantCase.codeownersMergedAt
+            ? { mergedAt: grantCase.codeownersMergedAt }
+            : {}),
+          skipPr: Boolean(grantCase.skipCodeownersPr),
+        },
       );
       const grantSrc = simGrant.git(['rev-parse', 'x']);
       const grantA = makePinnedRecord({
@@ -2136,7 +2179,12 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
       });
       const grantApprovalSha = simGrant.commitFilesOnBranch(
         'x',
-        { [approvalPath]: makeApproval(grantA) },
+        {
+          [approvalPath]: makeApproval(
+            grantA,
+            grantCase.approvalOverrides || {},
+          ),
+        },
         'chore: merge canonical A',
       );
       simGrant.recordMergedApprovalPr(grantApprovalSha, {
@@ -2144,12 +2192,18 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
         files: [approvalPath],
         reviewer: 'reviewer-alice',
         onBehalfOfTeams: grantCase.onBehalfOfTeams,
+        ...(grantCase.reviewSubmittedAt
+          ? { submittedAt: grantCase.reviewSubmittedAt }
+          : {}),
+        ...(grantCase.approvalMergedAt
+          ? { mergedAt: grantCase.approvalMergedAt }
+          : {}),
       });
       if (grantCase.laterCodeowners) {
-        simGrant.commitFilesOnBranch(
-          'x',
-          { '.github/CODEOWNERS': grantCase.laterCodeowners },
+        simGrant.commitCodeownersOnX(
+          grantCase.laterCodeowners,
           'chore: update CODEOWNERS after approval PR merged',
+          { mergedAt: '2026-12-22T12:00:00Z' },
         );
       }
       simGrant.git(['branch', 'release/6.9.0-rc', 'x']);
@@ -2189,6 +2243,8 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
       'same-ref-delete-before-close',
       'same-ref-mutate-schema-during-staging',
       'same-ref-clear-approver-before-close',
+      'same-ref-x-moves-during-final-approval-read-update',
+      'same-ref-x-moves-during-final-approval-read-close',
     ]) {
       const simRel = createRealGitGhSimulator(path.join(tmpDir, mode));
       const relSrc = simRel.git(['rev-parse', 'x']);
@@ -2218,7 +2274,8 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
       });
       if (
         mode === 'same-ref-delete-before-close' ||
-        mode === 'same-ref-clear-approver-before-close'
+        mode === 'same-ref-clear-approver-before-close' ||
+        mode === 'same-ref-x-moves-during-final-approval-read-close'
       ) {
         simRel.commitFilesOnBranch(
           'x',
@@ -2260,6 +2317,8 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
         'rev-parse',
         'refs/heads/ota-base-manifest/v6.9.0-ios',
       ]);
+      const isLateBaseMove = mode.startsWith('same-ref-x-moves-during-final');
+      let seenPreWriteMilestone = false;
       let mutatedRelease = false;
       assert.throws(
         () =>
@@ -2278,15 +2337,31 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
               );
               const isCloseMode =
                 mode === 'same-ref-delete-before-close' ||
-                mode === 'same-ref-clear-approver-before-close';
-              const trigger = isCloseMode
-                ? !mutatedRelease && endpoint.includes('/compare/x...')
-                : !mutatedRelease &&
-                  method === 'PUT' &&
-                  endpoint.includes('/contents/');
+                mode === 'same-ref-clear-approver-before-close' ||
+                mode === 'same-ref-x-moves-during-final-approval-read-close';
+              const hitMilestone = isCloseMode
+                ? endpoint.includes('/compare/x...')
+                : method === 'PUT' && endpoint.includes('/contents/');
+              if (hitMilestone) seenPreWriteMilestone = true;
+              const trigger = isLateBaseMove
+                ? !mutatedRelease &&
+                  seenPreWriteMilestone &&
+                  method === 'GET' &&
+                  endpoint.includes(`/contents/${approvalPath}`)
+                : !mutatedRelease && hitMilestone;
               if (trigger) {
                 mutatedRelease = true;
-                if (mode === 'same-ref-supersede-during-conflict-replace') {
+                if (isLateBaseMove) {
+                  simRel.commitFilesOnBranch(
+                    'x',
+                    {
+                      '.github/ota-base-manifests/v6.9.0-ios.json': `${JSON.stringify(relC, null, 2)}\n`,
+                    },
+                    'chore: x switches pinned manifest to C during final release approval read',
+                  );
+                } else if (
+                  mode === 'same-ref-supersede-during-conflict-replace'
+                ) {
                   simRel.commitFilesOnBranch(
                     'release/6.9.0',
                     { [approvalPath]: makeApproval(relD) },
@@ -2320,7 +2395,9 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
               return res;
             },
           }),
-        /Approval on "refs\/heads\/release\/6\.9\.0" changed or is no longer current before/,
+        isLateBaseMove
+          ? /Base branch "x" moved.*before/
+          : /Approval on "refs\/heads\/release\/6\.9\.0" changed or is no longer current before/,
       );
       assert.equal(mutatedRelease, true);
       assert.equal(simRel.openPrs.length, 1);
@@ -2363,13 +2440,8 @@ test('direct x and approvalRecordPath-only callers enforce full schema/CODEOWNER
         const sim = createRealGitGhSimulator(
           path.join(tmpDir, `${callerMode}-${bad.tag}`),
         );
-        sim.commitFilesOnBranch(
-          'x',
-          {
-            '.github/CODEOWNERS':
-              '.github/ota-base-approvals/ @OneKeyHQ/big-fe-reviewer\n',
-          },
-          'chore: add CODEOWNERS',
+        sim.commitCodeownersOnX(
+          '.github/ota-base-approvals/ @OneKeyHQ/big-fe-reviewer\n',
         );
         const rec = makePinnedRecord({
           sourceCommit: sim.git(['rev-parse', 'x']),
