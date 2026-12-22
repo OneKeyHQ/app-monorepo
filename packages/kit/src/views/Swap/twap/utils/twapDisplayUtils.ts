@@ -42,6 +42,39 @@ export const COW_SWAP_PROVIDER_NAME = 'Cow Swap';
 export const COW_SWAP_DEFAULT_LOGO_URI =
   'https://uni.onekey-asset.com/static/logo/CowSwapLogo.png';
 
+// TwapCow only sends a localized provider_min_amount_required message. Match
+// the full message against the quoted sell token before reusing its display
+// amount. It already applies to one part and must never feed order math.
+export function getTwapMinSellPerPart(
+  intl: IntlShape,
+  quote?: ISwapTwapQuoteResult,
+) {
+  const message = quote?.errorMessage?.trim();
+  const symbol = quote?.fromTokenInfo.symbol;
+  if (!message || !symbol) return undefined;
+  const amount = message.match(/\d+(?:\.\d+)?/)?.[0];
+  if (!amount || !/[1-9]/.test(amount)) return undefined;
+
+  const localized = intl.formatMessage(
+    { id: ETranslations.provider_min_amount_required },
+    { amount, token: symbol },
+  );
+  // The server can fall back to English. Its zh-HK/TW, ja and ko templates
+  // differ from the app's generic Swap notice.
+  const value = `${amount} ${symbol}`;
+  if (
+    message === localized ||
+    message === `Min amount requires ${value}` ||
+    message === `最低金额要求 ${value}` ||
+    message === `最低金額要求 ${value}` ||
+    message === `最小金額は${value}が必要です` ||
+    message === `최소 금액은 ${value}이 필요합니다`
+  ) {
+    return { amount, symbol };
+  }
+  return undefined;
+}
+
 export function formatTwapNumber(
   value: BigNumber.Value | undefined,
   decimals = 6,

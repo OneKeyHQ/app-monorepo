@@ -120,6 +120,23 @@ export enum ESwapTwapFormError {
   PROTECTION_NOT_CONFIRMED = 'protection_not_confirmed',
 }
 
+export function isTwapPartTooSmallMessage(rawMessage?: string) {
+  const message = (rawMessage ?? '').toLowerCase();
+  return (
+    message.includes('part_amount_too_small') ||
+    message.includes('part amount too small') ||
+    message.includes('sellamountdoesnotcoverfee') ||
+    message.includes('sell amount does not cover fee') ||
+    message.includes('provider_min_amount_required') ||
+    message.includes('min amount requires') ||
+    message.includes('minimum sell size') ||
+    message.includes('each part must be at least') ||
+    message.includes('最低金额要求') ||
+    message.includes('最小卖出金额') ||
+    message.includes('每份至少')
+  );
+}
+
 // Per-part minimum sell size is enforced by `/swap/v1/quote` on the server;
 // local validation only checks wallet balance and schedule/protection inputs.
 export function validateSwapTwapForm({
