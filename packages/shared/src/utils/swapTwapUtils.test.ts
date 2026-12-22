@@ -810,15 +810,14 @@ describe('swapTwapUtils', () => {
     }
   });
 
-  test('allows only OneKey HTTPS asset hosts for TWAP token logos', () => {
+  test('allows only explicit OneKey HTTPS asset hosts for TWAP token logos', () => {
     for (const valid of [
       'https://uni.onekey-asset.com/static/logo/eth.png',
+      'https://uni-test.onekey-asset.com/static/logo/eth.png',
       'https://common.onekey-asset.com/token/evm-1/0x0.png',
+      'https://asset.onekey-asset.com/token/usdc.png',
       'https://onekey-asset.com/icon.png',
       'https://app-assets.onekey.so/token/usdc.png',
-      'https://onekey.so/logo.png',
-      'https://onekey.243096.com/logo.png',
-      'https://devs.243096.com/logo.png',
     ]) {
       expect(sanitizeSwapTwapLogoUri(valid)).toBe(valid);
     }
@@ -833,6 +832,12 @@ describe('swapTwapUtils', () => {
       'data:image/png;base64,AAAA',
       ['javascript', 'alert(1)'].join(':'),
       'file:///etc/passwd',
+      'https://auth.onekey.so/auth/v1/authorize?provider=google',
+      'https://onekey.so/logo.png',
+      'https://app.onekey.so/logo.png',
+      'https://onekey.243096.com/logo.png',
+      'https://devs.243096.com/logo.png',
+      'https://unknown.onekey-asset.com/icon.png',
       'https://evil.example/track.png',
       'https://evilonekey-asset.com/icon.png',
       'https://uni.onekey-asset.com.evil.com/icon.png',

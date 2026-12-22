@@ -590,16 +590,15 @@ export function normalizeSwapTwapCowEventId(
     : undefined;
 }
 
-const TRUSTED_TWAP_LOGO_EXACT_HOSTS = new Set([
+const TRUSTED_TWAP_LOGO_HOSTS = new Set([
   'onekey-asset.com',
-  'onekey.so',
-  'onekey.243096.com',
-  'devs.243096.com',
+  'uni.onekey-asset.com',
+  'uni-test.onekey-asset.com',
+  'common.onekey-asset.com',
+  'asset.onekey-asset.com',
+  'app-assets.onekey.so',
 ]);
-const TRUSTED_TWAP_LOGO_HOST_SUFFIXES = ['.onekey-asset.com', '.onekey.so'];
 const TRUSTED_TWAP_LOGO_MAX_LENGTH = 2048;
-const HOST_LABEL_PATTERN =
-  /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
 
 function hasUnsafeUrlChar(value: string) {
   for (let i = 0; i < value.length; i += 1) {
@@ -613,8 +612,9 @@ function hasUnsafeUrlChar(value: string) {
 }
 
 /**
- * Allow TWAP token logos only from OneKey-owned HTTPS asset hosts so order
- * payloads cannot trigger image requests to arbitrary third-party hosts.
+ * Allow TWAP token logos only from explicitly trusted OneKey HTTPS static
+ * asset hosts so order payloads cannot trigger requests or OAuth redirects
+ * to arbitrary third-party hosts.
  */
 export function sanitizeSwapTwapLogoUri(value: unknown): string | undefined {
   if (
@@ -640,13 +640,7 @@ export function sanitizeSwapTwapLogoUri(value: unknown): string | undefined {
     return undefined;
   }
   const hostname = parsed.hostname.toLowerCase();
-  if (!HOST_LABEL_PATTERN.test(hostname)) {
-    return undefined;
-  }
-  if (
-    !TRUSTED_TWAP_LOGO_EXACT_HOSTS.has(hostname) &&
-    !TRUSTED_TWAP_LOGO_HOST_SUFFIXES.some((suffix) => hostname.endsWith(suffix))
-  ) {
+  if (!TRUSTED_TWAP_LOGO_HOSTS.has(hostname)) {
     return undefined;
   }
   return parsed.toString();
