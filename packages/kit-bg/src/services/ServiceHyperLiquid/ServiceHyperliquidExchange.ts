@@ -39,6 +39,7 @@ import type {
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import {
   convertHyperLiquidResponse,
+  isPlainWalletError,
   markLeverageUpdateNotApplied,
 } from '@onekeyhq/shared/src/utils/hyperLiquidErrorResolver';
 import { isUnifiedPortfolioMode } from '@onekeyhq/shared/src/utils/hyperliquidPortfolioUtils';
@@ -945,6 +946,21 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         error: serializeHyperLiquidError(error),
         ...buildHyperLiquidLogResult({ startedAt, error }),
       });
+      // Preserve the external signer's localized failure inside the SDK wrapper.
+      const walletError = error as
+        | { name?: string; cause?: unknown }
+        | undefined;
+      if (
+        selectedAccount.accountId &&
+        accountUtils.isExternalAccount({
+          accountId: selectedAccount.accountId,
+        }) &&
+        walletError?.name === 'AbstractWalletError' &&
+        (walletError.cause instanceof Error ||
+          isPlainWalletError(walletError.cause))
+      ) {
+        throw walletError.cause;
+      }
       const errStr = String(error);
       // Abstract Wallet Error
       if (errStr.includes('Failed to sign typed data')) {
@@ -2699,6 +2715,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     const wallet =
       await this.backgroundApi.serviceHyperliquidWallet.getOnekeyWallet({
         userAccountId: params.userAccountId,
+        expectedUserAddress: params.userAddress,
       });
     const exchangeClient = this._createLoggedExchangeClient(
       new ExchangeClient({
@@ -2709,6 +2726,11 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     );
     const context = await this._buildLogContext();
     const startedAt = Date.now();
+    const {
+      userAccountId: _userAccountId,
+      userAddress: _userAddress,
+      ...safeWithdrawParams
+    } = params;
     // Declared outside the try so a failure before the action still logs them.
     let route: IUsdcWithdrawRoute | undefined;
     let sourceDex: '' | 'spot' | undefined;
@@ -2724,6 +2746,17 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         routeRequest,
         wallet.getAddress(),
       ]);
+      // The same external account ID can point at a different wallet address.
+      if (
+        !params.userAddress ||
+        userAddress.toLowerCase() !== params.userAddress.toLowerCase()
+      ) {
+        throw new OneKeyLocalError(
+          appLocale.intl.formatMessage({
+            id: ETranslations.active_trading_account_changed__msg,
+          }),
+        );
+      }
       route = resolvedRoute;
       if (
         destinationConfig.transferType === 'cctp' &&
@@ -2811,7 +2844,6 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
           destination: userAddress,
         });
       });
-      const { userAccountId: _userAccountId, ...safeWithdrawParams } = params;
       defaultLogger.perp.hyperliquid.withdraw({
         ...context,
         tradingUiMode: params.tradingUiMode ?? 'pro',
@@ -2820,7 +2852,6 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         ...buildHyperLiquidLogResult({ startedAt }),
       });
     } catch (error) {
-      const { userAccountId: _userAccountId, ...safeWithdrawParams } = params;
       defaultLogger.perp.hyperliquid.withdraw({
         ...context,
         tradingUiMode: params.tradingUiMode ?? 'pro',

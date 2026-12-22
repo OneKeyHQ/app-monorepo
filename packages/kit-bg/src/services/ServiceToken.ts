@@ -18,7 +18,7 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { aggregateHomeTokenGroups } from '@onekeyhq/shared/src/utils/buildMergedAllNetworkSnapshot';
-import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
+import { LRUCache, memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import perfUtils, {
   EPerformanceTimerLogNames,
 } from '@onekeyhq/shared/src/utils/debug/perfUtils';
@@ -142,6 +142,17 @@ function shouldKeepFetchAccountTokensController(
   return false;
 }
 
+const TOKEN_INFO_TTL = timerUtils.getTimeDurationMs({ minute: 3 });
+const TOKEN_INFO_MAX = 10;
+
+function tokenInfoKey(params: {
+  networkId: string;
+  tokenAddress: string;
+  requestCurrency?: string;
+}) {
+  return `${params.networkId}:${params.tokenAddress}:${params.requestCurrency ?? ''}`;
+}
+
 @backgroundClass()
 class ServiceToken extends ServiceBase {
   constructor({ backgroundApi }: { backgroundApi: any }) {
@@ -152,6 +163,7 @@ class ServiceToken extends ServiceBase {
     appEventBus.on(EAppEventBusNames.MemoryPressureWarning, (event) => {
       if (event.level !== 'critical') return;
       this.fetchTokenInfoOnlyMemo.clear();
+      this.tokenQuotes.clear();
       this.getUnblockedTokensMemo.clear();
       this.getBlockedTokensMemo.clear();
       this.accountTokensSnapshotCache.clear();
@@ -1314,6 +1326,7 @@ class ServiceToken extends ServiceBase {
     tokenAddress: string;
     autoHandleError?: boolean;
     forceRefresh?: boolean;
+    requestCurrency?: string;
   }) {
     try {
       return await (params.forceRefresh
@@ -1332,31 +1345,70 @@ class ServiceToken extends ServiceBase {
     }
   }
 
+  // memoizee has no public read-only lookup. Keep only resolved quotes
+  // so privacy history can read them without starting a request.
+  private tokenQuotes = new LRUCache<
+    string,
+    Pick<IFetchTokenDetailItem, 'price' | 'currency'>
+  >({
+    max: TOKEN_INFO_MAX,
+    ttl: TOKEN_INFO_TTL,
+  });
+
+  getCachedTokenQuote(params: {
+    networkId: string;
+    tokenAddress: string;
+    requestCurrency: string;
+  }) {
+    return this.tokenQuotes.get(tokenInfoKey(params));
+  }
+
   private async fetchTokenInfoOnlyUncached({
     networkId,
     tokenAddress,
+    requestCurrency,
   }: {
     networkId: string;
     tokenAddress: string;
+    requestCurrency?: string;
   }) {
     const vault = await vaultFactory.getChainOnlyVault({ networkId });
     const resp = await vault.fetchTokenDetails({
       networkId,
       contractList: [tokenAddress],
+      requestCurrency,
     });
-    return resp.data.data[0];
+    const token = resp.data.data[0];
+    if (
+      token &&
+      requestCurrency &&
+      (!token.currency || token.currency === requestCurrency)
+    ) {
+      this.tokenQuotes.set(
+        tokenInfoKey({ networkId, tokenAddress, requestCurrency }),
+        {
+          price: token.price,
+          currency: requestCurrency,
+        },
+      );
+    }
+    return token && requestCurrency && !token.currency
+      ? { ...token, currency: requestCurrency }
+      : token;
   }
 
   fetchTokenInfoOnlyMemo = memoizee(
-    (params: { networkId: string; tokenAddress: string }) =>
-      this.fetchTokenInfoOnlyUncached(params),
+    (params: {
+      networkId: string;
+      tokenAddress: string;
+      requestCurrency?: string;
+    }) => this.fetchTokenInfoOnlyUncached(params),
     {
       promise: true,
       primitive: true,
-      normalizer: ([params]: [{ networkId: string; tokenAddress: string }]) =>
-        `${params.networkId}:${params.tokenAddress}`,
-      maxAge: timerUtils.getTimeDurationMs({ minute: 3 }),
-      max: 10,
+      normalizer: ([params]) => tokenInfoKey(params),
+      maxAge: TOKEN_INFO_TTL,
+      max: TOKEN_INFO_MAX,
     },
   );
 

@@ -7,6 +7,7 @@ import type {
 
 let mockUserId: string | null = null;
 let mockLocked = false;
+let mockLanguage = 'en';
 let mockPolicy: { validFromMs: number; lockAtMs: number } | undefined;
 jest.mock('./lockState', () => ({
   markIntercomLockReady: () => {},
@@ -54,7 +55,7 @@ jest.mock('./identity', () => ({
   },
   getIntercomCredentials: (user: string) => mockCredentials(user),
   getInstanceId: async () => 'test-install',
-  getIntercomLanguageOverride: async () => 'en',
+  getIntercomLanguageOverride: () => mockLanguage,
 }));
 jest.mock(
   '@onekeyhq/shared/src/modules3rdParty/intercom/visitorStorage',
@@ -135,6 +136,7 @@ beforeEach(async () => {
   jest.clearAllMocks();
   mockUserId = null;
   mockLocked = false;
+  mockLanguage = 'en';
   mockPolicy = undefined;
   mockVisitor = null;
   mockStorageEpoch = 0;
@@ -870,6 +872,68 @@ describe('cached support answers', () => {
     expect(
       subject.getIntercomResponseCache(next, 'home')?.read(),
     ).toBeUndefined();
+  });
+
+  it.each([null, 'A'])(
+    'renews the session of %s in a new language without losing it or its unread replies',
+    async (userId) => {
+      mockUserId = userId;
+      const unread: number[] = [];
+      const retired = jest.fn();
+      const stops = [
+        subject.subscribeToIntercomUnreadCount(() =>
+          unread.push(subject.getIntercomUnreadCount()),
+        ),
+        subject.subscribeToIntercomSessionGeneration(retired),
+      ];
+      const session = await subject.createIntercomMessengerSession(userId);
+      const cached = (value: typeof session) =>
+        subject.getIntercomResponseCache(value, 'home');
+      cached(session)?.save(home);
+      const owner = subject.getIntercomUnreadOwner();
+      const visitor = mockVisitor;
+      mockRemove.mockClear();
+      retired.mockClear();
+      unread.length = 0;
+
+      mockLanguage = 'zh-CN';
+      // Nothing of the old language is offered, not even before the renewal.
+      expect(subject.peekIntercomMessengerSession(userId)).toBeUndefined();
+      expect(cached(session)?.read()).toBeUndefined();
+      const next = await subject.createIntercomMessengerSession(userId);
+      expect(next).not.toBe(session);
+      expect(subject.peekIntercomMessengerSession(userId)).toBe(next);
+      // An answer the old session was still waiting for is not kept either.
+      cached(session)?.save(home);
+      expect(cached(next)?.read()).toBeUndefined();
+      const chinese = { ...home, homeLabel: '主页' };
+      cached(next)?.save(chinese);
+      expect(cached(next)?.read()).toBe(chinese);
+
+      mockLanguage = 'en';
+      const back = await subject.createIntercomMessengerSession(userId);
+      expect(cached(back)?.read()).toBeUndefined();
+
+      expect(mockRemove).not.toHaveBeenCalled();
+      expect(mockVisitor).toBe(visitor);
+      expect(subject.getIntercomUnreadOwner()).toBe(owner);
+      expect(retired).not.toHaveBeenCalled();
+      expect(unread.every((count) => count === 1)).toBe(true);
+      expect(subject.getIntercomUnreadCount()).toBe(1);
+      stops.forEach((stop) => stop());
+    },
+  );
+
+  it('keeps cached answers and boots once while the language stays', async () => {
+    const session = await subject.createIntercomMessengerSession(null);
+    subject.getIntercomResponseCache(session, 'home')?.save(home);
+    expect(await subject.createIntercomMessengerSession(null)).toBe(session);
+    expect(subject.getIntercomResponseCache(session, 'home')?.read()).toBe(
+      home,
+    );
+    expect(
+      mockFetch.mock.calls.filter(([url]) => url.endsWith('/ping')),
+    ).toHaveLength(1);
   });
 
   it('retires the client when boot replaces an expired visitor, before a pending reply is posted', async () => {
