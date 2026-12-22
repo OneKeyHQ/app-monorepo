@@ -96,6 +96,7 @@ export function useMarketPerpsTokenList({
       pollingInterval: timerUtils.getTimeDurationMs({ seconds: 30 }),
       watchLoading: true,
       revalidateOnReconnect: platformEnv.isNative,
+      keepResultIfError: true,
     },
   );
 

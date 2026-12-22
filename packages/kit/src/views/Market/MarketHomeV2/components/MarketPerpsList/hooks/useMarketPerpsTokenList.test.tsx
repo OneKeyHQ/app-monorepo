@@ -2,6 +2,7 @@
 import { act, render, waitFor } from '@testing-library/react';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IMarketPerpsTokenListData } from '@onekeyhq/shared/types/marketV2';
 
 import { useMarketPerpsTokenList } from './useMarketPerpsTokenList';
@@ -84,13 +85,42 @@ describe('useMarketPerpsTokenList category transitions (OK-61779)', () => {
     isNative: boolean;
     isWeb: boolean;
   };
+  let pendingPollingWaits: Array<ReturnType<typeof createDeferred<void>>> = [];
+  let unhandledRejections: unknown[] = [];
+  const handleUnhandledRejection = (reason: unknown) => {
+    unhandledRejections.push(reason);
+  };
+
+  async function flushPendingPollingWaits() {
+    const waits = pendingPollingWaits.splice(0);
+    await act(async () => {
+      waits.forEach((waitDeferred) => waitDeferred.resolve(undefined));
+      await Promise.all(waits.map((waitDeferred) => waitDeferred.promise));
+    });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+  }
 
   beforeEach(() => {
     mutablePlatformEnv.isNative = false;
     mutablePlatformEnv.isWeb = true;
+    pendingPollingWaits = [];
+    unhandledRejections = [];
+    process.on('unhandledRejection', handleUnhandledRejection);
+    jest.spyOn(timerUtils, 'wait').mockImplementation(() => {
+      const waitDeferred = createDeferred<void>();
+      pendingPollingWaits.push(waitDeferred);
+      return waitDeferred.promise;
+    });
     mockFetchMarketPerpsTokenList.mockReset();
     mockGetTokenSearchAliases.mockReset();
     mockGetTokenSearchAliases.mockResolvedValue({});
+  });
+
+  afterEach(() => {
+    process.off('unhandledRejection', handleUnhandledRejection);
+    jest.restoreAllMocks();
   });
 
   it('keeps isLoading true on the transition render when switching categories without flashing empty', async () => {
@@ -144,6 +174,9 @@ describe('useMarketPerpsTokenList category transitions (OK-61779)', () => {
 
     await waitFor(() => expect(latestResult?.isLoading).toBe(false));
     expect(latestResult?.tokens).toEqual([]);
+
+    view.unmount();
+    await flushPendingPollingWaits();
   });
 
   it('exits loading state when the switched category request fails on web', async () => {
@@ -179,6 +212,10 @@ describe('useMarketPerpsTokenList category transitions (OK-61779)', () => {
     await waitFor(() => expect(latestResult?.isLoading).toBe(false));
     expect(latestResult?.isError).toBe(true);
     expect(latestResult?.tokens).toEqual([]);
+
+    view.unmount();
+    await flushPendingPollingWaits();
+    expect(unhandledRejections).toEqual([]);
   });
 
   it('ignores a stale earlier A success after A -> B -> A fails so web does not get stuck loading', async () => {
@@ -239,5 +276,9 @@ describe('useMarketPerpsTokenList category transitions (OK-61779)', () => {
     expect(latestResult?.isLoading).toBe(false);
     expect(latestResult?.isError).toBe(true);
     expect(latestResult?.tokens).toEqual([]);
+
+    view.unmount();
+    await flushPendingPollingWaits();
+    expect(unhandledRejections).toEqual([]);
   });
 });
