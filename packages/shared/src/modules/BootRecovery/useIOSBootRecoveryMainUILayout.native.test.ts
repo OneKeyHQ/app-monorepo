@@ -2087,5 +2087,486 @@ describe('useIOSBootRecoveryMainUILayout', () => {
         jest.useRealTimers();
       }
     });
+
+    it('tracks active-only monotonic elapsed time across background, defers inactive generation resolution, and revokes existing token on inactive click', async () => {
+      jest.useFakeTimers();
+      try {
+        // 1. 75s background deducts only 3s active (2s before + 1s after), keeps single AppState listener until granted.
+        {
+          const { mod, callOrder, resolveGeneration } =
+            createDeferredIOSModule();
+          const hook = renderPendingOpHook(
+            mod,
+            'NativeStorageBootstrapErrorScreen',
+          );
+          act(() => {
+            hook.firePositiveLayout();
+            hook.controllerRef.current?.beginInteractiveOperation({
+              maxDurationMs: 65_000,
+            });
+            hook.rerender({ canReport: false });
+          });
+          expect(mockState.appStateListeners.size).toBe(1);
+
+          act(() => {
+            jest.advanceTimersByTime(2000);
+            emitAppState('inactive');
+            emitAppState('background');
+            jest.advanceTimersByTime(75_000);
+            emitAppState('active');
+            jest.advanceTimersByTime(1000);
+          });
+
+          resolveGeneration(91);
+          await flushMicrotasks(4);
+
+          expect(mod.beginInteractiveOperation).toHaveBeenCalledTimes(1);
+          const synToken = mod.markMainUIReadyWithToken.mock.calls[0][3];
+          const opToken = mod.beginInteractiveOperation!.mock.calls[0][3];
+          expect(mod.beginInteractiveOperation).toHaveBeenCalledWith(
+            91,
+            'NativeStorageBootstrapErrorScreen',
+            synToken,
+            opToken,
+            62_000,
+          );
+          expect(callOrder).toEqual([
+            `report:${synToken}`,
+            `begin:${synToken}->${opToken}`,
+          ]);
+          expect(mockState.appStateListeners.size).toBe(0);
+          hook.unmount();
+        }
+
+        // 2. Generation resolves while backgrounded -> waits for active without dispatching while inactive.
+        {
+          const { mod, resolveGeneration } = createDeferredIOSModule();
+          const hook = renderPendingOpHook(
+            mod,
+            'NativeStorageBootstrapErrorScreen',
+          );
+          act(() => {
+            hook.firePositiveLayout();
+            hook.controllerRef.current?.beginInteractiveOperation({
+              maxDurationMs: 65_000,
+            });
+            hook.rerender({ canReport: false });
+            jest.advanceTimersByTime(2000);
+            emitAppState('background');
+          });
+
+          resolveGeneration(92);
+          await flushMicrotasks(4);
+          expect(mod.markMainUIReadyWithToken).not.toHaveBeenCalled();
+          expect(mod.beginInteractiveOperation).not.toHaveBeenCalled();
+
+          act(() => {
+            jest.advanceTimersByTime(75_000);
+            emitAppState('active');
+          });
+          await flushMicrotasks(4);
+          expect(mod.beginInteractiveOperation).toHaveBeenCalledWith(
+            92,
+            'NativeStorageBootstrapErrorScreen',
+            mod.markMainUIReadyWithToken.mock.calls[0][3],
+            expect.stringMatching(/^NativeStorageBootstrapErrorScreen#op/),
+            63_000,
+          );
+          expect(mockState.appStateListeners.size).toBe(0);
+          hook.unmount();
+        }
+
+        // 3. Known generation + click while AppState is already inactive revokes existing token and waits for active.
+        {
+          const { mod, resolveGeneration } = createDeferredIOSModule();
+          const hook = renderPendingOpHook(mod);
+          resolveGeneration(93);
+          await flushMicrotasks(2);
+          act(() => {
+            hook.firePositiveLayout();
+          });
+          const initialToken = mod.markMainUIReadyWithToken.mock.calls[0][3];
+
+          act(() => {
+            emitAppState('inactive');
+            hook.controllerRef.current?.beginInteractiveOperation({
+              maxDurationMs: 60_000,
+            });
+            hook.rerender({ canReport: false });
+          });
+          expect(mod.revokeMainUIReady).toHaveBeenCalledWith(93, initialToken);
+          expect(mod.beginInteractiveOperation).not.toHaveBeenCalled();
+
+          act(() => {
+            jest.advanceTimersByTime(40_000);
+            emitAppState('active');
+          });
+          await flushMicrotasks(4);
+          const freshToken = mod.markMainUIReadyWithToken.mock.calls[1][3];
+          expect(freshToken).not.toBe(initialToken);
+          expect(mod.beginInteractiveOperation).toHaveBeenCalledWith(
+            93,
+            'AppResetStartupGate',
+            freshToken,
+            expect.stringMatching(/^AppResetStartupGate#op/),
+            60_000,
+          );
+          hook.unmount();
+        }
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('retries in-flight resign-active denial on reactivation or rapid flicker with fresh source token and same op token, and never retries once accepted', async () => {
+      jest.useFakeTimers();
+      try {
+        // 1. Direct handoff denied after observed inactive -> retries on active with remaining active time; accepted lease does not re-dispatch on later resume.
+        {
+          let resolveBegin1!: (accepted: boolean) => void;
+          let resolveBegin2!: (accepted: boolean) => void;
+          const { mod, callOrder, resolveGeneration } =
+            createDeferredIOSModule();
+          mod
+            .beginInteractiveOperation!.mockImplementationOnce(
+              (_gen, _source, sourceToken, opToken) => {
+                callOrder.push(`begin:${sourceToken}->${opToken}`);
+                return new Promise<boolean>((resolve) => {
+                  resolveBegin1 = resolve;
+                });
+              },
+            )
+            .mockImplementationOnce((_gen, _source, sourceToken, opToken) => {
+              callOrder.push(`begin:${sourceToken}->${opToken}`);
+              return new Promise<boolean>((resolve) => {
+                resolveBegin2 = resolve;
+              });
+            });
+
+          const hook = renderPendingOpHook(mod);
+          resolveGeneration(94);
+          await flushMicrotasks(2);
+          act(() => {
+            hook.firePositiveLayout();
+          });
+          const token1 = mod.markMainUIReadyWithToken.mock.calls[0][3];
+
+          act(() => {
+            hook.controllerRef.current?.beginInteractiveOperation({
+              maxDurationMs: 350_000,
+            });
+            hook.rerender({ canReport: false });
+            jest.advanceTimersByTime(1000);
+            emitAppState('inactive');
+          });
+          const opToken = mod.beginInteractiveOperation!.mock.calls[0][3];
+          expect(mockState.appStateListeners.size).toBe(1);
+
+          resolveBegin1(false);
+          await flushMicrotasks(4);
+          expect(mod.revokeMainUIReady).toHaveBeenCalledWith(94, token1);
+          expect(mod.endInteractiveOperation).not.toHaveBeenCalled();
+          expect(mod.beginInteractiveOperation).toHaveBeenCalledTimes(1);
+
+          callOrder.length = 0;
+          act(() => {
+            jest.advanceTimersByTime(60_000);
+            emitAppState('active');
+          });
+          expect(mod.beginInteractiveOperation).toHaveBeenCalledTimes(2);
+          const token2 = mod.markMainUIReadyWithToken.mock.calls[1][3];
+          expect(token2).not.toBe(token1);
+          expect(mod.beginInteractiveOperation).toHaveBeenLastCalledWith(
+            94,
+            'AppResetStartupGate',
+            token2,
+            opToken,
+            349_000,
+          );
+          expect(callOrder).toEqual([
+            `report:${token2}`,
+            `begin:${token2}->${opToken}`,
+          ]);
+
+          resolveBegin2(true);
+          await flushMicrotasks(4);
+          expect(mockState.appStateListeners.size).toBe(0);
+
+          // Native now owns suspend/resume for the accepted lease: subsequent background/resume must not re-dispatch.
+          act(() => {
+            emitAppState('inactive');
+            emitAppState('background');
+            emitAppState('active');
+          });
+          await flushMicrotasks(2);
+          expect(mod.markMainUIReadyWithToken).toHaveBeenCalledTimes(2);
+          expect(mod.beginInteractiveOperation).toHaveBeenCalledTimes(2);
+          hook.unmount();
+        }
+
+        // 2. Rapid inactive -> active flicker before begin1 resolves false retries immediately once, then stops on active-state false.
+        {
+          let resolveBegin1!: (accepted: boolean) => void;
+          let resolveBegin2!: (accepted: boolean) => void;
+          const { mod, resolveGeneration } = createDeferredIOSModule();
+          mod
+            .beginInteractiveOperation!.mockImplementationOnce(
+              () =>
+                new Promise<boolean>((resolve) => {
+                  resolveBegin1 = resolve;
+                }),
+            )
+            .mockImplementationOnce(
+              () =>
+                new Promise<boolean>((resolve) => {
+                  resolveBegin2 = resolve;
+                }),
+            );
+
+          const hook = renderPendingOpHook(mod);
+          resolveGeneration(95);
+          await flushMicrotasks(2);
+          act(() => {
+            hook.firePositiveLayout();
+            hook.controllerRef.current?.beginInteractiveOperation({
+              maxDurationMs: 60_000,
+            });
+            hook.rerender({ canReport: false });
+            jest.advanceTimersByTime(1000);
+            emitAppState('inactive');
+            jest.advanceTimersByTime(5000);
+            emitAppState('active');
+            jest.advanceTimersByTime(500);
+          });
+          const opToken = mod.beginInteractiveOperation!.mock.calls[0][3];
+
+          resolveBegin1(false);
+          await flushMicrotasks(4);
+          expect(mod.beginInteractiveOperation).toHaveBeenCalledTimes(2);
+          expect(mod.beginInteractiveOperation).toHaveBeenLastCalledWith(
+            95,
+            'AppResetStartupGate',
+            mod.markMainUIReadyWithToken.mock.calls[1][3],
+            opToken,
+            58_500,
+          );
+
+          // Active-state false on retry stops immediately (no infinite loop).
+          resolveBegin2(false);
+          await flushMicrotasks(4);
+          expect(mod.beginInteractiveOperation).toHaveBeenCalledTimes(2);
+          expect(mockState.appStateListeners.size).toBe(0);
+          hook.unmount();
+        }
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it.each(['active-false', 'report-declined-late', 'bridge-error'] as const)(
+      'does not retry on terminal %s decline even after subsequent background/active',
+      async (mode) => {
+        let resolveReport!: (accepted: boolean) => void;
+        let resolveBegin!: (accepted: boolean) => void;
+        let rejectBegin!: (err: Error) => void;
+        const { mod, resolveGeneration } = createDeferredIOSModule();
+
+        if (mode === 'report-declined-late') {
+          mod.markMainUIReadyWithToken.mockImplementationOnce(
+            () =>
+              new Promise<boolean>((resolve) => {
+                resolveReport = resolve;
+              }),
+          );
+        }
+        mod.beginInteractiveOperation!.mockImplementationOnce(
+          () =>
+            new Promise<boolean>((resolve, reject) => {
+              resolveBegin = resolve;
+              rejectBegin = reject;
+            }),
+        );
+
+        const hook = renderPendingOpHook(
+          mod,
+          'NativeStorageBootstrapErrorScreen',
+        );
+        if (mode !== 'report-declined-late') {
+          resolveGeneration(96);
+          await flushMicrotasks(2);
+        }
+        act(() => {
+          hook.firePositiveLayout();
+          hook.controllerRef.current?.beginInteractiveOperation({
+            maxDurationMs: 60_000,
+          });
+          hook.rerender({ canReport: false });
+        });
+        if (mode === 'report-declined-late') {
+          resolveGeneration(96);
+          await flushMicrotasks(2);
+        }
+
+        if (mode === 'active-false') {
+          resolveBegin(false);
+          await flushMicrotasks(4);
+          expect(mockState.appStateListeners.size).toBe(0);
+          act(() => {
+            emitAppState('inactive');
+            emitAppState('active');
+          });
+        } else if (mode === 'report-declined-late') {
+          // Even when inactive is observed and begin resolves false BEFORE report settles false,
+          // waiting for reportMainUIReady blocks retry.
+          act(() => {
+            emitAppState('inactive');
+          });
+          resolveBegin(false);
+          await flushMicrotasks(2);
+          resolveReport(false);
+          await flushMicrotasks(4);
+          expect(mockState.appStateListeners.size).toBe(0);
+          act(() => {
+            emitAppState('active');
+          });
+        } else {
+          act(() => {
+            emitAppState('inactive');
+          });
+          rejectBegin(new Error('bridge failed'));
+          await flushMicrotasks(4);
+          expect(mockState.appStateListeners.size).toBe(0);
+          act(() => {
+            emitAppState('active');
+          });
+        }
+
+        await flushMicrotasks(2);
+        expect(mod.beginInteractiveOperation).toHaveBeenCalledTimes(1);
+        hook.unmount();
+      },
+    );
+
+    it.each(['end', 'hide', 'zero-layout', 'unmount'] as const)(
+      'cancels pending retry cleanly on %s while waiting for reactivation',
+      async (trigger) => {
+        let resolveBegin!: (accepted: boolean) => void;
+        const { mod, resolveGeneration } = createDeferredIOSModule();
+        mod.beginInteractiveOperation!.mockImplementationOnce(
+          () =>
+            new Promise<boolean>((resolve) => {
+              resolveBegin = resolve;
+            }),
+        );
+
+        const hook = renderPendingOpHook(mod);
+        resolveGeneration(97);
+        await flushMicrotasks(2);
+        let endOp!: () => void;
+        act(() => {
+          hook.firePositiveLayout();
+          endOp =
+            hook.controllerRef.current?.beginInteractiveOperation({
+              maxDurationMs: 60_000,
+            }) ?? (() => undefined);
+          hook.rerender({ canReport: false });
+          emitAppState('inactive');
+        });
+        const token1 = mod.markMainUIReadyWithToken.mock.calls[0][3];
+        const opToken = mod.beginInteractiveOperation!.mock.calls[0][3];
+
+        resolveBegin(false);
+        await flushMicrotasks(4);
+        expect(mod.revokeMainUIReady).toHaveBeenCalledTimes(1);
+        expect(mod.revokeMainUIReady).toHaveBeenCalledWith(97, token1);
+
+        act(() => {
+          if (trigger === 'end') endOp();
+          else if (trigger === 'hide') hook.setVisible(false, false);
+          else if (trigger === 'zero-layout') hook.fireZeroLayout();
+          else hook.unmount();
+        });
+        expect(mod.endInteractiveOperation).toHaveBeenCalledWith(97, opToken);
+        expect(mod.revokeMainUIReady).toHaveBeenCalledTimes(1);
+        expect(mockState.appStateListeners.size).toBe(0);
+
+        act(() => {
+          emitAppState('active');
+        });
+        await flushMicrotasks(2);
+        expect(mod.beginInteractiveOperation).toHaveBeenCalledTimes(1);
+        if (trigger !== 'unmount') hook.unmount();
+      },
+    );
+
+    it('stops retrying once cumulative active-only allowance is exhausted while keeping readiness gated until endOp', async () => {
+      jest.useFakeTimers();
+      try {
+        let resolveBegin!: (accepted: boolean) => void;
+        const { mod, resolveGeneration } = createDeferredIOSModule();
+        mod.beginInteractiveOperation!.mockImplementationOnce(
+          () =>
+            new Promise<boolean>((resolve) => {
+              resolveBegin = resolve;
+            }),
+        );
+
+        const hook = renderPendingOpHook(
+          mod,
+          'NativeStorageBootstrapErrorScreen',
+        );
+        let endOp!: () => void;
+        act(() => {
+          hook.firePositiveLayout();
+          endOp =
+            hook.controllerRef.current?.beginInteractiveOperation({
+              maxDurationMs: 15_000,
+            }) ?? (() => undefined);
+          hook.rerender({ canReport: false });
+          jest.advanceTimersByTime(10_000);
+          emitAppState('background');
+          jest.advanceTimersByTime(60_000);
+          emitAppState('active');
+        });
+
+        resolveGeneration(98);
+        await flushMicrotasks(2);
+        expect(mod.beginInteractiveOperation).toHaveBeenCalledWith(
+          98,
+          'NativeStorageBootstrapErrorScreen',
+          mod.markMainUIReadyWithToken.mock.calls[0][3],
+          expect.stringMatching(/^NativeStorageBootstrapErrorScreen#op/),
+          5000,
+        );
+
+        act(() => {
+          jest.advanceTimersByTime(5000);
+          emitAppState('inactive');
+        });
+        resolveBegin(false);
+        await flushMicrotasks(4);
+
+        act(() => {
+          jest.advanceTimersByTime(30_000);
+          emitAppState('active');
+        });
+        await flushMicrotasks(2);
+        expect(mod.beginInteractiveOperation).toHaveBeenCalledTimes(1);
+        expect(mockState.appStateListeners.size).toBe(0);
+
+        // Readiness remains blocked until explicit endOp().
+        act(() => {
+          hook.rerender({ canReport: true });
+        });
+        expect(mod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+        act(() => {
+          endOp();
+        });
+        expect(mod.markMainUIReadyWithToken).toHaveBeenCalledTimes(2);
+        hook.unmount();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
   });
 });
