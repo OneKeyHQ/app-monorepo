@@ -1,7 +1,10 @@
 import { Mutex } from 'async-mutex';
 
 import { backgroundMethod } from '@onekeyhq/shared/src/background/backgroundDecorators';
-import { isSwapTwapOrderEnded } from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import {
+  isSwapTwapOrderEnded,
+  sanitizeSwapTwapOrderImageUris,
+} from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import {
   ESwapTwapOrderStatus,
   ESwapTwapPartStatus,
@@ -41,13 +44,14 @@ const swapTwapOrdersTableStore = createTableStore<ISwapTwapOrderRow>({
 });
 
 function toOrderRow(order: ISwapTwapLocalOrder): ISwapTwapOrderRow {
+  const sanitized = sanitizeSwapTwapOrderImageUris(order);
   return {
-    id: order.id,
-    networkId: order.networkId,
-    userAddressLower: order.userAddress.toLowerCase(),
-    createdAt: order.createdAt,
-    updatedAt: order.lastStateUpdatedAt ?? order.createdAt,
-    payloadJson: JSON.stringify(order),
+    id: sanitized.id,
+    networkId: sanitized.networkId,
+    userAddressLower: sanitized.userAddress.toLowerCase(),
+    createdAt: sanitized.createdAt,
+    updatedAt: sanitized.lastStateUpdatedAt ?? sanitized.createdAt,
+    payloadJson: JSON.stringify(sanitized),
   };
 }
 
@@ -86,7 +90,7 @@ function fromOrderRow(row: ISwapTwapOrderRow): ISwapTwapLocalOrder | undefined {
         part.status = legacyPartStatuses.get(part.status) ?? part.status;
       }
     }
-    return parsed as ISwapTwapLocalOrder;
+    return sanitizeSwapTwapOrderImageUris(parsed as ISwapTwapLocalOrder);
   } catch {
     return undefined;
   }
@@ -186,11 +190,11 @@ export class SimpleDbEntitySwapTwapOrders {
       if (!resolvedPatch) {
         return existing;
       }
-      const updated: ISwapTwapLocalOrder = {
+      const updated = sanitizeSwapTwapOrderImageUris({
         ...existing,
         ...resolvedPatch,
         id: existing.id,
-      };
+      });
       await this.store.upsertMany([toOrderRow(updated)]);
       return updated;
     });
