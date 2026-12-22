@@ -716,6 +716,28 @@ function syncPinnedManifestPr({
     }
   };
 
+  const assertLivePrSnapshot = (
+    prNumber,
+    { headBranch: expectedHeadBranch, headSha, expectedBody = null, label },
+  ) => {
+    const livePr =
+      prNumber && gh.api(`repos/${expectedRepo}/pulls/${prNumber}`);
+    if (
+      String(livePr?.state || '').toLowerCase() !== 'open' ||
+      String(livePr?.base?.ref || '') !== normalizedBase ||
+      String(livePr?.head?.repo?.full_name || '').toLowerCase() !==
+        expectedRepo.toLowerCase() ||
+      String(livePr?.head?.ref || '') !== expectedHeadBranch ||
+      String(livePr?.head?.sha || '').toLowerCase() !==
+        String(headSha || '').toLowerCase() ||
+      (expectedBody !== null && String(livePr?.body || '') !== expectedBody)
+    ) {
+      throw new Error(
+        `${label} changed or closed before automated closure; aborting closure.`,
+      );
+    }
+  };
+
   const closeManagedPr = (
     targetPr,
     expectedHeadSha,
@@ -727,6 +749,12 @@ function syncPinnedManifestPr({
     assertPrHeadUnchanged(targetPr, expectedHeadSha);
     assertBaseAndCanonicalUnchanged(closeLabel);
     if (verifyAfterApproval) verifyAfterApproval();
+    assertLivePrSnapshot(targetPr.number, {
+      headBranch: String(targetPr?.head?.ref || ''),
+      headSha: expectedHeadSha,
+      expectedBody: String(targetPr.body || ''),
+      label: `Open PR #${targetPr.number}`,
+    });
     assertPrHeadUnchanged(targetPr, expectedHeadSha);
     assertBaseUnchanged(closeLabel);
     const closureNotice = [
@@ -872,25 +900,12 @@ function syncPinnedManifestPr({
         headSha,
         'superseded conflicted pin PR',
         `base branch \`${normalizedBase}\` updated \`${recordPath}\`; replaced by clean PR #${result.prNumber} (${result.prUrl}) for build \`${validated.buildId}\` (\`${validated.manifestDigest}\`)`,
-        () => {
-          const liveReplacement =
-            result.prNumber &&
-            gh.api(`repos/${expectedRepo}/pulls/${result.prNumber}`);
-          if (
-            String(liveReplacement?.state || '').toLowerCase() !== 'open' ||
-            String(liveReplacement?.base?.ref || '') !== normalizedBase ||
-            String(
-              liveReplacement?.head?.repo?.full_name || '',
-            ).toLowerCase() !== expectedRepo.toLowerCase() ||
-            String(liveReplacement?.head?.ref || '') !== result.headBranch ||
-            String(liveReplacement?.head?.sha || '').toLowerCase() !==
-              String(result.commitSha || '').toLowerCase()
-          ) {
-            throw new Error(
-              `Replacement PR #${result.prNumber} changed or closed before obsolete PR #${oldPr.number} closure; aborting closure.`,
-            );
-          }
-        },
+        () =>
+          assertLivePrSnapshot(result.prNumber, {
+            headBranch: result.headBranch,
+            headSha: result.commitSha,
+            label: `Replacement PR #${result.prNumber} (before obsolete PR #${oldPr.number} closure)`,
+          }),
       );
       return oldPr;
     });

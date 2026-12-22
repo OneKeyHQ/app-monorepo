@@ -1224,7 +1224,7 @@ test('syncPinnedManifestPr paginates open PRs beyond 100, ignores non-8hex/fork 
             return res;
           },
         }),
-      /Replacement PR #102 changed or closed before obsolete PR #101 closure/,
+      /Replacement PR #102 \(before obsolete PR #101 closure\) changed or closed before automated closure/,
     );
     assert.equal(closedReplacementMidFlight, true);
     assert.equal(pr101.state, 'open');
@@ -2337,6 +2337,8 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
       'same-ref-x-moves-during-final-approval-read-update',
       'same-ref-x-moves-during-final-approval-read-close',
       'same-ref-human-push-during-final-approval-read-close',
+      'same-ref-retarget-pr-during-final-approval-read-close',
+      'same-ref-edit-body-during-final-approval-read-close',
     ]) {
       const simRel = createRealGitGhSimulator(path.join(tmpDir, mode));
       const relSrc = simRel.git(['rev-parse', 'x']);
@@ -2368,7 +2370,9 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
         mode === 'same-ref-delete-before-close' ||
         mode === 'same-ref-clear-approver-before-close' ||
         mode === 'same-ref-x-moves-during-final-approval-read-close' ||
-        mode === 'same-ref-human-push-during-final-approval-read-close'
+        mode === 'same-ref-human-push-during-final-approval-read-close' ||
+        mode === 'same-ref-retarget-pr-during-final-approval-read-close' ||
+        mode === 'same-ref-edit-body-during-final-approval-read-close'
       ) {
         simRel.commitFilesOnBranch(
           'x',
@@ -2413,15 +2417,19 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
       const isLateBaseMove = mode.startsWith('same-ref-x-moves-during-final');
       const isLateHumanPush =
         mode === 'same-ref-human-push-during-final-approval-read-close';
+      const isLatePrMutation =
+        mode === 'same-ref-retarget-pr-during-final-approval-read-close' ||
+        mode === 'same-ref-edit-body-during-final-approval-read-close';
       let seenPreWriteMilestone = false;
       let mutatedRelease = false;
       let expectedErr =
         /Approval on "refs\/heads\/release\/6\.9\.0" changed or is no longer current before/;
-      if (isLateHumanPush) {
-        expectedErr = /changed head SHA.*before automated closure/;
+      if (isLateHumanPush || isLatePrMutation) {
+        expectedErr = /Open PR #101 changed or closed before automated closure/;
       } else if (isLateBaseMove) {
         expectedErr = /Base branch "x" moved.*before/;
       }
+      const bodyBeforeMutation = simRel.openPrs[0].body;
       assert.throws(
         () =>
           syncPinnedManifestPr({
@@ -2441,13 +2449,14 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
                 mode === 'same-ref-delete-before-close' ||
                 mode === 'same-ref-clear-approver-before-close' ||
                 mode === 'same-ref-x-moves-during-final-approval-read-close' ||
-                isLateHumanPush;
+                isLateHumanPush ||
+                isLatePrMutation;
               const hitMilestone = isCloseMode
                 ? endpoint.includes('/compare/x...')
                 : method === 'PUT' && endpoint.includes('/contents/');
               if (hitMilestone) seenPreWriteMilestone = true;
               const trigger =
-                isLateBaseMove || isLateHumanPush
+                isLateBaseMove || isLateHumanPush || isLatePrMutation
                   ? !mutatedRelease &&
                     seenPreWriteMilestone &&
                     method === 'GET' &&
@@ -2469,6 +2478,15 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
                     { 'notes/human-during-approval.txt': 'do not close\n' },
                     'chore: human push during final approval read',
                   );
+                } else if (
+                  mode ===
+                  'same-ref-retarget-pr-during-final-approval-read-close'
+                ) {
+                  simRel.openPrs[0].base = 'release/6.9.0';
+                } else if (
+                  mode === 'same-ref-edit-body-during-final-approval-read-close'
+                ) {
+                  simRel.openPrs[0].body = `${bodyBeforeMutation}\nMaintainer note: hold open\n`;
                 } else if (
                   mode === 'same-ref-supersede-during-conflict-replace'
                 ) {
@@ -2510,6 +2528,9 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
       assert.equal(mutatedRelease, true);
       assert.equal(simRel.openPrs.length, 1);
       assert.equal(simRel.openPrs[0].state, 'open');
+      if (mode === 'same-ref-edit-body-during-final-approval-read-close') {
+        assert.match(simRel.openPrs[0].body, /Maintainer note: hold open/);
+      }
       if (!isLateHumanPush) {
         assert.equal(
           simRel.git(['rev-parse', 'refs/heads/ota-base-manifest/v6.9.0-ios']),
