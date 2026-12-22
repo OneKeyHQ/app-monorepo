@@ -379,9 +379,11 @@ export function StakingAmountInput({
     platformEnv.isNativeIOSPhone &&
     usePercentageKeyboardAccessory &&
     !inAppKeypad;
+  // Without percentages there is no accessory at all: iOS counts even an empty
+  // one as part of the keyboard, by the safe area under it
   const accessoryViewID = usePercentageAccessory
     ? `${stakingInputAccessoryViewID}-${inputId}`
-    : stakingInputAccessoryViewID;
+    : undefined;
   const inputRef = useRef<IInputRef>(null);
   const shouldAutoFocusOnMount = useRef(inputProps?.autoFocus);
   const didAutoFocus = useRef(false);
@@ -550,17 +552,13 @@ export function StakingAmountInput({
         }}
       />
       {bottomContent}
-      {platformEnv.isNativeIOS ? (
+      {usePercentageAccessory ? (
         <InputAccessoryView nativeID={accessoryViewID}>
-          {usePercentageAccessory ? (
-            <PercentageStageOnKeyboard
-              onSelectPercentageStage={
-                disabled ? undefined : onSelectPercentageStage
-              }
-            />
-          ) : (
-            <SizableText h="$0" />
-          )}
+          <PercentageStageOnKeyboard
+            onSelectPercentageStage={
+              disabled ? undefined : onSelectPercentageStage
+            }
+          />
         </InputAccessoryView>
       ) : null}
     </YStack>
