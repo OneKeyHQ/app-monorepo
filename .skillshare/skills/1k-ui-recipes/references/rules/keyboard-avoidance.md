@@ -59,6 +59,11 @@ A tall footer (steps, fee rows) riding the keyboard leaves little of the page in
 </Page.Footer>
 ```
 
+Two things such a form needs, or the keyboard gets in its way:
+
+- **A page that scrolls** (`<Page scrollEnabled scrollProps={{ keyboardShouldPersistTaps: 'handled' }}>`). Without the scroll, a tap beside the form leaves the keyboard over the button. Without `'handled'`, a press on a percentage in an `InputAccessoryView` only closes the keyboard.
+- **No empty `InputAccessoryView` on the input.** From the second focus on, iOS counts its safe area as keyboard height (34pt), and `keyboardAccessory` floats above the keys by that much.
+
 An in-app keypad does the same with `AmountKeypadCover` (`packages/kit/src/components/AmountKeypad/`), raised only while the amount has the focus (`useAmountKeypadRaise`).
 
 ### Dialog Footer
