@@ -9,6 +9,7 @@ import type { IMarketTokenDetail } from '@onekeyhq/shared/types/marketV2';
 import { TokenDetailHeaderLeft } from './TokenDetailHeaderLeft';
 
 let mockMd = false;
+const mockSecurityAlert = jest.fn();
 
 jest.mock('@onekeyhq/components', () => {
   const React = jest.requireActual<typeof import('react')>('react');
@@ -64,7 +65,10 @@ jest.mock('../../../components/TokenTagsPopover', () => ({
 }));
 
 jest.mock('../TokenSecurityAlert', () => ({
-  TokenSecurityAlert: () => null,
+  TokenSecurityAlert: (props: { hidden?: boolean }) => {
+    mockSecurityAlert(props);
+    return props.hidden ? null : <span data-testid="security-alert" />;
+  },
 }));
 
 jest.mock('../TokenSelector/MarketTokenSelector', () => ({
@@ -105,6 +109,40 @@ const tokenDetail = {
 describe('TokenDetailHeaderLeft share button layout', () => {
   beforeEach(() => {
     mockMd = false;
+    mockSecurityAlert.mockClear();
+  });
+
+  test.each([false, true])(
+    'starts the security alert before the token detail lands with desktop redesign=%s',
+    (desktopRedesign) => {
+      const props = { networkId: 'evm--1', desktopRedesign };
+      const view = render(<TokenDetailHeaderLeft {...props} />);
+
+      // Mounted, so its request runs next to the detail request, yet not drawn.
+      expect(mockSecurityAlert).toHaveBeenLastCalledWith(
+        expect.objectContaining({ hidden: true }),
+      );
+      expect(view.queryByTestId('security-alert')).toBeNull();
+
+      view.rerender(
+        <TokenDetailHeaderLeft {...props} tokenDetail={tokenDetail} />,
+      );
+
+      expect(view.queryByTestId('security-alert')).not.toBeNull();
+    },
+  );
+
+  test('mounts no security alert for top coins or without a network', () => {
+    render(<TokenDetailHeaderLeft tokenDetail={tokenDetail} desktopRedesign />);
+    render(
+      <TokenDetailHeaderLeft
+        networkId="evm--1"
+        desktopRedesign
+        desktopDetailVariant="topCoins"
+      />,
+    );
+
+    expect(mockSecurityAlert).not.toHaveBeenCalled();
   });
 
   test('keeps the legacy favorite address when the BTC asset address resolves', () => {
