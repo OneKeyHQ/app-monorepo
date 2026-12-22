@@ -70,8 +70,6 @@ import {
   ESettingsTabNames,
   ETabDeveloperRoutes,
 } from '@onekeyhq/shared/src/routes';
-import { EModalAddressRiskCheckRoutes } from '@onekeyhq/shared/src/routes/addressRiskCheck';
-import { EModalBulkCopyAddressesRoutes } from '@onekeyhq/shared/src/routes/bulkCopyAddresses';
 import {
   EActionCenterPages,
   EFullScreenPushRoutes,
@@ -81,9 +79,7 @@ import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import deviceUtils from '@onekeyhq/shared/src/utils/deviceUtils';
 import extUtils from '@onekeyhq/shared/src/utils/extUtils';
-import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
-import { EPrimeFreeTrialPendingActionType } from '@onekeyhq/shared/types/prime/primeFreeTrialTypes';
 
 import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
 import { useOnLock } from '../../hooks/useOnLock';
@@ -99,6 +95,7 @@ import { useFirmwareUpdateDetectStatus } from '../../views/FirmwareUpdate/hooks/
 import { WalletXfpStatusReminder } from '../../views/Home/components/WalletXfpStatusReminder/WalletXfpStatusReminder';
 import { usePrimeAvailable } from '../../views/Prime/hooks/usePrimeAvailable';
 import { usePrimeFeatureAccess } from '../../views/Prime/hooks/usePrimeFeatureAccess';
+import { usePrimeToolNavigation } from '../../views/Prime/hooks/usePrimeToolNavigation';
 import useScanQrCodeLazy from '../../views/ScanQrCode/hooks/useScanQrCodeLazy';
 import { logSettingCategoryOpened } from '../../views/Setting/pages/Tab/settingsAnalytics';
 import { AccountSelectorProviderMirror } from '../AccountSelector/AccountSelectorProvider';
@@ -1289,46 +1286,20 @@ const MoreActionWalletGrid = () => {
       ),
     [],
   );
-  const openBulkCopyAddressesModule = useCallback(async () => {
-    const networkId = networkUtils.toNetworkIdFallback({
-      networkId: network?.id,
-      allNetworkFallbackToBtc: true,
-    });
-
-    if (!networkId) return;
-
-    const access = await ensureFeatureAccess({
-      featureId: EPrimeFeatures.BulkCopyAddresses,
-      networkId: network?.id,
-      isContextValid: isSameActiveContext({
+  const { openBulkCopyAddresses, openAddressRiskCheck } =
+    usePrimeToolNavigation();
+  const openBulkCopyAddressesModule = useCallback(
+    () =>
+      openBulkCopyAddresses({
         walletId: wallet?.id,
         networkId: network?.id,
-      }),
-      extPopup: {
-        mode: 'pendingAction',
-        action: {
-          type: EPrimeFreeTrialPendingActionType.BulkCopyAddresses,
+        isContextValid: isSameActiveContext({
           walletId: wallet?.id,
-          networkId,
-        },
-      },
-    });
-    if (!access.granted) return;
-
-    navigation.pushModal(EModalRoutes.BulkCopyAddressesModal, {
-      screen: EModalBulkCopyAddressesRoutes.BulkCopyAddressesModal,
-      params: {
-        walletId: wallet?.id,
-        networkId,
-      },
-    });
-  }, [
-    network?.id,
-    ensureFeatureAccess,
-    isSameActiveContext,
-    navigation,
-    wallet?.id,
-  ]);
+          networkId: network?.id,
+        }),
+      }),
+    [isSameActiveContext, network?.id, openBulkCopyAddresses, wallet?.id],
+  );
 
   const openBulkSendModule = useCallback(async () => {
     if (!hasBulkSendAccess) {
@@ -1373,37 +1344,17 @@ const MoreActionWalletGrid = () => {
     hasBulkSendAccess,
   ]);
 
-  const openAddressRiskCheckModule = useCallback(async () => {
-    const access = await ensureFeatureAccess({
-      featureId: EPrimeFeatures.AddressRiskCheck,
-      networkId: network?.id,
-      loginOnly: true,
-      isContextValid: isSameActiveContext({
-        walletId: wallet?.id,
+  const openAddressRiskCheckModule = useCallback(
+    () =>
+      openAddressRiskCheck({
         networkId: network?.id,
-      }),
-      extPopup: {
-        mode: 'pendingAction',
-        action: {
-          type: EPrimeFreeTrialPendingActionType.AddressRiskCheck,
+        isContextValid: isSameActiveContext({
+          walletId: wallet?.id,
           networkId: network?.id,
-        },
-      },
-    });
-    if (!access.granted) {
-      return;
-    }
-    navigation.pushModal(EModalRoutes.AddressRiskCheckModal, {
-      screen: EModalAddressRiskCheckRoutes.AddressRiskCheckInput,
-      params: { networkId: network?.id },
-    });
-  }, [
-    ensureFeatureAccess,
-    isSameActiveContext,
-    navigation,
-    network?.id,
-    wallet?.id,
-  ]);
+        }),
+      }),
+    [isSameActiveContext, network?.id, openAddressRiskCheck, wallet?.id],
+  );
 
   const items = useMemo(() => {
     return [

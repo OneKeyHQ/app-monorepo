@@ -342,6 +342,29 @@ function normalizeOptionalNumber(value: unknown): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
+function hasJsBundleDiffRepair(
+  prev: IAppUpdateInfo,
+  nextJsBundle: IResponseAppUpdateInfo['jsBundle'] | undefined,
+): boolean {
+  const prevDiffUrl =
+    prev.downloadedEvent?.diffDownloadUrl ||
+    prev.jsBundle?.diffDownloadUrl ||
+    undefined;
+  if (!prevDiffUrl) return false;
+  const nextDiffUrl = nextJsBundle?.diffDownloadUrl || undefined;
+  if (!nextDiffUrl) return true;
+  const prevDiffSha256 =
+    prev.downloadedEvent?.diffSha256 || prev.jsBundle?.diffSha256 || undefined;
+  const prevDiffSignature =
+    prev.downloadedEvent?.diffSignature ||
+    prev.jsBundle?.diffSignature ||
+    undefined;
+  return (
+    prevDiffSha256 !== (nextJsBundle?.diffSha256 || undefined) ||
+    prevDiffSignature !== (nextJsBundle?.diffSignature || undefined)
+  );
+}
+
 @backgroundClass()
 class ServiceAppUpdate extends ServiceBase {
   private appShellTargetMutex = new Mutex();
@@ -351,6 +374,11 @@ class ServiceAppUpdate extends ServiceBase {
   }
 
   private isResetting = false;
+
+  // Synchronous handoff flag consumed on entry to fetchAppUpdateInfo() so an
+  // explicit 401/403 retry refresh can adopt same-target diff replacement or
+  // disablement while ordinary polling keeps in-flight diff identity intact.
+  private nextFetchAllowInFlightDiffRefresh = false;
 
   // Session-level dedupe: one report per target + event + errorCode per runtime
   private reportedOtaTelemetryKeys = new Set<string>();
@@ -772,6 +800,25 @@ class ServiceAppUpdate extends ServiceBase {
               : EUpdateFileType.appShell
           }`,
         });
+        const isRetryableJsBundleVerifyAscFailed =
+          appInfo.status === EAppUpdateStatus.verifyASCFailed &&
+          getUpdateFileType(appInfo) === EUpdateFileType.jsBundle &&
+          Boolean(appInfo.downloadedEvent);
+        if (isRetryableJsBundleVerifyAscFailed) {
+          // Preserve verifyASCFailed + downloadedEvent so persisted native/desktop
+          // full-bundle fallback state and partial artifacts are resumed directly
+          // via verifyASC instead of restarting downloadPackage(). Signal the
+          // foreground so an already-foregrounded app retries without waiting
+          // for an AppState transition or restart.
+          defaultLogger.app.appUpdate.log(
+            'Failed recovery: refreshed attempt budget and requesting foreground verifyASC resume while preserving retryable jsBundle verifyASCFailed state',
+          );
+          appEventBus.emit(EAppEventBusNames.StartAutoDownloadUpdate, {
+            decision: 'jsBundleVerifyASCRecovery',
+            step: 'verifyASC',
+          });
+          return;
+        }
         const shouldClearDownload =
           ServiceAppUpdate.VERIFY_FAILED_STATUSES.includes(appInfo.status) ||
           appInfo.status === EAppUpdateStatus.failed ||
@@ -1242,8 +1289,15 @@ class ServiceAppUpdate extends ServiceBase {
       const fileType = getUpdateFileType(snapshot);
       const isJsBundle = fileType === EUpdateFileType.jsBundle;
 
+      const isRetryableJsBundleVerifyAscFailure =
+        isJsBundle &&
+        snapshot.status === EAppUpdateStatus.verifyASCFailed &&
+        Boolean(
+          snapshot.updateError && isRetryableUpdateError(snapshot.updateError),
+        );
       const shouldCleanLocalArtifact =
         !options?.preserveArtifact &&
+        !isRetryableJsBundleVerifyAscFailure &&
         (snapshot.updateError?.code === EUpdateErrorCode.integrityFailed ||
           snapshot.updateError?.code === EUpdateErrorCode.securityRejected ||
           snapshot.updateError?.code === EUpdateErrorCode.incompatible ||
@@ -1426,6 +1480,14 @@ class ServiceAppUpdate extends ServiceBase {
               fileSize: normalizeOptionalNumber(data.jsBundle.fileSize),
               sha256: normalizeOptionalString(data.jsBundle.sha256),
               signature: normalizeOptionalString(data.jsBundle.signature),
+              diffDownloadUrl: normalizeOptionalString(
+                data.jsBundle.diffDownloadUrl,
+              ),
+              diffFileSize: normalizeOptionalNumber(data.jsBundle.diffFileSize),
+              diffSha256: normalizeOptionalString(data.jsBundle.diffSha256),
+              diffSignature: normalizeOptionalString(
+                data.jsBundle.diffSignature,
+              ),
             }
           : undefined,
         featuredChangelog: normalizeFeaturedChangelog(
@@ -1549,6 +1611,33 @@ class ServiceAppUpdate extends ServiceBase {
             new Error('jsBundle fileSize is invalid'),
           );
           return this.cachedUpdateInfo;
+        }
+        const hasAnyDiffField = Boolean(
+          normalizedData.jsBundle.diffDownloadUrl ||
+          normalizedData.jsBundle.diffSha256 ||
+          normalizedData.jsBundle.diffSignature ||
+          normalizedData.jsBundle.diffFileSize !== undefined,
+        );
+        const hasValidCompleteDiffMetadata =
+          typeof normalizedData.jsBundle.diffDownloadUrl === 'string' &&
+          normalizedData.jsBundle.diffDownloadUrl.startsWith('https://') &&
+          typeof normalizedData.jsBundle.diffSha256 === 'string' &&
+          /^[a-fA-F0-9]{64}$/.test(normalizedData.jsBundle.diffSha256) &&
+          typeof normalizedData.jsBundle.diffSignature === 'string' &&
+          normalizedData.jsBundle.diffSignature.trim().length > 0 &&
+          (normalizedData.jsBundle.diffFileSize === undefined ||
+            (typeof normalizedData.jsBundle.diffFileSize === 'number' &&
+              Number.isFinite(normalizedData.jsBundle.diffFileSize) &&
+              normalizedData.jsBundle.diffFileSize > 0 &&
+              normalizedData.jsBundle.diffFileSize <= 512 * 1024 * 1024));
+        if (hasAnyDiffField && !hasValidCompleteDiffMetadata) {
+          defaultLogger.app.appUpdate.log(
+            'fetchConfig: invalid or incomplete jsBundle diff metadata, clearing diff fields',
+          );
+          normalizedData.jsBundle.diffDownloadUrl = undefined;
+          normalizedData.jsBundle.diffFileSize = undefined;
+          normalizedData.jsBundle.diffSha256 = undefined;
+          normalizedData.jsBundle.diffSignature = undefined;
         }
       }
       this.updateAt = Date.now();
@@ -1710,7 +1799,7 @@ class ServiceAppUpdate extends ServiceBase {
    */
   @backgroundMethod()
   async shouldResumeStalledDownload(): Promise<
-    'downloadPackage' | 'downloadASC' | null
+    'downloadPackage' | 'downloadASC' | 'verifyASC' | null
   > {
     const now = Date.now();
     if (now - this.resumeStalledDownloadLastFiredAt < 30_000) {
@@ -1725,8 +1814,9 @@ class ServiceAppUpdate extends ServiceBase {
     // the second caller's check fails immediately and bails.
     const claimedAt = now;
     this.resumeStalledDownloadLastFiredAt = claimedAt;
-    const { status, updateError } = await appUpdatePersistAtom.get();
-    let step: 'downloadPackage' | 'downloadASC' | null = null;
+    const snapshot = await appUpdatePersistAtom.get();
+    const { status, updateError } = snapshot;
+    let step: 'downloadPackage' | 'downloadASC' | 'verifyASC' | null = null;
     if (
       status === EAppUpdateStatus.downloadPackageFailed &&
       updateError &&
@@ -1739,6 +1829,26 @@ class ServiceAppUpdate extends ServiceBase {
       isRetryableUpdateError(updateError)
     ) {
       step = 'downloadASC';
+    } else if (
+      status === EAppUpdateStatus.verifyASCFailed &&
+      getUpdateFileType(snapshot) === EUpdateFileType.jsBundle &&
+      updateError &&
+      isRetryableUpdateError(updateError)
+    ) {
+      const targetKey = this.computeUpdateTargetKey(snapshot);
+      const isForce = snapshot.updateStrategy === EUpdateStrategy.force;
+      const skippedByControl =
+        Boolean(targetKey) &&
+        (await this.shouldSkipTargetByControl(
+          targetKey!,
+          'resume_stalled_download',
+          await this.nextRequestSeq(),
+          false,
+          { isForceUpdate: isForce },
+        ));
+      if (!skippedByControl) {
+        step = 'verifyASC';
+      }
     }
     if (step === null) {
       // Release the claim so a subsequent foreground transition that DOES
@@ -2481,15 +2591,22 @@ class ServiceAppUpdate extends ServiceBase {
   @backgroundMethod()
   public async refreshDownloadUrlForRetry(): Promise<{
     refreshed: boolean;
+    transientError?: boolean;
+    refreshError?: IUpdateErrorDTO;
     downloadUrl?: string;
     sha256?: string;
     sha512?: string;
     fileSize?: number;
     jsBundleDownloadUrl?: string;
+    jsBundleDiffDownloadUrl?: string;
+    jsBundleDiffFileSize?: number;
+    jsBundleDiffSha256?: string;
+    jsBundleDiffSignature?: string;
   }> {
     const before = await appUpdatePersistAtom.get();
     const beforeUrl = before.downloadUrl;
     const beforeBundleUrl = before.jsBundle?.downloadUrl;
+    const beforeBundleDiffUrl = before.jsBundle?.diffDownloadUrl;
     try {
       // Re-fetch release info; this re-signs the download URL(s) server-side
       // and writes them back into the persist atom.
@@ -2501,14 +2618,32 @@ class ServiceAppUpdate extends ServiceBase {
       // stays the dead one and the retry gives up as `urlDead`. `true` bypasses
       // both the sync gate and `getAppLatestInfo`'s 5-min cache so the server
       // actually re-signs.
-      await this.fetchAppUpdateInfo(true);
+      let fetchPromise: Promise<IAppUpdateInfo>;
+      this.nextFetchAllowInFlightDiffRefresh = true;
+      try {
+        fetchPromise = this.fetchAppUpdateInfo(true);
+      } finally {
+        this.nextFetchAllowInFlightDiffRefresh = false;
+      }
+      await fetchPromise;
     } catch (e) {
+      const refreshError = getUpdateError(e, 'download');
+      const transientError =
+        isRetryableUpdateError(refreshError) ||
+        refreshError.code === EUpdateErrorCode.unknown;
       defaultLogger.app.appUpdate.log(
-        `refreshDownloadUrlForRetry: fetchAppUpdateInfo failed: ${
-          (e as Error)?.message ?? ''
-        }`,
+        `refreshDownloadUrlForRetry: fetchAppUpdateInfo failed (transient=${String(
+          transientError,
+        )}, code=${refreshError.code}): ${(e as Error)?.message ?? ''}`,
       );
-      return { refreshed: false };
+      return {
+        refreshed: false,
+        transientError,
+        refreshError:
+          refreshError.code === EUpdateErrorCode.unknown
+            ? { ...refreshError, code: EUpdateErrorCode.networkError }
+            : refreshError,
+      };
     }
     const after = await appUpdatePersistAtom.get();
     const sameTarget =
@@ -2520,27 +2655,57 @@ class ServiceAppUpdate extends ServiceBase {
         refreshed: false,
         downloadUrl: undefined,
         jsBundleDownloadUrl: undefined,
+        jsBundleDiffDownloadUrl: undefined,
+        jsBundleDiffFileSize: undefined,
+        jsBundleDiffSha256: undefined,
+        jsBundleDiffSignature: undefined,
       };
     }
     const downloadUrl = after.downloadUrl;
     const jsBundleDownloadUrl = after.jsBundle?.downloadUrl;
+    const jsBundleDiffDownloadUrl = after.jsBundle?.diffDownloadUrl;
+    const jsBundleDiffFileSize = after.jsBundle?.diffFileSize;
+    const jsBundleDiffSha256 = after.jsBundle?.diffSha256;
+    const jsBundleDiffSignature = after.jsBundle?.diffSignature;
     // "Refreshed" means we actually have a usable HTTPS URL now AND it changed
     // from the dead one (a re-signed URL differs in its query token).
     const appUrlRefreshed =
       !!downloadUrl &&
       downloadUrl.startsWith('https://') &&
       downloadUrl !== beforeUrl;
+    const beforeBundleEventUrl = before.downloadedEvent?.downloadUrl;
     const bundleUrlRefreshed =
       !!jsBundleDownloadUrl &&
       jsBundleDownloadUrl.startsWith('https://') &&
-      jsBundleDownloadUrl !== beforeBundleUrl;
+      (jsBundleDownloadUrl !== beforeBundleUrl ||
+        (!!beforeBundleEventUrl &&
+          jsBundleDownloadUrl !== beforeBundleEventUrl));
+    const bundleDiffUrlRefreshed =
+      !!jsBundleDiffDownloadUrl &&
+      jsBundleDiffDownloadUrl.startsWith('https://') &&
+      (jsBundleDiffDownloadUrl !== beforeBundleDiffUrl ||
+        jsBundleDiffSha256 !== before.jsBundle?.diffSha256 ||
+        jsBundleDiffSignature !== before.jsBundle?.diffSignature);
+    const bundleDiffDisabled =
+      Boolean(beforeBundleDiffUrl) &&
+      !jsBundleDiffDownloadUrl &&
+      !!jsBundleDownloadUrl &&
+      jsBundleDownloadUrl.startsWith('https://');
     return {
-      refreshed: appUrlRefreshed || bundleUrlRefreshed,
+      refreshed:
+        appUrlRefreshed ||
+        bundleUrlRefreshed ||
+        bundleDiffUrlRefreshed ||
+        bundleDiffDisabled,
       downloadUrl,
       sha256: appUrlRefreshed ? after.sha256 : undefined,
       sha512: appUrlRefreshed ? after.sha512 : undefined,
       fileSize: appUrlRefreshed ? after.fileSize : undefined,
       jsBundleDownloadUrl,
+      jsBundleDiffDownloadUrl,
+      jsBundleDiffFileSize,
+      jsBundleDiffSha256,
+      jsBundleDiffSignature,
     };
   }
 
@@ -3181,8 +3346,24 @@ class ServiceAppUpdate extends ServiceBase {
     await this.appShellTargetMutex.runExclusive(async () => {
       clearTimeout(downloadTimeoutId);
       await this.resetDownloadAttemptBudget();
-      await AppUpdate.clearPackage();
-      await BundleUpdate.clearDownload();
+      try {
+        await AppUpdate.clearPackage();
+      } catch (error) {
+        defaultLogger.app.appUpdate.log(
+          `clearCache: AppUpdate.clearPackage failed: ${
+            (error as Error)?.message ?? String(error)
+          }`,
+        );
+      }
+      try {
+        await BundleUpdate.clearDownload();
+      } catch (error) {
+        defaultLogger.app.appUpdate.log(
+          `clearCache: BundleUpdate.clearDownload failed: ${
+            (error as Error)?.message ?? String(error)
+          }`,
+        );
+      }
       await this.backgroundApi.servicePendingInstallTask.clearPendingInstallTask();
       // reset() below schedules an immediate fetchAppUpdateInfo(forceUpdate=false)
       // which would hit getAppLatestInfo's 5-min in-memory cache and replay the
@@ -3228,12 +3409,21 @@ class ServiceAppUpdate extends ServiceBase {
     forceUpdate = false,
     options?: { isManualCheck?: boolean },
   ) {
-    return this.syncAppUpdateInfo(forceUpdate, options);
+    const allowInFlightDiffMetadataRefresh =
+      this.nextFetchAllowInFlightDiffRefresh;
+    this.nextFetchAllowInFlightDiffRefresh = false;
+    return this.syncAppUpdateInfo(forceUpdate, {
+      ...options,
+      allowInFlightDiffMetadataRefresh,
+    });
   }
 
   private async syncAppUpdateInfo(
     forceUpdate: boolean,
-    options?: { isManualCheck?: boolean },
+    options?: {
+      isManualCheck?: boolean;
+      allowInFlightDiffMetadataRefresh?: boolean;
+    },
     revalidation?: {
       release: IResponseAppUpdateInfo;
       matchesTarget: (info: IAppUpdateInfo) => boolean;
@@ -3528,46 +3718,122 @@ class ServiceAppUpdate extends ServiceBase {
         hasActiveCustomBundle,
       );
       let blockedByControl = false;
-      if (
-        (decision.decision === 'jsBundleUpgrade' ||
-          decision.decision === 'jsBundleRollback' ||
-          decision.decision === 'appShellUpdate') &&
-        releaseInfo.version &&
-        (effectiveJsBundleVersion || decision.decision === 'appShellUpdate')
-      ) {
-        // Must use the same bundleVersion fallback as
-        // buildPendingAppShellTask (which uses platformEnv.bundleVersion)
-        // so the target key matches for freeze/ignore checks.
-        const targetKey = this.getTargetKey({
-          targetAppVersion: releaseInfo.version,
-          targetBundleVersion:
-            decision.decision === 'appShellUpdate'
-              ? String(platformEnv.bundleVersion || '')
-              : effectiveJsBundleVersion!,
-        });
-        blockedByControl = await this.shouldSkipTargetByControl(
-          targetKey,
-          traceId,
-          requestSeq,
-          false,
-          releaseInfo.updateStrategy === EUpdateStrategy.force
-            ? { isForceUpdate: true }
-            : undefined,
-        );
-        if (blockedByControl) {
-          shouldUpdate = false;
-          defaultLogger.app.appUpdate.pendingTaskUpsertDecision({
-            traceId,
-            requestSeq,
-            upsertAction: 'drop',
-            reason: 'frozen_or_ignored_target_for_notify',
-            target: targetKey,
-          });
-        }
-      }
-
       let shouldClearSupersededPendingTask = false;
       await this.appShellTargetMutex.runExclusive(async () => {
+        if (
+          (decision.decision === 'jsBundleUpgrade' ||
+            decision.decision === 'jsBundleRollback' ||
+            decision.decision === 'appShellUpdate') &&
+          releaseInfo.version &&
+          (effectiveJsBundleVersion || decision.decision === 'appShellUpdate')
+        ) {
+          // Must use the same bundleVersion fallback as
+          // buildPendingAppShellTask (which uses platformEnv.bundleVersion)
+          // so the target key matches for freeze/ignore checks.
+          const targetKey = this.getTargetKey({
+            targetAppVersion: releaseInfo.version,
+            targetBundleVersion:
+              decision.decision === 'appShellUpdate'
+                ? String(platformEnv.bundleVersion || '')
+                : effectiveJsBundleVersion!,
+          });
+          if (
+            (decision.decision === 'jsBundleUpgrade' ||
+              decision.decision === 'jsBundleRollback') &&
+            effectiveJsBundleVersion
+          ) {
+            const prevSnapshot = await appUpdatePersistAtom.get();
+            const isSameFailedBundle =
+              ServiceAppUpdate.FAILED_STATUSES.includes(prevSnapshot.status) &&
+              prevSnapshot.latestVersion === releaseInfo.version &&
+              (prevSnapshot.jsBundleVersion || undefined) ===
+                effectiveJsBundleVersion;
+            if (
+              isSameFailedBundle &&
+              hasJsBundleDiffRepair(prevSnapshot, effectiveJsBundle)
+            ) {
+              const ignoredEntry = prevSnapshot.ignoredTargets?.[targetKey];
+              const isDownloadRetryExhausted =
+                ignoredEntry?.reason === 'DOWNLOAD_RETRY_EXHAUSTED' ||
+                Boolean(prevSnapshot.downloadRetryExhausted);
+              const isBlockedByOtherFreeze =
+                Boolean(
+                  prevSnapshot.freezeUntil &&
+                  prevSnapshot.freezeUntil > Date.now(),
+                ) && !isDownloadRetryExhausted;
+              if (
+                !isBlockedByOtherFreeze &&
+                (!ignoredEntry ||
+                  ignoredEntry.reason === 'DOWNLOAD_RETRY_EXHAUSTED')
+              ) {
+                if (isDownloadRetryExhausted) {
+                  failedRecoveryRetryCount.delete(targetKey);
+                  await appUpdatePersistAtom.set((prev) => {
+                    const nextIgnored = prev.ignoredTargets
+                      ? { ...prev.ignoredTargets }
+                      : undefined;
+                    if (
+                      nextIgnored &&
+                      nextIgnored[targetKey]?.reason ===
+                        'DOWNLOAD_RETRY_EXHAUSTED'
+                    ) {
+                      delete nextIgnored[targetKey];
+                    }
+                    return {
+                      ...prev,
+                      downloadRetryExhausted: undefined,
+                      freezeUntil: undefined,
+                      ignoredTargets:
+                        nextIgnored && Object.keys(nextIgnored).length > 0
+                          ? nextIgnored
+                          : undefined,
+                    };
+                  });
+                }
+                const currentBeforeClear = await appUpdatePersistAtom.get();
+                if (
+                  ServiceAppUpdate.FAILED_STATUSES.includes(
+                    currentBeforeClear.status,
+                  ) &&
+                  currentBeforeClear.latestVersion === releaseInfo.version &&
+                  (currentBeforeClear.jsBundleVersion || undefined) ===
+                    effectiveJsBundleVersion
+                ) {
+                  await BundleUpdate.clearDownload?.().catch(
+                    (clearError: unknown) => {
+                      const classified = getUpdateError(clearError, 'cleanup');
+                      defaultLogger.app.appUpdate.log(
+                        `fetchAppUpdateInfo: diff repair clearDownload failed code=${classified.code}`,
+                      );
+                    },
+                  );
+                  await this.resetDownloadAttemptBudget({
+                    targetKey: `${releaseInfo.version}:${effectiveJsBundleVersion}`,
+                  });
+                }
+              }
+            }
+          }
+          blockedByControl = await this.shouldSkipTargetByControl(
+            targetKey,
+            traceId,
+            requestSeq,
+            false,
+            releaseInfo.updateStrategy === EUpdateStrategy.force
+              ? { isForceUpdate: true }
+              : undefined,
+          );
+          if (blockedByControl) {
+            shouldUpdate = false;
+            defaultLogger.app.appUpdate.pendingTaskUpsertDecision({
+              traceId,
+              requestSeq,
+              upsertAction: 'drop',
+              reason: 'frozen_or_ignored_target_for_notify',
+              target: targetKey,
+            });
+          }
+        }
         let supersededQuitTarget:
           | { latestVersion?: string; downloadUrl?: string }
           | undefined;
@@ -3630,21 +3896,31 @@ class ServiceAppUpdate extends ServiceBase {
           }
 
           // Bug C (in-flight transfer): When an active download/verify is in
-          // flight for `prev` and a different target arrives, preserve
-          // `prev` unchanged (only updating `updateAt`) to prevent mid-download
-          // metadata corruption.
+          // flight for `prev` and a different target or changed diff identity
+          // arrives, preserve `prev` unchanged (only updating `updateAt`) so
+          // mid-download metadata and the attempted diff identity stay intact
+          // until the transfer settles.
           const isInFlightTransferOrVerify = [
             EAppUpdateStatus.downloadPackage,
             EAppUpdateStatus.downloadASC,
             EAppUpdateStatus.verifyASC,
             EAppUpdateStatus.verifyPackage,
           ].includes(prev.status);
+          const isDiffIdentityChanged =
+            Boolean(prev.jsBundle?.diffDownloadUrl) !==
+              Boolean(effectiveJsBundle?.diffDownloadUrl) ||
+            (prev.jsBundle?.diffSha256 || undefined) !==
+              (effectiveJsBundle?.diffSha256 || undefined) ||
+            (prev.jsBundle?.diffSignature || undefined) !==
+              (effectiveJsBundle?.diffSignature || undefined);
           if (
             !revalidation &&
             shouldUpdate &&
             isUpdating &&
             !isFailed &&
-            isDifferentTarget &&
+            (isDifferentTarget ||
+              (!options?.allowInFlightDiffMetadataRefresh &&
+                isDiffIdentityChanged)) &&
             isInFlightTransferOrVerify
           ) {
             defaultLogger.app.appUpdate.pendingTaskUpsertDecision({
@@ -3711,6 +3987,9 @@ class ServiceAppUpdate extends ServiceBase {
                 effectiveJsBundle?.sha256 &&
                 prev.jsBundle.sha256 !== effectiveJsBundle.sha256
               ) {
+                return true;
+              }
+              if (hasJsBundleDiffRepair(prev, effectiveJsBundle)) {
                 return true;
               }
               if (
@@ -4051,6 +4330,10 @@ class ServiceAppUpdate extends ServiceBase {
       sha256: string;
       signature?: string;
       fileSize: number;
+      diffDownloadUrl?: string;
+      diffSha256?: string;
+      diffFileSize?: number;
+      diffSignature?: string;
       commitHash?: string;
       branch?: string;
       prTitle?: string;
@@ -4069,6 +4352,10 @@ class ServiceAppUpdate extends ServiceBase {
           sha256: string;
           signature?: string;
           fileSize: number;
+          diffDownloadUrl?: string;
+          diffSha256?: string;
+          diffFileSize?: number;
+          diffSignature?: string;
           commitHash?: string;
           branch?: string;
           prTitle?: string;
@@ -4096,6 +4383,18 @@ class ServiceAppUpdate extends ServiceBase {
           sha256: item.sha256,
           signature: item.signature || PLACEHOLDER_SIGNATURE,
           fileSize: item.fileSize,
+          ...(item.diffDownloadUrl !== undefined
+            ? { diffDownloadUrl: item.diffDownloadUrl }
+            : {}),
+          ...(item.diffSha256 !== undefined
+            ? { diffSha256: item.diffSha256 }
+            : {}),
+          ...(item.diffFileSize !== undefined
+            ? { diffFileSize: item.diffFileSize }
+            : {}),
+          ...(item.diffSignature !== undefined
+            ? { diffSignature: item.diffSignature }
+            : {}),
           commitHash: item.commitHash,
           branch: item.branch,
           prTitle: item.prTitle,
@@ -4136,6 +4435,10 @@ class ServiceAppUpdate extends ServiceBase {
         sha256: string;
         signature?: string;
         fileSize: number;
+        diffDownloadUrl?: string;
+        diffSha256?: string;
+        diffFileSize?: number;
+        diffSignature?: string;
         commitHash?: string;
         branch?: string;
         prTitle?: string;
