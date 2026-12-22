@@ -130,14 +130,15 @@ describe('Aave native reserve wrapped funding', () => {
     reserveAddress: address,
     token: token('WETH', address),
   };
-  const source = market('Core', '0xcore', [eth, weth], [borrowAsset('USDC')]);
+  const usdc = borrowAsset('USDC');
+  const source = market('Core', '0xcore', [eth, weth], [usdc]);
   const [nativeRoute] = buildLoanRoutes({
     markets: [source],
     collateralSymbol: 'ETH',
     borrowSymbol: 'USDC',
   });
   it('keeps an explicit WETH directory pair distinct from the native ETH route', () => {
-    const directoryRouteKey = `aave:evm--1:0xcore|${address}|0xusdc`;
+    const directoryRouteKey = `aave:evm--1:${source.market.marketAddress}|${address}|${usdc.reserveAddress}`;
     const picks = {
       markets: [source],
       collateral: { kind: 'token' as const, symbol: 'WETH' },
