@@ -7721,6 +7721,8 @@
   "wallet_gas_sponsor_unavailable_switched_to_network_fee__msg": "O patrocínio de gas não está disponível. Alterado para taxa de rede.",
   "wallet_gas_sponsored_transaction_submitted__msg": "Transação com taxa patrocinada enviada",
   "wallet_learn_about_sponsored_fees__action": "Saiba mais sobre taxas patrocinadas",
+  "wallet_more_assets__title": "Ativos",
+  "wallet_more_tools__title": "Ferramentas",
   "wallet_no_backup_desc": "Mantenha sua jornada onchain segura",
   "wallet_onekey_sponsored__title": "Patrocinado pela OneKey",
   "wallet_saved_network_fee_you_pay_zero__desc": "Paga 0 de taxa de rede · Poupa ~{amount}",

@@ -7721,6 +7721,8 @@
   "wallet_gas_sponsor_unavailable_switched_to_network_fee__msg": "網絡費贊助暫不可用，已切換為網絡費自付。",
   "wallet_gas_sponsored_transaction_submitted__msg": "Gas 代付交易已提交",
   "wallet_learn_about_sponsored_fees__action": "了解網絡費贊助",
+  "wallet_more_assets__title": "資產",
+  "wallet_more_tools__title": "工具",
   "wallet_no_backup_desc": "安全開啟鏈上旅程",
   "wallet_onekey_sponsored__title": "OneKey 贊助",
   "wallet_saved_network_fee_you_pay_zero__desc": "支付 0 網絡費 · 已節省約 {amount}",
