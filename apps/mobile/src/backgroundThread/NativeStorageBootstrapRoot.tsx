@@ -51,8 +51,11 @@ let bootstrapError: Error | undefined;
 let bootstrapErrorTitle = 'Storage initialization failed';
 let bootstrapRecoveryTarget: INativeStorageMigrationRecoveryTarget | undefined;
 let bootstrapPromise: Promise<void> | undefined;
+let bootstrapRetryPromise: Promise<void> | undefined;
 let storageRepairPromise: Promise<void> | undefined;
 let recoveryRestartPromise: Promise<void> | undefined;
+let bootstrapRetryInProgress = false;
+let activeBootstrapRetryCleanup: ((shouldNotify?: boolean) => void) | undefined;
 let storageRepairInProgress = false;
 let storageRepairCompleted = false;
 let storageEmergencyModeEnabled = false;
@@ -90,10 +93,13 @@ let bootstrapStateVersion = 0;
 const NATIVE_STORAGE_BOOTSTRAP_TIMEOUT_MS = 65_000;
 const NATIVE_STORAGE_BOOTSTRAP_TIMEOUT_MESSAGE =
   'Native storage bootstrap timed out after 65 seconds';
-// Bounded lease durations for user-initiated storage repair on iOS:
+// Bounded lease durations for user-initiated storage recovery on iOS:
 // repair/emergency runs legacy AsyncStorage scan/commit plus full storage
-// bootstrap (65s timeout) and Jotai hydration; close/restart only restarts.
+// bootstrap (65s timeout) and Jotai hydration; in-process bootstrap retry
+// runs the 65s bootstrap timeout plus margin for App evaluation/mount;
+// close/restart only restarts. All share the native 90s per-generation cap.
 const STORAGE_REPAIR_OPERATION_MAX_DURATION_MS = 90_000;
+const STORAGE_BOOTSTRAP_RETRY_OPERATION_MAX_DURATION_MS = 75_000;
 const STORAGE_REPAIR_RESTART_OPERATION_MAX_DURATION_MS = 15_000;
 
 function notifySubscribers() {
@@ -284,7 +290,7 @@ function writeBootstrapError(
  * first: every synchronous read is masked until it is, so a cache read placed
  * above it silently finds nothing (OK-61505).
  */
-function startBootstrap(force = false) {
+function startBootstrap(force = false, onBeforeNotify?: () => void) {
   if (!force && bootstrapPromise) {
     return bootstrapPromise;
   }
@@ -410,6 +416,7 @@ function startBootstrap(force = false) {
       hideNativeStorageBootstrapSplash();
     })
     .finally(() => {
+      onBeforeNotify?.();
       if (generation === bootstrapGeneration) {
         notifySubscribers();
       }
@@ -430,17 +437,65 @@ async function clearPendingTravelModeLaunchEpochForRecoveryBestEffort() {
   }
 }
 
-async function retryBootstrapAfterFailure() {
-  const didClearPendingTravelModeLaunchEpoch =
-    await clearPendingTravelModeLaunchEpochForRecoveryBestEffort();
-  if (didClearPendingTravelModeLaunchEpoch) {
-    return restartAfterBootstrapFailure({
-      failureStage: bootstrapFailureStage ?? 'storage',
-      reason: 'storage.bootstrap.retry.travel-mode-pending-epoch-cleared',
-      travelModeRecoveryCompleted: true,
-    });
+async function retryBootstrapAfterFailure(
+  beginInProcessRetryOperation?: () => (() => void) | undefined,
+) {
+  if (bootstrapRetryPromise) {
+    return bootstrapRetryPromise;
   }
-  return startBootstrap(true);
+  if (storageRepairPromise || recoveryRestartPromise) {
+    return storageRepairPromise ?? recoveryRestartPromise;
+  }
+  const nextPromise = (async () => {
+    const didClearPendingTravelModeLaunchEpoch =
+      await clearPendingTravelModeLaunchEpochForRecoveryBestEffort();
+    if (didClearPendingTravelModeLaunchEpoch) {
+      return restartAfterBootstrapFailure({
+        failureStage: bootstrapFailureStage ?? 'storage',
+        reason: 'storage.bootstrap.retry.travel-mode-pending-epoch-cleared',
+        travelModeRecoveryCompleted: true,
+      });
+    }
+    if (
+      storageRepairPromise ||
+      recoveryRestartPromise ||
+      AppComponent ||
+      !bootstrapError ||
+      getRequestedNativeStorageRecovery()
+    ) {
+      return undefined;
+    }
+    const endOperation = beginInProcessRetryOperation?.();
+    let finalized = false;
+    const finalizeRetry = (shouldNotify = false) => {
+      if (finalized) return;
+      finalized = true;
+      if (activeBootstrapRetryCleanup === finalizeRetry) {
+        activeBootstrapRetryCleanup = undefined;
+      }
+      if (bootstrapRetryPromise === nextPromise) {
+        bootstrapRetryPromise = undefined;
+      }
+      bootstrapRetryInProgress = false;
+      endOperation?.();
+      if (shouldNotify) {
+        notifySubscribers();
+      }
+    };
+    activeBootstrapRetryCleanup = finalizeRetry;
+    bootstrapRetryInProgress = true;
+    try {
+      return await startBootstrap(true, () => finalizeRetry(false));
+    } finally {
+      finalizeRetry(true);
+    }
+  })().finally(() => {
+    if (bootstrapRetryPromise === nextPromise) {
+      bootstrapRetryPromise = undefined;
+    }
+  });
+  bootstrapRetryPromise = nextPromise;
+  return bootstrapRetryPromise;
 }
 
 function restartAfterBootstrapFailure({
@@ -454,6 +509,10 @@ function restartAfterBootstrapFailure({
 }) {
   if (recoveryRestartPromise) {
     return recoveryRestartPromise;
+  }
+  if (activeBootstrapRetryCleanup) {
+    bootstrapGeneration += 1;
+    activeBootstrapRetryCleanup(true);
   }
   const nextPromise = (async () => {
     if (!travelModeRecoveryCompleted) {
@@ -502,6 +561,7 @@ function startStorageRepair(
   }
   // Invalidate the old reconciliation loop before touching the storage owner.
   bootstrapGeneration += 1;
+  activeBootstrapRetryCleanup?.();
   storageRepairInProgress = true;
   if (action !== 'close') storageRepairCompleted = false;
   storageRepairCanReset = false;
@@ -809,10 +869,13 @@ export function NativeStorageBootstrapRoot(props: Record<string, unknown>) {
   const showInteractiveRecoveryUI = Boolean(
     showError && (ErrorScreenComponent || errorScreenLoadFailed),
   );
+  const keepInteractiveRecoveryHookAlive = Boolean(
+    showInteractiveRecoveryUI || bootstrapRetryInProgress,
+  );
   const handleInteractiveRecoveryLayout = useIOSBootRecoveryMainUILayout({
     source: 'NativeStorageBootstrapErrorScreen',
-    enabled: showInteractiveRecoveryUI,
-    canReport: !storageRepairInProgress,
+    enabled: keepInteractiveRecoveryHookAlive,
+    canReport: !storageRepairInProgress && !bootstrapRetryInProgress,
     operationControllerRef,
   });
   const handleStartStorageRepair = useCallback<
@@ -828,6 +891,17 @@ export function NativeStorageBootstrapRoot(props: Record<string, unknown>) {
         });
     return startStorageRepair(target, action, force, endOperation);
   }, []);
+  const handleRetryBootstrapAfterFailure = useCallback<
+    INativeStorageBootstrapErrorScreenProps['retryBootstrapAfterFailure']
+  >(
+    () =>
+      retryBootstrapAfterFailure(() =>
+        operationControllerRef.current?.beginInteractiveOperation({
+          maxDurationMs: STORAGE_BOOTSTRAP_RETRY_OPERATION_MAX_DURATION_MS,
+        }),
+      ),
+    [],
+  );
   useEffect(() => {
     if (showError && !ErrorScreenComponent && !errorScreenLoadFailed) {
       void loadErrorScreen();
@@ -852,7 +926,7 @@ export function NativeStorageBootstrapRoot(props: Record<string, unknown>) {
           storageRepairSummary={storageRepairSummary}
           hasAppComponent={Boolean(AppComponent)}
           startStorageRepair={handleStartStorageRepair}
-          retryBootstrapAfterFailure={retryBootstrapAfterFailure}
+          retryBootstrapAfterFailure={handleRetryBootstrapAfterFailure}
           restartAfterBootstrapFailure={restartAfterBootstrapFailure}
           releaseStorageRecoveryTestFault={releaseStorageRecoveryTestFault}
           onBack={returnFromStorageRecovery}

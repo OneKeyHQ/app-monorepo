@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import * as actualVisibilityContext from '@onekeyhq/shared/src/modules/BootRecovery/iosBootRecoveryVisibilityContext';
 import { useIOSBootRecoveryMainUIVisibility } from '@onekeyhq/shared/src/modules/BootRecovery/iosBootRecoveryVisibilityContext';
 import { useIOSBootRecoveryMainUILayout } from '@onekeyhq/shared/src/modules/BootRecovery/useIOSBootRecoveryMainUILayout';
 import {
@@ -116,6 +117,14 @@ const mockCallNativeStorage = jest.fn<Promise<unknown>, [unknown]>(
   async () => undefined,
 );
 const mockAppRestart = jest.fn<Promise<void>, [unknown]>(async () => undefined);
+const mockClearPendingTravelModeLaunchEpochForRecovery = jest.fn<
+  Promise<boolean>,
+  []
+>(async () => false);
+const mockBootstrapNativeStorage = jest.fn<
+  Promise<void>,
+  [{ force?: boolean }]
+>(async () => undefined);
 
 jest.mock('@onekeyhq/shared/src/modules3rdParty/appRestart', () => ({
   appRestart: (options: unknown) => mockAppRestart(options),
@@ -131,7 +140,8 @@ jest.mock('@onekeyhq/shared/src/travelMode', () => ({
 }));
 
 jest.mock('@onekeyhq/shared/src/travelMode/nativeLaunchEpoch', () => ({
-  clearPendingTravelModeLaunchEpochForRecovery: jest.fn(async () => false),
+  clearPendingTravelModeLaunchEpochForRecovery: () =>
+    mockClearPendingTravelModeLaunchEpochForRecovery(),
 }));
 
 jest.mock(
@@ -158,7 +168,8 @@ jest.mock('./jotaiMainHydrationGate', () => ({
 }));
 
 jest.mock('./bootstrapNativeStorage', () => ({
-  bootstrapNativeStorage: jest.fn(async () => undefined),
+  bootstrapNativeStorage: (options: { force?: boolean }) =>
+    mockBootstrapNativeStorage(options),
   hydrateColdStartSnapshotAfterRuntimeLaunch: jest.fn(),
 }));
 
@@ -257,10 +268,20 @@ jest.mock('../../App', () => ({
   default: () => <MockRetainedApp />,
 }));
 
+let latestErrorScreenRetry: (() => Promise<void>) | undefined;
+let latestErrorScreenRestart:
+  | ((options: {
+      failureStage: 'app' | 'jotai' | 'runtime-launch' | 'storage';
+      reason: string;
+    }) => Promise<void>)
+  | undefined;
+
 function MockErrorScreen({
   onBack,
   storageRepairInProgress,
   startStorageRepair,
+  retryBootstrapAfterFailure,
+  restartAfterBootstrapFailure,
 }: {
   onBack?: () => void;
   storageRepairInProgress?: boolean;
@@ -274,7 +295,14 @@ function MockErrorScreen({
       | 'restart'
       | 'emergency',
   ) => Promise<void>;
+  retryBootstrapAfterFailure?: () => Promise<void>;
+  restartAfterBootstrapFailure?: (options: {
+    failureStage: 'app' | 'jotai' | 'runtime-launch' | 'storage';
+    reason: string;
+  }) => Promise<void>;
 }) {
+  latestErrorScreenRetry = retryBootstrapAfterFailure;
+  latestErrorScreenRestart = restartAfterBootstrapFailure;
   const visible = useIOSBootRecoveryMainUIVisibility();
   return (
     <div
@@ -282,6 +310,13 @@ function MockErrorScreen({
       data-visible={String(visible)}
       data-repair-in-progress={String(Boolean(storageRepairInProgress))}
     >
+      <button
+        data-testid="recovery-error-screen-retry-bootstrap"
+        onClick={() => void retryBootstrapAfterFailure?.()}
+        type="button"
+      >
+        Retry Bootstrap
+      </button>
       <button
         data-testid="recovery-error-screen-start-repair"
         onClick={() => void startStorageRepair?.('appStorage')}
@@ -328,19 +363,48 @@ async function flushMicrotasks(turns = 8) {
   });
 }
 
+const actualReact = jest.requireActual<typeof import('react')>('react');
+const actualJsxRuntime =
+  jest.requireActual<typeof import('react/jsx-runtime')>('react/jsx-runtime');
+
+function loadFreshNativeStorageBootstrapRoot() {
+  let RootComponent!: typeof NativeStorageBootstrapRoot;
+  jest.isolateModules(() => {
+    jest.doMock('react', () => actualReact);
+    jest.doMock('react/jsx-runtime', () => actualJsxRuntime);
+    jest.doMock(
+      '@onekeyhq/shared/src/modules/BootRecovery/iosBootRecoveryVisibilityContext',
+      () => actualVisibilityContext,
+    );
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    RootComponent = (
+      require('./NativeStorageBootstrapRoot') as typeof import('./NativeStorageBootstrapRoot')
+    ).NativeStorageBootstrapRoot;
+  });
+  return RootComponent;
+}
+
 describe('NativeStorageBootstrapRoot iOS boot recovery visibility', () => {
   beforeEach(() => {
     mockInteractiveOperationAvailable = false;
+    latestErrorScreenRetry = undefined;
+    latestErrorScreenRestart = undefined;
     mockGetRuntimeGeneration.mockReset();
     mockGetRuntimeGeneration.mockResolvedValue(42);
-    mockReportMainUIReady.mockClear();
-    mockRevokeMainUIReady.mockClear();
-    mockBeginInteractiveOperation.mockClear();
+    mockReportMainUIReady.mockReset();
+    mockReportMainUIReady.mockResolvedValue(undefined);
+    mockRevokeMainUIReady.mockReset();
+    mockRevokeMainUIReady.mockResolvedValue(undefined);
+    mockBeginInteractiveOperation.mockReset();
     mockBeginInteractiveOperation.mockResolvedValue(true);
-    mockEndInteractiveOperation.mockClear();
+    mockEndInteractiveOperation.mockReset();
     mockEndInteractiveOperation.mockResolvedValue(true);
     mockCallNativeStorage.mockReset();
     mockAppRestart.mockReset();
+    mockClearPendingTravelModeLaunchEpochForRecovery.mockReset();
+    mockClearPendingTravelModeLaunchEpochForRecovery.mockResolvedValue(false);
+    mockBootstrapNativeStorage.mockReset();
+    mockBootstrapNativeStorage.mockResolvedValue(undefined);
     mockErrorScreenModuleGetter = () => ({
       NativeStorageBootstrapErrorScreen: MockErrorScreen,
     });
@@ -654,6 +718,404 @@ describe('NativeStorageBootstrapRoot iOS boot recovery visibility', () => {
       screen
         .getByTestId('recovery-error-screen')
         .getAttribute('data-repair-in-progress'),
+    ).toBe('true');
+  });
+
+  it('leases in-process bootstrap retry while bootstrapError clears, blocks duplicates, restores token on failure, and ends lease on success', async () => {
+    mockInteractiveOperationAvailable = true;
+    const callOrder: string[] = [];
+    mockEndInteractiveOperation.mockImplementation(async () => {
+      callOrder.push('endInteractiveOperation');
+      return true;
+    });
+    mockReportMainUIReady.mockImplementation(async (source) => {
+      callOrder.push(`reportMainUIReady:${source}`);
+    });
+
+    let rejectRetry1!: (error: Error) => void;
+    let resolveRetry2!: () => void;
+    mockBootstrapNativeStorage
+      .mockRejectedValueOnce(new Error('Initial storage bootstrap failed'))
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectRetry1 = reject;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveRetry2 = resolve;
+          }),
+      );
+
+    let resolveEpochCheck1!: (cleared: boolean) => void;
+    mockClearPendingTravelModeLaunchEpochForRecovery
+      .mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            resolveEpochCheck1 = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(false);
+
+    const FreshRoot = loadFreshNativeStorageBootstrapRoot();
+    render(<FreshRoot />);
+    await flushMicrotasks();
+
+    // Error screen mounts and lays out -> reports token #1 (before healthy).
+    expect(screen.getByTestId('recovery-error-screen')).toBeTruthy();
+    act(() => {
+      fireEvent.click(
+        screen.getByTestId('storage-recovery-interactive-trigger-layout'),
+      );
+    });
+    expect(mockReportMainUIReady).toHaveBeenCalledTimes(1);
+    const token1 = mockReportMainUIReady.mock.calls[0][3];
+    callOrder.length = 0;
+
+    // Double-tapping Retry while Travel Mode epoch check is pending deduplicates.
+    act(() => {
+      fireEvent.click(
+        screen.getByTestId('recovery-error-screen-retry-bootstrap'),
+      );
+      fireEvent.click(
+        screen.getByTestId('recovery-error-screen-retry-bootstrap'),
+      );
+    });
+    expect(
+      mockClearPendingTravelModeLaunchEpochForRecovery,
+    ).toHaveBeenCalledTimes(1);
+    expect(mockBeginInteractiveOperation).not.toHaveBeenCalled();
+
+    // Epoch check resolves false -> starts bounded 75s in-process retry lease and clears bootstrapError.
+    await act(async () => {
+      resolveEpochCheck1(false);
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    });
+    expect(screen.getByTestId('native-storage-bootstrap-waiting')).toBeTruthy();
+    expect(screen.queryByTestId('recovery-error-screen')).toBeNull();
+    expect(mockBeginInteractiveOperation).toHaveBeenCalledTimes(1);
+    expect(mockBeginInteractiveOperation).toHaveBeenCalledWith(
+      42,
+      'NativeStorageBootstrapErrorScreen',
+      token1,
+      expect.stringMatching(/^NativeStorageBootstrapErrorScreen#op/),
+      75_000,
+    );
+    const opToken1 = mockBeginInteractiveOperation.mock.calls[0][3];
+    // Atomic handoff: no racing revokeMainUIReady, and hook stayed enabled so lease stays active!
+    expect(mockRevokeMainUIReady).not.toHaveBeenCalled();
+    expect(mockEndInteractiveOperation).not.toHaveBeenCalled();
+    expect(mockReportMainUIReady).toHaveBeenCalledTimes(1);
+
+    // Stale/duplicate retry call while deferred bootstrap is loading is ignored.
+    await act(async () => {
+      void latestErrorScreenRetry?.();
+      for (let i = 0; i < 4; i += 1) await Promise.resolve();
+    });
+    expect(mockBeginInteractiveOperation).toHaveBeenCalledTimes(1);
+    expect(mockBootstrapNativeStorage).toHaveBeenCalledTimes(2);
+
+    // Retry #1 fails -> ends lease strictly BEFORE restoring fresh error-screen token #2.
+    await act(async () => {
+      rejectRetry1(new Error('Retry storage bootstrap failed'));
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    });
+    expect(screen.getByTestId('recovery-error-screen')).toBeTruthy();
+    expect(mockEndInteractiveOperation).toHaveBeenCalledTimes(1);
+    expect(mockEndInteractiveOperation).toHaveBeenCalledWith(42, opToken1);
+    expect(mockReportMainUIReady).toHaveBeenCalledTimes(2);
+    const token2 = mockReportMainUIReady.mock.calls[1][3];
+    expect(token2).not.toBe(token1);
+    expect(callOrder).toEqual([
+      'endInteractiveOperation',
+      'reportMainUIReady:NativeStorageBootstrapErrorScreen',
+    ]);
+
+    // Retry #2 hands off token #2 into bounded 75s lease and keeps it active while loading.
+    callOrder.length = 0;
+    await act(async () => {
+      fireEvent.click(
+        screen.getByTestId('recovery-error-screen-retry-bootstrap'),
+      );
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    });
+    expect(screen.getByTestId('native-storage-bootstrap-waiting')).toBeTruthy();
+    expect(mockBeginInteractiveOperation).toHaveBeenCalledTimes(2);
+    expect(mockBeginInteractiveOperation).toHaveBeenLastCalledWith(
+      42,
+      'NativeStorageBootstrapErrorScreen',
+      token2,
+      expect.stringMatching(/^NativeStorageBootstrapErrorScreen#op/),
+      75_000,
+    );
+    const opToken2 = mockBeginInteractiveOperation.mock.calls[1][3];
+    expect(mockEndInteractiveOperation).toHaveBeenCalledTimes(1);
+
+    // Retry #2 succeeds -> ends lease, mounts App, does NOT re-report error screen readiness.
+    await act(async () => {
+      resolveRetry2();
+      for (let i = 0; i < 12; i += 1) await Promise.resolve();
+    });
+    expect(mockEndInteractiveOperation).toHaveBeenCalledTimes(2);
+    expect(mockEndInteractiveOperation).toHaveBeenLastCalledWith(42, opToken2);
+    expect(callOrder).toEqual(['endInteractiveOperation']);
+    expect(mockReportMainUIReady).toHaveBeenCalledTimes(2);
+
+    const retainedSurface = screen.getByTestId('retained-app-surface');
+    expect(retainedSurface.getAttribute('data-visible')).toBe('true');
+    act(() => {
+      fireEvent.click(retainedSurface);
+    });
+    expect(mockReportMainUIReady).toHaveBeenCalledTimes(3);
+    expect(mockReportMainUIReady.mock.calls[2][0]).toBe('RetainedAppMainUI');
+  });
+
+  it('refuses retry lease before layout, and ends active retry lease on unmount or restart without double-ending', async () => {
+    mockInteractiveOperationAvailable = true;
+
+    let rejectRetryNoLayout!: (error: Error) => void;
+    let resolveRetryUnmount!: () => void;
+    mockBootstrapNativeStorage
+      .mockRejectedValueOnce(new Error('Initial storage bootstrap failed'))
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectRetryNoLayout = reject;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveRetryUnmount = resolve;
+          }),
+      );
+
+    const FreshRoot1 = loadFreshNativeStorageBootstrapRoot();
+    const { unmount } = render(<FreshRoot1 />);
+    await flushMicrotasks();
+
+    // 1. Before layout (no active readiness token): Retry must NOT grant a lease.
+    await act(async () => {
+      fireEvent.click(
+        screen.getByTestId('recovery-error-screen-retry-bootstrap'),
+      );
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    });
+    expect(screen.getByTestId('native-storage-bootstrap-waiting')).toBeTruthy();
+    expect(mockBeginInteractiveOperation).not.toHaveBeenCalled();
+
+    await act(async () => {
+      rejectRetryNoLayout(new Error('Still failing'));
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    });
+    // Still no layout -> still must not report readiness.
+    expect(mockReportMainUIReady).not.toHaveBeenCalled();
+
+    // 2. Layout fires -> token reported -> Retry acquires lease -> unmount ends lease immediately.
+    act(() => {
+      fireEvent.click(
+        screen.getByTestId('storage-recovery-interactive-trigger-layout'),
+      );
+    });
+    expect(mockReportMainUIReady).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByTestId('recovery-error-screen-retry-bootstrap'),
+      );
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    });
+    expect(mockBeginInteractiveOperation).toHaveBeenCalledTimes(1);
+    const unmountOpToken = mockBeginInteractiveOperation.mock.calls[0][3];
+    expect(mockEndInteractiveOperation).not.toHaveBeenCalled();
+
+    unmount();
+    expect(mockEndInteractiveOperation).toHaveBeenCalledTimes(1);
+    expect(mockEndInteractiveOperation).toHaveBeenCalledWith(
+      42,
+      unmountOpToken,
+    );
+
+    // Late settlement after unmount does not double-end or re-report.
+    await act(async () => {
+      resolveRetryUnmount();
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    });
+    expect(mockEndInteractiveOperation).toHaveBeenCalledTimes(1);
+    expect(mockReportMainUIReady).toHaveBeenCalledTimes(1);
+
+    // 3. Independent restart while an in-process retry is loading ends the lease immediately
+    //    and supersedes the stale bootstrap promise.
+    let resolveSupersededRetry!: () => void;
+    mockBootstrapNativeStorage
+      .mockRejectedValueOnce(new Error('Initial storage bootstrap failed 2'))
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveSupersededRetry = resolve;
+          }),
+      );
+
+    const FreshRoot2 = loadFreshNativeStorageBootstrapRoot();
+    render(<FreshRoot2 />);
+    await flushMicrotasks();
+
+    act(() => {
+      fireEvent.click(
+        screen.getByTestId('storage-recovery-interactive-trigger-layout'),
+      );
+    });
+    await act(async () => {
+      fireEvent.click(
+        screen.getByTestId('recovery-error-screen-retry-bootstrap'),
+      );
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    });
+    expect(mockBeginInteractiveOperation).toHaveBeenCalledTimes(2);
+    const restartOpToken = mockBeginInteractiveOperation.mock.calls[1][3];
+    expect(mockEndInteractiveOperation).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      void latestErrorScreenRestart?.({
+        failureStage: 'storage',
+        reason: 'storage.bootstrap.restart',
+      });
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    });
+    expect(mockEndInteractiveOperation).toHaveBeenCalledTimes(2);
+    expect(mockEndInteractiveOperation).toHaveBeenLastCalledWith(
+      42,
+      restartOpToken,
+    );
+    expect(mockAppRestart).toHaveBeenCalledWith({
+      mode: 'all',
+      reason: 'storage.bootstrap.restart',
+    });
+
+    // Superseded bootstrap resolving later must not mount App or double-end lease.
+    await act(async () => {
+      resolveSupersededRetry();
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    });
+    expect(screen.queryByTestId('retained-app-surface')).toBeNull();
+    expect(mockEndInteractiveOperation).toHaveBeenCalledTimes(2);
+  });
+
+  it('preserves Travel Mode pending-epoch restart on Retry without granting an in-process retry lease', async () => {
+    mockInteractiveOperationAvailable = true;
+    mockBootstrapNativeStorage.mockRejectedValueOnce(
+      new Error('Initial storage bootstrap failed'),
+    );
+    mockClearPendingTravelModeLaunchEpochForRecovery.mockResolvedValueOnce(
+      true,
+    );
+
+    const FreshRoot = loadFreshNativeStorageBootstrapRoot();
+    render(<FreshRoot />);
+    await flushMicrotasks();
+
+    act(() => {
+      fireEvent.click(
+        screen.getByTestId('storage-recovery-interactive-trigger-layout'),
+      );
+    });
+    expect(mockReportMainUIReady).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByTestId('recovery-error-screen-retry-bootstrap'),
+      );
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    });
+
+    expect(
+      mockClearPendingTravelModeLaunchEpochForRecovery,
+    ).toHaveBeenCalledTimes(1);
+    expect(mockAppRestart).toHaveBeenCalledWith({
+      mode: 'all',
+      reason: 'storage.bootstrap.retry.travel-mode-pending-epoch-cleared',
+    });
+    expect(mockBeginInteractiveOperation).not.toHaveBeenCalled();
+    expect(mockEndInteractiveOperation).not.toHaveBeenCalled();
+    expect(mockBootstrapNativeStorage).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('recovery-error-screen')).toBeTruthy();
+  });
+
+  it('falls back cleanly on older iOS native without interactive operation bridge: revokes during retry loading and restores fresh token on failure or mounts App on success', async () => {
+    mockInteractiveOperationAvailable = false;
+
+    let rejectRetry1!: (error: Error) => void;
+    let resolveRetry2!: () => void;
+    mockBootstrapNativeStorage
+      .mockRejectedValueOnce(new Error('Initial storage bootstrap failed'))
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectRetry1 = reject;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveRetry2 = resolve;
+          }),
+      );
+
+    const FreshRoot = loadFreshNativeStorageBootstrapRoot();
+    render(<FreshRoot />);
+    await flushMicrotasks();
+
+    act(() => {
+      fireEvent.click(
+        screen.getByTestId('storage-recovery-interactive-trigger-layout'),
+      );
+    });
+    expect(mockReportMainUIReady).toHaveBeenCalledTimes(1);
+    const token1 = mockReportMainUIReady.mock.calls[0][3];
+
+    // Retry #1 on older native: no interactive lease bridge -> revokes token #1 while loading.
+    await act(async () => {
+      fireEvent.click(
+        screen.getByTestId('recovery-error-screen-retry-bootstrap'),
+      );
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    });
+    expect(screen.getByTestId('native-storage-bootstrap-waiting')).toBeTruthy();
+    expect(mockBeginInteractiveOperation).not.toHaveBeenCalled();
+    expect(mockRevokeMainUIReady).toHaveBeenCalledTimes(1);
+    expect(mockRevokeMainUIReady).toHaveBeenCalledWith(42, token1);
+
+    // Retry #1 fails -> restores fresh token #2 without needing a new onLayout.
+    await act(async () => {
+      rejectRetry1(new Error('Retry failed'));
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    });
+    expect(screen.getByTestId('recovery-error-screen')).toBeTruthy();
+    expect(mockReportMainUIReady).toHaveBeenCalledTimes(2);
+    const token2 = mockReportMainUIReady.mock.calls[1][3];
+    expect(token2).not.toBe(token1);
+
+    // Retry #2 revokes token #2 while loading, then succeeds -> mounts App without re-reporting error screen.
+    await act(async () => {
+      fireEvent.click(
+        screen.getByTestId('recovery-error-screen-retry-bootstrap'),
+      );
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    });
+    expect(mockRevokeMainUIReady).toHaveBeenCalledTimes(2);
+    expect(mockRevokeMainUIReady).toHaveBeenLastCalledWith(42, token2);
+
+    await act(async () => {
+      resolveRetry2();
+      for (let i = 0; i < 12; i += 1) await Promise.resolve();
+    });
+    expect(mockBeginInteractiveOperation).not.toHaveBeenCalled();
+    expect(mockEndInteractiveOperation).not.toHaveBeenCalled();
+    expect(mockReportMainUIReady).toHaveBeenCalledTimes(2);
+    expect(
+      screen.getByTestId('retained-app-surface').getAttribute('data-visible'),
     ).toBe('true');
   });
 });
