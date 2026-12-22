@@ -3,6 +3,7 @@ import { createContext, memo, useContext, useEffect, useMemo } from 'react';
 
 import { IconButton } from '../../actions/IconButton';
 import { GlassButtonCapsule } from '../../content/GlassButtonCapsule';
+import { isLiquidGlassAvailable } from '../../content/GlassView';
 import { RichSizeableText } from '../../content/RichSizeableText';
 import { useSettingConfig } from '../../hocs/Provider/hooks/useProviderValue';
 import { Heading, Icon, SizableText, Stack } from '../../primitives';
@@ -13,6 +14,10 @@ import type { IHyperlinkTextProps } from '../../hocs/Provider/types';
 import type { ColorTokens, ISizableTextProps } from '../../primitives';
 
 const closeButtonIconProps = { color: '$iconSubdued' } as const;
+
+// The close button in its liquid-glass capsule (iOS 26+): the small icon
+// button, the capsule's 4pt inset and its rim. Taller than a one-line title.
+const GLASS_CLOSE_BUTTON_HEIGHT = 38;
 
 export const DialogHeaderContext = createContext<IDialogHeaderContextType>(
   {} as IDialogHeaderContextType,
@@ -144,6 +149,27 @@ export function DialogHeaderCloseButton({
   );
 }
 
+// The description runs under the close button (mr -44), so a title row
+// shorter than the button lets the button sit on the description's first
+// line. With the taller glass button the title row takes the button's
+// height, centered on it.
+function DialogHeaderTitle({
+  title,
+  matchCloseButton,
+}: {
+  title: string;
+  matchCloseButton: boolean;
+}) {
+  if (!matchCloseButton || !isLiquidGlassAvailable()) {
+    return <DialogTitle>{title}</DialogTitle>;
+  }
+  return (
+    <Stack minHeight={GLASS_CLOSE_BUTTON_HEIGHT} justifyContent="center">
+      <DialogTitle>{title}</DialogTitle>
+    </Stack>
+  );
+}
+
 function BasicDialogHeader({
   onClose,
   trackID,
@@ -172,7 +198,13 @@ function BasicDialogHeader({
           {/* title and description */}
           {title || description ? (
             <>
-              {title ? <DialogTitle>{title}</DialogTitle> : null}
+              {title ? (
+                <DialogHeaderTitle
+                  title={title}
+                  // With an icon on top, the button sits beside the icon.
+                  matchCloseButton={showExitButton && !icon && !renderIcon}
+                />
+              ) : null}
               {description ? (
                 <DialogDescription mr={-44}>{description}</DialogDescription>
               ) : null}

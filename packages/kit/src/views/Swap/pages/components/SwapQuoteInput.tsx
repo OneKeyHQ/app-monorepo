@@ -89,20 +89,20 @@ const SwapQuoteInput = ({
         inputLoading={isQuotePresentationLoading}
         selectTokenLoading={selectLoading}
         onAmountChange={(value) => {
-          if (
-            validateAmountInput(
-              value,
-              getSwapDisplayDecimals(
-                fromToken?.decimals,
-                fromToken?.balanceMultiplier,
-              ),
-            )
-          ) {
+          const valid = validateAmountInput(
+            value,
+            getSwapDisplayDecimals(
+              fromToken?.decimals,
+              fromToken?.balanceMultiplier,
+            ),
+          );
+          if (valid) {
             setSwapUserInputAmount(ESwapDirectionType.FROM, {
               value,
               isInput: true,
             });
           }
+          return valid;
         }}
         onSelectPercentageStage={onSelectPercentageStage}
         amountValue={fromInputAmount.value}

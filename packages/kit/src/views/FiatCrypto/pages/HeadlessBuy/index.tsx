@@ -41,16 +41,17 @@ import {
   glassBarItem,
   usePreventRemove,
 } from '@onekeyhq/components';
+import type { IAutoSizeExternalInput } from '@onekeyhq/components/src/forms/AutoSizeInput/AutoSizeInput.types';
+import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { AutoSizeAmountInput } from '@onekeyhq/kit/src/components/AmountInput/AutoSizeAmountInput';
 import {
   AmountKeypad,
   AmountKeypadPanel,
   AmountKeypadShortcut,
   AmountRejectShake,
-  parseAmountText,
   useAmountKeypadFit,
 } from '@onekeyhq/kit/src/components/AmountKeypad';
-import { useAmountEditor } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
@@ -67,8 +68,6 @@ import {
   MOTION_PRESS_MS,
 } from '@onekeyhq/kit/src/utils/motionTokens';
 import { validateAmountInput } from '@onekeyhq/kit/src/utils/validateAmountInput';
-import { SendAutoSizeAmountInput } from '@onekeyhq/kit/src/views/Send/components/SendAutoSizeAmountInput';
-import type { IAutoSizeExternalInput } from '@onekeyhq/kit/src/views/Send/components/SendAutoSizeAmountInput/AutoSizeInput.types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IOnramperLogContext } from '@onekeyhq/shared/src/logger/scopes/fiatCrypto/scenes/onramper';
@@ -195,10 +194,9 @@ function HeadlessBuyPage() {
 
   const handleAmountChange = useCallback((value: string) => {
     // USD input → 2 decimal places.
-    if (!validateAmountInput(value, 2)) {
-      return;
-    }
+    if (!validateAmountInput(value, 2)) return false;
     setAmountText(value);
+    return true;
   }, []);
 
   // Bumped to shake the amount when it refuses a key or a paste
@@ -211,22 +209,18 @@ function HeadlessBuyPage() {
   amountTextRef.current = amountText;
   const handleAmountExternalInput = useCallback(
     (input: IAutoSizeExternalInput) => {
-      if (input.type === 'key') {
-        const result = amountEditor.applyKey(amountTextRef.current, input.key, {
-          maxDecimals: 2,
-        });
-        if (result.status === 'rejected') handleAmountReject();
-        if (result.status === 'accepted') handleAmountChange(result.value);
-        return;
-      }
-      const pasted = parseAmountText(input.text, { maxDecimals: 2 });
-      if (pasted === undefined) {
-        Haptics.warning();
+      const options = { maxDecimals: 2, accept: handleAmountChange };
+      const result =
+        input.type === 'paste'
+          ? amountEditor.applyPaste(amountTextRef.current, input.text, {
+              ...options,
+              trimExcessZeros: true,
+            })
+          : amountEditor.applyKey(amountTextRef.current, input.key, options);
+      if (result.status === 'rejected') {
+        if (input.type === 'paste') Haptics.warning();
         handleAmountReject();
-        return;
       }
-      amountEditor.reset();
-      handleAmountChange(pasted);
     },
     [amountEditor, handleAmountChange, handleAmountReject],
   );
@@ -1041,7 +1035,7 @@ function HeadlessBuyPage() {
               <Animated.View style={amountPressStyle}>
                 {/* Refusals shake the amount */}
                 <AmountRejectShake trigger={amountRejectTick}>
-                  <SendAutoSizeAmountInput
+                  <AutoSizeAmountInput
                     value={amountText}
                     onChange={handleAmountChange}
                     justifyContent="center"

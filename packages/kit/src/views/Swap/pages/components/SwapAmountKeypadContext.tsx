@@ -48,6 +48,8 @@ export function createSwapAmountKeypadStore() {
   let state = EMPTY_STATE;
   const listeners = new Set<() => void>();
   let raised = false;
+  const dismissKeyboard = () => Keyboard.dismiss();
+  let dismiss = dismissKeyboard;
   let payCardTouchStamp: number | undefined;
   let actionMeasurer: (() => void) | undefined;
   return {
@@ -66,7 +68,8 @@ export function createSwapAmountKeypadStore() {
         listeners.delete(listener);
       };
     },
-    setRaised: (value: boolean) => {
+    setRaised: (value: boolean, blur = dismissKeyboard) => {
+      dismiss = blur;
       raised = value;
     },
     // While the keypad is up, a touch anywhere on the page but the pay card
@@ -80,18 +83,18 @@ export function createSwapAmountKeypadStore() {
     handlePageTouchStart: (event: GestureResponderEvent) => {
       const inPayCard = event.nativeEvent.timestamp === payCardTouchStamp;
       payCardTouchStamp = undefined;
-      if (raised && !inPayCard) Keyboard.dismiss();
+      if (raised && !inPayCard) dismiss();
     },
     // The keypad isn't the system keyboard, which the scroll view's on-drag
     // dismissal puts away
     handleScrollBeginDrag: () => {
-      if (raised) Keyboard.dismiss();
+      if (raised) dismiss();
     },
     // For the slot's copy of the button as it acts: its touch never reaches
     // the page, and on Android nothing else puts the keys away, so what the
     // button opens (the review sheet) would open under them
     lower: () => {
-      if (raised) Keyboard.dismiss();
+      if (raised) dismiss();
     },
     // The button is measured again each time the keypad rises: a page laid
     // out while it wasn't in front can have reported a stale position
