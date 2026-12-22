@@ -1,12 +1,22 @@
 /* eslint-disable onekey/no-raw-error */
-/* cspell:ignore debugid postbuild */
+/* cspell:ignore debugid postbuild pngs */
 require('../../development/env');
 
 const { execFileSync, execSync, spawn, spawnSync } = require('child_process');
 const crypto = require('crypto');
 const path = require('path');
 
+const { stableStringify } = require('fast-safe-stringify');
 const fs = require('fs-extra');
+
+const {
+  optimizeAndroidDrawablePngs,
+} = require('../../development/scripts/ota-android-png-optimize');
+const {
+  compileHbcWithOptionalBaseOptimizationAsync,
+  compileHbcWithOptionalBaseOptimizationSync,
+  loadVerifiedHermesBaseContext,
+} = require('../../development/scripts/ota-hermes-optimize');
 
 const {
   SEGMENTS_INPUT_DIR,
@@ -201,25 +211,27 @@ const ensureZipOutputPath = async () => {
 const nodeExecutablePath = process.execPath;
 console.log(`Node.js executable path: ${nodeExecutablePath}`);
 
-const ignoreFiles = ['.DS_Store'];
-
-const shouldIgnoreFile = (fileName) => {
-  return ignoreFiles.some((pattern) => {
-    return fileName.endsWith(pattern);
-  });
-};
+const rootControlFiles = new Set(['metadata.json', 'dist.zip']);
 
 const generateMetadataJson = async (dirPath, extraMetadata = {}) => {
   const metadata = {};
 
   const traverseDirectory = (currentPath) => {
-    const items = fs.readdirSync(currentPath);
+    const items = fs.readdirSync(currentPath).toSorted();
 
     items.forEach((item) => {
       const itemPath = path.join(currentPath, item);
       const stat = fs.statSync(itemPath);
+      const relativePath = path
+        .relative(dirPath, itemPath)
+        .split(path.sep)
+        .join('/');
 
-      if (stat.isFile() && !shouldIgnoreFile(item)) {
+      if (
+        stat.isFile() &&
+        item !== '.DS_Store' &&
+        !rootControlFiles.has(relativePath)
+      ) {
         try {
           const fileContent = fs.readFileSync(itemPath);
           const hash = crypto
@@ -227,8 +239,6 @@ const generateMetadataJson = async (dirPath, extraMetadata = {}) => {
             .update(fileContent)
             .digest('hex');
 
-          // Use relative path from the base directory as the key
-          const relativePath = path.relative(dirPath, itemPath);
           metadata[relativePath] = hash;
         } catch (error) {
           console.warn(`Failed to hash file ${itemPath}:`, error.message);
@@ -283,9 +293,19 @@ const generateMetadataJson = async (dirPath, extraMetadata = {}) => {
       log('metadata: bundleFormat=three-bundle, requiresCommonBundle=true');
     }
 
+    const sortedMetadata = {};
+    Object.keys(metadata)
+      .toSorted()
+      .forEach((key) => {
+        sortedMetadata[key] = metadata[key];
+      });
+
     // Write metadata.json
     const metadataPath = path.join(dirPath, 'metadata.json');
-    fs.writeFileSync(metadataPath, JSON.stringify(metadata, null, 2));
+    fs.writeFileSync(
+      metadataPath,
+      stableStringify(sortedMetadata, undefined, 2),
+    );
     log(`Generated metadata.json at: ${metadataPath}`);
     log(`Total files processed: ${Object.keys(metadata).length}`);
   } else {
@@ -382,7 +402,7 @@ const generateFileInfo = async (filePath, outputFilePath, appType) => {
     fileInfo.bundleVersion = process.env.BUILD_BUNDLE_VERSION;
   }
 
-  fs.writeFileSync(infoFilePath, JSON.stringify(fileInfo, null, 2));
+  fs.writeFileSync(infoFilePath, stableStringify(fileInfo, undefined, 2));
   log(`Generated info file: ${infoFilePath}`);
   log(`SHA256: ${sha256}`);
   log(`Size: ${size} bytes`);
@@ -676,6 +696,7 @@ const buildBackgroundBundle = async ({
   platform,
   buildOutputAssetPath,
   assetsOutputPath,
+  hermesBaseContext,
 }) => {
   const backgroundBundleJsPath = buildOutputAssetPath('background.bundle.js');
   const backgroundBundleHbcPath = buildOutputAssetPath('background.bundle.hbc');
@@ -697,18 +718,16 @@ const buildBackgroundBundle = async ({
   log(`build ${platform} background bundle done`);
 
   log(`build ${platform} background bundle compress to hbc`);
-  execFileSync(
-    HERMES_COMMAND,
-    [
-      '-O',
-      '-emit-binary',
-      '-output-source-map',
-      `-out=${backgroundBundleHbcPath}`,
-      backgroundBundleJsPath,
-    ],
-    { stdio: 'inherit' },
+  const bgCompile = compileHbcWithOptionalBaseOptimizationSync({
+    hermescPath: HERMES_COMMAND,
+    inputPath: backgroundBundleJsPath,
+    outPath: backgroundBundleHbcPath,
+    logicalKey: 'background.bundle',
+    baseContext: hermesBaseContext,
+  });
+  log(
+    `build ${platform} background bundle compress to hbc done (mode=${bgCompile.mode})`,
   );
-  log(`build ${platform} background bundle compress to hbc done`);
 
   composeSourceMaps({
     packagerMapPath: backgroundBundlePackagerMapPath,
@@ -799,6 +818,7 @@ const buildSegments = async ({
   buildOutputAssetPath,
   inputDir,
   outputSubdir,
+  hermesBaseContext,
 }) => {
   const segmentsInputDir = inputDir || SEGMENTS_INPUT_DIR;
   if (!fs.existsSync(segmentsInputDir)) {
@@ -814,7 +834,8 @@ const buildSegments = async ({
     return;
   }
 
-  const segmentsOutputDir = buildOutputAssetPath(outputSubdir || 'segments');
+  const resolvedOutputSubdir = outputSubdir || 'segments';
+  const segmentsOutputDir = buildOutputAssetPath(resolvedOutputSubdir);
   if (!fs.existsSync(segmentsOutputDir)) {
     fs.mkdirSync(segmentsOutputDir, { recursive: true });
   }
@@ -852,9 +873,12 @@ const buildSegments = async ({
       // Compile to HBC via spawn so concurrent segment compiles actually run
       // in parallel. execSync here would block the event loop and serialize
       // all segments regardless of the CONCURRENCY setting.
-      await runHermescAsync({
-        outPath: segHbcPath,
+      await compileHbcWithOptionalBaseOptimizationAsync({
+        hermescPath: HERMES_COMMAND,
         inputPath: segJsPath,
+        outPath: segHbcPath,
+        logicalKey: `${resolvedOutputSubdir}/${baseName}.seg.hbc`,
+        baseContext: hermesBaseContext,
       });
     }
 
@@ -1075,6 +1099,11 @@ module.exports = {
   runWithConcurrency,
   buildSegments,
   runUnionBuild,
+  // OTA optimization helpers
+  loadVerifiedHermesBaseContext,
+  compileHbcWithOptionalBaseOptimizationSync,
+  compileHbcWithOptionalBaseOptimizationAsync,
+  optimizeAndroidDrawablePngs,
   // entry helpers
   buildWebEmbed,
   // segment paths re-exports for callers that need them without re-requiring
