@@ -742,6 +742,60 @@ describe('useSignatureConfirm', () => {
     },
   );
 
+  describe('Lightning Self-Custody', () => {
+    const sparkNetworkId = 'lightningspark--0';
+    const transfersInfo = (to: string) =>
+      [{ from: '', to, amount: '0' }] as ITransferInfo[];
+    const renderSpark = () =>
+      renderHook(() =>
+        useSignatureConfirm({
+          accountId: 'account-id',
+          networkId: sparkNetworkId,
+        }),
+      );
+
+    it('sends a valid BOLT11 invoice to the confirm page', async () => {
+      const { result } = renderSpark();
+
+      await act(async () => {
+        await result.current.navigationToTxConfirm({
+          transfersInfo: transfersInfo(INVOICE),
+          sameModal: true,
+        });
+      });
+
+      expect(mockPush).toHaveBeenCalledWith(
+        EModalSignatureConfirmRoutes.TxConfirm,
+        expect.objectContaining({ unsignedTxs: [unsignedTx] }),
+      );
+    });
+
+    it.each([LNURL, 'lightning:satoshi@example.com'])(
+      'stops %s before preparing or confirming any transaction',
+      async (to) => {
+        const onFail = jest.fn();
+        const onConfirmationFail = jest.fn();
+        const { result } = renderSpark();
+
+        await act(async () => {
+          await result.current.navigationToTxConfirm({
+            transfersInfo: transfersInfo(to),
+            sameModal: true,
+            onFail,
+            onConfirmationFail,
+          });
+        });
+
+        expect(onFail).toHaveBeenCalledWith(
+          expect.any(InvalidLightningPaymentRequest),
+        );
+        expect(onConfirmationFail).not.toHaveBeenCalled();
+        expect(mockPrepareUnsigned).not.toHaveBeenCalled();
+        expect(mockPush).not.toHaveBeenCalled();
+      },
+    );
+  });
+
   describe('the wallet send on iPhone with the new confirm page', () => {
     beforeEach(() => {
       mockPlatformEnv.isNativeIOS = true;

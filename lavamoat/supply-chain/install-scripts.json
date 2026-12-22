@@ -3,6 +3,17 @@
   "gitDependencies": [],
   "packages": [
     {
+      "resolution": "@breeztech/breez-sdk-spark-react-native@npm:0.26.1",
+      "version": "0.26.1",
+      "scripts": {
+        "postinstall": "./scripts/postinstall.sh"
+      },
+      "implicitNodeGyp": false,
+      "checksum": "10/9d20356925536ebef5ffd871f008d597c31d3b50c3ca6c1637f1880d6551bafaeb101fb586ed5b83342c5ff5dfd32c27f1e03280eee879ef82ddd8caeacafc1a",
+      "allow": false,
+      "reason": "Yarn install hooks stay disabled; prebuilt iOS/Android libraries are fetched on macOS/Linux in development/scripts/postinstall.js so Windows installs never require sh."
+    },
+    {
       "resolution": "@onekeyfe/electron-mac-icloud@npm:1.2.6",
       "version": "1.2.6",
       "scripts": {
@@ -138,6 +149,17 @@
       "checksum": "10/09a089e3d9db118a6d6c4ead90364ae2ce8581a893e4c4c95db135431abf74c1d8d58558c27e557d2d7822bb3c25a114f4ed5cdd8465465d84733416a2c49d87",
       "allow": false,
       "reason": "Platform binaries are installed through locked optional dependencies; skip the fallback npm installer and verify native transforms in CI."
+    },
+    {
+      "resolution": "better-sqlite3@npm:12.11.1",
+      "version": "12.11.1",
+      "scripts": {
+        "install": "prebuild-install || node-gyp rebuild --release"
+      },
+      "implicitNodeGyp": false,
+      "checksum": "10/a516421fda128dd25e36dd9c8c8857e6fd94b27ab7da644af939109bd57540c58bad8ed784ef0fdfe03d094deabed5733c33dabed4f91b57a89543deab9b28d6",
+      "allow": false,
+      "reason": "Optional Node.js storage backend of @breeztech/breez-sdk-spark not used by client runtimes; native addon build stays disabled."
     },
     {
       "resolution": "bigint-buffer@npm:1.1.5",

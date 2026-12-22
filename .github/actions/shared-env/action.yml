@@ -36,6 +36,9 @@ inputs:
   covalent_key:
     required: true
     description: "Covalent API Key"
+  breez_api_key:
+    required: false
+    description: "Breez SDK API Key"
   sentry_token:
     required: true
     description: "Sentry Auth Token"
@@ -326,6 +329,7 @@ runs:
       shell: bash
       env:
         COVALENT_KEY: ${{ inputs.covalent_key }}
+        BREEZ_API_KEY: ${{ inputs.breez_api_key }}
         SENTRY_TOKEN: ${{ inputs.sentry_token }}
         SENTRY_PROJECT: ${{ inputs.sentry_project || '' }}
         TARGET_ENV_FILE: ${{ inputs.env_file_name || '.env' }}
@@ -350,6 +354,7 @@ runs:
           # printf 'ENABLE_ANALYZER=1\n'
           # printf 'ENABLE_ANALYZER_HTML_REPORT=1\n'
           printf 'COVALENT_KEY=%s\n' "${COVALENT_KEY:-}"
+          printf 'BREEZ_API_KEY=%s\n' "${BREEZ_API_KEY:-}"
           printf 'SENTRY_AUTH_TOKEN=%s\n' "${SENTRY_TOKEN:-}"
           printf 'SENTRY_TOKEN=%s\n' "${SENTRY_TOKEN:-}"
           printf 'SENTRY_PROJECT=%s\n' "${SENTRY_PROJECT:-}"

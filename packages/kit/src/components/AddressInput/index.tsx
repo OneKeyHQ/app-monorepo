@@ -738,7 +738,7 @@ export function AddressInput(props: IAddressInputProps) {
   ]);
 
   const getAddressInputPlaceholder = useMemo(() => {
-    if (networkUtils.isLightningNetworkByNetworkId(networkId)) {
+    if (networkUtils.isAnyLightningNetworkByNetworkId(networkId)) {
       return intl.formatMessage({
         id: ETranslations.form_recipient_ln_placeholder,
       });

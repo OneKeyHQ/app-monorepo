@@ -133,7 +133,7 @@ async function enrichAddresses(
 ): Promise<IEnrichedRecentRecipient[]> {
   if (addresses.length === 0) return [];
 
-  if (networkUtils.isLightningNetworkByNetworkId(networkId)) return [];
+  if (networkUtils.isAnyLightningNetworkByNetworkId(networkId)) return [];
 
   const addressInfoResults = await Promise.all(
     addresses.map((recipient) =>

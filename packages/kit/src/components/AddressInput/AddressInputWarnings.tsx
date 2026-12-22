@@ -102,7 +102,7 @@ export function AddressInputWarnings({
   }, [isEnableTransferAllowList, navigation, networkId, queryResult?.input]);
 
   const showCexDepositWarning =
-    !networkUtils.isLightningNetworkByNetworkId(networkId) &&
+    !networkUtils.isAnyLightningNetworkByNetworkId(networkId) &&
     isCexDepositExplicitlyDisabled(queryResult.cexSupportedInfo?.depositEnable);
 
   if (

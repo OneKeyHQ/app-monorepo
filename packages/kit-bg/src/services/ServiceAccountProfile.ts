@@ -285,6 +285,11 @@ class ServiceAccountProfile extends ServiceBase {
     ) {
       return emptyAccountBadgeResult();
     }
+    const { addressBadgeDisabled } =
+      await this.backgroundApi.serviceNetwork.getVaultSettings({ networkId });
+    if (addressBadgeDisabled) {
+      return emptyAccountBadgeResult();
+    }
     const client = await this.getClient(EServiceEndpointEnum.Wallet);
     try {
       const resp = await client.get<{
@@ -577,7 +582,7 @@ class ServiceAccountProfile extends ServiceBase {
     // Stop unsupported Lightning inputs before server validation or name resolution.
     if (
       !skipValidateAddress &&
-      networkUtils.isLightningNetworkByNetworkId(networkId) &&
+      networkUtils.isAnyLightningNetworkByNetworkId(networkId) &&
       !getLightningInvoiceNetwork(normalizeLightningInput(address))
     ) {
       return { ...result, validStatus: 'invalid' };

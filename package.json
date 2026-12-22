@@ -682,9 +682,13 @@
     "minimatch@^10.1.1": "10.2.6",
     "source-map-js@^1.2.1": "1.2.2",
     "image-size@^1.0.2": "2.0.4",
+    "uniffi-bindgen-react-native": "npm:0.29.3-1",
     "@lavamoat/git-safe-dependencies/js-yaml": "4.3.2"
   },
   "dependenciesMeta": {
+    "@breeztech/breez-sdk-spark-react-native@0.26.1": {
+      "built": false
+    },
     "@onekeyfe/electron-mac-icloud@1.2.6": {
       "built": true
     },
@@ -701,6 +705,9 @@
       "built": true
     },
     "@swc/core@1.7.6": {
+      "built": false
+    },
+    "better-sqlite3@12.11.1": {
       "built": false
     },
     "bigint-buffer@1.1.5": {

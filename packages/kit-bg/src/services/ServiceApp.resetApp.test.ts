@@ -1128,6 +1128,7 @@ describe('ServiceApp.resetApp', () => {
         servicePrivacyChain: {
           dropAllLocalWalletData: jest.fn(async () => []),
         },
+        serviceLightningSpark: { removeAllStorage: jest.fn() },
         serviceBinanceDeposit: {
           eraseForReset: jest.fn().mockResolvedValue(undefined),
         },
@@ -1183,6 +1184,7 @@ describe('ServiceApp.resetApp', () => {
           },
           serviceKeylessWallet: { eraseKeylessStorageForAppReset },
           serviceV4Migration: { checkIfV4DbExist },
+          serviceLightningSpark: { removeAllStorage: jest.fn() },
           serviceLogger: { stopPersistenceForReset },
           serviceNotification: { unregisterClient: jest.fn() },
         },
@@ -1250,6 +1252,7 @@ describe('ServiceApp.resetApp', () => {
           eraseForReset: jest.fn().mockResolvedValue(undefined),
         },
         serviceKeylessWallet: { eraseKeylessStorageForAppReset },
+        serviceLightningSpark: { removeAllStorage: jest.fn() },
         serviceLogger: {
           stopPersistenceForReset: jest.fn().mockResolvedValue(undefined),
         },
@@ -1569,6 +1572,7 @@ describe('ServiceApp privacy database reset ordering', () => {
             stopPersistenceForReset: jest.fn().mockResolvedValue(undefined),
           },
           servicePrivacyChain: { dropAllLocalWalletData },
+          serviceLightningSpark: { removeAllStorage: jest.fn() },
           serviceBinanceDeposit: {
             eraseForReset: jest.fn().mockResolvedValue(undefined),
           },
@@ -1588,6 +1592,44 @@ describe('ServiceApp privacy database reset ordering', () => {
     },
   );
 
+  it('deletes Lightning Self-Custody storage before host storage and reports a failure for retry', async () => {
+    const clear = jest.spyOn(appStorage, 'clear').mockResolvedValue(undefined);
+    jest.spyOn(appStorage.syncStorage, 'clearAll').mockResolvedValue(undefined);
+    jest.spyOn(biologyAuthUtils, 'deletePassword').mockResolvedValue(undefined);
+    jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const removeAllStorage = jest
+      .fn()
+      .mockRejectedValue(new Error('Spark storage is busy'));
+    const service = new ServiceApp({
+      backgroundApi: {
+        serviceLogger: {
+          stopPersistenceForReset: jest.fn().mockResolvedValue(undefined),
+        },
+        servicePrivacyChain: {
+          dropAllLocalWalletData: jest.fn().mockResolvedValue([]),
+        },
+        serviceLightningSpark: { removeAllStorage },
+        serviceBinanceDeposit: {
+          eraseForReset: jest.fn().mockResolvedValue(undefined),
+        },
+      },
+    });
+
+    // The other stages still run; the failure ends the reset for a retry.
+    await expect(
+      (service as unknown as { resetData: () => Promise<void> }).resetData(),
+    ).rejects.toThrow(
+      'App reset could not complete lightningSparkStorage: Spark storage is busy. Retry Reset App.',
+    );
+
+    expect(removeAllStorage).toHaveBeenCalledTimes(1);
+    expect(clear).toHaveBeenCalledTimes(1);
+    expect(removeAllStorage.mock.invocationCallOrder[0]).toBeLessThan(
+      clear.mock.invocationCallOrder[0],
+    );
+  });
+
   it('retains host storage if the failed wipe cannot be journaled', async () => {
     const clear = jest.spyOn(appStorage, 'clear').mockResolvedValue(undefined);
     jest.spyOn(globalThis.indexedDB, 'open').mockImplementationOnce(() => {
@@ -1599,6 +1641,7 @@ describe('ServiceApp privacy database reset ordering', () => {
         servicePrivacyChain: {
           dropAllLocalWalletData: jest.fn().mockResolvedValue(['xmr--0']),
         },
+        serviceLightningSpark: { removeAllStorage: jest.fn() },
         serviceBinanceDeposit: {
           eraseForReset: jest.fn().mockResolvedValue(undefined),
         },
@@ -2249,6 +2292,7 @@ describe('ServiceApp privacy database reset ordering', () => {
           servicePrivacyChain: {
             dropAllLocalWalletData: jest.fn().mockResolvedValue([]),
           },
+          serviceLightningSpark: { removeAllStorage: jest.fn() },
           serviceBinanceDeposit: {
             eraseForReset: jest.fn().mockResolvedValue(undefined),
           },
@@ -2330,6 +2374,7 @@ describe('ServiceApp privacy database reset ordering', () => {
         servicePrivacyChain: {
           dropAllLocalWalletData: jest.fn().mockResolvedValue([]),
         },
+        serviceLightningSpark: { removeAllStorage: jest.fn() },
         serviceBinanceDeposit: {
           eraseForReset: jest.fn().mockResolvedValue(undefined),
         },
@@ -2362,6 +2407,7 @@ describe('ServiceApp privacy database reset ordering', () => {
         serviceLogger: {
           stopPersistenceForReset: jest.fn().mockResolvedValue(undefined),
         },
+        serviceLightningSpark: { removeAllStorage: jest.fn() },
         serviceBinanceDeposit: {
           eraseForReset: jest.fn().mockResolvedValue(undefined),
         },
@@ -2415,6 +2461,7 @@ describe('ServiceApp privacy database reset ordering', () => {
         servicePrivacyChain: {
           dropAllLocalWalletData: jest.fn().mockResolvedValue([]),
         },
+        serviceLightningSpark: { removeAllStorage: jest.fn() },
         serviceBinanceDeposit: {
           eraseForReset: jest.fn().mockResolvedValue(undefined),
         },
@@ -2461,6 +2508,7 @@ describe('ServiceApp privacy database reset ordering', () => {
         serviceLogger: {
           stopPersistenceForReset: jest.fn().mockResolvedValue(undefined),
         },
+        serviceLightningSpark: { removeAllStorage: jest.fn() },
         serviceBinanceDeposit: {
           eraseForReset: jest.fn().mockResolvedValue(undefined),
         },
@@ -2530,6 +2578,7 @@ describe('ServiceApp privacy database reset ordering', () => {
         servicePrivacyChain: {
           dropAllLocalWalletData: jest.fn().mockResolvedValue([]),
         },
+        serviceLightningSpark: { removeAllStorage: jest.fn() },
         serviceBinanceDeposit: {
           eraseForReset: jest.fn().mockResolvedValue(undefined),
         },
@@ -2597,6 +2646,7 @@ describe('ServiceApp privacy database reset ordering', () => {
         serviceLogger: {
           stopPersistenceForReset: jest.fn().mockResolvedValue(undefined),
         },
+        serviceLightningSpark: { removeAllStorage: jest.fn() },
         serviceBinanceDeposit: {
           eraseForReset: jest.fn().mockResolvedValue(undefined),
         },
@@ -2752,6 +2802,7 @@ describe('ServiceApp privacy database reset ordering', () => {
             servicePrivacyChain: {
               dropAllLocalWalletData: jest.fn().mockResolvedValue([]),
             },
+            serviceLightningSpark: { removeAllStorage: jest.fn() },
             serviceBinanceDeposit: {
               eraseForReset: jest.fn().mockResolvedValue(undefined),
             },
@@ -2922,6 +2973,7 @@ describe('ServiceApp privacy database reset ordering', () => {
         serviceLogger: {
           stopPersistenceForReset: jest.fn().mockResolvedValue(undefined),
         },
+        serviceLightningSpark: { removeAllStorage: jest.fn() },
         serviceBinanceDeposit: {
           eraseForReset: jest.fn().mockResolvedValue(undefined),
         },
@@ -3145,6 +3197,7 @@ describe('ServiceApp Binance deposit reset', () => {
         servicePrivacyChain: {
           dropAllLocalWalletData: jest.fn().mockResolvedValue([]),
         },
+        serviceLightningSpark: { removeAllStorage: jest.fn() },
         serviceBinanceDeposit: { eraseForReset },
       },
     });

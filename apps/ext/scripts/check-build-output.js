@@ -384,7 +384,9 @@ function main() {
     // (run 44510813887), and the release/v6.7.0 #3 sync measured 190305829
     // bytes (run 44522774202) before its Perps reward image was recompressed
     // (-170607 bytes), about 190.14 MB, and x set 194000000. release/v6.7.0
-    // (#14695) then raised the budget to 200000000.
+    // (#14695) raised the budget to 200000000, and Lightning Self-Custody
+    // adds the Breez SDK wasm for the offscreen document (stored gzipped,
+    // 5.1 MB).
     // Trust the CI number when the margin is thin; macOS builds differ.
     totalBytes: readBudget('EXT_BUILD_MAX_TOTAL_BYTES', 200000000),
     // Keep enough headroom for expected route and chunk growth while the total

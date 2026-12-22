@@ -23,7 +23,7 @@ export function getAddressValidateTranslationId(
   > = {
     unknown: ETranslations.send_check_request_error,
     'prohibit-send-to-self': ETranslations.send_cannot_send_to_self,
-    invalid: networkUtils.isLightningNetworkByNetworkId(networkId)
+    invalid: networkUtils.isAnyLightningNetworkByNetworkId(networkId)
       ? ETranslations.send_invalid_lightning_payment_request
       : ETranslations.send_address_invalid,
     'address-not-allowlist': ETranslations.send_address_not_allowlist_error,

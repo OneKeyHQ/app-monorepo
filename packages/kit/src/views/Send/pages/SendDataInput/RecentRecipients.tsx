@@ -555,7 +555,7 @@ function RecentRecipients(props: IRecentRecipientsProps) {
   );
 
   const isLightningNetwork =
-    networkUtils.isLightningNetworkByNetworkId(networkId);
+    networkUtils.isAnyLightningNetworkByNetworkId(networkId);
 
   const nativeItems = useMemo(
     () =>

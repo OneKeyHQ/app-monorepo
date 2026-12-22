@@ -1317,7 +1317,7 @@ function TxConfirmActions(props: IProps) {
         (transferPayload && transferInfo?.to);
       if (
         addressToSave &&
-        !networkUtils.isLightningNetworkByNetworkId(networkId)
+        !networkUtils.isAnyLightningNetworkByNetworkId(networkId)
       ) {
         void backgroundApiProxy.serviceSignatureConfirm.updateRecentRecipients({
           networkId,

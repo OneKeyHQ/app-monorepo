@@ -49,6 +49,10 @@ jest.mock('@onekeyhq/shared/src/utils/networkUtils', () => ({
     isLightningNetworkByNetworkId: jest.fn(
       (networkId?: string) => networkId === 'lightning',
     ),
+    isAnyLightningNetworkByNetworkId: jest.fn(
+      (networkId?: string) =>
+        networkId === 'lightning' || networkId === 'lightningspark--0',
+    ),
   },
 }));
 

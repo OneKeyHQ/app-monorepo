@@ -679,7 +679,7 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
 
   const navigationToTxConfirm: INavigationToTxConfirm = useCallback(
     async (params: IBuildUnsignedTxParams) => {
-      if (networkUtils.isLightningNetworkByNetworkId(networkId)) {
+      if (networkUtils.isAnyLightningNetworkByNetworkId(networkId)) {
         await lightningSignatureConfirm(params);
       } else {
         await normalizeTxConfirm(params);

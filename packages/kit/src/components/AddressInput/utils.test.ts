@@ -13,7 +13,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 
 it('shows invoice guidance only for invalid Lightning recipients', () => {
   const { lightning, tlightning, btc } = getNetworkIdsMap();
-  for (const id of [lightning, tlightning]) {
+  for (const id of [lightning, tlightning, 'lightningspark--0']) {
     expect(getAddressValidateTranslationId('invalid', id)).toBe(
       ETranslations.send_invalid_lightning_payment_request,
     );

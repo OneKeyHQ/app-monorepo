@@ -1725,7 +1725,7 @@ function RecipientQuickSelect({
 
   // BOLT11 invoices are single-use. Keep the form but hide all recipient lists.
   const visibleTabKeys = useMemo<IRecipientQuickSelectTab[]>(() => {
-    if (networkUtils.isLightningNetworkByNetworkId(networkId)) return [];
+    if (networkUtils.isAnyLightningNetworkByNetworkId(networkId)) return [];
     const all: IRecipientQuickSelectTab[] = [
       'recent',
       'account',

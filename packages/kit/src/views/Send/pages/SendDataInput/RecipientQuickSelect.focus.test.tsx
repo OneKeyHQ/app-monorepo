@@ -303,6 +303,8 @@ jest.mock('@onekeyhq/shared/src/utils/networkUtils', () => ({
   __esModule: true,
   default: {
     isLightningNetworkByNetworkId: (id: string) => id === 'lightning--0',
+    isAnyLightningNetworkByNetworkId: (id: string) =>
+      id === 'lightning--0' || id === 'lightningspark--0',
     isBTCNetwork: () => false,
   },
 }));
