@@ -111,6 +111,8 @@ function HomeTab({
         onPreload(value);
       }}
       onHoverOut={() => setIsHovered(false)}
+      onFocus={() => onPreload(value)}
+      onPressIn={() => onPreload(value)}
       onPress={onPress}
       onLayout={(event) =>
         onPlace(value, {
@@ -329,28 +331,15 @@ export function EarnDesktopHome({
   });
 
   const [tab, setTab] = useState<IHomeTab>('earn');
-  // Earn mounts with the page, Loans once its markets are in and the page
-  // has a quiet moment, or the first time it's pointed at or chosen if that
-  // comes sooner. Mounted hidden, it reads its rows' logos ahead, so they
-  // paint in its first frame. A mounted tab stays and hides while the other
-  // shows, so switching back costs a display change instead of building
-  // fifty rows again
+  // Earn mounts with the page; Loans mounts the first time its tab is pointed
+  // at, focused, pressed, or selected so cold start does not build a hidden
+  // twenty-row table and preload off-screen logos on the main thread. Once
+  // mounted, a tab stays and hides while the other shows so switching back
+  // costs only a display change.
   const [isLoansMounted, setIsLoansMounted] = useState(false);
   if (tab === 'loans' && !isLoansMounted) {
     setIsLoansMounted(true);
   }
-  useEffect(() => {
-    if (
-      !isActive ||
-      (!isWideDesktop && !isMarketsLoaded) ||
-      isLoansMounted ||
-      typeof requestIdleCallback !== 'function'
-    ) {
-      return undefined;
-    }
-    const idleId = requestIdleCallback(() => setIsLoansMounted(true));
-    return () => cancelIdleCallback(idleId);
-  }, [isActive, isWideDesktop, isLoansMounted, isMarketsLoaded]);
   const handlePreloadTab = useCallback((value: IHomeTab) => {
     if (value === 'loans') {
       setIsLoansMounted(true);
@@ -447,14 +436,19 @@ export function EarnDesktopHome({
     loansRequestAt,
   ]);
   // A link that asked for one kind of token opens the Earn tab on it, the
-  // other filters let go
+  // other filters let go. Compare all comes back to the list its window
+  // opened over: the tab keeps the row open there in place, or shows the
+  // list (OK-69081)
   const handleOpenCategory = useCallback(
     (request: IEarnDesktopHomeCategoryRequest) => {
       setTab('earn');
-      setCategoryRequest({ category: request.category, at: request.at });
-      scrollToBrowse();
+      setCategoryRequest({
+        category: request.category,
+        at: request.at,
+        keepsPlace: true,
+      });
     },
-    [scrollToBrowse],
+    [],
   );
   useEarnHomeCategoryRequest({
     // The phone design's home opens the kind's list itself
@@ -825,6 +819,7 @@ export function EarnDesktopHome({
                 isWalletKnown={wallet.isLoaded && !wallet.hasError}
                 openRequest={openRequest}
                 categoryRequest={categoryRequest}
+                onShowList={scrollToBrowse}
               />
             </YStack>
             {isLoansMounted ? (

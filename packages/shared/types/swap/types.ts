@@ -484,6 +484,7 @@ export interface ISwapApproveTransaction {
   status: ESwapApproveTransactionStatus;
   resetApproveValue?: string;
   resetApproveIsMax?: boolean;
+  disableMarketResetAutoContinue?: boolean;
   kind?: ESwapQuoteKind;
   txId?: string;
   blockNumber?: number;
