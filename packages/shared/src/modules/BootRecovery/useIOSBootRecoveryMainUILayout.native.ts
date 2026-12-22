@@ -103,15 +103,11 @@ export function useIOSBootRecoveryMainUILayout({
         .catch(() => false)
         .then((accepted) => {
           if (accepted) return;
+          // Retain activeOperationToken until the same operation cleans up so
+          // fast/batched canReport transitions still republish on endOp.
           void BootRecovery.revokeMainUIReady(generation, sourceToken).catch(
             () => undefined,
           );
-          if (
-            trackingRef.current === state &&
-            state.activeOperationToken === operationToken
-          ) {
-            state.activeOperationToken = null;
-          }
         });
       return () => {
         if (

@@ -1208,7 +1208,8 @@ describe('useIOSBootRecoveryMainUILayout', () => {
     expect(iosMod.revokeMainUIReady).not.toHaveBeenCalled();
 
     // 2. Native returns accepted=false (early guard rejection):
-    //    MUST safely revoke original token1!
+    //    MUST safely revoke original token1 and retain activeOperationToken until endOp() runs.
+    const opToken1 = iosMod.beginInteractiveOperation.mock.calls[0][3];
     await act(async () => {
       rerender({ canReport: false });
       resolveBegin(false);
@@ -1217,11 +1218,17 @@ describe('useIOSBootRecoveryMainUILayout', () => {
     });
     expect(iosMod.revokeMainUIReady).toHaveBeenCalledWith(41, token1);
 
-    // Restore canReport=true -> fresh token2 minted.
+    // Restoring canReport=true before endOp() stays gated until cleanup runs and republishes fresh token2.
     await act(async () => {
       rerender({ canReport: true });
       await Promise.resolve();
     });
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      endOp();
+    });
+    expect(iosMod.endInteractiveOperation).toHaveBeenCalledWith(41, opToken1);
     expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(2);
     const token2 = iosMod.markMainUIReadyWithToken.mock.calls[1][3];
     expect(token2).not.toBe(token1);
@@ -1268,6 +1275,214 @@ describe('useIOSBootRecoveryMainUILayout', () => {
     expect(iosMod.revokeMainUIReady).toHaveBeenCalledWith(41, token2);
     expect(iosMod.revokeMainUIReady).not.toHaveBeenCalledWith(41, token3);
     endOp();
+    unmount();
+  });
+
+  it('republishes readiness on cleanup after denied/rejected begin with batched canReport=true and isolates late rejections from replacement operations', async () => {
+    let resolveBegin1!: (accepted: boolean) => void;
+    let rejectBegin2!: (error: Error) => void;
+    let rejectBegin3!: (error: Error) => void;
+    const iosMod = {
+      markMainUIReady: jest.fn(async () => true),
+      markMainUIReadyWithToken: jest.fn<
+        Promise<boolean>,
+        [number, string, boolean, string]
+      >(async () => true),
+      revokeMainUIReady: jest.fn<Promise<boolean>, [number, string]>(
+        async () => true,
+      ),
+      beginInteractiveOperation: jest.fn<
+        Promise<boolean>,
+        [number, string, string, string, number]
+      >(),
+      endInteractiveOperation: jest.fn<Promise<boolean>, [number, string]>(
+        async () => true,
+      ),
+      getRuntimeGeneration: jest.fn(async () => 42),
+    };
+    iosMod.beginInteractiveOperation
+      .mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            resolveBegin1 = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<boolean>((_resolve, reject) => {
+            rejectBegin2 = reject;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<boolean>((_resolve, reject) => {
+            rejectBegin3 = reject;
+          }),
+      )
+      .mockImplementationOnce(async () => true);
+
+    mockState.nativeModules = { OneKeyBootRecovery: iosMod };
+
+    const controllerRef: MutableRefObject<IBootRecoveryInteractiveOperationController | null> =
+      { current: null };
+
+    const { result, rerender, unmount } = renderHook(
+      ({ canReport }: { canReport: boolean }) =>
+        useIOSBootRecoveryMainUILayout({
+          source: 'NativeStorageBootstrapErrorScreen',
+          enabled: true,
+          canReport,
+          operationControllerRef: controllerRef,
+        }),
+      { initialProps: { canReport: true } },
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      result.current?.({
+        nativeEvent: { layout: { width: 390, height: 844 } },
+      });
+      await Promise.resolve();
+    });
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+    const token1 = iosMod.markMainUIReadyWithToken.mock.calls[0][3];
+
+    // 1. Fast synchronous batched false->true render (canReport never commits false)
+    //    when native beginInteractiveOperation returns false (denied):
+    //    revokes token1, keeps opToken1 active while in flight, and republishes token2 on endOp1.
+    let endOp1!: () => void;
+    act(() => {
+      endOp1 =
+        controllerRef.current?.beginInteractiveOperation({
+          maxDurationMs: 65_000,
+        }) ?? (() => undefined);
+    });
+    const opToken1 = iosMod.beginInteractiveOperation.mock.calls[0][3];
+
+    await act(async () => {
+      resolveBegin1(false);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledWith(42, token1);
+
+    // Still in-flight with canReport=true: onLayout, AppState 'active', and rerender stay gated.
+    act(() => {
+      rerender({ canReport: true });
+      result.current?.({
+        nativeEvent: { layout: { width: 390, height: 844 } },
+      });
+      mockState.appStateListeners.forEach((listener) => listener('active'));
+    });
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(1);
+
+    // Cleanup of op1 ends opToken1 and immediately republishes fresh token2.
+    act(() => {
+      endOp1();
+    });
+    expect(iosMod.endInteractiveOperation).toHaveBeenCalledWith(42, opToken1);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(2);
+    const token2 = iosMod.markMainUIReadyWithToken.mock.calls[1][3];
+    expect(token2).not.toBe(token1);
+
+    // Duplicate cleanup is a no-op.
+    act(() => {
+      endOp1();
+    });
+    expect(iosMod.endInteractiveOperation).toHaveBeenCalledTimes(1);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(2);
+
+    // 2. Rejected native beginInteractiveOperation promise (exception) under batched canReport=true:
+    //    still revokes token2, retains opToken2 until endOp2, and republishes token3 on endOp2.
+    let endOp2!: () => void;
+    act(() => {
+      endOp2 =
+        controllerRef.current?.beginInteractiveOperation({
+          maxDurationMs: 65_000,
+        }) ?? (() => undefined);
+    });
+    const opToken2 = iosMod.beginInteractiveOperation.mock.calls[1][3];
+
+    await act(async () => {
+      rejectBegin2(new Error('native bridge rejected'));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledWith(42, token2);
+
+    act(() => {
+      result.current?.({
+        nativeEvent: { layout: { width: 390, height: 844 } },
+      });
+      mockState.appStateListeners.forEach((listener) => listener('active'));
+    });
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(2);
+
+    act(() => {
+      endOp2();
+    });
+    expect(iosMod.endInteractiveOperation).toHaveBeenCalledWith(42, opToken2);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(3);
+    const token3 = iosMod.markMainUIReadyWithToken.mock.calls[2][3];
+    expect(token3).not.toBe(token2);
+
+    // 3. Late rejection after op3 already ended and replacement op4 is active:
+    //    revokes only op3's token3, leaves replacement op4 active, and does not affect token4/token5.
+    let endOp3!: () => void;
+    act(() => {
+      endOp3 =
+        controllerRef.current?.beginInteractiveOperation({
+          maxDurationMs: 65_000,
+        }) ?? (() => undefined);
+    });
+    const opToken3 = iosMod.beginInteractiveOperation.mock.calls[2][3];
+
+    act(() => {
+      endOp3();
+    });
+    expect(iosMod.endInteractiveOperation).toHaveBeenCalledWith(42, opToken3);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(4);
+    const token4 = iosMod.markMainUIReadyWithToken.mock.calls[3][3];
+    expect(token4).not.toBe(token3);
+
+    let endOp4!: () => void;
+    await act(async () => {
+      endOp4 =
+        controllerRef.current?.beginInteractiveOperation({
+          maxDurationMs: 65_000,
+        }) ?? (() => undefined);
+      await Promise.resolve();
+    });
+    const opToken4 = iosMod.beginInteractiveOperation.mock.calls[3][3];
+
+    // Late reject of op3 revokes only token3 and never clears opToken4 or revokes token4.
+    await act(async () => {
+      rejectBegin3(new Error('late bridge rejection'));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(iosMod.revokeMainUIReady).toHaveBeenCalledWith(42, token3);
+    expect(iosMod.revokeMainUIReady).not.toHaveBeenCalledWith(42, token4);
+
+    // Calling stale endOp3() does not affect active op4 or republish early.
+    act(() => {
+      endOp3();
+    });
+    expect(iosMod.endInteractiveOperation).not.toHaveBeenCalledWith(
+      42,
+      opToken4,
+    );
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(4);
+
+    // Cleanup of replacement op4 still ends opToken4 and republishes fresh token5.
+    act(() => {
+      endOp4();
+    });
+    expect(iosMod.endInteractiveOperation).toHaveBeenCalledWith(42, opToken4);
+    expect(iosMod.markMainUIReadyWithToken).toHaveBeenCalledTimes(5);
+    const token5 = iosMod.markMainUIReadyWithToken.mock.calls[4][3];
+    expect(token5).not.toBe(token4);
+
     unmount();
   });
 });
