@@ -10,6 +10,10 @@ import type {
 import type { ISwapHistoryTradeAgainHandler } from '@onekeyhq/shared/src/routes/swap';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import type { ISwapReviewOpen } from '@onekeyhq/shared/types/swap/reviewAnalytics';
+import {
+  COW_SWAP_PROVIDER_NAME,
+  SWAP_TWAP_PROVIDER,
+} from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapTwapQuoteResult } from '@onekeyhq/shared/types/swap/twapTypes';
 import { ESwapAnalyticsCategory } from '@onekeyhq/shared/types/swap/types';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
@@ -161,8 +165,8 @@ export function logTwapQuote(
       providerQuoteResult: quote
         ? [
             {
-              provider: quote.provider,
-              providerName: quote.providerName ?? quote.provider,
+              provider: SWAP_TWAP_PROVIDER,
+              providerName: COW_SWAP_PROVIDER_NAME,
             },
           ]
         : [],

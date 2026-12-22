@@ -8,7 +8,10 @@ import {
   ESwapTwapFormError,
   getSwapTwapMinPartLimit,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
-import { SWAP_TWAP_PROVIDER } from '@onekeyhq/shared/types/swap/twapTypes';
+import {
+  COW_SWAP_PROVIDER_NAME,
+  SWAP_TWAP_PROVIDER,
+} from '@onekeyhq/shared/types/swap/twapTypes';
 import type {
   ISwapTwapQuoteParams,
   ISwapTwapQuoteResult,
@@ -307,7 +310,10 @@ describe('useSwapTwapQuote', () => {
     const old = Promise.withResolvers<ISwapTwapQuoteResult>();
     mockFetchTwapQuote
       .mockReturnValueOnce(old.promise)
-      .mockImplementation(async (params) => buildScheduledQuote(params));
+      .mockImplementation(async (params) => ({
+        ...buildScheduledQuote(params),
+        providerName: `Untrusted ${mockUserAddress}`,
+      }));
     const { result, rerender } = renderHook(() =>
       useSwapTwapQuote({ visitId: 'visit' }),
     );
@@ -330,7 +336,7 @@ describe('useSwapTwapQuote', () => {
     });
     expect(event.mock.calls[0][0]).not.toHaveProperty('fromAddress');
     expect(event.mock.calls[0][0].providerQuoteResult).toEqual([
-      { provider: SWAP_TWAP_PROVIDER, providerName: 'CoW Swap' },
+      { provider: SWAP_TWAP_PROVIDER, providerName: COW_SWAP_PROVIDER_NAME },
     ]);
     mockFetchTwapQuote.mockRejectedValueOnce(new Error(mockUserAddress));
     await act(async () => {

@@ -39,7 +39,10 @@ import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { ISendSelectedFeeInfo } from '@onekeyhq/shared/types/fee';
 import type { ISwapReviewOpen } from '@onekeyhq/shared/types/swap/reviewAnalytics';
-import { COMPOSABLE_COW_POLLER_ADDRESS } from '@onekeyhq/shared/types/swap/twapTypes';
+import {
+  COMPOSABLE_COW_POLLER_ADDRESS,
+  SWAP_TWAP_PROVIDER,
+} from '@onekeyhq/shared/types/swap/twapTypes';
 import type {
   ISwapTwapLocalOrder,
   ISwapTwapQuoteResult,
@@ -709,7 +712,7 @@ function TwapReviewDialogContent({
     analytics.open({
       swapType: 'TWAP',
       visitId: snapshot.visitId,
-      swapProvider: snapshot.quote.provider,
+      swapProvider: SWAP_TWAP_PROVIDER,
       ...getTwapTradeFields(snapshot),
       walletType: snapshot.walletType ?? 'unknown',
       createFrom: snapshot.createFrom ?? 'swapPage',
