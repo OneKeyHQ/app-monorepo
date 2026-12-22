@@ -22662,6 +22662,7 @@
     "packages/kit-bg/src/utils/privacyChainRelayTargets.ts": 19626,
     "packages/kit-bg/src/utils/privacyChainSyncStatus.ts": 8234,
     "packages/kit-bg/src/utils/secretEncryptFormat.ts": 16869,
+    "packages/kit-bg/src/utils/slip39WordList.ts": 1369,
     "packages/kit-bg/src/utils/walletSecretSearchUtils.ts": 15074,
     "packages/kit-bg/src/vaults/base/KeyringBase.ts": 23845,
     "packages/kit-bg/src/vaults/base/KeyringExternalBase.ts": 22157,
