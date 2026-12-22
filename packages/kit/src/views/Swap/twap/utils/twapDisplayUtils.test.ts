@@ -35,6 +35,7 @@ import {
   getNextTwapWindowTime,
   getTwapDisplayProgress,
   getTwapDurationLabelParts,
+  getTwapMinSellPerPart,
   getTwapOrderStatusBadgeConfig,
   getTwapPartDisplayStatus,
   getTwapPartStatusBadgeConfig,
@@ -63,6 +64,29 @@ const wbtcToken: ISwapToken = {
 };
 
 describe('twapDisplayUtils', () => {
+  it.each([
+    'Min amount requires 0.0000123456 WBTC',
+    '最低金額要求 0.0000123456 WBTC',
+    '最小金額は0.0000123456 WBTCが必要です',
+    '최소 금액은 0.0000123456 WBTC이 필요합니다',
+  ])('preserves the quoted per-part precision for %s', (errorMessage) => {
+    const intl = createIntl({ locale: 'zh-CN', messages: zhMessages });
+    const minimum = getTwapMinSellPerPart(intl, {
+      provider: SWAP_TWAP_PROVIDER,
+      fromTokenInfo: wbtcToken,
+      toTokenInfo: usdcToken,
+      errorMessage,
+      raw: {},
+    });
+    expect(minimum).toEqual({ amount: '0.0000123456', symbol: 'WBTC' });
+    expect(
+      intl.formatMessage(
+        { id: ETranslations.swap_twap_min_sell_per_part__desc },
+        minimum,
+      ),
+    ).toBe('每份卖出金额需至少为 0.0000123456 WBTC');
+  });
+
   it.each([
     [2, 300, '2 份 · 每隔 5 分钟 · 约 5 分钟'],
     [6, 300, '6 份 · 每隔 5 分钟 · 约 25 分钟'],

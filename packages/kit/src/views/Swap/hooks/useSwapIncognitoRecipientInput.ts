@@ -152,7 +152,7 @@ export function useSwapIncognitoRecipientInput({
   swapToAnotherAccountSwitchOn,
 }: IUseSwapIncognitoRecipientInputParams) {
   const [, setRecipientEnabled] = useSwapToAnotherAccountSwitch();
-  const [, setSwapToAddress] = useSwapToAnotherAccountAddressAtom();
+  const [recipient, setSwapToAddress] = useSwapToAnotherAccountAddressAtom();
   const [inputText, setInputText] = useState('');
   const [queryResult, setQueryResult] = useState<IAddressQueryResult>({});
   const [loading, setLoading] = useState(false);
@@ -285,7 +285,15 @@ export function useSwapIncognitoRecipientInput({
             networkId: requestContext.networkId,
             queryText: requestContext.queryText,
           };
-          syncRecipientAddress(resolvedAddress);
+          // Validating a restored address must not create a new selection or
+          // take ownership of another window's switch.
+          if (
+            !swapToAnotherAccountSwitchOn ||
+            recipient.address !== resolvedAddress ||
+            recipient.networkId !== requestContext.networkId
+          ) {
+            syncRecipientAddress(resolvedAddress);
+          }
           return;
         }
       }
