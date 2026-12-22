@@ -6,6 +6,8 @@ import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import { normalizeSwapTwapCowEventId } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 
+import { logTwapOrderAction } from '../utils/twapAnalytics';
+
 const COW_EXPLORER_PREFIXES = new Map([
   ['evm--1', ''],
   ['evm--42161', '/arb1'],
@@ -42,7 +44,10 @@ export function TwapOrderExplorerButton({
       icon="OpenOutline"
       iconSize="$4"
       size="small"
-      onPress={() => openUrlExternal(url)}
+      onPress={() => {
+        logTwapOrderAction({ action: 'explorer', networkId: order.networkId });
+        openUrlExternal(url);
+      }}
     />
   );
 }

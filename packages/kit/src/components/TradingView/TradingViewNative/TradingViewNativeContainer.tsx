@@ -396,6 +396,7 @@ const TradingViewNativeContent = memo(
     nativeChartFullscreenHeader,
     isChartSwitchDisabled,
     onChartSwitch,
+    onChartShown,
     onDataStateChange,
     onIntervalChange,
     onIntervalSelect,
@@ -1621,6 +1622,16 @@ const TradingViewNativeContent = memo(
       () => setChartAvailability({ key: chartSessionKey, unavailable: true }),
       [chartSessionKey],
     );
+    // The frame's report can wait for a busy JS thread, so it carries the flag
+    // of the render that drew it.
+    const handleChartDrawn = useCallback(
+      (drawnAt: number) =>
+        onChartShown?.({
+          isKeptData: isShowingRecentChartData,
+          shownAt: drawnAt,
+        }),
+      [isShowingRecentChartData, onChartShown],
+    );
     const chartRuntimeRef = useMemo<ITradingViewNativeChartProps['runtimeRef']>(
       () => ({ current: null }),
       // Native interval changes reset the viewport without remounting the canvas.
@@ -1751,6 +1762,9 @@ const TradingViewNativeContent = memo(
           }
           onChartWidthChange={setChartWidth}
           onChartUnavailable={handleChartUnavailable}
+          onChartDrawn={
+            onChartShown && !showChartLoadingMask ? handleChartDrawn : undefined
+          }
           onCrosshairVisibleChange={setIsCrosshairVisible}
           onSubIndicatorSettingsPress={handleIndicatorSettingsPress}
           onViewportRequestApplied={handleViewportRequestApplied}

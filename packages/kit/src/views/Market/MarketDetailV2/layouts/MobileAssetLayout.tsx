@@ -132,6 +132,7 @@ import {
 import type { IMarketDetailResponsiveLayoutProps } from './MarketDetailResponsiveLayout.types';
 import type { SwapPanel } from '../components/SwapPanel/SwapPanel';
 import type { SwapPanelWrap } from '../components/SwapPanel/SwapPanelWrap';
+import type { IMarketDetailShownChart } from '../utils/marketDetailChartOpenTiming';
 
 type ISwapPanelProps = ComponentProps<typeof SwapPanel>;
 type ISwapPanelWrapProps = ComponentProps<typeof SwapPanelWrap>;
@@ -424,6 +425,7 @@ export interface IMobileLayoutProps {
   isChartFullscreen: boolean;
   isTradingViewNative: boolean;
   onChartFullscreenChange: (isFullscreen: boolean) => void;
+  onChartShown?: (chart: IMarketDetailShownChart) => void;
   onChartSwitch: () => void;
   isNative?: boolean;
   networkId?: string;
@@ -445,6 +447,7 @@ export function MobileLayout({
   isChartFullscreen,
   isTradingViewNative: preferredIsTradingViewNative,
   onChartFullscreenChange,
+  onChartShown,
   onChartSwitch,
   isNative: routeIsNative = false,
   networkId: routeNetworkId = '',
@@ -542,6 +545,14 @@ export function MobileLayout({
       !isSimpleChart &&
       priceMode === 'token',
   });
+  // Not set while the page sets none: the chart then reports once it does.
+  const handleChartShown = useMemo(
+    () =>
+      onChartShown &&
+      ((chart: { isKeptData: boolean; shownAt: number }) =>
+        onChartShown({ ...chart, chart: isSimpleChart ? 'line' : 'candles' })),
+    [isSimpleChart, onChartShown],
+  );
   const marketTradingViewParams = useMarketTradingViewParams({
     tokenAddress,
     networkId,
@@ -1145,7 +1156,10 @@ export function MobileLayout({
             </YStack>
           ) : null}
           {isPriceSourceReady && isSimpleChart ? (
-            <MobileSimpleChart marketAssetId={marketTokenId} />
+            <MobileSimpleChart
+              marketAssetId={marketTokenId}
+              onChartShown={handleChartShown}
+            />
           ) : null}
           {!isPriceSourceReady || isSimpleChart ? null : (
             <Stack h={tradingViewChartHeight} overflow="hidden">
@@ -1165,6 +1179,7 @@ export function MobileLayout({
                           : accountMarksContext
                       }
                       onPriceUpdate={handleNativeChartPriceUpdate}
+                      onChartShown={handleChartShown}
                       enablePreviousClose={isStockDetailChart}
                       previousClose={stockPreviousClose}
                       enableNativeChartSettings
@@ -1326,6 +1341,7 @@ export function MobileLayout({
     handleNativeSubIndicatorCountChange,
     intl,
     isChartFullscreen,
+    handleChartShown,
     isPriceSourceReady,
     isSimpleChart,
     isStockDetailChart,
