@@ -24,6 +24,8 @@ const PLOT_WIDTH = 400;
 const PLOT_RIGHT = PLOT_LEFT + PLOT_WIDTH;
 const CANVAS_WIDTH = 480;
 const PRICE_AXIS_X = PLOT_RIGHT;
+// OK-70096: the price button takes the end of the plot, at any height.
+const LABEL_RIGHT = PLOT_RIGHT - 26;
 const PRICE_CHART_HEIGHT = 200;
 const PANE_TOP = TRADING_VIEW_NATIVE_CHART_TOP_PADDING;
 const PANE_BOTTOM = PANE_TOP + PRICE_CHART_HEIGHT;
@@ -447,7 +449,7 @@ describe('TradingViewNative liquidation map scene', () => {
       ]);
     });
 
-    it('puts each side total at its end of the pane, on the docked edge', () => {
+    it('puts each side total at its end of the pane, beside the price button', () => {
       const { scene } = buildScene([
         createMap(buckets, {
           backgroundColor: '#ffffff',
@@ -464,8 +466,8 @@ describe('TradingViewNative liquidation map scene', () => {
         'Shorts $4K',
       ]);
       // A 9-character label is 54px, with 4px of padding each side and a 2px
-      // marker on the edge.
-      expect(texts[0]).toMatchObject({ x: PLOT_RIGHT - 64 + 4 });
+      // marker at its end.
+      expect(texts[0]).toMatchObject({ x: LABEL_RIGHT - 64 + 4 });
       const markers = scene.plotCommands.filter(
         (command) =>
           command.kind === 'rect' &&
@@ -473,9 +475,25 @@ describe('TradingViewNative liquidation map scene', () => {
           command.height === 15,
       );
       expect(markers).toEqual([
-        expect.objectContaining({ x: PLOT_RIGHT - 2, y: PANE_BOTTOM - 18 }),
-        expect.objectContaining({ x: PLOT_RIGHT - 2, y: PANE_TOP + 3 }),
+        expect.objectContaining({ x: LABEL_RIGHT - 2, y: PANE_BOTTOM - 18 }),
+        expect.objectContaining({ x: LABEL_RIGHT - 2, y: PANE_TOP + 3 }),
       ]);
+    });
+
+    it('keeps the start of a total in a plot too narrow for it and the button', () => {
+      for (const [chars, x, end] of [
+        [60, PLOT_LEFT, 394],
+        // Too long without the button too.
+        [70, PLOT_RIGHT - 454, PLOT_RIGHT],
+      ]) {
+        const labels = { longLabel: 'L'.repeat(chars), shortLabel: 'S' };
+        const { scene } = buildScene([
+          createMap(buckets, { cumulative: { ...labels, style: 'line' } }),
+        ]);
+        const [{ commands, rect }] = scene.plotTotals ?? [];
+        expect(rect).toMatchObject({ x, width: end - x });
+        expect(commands[0]).toMatchObject({ x: end - 2, width: 2 });
+      }
     });
 
     it.each([
@@ -905,8 +923,8 @@ describe('TradingViewNative liquidation map scene', () => {
     };
 
     it.each([
-      { layout: 'dock', side: 'right', x: PLOT_RIGHT - 50, y: -18 },
-      { layout: 'axis', side: 'left', x: PLOT_RIGHT - 50, y: -18 },
+      { layout: 'dock', side: 'right', x: LABEL_RIGHT - 50, y: -18 },
+      { layout: 'axis', side: 'left', x: LABEL_RIGHT - 50, y: -18 },
       // Over the control in the corner.
       { layout: 'ribbons', side: 'left', x: PLOT_LEFT, y: -28 },
       { layout: 'rail', side: 'left', x: PLOT_LEFT, y: -28 },
@@ -936,7 +954,7 @@ describe('TradingViewNative liquidation map scene', () => {
       // Too long, and under the control without being at the edge.
       for (const [chars, x] of [
         [160, PLOT_LEFT],
-        [63, 14],
+        [59, 12],
       ]) {
         const { scene } = buildNote('N'.repeat(chars), { side: 'right' });
         expect(scene.plotCommands[0]).toMatchObject({ x, y: PANE_BOTTOM - 28 });

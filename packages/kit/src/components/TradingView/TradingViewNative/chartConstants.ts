@@ -50,6 +50,8 @@ export const TRADING_VIEW_NATIVE_CROSSHAIR_TAP_MAX_DISTANCE = 8;
 // The shortest time between two crosshair vibrations, in milliseconds.
 export const TRADING_VIEW_NATIVE_CROSSHAIR_HAPTIC_MIN_INTERVAL = 50;
 export const TRADING_VIEW_NATIVE_PAN_DRAG_RATIO = 1.1;
+// The button for the crosshair's price starts this far from the plot's end.
+export const TRADING_VIEW_NATIVE_PRICE_BUTTON_REACH = 24;
 export const TRADING_VIEW_NATIVE_CROSSHAIR_LABEL_BACKGROUND_COLOR = '#222222';
 export const TRADING_VIEW_NATIVE_CROSSHAIR_LABEL_TEXT_COLOR = '#FFFFFF';
 export const TRADING_VIEW_NATIVE_CROSSHAIR_LABEL_HEIGHT = 20;
