@@ -25,6 +25,10 @@ import { UniversalClaim } from '../../components/UniversalClaim';
 import { useProviderLabel } from '../../hooks/useProviderLabel';
 import { useUniversalClaim } from '../../hooks/useUniversalHooks';
 
+// The keyboard covers the button (OK-70031): a tap on the empty page closes it,
+// and what it covers of the form can be scrolled into view, as on Stake's page
+const CLAIM_SCROLL_PROPS = { keyboardShouldPersistTaps: 'handled' } as const;
+
 const ClaimPage = () => {
   const intl = useIntl();
   const route = useAppRoute<
@@ -123,7 +127,7 @@ const ClaimPage = () => {
   }, [accountId, networkId, provider, symbol, vault, identity]);
 
   return (
-    <Page>
+    <Page scrollEnabled scrollProps={CLAIM_SCROLL_PROPS}>
       <Page.Header
         title={intl.formatMessage(
           { id: ETranslations.earn_claim_token },
