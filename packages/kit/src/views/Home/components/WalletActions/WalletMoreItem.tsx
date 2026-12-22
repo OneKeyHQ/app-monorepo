@@ -149,6 +149,7 @@ function WalletMoreGridTile({
       opacity={disabled ? 0.5 : 1}
       pressStyle={pressable ? TILE_PRESS_STYLE : undefined}
       onPress={pressable ? handlePress : undefined}
+      role="button"
       aria-label={label}
       aria-disabled={disabled && !allowPressWhenDisabled}
       userSelect="none"

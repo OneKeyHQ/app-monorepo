@@ -69,9 +69,11 @@ import { WalletPortfolioSpotlight } from './WalletPortfolioSpotlight';
 
 const handleOpen = () => defaultLogger.wallet.walletMore.walletMoreOpened();
 
-// The grid fills a full-width sheet, like a Dialog.
+// The grid fills a full-width sheet, like a Dialog. On tablets too: the panel
+// anchored to the button there is too narrow for three columns.
 const WALLET_MORE_GRID_SHEET_OPTIONS = {
   nativeSheetVariant: 'edge',
+  nativePresentation: 'sheet',
 } as const;
 
 type IWalletActionDustSweepProps = {
