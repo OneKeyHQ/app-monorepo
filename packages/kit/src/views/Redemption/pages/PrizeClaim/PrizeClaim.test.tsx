@@ -18,7 +18,12 @@ const mockReplace = jest.fn();
 const mockToast = jest.fn();
 let mockConfig: IPrizeClaimConfig;
 let mockDialog:
-  | { title: string; renderContent: ReactElement; onConfirm: () => void }
+  | {
+      title: string;
+      renderContent: ReactElement;
+      onConfirm: () => void;
+      onClose: () => void;
+    }
   | undefined;
 
 jest.mock('react-intl', () => {
@@ -165,9 +170,14 @@ const submitForm = () =>
     fireEvent.click(screen.getByText('submit'));
   });
 
+// Confirming closes the dialog, so each submit has to open its own.
 const confirm = () =>
   act(async () => {
-    mockDialog?.onConfirm();
+    const dialog = mockDialog;
+    mockDialog = undefined;
+    expect(dialog).toBeDefined();
+    dialog?.onClose();
+    dialog?.onConfirm();
   });
 
 beforeEach(() => {
@@ -261,6 +271,7 @@ describe('form changed on the server', () => {
     });
     await submitForm();
     await confirm();
+    expect(mockSubmit).toHaveBeenCalledTimes(2);
     expect(inputOf('email')).toBeTruthy();
     expect(mockToast).toHaveBeenCalledTimes(2);
   });
