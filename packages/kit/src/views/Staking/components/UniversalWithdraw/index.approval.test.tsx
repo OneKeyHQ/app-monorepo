@@ -19,6 +19,7 @@ import {
 } from '@testing-library/react';
 
 import { keepFirstFrame } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFirstFrameCache';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
@@ -163,6 +164,8 @@ const mockClaimLoading = { current: false };
 const mockEstimateFee = jest.fn<Promise<unknown>, unknown[]>();
 let mockEstimateRequest: (() => Promise<unknown>) | undefined;
 let mockEstimateResult: unknown;
+// The request the fee row's Retry made, for a test to await
+let mockEstimateRun: Promise<unknown> | undefined;
 let mockRunEstimateOnDepsChange = false;
 const mockRiskAccepted = jest.fn();
 const mockSignMessage = jest.fn();
@@ -454,6 +457,11 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
     if (options?.undefinedResultIfReRun) mockEstimateRequest = method;
     return {
       result: options?.undefinedResultIfReRun ? mockEstimateResult : undefined,
+      // As the hook's own run, it rejects with the request it made
+      run: () => {
+        mockEstimateRun = methodRef.current();
+        return mockEstimateRun.then((value) => value);
+      },
     };
   },
 }));
@@ -1035,6 +1043,7 @@ describe('UniversalWithdraw share approval continuation', () => {
     mockPriceImpact.mockReset();
     mockHighPriceDialog.mockReset();
     mockEstimateRequest = undefined;
+    mockEstimateRun = undefined;
     mockRunEstimateOnDepsChange = false;
     mockEstimateFee.mockResolvedValue({});
     mockGetWithdrawWays.mockReset().mockResolvedValue(undefined);
@@ -1549,20 +1558,23 @@ describe('UniversalWithdraw share approval continuation', () => {
       await expect(newerRequest).rejects.toThrow('fee failure');
     });
     expect(feeRow().getAttribute('data-loading')).toBe('false');
-    expect(feeRow().textContent).toBe('global.est_network_fee');
+    // OK-69218: the estimate that failed says so in its row, with Retry
+    expect(feeRow().textContent).toBe('global.est_network_feeglobal.retry');
 
     const retry = deferred<unknown>();
     mockEstimateFee.mockReturnValueOnce(retry.promise);
-    let retryRequest: Promise<unknown> | undefined;
     act(() => {
-      retryRequest = mockEstimateRequest?.();
+      fireEvent.click(
+        within(feeRow()).getByRole('button', { name: 'global.retry' }),
+      );
     });
     await waitFor(() =>
       expect(feeRow().getAttribute('data-loading')).toBe('true'),
     );
+    expect(within(feeRow()).queryByRole('button')).toBeNull();
     await act(async () => {
       retry.resolve({ feeFiatValue: '2' });
-      mockEstimateResult = await retryRequest;
+      mockEstimateResult = await mockEstimateRun;
     });
     screen.rerender(
       <UniversalWithdraw {...props} transactionOutputTokenAddress="0xother" />,
@@ -2048,9 +2060,15 @@ describe('UniversalWithdraw share approval continuation', () => {
     screen.rerender(
       <StakefishForm address="0xother" validator="validator-b" />,
     );
+    // Another validator is another stake: the amount starts over with it
+    // (OK-69809), so all of it is asked for again
+    fireEvent.click(screen.getByRole('button', { name: 'max' }));
     await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false));
     fireEvent.click(button);
     await waitFor(() => expect(mockSignMessage).toHaveBeenCalledTimes(3));
+    expect(mockSignMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ identity: 'validator-b' }),
+    );
   });
 
   // STK-10: a signature whose expiry is unknown or near is never sent again
@@ -4850,6 +4868,284 @@ describe('UniversalWithdraw share approval continuation', () => {
       });
     });
 
+    describe('a stake picked in the list of a per-stake provider', () => {
+      // Everstake SOL lists its stakes where the amount box stands. A pick
+      // hands the same form another stake and its amount (OK-69809): before,
+      // each pick opened a new form, whose button went grey and came back
+      const stakeProps = (identity: string, amount?: string): IProps => ({
+        ...nativeProps,
+        networkId: 'sol--101',
+        accountAddress: 'sol-address',
+        providerName: 'everstake',
+        protocolVault: undefined,
+        tokenSymbol: 'SOL',
+        identity,
+        initialAmount: amount,
+        balance: amount ?? '5',
+        transactionInputTokenAddress: undefined,
+        transactionOutputTokenAddress: undefined,
+        actionGuard: undefined,
+        protocolInfo: {
+          stakeTag: '',
+          provider: 'everstake',
+          networkId: 'sol--101',
+          symbol: 'SOL',
+          vault: '',
+          providerDetail: { name: 'Everstake', logoURI: '' },
+        },
+      });
+      const passed = { code: 0, data: { alerts: [] } };
+      const settle = async (screen: ReturnType<typeof render>) => {
+        const button = await findWithdraw(screen);
+        await waitFor(
+          () => expect(button.hasAttribute('disabled')).toBe(false),
+          { timeout: 5000 },
+        );
+        await waitFor(() =>
+          expect(button.getAttribute('data-loading')).toBe('false'),
+        );
+        return button;
+      };
+      const waitForCheckOf = (identity: string, amount: string) =>
+        waitFor(
+          () =>
+            expect(mockCheckAmount).toHaveBeenLastCalledWith(
+              expect.objectContaining({ identity, amount }),
+            ),
+          { timeout: 5000 },
+        );
+
+      it("takes the picked stake's amount and keeps its button on while the answers come", async () => {
+        const screen = render(
+          <UniversalWithdraw {...stakeProps('stake-a', '1')} />,
+        );
+        const button = await settle(screen);
+
+        const check = deferred<unknown>();
+        mockCheckAmount.mockReturnValueOnce(check.promise);
+        screen.rerender(<UniversalWithdraw {...stakeProps('stake-b', '2')} />);
+        // The same button, on as it was
+        expect(await findWithdraw(screen)).toBe(button);
+        expect(button.hasAttribute('disabled')).toBe(false);
+        await waitForCheckOf('stake-b', '2');
+        expect(button.hasAttribute('disabled')).toBe(false);
+        expect(mockConfirm).not.toHaveBeenCalled();
+
+        await act(async () => {
+          check.resolve(passed);
+        });
+        await settle(screen);
+        fireEvent.click(button);
+        await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+        expect(mockConfirm.mock.calls[0][0]).toEqual(
+          expect.objectContaining({ amount: '2' }),
+        );
+      });
+
+      // A provider's stakes share one fee scope: the fee of the stake before
+      // never stands for the stake picked while its own is asked
+      it("never shows the last stake's fee for the stake picked", async () => {
+        mockGetAccount.mockResolvedValue({ address: 'sol-address' });
+        mockEstimateFee.mockResolvedValueOnce({ feeFiatValue: '1' });
+        const screen = render(
+          <UniversalWithdraw {...stakeProps('stake-a', '1')} />,
+        );
+        const feeRow = () => screen.queryByTestId('earn-withdraw-network-fee');
+        await settle(screen);
+        await act(async () => {
+          mockEstimateResult = await mockEstimateRequest?.();
+        });
+        screen.rerender(<UniversalWithdraw {...stakeProps('stake-a', '1')} />);
+        expect(feeRow()?.textContent).toBe('global.est_network_fee1');
+
+        screen.rerender(<UniversalWithdraw {...stakeProps('stake-b', '2')} />);
+        await settle(screen);
+        expect(feeRow()?.textContent).toBe('global.est_network_fee');
+
+        mockEstimateFee.mockResolvedValueOnce({ feeFiatValue: '2' });
+        await act(async () => {
+          mockEstimateResult = await mockEstimateRequest?.();
+        });
+        screen.rerender(<UniversalWithdraw {...stakeProps('stake-b', '2')} />);
+        expect(feeRow()?.textContent).toBe('global.est_network_fee2');
+      });
+
+      it('sends a press made while the answers are out only once they pass, for the stake picked', async () => {
+        const screen = render(
+          <UniversalWithdraw {...stakeProps('stake-a', '1')} />,
+        );
+        const button = await settle(screen);
+
+        const check = deferred<unknown>();
+        mockCheckAmount.mockReturnValueOnce(check.promise);
+        screen.rerender(<UniversalWithdraw {...stakeProps('stake-b', '2')} />);
+        // Pressed at once, before the new stake's check has even been asked
+        fireEvent.click(button);
+        await waitFor(() =>
+          expect(button.getAttribute('data-loading')).toBe('true'),
+        );
+        await waitForCheckOf('stake-b', '2');
+        expect(mockConfirm).not.toHaveBeenCalled();
+
+        await act(async () => {
+          check.resolve(passed);
+        });
+        await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+        expect(mockConfirm.mock.calls[0][0]).toEqual(
+          expect.objectContaining({ amount: '2' }),
+        );
+      });
+
+      it('never sends a press waiting on one stake for another stake of the same amount', async () => {
+        const screen = render(
+          <UniversalWithdraw {...stakeProps('stake-a', '1')} />,
+        );
+        const button = await settle(screen);
+
+        const checkB = deferred<unknown>();
+        const checkC = deferred<unknown>();
+        mockCheckAmount
+          .mockReturnValueOnce(checkB.promise)
+          .mockReturnValueOnce(checkC.promise);
+        screen.rerender(<UniversalWithdraw {...stakeProps('stake-b', '1')} />);
+        await waitForCheckOf('stake-b', '1');
+        fireEvent.click(button);
+        await waitFor(() =>
+          expect(button.getAttribute('data-loading')).toBe('true'),
+        );
+
+        // Another stake is picked before the answers are in: the press was
+        // for the stake before it
+        screen.rerender(<UniversalWithdraw {...stakeProps('stake-c', '1')} />);
+        await waitForCheckOf('stake-c', '1');
+        await act(async () => {
+          checkB.resolve(passed);
+          checkC.resolve(passed);
+        });
+        await settle(screen);
+        expect(mockConfirm).not.toHaveBeenCalled();
+
+        fireEvent.click(button);
+        await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+      });
+
+      // A withdrawal on its way ended on the form of the stake picked after
+      // it: that stake's amount was cleared, and with no amount box in the
+      // list's place its button stayed off until another stake was picked
+      it("leaves the picked stake its amount and its button when the last stake's withdrawal ends", async () => {
+        const screen = render(
+          <UniversalWithdraw {...stakeProps('stake-a', '1')} />,
+        );
+        const button = await settle(screen);
+        const amount = () =>
+          (screen.getByLabelText('amount') as unknown as { value: string })
+            .value;
+        const lastWithdrawal = deferred<boolean>();
+        mockConfirm.mockReturnValueOnce(lastWithdrawal.promise);
+        fireEvent.click(button);
+        await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+        expect(button.getAttribute('data-loading')).toBe('true');
+
+        screen.rerender(<UniversalWithdraw {...stakeProps('stake-b', '2')} />);
+        await waitForCheckOf('stake-b', '2');
+        // The button is the picked stake's, not held by the withdrawal
+        // before it
+        await settle(screen);
+        expect(amount()).toBe('2');
+
+        await act(async () => {
+          lastWithdrawal.resolve(true);
+        });
+        expect(amount()).toBe('2');
+        expect(button.hasAttribute('disabled')).toBe(false);
+        expect(button.getAttribute('data-loading')).toBe('false');
+
+        fireEvent.click(button);
+        await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(2));
+        expect(mockConfirm.mock.calls[1][0]).toEqual(
+          expect.objectContaining({ amount: '2' }),
+        );
+      });
+
+      it('still starts over after a withdrawal of the stake that stays picked', async () => {
+        const screen = render(
+          <UniversalWithdraw {...stakeProps('stake-a', '1')} />,
+        );
+        const button = await settle(screen);
+        fireEvent.click(button);
+        await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+        await waitFor(() =>
+          expect(
+            (screen.getByLabelText('amount') as unknown as { value: string })
+              .value,
+          ).toBe(''),
+        );
+      });
+
+      // The form kept the last stake's answer until the picked stake's own
+      // came, and read it where an answer is read whatever it was asked for
+      it("hands the picked stake's withdrawal nothing of the last stake's answer", async () => {
+        mockQuote.mockResolvedValue({ effectiveApy: '4.2' });
+        const screen = render(
+          <UniversalWithdraw {...stakeProps('stake-a', '1')} />,
+        );
+        const button = await settle(screen);
+        await waitFor(
+          () =>
+            expect(mockQuote).toHaveBeenCalledWith(
+              expect.objectContaining({ identity: 'stake-a' }),
+            ),
+          { timeout: 5000 },
+        );
+        await act(async () => {
+          await new Promise((done) => {
+            setTimeout(done, 0);
+          });
+        });
+        // The answer is in: a withdrawal of this stake carries it
+        fireEvent.click(button);
+        await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+        expect(mockConfirm.mock.calls[0][0].effectiveApy).toBe('4.2');
+
+        // The picked stake's own answer could not be read
+        mockQuote.mockRejectedValue(new Error('offline'));
+        screen.rerender(<UniversalWithdraw {...stakeProps('stake-b', '2')} />);
+        await waitForCheckOf('stake-b', '2');
+        await waitFor(
+          () =>
+            expect(mockQuote).toHaveBeenLastCalledWith(
+              expect.objectContaining({ identity: 'stake-b' }),
+            ),
+          { timeout: 5000 },
+        );
+        await settle(screen);
+        fireEvent.click(button);
+        await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(2));
+        expect(mockConfirm.mock.calls[1][0]).toEqual(
+          expect.objectContaining({ amount: '2' }),
+        );
+        expect(mockConfirm.mock.calls[1][0].effectiveApy).toBeUndefined();
+      });
+
+      it('clears an amount typed for the last stake, and keeps it while the stake stays', async () => {
+        const screen = render(<UniversalWithdraw {...stakeProps('stake-a')} />);
+        const amount = () =>
+          screen.getByLabelText('amount') as unknown as { value: string };
+        fireEvent.change(screen.getByLabelText('amount'), {
+          target: { value: '0.5' },
+        });
+        expect(amount().value).toBe('0.5');
+
+        screen.rerender(<UniversalWithdraw {...stakeProps('stake-a')} />);
+        expect(amount().value).toBe('0.5');
+
+        screen.rerender(<UniversalWithdraw {...stakeProps('stake-b')} />);
+        expect(amount().value).toBe('');
+        await act(async () => undefined);
+        expect(mockConfirm).not.toHaveBeenCalled();
+      });
+    });
+
     describe('with a withdraw path to quote', () => {
       // Spark, Bitway and Unitas quote a path first. Without the
       // confirmed-withdrawal policy the check does not wait for that quote.
@@ -5082,6 +5378,86 @@ describe('UniversalWithdraw share approval continuation', () => {
     };
     const footerButton = (screen: ReturnType<typeof render>) =>
       within(screen.getByTestId('form-footer')).getByRole('button');
+
+    const goldProps: IProps = {
+      ...underlyingProps,
+      providerName: 'unitas',
+      requestSymbol: 'XAUt',
+      tokenSymbol: 'XGLD',
+      balance: '0.000196',
+      decimals: 18,
+      minAmount: '0.0001',
+      initialAmount: '0.000049',
+      showSingleWithdrawPath: false,
+      withdrawalSafetyPolicy: undefined,
+      protocolInfo: {
+        stakeTag: '',
+        networkId: 'evm--1',
+        vault: '0xvault',
+        provider: 'unitas',
+        providerDetail: { name: 'Unitas', logoURI: '' },
+        symbol: 'XAUt',
+      },
+    };
+    const goldQuote = {
+      tip: { type: 'info', text: { text: 'Next settlement cycle' } },
+      withdrawPath: {
+        data: {
+          confirmBoxes: [
+            {
+              withdrawType: 'queued',
+              title: { text: 'Queued' },
+              description: { text: '0.000049 XAUt' },
+            },
+          ],
+        },
+      },
+    };
+    const belowMinimum = { code: 1, message: 'Minimum 0.0001 XGLD' };
+
+    it('presents the Unitas tip and minimum together when the quote arrives first', async () => {
+      const check = deferred<unknown>();
+      mockCheckAmount.mockReturnValue(check.promise);
+      mockQuote.mockResolvedValue(goldQuote);
+      const screen = render(<UniversalWithdraw {...goldProps} />);
+      await waitFor(
+        () =>
+          expect(mockQuote).toHaveBeenCalledWith(
+            expect.objectContaining({ withdrawType: 'queued' }),
+          ),
+        { timeout: 3000 },
+      );
+      expect(screen.queryByTestId('earn-withdraw-form-tip')).toBeNull();
+      expect(footerButton(screen).hasAttribute('disabled')).toBe(true);
+      await act(async () => check.resolve(belowMinimum));
+      await screen.findByText(belowMinimum.message);
+      expect(
+        screen.getByTestId('earn-withdraw-form-tip').textContent,
+      ).toContain('Next settlement cycle');
+      expect(footerButton(screen).hasAttribute('disabled')).toBe(true);
+      fireEvent.change(screen.getByRole('textbox', { name: 'amount' }), {
+        target: { value: '' },
+      });
+      expect(screen.queryByText(belowMinimum.message)).toBeNull();
+      await waitFor(() =>
+        expect(screen.queryByTestId('earn-withdraw-form-tip')).toBeNull(),
+      );
+    });
+
+    it('waits for the Unitas path recheck but releases the error on quote failure', async () => {
+      const quote = deferred<unknown>();
+      mockQuote.mockImplementation(async () => {
+        await quote.promise;
+        throw new OneKeyLocalError('Quote failed');
+      });
+      mockCheckAmount.mockResolvedValue(belowMinimum);
+      const screen = render(<UniversalWithdraw {...goldProps} />);
+      await waitFor(() => expect(mockQuote).toHaveBeenCalled());
+      expect(screen.queryByText(belowMinimum.message)).toBeNull();
+      await act(async () => quote.resolve(undefined));
+      await screen.findByText(belowMinimum.message);
+      expect(footerButton(screen).hasAttribute('disabled')).toBe(true);
+    });
 
     // WD-08: the way picked says what the done view starts from
     it("hands the picked way's You receive to the withdrawal", async () => {
@@ -5331,6 +5707,35 @@ describe('UniversalWithdraw share approval continuation', () => {
       expect(screen.queryByRole('radio', { name: /content__fast/ })).toBeNull();
     });
 
+    it('leaves a way picked by hand with the stake it was picked for', async () => {
+      mockGetWithdrawWays.mockResolvedValue([
+        { withdrawType: 'instant', feeRate: '0.005' },
+        { withdrawType: 'queued', feeRate: '0', waitSeconds: 7 * 86_400 },
+      ]);
+      const stake = (identity: string) => (
+        <UniversalWithdraw
+          {...underlyingProps}
+          initialAmount=""
+          identity={identity}
+        />
+      );
+      const screen = render(stake('stake-a'));
+      const isPicked = (name: RegExp) =>
+        screen.getByRole('radio', { name }).getAttribute('aria-checked');
+      fireEvent.click(
+        await screen.findByRole('radio', { name: /global\.standard/ }),
+      );
+      await waitFor(() => expect(isPicked(/global\.standard/)).toBe('true'));
+
+      // The same stake again keeps the pick. Another stake starts from the
+      // first way, as a form opened for it did when each pick opened one
+      screen.rerender(stake('stake-a'));
+      expect(isPicked(/global\.standard/)).toBe('true');
+      screen.rerender(stake('stake-b'));
+      await waitFor(() => expect(isPicked(/content__fast/)).toBe('true'));
+      expect(isPicked(/global\.standard/)).toBe('false');
+    });
+
     it("keeps today's empty form when the server has no ways to list", async () => {
       mockGetWithdrawWays.mockResolvedValue(undefined);
       const screen = render(
@@ -5354,6 +5759,72 @@ describe('UniversalWithdraw share approval continuation', () => {
       );
       expect(screen.getByText('earn.up_to_number_days')).toBeTruthy();
       expect(screen.queryByRole('radio')).toBeNull();
+    });
+
+    // OK-69217: where the stakes stand in place of the amount box, a list
+    // that can take the window's height, what the stake picked brings sits
+    // over the button with its fee, in view whatever the list does
+    it('pins what the picked stake brings over the fee where the stakes stand in place of the amount box', async () => {
+      mockEstimateFee.mockResolvedValue({ feeFiatValue: '0.42' });
+      const stakeForm = (
+        <UniversalWithdraw
+          {...underlyingProps}
+          isInModalContext
+          amountSlot={<div data-testid="earn-withdraw-orders" />}
+        />
+      );
+      const screen = render(stakeForm);
+      await act(async () => {
+        mockEstimateResult = await mockEstimateRequest?.();
+      });
+      screen.rerender(stakeForm);
+      const footer = screen.getByTestId('form-footer');
+      const inFooter = Array.from(footer.querySelectorAll('[data-testid]')).map(
+        (node) => node.getAttribute('data-testid'),
+      );
+      expect(inFooter).toContain('summary-outcome');
+      expect(inFooter.indexOf('summary-outcome')).toBeLessThan(
+        inFooter.indexOf('earn-withdraw-network-fee'),
+      );
+      expect(inFooter).not.toContain('earn-withdraw-orders');
+    });
+
+    it('keeps the summary in the form where an amount box or a page holds it', async () => {
+      // No stake picked: nothing over the fee, and no room held for it
+      const unpicked = render(
+        <UniversalWithdraw
+          {...underlyingProps}
+          isInModalContext
+          initialAmount={undefined}
+          amountSlot={<div />}
+        />,
+      );
+      await act(async () => undefined);
+      expect(unpicked.queryByTestId('summary-outcome')).toBeNull();
+      unpicked.unmount();
+
+      // The window's amount box, the summary under it as before
+      const boxed = render(
+        <UniversalWithdraw {...underlyingProps} isInModalContext />,
+      );
+      await act(async () => undefined);
+      expect(
+        boxed
+          .getByTestId('form-footer')
+          .contains(boxed.getByTestId('summary-outcome')),
+      ).toBe(false);
+      boxed.unmount();
+
+      // A page's form, its button right under the rows
+      const page = render(
+        <UniversalWithdraw {...underlyingProps} amountSlot={<div />} />,
+      );
+      await act(async () => undefined);
+      expect(
+        page
+          .getByTestId('form-footer')
+          .contains(page.getByTestId('summary-outcome')),
+      ).toBe(false);
     });
 
     // WD-12, WAYS-01: the fee sits over the button; a fee the wallet can't
@@ -5514,6 +5985,106 @@ describe('UniversalWithdraw share approval continuation', () => {
       expect(screen.getByTestId('earn-withdraw-network-fee').textContent).toBe(
         `global.est_network_fee${ETranslations.wallet_onekey_sponsored__title}`,
       );
+    });
+
+    // OK-69218: a failed estimate read as a dash on a page and left the
+    // window's row out, as if there were nothing to estimate
+    it('says a failed estimate in the fee row and asks again on Retry', async () => {
+      mockQuote.mockResolvedValue(quoteTwoWays());
+      const screen = render(
+        <UniversalWithdraw {...underlyingProps} isInModalContext />,
+      );
+      await screen.findByRole('radio', { name: /Instant withdrawal/ });
+      await waitFor(
+        () => expect(footerButton(screen).hasAttribute('disabled')).toBe(false),
+        { timeout: 5000 },
+      );
+      const feeRow = () => screen.getByTestId('earn-withdraw-network-fee');
+      mockEstimateFee.mockRejectedValueOnce(new Error('offline'));
+      await act(async () => {
+        await expect(mockEstimateRequest?.()).rejects.toThrow('offline');
+      });
+      expect(feeRow().textContent).toBe('global.est_network_feeglobal.retry');
+      // The button does not wait on the fee, as before
+      expect(
+        screen
+          .getByRole('button', { name: 'global.withdraw' })
+          .hasAttribute('disabled'),
+      ).toBe(false);
+
+      mockEstimateFee.mockResolvedValueOnce({ feeFiatValue: '0.42' });
+      await act(async () => {
+        fireEvent.click(
+          within(feeRow()).getByRole('button', { name: 'global.retry' }),
+        );
+      });
+      await act(async () => {
+        mockEstimateResult = await mockEstimateRun;
+      });
+      screen.rerender(
+        <UniversalWithdraw {...underlyingProps} isInModalContext />,
+      );
+      expect(feeRow().textContent).toBe('global.est_network_fee0.42');
+    });
+
+    // Asked again from the row, an estimate that failed again was a
+    // rejection nothing took. Jest fails a test on one left unhandled
+    it('keeps Retry on the fee row when the estimate fails again', async () => {
+      mockQuote.mockResolvedValue(quoteTwoWays());
+      const screen = render(
+        <UniversalWithdraw {...underlyingProps} isInModalContext />,
+      );
+      await screen.findByRole('radio', { name: /Instant withdrawal/ });
+      await waitFor(
+        () => expect(footerButton(screen).hasAttribute('disabled')).toBe(false),
+        { timeout: 5000 },
+      );
+      const feeRow = () => screen.getByTestId('earn-withdraw-network-fee');
+      mockEstimateFee.mockRejectedValueOnce(new Error('offline'));
+      await act(async () => {
+        await expect(mockEstimateRequest?.()).rejects.toThrow('offline');
+      });
+      expect(feeRow().textContent).toBe('global.est_network_feeglobal.retry');
+
+      mockEstimateFee.mockRejectedValueOnce(new Error('still offline'));
+      await act(async () => {
+        fireEvent.click(
+          within(feeRow()).getByRole('button', { name: 'global.retry' }),
+        );
+      });
+      await act(async () => {
+        await expect(mockEstimateRun).rejects.toThrow('still offline');
+        await new Promise((done) => {
+          setTimeout(done, 0);
+        });
+      });
+      expect(feeRow().textContent).toBe('global.est_network_feeglobal.retry');
+    });
+
+    it('does not fail the row for an older estimate that fails after a newer one was asked', async () => {
+      mockQuote.mockResolvedValue(quoteTwoWays());
+      const screen = render(<UniversalWithdraw {...underlyingProps} />);
+      await screen.findByRole('radio', { name: /Instant withdrawal/ });
+      const feeRow = () => screen.getByTestId('earn-withdraw-network-fee');
+      const older = deferred<unknown>();
+      const newer = deferred<unknown>();
+      mockEstimateFee
+        .mockReturnValueOnce(older.promise)
+        .mockReturnValueOnce(newer.promise);
+      const olderRequest = mockEstimateRequest?.();
+      const newerRequest = mockEstimateRequest?.();
+      await act(async () => {
+        older.resolve(Promise.reject(new Error('old fee failure')));
+        await expect(olderRequest).rejects.toThrow('old fee failure');
+      });
+      expect(within(feeRow()).queryByRole('button')).toBeNull();
+
+      await act(async () => {
+        newer.resolve({ feeFiatValue: '0.42' });
+        mockEstimateResult = await newerRequest;
+      });
+      screen.rerender(<UniversalWithdraw {...underlyingProps} />);
+      expect(feeRow().textContent).toBe('global.est_network_fee0.42');
     });
 
     // WD-13: Lido's fee can't be estimated before its permit is signed: the

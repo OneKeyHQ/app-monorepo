@@ -24,6 +24,15 @@ import SwapInputContainer from './SwapInputContainer';
 
 import type { IResolveVerifiedSwapBalanceParams } from '../../utils/swapBalanceOwnerUtils';
 
+let mockKeypadEditor:
+  | import('@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor').IAmountEditor
+  | undefined;
+jest.mock('./SwapAmountKeypad', () => ({
+  SwapAmountKeypad: ({ editor }: { editor?: typeof mockKeypadEditor }) => {
+    mockKeypadEditor = editor;
+    return null;
+  },
+}));
 const mockFocus = jest.fn();
 let mockRouteFocused = true;
 type IMockTokenState =
@@ -65,14 +74,19 @@ type IMockBalanceDetailsParams = {
   balance?: string;
 };
 type IMockInputProps = {
+  onSelectionChange?: (event: {
+    nativeEvent: { selection: { start: number; end: number } };
+  }) => void;
   loading?: boolean;
   ref?: { current: unknown };
   inputAccessoryViewID?: string;
   showSoftInputOnFocus?: boolean;
+  disableKeyboardShortcuts?: boolean;
   'aria-label'?: string;
   onFocus?: () => void;
   onBlur?: () => void;
 };
+let mockFieldEditor: typeof mockKeypadEditor;
 let mockLastInputProps: IMockInputProps | undefined;
 type IMockNotification = { swapPercentageInputStageShowForNative?: boolean };
 const mockSetInAppNotification = jest.fn<
@@ -107,6 +121,7 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
       balanceHelperProps,
       balanceProps,
       hasError,
+      keypad,
       inputProps,
       tokenSelectorTriggerProps,
       value,
@@ -114,6 +129,7 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
       balanceHelperProps?: { onPress?: () => void };
       balanceProps?: { onPress?: () => void; testID?: string; value?: string };
       hasError?: boolean;
+      keypad?: { editor: typeof mockKeypadEditor };
       inputProps?: IMockInputProps;
       tokenSelectorTriggerProps?: {
         'aria-label'?: string;
@@ -125,8 +141,14 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
     }) => {
       // Stand in for the real <Input ref>: expose focus() on the ref the
       // container passes through inputProps.
+      mockFieldEditor = keypad?.editor;
       mockLastInputProps = inputProps;
       React.useLayoutEffect(() => {
+        if (keypad?.editor)
+          keypad.editor.fieldRef.current = {
+            focus: mockFocus,
+            blur: jest.fn(),
+          };
         if (inputProps?.ref) {
           inputProps.ref.current = { focus: mockFocus };
         }
@@ -758,13 +780,25 @@ it('a pay amount that unmounts unfocused leaves the percentage bar flag alone', 
   expect(mockSetInAppNotification).not.toHaveBeenCalled();
 });
 
-function renderWithKeypad(direction: ESwapDirectionType) {
+it('edits the pay amount at the selection reported by the native input', () => {
+  renderWithKeypad(ESwapDirectionType.FROM, '12345');
+  act(() => mockLastInputProps?.onFocus?.());
+  expect(mockFieldEditor).toBe(mockKeypadEditor);
+  act(() => mockFieldEditor?.onSelection({ value: '12345', start: 2, end: 3 }));
+  let result;
+  act(() => {
+    result = mockKeypadEditor?.applyKey('12345', '9');
+  });
+  expect(result).toEqual({ status: 'accepted', value: '12945' });
+});
+
+function renderWithKeypad(direction: ESwapDirectionType, value = '') {
   const store = createSwapAmountKeypadStore();
   return render(
     <SwapAmountKeypadContext.Provider value={store}>
       <SwapInputContainer
         direction={direction}
-        amountValue=""
+        amountValue={value}
         balance=""
         onSelectToken={jest.fn()}
       />
@@ -775,7 +809,8 @@ function renderWithKeypad(direction: ESwapDirectionType) {
 it('with the in-app keypad the pay amount keeps the system keyboard and its bar down', () => {
   const view = renderWithKeypad(ESwapDirectionType.FROM);
 
-  expect(mockLastInputProps?.showSoftInputOnFocus).toBe(false);
+  expect(mockFieldEditor).toBeDefined();
+  expect(mockFieldEditor).toBe(mockKeypadEditor);
   expect(view.queryByTestId('keyboard-stages')).toBeNull();
   expect(
     view.getByTestId('amount').getAttribute('data-accessory-id'),
@@ -798,6 +833,7 @@ it('with the in-app keypad each card names its amount for screen readers', () =>
   renderWithKeypad(ESwapDirectionType.TO);
   expect(mockLastInputProps?.['aria-label']).toBe('swap_page.to');
   expect(mockLastInputProps?.showSoftInputOnFocus).toBeUndefined();
+  expect(mockLastInputProps?.disableKeyboardShortcuts).toBeUndefined();
 });
 
 describe('funding entry looking up its pay token', () => {

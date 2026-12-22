@@ -14,6 +14,7 @@ import {
   EARN_PAY_WITH_PICKER_SIZE,
   getEarnLoanModalSize,
   getEarnManagePositionModalSize,
+  getEarnPayWithPickerModalSize,
   getEarnPayWithRiskModalSize,
 } from '../../Earn/pages/EarnRouter/earnRouterModalSize';
 
@@ -221,14 +222,12 @@ const stakingModalRoutes: IModalFlowNavigatorConfig<
     // page does, the form under it still (no grow, no peek) and dimmed, as
     // under any window over it
     stackBackdrop: 'separate',
-    // Declared on the route, as Swap's picker does: the navigator grows a
-    // modal out of the one under it only when it knows the size as it
-    // opens. The size goes here, as the navigator sets it over the options.
-    // Narrow windows keep it full screen
-    modalContentMaxWidth: EARN_PAY_WITH_PICKER_SIZE.width,
-    options: () => ({
-      modalContentMaxHeight: EARN_PAY_WITH_PICKER_SIZE.height,
-    }),
+    options: ({ route }) =>
+      getEarnPayWithPickerModalSize(
+        route.params as
+          | IModalStakingParamList[EModalStakingRoutes.EarnPayWithTokenSelect]
+          | undefined,
+      ),
   },
   {
     name: EModalStakingRoutes.EarnRouterAssetSelect,

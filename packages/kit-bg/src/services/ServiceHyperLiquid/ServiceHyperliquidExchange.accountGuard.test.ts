@@ -5,8 +5,10 @@ import { atom, createStore } from 'jotai';
 import { EHyperLiquidAgentName } from '@onekeyhq/shared/src/consts/perp';
 import {
   OneKeyLocalError,
+  UserCancel,
   WatchedAccountTradeError,
 } from '@onekeyhq/shared/src/errors';
+import { ThirdPartyUserRejected } from '@onekeyhq/shared/src/errors/errors/thirdPartyHardwareErrors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EHyperLiquidAbstractionMode } from '@onekeyhq/shared/types/hyperliquid';
@@ -372,6 +374,36 @@ describe('ServiceHyperliquidExchange account guard', () => {
     type: 'limit' as const,
     expectedAccountAddress: ADDRESS_A,
   };
+
+  it.each([
+    ['order', UserCancel],
+    ['TP/SL', UserCancel],
+    ['order', ThirdPartyUserRejected],
+    ['TP/SL', ThirdPartyUserRejected],
+  ] as const)(
+    'preserves device cancellation through the SDK for %s (%p)',
+    async (operation, Cancellation) => {
+      const error = new Cancellation();
+      mockExchangeClients[0].order.mockRejectedValueOnce(
+        Object.assign(new Error('Signing failed'), {
+          name: 'AbstractWalletError',
+          cause: error,
+        }),
+      );
+      const pending =
+        operation === 'order'
+          ? service.orderOpen(confirmedOrder)
+          : service.setPositionTpsl({
+              assetId: 0,
+              expectedAccountAddress: ADDRESS_A,
+              positionSize: '0',
+              isBuy: true,
+              tpTriggerPx: '120',
+            });
+      await expect(pending).rejects.toBe(error);
+      expect(orderCalls()).toBe(1);
+    },
+  );
 
   it.each(['address', 'mode'])('blocks stale %s orders', async (change) => {
     if (change === 'address') {
@@ -1226,6 +1258,68 @@ describe('ServiceHyperliquidExchange account guard', () => {
     );
     return { checker, account, store, credential };
   }
+
+  it('moves an address saved as main to agent once an external wallet uses it', async () => {
+    const {
+      checker,
+      account: mainAccount,
+      store,
+      credential,
+    } = prepareSwitchWithAgent();
+    mockUserSettings = { signingModeByAddress: { [ADDRESS_A]: 'main' } };
+    // The agent list is cached while main is active; the revoked agent must
+    // not look valid after the forced switch to agent.
+    await checker.listExtraAgents(mainAccount);
+    await checker.disposeExchangeClients();
+    const select = (accountId: string) => {
+      const account = { accountId, accountAddress: ADDRESS_A };
+      mockActiveAccountState.value = account;
+      store.set(perpsActiveAccountAtom.atom(), (prev) => ({
+        ...prev,
+        accountId,
+      }));
+      return account;
+    };
+    const status = () => store.get(perpsActiveAccountStatusAtom.atom());
+    const external = select(`external--60--${ADDRESS_A}`);
+    mockExtraAgents.mockResolvedValueOnce([]);
+    // A passive check can see agent before the preference write settles.
+    mockPersistSettings.mockImplementationOnce(() =>
+      checker.checkPerpsAccountStatus(),
+    );
+    await checker.checkPerpsAccountStatus();
+    expect(status()).toMatchObject({
+      canTrade: false,
+      details: { signingMode: 'agent', agentOk: false },
+    });
+    expect(mockUserSettings.signingModeByAddress?.[ADDRESS_A]).toBe('agent');
+    expect(await service.isSetup()).toBe(false);
+    await expect(
+      checker.enableTrading({ ...external, mode: 'main' }),
+    ).rejects.toThrow(ETranslations.perp_trade_button_account_unsupported);
+    expect(status().details?.signingMode).toBe('agent');
+    await expect(
+      checker.enableTrading({
+        ...external,
+        mode: 'agent',
+        requireCurrentMode: true,
+      }),
+    ).resolves.toMatchObject({
+      canTrade: true,
+      details: { signingMode: 'agent' },
+    });
+    expect(await service.getAccount()).toBe(credential.agentAddress);
+    expect(mockAgentApprovalResponse).not.toHaveBeenCalled();
+    expect(mockUserSettings.signingModeByAddress?.[ADDRESS_A]).toBe('agent');
+
+    select("hd-1--m/44'/60'/0'/0/0");
+    await checker.checkPerpsAccountStatus();
+    expect(status()).toMatchObject({
+      canTrade: true,
+      details: { signingMode: 'agent' },
+    });
+    expect(await service.getAccount()).toBe(credential.agentAddress);
+  });
 
   it.each(['removed', 'replaced'])(
     'reads fresh agents after builder fee approval and creates a new agent if the old one was %s',

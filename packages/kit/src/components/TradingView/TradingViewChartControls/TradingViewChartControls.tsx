@@ -66,11 +66,13 @@ export const TradingViewChartModeSelectContext = createContext<{
 
 export function TradingViewChartModeSelect({
   chartMode,
+  isAtRightEdge = false,
   isDisabled = false,
   onChartSwitch,
   onControlInteraction,
 }: {
   chartMode: ITradingViewChartMode;
+  isAtRightEdge?: boolean;
   isDisabled?: boolean;
   onChartSwitch: () => void;
   onControlInteraction?: () => void;
@@ -121,7 +123,9 @@ export function TradingViewChartModeSelect({
         <XStack
           testID="trading-view-chart-switch-trigger"
           h={30}
-          px="$3"
+          pl="$3"
+          // At the edge, leave half the inset outside the hover background.
+          pr={isAtRightEdge ? '$1.5' : '$3'}
           gap="$1.5"
           alignItems="center"
           borderRadius="$full"
@@ -323,7 +327,7 @@ export const TradingViewChartControls = memo(
     const [isWideMobileIntervalArea, setIsWideMobileIntervalArea] =
       useState(false);
     // The interval area fills the space beside the trailing tools, so its width
-    // tracks the pane rather than the device: a tablet split-view pane or a
+    // tracks the pane rather than the device: a tablet column or a
     // full-width tablet window reaches the wide threshold, a phone does not.
     const handleMobileIntervalAreaLayout = useCallback(
       (event: LayoutChangeEvent) => {
@@ -491,10 +495,18 @@ export const TradingViewChartControls = memo(
       />
     ) : null;
 
+    const endsWithChartSwitch = Boolean(
+      renderHeaderActions &&
+      chartMode &&
+      onChartSwitch &&
+      !rightControl &&
+      !desktopToolbar,
+    );
     const chartSwitchControl =
       chartMode && onChartSwitch ? (
         <TradingViewChartModeSelect
           chartMode={chartMode}
+          isAtRightEdge={endsWithChartSwitch}
           isDisabled={isChartSwitchDisabled}
           onChartSwitch={onChartSwitch}
           onControlInteraction={onControlInteraction}
@@ -627,7 +639,8 @@ export const TradingViewChartControls = memo(
         <Stack
           testID="trading-view-chart-controls"
           bg={backgroundColor}
-          px={desktopControlsPaddingX}
+          pl={desktopControlsPaddingX}
+          pr={endsWithChartSwitch ? '$1.5' : desktopControlsPaddingX}
           py="$1"
           h={
             desktopFullscreenHeader

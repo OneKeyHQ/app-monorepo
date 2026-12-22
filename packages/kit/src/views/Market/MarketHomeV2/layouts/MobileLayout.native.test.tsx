@@ -134,7 +134,7 @@ const mockTabsLogic = {
   isTabSelectionInFlight: () => mockSelectionInFlight,
 };
 const mockTheme = Object.fromEntries(
-  ['bgApp', 'bgActive', 'text', 'textSubdued'].map((key) => [
+  ['bgApp', 'bgActive', 'text', 'textSubdued', 'borderActive'].map((key) => [
     key,
     { val: '#000000' },
   ]),
@@ -182,21 +182,28 @@ jest.mock('@onekeyhq/components', () => ({
     bold: 'Inter-Bold',
   },
   IconButton: () => null,
-  Tabs: { TabBar: () => null },
+  getFontSize: (size: string) => (size === '$headingSm' ? 14 : 16),
+  getTokenValue: (token: string) => Number(token.slice(1)) * 4,
   XStack: ({ children }: PropsWithChildren) => <div>{children}</div>,
   YStack: ({
     children,
     pt,
     bg,
+    borderBottomWidth,
     onLayout,
   }: PropsWithChildren<{
     pt?: number;
     bg?: string;
+    borderBottomWidth?: string;
     onLayout?: (event: IMockLayoutEvent) => void;
   }>) => {
     if (onLayout) mockStickyHeaderLayout = onLayout;
     return (
-      <div data-padding-top={pt} data-background={bg}>
+      <div
+        data-padding-top={pt}
+        data-background={bg}
+        data-divider={borderBottomWidth}
+      >
         {children}
       </div>
     );
@@ -677,9 +684,19 @@ it('keeps Market tabs opaque when native scroll edge support is available', () =
   );
   expect(mockPagerProps?.topScrollEdgeEffect).toBeUndefined();
   expect(mockPagerProps?.externalTopOverlayTag).toBeUndefined();
-  expect(mockPagerProps?.nativeTabBar?.style?.backgroundColor).toBe(
-    mockTheme.bgApp.val,
-  );
+  expect(mockPagerProps?.nativeTabBar?.style).toMatchObject({
+    backgroundColor: 'transparent',
+    contentPaddingHorizontal: 12,
+    itemPaddingHorizontal: 8,
+    itemSpacing: 0,
+    fontSize: 14,
+    fontFamily: 'Inter-SemiBold',
+    indicatorHeight: 1.5,
+    indicatorBottom: 1,
+  });
+  expect(
+    container.querySelector('[data-background="$bgApp"][data-divider="$px"]'),
+  ).not.toBeNull();
   const backgrounds = Array.from(
     container.querySelectorAll('[data-background]'),
     (node) => node.getAttribute('data-background'),

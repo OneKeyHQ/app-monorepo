@@ -533,6 +533,33 @@ describe('fetchStockSimpleChartPoints', () => {
     expect(serviceMarket.fetchTokenChart.mock.calls).toHaveLength(0);
   });
 
+  it('silences background token requests only when requested by the chart', async () => {
+    serviceMarketV2.fetchMarketTokenKline.mockResolvedValue({
+      total: 0,
+      points: [],
+    });
+    serviceToken.fetchTokenInfoOnly.mockRejectedValueOnce(new Error('offline'));
+    serviceMarket.fetchTokenChart.mockResolvedValue([]);
+    const token = {
+      isNative: false,
+      networkId: 'evm--1',
+      tokenAddress: '0xtoken',
+      priceMode: 'token',
+      silentTokenErrors: true,
+    } as const;
+    await fetchStockSimpleChartPoints({ ...token, range: '1W' });
+    await fetchStockSimpleChartPoints({ ...token, range: 'All' });
+    expect(
+      serviceMarketV2.fetchMarketTokenKline.mock.calls[0][0].autoToast,
+    ).toBe(false);
+    expect(
+      serviceToken.fetchTokenInfoOnly.mock.calls[0][0].autoHandleError,
+    ).toBe(false);
+    expect(
+      serviceMarket.fetchTokenChart.mock.calls[0][2]?.autoHandleError,
+    ).toBe(false);
+  });
+
   it('loads the complete native-token history by its CoinGecko ID', async () => {
     serviceToken.fetchTokenInfoOnly.mockResolvedValue({
       info: { coingeckoId: 'bitcoin' },

@@ -32,6 +32,7 @@ import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeab
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import {
   MAX_DISPLAYED_TRANSFERS,
+  formatIndexedHistoryTitle,
   formatTransferOverflowLabel,
 } from '@onekeyhq/kit/src/components/TxAction/consts';
 import { SpeedUpAction } from '@onekeyhq/kit/src/components/TxHistoryListView/SpeedUpAction';
@@ -97,6 +98,7 @@ import { EModalAssetDetailRoutes } from '@onekeyhq/shared/src/routes/assetDetail
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { getHistoryFeeDisplayValues } from '@onekeyhq/shared/src/utils/historyFeeUtils';
 import {
+  buildAddressMapInfoKey,
   convertHistoryTxFiatCurrency,
   getHistoryNativeSymbol,
   getHistoryTxDetailInfo,
@@ -141,7 +143,10 @@ import {
 
 import { getHistoryTxMeta } from '../../utils';
 
-import { HistoryDetailsLayout } from './components/HistoryDetailsLayout';
+import {
+  HistoryAddressInfo,
+  HistoryDetailsLayout,
+} from './components/HistoryDetailsLayout';
 import { useStarknetPrivateHistoryTx } from './components/StarknetTxMeta';
 import { getTronResourceUsage } from './components/TronTxMeta';
 import { InfoItem, InfoItemGroup } from './components/TxDetailsInfoItem';
@@ -926,17 +931,17 @@ function HistoryDetails() {
       return '';
     }
     const { decodedTx } = historyTx;
-    const sends = decodedTx.actions[0]?.assetTransfer?.sends;
-    const receives = decodedTx.actions[0]?.assetTransfer?.receives;
+    const action = decodedTx.actions[0];
+    const sends = action?.assetTransfer?.sends;
+    const receives = action?.assetTransfer?.receives;
     const operation = getStarknetHistoryOperationTitle(decodedTx.extraInfo, {
       isReceive: isEmpty(sends) && !isEmpty(receives),
     });
     if (operation) {
       return formatMockMessage(intl, operation);
     }
-    const label = historyTx.decodedTx.payload?.label;
-    let title = label;
-    const type = historyTx.decodedTx.payload?.type;
+    const { label, type } = decodedTx.payload ?? {};
+    let title: string | undefined;
 
     if (isSendToSelf) {
       title = intl.formatMessage({ id: ETranslations.global_send });
@@ -959,10 +964,15 @@ function HistoryDetails() {
       (!historyTx.isLocalCreated ||
         decodedTx.status !== EDecodedTxStatus.Pending)
     ) {
-      title = label;
+      title =
+        formatIndexedHistoryTitle({
+          history: historyTx,
+          action,
+          intl,
+          directionTitle: title,
+        }) ?? label;
     }
-
-    const action = decodedTx.actions[0];
+    title ??= label;
 
     // Same fallbacks the history list item uses, so the row and its details
     // page never disagree on the action type.
@@ -2042,7 +2052,7 @@ function HistoryDetails() {
       : ownUtxoAddressRead;
   const newLayoutCounterpartyRead = useMemo(() => {
     const describe = (address: string, addressNetworkId = networkId) => (
-      <AddressInfo
+      <HistoryAddressInfo
         address={address}
         networkId={addressNetworkId}
         accountId={accountId}
@@ -2204,7 +2214,7 @@ function HistoryDetails() {
         let description: ReactNode;
         if (endpoint.isPublic) {
           description = (
-            <AddressInfo
+            <HistoryAddressInfo
               address={endpoint.address}
               networkId={networkId}
               accountId={accountId}
@@ -2283,7 +2293,7 @@ function HistoryDetails() {
           }),
           text: account?.name ?? '',
           description: (
-            <AddressInfo
+            <HistoryAddressInfo
               address={account?.addressDetail?.normalizedAddress ?? ''}
               accountId={accountId}
               networkId={networkId}
@@ -2311,7 +2321,7 @@ function HistoryDetails() {
     }
     const { from, to, swapReceivedAddress, swapReceivedNetworkId } = transfer;
     const describe = (address: string, addressNetworkId: string) => (
-      <AddressInfo
+      <HistoryAddressInfo
         address={address}
         networkId={addressNetworkId}
         accountId={accountId}
@@ -2347,6 +2357,7 @@ function HistoryDetails() {
           id: ETranslations.swap_history_detail_received_address,
         }),
         address: swapReceivedAddress,
+        networkId: receivedNetworkId,
         hasExplorer: receivedNetworkId === networkId,
         description: describe(swapReceivedAddress, receivedNetworkId),
       });
@@ -2615,6 +2626,14 @@ function HistoryDetails() {
           id: isReceived ? ETranslations.global_to : ETranslations.global_from,
         })}
         ownAddress={ownUtxoAddress}
+        // A red or amber badge stands under the address.
+        isFlaggedAddress={(address, addressNetworkId = networkId) => {
+          const badge =
+            addressMap?.[
+              buildAddressMapInfoKey({ address, networkId: addressNetworkId })
+            ];
+          return badge?.type === 'critical' || badge?.type === 'warning';
+        }}
         txid={txid}
         notificationAccountId={notificationAccountId}
         onOpenAddressExplorer={

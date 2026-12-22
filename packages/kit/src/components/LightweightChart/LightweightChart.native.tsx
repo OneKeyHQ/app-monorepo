@@ -7,19 +7,15 @@ import {
   useState,
 } from 'react';
 
-import {
-  Canvas,
-  Circle,
-  Group,
-  Picture,
-  Skia,
-} from '@shopify/react-native-skia';
-import { StyleSheet } from 'react-native';
+import { NavigationContext } from '@react-navigation/core';
+import { Canvas, Picture, Skia } from '@shopify/react-native-skia';
+import { StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import {
+import Animated, {
   cancelAnimation,
   runOnJS,
   useAnimatedReaction,
+  useAnimatedStyle,
   useDerivedValue,
   useSharedValue,
   withRepeat,
@@ -46,6 +42,7 @@ import { useChartConfig } from './hooks/useChartConfig';
 import {
   buildNativeChartCrosshair,
   buildNativeChartScene,
+  fitNativeScrubSessionLabels,
   getNativeChartHover,
 } from './native/chartScene';
 import { useChartTypeface } from './native/useChartTypeface';
@@ -53,13 +50,72 @@ import { useChartTypeface } from './native/useChartTypeface';
 import type { ILightweightChartProps } from './types';
 
 const FONT_FAMILY = platformEnv.isNativeAndroid ? 'sans-serif' : 'System';
+const PULSE_DOT_RADIUS = 4;
+const PULSE_DOT_SIZE = PULSE_DOT_RADIUS * 2;
+const pulseStyles = StyleSheet.create({
+  // Skia coordinates and Reanimated translateX are physical LTR; lock the
+  // pulse overlay and clip box to LTR so RTL mirroring does not flip `left`.
+  overlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    direction: 'ltr',
+  },
+  clip: {
+    position: 'absolute',
+    overflow: 'hidden',
+    direction: 'ltr',
+  },
+  anchor: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: PULSE_DOT_SIZE,
+    height: PULSE_DOT_SIZE,
+  },
+  circle: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: PULSE_DOT_SIZE,
+    height: PULSE_DOT_SIZE,
+    borderRadius: PULSE_DOT_RADIUS,
+  },
+});
+
+function useOptionalNavigationFocus() {
+  const navigation = useContext(NavigationContext);
+  const [isFocused, setIsFocused] = useState(
+    () => navigation?.isFocused?.() ?? true,
+  );
+  useEffect(() => {
+    if (!navigation?.addListener) {
+      setIsFocused(true);
+      return undefined;
+    }
+    setIsFocused(navigation.isFocused?.() ?? true);
+    const unsubscribeFocus = navigation.addListener('focus', () =>
+      setIsFocused(true),
+    );
+    const unsubscribeBlur = navigation.addListener('blur', () =>
+      setIsFocused(false),
+    );
+    return () => {
+      unsubscribeFocus();
+      unsubscribeBlur();
+    };
+  }, [navigation]);
+  return isFocused;
+}
 
 export function LightweightChart(
   props: ILightweightChartProps & { onSkiaError?: () => void },
 ) {
   const { height, onHover, onSkiaError, nativeScrubOptions, pulseLastPoint } =
     props;
-  const { onScrubChange } = props;
+  const { onScrubChange, onPlotWidthChange } = props;
   useEffect(() => () => onScrubChange?.(false), [onScrubChange]);
   const [width, setWidth] = useState(0);
   const chartConfig = useChartConfig(props);
@@ -67,9 +123,15 @@ export function LightweightChart(
     () => ({
       ...chartConfig,
       hideCrosshairPriceLabel: props.hideCrosshairPriceLabel,
+      compactPriceAxis: props.compactPriceAxis,
       secondaryLineBlankSlots: props.secondaryLineBlankSlots,
     }),
-    [chartConfig, props.hideCrosshairPriceLabel, props.secondaryLineBlankSlots],
+    [
+      chartConfig,
+      props.compactPriceAxis,
+      props.hideCrosshairPriceLabel,
+      props.secondaryLineBlankSlots,
+    ],
   );
   const fontSize = config.fontSize ?? 12;
   const typeface = useChartTypeface();
@@ -94,7 +156,7 @@ export function LightweightChart(
     const text = [
       config.referenceLine?.title ?? '',
       ...Object.values(nativeScrubOptions?.labels ?? {}).map(
-        (label) => `${label.time}${label.price ?? ''}`,
+        (label) => `${label.time}${label.session ?? ''}${label.price ?? ''}`,
       ),
     ].join('');
     return Array.from(new Set(text.replaceAll(/\s/g, '')))
@@ -111,15 +173,38 @@ export function LightweightChart(
       }),
     [config.locale, labelFontSize, labelCharacters],
   );
+  // The tooltip's session row shares this font, so its words pick the font too.
+  const sessionCharacters = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          Object.values(nativeScrubOptions?.labels ?? {})
+            .map((label) => label.session ?? '')
+            .join(''),
+        ),
+      )
+        .toSorted()
+        .join(''),
+    [nativeScrubOptions?.labels],
+  );
+  const inlineLabel = config.referenceLine?.inlineLabel?.text ?? '';
+  const hoverZoneLabel = config.referenceLine?.hoverZone?.label ?? '';
   const timeFont = useMemo(
     () =>
       createTradingViewNativeSkiaFontForText({
         fontFamily: FONT_FAMILY,
         fontSize: 12,
         locale: config.locale ?? 'en',
-        requiredText: config.referenceLine?.title ?? '',
+        // The ellipsis ends a session row too long for the card.
+        requiredText: `${config.referenceLine?.title ?? ''}${inlineLabel}${hoverZoneLabel}${sessionCharacters}…`,
       }),
-    [config.locale, config.referenceLine?.title],
+    [
+      config.locale,
+      config.referenceLine?.title,
+      inlineLabel,
+      hoverZoneLabel,
+      sessionCharacters,
+    ],
   );
   const timeAxisFont = useMemo(() => {
     const locale =
@@ -152,18 +237,48 @@ export function LightweightChart(
         width,
         height,
         measureText: (text, font) => {
+          if (font === 'priceAxis' && config.compactPriceAxis) {
+            // The canvas draws proportional figures. Include any right ink overhang.
+            const bounds = axisFont.measureText(text);
+            return Math.ceil(bounds.width + Math.max(0, bounds.x));
+          }
           if (font === 'priceAxis')
             return getTradingViewNativeSkiaPriceAxisLabelWidth(
               text,
               axisFont,
               digitWidth,
             );
+          if (font === 'tradingLineLabel')
+            return timeFont.measureText(text).width;
           const measureFont =
             font === 'referenceLineLabel' ? referenceFont : timeAxisFont;
           return measureFont.measureText(text).width;
         },
       }),
-    [config, width, height, axisFont, digitWidth, referenceFont, timeAxisFont],
+    [
+      config,
+      width,
+      height,
+      axisFont,
+      digitWidth,
+      referenceFont,
+      timeAxisFont,
+      timeFont,
+    ],
+  );
+  useEffect(() => {
+    // An off-scale label can start listening after the plot has been measured.
+    if (scene.plot.width > 0) onPlotWidthChange?.(scene.plot.width);
+  }, [scene.plot.width, onPlotWidthChange]);
+  const scrubOptions = useMemo(
+    () =>
+      fitNativeScrubSessionLabels(
+        nativeScrubOptions,
+        (text) => timeFont.measureText(text).width,
+        scene.plot.width,
+        (text) => labelFont.measureText(text).width,
+      ),
+    [nativeScrubOptions, timeFont, labelFont, scene.plot.width],
   );
   const { textSubduedColor, lineColor } = config.theme;
   const gridColor = config.horzLineColor ?? '#E5E5EA';
@@ -217,11 +332,17 @@ export function LightweightChart(
     () => {
       'worklet';
       const commands = isScrubInPlot.value
-        ? scene.commands.filter(
-            (command) =>
+        ? scene.commands.filter((command) => {
+            if (command.kind === 'roundRect')
+              return command.customPaintId !== 'inlineLabel';
+            if (command.kind === 'text')
+              return command.customPaintId !== 'inlineLabelText';
+            return (
               command.kind !== 'polyline' ||
-              command.customPaintId !== 'secondary',
-          )
+              (command.customPaintId !== 'secondary' &&
+                command.customPaintId !== 'secondaryZone')
+            );
+          })
         : scene.commands;
       return createTradingViewNativeSkiaCommandPicture({
         commands,
@@ -243,7 +364,7 @@ export function LightweightChart(
             scene,
             touch.value.x,
             touch.value.y,
-            nativeScrubOptions,
+            scrubOptions,
             pulseLastPoint,
           )
         : { commands: [], customPaintStyles: scene.customPaintStyles };
@@ -255,7 +376,7 @@ export function LightweightChart(
       });
     },
     [active, touch, resources],
-    [scene, width, height, nativeScrubOptions, pulseLastPoint],
+    [scene, width, height, scrubOptions, pulseLastPoint],
     onSkiaError,
   );
   const onHoverRef = useRef(onHover);
@@ -309,7 +430,12 @@ export function LightweightChart(
   );
   useEffect(() => () => onHoverRef.current?.({}), []);
   const { excludeStartEdgeWidth } = useContext(HeaderScrollGestureContext);
-  const { x: plotX, width: plotWidth, height: plotHeight } = scene.plot;
+  const {
+    x: plotX,
+    y: plotY,
+    width: plotWidth,
+    height: plotHeight,
+  } = scene.plot;
   const isGestureEnabled = Boolean(onHover) || isScrubEnabled;
   const gesture = useMemo(
     () =>
@@ -366,21 +492,50 @@ export function LightweightChart(
     }
     return scene.lastPoint ?? { x: 0, y: 0 };
   }, [scene]);
-  const pulseX = useDerivedValue(() => pulsePoint.value.x);
-  const pulseY = useDerivedValue(() => pulsePoint.value.y);
+  const isRouteFocused = useOptionalNavigationFocus();
+  const hasPulsePoint = Boolean(pulseLastPoint && scene.lastPoint);
   const pulse = useSharedValue(0);
   useEffect(() => {
-    if (pulseLastPoint)
+    if (hasPulsePoint && isRouteFocused) {
       pulse.value = withRepeat(withTiming(1, { duration: 1400 }), -1, false);
+    }
     return () => {
       cancelAnimation(pulse);
       pulse.value = 0;
     };
-  }, [pulseLastPoint, pulse]);
-  const ringRadius = useDerivedValue(() => 4 * (1 + 1.4 * pulse.value));
-  const ringOpacity = useDerivedValue(() => (1 - pulse.value) * 0.5);
-  const dotRadius = useDerivedValue(
-    () => 4 * (1 + 0.3 * Math.sin(Math.PI * pulse.value)),
+  }, [hasPulsePoint, isRouteFocused, pulse]);
+  const pulseAnchorStyle = useAnimatedStyle(
+    () => ({
+      transform: [
+        { translateX: pulsePoint.value.x - plotX - PULSE_DOT_RADIUS },
+        { translateY: pulsePoint.value.y - plotY - PULSE_DOT_RADIUS },
+      ],
+    }),
+    [plotX, plotY],
+  );
+  const pulseRingStyle = useAnimatedStyle(() => ({
+    opacity: (1 - pulse.value) * 0.5,
+    transform: [{ scale: 1 + 1.4 * pulse.value }],
+  }));
+  const pulseDotStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: 1 + 0.3 * Math.sin(Math.PI * pulse.value) }],
+  }));
+  const pulseColor = props.pulseLastPointColor ?? config.theme.lineColor;
+  const pulseClipStyle = useMemo(
+    () => [
+      pulseStyles.clip,
+      {
+        left: plotX,
+        top: plotY,
+        width: plotWidth,
+        height: plotHeight,
+      },
+    ],
+    [plotHeight, plotWidth, plotX, plotY],
+  );
+  const pulseCircleColorStyle = useMemo(
+    () => [pulseStyles.circle, { backgroundColor: pulseColor }],
+    [pulseColor],
   );
   return (
     <Stack
@@ -395,29 +550,22 @@ export function LightweightChart(
           <Picture picture={crosshair} />
         </Canvas>
       </GestureDetector>
-      {/* Isolate the pulse so each animation frame does not replay the chart picture. */}
-      {pulseLastPoint && scene.lastPoint ? (
-        <Canvas
-          testID="lightweight-chart-pulse"
-          pointerEvents="none"
-          style={StyleSheet.absoluteFill}
-        >
-          <Group clip={scene.plot}>
-            <Circle
-              cx={pulseX}
-              cy={pulseY}
-              r={ringRadius}
-              opacity={ringOpacity}
-              color={props.pulseLastPointColor ?? config.theme.lineColor}
-            />
-            <Circle
-              cx={pulseX}
-              cy={pulseY}
-              r={dotRadius}
-              color={props.pulseLastPointColor ?? config.theme.lineColor}
-            />
-          </Group>
-        </Canvas>
+      {/* Animate the live dot as native transform/opacity layers instead of a
+          full-chart Skia TextureView so continuous 60/120fps pulses do not
+          compete with Android scroll composition. */}
+      {hasPulsePoint ? (
+        <View pointerEvents="none" style={pulseStyles.overlay}>
+          <View
+            testID="lightweight-chart-pulse"
+            pointerEvents="none"
+            style={pulseClipStyle}
+          >
+            <Animated.View style={[pulseStyles.anchor, pulseAnchorStyle]}>
+              <Animated.View style={[pulseCircleColorStyle, pulseRingStyle]} />
+              <Animated.View style={[pulseCircleColorStyle, pulseDotStyle]} />
+            </Animated.View>
+          </View>
+        </View>
       ) : null}
     </Stack>
   );

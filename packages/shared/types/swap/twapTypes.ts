@@ -15,21 +15,26 @@ export const SWAP_TWAP_MIN_PARTS = 2;
 export const SWAP_TWAP_MAX_PARTS = 100;
 export const SWAP_TWAP_MIN_INTERVAL_SECONDS = 60;
 export const SWAP_TWAP_MAX_INTERVAL_SECONDS = 365 * 24 * 60 * 60;
+export const SWAP_TWAP_MIN_PROTECTION_PERCENT = 0.01;
+export const SWAP_TWAP_MAX_PROTECTION_PERCENT = 99.99;
 
+// The orders endpoint maps parent orders and their parts to EExchangeState.
 export enum ESwapTwapOrderStatus {
-  OPEN = 'open',
-  FILLED = 'filled',
-  PARTIALLY_FILLED = 'partially_filled',
+  OPEN = 'pending',
+  FILLED = 'success',
+  PARTIALLY_FILLED = 'partiallyFilled',
   EXPIRED = 'expired',
-  CANCELLED = 'cancelled',
+  CANCELLED = 'canceled',
 }
 
 export enum ESwapTwapPartStatus {
   PENDING = 'pending',
+  // Only the local placeholder uses this. The endpoint keeps a live part pending.
   OPEN = 'open',
-  FILLED = 'filled',
-  SKIPPED = 'skipped',
-  CANCELLED = 'cancelled',
+  FILLED = 'success',
+  // A part that ends its window unfilled.
+  SKIPPED = 'expired',
+  CANCELLED = 'canceled',
 }
 
 export enum ESwapTwapPartSkipReason {
@@ -94,7 +99,7 @@ export interface ISwapTwapQuoteResult {
     cowSwapFeeAmount?: string;
     [key: string]: unknown;
   };
-  // Raw quote item; build-tx expects it unchanged.
+  // Raw quote item sent back to build-tx. Only `applySwapTwapTerms` changes it.
   raw: Record<string, unknown>;
 }
 
@@ -165,6 +170,16 @@ export interface ISwapTwapOrderState {
   fromTokenInfo?: ISwapTwapOrderTokenInfo;
   toTokenInfo?: ISwapTwapOrderTokenInfo;
   parts: ISwapTwapOrderPart[];
+}
+
+// Display snapshot for the next-part warning. Never persisted with the order.
+export interface ISwapTwapOrderFunding {
+  balance?: string;
+  price?: string;
+  balanceDecimals?: number;
+  allowance?: string;
+  // The other orders sharing this allowance, excluding the selected order.
+  retainedAllowance: string;
 }
 
 // Locally persisted TWAP order. The server list is the cross-device source.

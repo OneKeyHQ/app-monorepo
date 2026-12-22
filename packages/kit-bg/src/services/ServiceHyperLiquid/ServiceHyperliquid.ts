@@ -88,7 +88,11 @@ import timerUtils, {
 } from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IApiClientResponse } from '@onekeyhq/shared/types/endpoint';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
-import type { EHyperLiquidAbstractionMode } from '@onekeyhq/shared/types/hyperliquid';
+import type {
+  EHyperLiquidAbstractionMode,
+  IPerpLiquidationMapBackendResponse,
+} from '@onekeyhq/shared/types/hyperliquid';
+import { EPerpLiquidationMapErrorCode } from '@onekeyhq/shared/types/hyperliquid/liquidationMap';
 import {
   CACHE_TIME_QUANTIZE_MS,
   DEX_PREFIXES,
@@ -285,6 +289,49 @@ type IPendingAgentRotation = IAgentRotationPreview &
 const AGENT_ROTATION_PREVIEW_TTL_MS = 15 * 60_000;
 const AGENT_REMOVAL_RETRY_DELAY_MS = 500;
 const AGENT_REMOVAL_MAX_ATTEMPTS = 5;
+const LIQUIDATION_MAP_TIMEOUT_MS = 15_000;
+
+function extractAxiosResponseStatus(error: unknown): number | undefined {
+  if (typeof error !== 'object' || error === null) {
+    return undefined;
+  }
+  if ('response' in error) {
+    const { response } = error as { response?: unknown };
+    if (
+      typeof response === 'object' &&
+      response !== null &&
+      'status' in response
+    ) {
+      const { status } = response as { status?: unknown };
+      if (typeof status === 'number' && Number.isFinite(status)) {
+        return status;
+      }
+    }
+  }
+  if ('httpStatusCode' in error) {
+    const { httpStatusCode } = error as { httpStatusCode?: unknown };
+    if (typeof httpStatusCode === 'number' && Number.isFinite(httpStatusCode)) {
+      return httpStatusCode;
+    }
+  }
+  return undefined;
+}
+
+function buildLiquidationMapStatusError(status: number): OneKeyLocalError {
+  if (status === 0) {
+    return new OneKeyLocalError({
+      code: EPerpLiquidationMapErrorCode.Network,
+      message: 'Perps liquidation map network error',
+      autoToast: false,
+    });
+  }
+  return new OneKeyLocalError({
+    code: EPerpLiquidationMapErrorCode.HttpStatus,
+    message: `Perps liquidation map request failed with status ${status}`,
+    httpStatusCode: status,
+    autoToast: false,
+  });
+}
 
 function isPendingAgentRemoval(error: unknown) {
   const response = (error as IApiRequestError | undefined)?.response;
@@ -2419,6 +2466,127 @@ export default class ServiceHyperliquid extends ServiceBase {
   }
 
   @backgroundMethod()
+  async getPerpLiquidationMap({
+    coin,
+    includePrevious = false,
+    expectedEndpoint,
+  }: {
+    coin: string;
+    includePrevious?: boolean;
+    expectedEndpoint: string;
+  }): Promise<IPerpLiquidationMapBackendResponse> {
+    const controller =
+      typeof AbortController === 'function' ? new AbortController() : undefined;
+    let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+    const deadlinePromise = new Promise<never>((_resolve, reject) => {
+      deadlineTimer = setTimeout(() => {
+        controller?.abort();
+        reject(
+          new OneKeyLocalError({
+            code: EPerpLiquidationMapErrorCode.Timeout,
+            message: 'Perps liquidation map request timeout',
+            autoToast: false,
+          }),
+        );
+      }, LIQUIDATION_MAP_TIMEOUT_MS);
+    });
+
+    const requestPromise = (async () => {
+      const info = await this.getClientEndpointInfo(
+        EServiceEndpointEnum.Utility,
+      );
+      if (info.endpoint !== expectedEndpoint) {
+        throw new OneKeyLocalError({
+          code: EPerpLiquidationMapErrorCode.EndpointChanged,
+          message: 'Utility endpoint changed during liquidation map request',
+          autoToast: false,
+        });
+      }
+      const client = await appApiClient.getBasicClient({
+        ...info,
+        autoHandleError: false,
+      });
+      if (controller?.signal.aborted) {
+        throw new OneKeyLocalError({
+          code: EPerpLiquidationMapErrorCode.Timeout,
+          message: 'Perps liquidation map request timeout',
+          autoToast: false,
+        });
+      }
+      return client
+        .get<IApiClientResponse<IPerpLiquidationMapBackendResponse>>(
+          '/utility/v2/market/perps/liquidation-map',
+          {
+            params: { coin, includePrevious },
+            timeout: LIQUIDATION_MAP_TIMEOUT_MS,
+            ...(controller ? { signal: controller.signal } : {}),
+          },
+        )
+        .catch((error: unknown) => {
+          if (controller?.signal.aborted) {
+            throw new OneKeyLocalError({
+              code: EPerpLiquidationMapErrorCode.Timeout,
+              message: 'Perps liquidation map request timeout',
+              autoToast: false,
+            });
+          }
+          errorToastUtils.toastIfErrorDisable(error);
+          const responseStatus = extractAxiosResponseStatus(error);
+          if (responseStatus !== undefined) {
+            throw buildLiquidationMapStatusError(responseStatus);
+          }
+          throw error;
+        });
+    })();
+    // Prevent unhandled rejection if the outer deadline rejects first.
+    void requestPromise.catch(() => undefined);
+
+    let data: IApiClientResponse<IPerpLiquidationMapBackendResponse>;
+    let status: number | undefined;
+    try {
+      ({ data, status } = await Promise.race([
+        requestPromise,
+        deadlinePromise,
+      ]));
+    } finally {
+      if (deadlineTimer !== undefined) {
+        clearTimeout(deadlineTimer);
+      }
+    }
+
+    if (typeof status === 'number' && (status < 200 || status >= 300)) {
+      throw buildLiquidationMapStatusError(status);
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw new OneKeyLocalError({
+        code: EPerpLiquidationMapErrorCode.InvalidResponse,
+        message: 'Invalid Perps liquidation map response',
+        autoToast: false,
+      });
+    }
+    if (data.code === 30_010) {
+      throw new OneKeyLocalError({
+        code: EPerpLiquidationMapErrorCode.UpstreamUnavailable,
+        message: 'Perps liquidation map upstream unavailable',
+        autoToast: false,
+      });
+    }
+    if (
+      data.code !== 0 ||
+      !data.data ||
+      typeof data.data !== 'object' ||
+      Array.isArray(data.data)
+    ) {
+      throw new OneKeyLocalError({
+        code: EPerpLiquidationMapErrorCode.InvalidResponse,
+        message: 'Invalid Perps liquidation map response',
+        autoToast: false,
+      });
+    }
+    return data.data;
+  }
+
+  @backgroundMethod()
   async getPerpFundingHistory({
     coin,
     startTime,
@@ -4316,14 +4484,32 @@ export default class ServiceHyperliquid extends ServiceBase {
 
       const { signingModeByAddress } = await perpsUserConfigPersistAtom.get();
       if (!isCurrent()) return;
+      // External wallets reject the fixed L1 chainId, so they always use an
+      // agent. Saving it is one-way: the same address in a OneKey wallet then
+      // stays on agent until the user switches it back.
+      const { accountId } = selectedAccount;
+      const isExternal =
+        accountId && accountUtils.isExternalAccount({ accountId });
       const savedMode = signingModeByAddress?.[accountAddress] ?? 'agent';
-      const mode = signing?.mode ?? savedMode;
-      switching = mode !== savedMode;
+      const activeMode = isExternal ? 'agent' : savedMode;
+      if (accountId && activeMode !== savedMode) {
+        // The agent list may have been cached while main was active.
+        void this.fetchExtraAgentsWithCache.delete({ user: accountAddress });
+        await this.persistSigningMode(
+          { accountId, accountAddress, mode: activeMode },
+          checkSeq,
+        );
+        if (!isCurrent()) return;
+      }
+      const mode = signing?.mode ?? activeMode;
+      switching = mode !== activeMode;
       // An ordinary enable confirmation must never change the saved signer.
-      if (switching && signing?.requireCurrentMode) {
+      if (switching && (isExternal || signing?.requireCurrentMode)) {
         throw new OneKeyLocalError(
           appLocale.intl.formatMessage({
-            id: ETranslations.active_trading_account_changed__msg,
+            id: isExternal
+              ? ETranslations.perp_trade_button_account_unsupported
+              : ETranslations.active_trading_account_changed__msg,
           }),
         );
       }

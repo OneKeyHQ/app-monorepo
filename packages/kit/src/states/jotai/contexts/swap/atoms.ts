@@ -1262,10 +1262,12 @@ export const {
 export const { atom: swapProTokenValueAtom, use: useSwapProTokenValueAtom } =
   contextAtom<string>('');
 
+// Limit orders being cancelled, by order id: the same order can be listed
+// twice on one page.
 export const {
-  atom: swapProEnableCurrentSymbolAtom,
-  use: useSwapProEnableCurrentSymbolAtom,
-} = contextAtom<boolean>(false);
+  atom: swapLimitOrdersCancelingAtom,
+  use: useSwapLimitOrdersCancelingAtom,
+} = contextAtom<Record<string, boolean>>({});
 
 export const {
   atom: swapProLimitPriceValueAtom,
@@ -1378,6 +1380,28 @@ export const {
 } = contextAtom<number>(5);
 
 export const {
+  atom: swapTwapProtectionRateAtom,
+  use: useSwapTwapProtectionRateAtom,
+} = contextAtom<
+  { pairKey: string; rate: string; toIsBase: boolean } | undefined
+>(undefined);
+
+export const {
+  atom: swapTwapProtectionDraftAtom,
+  use: useSwapTwapProtectionDraftAtom,
+} = contextAtom<
+  | {
+      pairKey: string;
+      field: 'rate' | 'percent';
+      text: string;
+      toIsBase: boolean;
+      displayOnly?: boolean;
+      blurred?: boolean;
+    }
+  | undefined
+>(undefined);
+
+export const {
   atom: swapTwapPriceProtectionEditedAtom,
   use: useSwapTwapPriceProtectionEditedAtom,
 } = contextAtom<boolean>(false);
@@ -1385,7 +1409,9 @@ export const {
 export const {
   atom: swapTwapPriceProtectionConfirmedAtom,
   use: useSwapTwapPriceProtectionConfirmedAtom,
-} = contextAtom<boolean>(false);
+} = contextAtom<{ orderKey: string; maxPercent: number } | undefined>(
+  undefined,
+);
 
 export const {
   atom: swapTwapRateInvertedAtom,
@@ -1394,8 +1420,3 @@ export const {
 
 export const { atom: swapTwapOrdersAtom, use: useSwapTwapOrdersAtom } =
   contextAtom<ISwapTwapLocalOrder[]>([]);
-
-export const {
-  atom: swapTwapOrdersLoadingAtom,
-  use: useSwapTwapOrdersLoadingAtom,
-} = contextAtom<boolean>(false);

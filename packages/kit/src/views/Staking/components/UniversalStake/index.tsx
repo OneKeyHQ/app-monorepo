@@ -36,6 +36,7 @@ import {
   useIsKeyboardShown,
 } from '@onekeyhq/components';
 import type { IButtonProps } from '@onekeyhq/components';
+import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import {
   ANIMATE_ONLY_HEIGHT,
   ANIMATE_ONLY_OPACITY,
@@ -2205,7 +2206,7 @@ export function UniversalStake({
   );
   const onUserChangeAmountValue = useCallback(
     (value: string) => {
-      onChangeAmountValue(value, true);
+      return onChangeAmountValue(value, true);
     },
     [onChangeAmountValue],
   );
@@ -4971,6 +4972,13 @@ export function UniversalStake({
         );
       return { id: step.id, label, status, isRunning };
     });
+  const nativeWrapStepLabel =
+    isEarnDesktopDesign &&
+    isWrapStake &&
+    depositTaskLoading &&
+    earnUtils.isNativeProvider({ providerName })
+      ? taskProgressSteps?.find((step) => step.status === 'current')?.label
+      : undefined;
   const completedFundingLabel = completedFunding
     ? intl.formatMessage({
         id:
@@ -5065,6 +5073,7 @@ export function UniversalStake({
     ) {
       return fundingAction;
     }
+    if (nativeWrapStepLabel) return nativeWrapStepLabel;
     if (
       isEarnDesktopDesignPlatform() &&
       activeDepositTask &&
@@ -5125,6 +5134,7 @@ export function UniversalStake({
     approving,
     autoSubmitKey,
     depositTaskLoading,
+    nativeWrapStepLabel,
     hasVisibleTaskSetup,
     useApprove,
     shouldApprove,
@@ -5513,6 +5523,7 @@ export function UniversalStake({
   // On native the modal's form types its amount on the in-app keypad
   // (Send's keypad zone) instead of the system keyboard; a form whose
   // button stands inline keeps the system keyboard
+  const editor = useAmountEditor(typedAmountValue ?? '');
   const isInAppKeypad = platformEnv.isNative && !isActionInline;
   const showsWaysRow = canUseWays && ways.visible;
   const confirmText = waysButton?.label ?? effectiveOnConfirmText;
@@ -6236,6 +6247,9 @@ export function UniversalStake({
         bottomContent={amountBoxBottom}
         boxTestID={amountBoxTestID}
         onRefreshBalance={onRefreshBalance}
+        keypad={
+          isInAppKeypad ? { editor, maxDecimals: decimals ?? 6 } : undefined
+        }
         inAppKeypad={isInAppKeypad}
       />
       {amountInputDisabled ? (
@@ -6264,10 +6278,11 @@ export function UniversalStake({
           ))}
         >
           <AmountKeypad
+            editor={editor}
             testID="earn-amount-keypad"
             value={typedAmountValue ?? ''}
             onChange={onUserChangeAmountValue}
-            maxDecimals={decimals}
+            maxDecimals={decimals ?? 6}
             onReject={handleAmountReject}
             disabled={amountInputDisabled}
             accessibilityAnnouncement={`${typedAmountValue || '0'} ${

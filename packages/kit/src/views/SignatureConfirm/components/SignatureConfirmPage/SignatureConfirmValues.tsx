@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { createContext, useContext, useEffect, useMemo } from 'react';
+import type { ReactNode } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -19,8 +20,12 @@ import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import { isLightningAddress } from '@onekeyhq/shared/src/utils/lnUrlUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import { EHostSecurityLevel } from '@onekeyhq/shared/types/discovery';
+import type { ITransactionSecurityCheckResult } from '@onekeyhq/shared/types/transactionSecurity';
 
+import { isSameAddress } from '../../pageModel/signatureConfirmPageModel';
 import {
   useConfirmValueSize,
   useIsConfirmWide,
@@ -39,12 +44,12 @@ const ADDRESS_LINE_MAX = 22;
 const ADDRESS_LINE_MAX_WIDE = 48;
 export const ADDRESS_TAIL = 6;
 
-// The ends of an address people compare, which the page darkens: past an 0x, six characters each.
+// The ends of an address people compare, which the page marks: past an 0x, six characters each.
 export function getAddressHead(address: string) {
   return address.startsWith('0x') ? 8 : 6;
 }
 
-// An address cut to the ends the page darkens in it, so a short mention reads against its full row at a glance.
+// An address cut to the ends the page marks in it, so a short mention reads against its full row at a glance.
 export function shortenComparedAddress(address: string) {
   const head = getAddressHead(address);
   if (address.length <= head + ADDRESS_TAIL + 1) {
@@ -53,19 +58,91 @@ export function shortenComparedAddress(address: string) {
   return `${address.slice(0, head)}…${address.slice(-ADDRESS_TAIL)}`;
 }
 
-// Every address reads one way: the ends people compare in $text, the middle subdued, and no color that could read as
-// "verified". Long addresses break into even lines of at most 22 characters. A row's address lines up as its value does.
+// A Lightning invoice runs to hundreds of characters that no one reads one by one, far more than a row or the panel
+// an address opens large in has room for. Its row shows its two ends, as many as the page showed before the redesign,
+// and is copied whole. Anything shorter, and a Lightning address of any length, reads as every address does.
+const INVOICE_HEAD = 44;
+const INVOICE_TAIL = 33;
+const INVOICE_ELLIPSIS = '...';
+
+export function shortenLightningInvoice({
+  address,
+  networkId,
+}: {
+  address: string;
+  networkId: string;
+}) {
+  if (
+    !networkUtils.isLightningNetworkByNetworkId(networkId) ||
+    address.length <= INVOICE_HEAD + INVOICE_TAIL + INVOICE_ELLIPSIS.length ||
+    isLightningAddress(address)
+  ) {
+    return undefined;
+  }
+  return accountUtils.shortenAddress({
+    address,
+    leadingLength: INVOICE_HEAD,
+    trailingLength: INVOICE_TAIL,
+  });
+}
+
+// The addresses Prime's check warns about. Its findings stand in the card at the page's foot, so a row with one of these
+// addresses learns of it here.
+const WarnedAddressesContext = createContext<string[] | undefined>(undefined);
+
+export function WarnedAddressesProvider({
+  result,
+  children,
+}: {
+  result: ITransactionSecurityCheckResult | undefined;
+  children?: ReactNode;
+}) {
+  const features = result?.detail.features;
+  const addresses = useMemo(
+    () =>
+      features?.flatMap(({ level, address }) =>
+        address &&
+        (level === EHostSecurityLevel.High ||
+          level === EHostSecurityLevel.Medium)
+          ? [address]
+          : [],
+      ),
+    [features],
+  );
+  return (
+    <WarnedAddressesContext.Provider value={addresses}>
+      {children}
+    </WarnedAddressesContext.Provider>
+  );
+}
+
+// Whether an address has a warning: one its caller knows of (a risk tag, the finding it is shown in) or one of Prime's.
+export function useIsFlaggedAddress(address: string, isFlagged?: boolean) {
+  const warned = useContext(WarnedAddressesContext);
+  return Boolean(
+    isFlagged || warned?.some((item) => isSameAddress(item, address)),
+  );
+}
+
+// Every address reads one way: the ends people compare in green, as the Receive page writes one (OK-69803), and the
+// middle subdued. Long addresses break into even lines of at most 22 characters. A row's address lines up as its value
+// does.
 export function AddressText({
   address,
   size = '$bodyMd',
   align,
+  isFlagged: isFlaggedByCaller,
 }: {
   address: string;
   size?: ISizableTextProps['size'];
   align?: 'left' | 'right';
+  // The address has a warning (a risk tag, a security check's finding). Its ends stay plain: green beside the warning
+  // would read as cleared.
+  isFlagged?: boolean;
 }) {
   const isWide = useIsConfirmWide();
   const valueAlign = useSignatureConfirmValueAlign();
+  const isFlagged = useIsFlaggedAddress(address, isFlaggedByCaller);
   const isLeft = (align ?? valueAlign.text) === 'left';
   const lineMax = isWide ? ADDRESS_LINE_MAX_WIDE : ADDRESS_LINE_MAX;
   const head = getAddressHead(address);
@@ -89,7 +166,7 @@ export function AddressText({
           key={index}
           size={size}
           fontFamily="$monoRegular"
-          color="$text"
+          color={isFlagged ? '$text' : '$textInteractive'}
           // In the desktop modal a line too long for its room (a recipient's, beside what it gets) breaks into even
           // lines instead of running past it.
           style={

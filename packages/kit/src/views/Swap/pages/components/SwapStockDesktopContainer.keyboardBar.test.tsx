@@ -13,9 +13,11 @@ import { StockAmountInput } from './SwapStockDesktopContainer';
 type IMockInputProps = {
   inputAccessoryViewID?: string;
   showSoftInputOnFocus?: boolean;
+  disableKeyboardShortcuts?: boolean;
   onFocus?: () => void;
   onBlur?: () => void;
 };
+let mockKeypadField: { editor: unknown } | undefined;
 let mockLastInputProps: IMockInputProps | undefined;
 let mockKeypadStore: { markPayCardTouch: () => void } | undefined;
 type IMockNotification = { swapPercentageInputStageShowForNative?: boolean };
@@ -122,7 +124,14 @@ jest.mock('@onekeyhq/components', () => {
 jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
   const { createElement } = jest.requireActual<typeof import('react')>('react');
   return {
-    AmountInput: ({ inputProps }: { inputProps?: IMockInputProps }) => {
+    AmountInput: ({
+      inputProps,
+      keypad,
+    }: {
+      inputProps?: IMockInputProps;
+      keypad?: typeof mockKeypadField;
+    }) => {
+      mockKeypadField = keypad;
       mockLastInputProps = inputProps;
       return createElement('div', {
         'data-testid': 'amount',
@@ -303,7 +312,7 @@ it("on the Trade tab's keypad the pay amount has no keyboard bar and focus raise
   expect(
     view.getByTestId('amount').getAttribute('data-accessory-id'),
   ).toBeNull();
-  expect(mockLastInputProps?.showSoftInputOnFocus).toBe(false);
+  expect(mockKeypadField?.editor).toBeDefined();
   expect(view.getByTestId('keypad').getAttribute('data-visible')).toBe('false');
 
   act(() => mockLastInputProps?.onFocus?.());

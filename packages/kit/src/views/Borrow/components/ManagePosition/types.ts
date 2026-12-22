@@ -1,6 +1,7 @@
 import type { ReactElement, ReactNode } from 'react';
 
 import type { IXStackProps } from '@onekeyhq/components';
+import type { IAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import type { IEarnOutcome } from '@onekeyhq/kit/src/views/Staking/components/UniversalStake/EarnFormSummary';
 import type {
   EApproveType,
@@ -220,6 +221,7 @@ export interface IManagePositionState {
   amountBoxTestID?: string;
   onRefreshBalance?: () => Promise<unknown> | void;
   // Bumped as the in-app keypad refuses a key, to shake the amount
+  amountInputEditor?: IAmountEditor;
   amountRejectTick?: number;
   // The in-app keypad is up: the amount holds the focus
   keypadRaised?: boolean;

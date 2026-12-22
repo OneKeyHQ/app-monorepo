@@ -19,6 +19,8 @@ import {
   type ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 
+import { MarketTestIDs } from '../../../testIDs';
+
 import { SwapPanel } from './SwapPanel';
 
 import type SwapPanelFooterButtons from './SwapPanelFooterButtons';
@@ -44,9 +46,11 @@ const payToken: ISwapToken = {
   isNative: true,
 };
 
+let mockIsTablet = false;
 jest.mock('@onekeyhq/components', () => {
   const Container = ({ children }: PropsWithChildren) => <>{children}</>;
   return {
+    isNativeTablet: () => mockIsTablet,
     Button: ({
       children,
       disabled,
@@ -77,11 +81,23 @@ jest.mock('@onekeyhq/components', () => {
     Stack: Container,
     View: Container,
     XStack: Container,
-    YStack: Container,
+    YStack: ({
+      children,
+      maxWidth,
+    }: PropsWithChildren<{ maxWidth?: number }>) => (
+      <div data-max-width={maxWidth}>{children}</div>
+    ),
     usePageFooterSafeAreaBottom: () => 0,
     usePageFooterTabBarHeight: () => 0,
+    useSafeAreaInsets: () => ({ bottom: 0 }),
+    useScrollContentTabBarOffset: () => undefined,
   };
 });
+jest.mock('react-native-reanimated', () => ({}));
+jest.mock(
+  '@onekeyhq/kit/src/components/InPageTwoColumn/useSteppedMotion',
+  () => ({}),
+);
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
@@ -361,6 +377,20 @@ describe('Market mobile Buy / Sell modal entry', () => {
     },
   );
 
+  it('keeps the position line and the buttons at one readable width on a tablet', () => {
+    mockIsTablet = true;
+    const { container } = render(<SwapPanel swapToken={token} mobileLayout />);
+    const content = container.querySelector('[data-max-width="640"]');
+    expect(
+      content?.contains(
+        screen.getByText(ETranslations.dexmarket_details_myposition),
+      ),
+    ).toBe(true);
+    expect(
+      content?.contains(screen.getByTestId(MarketTestIDs.detailBuyButton)),
+    ).toBe(true);
+  });
+
   it('shows loading instead of a zero position until the first result arrives', () => {
     const { container, rerender } = render(
       <SwapPanel swapToken={token} mobileLayout isPortfolioPending />,
@@ -375,6 +405,7 @@ describe('Market mobile Buy / Sell modal entry', () => {
     jest.clearAllMocks();
     jest.replaceProperty(platformEnv, 'isNative', true);
     jest.replaceProperty(platformEnv, 'isWeb', false);
+    mockIsTablet = false;
     mockActiveAccount = {};
     mockSpeedConfigReady = true;
   });

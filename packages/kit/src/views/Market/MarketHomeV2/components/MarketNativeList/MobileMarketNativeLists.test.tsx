@@ -6,6 +6,7 @@ import type { CSSProperties, PropsWithChildren, ReactElement } from 'react';
 import { act, render } from '@testing-library/react';
 
 import { NativePerpsMarketList } from '@onekeyhq/kit/src/components/NativePerpsMarketList';
+import { MarketListWidthContext } from '@onekeyhq/kit/src/components/NativePerpsMarketList/MarketListWidthContext';
 import { useSimpleMarketFavorites } from '@onekeyhq/kit/src/views/Perp/components/Simple/useSimpleMarketFavorites';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
@@ -250,18 +251,6 @@ jest.mock('react-native', () => ({
   Dimensions: { get: () => ({ width: 402, height: 874 }) },
   PixelRatio: { get: () => 3 },
   StyleSheet: { create: (styles: Record<string, unknown>) => styles },
-  ScrollView: ({
-    children,
-    testID,
-    contentContainerStyle,
-  }: PropsWithChildren<{
-    testID?: string;
-    contentContainerStyle?: CSSProperties;
-  }>) => (
-    <div data-testid={testID} style={contentContainerStyle}>
-      {children}
-    </div>
-  ),
 }));
 jest.mock('react-native-pager-view', () => ({
   NativeScroller: ({
@@ -749,7 +738,7 @@ describe('MobileMarketNativeTokenList refresh', () => {
 });
 
 it.each([false, true])(
-  'keeps empty favorites content filling the viewport only on iOS (Android=%s)',
+  'renders empty favorites in the pager scroller on every native platform (Android=%s)',
   (isAndroid) => {
     mockEmptyWatchlist = true;
     mockIsNativeAndroid = isAndroid;
@@ -764,7 +753,7 @@ it.each([false, true])(
         />,
       );
       const content = getByTestId('market-favorites-empty-scroll');
-      expect(content.hasAttribute('data-native-scroller')).toBe(isAndroid);
+      expect(content.hasAttribute('data-native-scroller')).toBe(true);
       expect(content.style.flexGrow).toBe(isAndroid ? '' : '1');
       expect(content.style.paddingTop).toBe('20px');
       expect(content.style.paddingBottom).toBe(isAndroid ? '20px' : '');
@@ -1292,8 +1281,10 @@ describe('native market listing favorites', () => {
       expect(row.volumeSubtitle).toBeUndefined();
       expect(row.title).toBe('Apple');
       if (expectedMode === 'three') {
-        expect(row.subtitlePrefix?.text).toBe('AAPL');
-        expect(row.subtitle).toBeUndefined();
+        // Alone on its line, the ticker takes the place it has in compact rows:
+        // iOS loses it when a resize moves it from one place to the other.
+        expect(row.subtitle).toBe('AAPL');
+        expect(row.subtitlePrefix).toBeUndefined();
       } else if (expectedMode === 'two') {
         // The list header names the volume, so the figure stays bare.
         expect(row.subtitlePrefix?.text).toBe('AAPL');
@@ -1307,6 +1298,38 @@ describe('native market listing favorites', () => {
     expect(mockNativeListMounts).toBe(mountCount + 1);
     mockStockItems = previousItems;
   });
+});
+
+it('keeps the columns of the width it will settle at while its width moves', () => {
+  const previousItems = mockStockItems;
+  const itemWithVolume = { ...mockStockItems[0], volume24h: '1000' };
+  mockStockItems = [itemWithVolume];
+  const onColumnModeChange = jest.fn();
+  const renderAt = (settledWidth: number) => (
+    <MarketListWidthContext.Provider value={settledWidth}>
+      <MobileMarketNativeStockList
+        selectedCategoryId="all"
+        listContainerProps={{ paddingBottom: 20 }}
+        onColumnModeChange={onColumnModeChange}
+      />
+    </MarketListWidthContext.Provider>
+  );
+  const metricCount = () =>
+    (mockNativeSnapshot?.rows[0] as { metrics?: readonly unknown[] }).metrics
+      ?.length;
+  const { rerender } = render(renderAt(1372));
+  expect(metricCount()).toBe(3);
+  rerender(renderAt(686));
+  [1200, 900, 686].forEach((width) => {
+    act(() => {
+      mockNativeLayout?.({
+        nativeEvent: { layout: { width } },
+      } as LayoutChangeEvent);
+    });
+    expect(metricCount()).toBeUndefined();
+    expect(onColumnModeChange).toHaveBeenLastCalledWith('compact');
+  });
+  mockStockItems = previousItems;
 });
 
 describe('native listing favorite menus', () => {

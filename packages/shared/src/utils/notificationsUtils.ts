@@ -40,7 +40,6 @@ import { openUrlExternal, openUrlInSystemBrowser } from './openUrlUtils';
 import { buildModalRouteParams } from './routeUtils';
 import {
   buildSwapTabNavigationParams,
-  isSwapTabPrefillRetired,
   markSwapTabPrefillRetired,
 } from './swapEntryUtils';
 import timerUtils from './timerUtils';
@@ -175,54 +174,17 @@ function getSwapTabRoute(view?: typeof appGlobals.$navigationRef.current) {
 
 export function retireSwapTabPrefill(swapPrefill: ISwapTabPrefill) {
   markSwapTabPrefillRetired(swapPrefill);
-  // Rotation can move the pending request before the source form unmounts.
-  for (const view of [
-    appGlobals.$navigationRef?.current,
-    appGlobals.$tabletMainViewNavigationRef?.current,
-  ]) {
-    const route = getSwapTabRoute(view);
-    const currentPrefill = route?.params?.swapPrefill;
-    if (view && route && currentPrefill?.requestId === swapPrefill.requestId) {
-      markSwapTabPrefillRetired(currentPrefill);
-      view.dispatch({
-        ...CommonActions.setParams({ swapPrefill: undefined }),
-        target: route.stackKey,
-        source: route.routeKey,
-      });
-    }
-  }
-}
-
-export function transferTabletSwapPrefill(isSplitViewActive: boolean) {
-  const mainView = appGlobals.$tabletMainViewNavigationRef?.current;
-  const rootView = appGlobals.$navigationRef?.current;
-  if (!mainView || !rootView) return;
-
-  const visible = isSplitViewActive ? mainView : rootView;
-  const hidden = isSplitViewActive ? rootView : mainView;
-  const previous = getSwapTabRoute(hidden);
-  const next = getSwapTabRoute(visible);
-  const swapPrefill = previous?.params?.swapPrefill;
-  if (!previous || !next || !swapPrefill) return;
-
-  // The navigators outlive their Trade forms. Move the request when the form
-  // changes panes, keeping a request already owned by the visible route.
-  if (!next.params?.swapPrefill && !isSwapTabPrefillRetired(swapPrefill)) {
-    visible.dispatch({
-      ...CommonActions.setParams({
-        tab: 'swap',
-        swapPrefill,
-        swapTabNavigationId: previous.params?.swapTabNavigationId,
-      }),
-      target: next.stackKey,
-      source: next.routeKey,
+  const view = appGlobals.$navigationRef?.current;
+  const route = getSwapTabRoute(view);
+  const currentPrefill = route?.params?.swapPrefill;
+  if (view && route && currentPrefill?.requestId === swapPrefill.requestId) {
+    markSwapTabPrefillRetired(currentPrefill);
+    view.dispatch({
+      ...CommonActions.setParams({ swapPrefill: undefined }),
+      target: route.stackKey,
+      source: route.routeKey,
     });
   }
-  hidden.dispatch({
-    ...CommonActions.setParams({ swapPrefill: undefined }),
-    target: previous.stackKey,
-    source: previous.routeKey,
-  });
 }
 
 export async function navigateToNotificationDetailByLocalParams({
@@ -230,7 +192,6 @@ export async function navigateToNotificationDetailByLocalParams({
   navigationAction,
   localParams: originalLocalParams,
   getEarnAccount,
-  getIsSplitViewActive,
 }: {
   payload: {
     screen: string;
@@ -239,7 +200,6 @@ export async function navigateToNotificationDetailByLocalParams({
   navigationAction?: 'push';
   localParams: Record<string, string | undefined>;
   getEarnAccount: IGetEarnAccountFunc;
-  getIsSplitViewActive?: () => boolean;
 }) {
   const { screen } = payload;
   let navigationParams = payload.params;
@@ -469,73 +429,21 @@ export async function navigateToNotificationDetailByLocalParams({
       return;
     }
 
-    if (
-      appGlobals.$tabletMainViewNavigationRef?.current &&
-      navigationParams?.screen &&
-      (!navigationParams?.params?.screen ||
-        navigationParams?.params?.screen === ETabMarketRoutes.TabMarket)
-    ) {
-      const redirectTab = createNativeTabRedirection();
-      appGlobals.$tabletMainViewNavigationRef.current.navigate(
-        screen,
-        navigationParams,
-        {
-          pop: true,
-        },
-      );
-      requestIdleCallback(() => {
-        appGlobals.$navigationRef.current?.navigate(screen, navigationParams, {
-          pop: true,
-        });
-      });
-      // Execute tab redirection after navigation
-      redirectTab();
-    } else {
-      if (isStaleSwapTabNavigation()) return;
-      await popToMainRoute();
-      await timerUtils.wait(350);
-      if (isStaleSwapTabNavigation()) return;
-      const rootView = appGlobals.$navigationRef.current;
-      const tabletMainView = isSwapTabNavigation
-        ? appGlobals.$tabletMainViewNavigationRef?.current
-        : undefined;
-      if (isSwapTabNavigation) {
-        for (const view of [rootView, tabletMainView]) {
-          const pending = getSwapTabRoute(view)?.params?.swapPrefill;
-          if (pending) markSwapTabPrefillRetired(pending);
-        }
-      }
-      if (tabletMainView) {
-        // Both panes need the new tab and only the visible form gets a prefill.
-        const splitViewActive = getIsSplitViewActive?.();
-        const visibleView = splitViewActive ? tabletMainView : rootView;
-        const otherView = splitViewActive ? rootView : tabletMainView;
-        visibleView?.navigate(screen, navigationParams, { pop: true });
-        if (!isStaleSwapTabNavigation()) {
-          otherView?.navigate(
-            screen,
-            {
-              ...navigationParams,
-              params: {
-                ...navigationParams.params,
-                params: {
-                  ...navigationParams.params.params,
-                  swapPrefill: undefined,
-                },
-              },
-            },
-            { pop: true },
-          );
-        }
-        return;
-      }
-      const redirectTab = createNativeTabRedirection();
-      rootView?.navigate(screen, navigationParams, {
-        pop: true,
-      });
-      // Execute tab redirection after navigation
-      redirectTab();
+    if (isStaleSwapTabNavigation()) return;
+    await popToMainRoute();
+    await timerUtils.wait(350);
+    if (isStaleSwapTabNavigation()) return;
+    const rootView = appGlobals.$navigationRef.current;
+    if (isSwapTabNavigation) {
+      const pending = getSwapTabRoute(rootView)?.params?.swapPrefill;
+      if (pending) markSwapTabPrefillRetired(pending);
     }
+    const redirectTab = createNativeTabRedirection();
+    rootView?.navigate(screen, navigationParams, {
+      pop: true,
+    });
+    // Execute tab redirection after navigation
+    redirectTab();
   } else if (screen === ERootRoutes.Modal) {
     if (isLegacyModalPush) {
       if (

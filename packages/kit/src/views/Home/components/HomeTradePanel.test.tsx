@@ -3,6 +3,8 @@ import type { ReactNode } from 'react';
 
 import { render } from '@testing-library/react';
 
+import { EPageType } from '@onekeyhq/components/src/hocs/PageType/pageType';
+
 import { HomeTradeDock } from './HomeTradePanel';
 
 const mockFormProps: Array<Record<string, unknown>> = [];
@@ -54,6 +56,10 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
 describe('the desktop home trade column', () => {
   it('asks for a Swap & Bridge-only form: no Market / Limit selector, and no Limit, TWAP or Stock order replayed from history', () => {
     render(<HomeTradeDock showPanel>{null}</HomeTradeDock>);
-    expect(mockFormProps.at(-1)).toMatchObject({ swapBridgeOnly: true });
+    // The modal page type is what keeps the Market / Limit selector out.
+    expect(mockFormProps.at(-1)).toMatchObject({
+      swapBridgeOnly: true,
+      pageType: EPageType.modal,
+    });
   });
 });

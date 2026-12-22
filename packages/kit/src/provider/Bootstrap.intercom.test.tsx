@@ -47,7 +47,6 @@ const unrelatedModules = [
   '../background/instance/backgroundApiProxy',
   '../components/AccountSelector/AccountSelectorProvider',
   '../components/AppUpdate',
-  '../components/SplitViewPrompt',
   '../hooks/useAppNavigation',
   '../hooks/useHandleAppStateActive',
   '../hooks/useOnLock',

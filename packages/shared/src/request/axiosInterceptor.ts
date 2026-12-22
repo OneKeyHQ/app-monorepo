@@ -427,7 +427,7 @@ axios.interceptors.response.use(
             path: getRequestLogUrl(config.url) as string,
             statusCode: response.status,
             requestId: config.headers[HEADER_REQUEST_ID_KEY],
-            responseCode: response.data.code,
+            responseCode: response.data?.code,
           });
         }
         logNetworkThrottleRequestTiming({
@@ -445,30 +445,45 @@ axios.interceptors.response.use(
       return response;
     }
 
-    const data = response.data as IOneKeyAPIBaseResponse;
+    const rawData: unknown = response.data;
+    const data =
+      rawData && typeof rawData === 'object' && !Array.isArray(rawData)
+        ? (rawData as IOneKeyAPIBaseResponse)
+        : undefined;
 
     logNetworkThrottleRequestTiming({
       config,
       statusCode: response.status,
-      responseCode: data.code,
+      responseCode: data?.code,
     });
 
-    if ((config as any).autoHandleError !== false && data.code !== 0) {
+    const isRejectedStatus =
+      typeof response.status === 'number' &&
+      config.validateStatus !== null &&
+      (typeof config.validateStatus === 'function'
+        ? !config.validateStatus(response.status)
+        : response.status < 200 || response.status >= 300);
+    const isNon2xxWithoutEnvelope = !data && isRejectedStatus;
+
+    if (
+      ((config as any).autoHandleError !== false && data?.code !== 0) ||
+      isNon2xxWithoutEnvelope
+    ) {
       const requestIdKey = HEADER_REQUEST_ID_KEY;
       if (platformEnv.isDev) {
         console.error(requestIdKey, config.headers[requestIdKey]);
       }
 
       let autoToast = !!data?.message;
-      if (data.disableAutoToast) {
+      if (data?.disableAutoToast) {
         autoToast = false;
       }
 
       const serverApiError = new OneKeyServerApiError({
         autoToast,
         disableFallbackMessage: true,
-        message: getServerApiErrorMessage(data),
-        code: data.code,
+        message: getServerApiErrorMessage(data ?? {}),
+        code: data?.code,
         httpStatusCode: response.status,
         data: {
           ...data,
@@ -480,14 +495,17 @@ axios.interceptors.response.use(
       throw serverApiError;
     }
     if (isEnableLogNetwork(config.url)) {
+      // Users export the request log, and a service can repeat in its message
+      // what it was sent, such as an account address. A line holds the
+      // status, the code and the request ID, never the message. The caller
+      // still gets the answer with its message.
       defaultLogger.app.network.end({
         requestType: 'axios',
         method: config.method as string,
         path: getRequestLogUrl(config.url) as string,
         statusCode: response.status,
         requestId: config.headers[HEADER_REQUEST_ID_KEY],
-        responseCode: data.code,
-        responseErrorMessage: data.code !== 0 ? data.message : '',
+        responseCode: data?.code,
       });
       (response as IAxiosResponse<any>).$requestId =
         config.headers[HEADER_REQUEST_ID_KEY];
@@ -512,6 +530,8 @@ axios.interceptors.response.use(
       const isOneKeyDomain = await checkRequestIsOneKeyDomain({
         config,
       });
+      // As in the end line above: the status, the code and the request ID,
+      // never the message of the answer.
       defaultLogger.app.network.error({
         requestType: 'axios',
         method: config.method as string,
@@ -519,7 +539,6 @@ axios.interceptors.response.use(
         statusCode: response?.status,
         requestId: config.headers[HEADER_REQUEST_ID_KEY],
         responseCode: response?.data?.code,
-        errorMessage: response?.data?.message,
       });
       if (isOneKeyDomain && Number(response.status) === 403) {
         // A business ban is independent of regional HTTP 403 restrictions.

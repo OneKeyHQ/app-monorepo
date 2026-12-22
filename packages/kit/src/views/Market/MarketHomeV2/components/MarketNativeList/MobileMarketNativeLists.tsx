@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { RefObject } from 'react';
 
 import { useIntl } from 'react-intl';
-import { Dimensions, ScrollView } from 'react-native';
+import { Dimensions } from 'react-native';
 import { NativeScroller } from 'react-native-pager-view';
 
 import {
@@ -35,6 +35,7 @@ import {
   useWatchlistContextMenus,
   withContextMenu,
 } from '@onekeyhq/kit/src/components/NativePerpsMarketList/useNativeFavoriteMenu';
+import { SelectedMarketRowContext } from '@onekeyhq/kit/src/components/NativePerpsMarketList/useSelectedMarketRow';
 import {
   useMarketWatchListV2Atom,
   useRefreshWatchListV2OnEvents,
@@ -62,6 +63,7 @@ import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
 
 import { useWatchListV2Action } from '../../../components/watchListHooksV2';
 import { usePerpsNavigation } from '../../../hooks/usePerpsNavigation';
+import { marketSelectedRowKeyStore } from '../../../MarketTabLayout/marketTabLayoutState';
 import { MarketTestIDs } from '../../../testIDs';
 import { useMarketPerpsTokenList } from '../MarketPerpsList/hooks/useMarketPerpsTokenList';
 import { MarketRecommendList } from '../MarketRecommendList';
@@ -328,6 +330,7 @@ function MobileMarketNativeTokenListImpl({
         event.actionKey === 'open-detail' &&
         !shouldSuppressItemPress?.()
       ) {
+        marketSelectedRowKeyStore.set(event.rowKey);
         void toMarketDetailPage({
           ...item,
           tokenAddress: item.address,
@@ -618,6 +621,7 @@ function MobileMarketNativeWatchlistImpl({
         if (item.perpsCoin) {
           navigateToPerps(item.perpsCoin);
         } else {
+          marketSelectedRowKeyStore.set(event.rowKey);
           void toMarketDetailPage({
             ...item,
             tokenAddress: item.address,
@@ -678,39 +682,27 @@ function MobileMarketNativeWatchlistImpl({
   );
 
   const showSkeleton = Boolean(result.isLoading) && result.data.length === 0;
+  // Pager pages must not use React Native's ScrollView. The pager makes
+  // horizontal ScrollViews in its header wait for its vertical drag gesture,
+  // that link cannot be removed, and Fabric recycles the native view into the
+  // next ScrollView, whose one-finger vertical drags would then never start.
   if (!watchlistState.isMounted) {
-    return <ScrollView style={NATIVE_LIST_STYLE.fill} />;
+    return <NativeScroller style={NATIVE_LIST_STYLE.fill} />;
   }
   if (showsEmptyState) {
-    const recommendations = (
-      <Stack alignItems="center">
-        <MarketRecommendList
-          maxSize={8}
-          recommendedTokens={recommendedTokens}
-        />
-      </Stack>
-    );
-    if (isNativeAndroid) {
-      return (
-        <NativeScroller
-          style={NATIVE_LIST_STYLE.fill}
-          testID="market-favorites-empty-scroll"
-          contentContainerStyle={emptyScrollContentContainerStyle}
-        >
-          {recommendations}
-        </NativeScroller>
-      );
-    }
     return (
-      <ScrollView
+      <NativeScroller
         style={NATIVE_LIST_STYLE.fill}
-        nestedScrollEnabled
-        contentInsetAdjustmentBehavior="never"
         testID="market-favorites-empty-scroll"
         contentContainerStyle={emptyScrollContentContainerStyle}
       >
-        {recommendations}
-      </ScrollView>
+        <Stack alignItems="center">
+          <MarketRecommendList
+            maxSize={8}
+            recommendedTokens={recommendedTokens}
+          />
+        </Stack>
+      </NativeScroller>
     );
   }
 
@@ -813,6 +805,7 @@ function MobileMarketNativeStockListImpl({
         event.actionKey === 'open-detail' &&
         !shouldSuppressItemPress?.()
       ) {
+        marketSelectedRowKeyStore.set(event.rowKey);
         void toMarketStockDetailPage(item);
       }
     },
@@ -920,6 +913,7 @@ function MobileMarketNativeTopCoinsListImpl({
         return;
       }
       if (event.actionKey === 'open-detail' && !shouldSuppressItemPress?.()) {
+        marketSelectedRowKeyStore.set(event.rowKey);
         void handleItemPress(item);
       }
     },
@@ -973,18 +967,22 @@ function MobileMarketNativePerpsListImpl({
     dataCacheRef,
     selectedCategoryId,
   });
+  // A contract opens in the Perps tab, never beside this list. Its row key can
+  // be the same as that of a stock that is open here.
   return (
-    <NativePerpsMarketList
-      favorites={favorites}
-      tokens={tokens}
-      isLoading={Boolean(isLoading)}
-      isError={isError}
-      retry={refresh}
-      onOpen={navigateToPerps}
-      listContainerProps={listContainerProps}
-      onColumnModeChange={onColumnModeChange}
-      shouldSuppressItemPress={shouldSuppressItemPress}
-    />
+    <SelectedMarketRowContext.Provider value={undefined}>
+      <NativePerpsMarketList
+        favorites={favorites}
+        tokens={tokens}
+        isLoading={Boolean(isLoading)}
+        isError={isError}
+        retry={refresh}
+        onOpen={navigateToPerps}
+        listContainerProps={listContainerProps}
+        onColumnModeChange={onColumnModeChange}
+        shouldSuppressItemPress={shouldSuppressItemPress}
+      />
+    </SelectedMarketRowContext.Provider>
   );
 }
 

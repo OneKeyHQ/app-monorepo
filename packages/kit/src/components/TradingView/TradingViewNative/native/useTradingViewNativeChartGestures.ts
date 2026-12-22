@@ -1,6 +1,6 @@
 import { useCallback, useContext, useMemo, useRef } from 'react';
 
-import { I18nManager, Platform, useWindowDimensions } from 'react-native';
+import { I18nManager, Platform } from 'react-native';
 import { Gesture } from 'react-native-gesture-handler';
 import {
   ReduceMotion,
@@ -12,7 +12,11 @@ import {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { AndroidHaptics, Haptics } from '@onekeyhq/components';
+import {
+  AndroidHaptics,
+  Haptics,
+  useTabSceneWindow,
+} from '@onekeyhq/components';
 import { HeaderScrollGestureContext } from '@onekeyhq/components/src/composite/HeaderScrollGestureContext';
 
 import {
@@ -127,7 +131,7 @@ export function useTradingViewNativeChartGestures({
   const { gestures: headerScrollGestures, excludeStartEdgeWidth } = useContext(
     HeaderScrollGestureContext,
   );
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth } = useTabSceneWindow();
   const isRTL = I18nManager.isRTL;
   const shouldWaitForPageScroll =
     prioritizePageScroll && headerScrollGestures.length > 0;

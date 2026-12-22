@@ -597,10 +597,12 @@ export function isValidDeepLink(url: string) {
   );
 }
 
-export const validateUrl = (
+// The URL that browser input stands for, or undefined when the input is not a
+// URL and can only be searched for.
+const resolveUrlInput = (
   url: string,
   options?: ILocalhostUrlOptions,
-): string => {
+): string | undefined => {
   if (options?.allowLocalhostUrl) {
     const localUrl = normalizeHttpLocalUrl(url);
     if (localUrl) {
@@ -656,10 +658,19 @@ export const validateUrl = (
     return httpsUrl;
   }
 
-  // If still not valid, return Google search URL
-  const searchUrl = buildGoogleSearchUrl(url);
-  return searchUrl;
+  return undefined;
 };
+
+// Whether `validateUrl` turns this input into a web search.
+export const isWebSearchInput = (
+  url: string,
+  options?: ILocalhostUrlOptions,
+): boolean => resolveUrlInput(url, options) === undefined;
+
+export const validateUrl = (
+  url: string,
+  options?: ILocalhostUrlOptions,
+): string => resolveUrlInput(url, options) ?? buildGoogleSearchUrl(url);
 
 export const containsPunycode = (url: string) => {
   const validatedUrl = validateUrl(url);
@@ -959,17 +970,26 @@ function stripWebSearchQuery(url: string): string {
  * page the browser opens rather than the text it was given. Input that is not
  * a URL opens a web search; its query, and a title that repeats it, never
  * reach telemetry (the text can be a recovery phrase or a private key).
+ *
+ * `hostnameOnly` is for a typed address: its path can hold a token, and the
+ * title of its row repeats it.
  */
 function sanitizeWebsiteEntryForTelemetry({
   url,
   title,
+  hostnameOnly,
 }: {
   url: string;
   title: string;
+  hostnameOnly?: boolean;
 }): { dappDomain: string; dappName: string } {
   // The browser opens what `validateUrl` returns. A localhost URL is opened
   // (or blocked) as itself, never searched, so it is allowed here.
   const destination = validateUrl(url, { allowLocalhostUrl: true }) || url;
+  if (hostnameOnly) {
+    const hostname = getHostNameFromUrl({ url: destination });
+    return { dappDomain: hostname, dappName: hostname };
+  }
   const dappDomain = sanitizeUrlForTelemetry(destination);
   if (isGoogleSearchResultsUrl(destination)) {
     return { dappDomain, dappName: dappDomain };
@@ -984,6 +1004,7 @@ export default {
   isValidDeepLink,
   EDAppOpenActionEnum,
   validateUrl,
+  isWebSearchInput,
   containsPunycode,
   buildUrl,
   buildDeepLinkUrl,

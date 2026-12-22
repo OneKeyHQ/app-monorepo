@@ -46,6 +46,7 @@ export async function refreshPerpPublicTrades() {
 
 interface ITradesState {
   coin: string;
+  activated: boolean;
   trades: IRecentTrade[];
   isLoading: boolean;
   error?: 'request' | 'gap';
@@ -54,7 +55,7 @@ interface ITradesState {
   isDisconnected: boolean;
 }
 
-const initialState: Omit<ITradesState, 'coin'> = {
+const initialState: Omit<ITradesState, 'coin' | 'activated'> = {
   trades: [],
   retryAttempt: 0,
   isLoading: true,
@@ -69,8 +70,14 @@ const recentTradesCache = new LRUCache<string, IRecentTrade[]>({
   ttl: 5 * 60_000,
 });
 
-function getInitialState(coin: string): ITradesState {
-  return { ...initialState, coin, trades: recentTradesCache.get(coin) ?? [] };
+function getInitialState(coin: string, active: boolean): ITradesState {
+  return {
+    ...initialState,
+    coin,
+    activated: active,
+    trades:
+      (active ? recentTradesCache.get(coin) : undefined) ?? initialState.trades,
+  };
 }
 
 function tradeKey(trade: IRecentTrade) {
@@ -100,12 +107,13 @@ function findMissingTrade(
 
 export function usePerpPublicTrades(coin: string, active: boolean) {
   const retryHttp = useRef<(() => void) | undefined>(undefined);
-  const [state, setState] = useState(() => getInitialState(coin));
+  const [state, setState] = useState(() => getInitialState(coin, active));
   const [releasedSmallBatch, setReleasedSmallBatch] = useState(
     state.trades.length > 0,
   );
-  if (state.coin !== coin) {
-    const nextState = getInitialState(coin);
+  // A pre-mounted pager page reads the cache only when its feed first starts.
+  if (state.coin !== coin || (active && !state.activated)) {
+    const nextState = getInitialState(coin, active);
     setState(nextState);
     setReleasedSmallBatch(nextState.trades.length > 0);
   }

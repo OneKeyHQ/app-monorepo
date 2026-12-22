@@ -1,5 +1,6 @@
 import 'fake-indexeddb/auto';
 
+import { getSwapTwapOrderProgress } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { ESwapTwapOrderStatus } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 
@@ -12,9 +13,9 @@ import type { IKnownTableStoreName } from '../tableStore/types';
 
 let seq = 0;
 
-function createIsolatedEntity() {
+function createIsolatedStore() {
   seq += 1;
-  const store = createTableStore<ISwapTwapOrderRow>({
+  return createTableStore<ISwapTwapOrderRow>({
     tableName: `swap_twap_orders_test_${seq}` as IKnownTableStoreName,
     primaryKey: 'id',
     columns: {
@@ -28,7 +29,10 @@ function createIsolatedEntity() {
     indexes: ['userAddressLower', 'networkId', 'createdAt'],
     defaultOrderBy: { column: 'createdAt', direction: 'desc' },
   });
-  return new SimpleDbEntitySwapTwapOrders(store);
+}
+
+function createIsolatedEntity() {
+  return new SimpleDbEntitySwapTwapOrders(createIsolatedStore());
 }
 
 function buildOrder(
@@ -63,7 +67,97 @@ function buildOrder(
   };
 }
 
+async function loadSnapshot(lastState: unknown) {
+  const store = createIsolatedStore();
+  const order = buildOrder('legacy');
+  const payloadJson = JSON.stringify({ ...order, lastState });
+  await store.upsertMany([
+    {
+      id: order.id,
+      networkId: order.networkId,
+      userAddressLower: order.userAddress.toLowerCase(),
+      createdAt: order.createdAt,
+      updatedAt: order.createdAt,
+      payloadJson,
+    },
+  ]);
+  return {
+    entity: new SimpleDbEntitySwapTwapOrders(store),
+    store,
+    order,
+    payloadJson,
+  };
+}
+
 describe('SimpleDbEntitySwapTwapOrders (tableStore)', () => {
+  it.each([
+    ['open', 'pending'],
+    ['filled', 'success'],
+    ['partially_filled', 'partiallyFilled'],
+    ['cancelled', 'canceled'],
+    ['expired', 'expired'],
+  ])(
+    'reads a legacy %s parent without changing part statuses',
+    async (status, expected) => {
+      const { entity, order } = await loadSnapshot({
+        status,
+        parts: [{ status: 'open' }],
+      });
+
+      expect((await entity.getOrder(order.id))?.lastState).toEqual({
+        status: expected,
+        parts: [{ status: 'open' }],
+      });
+    },
+  );
+
+  it('reads legacy and current part statuses offline without rewriting the cache', async () => {
+    const parts = [
+      'filled',
+      'skipped',
+      'cancelled',
+      'success',
+      'expired',
+      'canceled',
+      'pending',
+      'open',
+    ].map((status, i) => ({ index: i + 1, status }));
+    const { entity, store, order, payloadJson } = await loadSnapshot({
+      status: 'open',
+      totalSellAmount: '80',
+      executedSellAmount: '20',
+      numberOfParts: parts.length,
+      parts,
+    });
+    const [cached] = await entity.getOrders({ userAddress: order.userAddress });
+    const state = cached.lastState;
+    expect(state?.parts).toEqual([
+      { index: 1, status: 'success' },
+      { index: 2, status: 'expired' },
+      { index: 3, status: 'canceled' },
+      ...parts.slice(3),
+    ]);
+    expect(state && getSwapTwapOrderProgress(state)).toMatchObject({
+      skippedParts: 2,
+      remainingParts: 2,
+      unsoldSellAmount: '60',
+    });
+    expect(await entity.getOrder(order.id)).toEqual(cached);
+    expect((await store.getById(order.id))?.payloadJson).toBe(payloadJson);
+  });
+
+  it.each([
+    [undefined, []],
+    ['corrupt', []],
+    [[null, {}, 42, { status: 'skipped' }], [{ status: 'expired' }]],
+  ])('keeps the order when cached parts are %j', async (parts, expected) => {
+    const { entity, order } = await loadSnapshot({ status: 'open', parts });
+    expect(await entity.getOrder(order.id)).toMatchObject({
+      id: order.id,
+      lastState: { status: 'pending', parts: expected },
+    });
+  });
+
   it('stores, filters by case-insensitive owner and network, and patches orders', async () => {
     const entity = createIsolatedEntity();
     const orderEth = buildOrder('order-eth', { createdAt: 100 });

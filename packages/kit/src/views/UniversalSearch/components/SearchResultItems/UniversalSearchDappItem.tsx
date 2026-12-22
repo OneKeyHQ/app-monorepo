@@ -3,6 +3,7 @@ import { useCallback } from 'react';
 import { StyleSheet } from 'react-native';
 
 import { Icon, Image } from '@onekeyhq/components';
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import { useUniversalSearchActions } from '@onekeyhq/kit/src/states/jotai/contexts/universalSearch';
 import { isGoogleSearchItem } from '@onekeyhq/shared/src/consts/discovery';
@@ -27,7 +28,7 @@ export function UniversalSearchDappItem({
   getSearchInput,
   source,
 }: IUniversalSearchDappItemProps) {
-  const { name, dappId, logo } = item.payload;
+  const { name, dappId, logo, isExactUrl } = item.payload;
   const isGoogle = isGoogleSearchItem(dappId);
   const handleWebSite = useWebSiteHandler();
   const universalSearchActions = useUniversalSearchActions();
@@ -85,12 +86,27 @@ export function UniversalSearchDappItem({
     [extractMainDomain, formatDisplayText],
   );
 
-  const handlePress = useCallback(() => {
+  const handlePress = useCallback(async () => {
+    // Read once: the steps below run later, and the field may have changed by
+    // then.
+    const searchInput = getSearchInput();
+    // The web search row sends this text to the search engine. For a wallet
+    // credential the press does nothing: no step below runs.
+    if (
+      isGoogle &&
+      (await backgroundApiProxy.serviceDiscovery.isWalletSecretSearchInput(
+        searchInput,
+      ))
+    ) {
+      return;
+    }
+
     defaultLogger.universalSearch.search.universalSearchClick({
       source,
-      searchText: getSearchInput(),
+      searchText: searchInput,
       type: item.type,
-      itemId: dappId ?? '',
+      // The row of a typed address is not a listed dApp, whatever ID it has.
+      itemId: isExactUrl ? '' : (dappId ?? ''),
       itemTitle: name,
     });
 
@@ -103,7 +119,7 @@ export function UniversalSearchDappItem({
               title: 'Google',
               // Always open a search results page: passing the raw input would
               // let URL validation turn queries like "baidu.com" into a site.
-              url: uriUtils.buildGoogleSearchUrl(getSearchInput()),
+              url: uriUtils.buildGoogleSearchUrl(searchInput),
             }
           : undefined,
         enterMethod: EEnterMethod.search,
@@ -112,7 +128,6 @@ export function UniversalSearchDappItem({
 
     // Add to recent search list
     setTimeout(() => {
-      const searchInput = getSearchInput();
       const { isUrl, displayText, autoFillText } = processSearchInput(
         searchInput,
         isGoogle ? searchInput : name,
@@ -164,6 +179,7 @@ export function UniversalSearchDappItem({
     item,
     name,
     dappId,
+    isExactUrl,
     universalSearchActions,
     processSearchInput,
     source,

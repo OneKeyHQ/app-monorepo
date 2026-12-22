@@ -72,6 +72,8 @@ import TokenActionsView from './TokenActionsView';
 import { TOKEN_ROW_CONTAINER_STYLE } from './tokenListRowLayout';
 import {
   TOKEN_LIST_CONTENT_PADDING_HORIZONTAL,
+  TOKEN_ROW_ICON_SIZE_COMPACT,
+  TOKEN_ROW_TEXT_INSET,
   getTokenRowIconSize,
   getTokenTableColumnWeights,
 } from './tokenListRowLayoutShared';
@@ -317,15 +319,16 @@ export function NativeTokenSelectorList({
   const verificationIconColor = uiTheme.iconCaution.val;
   const verificationBadgeTextColor = uiTheme.textCaution.val;
   const verificationBadgeBackgroundColor = uiTheme.bgCautionSubdued.val;
-  // The iOS table renderer keeps title icons on the primary line. Keep this
-  // network-scoped so sync state changes do not switch the list's layout.
-  const useIOSPrivacyTableLayout =
+  // The iOS table renderer keeps title icons next to the symbol. Privacy
+  // networks also need it in compact rows, regardless of sync state.
+  const useIOSTableLayout =
     platformEnv.isNativeIOS &&
     !isAllNetworks &&
     !isTokenSelector &&
     !crossNetworkGroupingActive &&
     !!networkId &&
-    networkUtils.isLocalWalletNetwork({ networkId });
+    ((platformEnv.isNativeIOSPad && tableLayout) ||
+      networkUtils.isLocalWalletNetwork({ networkId }));
   const { gtMd } = useMedia();
   const [settings] = useSettingsPersistAtom();
   const [settingsValue] = useSettingsValuePersistAtom();
@@ -468,7 +471,7 @@ export function NativeTokenSelectorList({
       currencyMap,
       theme,
       swapButtonColors,
-      useIOSPrivacyTableLayout,
+      useIOSTableLayout,
     ];
     const previousCache = rowCacheRef.current;
     const canReuseRows =
@@ -490,9 +493,16 @@ export function NativeTokenSelectorList({
       }
     >();
     const targetCurrency = settings.currencyInfo?.id ?? '';
-    const iconSize = getTokenRowIconSize(gtMd);
+    // Desktop and web home tables draw the 40 px icon of small screens at
+    // every width, and a line between token rows, from the text to the row's
+    // content edge (web index.css), like history rows.
+    const isWebHomeTable =
+      tableLayout && !isTokenSelector && !platformEnv.isNative;
+    const iconSize = isWebHomeTable
+      ? TOKEN_ROW_ICON_SIZE_COMPACT
+      : getTokenRowIconSize(gtMd);
     const columnWeights = getTokenTableColumnWeights(withSwapAction);
-    const dataRowContainerStyle = useIOSPrivacyTableLayout
+    const dataRowContainerStyle = useIOSTableLayout
       ? {
           ...TOKEN_ROW_CONTAINER_STYLE,
           backgroundColor: theme.rowBackground ?? theme.background,
@@ -886,7 +896,7 @@ export function NativeTokenSelectorList({
                 fallbackIcon: {
                   name: 'CryptoCoinOutline',
                   tintColor: theme.iconSubdued,
-                  size: gtMd ? 24 : 28,
+                  size: iconSize < TOKEN_ROW_ICON_SIZE_COMPACT ? 24 : 28,
                 },
               }),
             };
@@ -1116,21 +1126,14 @@ export function NativeTokenSelectorList({
                 secondaryTitleIcon,
                 weight: columnWeights.asset,
               };
-              const priceColumn: DataColumn = {
-                key: 'price',
-                text: priceText.text,
-                textSegments: priceText.segments,
-                secondaryText: priceChangeText.text,
-                secondaryTextSegments: priceChangeText.segments,
-                secondaryTone: priceChangeTone,
-                alignment: 'end',
-                weight: columnWeights.price,
-              };
-              // Desktop and web end the row on the holdings, value over
-              // amount (amount alone while there is no value); web index.css
-              // sets the price, the second cell, in regular weight and gives
-              // the four columns, Swap's included, a quarter each. Native
-              // tablets keep balance | price | Swap. An unpriced balance
+              // No price column: the row reads asset | holdings, then Swap.
+              // Desktop and web put the value over the amount (the amount
+              // alone while there is no value), lined up on the left so each
+              // reads straight across from its token, and web index.css
+              // splits the row into thirds: asset, holdings and the Swap
+              // column. Native tablets put the amount first, on the right,
+              // and draw the Swap column as an empty weighted column before
+              // the button. An unpriced balance
               // formats its value as '--', which is no value; a zero balance
               // without a price still formats a fiat zero, which is not one
               // either. A grouped row sums its networks' values but takes its
@@ -1156,25 +1159,22 @@ export function NativeTokenSelectorList({
                 textSegments: holdingsPrimary.segments,
                 secondaryText: holdingsSecondary.text,
                 secondaryTextSegments: holdingsSecondary.segments,
-                alignment: 'end',
+                alignment: platformEnv.isNative ? 'end' : 'start',
                 weight: columnWeights.balance,
               };
-              const tableColumns: DataColumn[] = platformEnv.isNative
-                ? [
-                    assetColumn,
-                    holdingsColumn,
-                    priceColumn,
-                    ...(columnWeights.swapSpacer
-                      ? [
-                          {
-                            key: 'swapSpacer',
-                            text: '',
-                            weight: columnWeights.swapSpacer,
-                          },
-                        ]
-                      : []),
-                  ]
-                : [assetColumn, priceColumn, holdingsColumn];
+              const tableColumns: DataColumn[] = [
+                assetColumn,
+                holdingsColumn,
+                ...(platformEnv.isNative && columnWeights.swapSpacer
+                  ? [
+                      {
+                        key: 'swapSpacer',
+                        text: '',
+                        weight: columnWeights.swapSpacer,
+                      },
+                    ]
+                  : []),
+              ];
               const tableRow: DataRow = {
                 type: 'dataRow',
                 key: rowKey,
@@ -1196,6 +1196,7 @@ export function NativeTokenSelectorList({
                 trailing: tokenStatus?.loading
                   ? [{ kind: 'spinner' }, ...swapAction]
                   : swapAction,
+                separator: isWebHomeTable,
                 style: {
                   container: dataRowContainerStyle,
                   horizontalPadding: 12,
@@ -1241,15 +1242,25 @@ export function NativeTokenSelectorList({
         }
       }
     }
+    // Lines run between rows only. The last token row goes without; the
+    // footer rows under it draw their own (TokenListFooterRows). The row
+    // cache keeps the line, for when another row follows.
+    const lastRow = nativeRows[nativeRows.length - 1];
+    if (lastRow?.type === 'dataRow' && lastRow.separator) {
+      nativeRows[nativeRows.length - 1] = { ...lastRow, separator: false };
+    }
     const nextSnapshot: NativeListSnapshot = {
       schemaVersion: 1,
       generation: 1,
       layout: {
-        kind: useIOSPrivacyTableLayout ? 'table' : 'linear',
+        kind: useIOSTableLayout ? 'table' : 'linear',
         contentPaddingHorizontal: TOKEN_LIST_CONTENT_PADDING_HORIZONTAL,
       },
       rows: nativeRows,
       theme,
+      ...(isWebHomeTable
+        ? { listStyle: { separator: { inset: TOKEN_ROW_TEXT_INSET } } }
+        : undefined),
       ...(structuralTransition ? { structuralTransition } : undefined),
       ...(disclosure ? { disclosure } : undefined),
       ...(onRefresh
@@ -1315,7 +1326,7 @@ export function NativeTokenSelectorList({
     currencyMap,
     theme,
     swapButtonColors,
-    useIOSPrivacyTableLayout,
+    useIOSTableLayout,
   ]);
 
   useLayoutEffect(() => {

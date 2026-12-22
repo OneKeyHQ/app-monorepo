@@ -16,15 +16,11 @@ import type { IPerpsCustomSettings } from '@onekeyhq/kit-bg/src/states/jotai/ato
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
-import { PerpLiquidationMapClientError } from '../utils/perpLiquidationMapClient';
-
 import { usePerpLiquidationMapSettingsSections } from './PerpLiquidationMapSettings';
 
-let mockIsDevMode = true;
-// The developer setting that offers the map.
-let mockIsMapDevSettingOn: boolean | undefined = true;
-let mockIsLiveDataSupported = true;
-const mockCheckKey = jest.fn<Promise<void>, [string]>();
+// Off for everyone but developers.
+const DEV_MODE_OFF = { enabled: false };
+let mockDevSettings: { enabled: boolean; settings?: object } = DEV_MODE_OFF;
 let mockSettings: Partial<IPerpsCustomSettings> = {};
 const mockSetSettings = jest.fn(
   (update: (current: typeof mockSettings) => typeof mockSettings) => {
@@ -201,18 +197,10 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   usePerpsCustomSettingsAtom: () => [mockSettings, mockSetSettings],
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings', () => ({
-  getDevSettingsPerpsLiquidationMapEnabled: (devSettings: {
-    enabled: boolean;
-    settings?: { enablePerpsLiquidationMap?: boolean };
-  }) =>
-    devSettings.enabled &&
-    devSettings.settings?.enablePerpsLiquidationMap === true,
-  useDevSettingsPersistAtom: () => [
-    {
-      enabled: mockIsDevMode,
-      settings: { enablePerpsLiquidationMap: mockIsMapDevSettingOn },
-    },
-  ],
+  ...jest.requireActual<object>(
+    '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings',
+  ),
+  useDevSettingsPersistAtom: () => [mockDevSettings],
 }));
 jest.mock('../hooks/usePerpsNativeChartLiquidationMap', () => ({
   usePerpLiquidationMapColors: () => ({
@@ -220,37 +208,6 @@ jest.mock('../hooks/usePerpsNativeChartLiquidationMap', () => ({
     shortColor: 'green',
   }),
 }));
-jest.mock('../utils/perpLiquidationMapClient', () => {
-  const actual: typeof import('../utils/perpLiquidationMapClient') =
-    jest.requireActual('../utils/perpLiquidationMapClient');
-  return {
-    ...actual,
-    checkPerpLiquidationMapKey: (key: string) => mockCheckKey(key),
-    isPerpLiquidationMapLiveDataSupported: () => mockIsLiveDataSupported,
-  };
-});
-
-// Fixtures in the form of the provider's keys; neither is a key.
-const KEY = 'pk_TEST_FIXTURE';
-const OTHER_KEY = 'pk_TEST_OTHER_FIXTURE';
-const SECRET_KEY = 'sk_TEST_FIXTURE';
-const KEY_FIELD = 'perp-liquidation-map-settings-key';
-const KEY_STATUS = 'perp-liquidation-map-settings-key-status';
-// A pause in typing before a key is checked.
-const KEY_CHECK_DELAY_MS = 500;
-
-const getKeyField = () => screen.getByTestId<HTMLInputElement>(KEY_FIELD);
-const typeKey = (value: string) =>
-  fireEvent.change(getKeyField(), { target: { value } });
-const getKeyStatus = () => screen.queryByTestId(KEY_STATUS)?.textContent;
-/** Lets a pending key check start and answer. */
-async function finishKeyCheck() {
-  await act(async () => {
-    jest.advanceTimersByTime(KEY_CHECK_DELAY_MS);
-    await Promise.resolve();
-    await Promise.resolve();
-  });
-}
 
 const SETTINGS = 'perp-liquidation-map-settings';
 const ENABLED = `${SETTINGS}-enabled`;
@@ -284,39 +241,38 @@ const countColor = (testID: string, color: string) =>
 describe('usePerpLiquidationMapSettingsSections', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockIsDevMode = true;
-    mockIsMapDevSettingOn = true;
-    mockIsLiveDataSupported = true;
-    mockCheckKey.mockResolvedValue(undefined);
+    mockDevSettings = DEV_MODE_OFF;
     mockSettings = {};
   });
 
-  it('offers the section to perp markets only while its developer setting is on', () => {
-    expect(
-      renderHook(() => usePerpLiquidationMapSettingsSections(false)).result
-        .current,
-    ).toBeUndefined();
+  it.each([
+    ['dev mode off', DEV_MODE_OFF],
+    ['dev mode on', { enabled: true, settings: {} }],
+    // What an install saved under the developer setting that offered the map.
+    [
+      'the former developer setting saved as on',
+      { enabled: true, settings: { enablePerpsLiquidationMap: true } },
+    ],
+    [
+      'the former developer setting saved as off',
+      { enabled: true, settings: { enablePerpsLiquidationMap: false } },
+    ],
+  ])(
+    'offers the section to perp markets only, its switch off: %s',
+    (_, devSettings) => {
+      mockDevSettings = devSettings;
+      expect(
+        renderHook(() => usePerpLiquidationMapSettingsSections(false)).result
+          .current,
+      ).toBeUndefined();
 
-    // Dev mode alone does not offer it.
-    mockIsMapDevSettingOn = undefined;
-    expect(
-      renderHook(() => usePerpLiquidationMapSettingsSections(true)).result
-        .current,
-    ).toBeUndefined();
-
-    // Nor does the setting once dev mode is off.
-    mockIsDevMode = false;
-    mockIsMapDevSettingOn = true;
-    expect(
-      renderHook(() => usePerpLiquidationMapSettingsSections(true)).result
-        .current,
-    ).toBeUndefined();
-
-    mockIsDevMode = true;
-    const { section } = renderSection();
-    expect(section.id).toBe('liquidationMap');
-    expect(section.label).toBe(ETranslations.perp_liquidation_map__title);
-  });
+      const { section } = renderSection();
+      expect(section.id).toBe('liquidationMap');
+      expect(section.label).toBe(ETranslations.perp_liquidation_map__title);
+      expect(isPressed(ENABLED)).toBe(false);
+      expect(isDisabled(ENABLED)).toBe(false);
+    },
+  );
 
   it('locks the settings while the map is off', () => {
     const { ref } = renderSection();
@@ -591,239 +547,9 @@ describe('usePerpLiquidationMapSettingsSections', () => {
     expect(isPressed(`${SETTINGS}-cumulative-style-area`)).toBe(true);
   });
 
-  describe('the provider key', () => {
-    beforeEach(() => {
-      jest.useFakeTimers();
-    });
-
-    afterEach(() => {
-      jest.useRealTimers();
-    });
-
-    it('sits right under the switch, masked, where live data is supported', () => {
-      renderSection();
-      const ids = [
-        ...screen
-          .getByTestId(`${SETTINGS}-section`)
-          .querySelectorAll('[data-testid]'),
-      ].map((element) => element.getAttribute('data-testid'));
-      expect(ids.indexOf(ENABLED)).toBeLessThan(ids.indexOf(KEY_FIELD));
-      expect(ids.indexOf(KEY_FIELD)).toBeLessThan(
-        ids.indexOf(`${SETTINGS}-layout-dock`),
-      );
-      expect(getKeyField().type).toBe('password');
-      // It can be entered while the map is off.
-      expect(isPressed(ENABLED)).toBe(false);
-      expect(getKeyField().disabled).toBe(false);
-      expect(getKeyStatus()).toBeUndefined();
-    });
-
-    it('is not offered where live data is not supported', () => {
-      mockIsLiveDataSupported = false;
-      mockSettings = { liquidationMapPublishableKey: KEY };
-      renderSection();
-
-      expect(screen.queryByTestId(KEY_FIELD)).toBeNull();
-      expect(mockCheckKey).not.toHaveBeenCalled();
-    });
-
-    it("saves a publishable key with the dialog's confirm", async () => {
-      const { ref } = renderSection();
-      typeKey(`  ${KEY} `);
-      expect(mockSetSettings).not.toHaveBeenCalled();
-      expect(getKeyStatus()).toBe('Checking…');
-
-      await finishKeyCheck();
-      expect(mockCheckKey).toHaveBeenCalledTimes(1);
-      expect(mockCheckKey).toHaveBeenCalledWith(KEY);
-      expect(getKeyStatus()).toBe('Connected. The map shows live data.');
-
-      act(() => {
-        void ref.current?.confirm();
-      });
-      expect(mockSettings).toEqual({
-        showLiquidationMap: false,
-        liquidationMapSettings: undefined,
-        liquidationMapPublishableKey: KEY,
-      });
-    });
-
-    it('checks a key only once the typing pauses', async () => {
-      renderSection();
-      typeKey(OTHER_KEY);
-      act(() => {
-        jest.advanceTimersByTime(KEY_CHECK_DELAY_MS - 1);
-      });
-      typeKey(KEY);
-      await finishKeyCheck();
-
-      expect(mockCheckKey).toHaveBeenCalledTimes(1);
-      expect(mockCheckKey).toHaveBeenCalledWith(KEY);
-    });
-
-    it('checks the saved key when the section shows', async () => {
-      mockSettings = { liquidationMapPublishableKey: KEY };
-      renderSection();
-      expect(getKeyField().value).toBe(KEY);
-
-      await finishKeyCheck();
-      expect(mockCheckKey).toHaveBeenCalledWith(KEY);
-      expect(getKeyStatus()).toBe('Connected. The map shows live data.');
-    });
-
-    it.each([
-      ['unknownKey', 'Hydromancer doesn’t recognize this key.'],
-      [
-        'originNotAllowed',
-        `This key isn’t registered for this site: ${globalThis.location.origin}`,
-      ],
-      ['network', 'Couldn’t reach Hydromancer. Try again later.'],
-      ['timeout', 'Couldn’t reach Hydromancer. Try again later.'],
-    ] as const)('says why a key does not work: %s', async (reason, text) => {
-      mockCheckKey.mockRejectedValue(
-        new PerpLiquidationMapClientError(reason, 'session'),
-      );
-      renderSection();
-      typeKey(KEY);
-      await finishKeyCheck();
-
-      expect(getKeyStatus()).toBe(text);
-      expect(getKeyField().getAttribute('aria-invalid')).toBe('true');
-    });
-
-    it('never checks or saves a secret key', async () => {
-      mockSettings = { liquidationMapPublishableKey: KEY };
-      const { ref } = renderSection();
-      await finishKeyCheck();
-      mockCheckKey.mockClear();
-
-      typeKey(SECRET_KEY);
-      await finishKeyCheck();
-      expect(getKeyStatus()).toBe(
-        'This is a secret key. Enter a publishable key, which starts with pk_.',
-      );
-      expect(mockCheckKey).not.toHaveBeenCalled();
-
-      fireEvent.click(screen.getByTestId(ENABLED));
-      act(() => {
-        void ref.current?.confirm();
-      });
-      // The rest is saved; the key stays the one saved before.
-      expect(mockSettings.showLiquidationMap).toBe(true);
-      expect(mockSettings.liquidationMapPublishableKey).toBe(KEY);
-
-      typeKey('not a key');
-      expect(getKeyStatus()).toBe('A publishable key starts with pk_.');
-      act(() => {
-        void ref.current?.confirm();
-      });
-      expect(mockSettings.liquidationMapPublishableKey).toBe(KEY);
-    });
-
-    it('removes the key when the field is cleared', () => {
-      mockSettings = { liquidationMapPublishableKey: KEY };
-      const { ref } = renderSection();
-      typeKey('');
-      expect(getKeyStatus()).toBeUndefined();
-
-      act(() => {
-        void ref.current?.confirm();
-      });
-      expect(mockSettings.liquidationMapPublishableKey).toBeUndefined();
-    });
-
-    it("keeps the saved key through the dialog's reset", () => {
-      mockSettings = {
-        showLiquidationMap: true,
-        liquidationMapSettings: { layout: 'rail' },
-        liquidationMapPublishableKey: KEY,
-      };
-      const { ref } = renderSection();
-      typeKey(OTHER_KEY);
-
-      act(() => {
-        void ref.current?.reset();
-      });
-      expect(mockSettings).toEqual({
-        showLiquidationMap: false,
-        liquidationMapSettings: undefined,
-        liquidationMapPublishableKey: KEY,
-      });
-      expect(getKeyField().value).toBe(KEY);
-    });
-
-    // As when the saved settings are restored only after the dialog opened.
-    it('leaves alone a key saved after the dialog opened, unless it is edited', () => {
-      mockSettings = { showLiquidationMap: true };
-      const { ref, show } = renderSection();
-      mockSettings = {
-        showLiquidationMap: true,
-        liquidationMapPublishableKey: KEY,
-      };
-      show(true);
-
-      act(() => {
-        void ref.current?.reset();
-      });
-      expect(mockSettings).toEqual({
-        showLiquidationMap: false,
-        liquidationMapSettings: undefined,
-        liquidationMapPublishableKey: KEY,
-      });
-
-      fireEvent.click(screen.getByTestId(ENABLED));
-      act(() => {
-        void ref.current?.confirm();
-      });
-      expect(mockSettings.showLiquidationMap).toBe(true);
-      expect(mockSettings.liquidationMapPublishableKey).toBe(KEY);
-
-      typeKey(OTHER_KEY);
-      act(() => {
-        void ref.current?.confirm();
-      });
-      expect(mockSettings.liquidationMapPublishableKey).toBe(OTHER_KEY);
-    });
-
-    // The dialog keeps the sections it opened with, so the developer setting
-    // can go off under it, e.g. from the page under a floating window.
-    it('locks the open section once its developer setting goes off', async () => {
-      mockSettings = {
-        showLiquidationMap: true,
-        liquidationMapSettings: { layout: 'rail' },
-        liquidationMapPublishableKey: KEY,
-      };
-      const { ref, show } = renderSection();
-      await finishKeyCheck();
-      mockCheckKey.mockClear();
-      fireEvent.click(screen.getByTestId(`${SETTINGS}-layout-dock`));
-      typeKey(OTHER_KEY);
-
-      mockIsMapDevSettingOn = false;
-      show(true);
-      for (const testID of [
-        ENABLED,
-        `${SETTINGS}-layout-rail`,
-        `${SETTINGS}-what-if`,
-      ]) {
-        expect({ testID, disabled: isDisabled(testID) }).toEqual({
-          testID,
-          disabled: true,
-        });
-      }
-      expect(getKeyField().disabled).toBe(true);
-      // The key typed before goes unchecked.
-      await finishKeyCheck();
-      expect(mockCheckKey).not.toHaveBeenCalled();
-
-      // Confirm and reset leave the saved map settings alone.
-      act(() => {
-        void ref.current?.confirm();
-      });
-      act(() => {
-        void ref.current?.reset();
-      });
-      expect(mockSetSettings).not.toHaveBeenCalled();
-    });
+  it('does not render a client-side provider key input', () => {
+    renderSection();
+    expect(screen.queryByTestId(`${SETTINGS}-key`)).toBeNull();
+    expect(screen.queryByTestId(`${SETTINGS}-key-status`)).toBeNull();
   });
 });

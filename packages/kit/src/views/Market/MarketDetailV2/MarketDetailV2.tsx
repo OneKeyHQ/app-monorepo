@@ -15,7 +15,6 @@ import {
   useRoute,
 } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
-import { useWindowDimensions } from 'react-native';
 
 import type { IPageScreenProps } from '@onekeyhq/components';
 import {
@@ -32,13 +31,12 @@ import {
   useMedia,
   usePreventRemove,
   useSafeAreaInsets,
-  useSplitSubView,
+  useTabSceneWindow,
 } from '@onekeyhq/components';
 import {
   getRootRoutersLength,
   useRouteIsFocused,
 } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
-import { useSetSplitViewDetailFullscreen } from '@onekeyhq/kit/src/provider/Container/TableSplitViewContainer';
 import {
   useTokenDetailActions,
   useTokenDetailPreviewAtom,
@@ -77,6 +75,7 @@ import {
   useMarketDetailLeaveAnalytics,
   useMarketEnterAnalytics,
 } from '../hooks';
+import { useMarketTwoColumn } from '../MarketTabLayout/MarketTwoColumnContext';
 import { MarketWatchListProviderMirrorV2 } from '../MarketWatchListProviderMirrorV2';
 import { MarketTestIDs } from '../testIDs';
 import {
@@ -86,6 +85,7 @@ import {
 } from '../utils/marketDetailAnalytics';
 import {
   finishMarketDetailTabBarTransition,
+  getMarketDetailIOSNavigationOptions,
   isMarketTabDetailRoute,
   isSwapStockTripEnded,
   markSwapTokenLookupResolved,
@@ -223,7 +223,7 @@ function MarketDetail({
   const navigationRouteParamsRef = useRef(navigationRouteParams);
   navigationRouteParamsRef.current = navigationRouteParams;
   const media = useMedia();
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useTabSceneWindow();
   const { top: safeAreaTop } = useSafeAreaInsets();
   const isDesktopLayout = media.gtLg && !platformEnv.isNative;
   const rootRoutersLength = getRootRoutersLength();
@@ -399,17 +399,12 @@ function MarketDetail({
   const handleInitialSectionShown = useCallback(() => {
     navigation.setParams({ initialSection: undefined });
   }, [navigation]);
-  // Back from Swap's "view full data" returns to Swap (not in the tablet
-  // split view, which keeps its own back behavior).
-  const isTabletDetailView = useSplitSubView();
+  // Back from Swap's "view full data" returns to Swap.
   useSwapStockBackTrip({
     navigation,
     params,
     routeKey: route.key,
-    isFromSwapStock:
-      !isTabletDetailView &&
-      'from' in params &&
-      params.from === EEnterWay.SwapStock,
+    isFromSwapStock: 'from' in params && params.from === EEnterWay.SwapStock,
     isChartFullscreen,
   });
   // Stock navigation carries a separate stock preview instead of the token
@@ -741,7 +736,8 @@ function MarketDetailV2Content({
       initialNetwork
     : undefined;
   const media = useMedia();
-  const setSplitViewDetailFullscreen = useSetSplitViewDetailFullscreen();
+  const { setChartFullscreen: setTwoColumnChartFullscreen } =
+    useMarketTwoColumn();
   const [isChartFullscreen, setIsChartFullscreen] = useState(false);
   const { isTradingViewNative, toggleChartMode } = useMarketDetailChartMode();
   const { detailKind } = resolveMarketDetailAnalyticsAsset(routeParams);
@@ -768,9 +764,10 @@ function MarketDetailV2Content({
   const handleChartFullscreenChange = useCallback(
     (isFullscreen: boolean) => {
       setIsChartFullscreen(isFullscreen);
-      setSplitViewDetailFullscreen(isFullscreen);
+      // The list beside the detail steps aside too.
+      setTwoColumnChartFullscreen(isFullscreen);
     },
-    [setSplitViewDetailFullscreen],
+    [setTwoColumnChartFullscreen],
   );
   const handleChartSwitch = useCallback(() => {
     if (!isDesktopChartLayout) {
@@ -800,13 +797,6 @@ function MarketDetailV2Content({
 
   usePreventRemove(effectiveIsChartFullscreen, handleFullscreenRemove);
 
-  useLayoutEffect(() => {
-    setSplitViewDetailFullscreen(effectiveIsChartFullscreen);
-    return () => {
-      setSplitViewDetailFullscreen(false);
-    };
-  }, [effectiveIsChartFullscreen, setSplitViewDetailFullscreen]);
-
   useEffect(() => {
     if (!supportsChartFullscreen && isChartFullscreen) {
       handleChartFullscreenChange(false);
@@ -814,19 +804,16 @@ function MarketDetailV2Content({
   }, [handleChartFullscreenChange, isChartFullscreen, supportsChartFullscreen]);
 
   useLayoutEffect(() => {
-    if (!platformEnv.isNativeIOS) {
+    const iosOptions = getMarketDetailIOSNavigationOptions({
+      isNativeIOS: Boolean(platformEnv.isNativeIOS),
+      isNativeIOS26Plus: Boolean(platformEnv.isNativeIOS26Plus),
+      isNativeIOSPad: Boolean(platformEnv.isNativeIOSPad),
+      backSwipeEdgeWidth: BACK_SWIPE_EDGE_WIDTH,
+    });
+    if (!iosOptions) {
       return;
     }
-    navigation.setOptions({
-      orientation: platformEnv.isNativeIOSPad ? 'default' : 'portrait',
-      gestureEnabled: true,
-      fullScreenGestureEnabled: true,
-      // Native stack checks the touch position after activation. Leave room
-      // for the initial movement beyond the 32-point edge reserved by children.
-      gestureResponseDistance: {
-        end: BACK_SWIPE_EDGE_WIDTH * 2,
-      },
-    });
+    navigation.setOptions(iosOptions);
   }, [navigation]);
 
   useLayoutEffect(() => {

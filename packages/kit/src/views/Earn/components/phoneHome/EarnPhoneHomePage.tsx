@@ -174,7 +174,6 @@ export function EarnPhoneHomePage({
   model,
   isActive,
   banner,
-  wrapTop,
   faqList,
   isFaqLoading,
   isRefreshing,
@@ -195,8 +194,6 @@ export function EarnPhoneHomePage({
   isActive: boolean;
   /** The banner block under the hero */
   banner: ReactNode;
-  /** Native: the hero and the banner inside the header's swipe wrapper */
-  wrapTop?: (top: ReactElement) => ReactElement;
   faqList: Array<{ question: string; answer: string }>;
   isFaqLoading: boolean;
   isRefreshing?: boolean;
@@ -628,7 +625,7 @@ export function EarnPhoneHomePage({
   // list stays full width, so a drag anywhere scrolls it
   const header = (
     <EarnPhoneContent>
-      {wrapTop ? wrapTop(top) : top}
+      {top}
       {holdingSection || hasHoldError ? (
         <YStack pb={EARN_SECTION_GAP} gap="$3">
           {holdingSection}
@@ -700,23 +697,18 @@ export function EarnPhoneHomePage({
       listEmpty = <EarnPhoneListSkeleton />;
     } else if (listState === 'failed') {
       listEmpty = (
-        <EarnEmptyState
-          testID="earn-phone-list-failed"
-          ghost="token"
-          // Interim copy until earn_tokens_load_failed__title lands (newCopy)
-          title={earnCopy.loadFailed}
-          action={{
-            label: intl.formatMessage({ id: ETranslations.global_retry }),
-            onPress: handleRetryList,
-            testID: 'earn-phone-list-retry',
-          }}
-        />
+        <XStack testID="earn-phone-list-failed" px="$pagePadding">
+          <EarnAccountMarketsError
+            testID="earn-phone-list-retry"
+            onRetry={handleRetryList}
+          />
+        </XStack>
       );
     } else if (listState === 'noMatch') {
       listEmpty = (
         <EarnEmptyState
           testID="earn-phone-list-no-match"
-          ghost="token"
+          kind="miss"
           title={intl.formatMessage(
             { id: ETranslations.earn_search_no_tokens_match__title },
             { query: searchText.trim() },
@@ -734,7 +726,7 @@ export function EarnPhoneHomePage({
       listEmpty = (
         <EarnEmptyState
           testID="earn-phone-list-empty"
-          ghost="token"
+          kind={isFiltered ? 'miss' : 'empty'}
           title={intl.formatMessage({
             id: isFiltered
               ? ETranslations.global_search_no_results_title

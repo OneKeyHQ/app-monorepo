@@ -10,8 +10,9 @@ import {
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
-import { BackHandler, Keyboard } from 'react-native';
+import { BackHandler } from 'react-native';
 
+import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import { useAmountInputFocus } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus';
 import { buildKeyboardPressProps } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopPressable';
 import { isEarnDesktopDesignPlatform } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
@@ -208,7 +209,7 @@ export function ManagePosition(props: IManagePositionProps) {
     (value: string) => {
       inputRevisionRef.current += 1;
       cancelAutoSubmitForEdit();
-      onChangeAmountValue(value);
+      return onChangeAmountValue(value);
     },
     [cancelAutoSubmitForEdit, onChangeAmountValue],
   );
@@ -464,6 +465,8 @@ export function ManagePosition(props: IManagePositionProps) {
   ]);
 
   // Bumped to shake the amount when the in-app keypad refuses a key
+  const amountInputEditor = useAmountEditor(amountValue);
+  const { blur: blurAmount } = amountInputEditor;
   const [amountRejectTick, setAmountRejectTick] = useState(0);
   const onAmountReject = useCallback(() => {
     setAmountRejectTick((tick) => tick + 1);
@@ -487,9 +490,9 @@ export function ManagePosition(props: IManagePositionProps) {
       const onAmount =
         event.nativeEvent.timestamp === amountTouchStampRef.current;
       amountTouchStampRef.current = undefined;
-      if (keypadRaised && !onAmount) Keyboard.dismiss();
+      if (keypadRaised && !onAmount) blurAmount();
     },
-    [keypadRaised],
+    [blurAmount, keypadRaised],
   );
   // Where the page hands its form every touch on its body, the form takes
   // them from there, the empty room under it included; elsewhere, the touches
@@ -512,12 +515,12 @@ export function ManagePosition(props: IManagePositionProps) {
     const subscription = BackHandler.addEventListener(
       'hardwareBackPress',
       () => {
-        Keyboard.dismiss();
+        blurAmount();
         return true;
       },
     );
     return () => subscription.remove();
-  }, [keypadRaised]);
+  }, [blurAmount, keypadRaised]);
 
   // Build complete state
   const state: IManagePositionState = useMemo(
@@ -530,6 +533,7 @@ export function ManagePosition(props: IManagePositionProps) {
       amountBoxBottom,
       amountBoxTestID,
       onRefreshBalance,
+      amountInputEditor,
       amountRejectTick,
       keypadRaised,
     }),
@@ -542,6 +546,7 @@ export function ManagePosition(props: IManagePositionProps) {
       amountBoxBottom,
       amountBoxTestID,
       onRefreshBalance,
+      amountInputEditor,
       amountRejectTick,
       keypadRaised,
     ],

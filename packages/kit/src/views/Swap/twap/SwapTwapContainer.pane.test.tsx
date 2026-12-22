@@ -1,0 +1,691 @@
+/** @jest-environment jsdom */
+
+import type { ReactNode } from 'react';
+
+import { act, fireEvent, render, screen } from '@testing-library/react';
+
+import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { ESwapTwapFormError } from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import type {
+  ISwapTwapLocalOrder,
+  ISwapTwapQuoteResult,
+} from '@onekeyhq/shared/types/swap/twapTypes';
+import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
+
+import SwapTwapContainer from './SwapTwapContainer';
+
+const mockToken = (symbol: string) =>
+  ({
+    symbol,
+    price: '1',
+    decimals: 2,
+    networkId: 'evm--1',
+    contractAddress: `0x${symbol}`,
+  }) as ISwapToken;
+const mockOrder = (id: string, from: string, to: string) =>
+  ({
+    id,
+    fromToken: mockToken(from),
+    toToken: mockToken(to),
+  }) as ISwapTwapLocalOrder;
+const mockOpenOrders = [
+  mockOrder('open ETH', 'USDC', 'ETH'),
+  mockOrder('open BTC', 'USDT', 'BTC'),
+];
+const mockHistoryOrders = [
+  mockOrder('done BTC', 'BTC', 'USDT'),
+  mockOrder('done ETH', 'ETH', 'USDC'),
+];
+let mockOrders: ISwapTwapLocalOrder[] = [];
+let mockDesktop = false;
+let mockAmount = '';
+let mockPressPosition: ((token: ISwapToken) => void) | undefined;
+const mockListMounts = jest.fn();
+const mockScrollTo = jest.fn();
+const mockDismissKeyboard = jest.fn<void, []>();
+let mockQuote: ISwapTwapQuoteResult | undefined;
+let mockTablet = false;
+
+jest.mock('@onekeyhq/components', () => {
+  const { forwardRef, useImperativeHandle } =
+    jest.requireActual<typeof import('react')>('react');
+  const Stack = ({
+    children,
+    testID,
+    onPress,
+    accessibilityLabel,
+    accessibilityState,
+    'aria-pressed': pressed,
+  }: {
+    accessibilityLabel?: string;
+    accessibilityState?: { selected?: boolean };
+    'aria-pressed'?: boolean;
+    children?: ReactNode;
+    testID?: string;
+    onPress?: () => void;
+  }) =>
+    onPress ? (
+      <button
+        type="button"
+        data-testid={testID}
+        onClick={onPress}
+        aria-label={accessibilityLabel}
+        aria-pressed={pressed ?? accessibilityState?.selected}
+      >
+        {children}
+      </button>
+    ) : (
+      <div data-testid={testID}>{children}</div>
+    );
+  return {
+    Button: Stack,
+    ButtonFrame: Stack,
+    Icon: () => null,
+    DialogContainer: ({
+      open,
+      title,
+      renderContent,
+      onClose,
+      disableDrag,
+      floatingPanelProps,
+      showFooter,
+    }: {
+      open: boolean;
+      title: string;
+      renderContent: ReactNode;
+      onClose: () => void;
+      disableDrag: boolean;
+      floatingPanelProps?: { width: number };
+      showFooter: boolean;
+    }) =>
+      open ? (
+        <div
+          role="dialog"
+          data-disable-drag={disableDrag}
+          data-width={floatingPanelProps?.width}
+          data-footer={showFooter}
+        >
+          <button type="button" onClick={onClose}>
+            {title}
+          </button>
+          {renderContent}
+        </div>
+      ) : null,
+    useTheme: () => ({
+      gray3: { val: '#f0f0f0' },
+      gray9: { val: '#888' },
+      gray11: { val: '#666' },
+      textInverse: { val: '#fff' },
+    }),
+    EPageType: { modal: 'modal' },
+    Keyboard: {
+      AwareScrollView: forwardRef(
+        ({ children }: { children?: ReactNode }, ref) => {
+          useImperativeHandle(ref, () => ({ scrollTo: mockScrollTo }));
+          return <div>{children}</div>;
+        },
+      ),
+    },
+    Stack,
+    ScrollView: Stack,
+    SizableText: Stack,
+    XStack: Stack,
+    YStack: Stack,
+    useMedia: () => ({ gtLg: mockDesktop, gtSm: mockTablet }),
+    useTabSceneWindow: () =>
+      mockTablet ? { width: 820, height: 1180 } : { width: 402, height: 874 },
+    useScrollContentTabBarOffset: () => 0,
+  };
+});
+jest.mock('react-intl', () => ({
+  useIntl: () => ({
+    formatMessage: ({ id }: { id: string }) => id,
+  }),
+}));
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: {
+    isNative: true,
+  },
+}));
+jest.mock('@onekeyhq/shared/src/keyboard', () => ({
+  dismissKeyboard: () => mockDismissKeyboard(),
+}));
+jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
+  __esModule: true,
+  default: () => ({}),
+}));
+let mockResetProtectionDraft: () => void;
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
+  useSwapActions: () => ({ current: {} }),
+  useSwapFromTokenAmountAtom: () => [{}, jest.fn()],
+  useSwapToTokenAmountAtom: () => [{}, jest.fn()],
+  useSwapTwapProtectionDraftAtom: () => {
+    const { useState } = jest.requireActual<typeof import('react')>('react');
+    const draft = useState(undefined);
+    mockResetProtectionDraft = () => draft[1](undefined);
+    return draft;
+  },
+  useSwapTwapRateInvertedAtom: () => {
+    const { useState } = jest.requireActual<typeof import('react')>('react');
+    return useState(false);
+  },
+}));
+jest.mock('../components/SwapThirdPartyNotice', () => ({
+  SwapThirdPartyNotice: () => <div data-testid="third-party-notice" />,
+}));
+jest.mock('../hooks/useSwapAccount', () => ({
+  useSwapAddressInfo: () => ({}),
+}));
+jest.mock('../pages/components/SwapAmountKeypadContext', () => ({
+  useSwapAmountKeypadPane: () => ({}),
+}));
+jest.mock(
+  '../pages/components/SwapHeaderRightActionContainer',
+  () => () => null,
+);
+jest.mock('../pages/components/SwapHistoryTradeAgainContext', () => ({
+  useSwapHistoryScrollToTop: () => undefined,
+}));
+jest.mock('../pages/components/SwapProTabListContainer', () => {
+  const { useEffect } = jest.requireActual<typeof import('react')>('react');
+  function MockLists({
+    onTokenPress,
+    customOpenOrdersContent,
+    customOrderHistoryContent,
+  }: {
+    onTokenPress: (token: ISwapToken) => void;
+    customOpenOrdersContent: ReactNode;
+    customOrderHistoryContent: ReactNode;
+  }) {
+    mockPressPosition = onTokenPress;
+    useEffect(() => {
+      mockListMounts();
+    }, []);
+    return (
+      <div data-testid="lists">
+        {customOpenOrdersContent}
+        {customOrderHistoryContent}
+      </div>
+    );
+  }
+  return { __esModule: true, default: MockLists };
+});
+jest.mock('../pages/components/SwapQuoteInput', () => () => null);
+jest.mock('../pages/components/SwapTipsContainer', () => () => null);
+jest.mock('./components/TwapFormControls', () => ({
+  TwapActionSection: ({ formError }: { formError: ESwapTwapFormError }) => (
+    <span data-testid="form-error">{formError}</span>
+  ),
+  TwapPriceProtectionCard: ({
+    input,
+    onOpenRateChart,
+  }: {
+    input: { change: (field: 'rate', value: string) => void };
+    onOpenRateChart?: () => void;
+  }) => (
+    <div>
+      <button type="button" onClick={() => input.change('rate', '0')}>
+        Invalid rate
+      </button>
+      {onOpenRateChart ? (
+        <button
+          type="button"
+          data-testid="open-rate-chart"
+          onClick={onOpenRateChart}
+        >
+          Open rate chart
+        </button>
+      ) : null}
+    </div>
+  ),
+  TwapRateProviderRow: () => null,
+  TwapScheduleControls: () => null,
+}));
+const mockDefaultPoints = [
+  [100, 0.9],
+  [200, 1.1],
+];
+let mockPoints = mockDefaultPoints;
+jest.mock('@onekeyhq/kit/src/components/StockPriceLineChart', () => ({
+  StockPriceLineChart: ({
+    height,
+    data,
+    referenceLine,
+    priceFormatBase,
+    valueFormatter,
+  }: {
+    height: number;
+    data: [number, number][];
+    priceFormatBase: number;
+    valueFormatter: (value: number) => string;
+    referenceLine?: { price: number; inlineLabel?: { text: string } };
+  }) => (
+    <div
+      data-testid="desktop rate"
+      data-base={priceFormatBase}
+      data-spread={Math.abs(data[1][1] - data[0][1])}
+      data-ticks={data.map(([, value]) => valueFormatter(value)).join('|')}
+      data-height={height}
+      data-label={referenceLine?.inlineLabel?.text}
+    >
+      {referenceLine?.price}
+    </div>
+  ),
+}));
+jest.mock(
+  '@onekeyhq/kit/src/views/Market/components/PriceChangePercentage',
+  () => ({
+    PriceChangePercentage: () => null,
+  }),
+);
+jest.mock('./hooks/useTwapPairRateChart', () => ({
+  useTwapPairRateChart: () => ({ points: mockPoints }),
+}));
+jest.mock('./components/TwapOrderListPanel', () => {
+  const { SwapOrderTabsPanel } = jest.requireActual<
+    typeof import('../components/SwapOrderTabsPanel')
+  >('../components/SwapOrderTabsPanel');
+  return {
+    TwapDesktopOrderPanel: ({
+      openOrders,
+      historyOrders,
+      rateTab,
+    }: Record<'openOrders' | 'historyOrders', ISwapTwapLocalOrder[]> & {
+      rateTab?: import('../components/SwapOrderTabsPanel').ISwapRateTab;
+    }) =>
+      rateTab ? (
+        <SwapOrderTabsPanel rateTab={rateTab}>
+          {(tab) => <span>{tab}</span>}
+        </SwapOrderTabsPanel>
+      ) : (
+        <div data-testid="orders beside">
+          {[...openOrders, ...historyOrders].map(({ id }) => id).join()}
+        </div>
+      ),
+    TwapOrderList: ({
+      type,
+      orders,
+    }: {
+      type: string;
+      orders: ISwapTwapLocalOrder[];
+    }) => (
+      <span data-testid={type}>
+        {orders.length ? orders.map(({ id }) => id).join() : type}
+      </span>
+    ),
+  };
+});
+jest.mock('./dialogs/TwapReviewDialog', () => ({}));
+jest.mock(
+  '@onekeyhq/kit/src/background/instance/backgroundApiProxy',
+  () => ({}),
+);
+jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({}));
+jest.mock('./hooks/useSwapTwapOrders', () => ({
+  ...jest.requireActual<typeof import('./hooks/useSwapTwapOrders')>(
+    './hooks/useSwapTwapOrders',
+  ),
+  useSwapTwapOrders: () => ({
+    loading: false,
+    getOrderFunding: jest.fn(),
+    openOrders: mockOrders.filter((order) => mockOpenOrders.includes(order)),
+    historyOrders: mockOrders.filter((order) =>
+      mockHistoryOrders.includes(order),
+    ),
+  }),
+}));
+jest.mock('./hooks/useSwapTwapQuote', () => ({
+  useSwapTwapQuote: () => ({
+    fromAmount: mockAmount,
+    quote: mockQuote,
+    referenceQuote: mockQuote,
+    priceProtectionPercent: 5,
+    formError: ESwapTwapFormError.NONE,
+    fromToken: mockToken('USDC'),
+    toToken: mockToken('ETH'),
+  }),
+}));
+
+const LANDSCAPE = { isHidden: false, isEven: true, topInset: 64 };
+const UPRIGHT = { isHidden: true, isEven: true, topInset: 0 };
+const selectToken = jest.fn();
+
+function container(
+  pane: typeof LANDSCAPE | undefined,
+  amount = '',
+  showThirdPartyNotice = false,
+  quote?: ISwapTwapQuoteResult,
+) {
+  mockAmount = amount;
+  mockQuote = quote;
+  const Container = SwapTwapContainer as unknown as (
+    props: Record<string, unknown>,
+  ) => ReactNode;
+  // Rerender the memoized form when the mocked quote hook changes.
+  return (
+    <Container
+      pane={pane}
+      amount={amount}
+      quote={quote}
+      showThirdPartyNotice={showThirdPartyNotice}
+      onTokenPress={selectToken}
+    />
+  );
+}
+
+const shown = () =>
+  ['desktop rate', 'orders beside', 'lists'].filter((id) =>
+    screen.queryByTestId(id),
+  );
+
+describe('the TWAP orders on a tablet', () => {
+  beforeEach(() => {
+    mockDesktop = false;
+    mockTablet = false;
+    jest.clearAllMocks();
+    mockOrders = [];
+    mockPoints = mockDefaultPoints;
+  });
+
+  it.each([
+    ['in landscape', LANDSCAPE],
+    ['upright', UPRIGHT],
+    ['on a phone', undefined],
+  ])(
+    'are all listed below the form whatever tokens are picked, %s',
+    (_held, pane) => {
+      mockOrders = [...mockOpenOrders, ...mockHistoryOrders];
+      render(container(pane));
+      expect(screen.getByTestId('open').textContent).toBe('open ETH,open BTC');
+      expect(screen.getByTestId('history').textContent).toBe(
+        'done BTC,done ETH',
+      );
+    },
+  );
+
+  it('shows only the pair rate chart with a Rate protection heading beside the form in landscape and keeps orders below', () => {
+    mockOrders = [...mockOpenOrders, ...mockHistoryOrders];
+    const view = render(container(LANDSCAPE));
+    expect(shown()).toEqual(['desktop rate', 'lists']);
+    const rateTitle = screen.getByTestId('swap-twap-ipad-rate-title');
+    expect(rateTitle.textContent).toBe(
+      ETranslations.swap_twap_price_protection__title,
+    );
+    expect(screen.queryByTestId('swap-order-tab-open')).toBeNull();
+    expect(screen.queryByTestId('swap-order-tab-history')).toBeNull();
+    const originalRate = screen.getByTestId('desktop rate');
+    expect(rateTitle.compareDocumentPosition(originalRate)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(screen.queryByTestId('twap-rate-protection')).toBeNull();
+    expect(originalRate.getAttribute('data-label')).toBe(
+      ETranslations.swap_twap_price_protection__title,
+    );
+    expect(Number(originalRate.textContent)).toBeCloseTo(1 / 0.95);
+    expect(screen.getByTestId('open').textContent).toBe('open ETH,open BTC');
+    expect(screen.getByTestId('history').textContent).toBe('done BTC,done ETH');
+    view.rerender(container(LANDSCAPE, '1'));
+    expect(shown()).toEqual(['desktop rate', 'lists']);
+    expect(screen.getByTestId('desktop rate')).toBe(originalRate);
+    view.rerender(container(UPRIGHT, '1'));
+    expect(shown()).toEqual(['lists']);
+    expect(screen.queryByTestId('swap-twap-ipad-rate-title')).toBeNull();
+    view.rerender(container(UPRIGHT));
+    expect(shown()).toEqual(['lists']);
+    expect(mockListMounts).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [1.000_002e-8, 1.000_003e-8],
+    [10_000_000_010, 10_000_002_010],
+  ])('distinguishes scientific tick labels near %s', (start, end) => {
+    mockPoints = [
+      [100, start],
+      [200, end],
+    ];
+    render(container(LANDSCAPE));
+    const ticks = screen
+      .getByTestId('desktop rate')
+      .getAttribute('data-ticks')
+      ?.split('|');
+    expect(new Set(ticks).size).toBe(2);
+  });
+
+  it('announces the rate, direction switch and current time range', () => {
+    render(container(LANDSCAPE));
+    const direction = screen.getByTestId('twap-rate-direction');
+    expect(direction.getAttribute('aria-label')).toContain(
+      direction.textContent,
+    );
+    expect(direction.getAttribute('aria-label')).toContain(
+      'global.switch USDC/ETH',
+    );
+    fireEvent.click(direction);
+    expect(direction.getAttribute('aria-label')).toContain(
+      'global.switch ETH/USDC',
+    );
+    const week = screen.getByTestId('twap-rate-range-1W');
+    const month = screen.getByTestId('twap-rate-range-1M');
+    expect(week.getAttribute('aria-pressed')).toBe('true');
+    expect(month.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(month);
+    expect(week.getAttribute('aria-pressed')).toBe('false');
+    expect(month.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('keeps tiny rates readable while giving the axis multiple ticks', () => {
+    mockPoints = [
+      [100, 1e16],
+      [200, 1 / 1.2e-16],
+    ];
+    render(container(LANDSCAPE));
+    const chart = screen.getByTestId('desktop rate');
+    expect(
+      Number(chart.dataset.spread) * Number(chart.dataset.base),
+    ).toBeGreaterThan(5);
+    expect(chart.dataset.ticks).toBe('1.0000000e-16|1.2000000e-16');
+  });
+
+  it('distinguishes stable pair prices closer than eight significant digits', () => {
+    mockPoints = [
+      [100, 1 / 1.000_000_02],
+      [200, 1 / 1.000_000_03],
+    ];
+    render(container(LANDSCAPE));
+    const chart = screen.getByTestId('desktop rate');
+    expect(chart.dataset.ticks).toBe('1.00000002|1.00000003');
+    expect(
+      Number(chart.dataset.spread) * Number(chart.dataset.base),
+    ).toBeGreaterThan(5);
+  });
+
+  it('allows multiple ticks even when a stable pair moves by less than 0.0001', () => {
+    mockPoints = [
+      [100, 1.000_021],
+      [200, 1.000_069],
+    ];
+    render(container(LANDSCAPE));
+    const base = Number(
+      screen.getByTestId('desktop rate').getAttribute('data-base'),
+    );
+    expect(1 / base).toBeLessThan(0.000_01);
+  });
+
+  it('places the third-party notice directly below the action button and above the lists on phones', () => {
+    render(container(undefined, '', true));
+    const action = screen.getByTestId('form-error');
+    const notice = screen.getByTestId('third-party-notice');
+    const lists = screen.getByTestId('lists');
+    expect(action.compareDocumentPosition(notice)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(notice.compareDocumentPosition(lists)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+  });
+
+  it('does not mount a closed chart on phones and hides lists while typing', () => {
+    const view = render(container(undefined));
+    expect(shown()).toEqual(['lists']);
+    view.rerender(container(undefined, '1'));
+    expect(shown()).toEqual([]);
+  });
+
+  it('switches the open tablet dialog to a single side chart on rotation', () => {
+    mockTablet = true;
+    const view = render(container(UPRIGHT));
+    fireEvent.click(screen.getByTestId('open-rate-chart'));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    view.rerender(container(LANDSCAPE));
+    expect(screen.getAllByTestId('desktop rate')).toHaveLength(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    view.rerender(container(UPRIGHT));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByTestId('open-rate-chart'));
+    expect(screen.getAllByTestId('desktop rate')).toHaveLength(1);
+  });
+
+  it('shows the rate chart modal trigger on phones and upright iPads only, dismisses keyboard, and hides it when the side chart is visible', () => {
+    // Phone portrait: trigger shown and opens modal after dismissing keyboard
+    const view = render(container(undefined));
+    const phoneBtn = screen.getByTestId('open-rate-chart');
+    fireEvent.click(phoneBtn);
+    expect(mockDismissKeyboard).toHaveBeenCalledTimes(1);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.getAttribute('data-disable-drag')).toBe('true');
+    expect(dialog.getAttribute('data-width')).toBeNull();
+    expect(dialog.getAttribute('data-footer')).toBe('false');
+    const chart = screen.getByTestId('desktop rate');
+    expect(chart.getAttribute('data-height')).toBe('280');
+    expect(Number(chart.textContent)).toBeCloseTo(1 / 0.95);
+    fireEvent.click(screen.getByTestId('twap-rate-direction'));
+    expect(Number(chart.textContent)).toBeCloseTo(0.95);
+    fireEvent.click(
+      screen.getByText(ETranslations.swap_twap_price_protection__title),
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    mockTablet = true;
+    view.rerender(container(UPRIGHT));
+    fireEvent.click(screen.getByTestId('open-rate-chart'));
+    expect(screen.getByRole('dialog').getAttribute('data-width')).toBe('720');
+    expect(screen.getByTestId('desktop rate').getAttribute('data-height')).toBe(
+      '400',
+    );
+    fireEvent.click(
+      screen.getByText(ETranslations.swap_twap_price_protection__title),
+    );
+
+    // Landscape iPad: side chart visible -> trigger hidden
+    view.rerender(container(LANDSCAPE));
+    expect(screen.queryByTestId('open-rate-chart')).toBeNull();
+  });
+
+  it('keeps the open rate chart in sync while the quote arrives, refreshes and expires', () => {
+    const quote = (limit: string) =>
+      ({
+        toAmount: '6',
+        quoteResultCtx: {
+          cowTwap: {
+            partSellAmount: '100',
+            minPartLimit: limit,
+            numberOfParts: 6,
+          },
+        },
+      }) as ISwapTwapQuoteResult;
+    const view = render(container(undefined, '6'));
+    fireEvent.click(screen.getByTestId('open-rate-chart'));
+    const chart = screen.getByTestId('desktop rate');
+    expect(chart.textContent).toBe('');
+    expect(chart.hasAttribute('data-label')).toBe(false);
+    view.rerender(container(undefined, '6', false, quote('95')));
+    expect(chart.getAttribute('data-label')).toBe(
+      ETranslations.swap_twap_price_protection__title,
+    );
+    expect(Number(chart.textContent)).toBeCloseTo(1 / 0.95);
+    view.rerender(container(undefined, '6', false, quote('96')));
+    expect(Number(chart.textContent)).toBeCloseTo(1 / 0.96);
+    fireEvent.click(screen.getByTestId('twap-rate-direction'));
+    expect(Number(chart.textContent)).toBeCloseTo(0.96);
+    view.rerender(container(undefined, '6', false, quote('97')));
+    expect(Number(chart.textContent)).toBeCloseTo(0.97);
+    view.rerender(container(undefined, '6'));
+    expect(screen.getByTestId('desktop rate')).toBe(chart);
+    expect(chart.textContent).toBe('');
+  });
+
+  it('return to the form when a position below it is picked', () => {
+    render(container(LANDSCAPE));
+    const token = { symbol: 'ETH' } as ISwapToken;
+    act(() => mockPressPosition?.(token));
+    expect(selectToken).toHaveBeenCalledWith(token);
+    expect(mockScrollTo).toHaveBeenCalledWith({ y: 0, animated: true });
+  });
+});
+
+describe('TWAP wide desktop', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+    mockDesktop = false;
+  });
+
+  it('blocks review and hides the line for an invalid protection input', () => {
+    jest.replaceProperty(platformEnv, 'isNative', false);
+    mockDesktop = true;
+    render(container(undefined));
+    expect(screen.queryByTestId('open-rate-chart')).toBeNull();
+    expect(Number(screen.getByTestId('desktop rate').textContent)).toBeCloseTo(
+      1 / 0.95,
+    );
+    fireEvent.click(screen.getByText('Invalid rate'));
+    expect(screen.getByTestId('desktop rate').textContent).toBe('');
+    expect(screen.getByTestId('form-error').textContent).toBe(
+      ESwapTwapFormError.PROTECTION_INVALID,
+    );
+  });
+
+  it('restores the form and chart when history clears an invalid draft for the same pair', () => {
+    render(container(LANDSCAPE));
+    const chart = screen.getByTestId('desktop rate');
+    const previous = chart.textContent;
+    expect(previous).not.toBe('');
+    fireEvent.click(screen.getByText('Invalid rate'));
+    expect(chart.textContent).toBe('');
+    act(() => mockResetProtectionDraft());
+    expect(chart.textContent).toBe(previous);
+    expect(screen.getByTestId('form-error').textContent).toBe(
+      ESwapTwapFormError.NONE,
+    );
+  });
+
+  it('keeps the selected panel through amount changes and opens orders on success', () => {
+    jest.replaceProperty(platformEnv, 'isNative', false);
+    mockDesktop = true;
+    mockOrders = [...mockOpenOrders];
+    const view = render(container(undefined));
+    const original = screen.getByTestId('desktop rate');
+    const rateButton = screen.getByTestId('swap-order-tab-rate');
+    expect(rateButton.getAttribute('aria-pressed')).toBe('true');
+    view.rerender(container(undefined, '1'));
+    expect(screen.getByTestId('desktop rate')).toBe(original);
+    expect(original.textContent).toBe('');
+    expect(screen.queryByTestId('schedule beside')).toBeNull();
+    fireEvent.click(screen.getByText(ETranslations.Limit_order_history));
+    view.rerender(container(undefined));
+    expect(screen.getByText('history')).toBeTruthy();
+    expect(rateButton.getAttribute('aria-pressed')).toBe('false');
+    expect(screen.queryByTestId('desktop rate')).toBeNull();
+    fireEvent.click(
+      screen.getByText(ETranslations.swap_twap_price_protection__title),
+    );
+    expect(screen.getByTestId('desktop rate')).toBeTruthy();
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.SwapLimitOrderBuildSuccess, undefined);
+    });
+    expect(screen.getByText('open')).toBeTruthy();
+  });
+});
