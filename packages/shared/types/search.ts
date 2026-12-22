@@ -10,8 +10,8 @@ import type { IDApp } from './discovery';
 import type { IMarketSearchV2Token, IMarketToken } from './market';
 import type { IAccountToken, ITokenFiat } from './token';
 import type {
-  EModalSettingRoutes,
   ESettingsTabNames,
+  ISettingsPageRoute,
 } from '../src/routes/setting';
 
 export enum EUniversalSearchType {
@@ -138,7 +138,7 @@ export type IUniversalSearchSettings = {
     sectionTitle: string;
     sectionIcon: string;
     keywords?: string[];
-    settingRoute?: EModalSettingRoutes;
+    settingRoute?: ISettingsPageRoute;
     /** Settings sidebar tab hosting this item on tab-navigator layouts. */
     settingsTab?: ESettingsTabNames;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
