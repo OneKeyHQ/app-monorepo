@@ -218,8 +218,9 @@ export interface ILightweightChartProps {
   priceScaleMinimumWidth?: number;
   // Width of the time axis, excluding the price scale.
   onPlotWidthChange?: (width: number) => void;
-  // Native only: the first frame with a line is drawn, with its time. A new
-  // handler is told about the next frame.
+  // Native only: the first frame with a line is drawn, with its time. A
+  // handler set after that is told about the next frame, but not one that
+  // replaces another.
   onChartDrawn?: (drawnAt: number) => void;
   // Opt in to right-aligned tick labels at the outer edge of the price axis.
   priceScaleLabelAlign?: 'left' | 'right';

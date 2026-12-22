@@ -132,8 +132,9 @@ export interface ITradingViewNativeChartProps {
   onChartWidthChange?: (width: number) => void;
   onChartUnavailable?: () => void;
   /**
-   * Native only: the first frame with candles is drawn, with its time. A new
-   * handler is told about the next frame.
+   * Native only: the first frame with candles is drawn, with its time. A
+   * handler set after that is told about the next frame, but not one that
+   * replaces another.
    */
   onChartDrawn?: (drawnAt: number) => void;
   /**

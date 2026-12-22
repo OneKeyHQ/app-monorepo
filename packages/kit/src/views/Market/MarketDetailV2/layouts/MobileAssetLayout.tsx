@@ -533,9 +533,12 @@ export function MobileLayout({
       !isSimpleChart &&
       priceMode === 'token',
   });
-  const handleChartShown = useCallback(
-    (chart: { isKeptData: boolean; shownAt: number }) =>
-      onChartShown?.({ ...chart, chart: isSimpleChart ? 'line' : 'candles' }),
+  // Not set while the page sets none: the chart then reports once it does.
+  const handleChartShown = useMemo(
+    () =>
+      onChartShown &&
+      ((chart: { isKeptData: boolean; shownAt: number }) =>
+        onChartShown({ ...chart, chart: isSimpleChart ? 'line' : 'candles' })),
     [isSimpleChart, onChartShown],
   );
   const marketTradingViewParams = useMarketTradingViewParams({

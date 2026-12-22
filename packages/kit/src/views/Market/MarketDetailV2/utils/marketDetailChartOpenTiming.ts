@@ -56,8 +56,7 @@ export function useMarketDetailChartOpenVisit({
     networkId,
     tokenAddress,
   });
-  // The handler stays the same when the page changes its token: a chart reports
-  // its next frame to a new one.
+  // Read when a chart reports, so the handler outlives a change of token.
   const tokenKeyRef = useRef(tokenKey);
   tokenKeyRef.current = tokenKey;
   const [page] = useState(() => ({}));

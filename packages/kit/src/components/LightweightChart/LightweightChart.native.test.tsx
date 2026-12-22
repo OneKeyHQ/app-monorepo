@@ -567,6 +567,36 @@ it('reports the current plot width when a protection label moves off scale', () 
   expect(reportWidth).toHaveBeenCalledTimes(2);
 });
 
+it('reports a line drawn without a handler to the first one it gets', () => {
+  const frames: (() => void)[] = [];
+  const originalRequestAnimationFrame = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (callback) =>
+    frames.push(() => callback(0));
+  try {
+    const chart = (onChartDrawn?: (drawnAt: number) => void) => (
+      <LightweightChart
+        data={chartData}
+        height={280}
+        onChartDrawn={onChartDrawn}
+      />
+    );
+    const { rerender } = render(chart());
+    flush();
+    expect(frames).toHaveLength(0);
+    const onChartDrawn = jest.fn();
+    rerender(chart(onChartDrawn));
+    flush();
+    frames.forEach((run) => run());
+    expect(onChartDrawn).toHaveBeenCalledTimes(1);
+    // A handler that replaces it is not told again.
+    rerender(chart(jest.fn()));
+    flush();
+    expect(frames).toHaveLength(1);
+  } finally {
+    globalThis.requestAnimationFrame = originalRequestAnimationFrame;
+  }
+});
+
 it('reports the frame after its first line is drawn, once', () => {
   const frames: (() => void)[] = [];
   const originalRequestAnimationFrame = globalThis.requestAnimationFrame;
