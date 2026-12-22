@@ -2792,3 +2792,134 @@ test('direct x and approvalRecordPath-only callers enforce full schema/CODEOWNER
       }
     }
   }));
+
+test('rechecks cross-ref release approval conflict before close, update, and replacement when another release switches A to B with no approval on x (5017067975)', () =>
+  withTempDir((tmpDir) => {
+    const approvalPath = '.github/ota-base-approvals/v6.9.0-ios.json';
+    const makeApproval = (rec) =>
+      JSON.stringify({
+        schemaVersion: 1,
+        platform: 'ios',
+        appVersion: '6.9.0',
+        buildId: rec.buildId,
+        project: '@onekeyhq/onekey-wallet',
+        sourceCommit: rec.sourceCommit,
+        packageSha256: rec.packageSha256,
+        approvedBy: '@reviewer-alice',
+        approvedAt: '2026-12-22T00:00:00Z',
+        storeReleaseRef: `appstoreconnect://releases/${rec.buildId}`,
+      });
+
+    for (const mode of ['close', 'update', 'replacement']) {
+      const sim = createRealGitGhSimulator(path.join(tmpDir, mode));
+      const src = sim.git(['rev-parse', 'x']);
+      const recA = makePinnedRecord({
+        manifestDigest: `sha256:${'a'.repeat(64)}`,
+        buildId: 'eas-ios-late-A',
+        sourceCommit: src,
+        packageSha256: '4'.repeat(64),
+      });
+      const recB = makePinnedRecord({
+        manifestDigest: `sha256:${'b'.repeat(64)}`,
+        buildId: 'eas-ios-late-B',
+        sourceCommit: src,
+        packageSha256: '5'.repeat(64),
+      });
+      const recC = makePinnedRecord({
+        manifestDigest: `sha256:${'c'.repeat(64)}`,
+        buildId: 'eas-ios-late-C',
+        sourceCommit: src,
+        packageSha256: '6'.repeat(64),
+      });
+      if (mode === 'close') {
+        sim.commitFilesOnBranch(
+          'x',
+          {
+            '.github/ota-base-manifests/v6.9.0-ios.json': `${JSON.stringify(recA, null, 2)}\n`,
+          },
+          'chore: pin A on x',
+        );
+      }
+      sim.git(['branch', 'release/6.9.0', 'x']);
+      sim.commitFilesOnBranch(
+        'release/6.9.0',
+        { [approvalPath]: makeApproval(recB) },
+        'chore: approve B on release/6.9.0',
+      );
+      syncPinnedManifestPr({
+        repo: 'OneKeyHQ/app-monorepo',
+        pinnedRecord: recB,
+        approvalRef: 'refs/heads/release/6.9.0',
+        approvalRecordPath: approvalPath,
+        randomSuffix: 'eeeeeeeeeee1',
+        execFileSyncImpl: sim.execFileSyncImpl,
+      });
+      if (mode === 'replacement') {
+        sim.commitFilesOnBranch(
+          'x',
+          {
+            '.github/ota-base-manifests/v6.9.0-ios.json': `${JSON.stringify(recC, null, 2)}\n`,
+          },
+          'chore: pin C on x so PR #101 needs replacement',
+        );
+      }
+      // Initially both release/6.9.0 and release/6.9.0-rc approve A (x has NO approval file).
+      sim.commitFilesOnBranch(
+        'release/6.9.0',
+        { [approvalPath]: makeApproval(recA) },
+        'chore: release/6.9.0 temporarily approves A',
+      );
+      sim.git(['branch', 'release/6.9.0-rc', 'x']);
+      sim.commitFilesOnBranch(
+        'release/6.9.0-rc',
+        { [approvalPath]: makeApproval(recA) },
+        'chore: release/6.9.0-rc approves A',
+      );
+      const beforeSha = sim.git([
+        'rev-parse',
+        'refs/heads/ota-base-manifest/v6.9.0-ios',
+      ]);
+      let switchedOtherRelease = false;
+      assert.throws(
+        () =>
+          syncPinnedManifestPr({
+            repo: 'OneKeyHQ/app-monorepo',
+            pinnedRecord: recA,
+            approvalRef: 'refs/heads/release/6.9.0-rc',
+            approvalRecordPath: approvalPath,
+            randomSuffix: 'eeeeeeeeeee2',
+            execFileSyncImpl: (cmd, args, opts) => {
+              const res = sim.execFileSyncImpl(cmd, args, opts);
+              const methodIdx = args.indexOf('--method');
+              const method = methodIdx >= 0 ? args[methodIdx + 1] : 'GET';
+              const endpoint = String(
+                args.find((a) => a.startsWith('repos/')) || '',
+              );
+              const trigger =
+                mode === 'close'
+                  ? !switchedOtherRelease && endpoint.includes('/compare/x...')
+                  : !switchedOtherRelease &&
+                    method === 'PUT' &&
+                    endpoint.includes('/contents/');
+              if (trigger) {
+                switchedOtherRelease = true;
+                sim.commitFilesOnBranch(
+                  'release/6.9.0',
+                  { [approvalPath]: makeApproval(recB) },
+                  'chore: release/6.9.0 switches back from A to B mid-flight',
+                );
+              }
+              return res;
+            },
+          }),
+        /Conflicting active approvals across refs.*PR #101.*refs\/heads\/release\/6\.9\.0/,
+      );
+      assert.equal(switchedOtherRelease, true);
+      assert.equal(sim.openPrs.length, 1);
+      assert.equal(sim.openPrs[0].state, 'open');
+      assert.equal(
+        sim.git(['rev-parse', 'refs/heads/ota-base-manifest/v6.9.0-ios']),
+        beforeSha,
+      );
+    }
+  }));

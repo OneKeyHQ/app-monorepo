@@ -738,42 +738,6 @@ function syncPinnedManifestPr({
     }
   };
 
-  const closeManagedPr = (
-    targetPr,
-    expectedHeadSha,
-    noticeTitle,
-    noticeDetail,
-    verifyAfterApproval = null,
-  ) => {
-    const closeLabel = `closing obsolete PR #${targetPr.number}`;
-    assertPrHeadUnchanged(targetPr, expectedHeadSha);
-    assertBaseAndCanonicalUnchanged(closeLabel);
-    if (verifyAfterApproval) verifyAfterApproval();
-    assertLivePrSnapshot(targetPr.number, {
-      headBranch: String(targetPr?.head?.ref || ''),
-      headSha: expectedHeadSha,
-      expectedBody: String(targetPr.body || ''),
-      label: `Open PR #${targetPr.number}`,
-    });
-    assertPrHeadUnchanged(targetPr, expectedHeadSha);
-    assertBaseUnchanged(closeLabel);
-    const closureNotice = [
-      '> [!WARNING]',
-      `> **Closed automatically (${noticeTitle})**: ${noticeDetail}${workflowRunUrl ? ` (${workflowRunUrl})` : ''}.`,
-      '',
-    ].join('\n');
-    const existingBody = String(targetPr.body || '');
-    const closedBody = existingBody.startsWith(
-      '> [!WARNING]\n> **Closed automatically',
-    )
-      ? existingBody
-      : `${closureNotice}${existingBody}`;
-    gh.api(`repos/${expectedRepo}/pulls/${targetPr.number}`, {
-      method: 'PATCH',
-      body: { state: 'closed', body: closedBody },
-    });
-  };
-
   const assertNoCrossRefPrConflict = (targetPr) => {
     if (!targetPr || !resolvedApprovalRef) return;
     const prApprovalRef = extractApprovalRefFromPrBody(targetPr.body);
@@ -802,6 +766,43 @@ function syncPinnedManifestPr({
         `Conflicting active approvals across refs for ${recordPath}: open pin PR #${targetPr.number} is bound to ${prApprovalRef} which still approves a different build (${originCheck.reason}), while ${resolvedApprovalRef} proposes ${validated.buildId} (${validated.manifestDigest}). Align or remove the stale approval on ${prApprovalRef} or close PR #${targetPr.number} manually before retrying.`,
       );
     }
+  };
+
+  const closeManagedPr = (
+    targetPr,
+    expectedHeadSha,
+    noticeTitle,
+    noticeDetail,
+    verifyAfterApproval = null,
+  ) => {
+    const closeLabel = `closing obsolete PR #${targetPr.number}`;
+    assertPrHeadUnchanged(targetPr, expectedHeadSha);
+    assertBaseAndCanonicalUnchanged(closeLabel);
+    assertNoCrossRefPrConflict(targetPr);
+    if (verifyAfterApproval) verifyAfterApproval();
+    assertLivePrSnapshot(targetPr.number, {
+      headBranch: String(targetPr?.head?.ref || ''),
+      headSha: expectedHeadSha,
+      expectedBody: String(targetPr.body || ''),
+      label: `Open PR #${targetPr.number}`,
+    });
+    assertPrHeadUnchanged(targetPr, expectedHeadSha);
+    assertBaseUnchanged(closeLabel);
+    const closureNotice = [
+      '> [!WARNING]',
+      `> **Closed automatically (${noticeTitle})**: ${noticeDetail}${workflowRunUrl ? ` (${workflowRunUrl})` : ''}.`,
+      '',
+    ].join('\n');
+    const existingBody = String(targetPr.body || '');
+    const closedBody = existingBody.startsWith(
+      '> [!WARNING]\n> **Closed automatically',
+    )
+      ? existingBody
+      : `${closureNotice}${existingBody}`;
+    gh.api(`repos/${expectedRepo}/pulls/${targetPr.number}`, {
+      method: 'PATCH',
+      body: { state: 'closed', body: closedBody },
+    });
   };
 
   const reconcileAlreadyPinnedOnBase = (openPrs) => {
@@ -929,7 +930,10 @@ function syncPinnedManifestPr({
         prUrl: String(pr?.html_url || ''),
       });
     const updatePrMetadata = (pr) => {
-      assertBaseAndCanonicalUnchanged(`updating PR #${pr.number}`);
+      const label = `updating PR #${pr.number}`;
+      assertBaseAndCanonicalUnchanged(label);
+      assertNoCrossRefPrConflict(pr);
+      assertBaseUnchanged(label);
       gh.api(`repos/${expectedRepo}/pulls/${pr.number}`, {
         method: 'PATCH',
         body: { title, body },
@@ -951,12 +955,13 @@ function syncPinnedManifestPr({
     }
 
     try {
+      const createLabel = `creating OTA base pin PR on "${headBranch}"`;
       conflictedPrsToClose.forEach(({ pr, headSha }) =>
         assertPrHeadUnchanged(pr, headSha),
       );
-      assertBaseAndCanonicalUnchanged(
-        `creating OTA base pin PR on "${headBranch}"`,
-      );
+      assertBaseAndCanonicalUnchanged(createLabel);
+      conflictedPrsToClose.forEach(({ pr }) => assertNoCrossRefPrConflict(pr));
+      assertBaseUnchanged(createLabel);
       const created = gh.api(`repos/${expectedRepo}/pulls`, {
         method: 'POST',
         body: {
@@ -1144,10 +1149,14 @@ function syncPinnedManifestPr({
       }
     }
 
+    const refLabel = `updating managed branch "${headBranch}"`;
     conflictedPrsToClose.forEach(({ pr, headSha }) =>
       assertPrHeadUnchanged(pr, headSha),
     );
-    assertBaseAndCanonicalUnchanged(`updating managed branch "${headBranch}"`);
+    assertBaseAndCanonicalUnchanged(refLabel);
+    if (existingPr) assertNoCrossRefPrConflict(existingPr);
+    conflictedPrsToClose.forEach(({ pr }) => assertNoCrossRefPrConflict(pr));
+    assertBaseUnchanged(refLabel);
     if (existingHead.exists) {
       try {
         gh.api(
