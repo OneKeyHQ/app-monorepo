@@ -1013,7 +1013,12 @@ function TokenLiquidityPoolsMobileHeader() {
         gap={MOBILE_FEE_RATE_GAP}
         {...MOBILE_COLUMN_STYLE.feeRate}
       >
-        <SizableText {...MOBILE_HEADER_TEXT_PROPS} textAlign="right">
+        <SizableText
+          {...MOBILE_HEADER_TEXT_PROPS}
+          textAlign="right"
+          flexShrink={1}
+          minWidth={0}
+        >
           {labels.feeRate}
         </SizableText>
         {/* Reserve the trailing chevron width so the header aligns with the fee value (OK-54877). */}

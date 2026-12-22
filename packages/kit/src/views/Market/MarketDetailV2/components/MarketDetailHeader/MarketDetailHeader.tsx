@@ -66,7 +66,9 @@ import { useStockDetail } from '../../hooks/StockDetailContext';
 import { useMarketDetailBackNavigation } from '../../hooks/useMarketDetailBackNavigation';
 import { useMarketDetailHeaderDisplayData } from '../../hooks/useMarketDetailDisplayData';
 import { useMarketDetailWatchlistIdentity } from '../../hooks/useMarketDetailWatchlistIdentity';
+import { uniqueImageUris } from '../../utils/marketDetailPreview';
 import { resolveMarketMobileDetailKind } from '../../utils/marketMobileDetailKind';
+import { isMatchingMarketTokenIdentity } from '../../utils/marketTokenIdentity';
 import { ShareButton } from '../TokenDetailHeader/ShareButton';
 import { TokenLaunchpad } from '../TokenDetailHeader/TokenLaunchpad';
 
@@ -259,12 +261,46 @@ export function MarketDetailHeader({
     stableLogoUrlsKeyRef.current = logoUrlsCacheKey;
   }
   const stableLogoUrls = stableLogoUrlsRef.current;
+  const matchingRouteTokenPreview =
+    routeTokenPreview &&
+    (!tokenDetail ||
+      isMatchingMarketTokenIdentity(routeTokenPreview, {
+        tokenAddress: tokenDetail.address ?? tokenAddress ?? '',
+        networkId: tokenDetail.networkId ?? networkId ?? '',
+        isNative: Boolean(tokenDetail.isNative ?? isNative),
+      }))
+      ? routeTokenPreview
+      : undefined;
   const previewLogoUrl =
-    pendingMarketAsset?.logoUrl ?? routeTokenPreview?.tokenImageUri;
+    pendingMarketAsset?.logoUrl ?? matchingRouteTokenPreview?.tokenImageUri;
   const previewLogoUrls = useMemo(
     () => (previewLogoUrl ? [previewLogoUrl] : undefined),
     [previewLogoUrl],
   );
+  const mergedTokenLogoUrls = useMemo(() => {
+    const merged = uniqueImageUris([
+      ...(stableLogoUrls ?? []),
+      tokenDetail?.logoUrl,
+      ...(matchingRouteTokenPreview?.tokenImageUris ?? []),
+      matchingRouteTokenPreview?.tokenImageUri,
+    ]);
+    if (merged.length === 0) {
+      return undefined;
+    }
+    if (
+      stableLogoUrls &&
+      merged.length === stableLogoUrls.length &&
+      merged.every((uri, index) => uri === stableLogoUrls[index])
+    ) {
+      return stableLogoUrls;
+    }
+    return merged;
+  }, [
+    matchingRouteTokenPreview?.tokenImageUri,
+    matchingRouteTokenPreview?.tokenImageUris,
+    stableLogoUrls,
+    tokenDetail?.logoUrl,
+  ]);
   const headerIdentity = resolveMarketDetailHeaderIdentity({
     isStockToken: useListingStockHeader,
     stockSymbol: stockDetail?.symbol || stockPreview?.symbol,
@@ -272,15 +308,11 @@ export function MarketDetailHeader({
     tokenSymbol:
       pendingMarketAsset?.symbol ??
       tokenDetail?.symbol ??
-      routeTokenPreview?.symbol,
+      matchingRouteTokenPreview?.symbol,
     tokenLogoUrl: pendingMarketAsset
       ? pendingMarketAsset.logoUrl
-      : tokenDetail?.logoUrl || routeTokenPreview?.tokenImageUri,
-    tokenLogoUrls: pendingMarketAsset
-      ? previewLogoUrls
-      : ((stableLogoUrls?.length ? stableLogoUrls : undefined) ??
-        routeTokenPreview?.tokenImageUris ??
-        previewLogoUrls),
+      : tokenDetail?.logoUrl || matchingRouteTokenPreview?.tokenImageUri,
+    tokenLogoUrls: pendingMarketAsset ? previewLogoUrls : mergedTokenLogoUrls,
   });
   // A stock leads with the company name over the ticker, like the Stocks list.
   const stockTitleLines =

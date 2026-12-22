@@ -42,8 +42,20 @@ jest.mock('@onekeyhq/components', () => {
   const Text = ({
     children,
     textAlign,
-  }: PropsWithChildren<{ textAlign?: string }>) => (
-    <span data-text-align={textAlign}>{children}</span>
+    flexShrink,
+    minWidth,
+  }: PropsWithChildren<{
+    textAlign?: string;
+    flexShrink?: number;
+    minWidth?: number;
+  }>) => (
+    <span
+      data-text-align={textAlign}
+      data-flex-shrink={flexShrink}
+      data-min-width={minWidth}
+    >
+      {children}
+    </span>
   );
   const Icon = ({ name, size }: { name: string; size?: string }) => (
     <span data-testid={`icon-${name}`} data-size={size} />
@@ -162,5 +174,7 @@ describe('TokenLiquidityPools mobile header alignment (OK-54877)', () => {
     expect(feeRateTitle.parentElement?.getAttribute('data-gap')).toBe(
       chevron.parentElement?.getAttribute('data-gap'),
     );
+    expect(feeRateTitle.getAttribute('data-flex-shrink')).toBe('1');
+    expect(feeRateTitle.getAttribute('data-min-width')).toBe('0');
   });
 });
