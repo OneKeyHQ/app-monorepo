@@ -26,18 +26,23 @@ jest.mock('react-native-reanimated', () => {
   const View = ({
     children,
     style,
+    pointerEvents,
     onLayout,
   }: {
     children?: ReactNode;
     style?: unknown;
+    pointerEvents?: string;
     onLayout?: (event: unknown) => void;
   }) => {
     React.useLayoutEffect(() => {
       onLayout?.({ nativeEvent: { layout: { height: mockAccessoryHeight } } });
     });
+    let testID = 'footer-zone';
+    if (onLayout) testID = 'accessory-zone';
+    else if (pointerEvents === 'none') testID = 'keyboard-backdrop';
     return (
       <div
-        data-testid={onLayout ? 'accessory-zone' : 'footer-zone'}
+        data-testid={testID}
         data-style={JSON.stringify(
           Object.assign({}, ...[style].flat().filter(Boolean)),
         )}
@@ -69,6 +74,9 @@ jest.mock('../../hooks/useKeyboardController', () => ({
   }),
 }));
 jest.mock('../../optimization', () => ({ OptimizationView: () => null }));
+jest.mock('../../primitives/Stack', () => ({
+  Stack: ({ bg }: { bg?: string }) => <i data-bg={bg} />,
+}));
 jest.mock('./hooks', () => ({
   usePageFooterSafeAreaBottom: () => mockSafeBottom,
   usePageFooterTabBarHeight: () => 0,
@@ -109,6 +117,7 @@ beforeEach(() => {
   Object.assign(mockKeyboard, { height: 0, progress: 0 });
   mockGtMd = false;
   platformEnv.isNative = true;
+  platformEnv.isNativeIOS = false;
   onKeyboardLiftChange.mockClear();
 });
 
@@ -154,6 +163,40 @@ describe('a footer the keyboard covers', () => {
       pointerEvents: 'box-none',
     });
     expect(styleOf('footer-zone').minHeight).toBe(300 + mockAccessoryHeight);
+  });
+
+  // The keyboard of iOS 26 is see-through: a black button showed as a dark bar
+  // behind its keys
+  it('shows none of its content through the iOS keyboard', () => {
+    platformEnv.isNativeIOS = true;
+    const closed = renderFooter({ coveredByKeyboard: true, children: content });
+    expect(styleOf('keyboard-backdrop').height).toBe(0);
+    closed.unmount();
+
+    openKeyboard();
+    renderFooter({
+      coveredByKeyboard: true,
+      keyboardAccessory: percentages,
+      children: content,
+    });
+    const backdrop = screen.getByTestId('keyboard-backdrop');
+    expect(styleOf('keyboard-backdrop')).toEqual({
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      bottom: 0,
+      height: 300,
+    });
+    expect(backdrop.querySelector('[data-bg="$bgApp"]')).not.toBeNull();
+    // Drawn over the content and under the accessory
+    expect(backdrop.previousSibling?.textContent).toBe('Supply');
+    expect(backdrop.nextSibling).toBe(screen.getByTestId('accessory-zone'));
+  });
+
+  it('puts nothing behind the Android keyboard, which is opaque', () => {
+    openKeyboard();
+    renderFooter({ coveredByKeyboard: true, children: content });
+    expect(screen.queryByTestId('keyboard-backdrop')).toBeNull();
   });
 
   it('shows no accessory over the footer once the keyboard is gone, nor lets it take a press', () => {

@@ -20,6 +20,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useReanimatedKeyboardAnimation } from '../../hooks/useKeyboardController';
 import { OptimizationView } from '../../optimization';
+import { Stack } from '../../primitives/Stack';
 
 import {
   usePageFooterSafeAreaBottom,
@@ -100,6 +101,12 @@ const PageFooterContainer = ({
 
 const COVERED_FOOTER_STYLE = { justifyContent: 'flex-end' } as const;
 const KEYBOARD_ACCESSORY_STYLE = { left: 0, right: 0 } as const;
+const KEYBOARD_BACKDROP_STYLE = {
+  position: 'absolute',
+  left: 0,
+  right: 0,
+  bottom: 0,
+} as const;
 
 // A footer the keyboard covers. Its content keeps to the page's bottom while
 // its zone grows to the top of the keyboard and the accessory on it, so the
@@ -145,6 +152,9 @@ const CoveredPageFooterContainer = ({
       minHeight: keyboardOffset.value > 0 ? keyboardZone : 0,
     };
   });
+  const backdropStyle = useAnimatedStyle(() => ({
+    height: keyboardOffset.value,
+  }));
   const accessoryStyle = useAnimatedStyle(() => {
     // With no keyboard under it, it stands under the content: on a wide
     // screen, and on Android's floating keyboard, up without taking any height
@@ -174,6 +184,10 @@ const CoveredPageFooterContainer = ({
     () => [COVERED_FOOTER_STYLE, zoneStyle],
     [zoneStyle],
   );
+  const backdropStyles = useMemo(
+    () => [KEYBOARD_BACKDROP_STYLE, backdropStyle],
+    [backdropStyle],
+  );
   const accessoryStyles = useMemo(
     () => [KEYBOARD_ACCESSORY_STYLE, accessoryStyle],
     [accessoryStyle],
@@ -188,6 +202,13 @@ const CoveredPageFooterContainer = ({
   return (
     <Animated.View style={zoneStyles}>
       {children}
+      {platformEnv.isNativeIOS ? (
+        // iOS draws its keyboard see-through: without the page's background
+        // between them the content, its button above all, shows through the keys
+        <Animated.View pointerEvents="none" style={backdropStyles}>
+          <Stack flex={1} bg="$bgApp" />
+        </Animated.View>
+      ) : null}
       {hasAccessory ? (
         <Animated.View
           // Android reports its layout only unflattened
