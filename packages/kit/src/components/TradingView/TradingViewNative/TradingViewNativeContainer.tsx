@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -403,6 +404,7 @@ const TradingViewNativeContent = memo(
     onNativeIndicatorQuickBarChange,
     onNativeChartFullscreenChange,
     onPriceUpdate,
+    candlesRef,
   }: ITradingViewNativeContentProps) => {
     const intl = useIntl();
     const navigation = useAppNavigation();
@@ -578,7 +580,6 @@ const TradingViewNativeContent = memo(
     );
     const {
       calendarAvailableTimeRange,
-      candleTimeMode,
       dataProviderKey,
       dataState,
       getVisibleTimeRange,
@@ -638,12 +639,14 @@ const TradingViewNativeContent = memo(
     });
     const {
       candleIntervalSeconds,
+      candleTimeMode,
       chartPictureVersion,
       chartType: automaticChartType,
       compareSeriesData,
       displayedInterval,
       handleViewportRequestApplied,
       handleVisiblePointRangeChange,
+      isShowingRecentChartData,
       isSwitchingInterval,
       loadDrawingHistory,
       points,
@@ -778,6 +781,7 @@ const TradingViewNativeContent = memo(
       [intl],
     );
     const sourceCoin = source.kind === 'hyperliquid' ? source.coin : undefined;
+    useImperativeHandle(candlesRef, () => points, [points]);
     const latestPoint = points[points.length - 1];
     const latestPrice = latestPoint?.c;
     const priceAxisDecimalPlaces = useMemo(() => {
@@ -985,8 +989,18 @@ const TradingViewNativeContent = memo(
       realtimePointRef.current = undefined;
     }, [candleIntervalSeconds, dataProviderKey]);
 
+    // Candles kept from the last time a Market chart was open are not a loaded
+    // price. Market detail takes the first history price as its quote and drops
+    // the later ones, so the close of those candles would stay there after the
+    // history that replaces them is in.
+    const holdsHistoryPrice =
+      isShowingRecentChartData && source.kind === 'market';
     useEffect(() => {
-      if (latestPrice === undefined || latestPriceTimestamp === undefined) {
+      if (
+        holdsHistoryPrice ||
+        latestPrice === undefined ||
+        latestPriceTimestamp === undefined
+      ) {
         return;
       }
 
@@ -1005,7 +1019,9 @@ const TradingViewNativeContent = memo(
         source: 'history',
         timestamp: latestPriceTimestamp,
       });
-    }, [latestPrice, latestPriceTimestamp]);
+      // Also runs when loaded history takes the place of kept candles, which
+      // can end on the same price and time.
+    }, [holdsHistoryPrice, latestPrice, latestPriceTimestamp]);
 
     const applyChartInterval = useCallback(
       (

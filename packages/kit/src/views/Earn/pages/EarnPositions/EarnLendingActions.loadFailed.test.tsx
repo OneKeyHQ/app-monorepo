@@ -78,32 +78,6 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   default: { isNative: false },
 }));
 jest.mock('../../components/desktopHome/earnDesktopPressable', () => ({}));
-jest.mock('../../components/EarnEmptyState', () => ({
-  EarnEmptyState: ({
-    ghost,
-    title,
-    action,
-  }: {
-    ghost?: string;
-    title: string;
-    action?: { label: string; onPress: () => void; testID?: string };
-  }) => (
-    <div>
-      <span>
-        {ghost}: {title}
-      </span>
-      {action ? (
-        <button
-          type="button"
-          data-testid={action.testID}
-          onClick={action.onPress}
-        >
-          {action.label}
-        </button>
-      ) : null}
-    </div>
-  ),
-}));
 jest.mock('./EarnPositionHealthFactorRow', () => ({}));
 jest.mock('./mobile/earnLendingPositions', () => ({}));
 jest.mock('./mobile/myPortfolio.utils', () => ({}));
@@ -125,7 +99,9 @@ it('names the market whose read failed and reads the markets again from its own 
       <LendingMarketLoadFailed name="Aave Core" />
     </PortfolioLendingActionsProvider>,
   );
-  expect(screen.getByText('global.failed · Aave Core')).toBeTruthy();
+  expect(
+    screen.getByText('referral_perks_load_failed__msg · Aave Core'),
+  ).toBeTruthy();
   fireEvent.click(screen.getByTestId('earn-portfolio-market-retry'));
   expect(refresh).toHaveBeenCalledTimes(1);
 });
@@ -135,17 +111,18 @@ it('draws nothing where no page reads the markets again', () => {
   expect(container.textContent).toBe('');
 });
 
-it("draws a failed card's own cards under its name and reads the markets again from Retry (P190)", () => {
+it('says a failed card in one line under its name and reads the markets again from Retry (P190)', () => {
   const refresh = jest.fn(async () => {});
-  render(
+  const { container } = render(
     <PortfolioLendingActionsProvider value={actionsWith(refresh)}>
       <LendingMarketLoadFailedCard />
     </PortfolioLendingActionsProvider>,
   );
-  // Interim copy until earn_load_failed__title is translated
-  expect(
-    screen.getByText('card: referral_perks_load_failed__msg'),
-  ).toBeTruthy();
+  // The line every failed read has, and nothing drawn beside it: the card's
+  // own cards as outlines read as a card still loading
+  expect(container.textContent).toBe(
+    'referral_perks_load_failed__msgglobal.retry',
+  );
   fireEvent.click(screen.getByTestId('earn-portfolio-market-retry'));
   expect(refresh).toHaveBeenCalledTimes(1);
 });

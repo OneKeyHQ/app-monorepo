@@ -256,7 +256,11 @@ const SwapProTabListContainer = memo(
               return (
                 customOpenOrdersContent ||
                 (shouldRenderListContent && onOpenOrdersClick ? (
-                  <LimitOrderList onClickCell={onOpenOrdersClick} type="open" />
+                  <LimitOrderList
+                    inline={platformEnv.isNativeIOS}
+                    onClickCell={onOpenOrdersClick}
+                    type="open"
+                  />
                 ) : (
                   <SwapProTabListSkeleton />
                 ))

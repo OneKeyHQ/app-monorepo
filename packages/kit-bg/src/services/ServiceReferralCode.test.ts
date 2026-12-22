@@ -1874,3 +1874,127 @@ describe('ServiceReferralCode.fetchLatestPostConfigQuietly', () => {
     ).resolves.toBeUndefined();
   });
 });
+
+describe('ServiceReferralCode prize claim API', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  const submitParams = {
+    code: 'OKG-TEST0-TEST0',
+    configVersion: 9,
+    answers: { recipientName: 'Test User', phone: '+8613800001111' },
+    idempotencyKey: 'key-1',
+  };
+
+  test('sends the idempotency key as a header, not in the body', async () => {
+    const { service } = createService();
+    const data = {
+      claimId: 'claim-1',
+      status: 'submitted',
+      submittedAt: '2026-12-18T00:00:00.000Z',
+    };
+    const post = jest
+      .fn()
+      .mockResolvedValue({ data: { code: 0, message: 'ok', data } });
+    const getClientSpy = jest
+      .spyOn(service, 'getClient')
+      .mockResolvedValue({ post } as any);
+
+    await expect(service.submitPrizeClaim(submitParams)).resolves.toEqual({
+      success: true,
+      data,
+    });
+
+    expect(getClientSpy).toHaveBeenCalledWith(EServiceEndpointEnum.Rebate);
+    expect(post).toHaveBeenCalledWith(
+      '/rebate/v1/prize/claim/submit',
+      {
+        code: 'OKG-TEST0-TEST0',
+        configVersion: 9,
+        answers: { recipientName: 'Test User', phone: '+8613800001111' },
+      },
+      { autoHandleError: false, headers: { 'Idempotency-Key': 'key-1' } },
+    );
+  });
+
+  test('returns a business error code as a result', async () => {
+    const { service } = createService();
+    const post = jest.fn().mockResolvedValue({
+      data: { code: 100_703, message: 'Code used', data: null },
+    });
+    jest.spyOn(service, 'getClient').mockResolvedValue({ post } as any);
+
+    await expect(service.submitPrizeClaim(submitParams)).resolves.toEqual({
+      success: false,
+      error: { code: 100_703, message: 'Code used' },
+    });
+  });
+
+  test('keeps a business error carried by an HTTP error response', async () => {
+    const { service } = createService();
+    const post = jest.fn().mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 400'), {
+        response: { data: { code: 100_707, message: 'Config changed' } },
+      }),
+    );
+    jest.spyOn(service, 'getClient').mockResolvedValue({ post } as any);
+
+    await expect(service.submitPrizeClaim(submitParams)).resolves.toEqual({
+      success: false,
+      error: { code: 100_707, message: 'Config changed' },
+    });
+  });
+
+  test('turns a transport failure into an Unknown error result', async () => {
+    const { service } = createService();
+    const post = jest.fn().mockRejectedValue(new Error('Network Error'));
+    jest.spyOn(service, 'getClient').mockResolvedValue({ post } as any);
+
+    await expect(service.submitPrizeClaim(submitParams)).resolves.toEqual({
+      success: false,
+      error: { code: -1, message: 'Network Error' },
+    });
+  });
+
+  test('resolves codes and lists claims through the rebate client', async () => {
+    const { service } = createService();
+    const resolveData = { type: 'unsupported', message: 'Not supported' };
+    const post = jest.fn().mockResolvedValue({
+      data: { code: 0, message: 'ok', data: resolveData },
+    });
+    const get = jest
+      .fn()
+      .mockResolvedValue({ data: { code: 0, message: 'ok', data: [] } });
+    const getClientSpy = jest
+      .spyOn(service, 'getClient')
+      .mockResolvedValue({ post, get } as any);
+
+    await expect(
+      service.resolveRedemptionCode({ code: 'OKX-ABCDE-FGHJK' }),
+    ).resolves.toEqual({ success: true, data: resolveData });
+    await expect(service.getPrizeClaims()).resolves.toEqual({
+      success: true,
+      data: [],
+    });
+
+    expect(post).toHaveBeenCalledWith(
+      '/rebate/v1/redemption-center/code/resolve',
+      { code: 'OKX-ABCDE-FGHJK' },
+      { autoHandleError: false, headers: undefined },
+    );
+    expect(getClientSpy).toHaveBeenNthCalledWith(
+      1,
+      EServiceEndpointEnum.Rebate,
+    );
+    expect(getClientSpy).toHaveBeenNthCalledWith(
+      2,
+      EServiceEndpointEnum.Rebate,
+    );
+    expect(get).toHaveBeenCalledWith('/rebate/v1/prize/claims', {
+      autoHandleError: false,
+      headers: undefined,
+      params: undefined,
+    });
+  });
+});

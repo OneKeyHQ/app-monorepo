@@ -4,9 +4,13 @@ import type { ReactNode } from 'react';
 
 import { render, screen, waitFor } from '@testing-library/react';
 
+import { EHostSecurityLevel } from '@onekeyhq/shared/types/discovery';
+
 import {
+  AddressText,
   NetworkRouteValue,
   SignatureConfirmTags,
+  WarnedAddressesProvider,
   shortenLightningInvoice,
 } from './SignatureConfirmValues';
 
@@ -31,9 +35,13 @@ jest.mock('@onekeyhq/components', () => ({
     badgeType?: string;
     children?: ReactNode;
   }) => <span data-badge={badgeType}>{children}</span>,
-  SizableText: ({ children }: { children?: ReactNode }) => (
-    <span>{children}</span>
-  ),
+  SizableText: ({
+    color,
+    children,
+  }: {
+    color?: string;
+    children?: ReactNode;
+  }) => <span data-color={color}>{children}</span>,
   XStack: ({
     children,
     role,
@@ -208,6 +216,104 @@ describe('NetworkRouteValue', () => {
     expect(route.getAttribute('aria-label')).toBe(
       'global.from BNB Chain, global.to Ethereum',
     );
+  });
+});
+
+describe('AddressText', () => {
+  const address = '0x87870bca3f3fd6335c3f4ce8392d69350b4fa4e2';
+
+  // Each run of characters as it is drawn, with its color.
+  const readRuns = (container: HTMLElement) => {
+    const runs: (string | null | undefined)[][] = [];
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const { textContent, parentElement } = walker.currentNode;
+      runs.push([textContent, parentElement?.dataset.color]);
+    }
+    return runs;
+  };
+
+  it('marks the ends people compare in green, as the Receive page does (OK-69803)', () => {
+    const { container } = render(<AddressText address={address} />);
+    expect(readRuns(container)).toEqual([
+      ['0x87870b', '$textInteractive'],
+      ['ca3f3fd6335c3', '$textSubdued'],
+      ['f4ce8392d69350b', '$textSubdued'],
+      ['4fa4e2', '$textInteractive'],
+    ]);
+  });
+
+  it('keeps the ends of an address a check warns about plain', () => {
+    const { container } = render(<AddressText address={address} isFlagged />);
+    const runs = readRuns(container);
+    expect(runs[0]).toEqual(['0x87870b', '$text']);
+    expect(runs[3]).toEqual(['4fa4e2', '$text']);
+  });
+
+  // The colors of an address's two ends while Prime's check has a finding about `found`.
+  const readEndsUnderFinding = (
+    shown: string,
+    found: string,
+    level: EHostSecurityLevel,
+  ) => {
+    const { container, unmount } = render(
+      <WarnedAddressesProvider
+        result={{
+          level,
+          detail: {
+            code: 'checked',
+            features: [
+              { code: 'finding', level, address: found },
+              // A finding about the request as a whole names no address.
+              { code: 'request', level: EHostSecurityLevel.High },
+            ],
+          },
+        }}
+      >
+        <AddressText address={shown} />
+      </WarnedAddressesProvider>,
+    );
+    const runs = readRuns(container);
+    unmount();
+    return [runs[0][1], runs.at(-1)?.[1]];
+  };
+
+  it.each([
+    ['a red finding', EHostSecurityLevel.High, address, '$text'],
+    ['an amber finding', EHostSecurityLevel.Medium, address, '$text'],
+    [
+      'a finding that clears it',
+      EHostSecurityLevel.Security,
+      address,
+      '$textInteractive',
+    ],
+    [
+      'a finding about another address',
+      EHostSecurityLevel.High,
+      '0x000000000022d473030f116ddee9f6b43ac78ba3',
+      '$textInteractive',
+    ],
+  ])(
+    'draws the ends by what Prime’s check says of the address: %s',
+    (_name, level, found, color) => {
+      expect(readEndsUnderFinding(address, found.toUpperCase(), level)).toEqual(
+        [color, color],
+      );
+    },
+  );
+
+  it('tells base58 addresses apart by case, unlike hex ones', () => {
+    const base58 = 'So11111111111111111111111111111111111111112';
+    expect(
+      readEndsUnderFinding(base58, base58, EHostSecurityLevel.High),
+    ).toEqual(['$text', '$text']);
+    expect(
+      readEndsUnderFinding(
+        base58,
+        base58.toLowerCase(),
+        EHostSecurityLevel.High,
+      ),
+    ).toEqual(['$textInteractive', '$textInteractive']);
   });
 });
 

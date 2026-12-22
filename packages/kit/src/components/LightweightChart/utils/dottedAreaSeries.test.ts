@@ -8,6 +8,7 @@ import type {
   Coordinate,
   ICustomSeriesPaneRenderer,
   PaneRendererCustomData,
+  PriceToCoordinateConverter,
   Time,
 } from 'lightweight-charts';
 
@@ -15,6 +16,8 @@ function renderRange(
   visibleRange: { from: number; to: number } | null,
   logicalTimes = [0, 1, 2, 3],
   options: Partial<IDottedAreaSeriesOptions> = {},
+  verticalPixelRatio = 1,
+  priceConverter: PriceToCoordinateConverter = (price) => price as Coordinate,
 ) {
   const pane = createDottedAreaSeriesPaneView();
   const context = {
@@ -30,7 +33,9 @@ function renderRange(
     fill: jest.fn(),
     stroke: jest.fn(),
     fillRect: jest.fn(),
-    createLinearGradient: jest.fn(() => ({ addColorStop: jest.fn() })),
+    createLinearGradient: jest.fn(() => ({
+      addColorStop: jest.fn<void, [number, string]>(),
+    })),
   };
   // Outside the visible range, the library retains coordinates from before resize.
   const data: PaneRendererCustomData<Time, IDottedAreaData> = {
@@ -55,13 +60,107 @@ function renderRange(
       draw({
         context,
         horizontalPixelRatio: 1,
-        verticalPixelRatio: 1,
+        verticalPixelRatio,
         bitmapSize: { width: 160, height: 100 },
       }),
   } as unknown as Parameters<ICustomSeriesPaneRenderer['draw']>[0];
-  renderer.draw(target, (price) => price as Coordinate, false);
+  renderer.draw(target, priceConverter, false);
   return context;
 }
+
+function gradientStops(context: ReturnType<typeof renderRange>) {
+  return context.createLinearGradient.mock.results.map((result) =>
+    result.type === 'return' ? result.value.addColorStop.mock.calls : [],
+  );
+}
+
+describe('dotted area price zone', () => {
+  it('splits the fill, dots and faded stroke at the same bitmap height', () => {
+    const context = renderRange(
+      { from: 0, to: 4 },
+      undefined,
+      {
+        priceZone: { price: 30, side: 'below', color: '#888' },
+        patternColor: '#008000',
+        patternOpacity: 0.28,
+        patternBottomOpacity: 0.08,
+        showGradient: true,
+        dottedGradientTopColor: 'rgba(0, 128, 0, 0.08)',
+        gradientBottomColor: 'rgba(0, 128, 0, 0)',
+        lineColor: 'rgba(0, 128, 0, 0.35)',
+      },
+      2,
+    );
+    // The threshold is at y=60. Fills fade from y=20 and the stroke spans the canvas.
+    const [fill, dots, stroke] = gradientStops(context);
+    expect(fill.slice(1, 3)).toEqual([
+      [0.5, 'rgba(0, 128, 0, 0.04)'],
+      [0.5, 'rgba(136, 136, 136, 0.04)'],
+    ]);
+    expect(dots.slice(1, 3)).toEqual([
+      [0.5, 'rgba(0, 128, 0, 0.18)'],
+      [0.5, 'rgba(136, 136, 136, 0.18)'],
+    ]);
+    expect(stroke.slice(1, 3)).toEqual([
+      [0.6, 'rgba(0, 128, 0, 0.35)'],
+      [0.6, 'rgba(136, 136, 136, 0.35)'],
+    ]);
+  });
+
+  it('tints only the upper side on a curved overlay cut at the cursor', () => {
+    const context = renderRange({ from: 0, to: 4 }, undefined, {
+      priceZone: { price: 11.5, side: 'above', color: '#888' },
+      lineColor: '#f00',
+      showPattern: false,
+      curved: true,
+      drawUntilTime: 2,
+    });
+    expect(gradientStops(context)).toEqual([
+      [
+        [0, 'rgb(136, 136, 136)'],
+        [0.115, 'rgb(136, 136, 136)'],
+        [0.115, 'rgb(255, 0, 0)'],
+        [1, 'rgb(255, 0, 0)'],
+      ],
+    ]);
+    expect(context.bezierCurveTo).toHaveBeenCalledTimes(2);
+    expect(context.stroke).toHaveBeenCalledTimes(1);
+  });
+
+  it('covers the full pane when the boundary is beyond its top edge', () => {
+    const context = renderRange(
+      { from: 0, to: 4 },
+      undefined,
+      {
+        priceZone: { price: 150, side: 'below', color: '#888' },
+        showPattern: false,
+      },
+      1,
+      (price) => (100 - price) as Coordinate,
+    );
+    expect(gradientStops(context)).toEqual([
+      [
+        [0, 'rgb(136, 136, 136)'],
+        [1, 'rgb(136, 136, 136)'],
+      ],
+    ]);
+  });
+
+  it('keeps the regular stroke when the boundary cannot be positioned', () => {
+    const context = renderRange(
+      { from: 0, to: 4 },
+      undefined,
+      {
+        priceZone: { price: 50, side: 'below', color: '#888' },
+        showPattern: false,
+      },
+      1,
+      (price) => (price === 50 ? null : (price as Coordinate)),
+    );
+    expect(context.createLinearGradient).not.toHaveBeenCalled();
+    expect(context.stroke).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('dotted area resize', () => {
   it('rebuilds neighboring coordinates so the line and fill reach the pane edges', () => {
@@ -179,7 +278,9 @@ describe('dotted area gradient ranges', () => {
       fill: jest.fn(),
       stroke: jest.fn(),
       fillRect: jest.fn(),
-      createLinearGradient: jest.fn(() => ({ addColorStop: jest.fn() })),
+      createLinearGradient: jest.fn(() => ({
+        addColorStop: jest.fn<void, [number, string]>(),
+      })),
     };
     // Like the library, each point reaches the renderer without its `time`.
     const data = {
@@ -227,11 +328,7 @@ describe('dotted area gradient ranges', () => {
     ]);
     // Two area gradients, then the dots' own fade.
     expect(context.createLinearGradient).toHaveBeenCalledTimes(3);
-    const stops = context.createLinearGradient.mock.results.flatMap(
-      (result) =>
-        (result.value as { addColorStop: jest.Mock<void, [number, string]> })
-          .addColorStop.mock.calls,
-    );
+    const stops = gradientStops(context).flat();
     expect(stops).toEqual(
       expect.arrayContaining([
         [0, 'strong'],
@@ -264,11 +361,7 @@ describe('dotted area dot fade', () => {
       patternOpacity: 0.28,
       patternBottomOpacity: 0.08,
     });
-    const stops = context.createLinearGradient.mock.results.flatMap(
-      (result) =>
-        (result.value as { addColorStop: jest.Mock<void, [number, string]> })
-          .addColorStop.mock.calls,
-    );
+    const stops = gradientStops(context).flat();
     expect(stops).toEqual([
       [0, 'rgba(0, 128, 0, 0.28)'],
       [1, 'rgba(0, 128, 0, 0.08)'],

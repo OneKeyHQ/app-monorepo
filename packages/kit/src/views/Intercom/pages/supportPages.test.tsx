@@ -300,6 +300,7 @@ jest.mock('@onekeyhq/components', () => {
   return {
     useSafeAreaInsets: () => ({ bottom: 0 }),
     useTheme: () => ({
+      bg: { val: '#ffffff' },
       bgApp: { val: '#ffffff' },
       bgSubdued: { val: '#eeeeee' },
       text: { val: '#000000' },
@@ -833,6 +834,49 @@ it('opens the RN home, message list and an existing conversation', async () => {
     userId: null,
     conversationId: undefined,
   });
+});
+
+it('offers Sifu coaching under the new conversation card on Home only', async () => {
+  mockRoute.name = 'IntercomHome';
+  render(<SupportScreen />);
+  await screen.findByTestId('support-conversation-42');
+  const sifu = screen.getByTestId('support-sifu');
+  // Between starting a conversation and the help center.
+  expect(
+    screen
+      .getByTestId('support-new-conversation')
+      .compareDocumentPosition(sifu),
+  ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(
+    sifu.compareDocumentPosition(screen.getByTestId('support-help-card')),
+  ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  fireEvent.click(sifu);
+  expect(openUrlExternal).toHaveBeenLastCalledWith(
+    'https://onekey.so/products/onekey-sifu?utm_source=app_support_hub',
+  );
+  fireEvent.click(screen.getByTestId('support-message-history'));
+  await screen.findByTestId('support-messages-title');
+  expect(screen.queryByTestId('support-sifu')).toBeNull();
+});
+
+it('opens the Sifu page once for a press of Enter or Space', async () => {
+  mockRoute.name = 'IntercomHome';
+  render(<SupportScreen />);
+  await screen.findByTestId('support-conversation-42');
+  const sifu = screen.getByTestId('support-sifu');
+  expect(sifu.getAttribute('tabindex')).toBe('0');
+  jest.mocked(openUrlExternal).mockClear();
+  fireEvent.keyDown(sifu, { key: 'Tab' });
+  expect(openUrlExternal).not.toHaveBeenCalled();
+  fireEvent.keyDown(sifu, { key: 'Enter' });
+  // Held down, the key repeats.
+  fireEvent.keyDown(sifu, { key: 'Enter', repeat: true });
+  expect(openUrlExternal).toHaveBeenCalledTimes(1);
+  fireEvent.keyDown(sifu, { key: ' ' });
+  expect(openUrlExternal).toHaveBeenCalledTimes(2);
+  expect(openUrlExternal).toHaveBeenLastCalledWith(
+    'https://onekey.so/products/onekey-sifu?utm_source=app_support_hub',
+  );
 });
 
 it('marks an unread conversation and the messages tab with the same red dot', async () => {
