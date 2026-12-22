@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { Fragment, useCallback, useMemo } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -9,6 +9,7 @@ import {
   SizableText,
   Skeleton,
   XStack,
+  YStack,
   useMedia,
 } from '@onekeyhq/components';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
@@ -37,6 +38,7 @@ import LimitOrderCancelDialog from './LimitOrderCancelDialog';
 
 interface ILimitOrderListProps {
   onClickCell: (item: IFetchLimitOrderRes) => void;
+  inline?: boolean;
   isLoading?: boolean;
   type: 'open' | 'history';
 }
@@ -47,7 +49,18 @@ interface ISectionData {
   data: IFetchLimitOrderRes[];
 }
 
+function renderSectionHeader({ section }: { section: ISectionData }) {
+  return (
+    <XStack px="$2" pb="$2" alignItems="center">
+      <SizableText size="$bodyMd" color="$textSubdued">
+        {section.title}
+      </SizableText>
+    </XStack>
+  );
+}
+
 const LimitOrderList = ({
+  inline = false,
   isLoading,
   type,
   onClickCell,
@@ -186,8 +199,26 @@ const LimitOrderList = ({
   ) {
     return loadingSkeleton;
   }
-  if (!gtMd && !sectionData.length) {
+  if ((inline || !gtMd) && !sectionData.length) {
     return <SwapOrdersEmpty />;
+  }
+  // The trade form owns vertical scrolling. Its scroll events cannot advance
+  // the render window of a nested FlashList with scrolling disabled.
+  if (inline) {
+    return (
+      <YStack gap="$5">
+        {sectionData.map((section) => (
+          <YStack key={section.title}>
+            {renderSectionHeader({ section })}
+            {section.data.map((item, index) => (
+              <Fragment key={item.orderId}>
+                {renderItem({ item, index })}
+              </Fragment>
+            ))}
+          </YStack>
+        ))}
+      </YStack>
+    );
   }
   return (
     <SectionList
@@ -197,13 +228,7 @@ const LimitOrderList = ({
       estimatedItemSize="$20"
       sections={sectionData}
       renderItem={renderItem}
-      renderSectionHeader={({ section: { title } }) => (
-        <XStack px="$2" pb="$2" alignItems="center">
-          <SizableText size="$bodyMd" color="$textSubdued">
-            {title}
-          </SizableText>
-        </XStack>
-      )}
+      renderSectionHeader={renderSectionHeader}
       ListEmptyComponent={<SwapOrdersEmpty />}
     />
   );

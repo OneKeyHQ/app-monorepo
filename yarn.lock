@@ -10217,14 +10217,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-auto-size-input@npm:6.9.0-alpha.609":
-  version: 6.9.0-alpha.609
-  resolution: "@onekeyfe/react-native-auto-size-input@npm:6.9.0-alpha.609"
+"@onekeyfe/react-native-auto-size-input@npm:6.9.0-22":
+  version: 6.9.0-22
+  resolution: "@onekeyfe/react-native-auto-size-input@npm:6.9.0-22"
   peerDependencies:
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/456547c06d18cc24137b8f5ba364c5d47a4b5004eaf376f9754d41de836d3e66025b5f8a71fbacb1ada489a0114129260a010eae15c446670ae7b1696e97869c
+  checksum: 10/bfd58e3d43a8d0290671cfd188e9c146aca55dc559eb50fc657bd68439ab44823d952e4024fff70fda067fe86a68446b2a205d0eb7c063baf4748c1153b6a8f5
   languageName: node
   linkType: hard
 
@@ -10609,17 +10609,17 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@onekeyfe/zcash-keys@npm:0.1.0":
-  version: 0.1.0
-  resolution: "@onekeyfe/zcash-keys@npm:0.1.0"
-  checksum: 10/8447fbeb36790ecc7e2e96d2d08d44b045c87c5a4055f66d9fe1701e3535188ce600fe0a89724a4fa97e6bb04319bd8b1af80533cfa97ecdaa86884f1acef967
+"@onekeyfe/zcash-keys@npm:0.1.2":
+  version: 0.1.2
+  resolution: "@onekeyfe/zcash-keys@npm:0.1.2"
+  checksum: 10/b91ee778a031029c6b3a9bc4f7edb62919a22c5ae6e6a25c986ccd7beb76288a95bb36d19a1c2e4541347623716a59a041601335a319e0617ca5b79e94414e8f
   languageName: node
   linkType: hard
 
-"@onekeyfe/zcash-runtime@npm:0.1.0":
-  version: 0.1.0
-  resolution: "@onekeyfe/zcash-runtime@npm:0.1.0"
-  checksum: 10/4d5c94d55a081ff661ceebe8553e09ec328ba6ff4723dafcdedf69fd6a5b6777e2a5fdbeda3dcf15b27c1861cf960af4e93a09842862093800790ec1a150afb6
+"@onekeyfe/zcash-runtime@npm:0.1.2":
+  version: 0.1.2
+  resolution: "@onekeyfe/zcash-runtime@npm:0.1.2"
+  checksum: 10/078cdddd268cd992bbe928c70c22262a4a8e1fff4510322180e5679c83eb825b9663063a864a3ae83bd2ec56d26016adf88ba4b2254474daa2ec0c75757dc778
   languageName: node
   linkType: hard
 
@@ -11009,8 +11009,8 @@ __metadata:
     "@onekeyfe/kaspa-core-lib": "npm:^1.0.3"
     "@onekeyfe/kaspa-wasm": "npm:^1.0.2"
     "@onekeyfe/monero-runtime": "npm:0.1.0"
-    "@onekeyfe/zcash-keys": "npm:0.1.0"
-    "@onekeyfe/zcash-runtime": "npm:0.1.0"
+    "@onekeyfe/zcash-keys": "npm:0.1.2"
+    "@onekeyfe/zcash-runtime": "npm:0.1.2"
     "@solana/spl-token": "npm:^0.4.8"
     "@solana/web3.js": "npm:1.98.2"
     "@starcoin/starcoin": "npm:^2.3.7"
@@ -11130,6 +11130,7 @@ __metadata:
     date-fns: "npm:2.30.0"
     fuse.js: "npm:^7.0.0"
     jsonc-parser: "npm:3.2.0"
+    libphonenumber-js: "npm:1.13.18"
     lightweight-charts: "npm:5.2.0"
     mime: "npm:^3.0.0"
     react-async-hook: "npm:^4.0.0"
@@ -11155,7 +11156,7 @@ __metadata:
     "@lavamoat/react-native-lockdown": "npm:3.0.0"
     "@notifee/react-native": "npm:9.1.8"
     "@onekeyfe/react-native-app-update": "npm:6.9.0-16"
-    "@onekeyfe/react-native-auto-size-input": "npm:6.9.0-alpha.609"
+    "@onekeyfe/react-native-auto-size-input": "npm:6.9.0-22"
     "@onekeyfe/react-native-background-thread": "npm:6.9.0-16"
     "@onekeyfe/react-native-ble-utils": "npm:0.1.9"
     "@onekeyfe/react-native-bottom-tabs": "npm:6.9.0-16"
@@ -28019,13 +28020,13 @@ __metadata:
   linkType: hard
 
 "cross-spawn@npm:^7.0.1, cross-spawn@npm:^7.0.2, cross-spawn@npm:^7.0.3, cross-spawn@npm:^7.0.6":
-  version: 7.0.6
-  resolution: "cross-spawn@npm:7.0.6"
+  version: 7.1.2
+  resolution: "cross-spawn@npm:7.1.2"
   dependencies:
     path-key: "npm:^3.1.0"
     shebang-command: "npm:^2.0.0"
     which: "npm:^2.0.1"
-  checksum: 10/0d52657d7ae36eb130999dffff1168ec348687b48dd38e2ff59992ed916c88d328cf1d07ff4a4a10bc78de5e1c23f04b306d569e42f7a2293915c081e4dfee86
+  checksum: 10/04a29c96a6d2323485bc227bce1449be989bc574d53574f6edf49996b06d701c89aee8ddff58190aea30c127368e70cad11a0f1ee24f71a9debe243a354c0341
   languageName: node
   linkType: hard
 
@@ -38123,6 +38124,13 @@ __metadata:
     prelude-ls: "npm:^1.2.1"
     type-check: "npm:~0.4.0"
   checksum: 10/2e4720ff79f21ae08d42374b0a5c2f664c5be8b6c8f565bb4e1315c96ed3a8acaa9de788ffed82d7f2378cf36958573de07ef92336cb5255ed74d08b8318c9ee
+  languageName: node
+  linkType: hard
+
+"libphonenumber-js@npm:1.13.18":
+  version: 1.13.18
+  resolution: "libphonenumber-js@npm:1.13.18"
+  checksum: 10/5009fe4eb29835270dad7606c06eea46e1f79ed01951598c5baecd94660a1bf1540fef12c0e22e1e5a966a6e10f4e8f770bc0422df22897d23f15e60bfa41253
   languageName: node
   linkType: hard
 
