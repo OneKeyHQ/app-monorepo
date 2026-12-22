@@ -1,6 +1,10 @@
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { fetchMarketAssetKLineData } from '@onekeyhq/kit/src/components/TradingView/utils/fetchMarketAssetKLineData';
 import {
+  fetchMarketTokenKLine,
+  sendMarketKLineRequestEarly,
+} from '@onekeyhq/kit/src/components/TradingView/utils/marketKLineRequest';
+import {
   fillMarketKLineGaps,
   getMarketApiKLineIntervalSeconds,
 } from '@onekeyhq/shared/src/utils/marketKLineUtils';
@@ -13,6 +17,11 @@ import type {
 
 import { getMarketStockPreviousClose } from '../../utils/marketStockPreviousClose';
 
+import {
+  buildStockSimpleChartSeriesCacheKey,
+  getFreshStockSimpleChartSeries,
+  stockSimpleChartSeriesCache,
+} from './stockSimpleChartSeriesCache';
 import { attachStockSimpleChartSessionPoints } from './stockSimpleChartSessions';
 
 export type IStockSimpleChartRange =
@@ -129,6 +138,11 @@ export type IStockSimpleChartSelection = {
 
 export const STOCK_SIMPLE_CHART_DEFAULT_SELECTION: IStockSimpleChartSelection =
   { range: '1D', session: 'fullHours', lastSession: 'fullHours' };
+
+// A token, or a listing without sessions, opens on its trading-day 1D, as
+// before sessions.
+export const STOCK_SIMPLE_CHART_TRADING_DAY_SELECTION: IStockSimpleChartSelection =
+  { range: '1D', lastSession: 'fullHours' };
 
 const STOCK_SIMPLE_CHART_OVERNIGHT_SELECTION: IStockSimpleChartSelection = {
   range: '1D',
@@ -1318,16 +1332,15 @@ export async function fetchStockSimpleChartPoints(
   }
 
   const tokenInterval = STOCK_TOKEN_CHART_INTERVALS[range];
-  const response =
-    await backgroundApiProxy.serviceMarketV2.fetchMarketTokenKline({
-      interval: tokenInterval,
-      ...(params.silentTokenErrors && { autoToast: false }),
-      networkId,
-      tokenAddress,
-      timeFrom,
-      timeTo,
-      autoHandleError: false,
-    });
+  const response = await fetchMarketTokenKLine({
+    interval: tokenInterval,
+    ...(params.silentTokenErrors && { autoToast: false }),
+    networkId,
+    tokenAddress,
+    timeFrom,
+    timeTo,
+    autoHandleError: false,
+  });
 
   const points = response.points
     .map((point) => [Number(point.t), Number(point.c)] as [number, number])
@@ -1345,4 +1358,53 @@ export async function fetchStockSimpleChartPoints(
     points,
     getMarketApiKLineIntervalSeconds(tokenInterval),
   );
+}
+
+/**
+ * Sends the request a token's line chart opens with before the chart mounts,
+ * unless the chart still has a line recent enough to open without one.
+ */
+export function sendTokenSimpleChartRequestEarly({
+  isNative,
+  networkId,
+  tokenAddress,
+}: {
+  isNative: boolean;
+  networkId: string;
+  tokenAddress: string;
+}): boolean {
+  const { range } = STOCK_SIMPLE_CHART_TRADING_DAY_SELECTION;
+  const rangeSeconds = STOCK_SIMPLE_CHART_RANGE_SECONDS[range];
+  if (!rangeSeconds || !networkId || (!tokenAddress && !isNative)) {
+    return false;
+  }
+  const series = getFreshStockSimpleChartSeries(
+    stockSimpleChartSeriesCache.get(
+      buildStockSimpleChartSeriesCacheKey({
+        isNative,
+        scopeKey: buildStockSimpleChartScopeKey({
+          networkId,
+          priceMode: 'token',
+          range,
+          tokenAddress,
+        }),
+      }),
+    )?.series,
+  );
+  if (
+    series?.data.length &&
+    Date.now() - series.loadedAt <
+      resolveStockSimpleChartMinRefreshMs({ range })
+  ) {
+    return false;
+  }
+  const timeTo = Math.floor(Date.now() / 1000);
+  sendMarketKLineRequestEarly({
+    interval: STOCK_TOKEN_CHART_INTERVALS[range],
+    networkId,
+    timeFrom: timeTo - rangeSeconds,
+    timeTo,
+    tokenAddress,
+  });
+  return true;
 }
