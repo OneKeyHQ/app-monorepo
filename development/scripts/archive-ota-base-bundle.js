@@ -617,17 +617,24 @@ function finalizeArchive({
         'utf8',
       );
     }
+    const pushResult = pushBaseManifest({
+      ...provenance,
+      metadataPath,
+      baseBundleArchivePath,
+      assetIndexPath,
+      checkConflict: true,
+      uniqueTag: true,
+      registry,
+      repository,
+      execFileSyncImpl,
+    });
+    if (!pushResult.manifestDigest || !pushResult.pinnedRecord) {
+      throw new Error(
+        `Official OTA base archival succeeded for ${pushResult.reference} but did not return an immutable manifestDigest and pinnedRecord`,
+      );
+    }
     return {
-      ...pushBaseManifest({
-        ...provenance,
-        metadataPath,
-        baseBundleArchivePath,
-        assetIndexPath,
-        checkConflict: true,
-        registry,
-        repository,
-        execFileSyncImpl,
-      }),
+      ...pushResult,
       fileCount,
     };
   } finally {

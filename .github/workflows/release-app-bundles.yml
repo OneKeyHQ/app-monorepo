@@ -7,21 +7,6 @@ on:
         description: 'PR number to build (optional, builds from PR head ref)'
         required: false
         type: string
-      desktop_base_manifest_digest:
-        description: 'Optional immutable OCI digest (sha256:<64-hex>) for Desktop OTA base manifest'
-        required: false
-        type: string
-        default: ''
-      ios_base_manifest_digest:
-        description: 'Optional immutable OCI digest (sha256:<64-hex>) for iOS OTA base manifest'
-        required: false
-        type: string
-        default: ''
-      android_base_manifest_digest:
-        description: 'Optional immutable OCI digest (sha256:<64-hex>) for Android OTA base manifest'
-        required: false
-        type: string
-        default: ''
 
 permissions:
   contents: read
@@ -282,7 +267,7 @@ jobs:
 
       # Restore the private brand font fetched by the trusted `private-fonts` job
       # (no App key here; the artifact key only decrypts fonts). fonts:sync
-# verifies the result against this checkout's brand.lock.json.
+      # verifies the result against this checkout's brand.lock.json.
       - name: Restore private fonts
         if: needs.private-fonts.outputs.artifact != ''
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -501,7 +486,6 @@ jobs:
       branch: ${{ needs.prepare-params.outputs.branch }}
       commit: ${{ needs.prepare-params.outputs.commit }}
       checkout_ref: ${{ needs.prepare-params.outputs.commit }}
-      base_manifest_digest: ${{ inputs.desktop_base_manifest_digest || '' }}
     secrets:
       PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
       PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
@@ -537,7 +521,6 @@ jobs:
       branch: ${{ needs.prepare-params.outputs.branch }}
       commit: ${{ needs.prepare-params.outputs.commit }}
       checkout_ref: ${{ needs.prepare-params.outputs.commit }}
-      base_manifest_digest: ${{ inputs.ios_base_manifest_digest || '' }}
     secrets:
       PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
       PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
@@ -572,7 +555,6 @@ jobs:
       branch: ${{ needs.prepare-params.outputs.branch }}
       commit: ${{ needs.prepare-params.outputs.commit }}
       checkout_ref: ${{ needs.prepare-params.outputs.commit }}
-      base_manifest_digest: ${{ inputs.android_base_manifest_digest || '' }}
     secrets:
       PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
       PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}

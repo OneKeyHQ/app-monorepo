@@ -966,25 +966,47 @@ const useDownloadPackageImpl = () => {
   }, [getSkipGPGVerification, recoverAppShellPackage, verifyPackageInternal]);
 
   const resumePendingVerifyASC = useCallback(
-    (expectedTarget: string) =>
-      withDownloadMutex(async () => {
-        const currentInfo =
-          await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-        const currentEvent =
-          await backgroundApiProxy.serviceAppUpdate.getDownloadEvent();
-        if (
-          !isRecoverableVerifyASCStatus(currentInfo?.status) ||
-          !currentEvent ||
-          getVerifyASCTargetIdentity(currentInfo, currentEvent) !==
-            expectedTarget
-        ) {
-          defaultLogger.app.appUpdate.log(
-            `verifyASC: skipping late settlement recovery because status=${currentInfo?.status} or target changed`,
-          );
-          return;
-        }
-        await verifyASCInternal();
-      }),
+    async (expectedTarget: string) => {
+      // Preflight outside the mutex so an obviously stale callback never even
+      // occupies the shared download/verify slot.
+      const preflightInfo =
+        await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+      const preflightEvent =
+        await backgroundApiProxy.serviceAppUpdate.getDownloadEvent();
+      if (
+        !isRecoverableVerifyASCStatus(preflightInfo?.status) ||
+        !preflightEvent ||
+        getVerifyASCTargetIdentity(preflightInfo, preflightEvent) !==
+          expectedTarget
+      ) {
+        defaultLogger.app.appUpdate.log(
+          `verifyASC: skipping late settlement recovery during preflight because status=${preflightInfo?.status} or target changed`,
+        );
+        return;
+      }
+      await withDownloadMutex(
+        async () => {
+          const currentInfo =
+            await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+          const currentEvent =
+            await backgroundApiProxy.serviceAppUpdate.getDownloadEvent();
+          if (
+            !isRecoverableVerifyASCStatus(currentInfo?.status) ||
+            !currentEvent ||
+            getVerifyASCTargetIdentity(currentInfo, currentEvent) !==
+              expectedTarget
+          ) {
+            defaultLogger.app.appUpdate.log(
+              `verifyASC: skipping late settlement recovery because status=${currentInfo?.status} or target changed`,
+            );
+            return 'skipped';
+          }
+          await verifyASCInternal();
+          return 'executed';
+        },
+        { isDeferredRecovery: true },
+      );
+    },
     [verifyASCInternal],
   );
 

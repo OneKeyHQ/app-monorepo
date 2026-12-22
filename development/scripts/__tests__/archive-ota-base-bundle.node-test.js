@@ -1,3 +1,4 @@
+/* cspell:words oras */
 const assert = require('node:assert/strict');
 const { execFileSync, spawnSync } = require('node:child_process');
 const crypto = require('node:crypto');
@@ -234,7 +235,7 @@ test('archiveMobileBase extracts iOS IPA and Android AAB safely while excluding 
           return execFileSync(cmd, args, opts);
         }
         assert.equal(cmd, 'oras');
-        if (args[0] === 'pull') {
+        if (args[0] === 'resolve' || args[0] === 'pull') {
           const err = new Error('not found');
           err.stderr = 'manifest unknown';
           throw err;
@@ -248,6 +249,15 @@ test('archiveMobileBase extracts iOS IPA and Android AAB safely while excluding 
 
     assert.equal(androidPush.pushed, true);
     assert.equal(androidPush.digest, `sha256:${'d'.repeat(64)}`);
+    assert.equal(androidPush.manifestDigest, `sha256:${'d'.repeat(64)}`);
+    assert.equal(
+      androidPush.pinnedRecordPath,
+      '.github/ota-base-manifests/v6.9.0-android.json',
+    );
+    assert.equal(
+      androidPush.pinnedRecord.manifestDigest,
+      `sha256:${'d'.repeat(64)}`,
+    );
     assert.deepEqual(Object.keys(pushedMetadata).toSorted(), [
       'background.bundle',
       'common.bundle',
@@ -298,7 +308,7 @@ test('archiveDesktopBase hashes renderer output with SHA-512, excludes asar-excl
       buildNumber: '2026122001',
       execFileSyncImpl: (cmd, args, opts) => {
         assert.equal(cmd, 'oras');
-        if (args[0] === 'pull') {
+        if (args[0] === 'resolve' || args[0] === 'pull') {
           const err = new Error('not found');
           err.stderr = 'manifest unknown';
           throw err;
@@ -312,6 +322,11 @@ test('archiveDesktopBase hashes renderer output with SHA-512, excludes asar-excl
 
     assert.equal(result.pushed, true);
     assert.equal(result.digest, `sha256:${'e'.repeat(64)}`);
+    assert.equal(result.manifestDigest, `sha256:${'e'.repeat(64)}`);
+    assert.equal(
+      result.pinnedRecordPath,
+      '.github/ota-base-manifests/v6.9.0-desktop.json',
+    );
     assert.deepEqual(Object.keys(pushedMetadata).toSorted(), [
       'index.html',
       'main.js',
@@ -322,7 +337,7 @@ test('archiveDesktopBase hashes renderer output with SHA-512, excludes asar-excl
     );
   }));
 
-test('workflow separation of privilege: no workflow grants GITHUB_TOKEN packages:write and live archival uses protected environment ota-base-archive-publish', () => {
+test('workflow separation of privilege: only live archive-base grants GITHUB_TOKEN packages:write under ota-base-archive-publish, and hot-update workflows fetch trusted resolver + digest-pinned records strictly from x', () => {
   const nativeWf = YAML.parse(
     fs.readFileSync(
       path.join(REPO_ROOT, '.github/workflows/release-native-bundle.yml'),
@@ -332,6 +347,12 @@ test('workflow separation of privilege: no workflow grants GITHUB_TOKEN packages
   const desktopWf = YAML.parse(
     fs.readFileSync(
       path.join(REPO_ROOT, '.github/workflows/release-desktop-bundle.yml'),
+      'utf8',
+    ),
+  );
+  const orchestratorWf = YAML.parse(
+    fs.readFileSync(
+      path.join(REPO_ROOT, '.github/workflows/release-app-bundles.yml'),
       'utf8',
     ),
   );
@@ -348,6 +369,59 @@ test('workflow separation of privilege: no workflow grants GITHUB_TOKEN packages
     for (const job of Object.values(wf.jobs || {})) {
       assert.notEqual(job.permissions?.packages, 'write');
     }
+    assert.equal(
+      wf.on?.workflow_dispatch?.inputs?.base_manifest_digest,
+      undefined,
+    );
+    assert.equal(wf.on?.workflow_call?.inputs?.base_manifest_digest, undefined);
+  }
+  const orchestratorInputs = orchestratorWf.on?.workflow_dispatch?.inputs || {};
+  assert.equal(orchestratorInputs.desktop_base_manifest_digest, undefined);
+  assert.equal(orchestratorInputs.ios_base_manifest_digest, undefined);
+  assert.equal(orchestratorInputs.android_base_manifest_digest, undefined);
+
+  // Hot-update pull steps must fetch ota-base-bundle-oci.js from branch x into RUNNER_TEMP
+  // (never executing development/scripts/ota-base-bundle-oci.js from inputs.checkout_ref),
+  // read pinned manifests strictly from ref=x, and pass bash -n cleanly.
+  const nativePullStep = nativeWf.jobs['release-native-bundle'].steps.find(
+    (s) => s.name === 'Pull Official OTA Base Bundle',
+  );
+  const desktopPullStep = desktopWf.jobs['release-desktop-bundle'].steps.find(
+    (s) => s.name === 'Pull Base Manifest and Generate Diff Bundle',
+  );
+  assert.ok(nativePullStep && desktopPullStep);
+  for (const [label, step] of [
+    ['release-native-bundle', nativePullStep],
+    ['release-desktop-bundle', desktopPullStep],
+  ]) {
+    const script = String(step.run || '');
+    assert.match(
+      script,
+      /gh api "repos\/\$\{GITHUB_REPOSITORY\}\/contents\/development\/scripts\/ota-base-bundle-oci\.js\?ref=x"/,
+      `${label} must fetch trusted resolver script from branch x`,
+    );
+    assert.doesNotMatch(
+      script,
+      /node development\/scripts\/ota-base-bundle-oci\.js/,
+      `${label} must never execute ota-base-bundle-oci.js from inputs.checkout_ref`,
+    );
+    assert.match(
+      script,
+      /node "\$RESOLVER_SCRIPT" pull-pinned/,
+      `${label} must run pull-pinned from the fetched trusted resolver`,
+    );
+    assert.match(script, /--trusted-ref x/);
+    assert.doesNotMatch(script, /base_manifest_digest/i);
+    const syntax = spawnSync('bash', ['-n'], {
+      input: script,
+      encoding: 'utf8',
+    });
+    assert.equal(syntax.status, 0, `${label} bash -n failed: ${syntax.stderr}`);
+    assert.equal(
+      syntax.stderr,
+      '',
+      `${label} bash -n stderr: ${syntax.stderr}`,
+    );
   }
 
   assert.deepEqual(Object.keys(archiveWf.on), ['workflow_dispatch']);
@@ -365,7 +439,7 @@ test('workflow separation of privilege: no workflow grants GITHUB_TOKEN packages
     String(archiveWf.jobs['archive-mobile-dry-run'].if),
     /github\.ref_protected/,
   );
-  assert.equal(archiveWf.jobs['archive-base'].permissions.packages, 'read');
+  assert.equal(archiveWf.jobs['archive-base'].permissions.packages, 'write');
   assert.equal(
     archiveWf.jobs['archive-base'].environment,
     'ota-base-archive-publish',
@@ -392,11 +466,15 @@ test('workflow separation of privilege: no workflow grants GITHUB_TOKEN packages
     /secrets\./u,
   );
   for (const [jobName, job] of Object.entries(archiveWf.jobs)) {
-    assert.notEqual(
-      job?.permissions?.packages,
-      'write',
-      `release-ota-base-archive.yml job "${jobName}" must never grant GITHUB_TOKEN packages:write`,
-    );
+    if (jobName === 'archive-base') {
+      assert.equal(job?.permissions?.packages, 'write');
+    } else {
+      assert.notEqual(
+        job?.permissions?.packages,
+        'write',
+        `release-ota-base-archive.yml non-live job "${jobName}" must never grant GITHUB_TOKEN packages:write`,
+      );
+    }
   }
   assert.equal(
     archiveWf.jobs['archive-base'].permissions['pull-requests'],
@@ -407,9 +485,9 @@ test('workflow separation of privilege: no workflow grants GITHUB_TOKEN packages
   );
   assert.ok(ghcrLoginStep, 'missing Log in to GHCR step in archive-base');
   const ghcrLoginYaml = YAML.stringify(ghcrLoginStep);
-  assert.match(ghcrLoginYaml, /secrets\.OTA_BASE_GHCR_PUBLISH_TOKEN/);
-  assert.match(ghcrLoginYaml, /vars\.OTA_BASE_GHCR_PUBLISH_USERNAME/);
-  assert.doesNotMatch(ghcrLoginYaml, /secrets\.GITHUB_TOKEN/);
+  assert.match(ghcrLoginYaml, /secrets\.GITHUB_TOKEN/);
+  assert.doesNotMatch(ghcrLoginYaml, /OTA_BASE_GHCR_PUBLISH_TOKEN/);
+  assert.doesNotMatch(ghcrLoginYaml, /OTA_BASE_GHCR_PUBLISH_USERNAME/);
   const liveArchiveYaml = YAML.stringify(archiveWf.jobs['archive-base']);
   assert.match(
     liveArchiveYaml,
@@ -423,6 +501,8 @@ test('workflow separation of privilege: no workflow grants GITHUB_TOKEN packages
   );
   assert.match(liveArchiveYaml, /verify-mobile-approval/);
   assert.match(liveArchiveYaml, /--require-approval-record/);
+  assert.match(liveArchiveYaml, /pinnedRecordPath/);
+  assert.match(liveArchiveYaml, /manifestDigest/);
   assert.doesNotMatch(liveArchiveYaml, /refs\/tags\/v\*/);
   assert.doesNotMatch(liveArchiveYaml, /dry-run will compute packageSha256/);
   assert.doesNotMatch(liveArchiveYaml, /--dry-run/);
@@ -451,6 +531,130 @@ test('workflow separation of privilege: no workflow grants GITHUB_TOKEN packages
     assert.doesNotMatch(YAML.stringify(step), /secrets\.EXPO_TOKEN/u);
   }
 });
+
+test('hot-update base pull steps ignore stale checkout_ref resolver and fall back with warning when branch x resolver cannot be fetched', () =>
+  withTempDir((tmpDir) => {
+    const nativeWf = YAML.parse(
+      fs.readFileSync(
+        path.join(REPO_ROOT, '.github/workflows/release-native-bundle.yml'),
+        'utf8',
+      ),
+    );
+    const desktopWf = YAML.parse(
+      fs.readFileSync(
+        path.join(REPO_ROOT, '.github/workflows/release-desktop-bundle.yml'),
+        'utf8',
+      ),
+    );
+    const nativePullStep = nativeWf.jobs['release-native-bundle'].steps.find(
+      (s) => s.name === 'Pull Official OTA Base Bundle',
+    );
+    const desktopPullStep = desktopWf.jobs['release-desktop-bundle'].steps.find(
+      (s) => s.name === 'Pull Base Manifest and Generate Diff Bundle',
+    );
+    assert.ok(nativePullStep && desktopPullStep);
+
+    // Simulate an older checkout_ref workspace whose local ota-base-bundle-oci.js rejects --repo.
+    const fakeWorkspace = path.join(tmpDir, 'old-checkout');
+    fs.mkdirSync(path.join(fakeWorkspace, 'development/scripts'), {
+      recursive: true,
+    });
+    fs.writeFileSync(
+      path.join(fakeWorkspace, 'development/scripts/ota-base-bundle-oci.js'),
+      'console.error("Unknown argument: --repo"); process.exit(1);\n',
+      'utf8',
+    );
+
+    const realResolverB64 = fs
+      .readFileSync(
+        path.join(REPO_ROOT, 'development/scripts/ota-base-bundle-oci.js'),
+      )
+      .toString('base64');
+
+    const fakeBin = path.join(tmpDir, 'bin');
+    fs.mkdirSync(fakeBin, { recursive: true });
+    // Case 1: gh serves the reviewed resolver from x, pinned manifest returns 404 -> succeeds cleanly with warning (never hits local stale script).
+    const ghScriptPath = path.join(fakeBin, 'gh');
+    fs.writeFileSync(
+      ghScriptPath,
+      [
+        '#!/usr/bin/env bash',
+        'set -euo pipefail',
+        'if [ "$MOCK_GH_FAIL_RESOLVER" = "1" ]; then',
+        '  echo "gh: Not Found (HTTP 404)" >&2',
+        '  exit 1',
+        'fi',
+        'case "$2" in',
+        '  *"contents/development/scripts/ota-base-bundle-oci.js?ref=x")',
+        `    printf '{"type":"file","path":"development/scripts/ota-base-bundle-oci.js","encoding":"base64","content":"%s"}\\n' "${realResolverB64}"`,
+        '    ;;',
+        '  *"contents/.github/ota-base-manifests/v6.9.0-"*".json?ref=x")',
+        '    echo "gh: Not Found (HTTP 404)" >&2',
+        '    exit 1',
+        '    ;;',
+        '  *)',
+        '    echo "unexpected gh api $*" >&2',
+        '    exit 1',
+        '    ;;',
+        'esac',
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+    const orasScriptPath = path.join(fakeBin, 'oras');
+    fs.writeFileSync(orasScriptPath, '#!/usr/bin/env bash\nexit 0\n', {
+      mode: 0o755,
+    });
+
+    const runnerTemp = path.join(tmpDir, 'runner-temp');
+    fs.mkdirSync(runnerTemp, { recursive: true });
+    const githubEnv = path.join(tmpDir, 'github-env');
+    fs.writeFileSync(githubEnv, '', 'utf8');
+
+    for (const [label, step, platform] of [
+      ['native-ios', nativePullStep, 'ios'],
+      ['desktop', desktopPullStep, 'desktop'],
+    ]) {
+      const commonEnv = {
+        ...process.env,
+        PATH: `${fakeBin}:${process.env.PATH || ''}`,
+        RUNNER_TEMP: runnerTemp,
+        GITHUB_ENV: githubEnv,
+        GITHUB_REPOSITORY: 'OneKeyHQ/app-monorepo',
+        GITHUB_ACTOR: 'octocat',
+        GH_TOKEN: 'dummy',
+        GHCR_TOKEN: 'dummy',
+        PLATFORM: platform,
+        BUILD_APP_VERSION: '6.9.0',
+        INSTALL_ORAS_OUTCOME: 'success',
+        MOCK_GH_FAIL_RESOLVER: '0',
+      };
+
+      const okRun = spawnSync('bash', ['-c', String(step.run)], {
+        cwd: fakeWorkspace,
+        env: commonEnv,
+        encoding: 'utf8',
+      });
+      assert.equal(okRun.status, 0, `${label}: ${okRun.stderr}`);
+      assert.doesNotMatch(okRun.stderr, /Unknown argument: --repo/);
+      assert.match(okRun.stdout, /missingRecord":true/);
+      assert.match(
+        okRun.stdout,
+        /::warning::No valid CODEOWNERS-reviewed pinned base bundle/,
+      );
+
+      // Case 2: resolver fetch from x fails -> emits warning and exits 0 (full-only fallback).
+      const failRun = spawnSync('bash', ['-c', String(step.run)], {
+        cwd: fakeWorkspace,
+        env: { ...commonEnv, MOCK_GH_FAIL_RESOLVER: '1' },
+        encoding: 'utf8',
+      });
+      assert.equal(failRun.status, 0, `${label}: ${failRun.stderr}`);
+      assert.match(
+        failRun.stdout,
+        /::warning::Failed to fetch trusted OTA base resolver script from branch x/,
+      );
+    }
+  }));
 
 test('validateEasBuildRecord rejects bare project slug in expectedProject and accepts @owner/slug or UUID', () => {
   const validRecord = {
@@ -781,7 +985,7 @@ test('packWhitelistedBaseBundleTar handles >100-byte ASCII basenames via PAX hea
       buildNumber: '1',
       execFileSyncImpl: (cmd, args, opts) => {
         assert.equal(cmd, 'oras');
-        if (args[0] === 'pull') {
+        if (args[0] === 'resolve' || args[0] === 'pull') {
           const err = new Error('not found');
           err.stderr = 'manifest unknown';
           throw err;
@@ -1145,7 +1349,7 @@ test('archiveMobileBase rejects live publication without a matching release appr
     let registryPushCalled = false;
     const mockExec = (cmd, args, opts) => {
       if (cmd === 'unzip') return execFileSync(cmd, args, opts);
-      if (cmd === 'oras' && args[0] === 'pull') {
+      if (cmd === 'oras' && (args[0] === 'resolve' || args[0] === 'pull')) {
         const err = new Error('not found');
         err.stderr = 'manifest unknown';
         throw err;

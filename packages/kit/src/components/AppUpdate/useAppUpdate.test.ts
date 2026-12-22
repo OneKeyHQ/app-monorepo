@@ -5659,6 +5659,149 @@ describe('useDownloadPackage incremental diff orchestration', () => {
     }
   });
 
+  test('stale late verifyASC callback paused on inside-mutex revalidation does not swallow a new target downloadPackage', async () => {
+    jest.useFakeTimers();
+    mockPlatformEnv.isNative = true;
+    mockPlatformEnv.isDesktop = false;
+    try {
+      const targetA = {
+        latestVersion: '1.0.0',
+        jsBundleVersion: '58',
+        jsBundle: {
+          downloadUrl: 'https://cdn.onekey.so/full-58.zip',
+          fileSize: 1024,
+          sha256: 'a'.repeat(64),
+          signature: 'sig-58',
+        },
+        status: EAppUpdateStatus.verifyASCFailed,
+        updateStrategy: EUpdateStrategy.manual,
+      };
+      const eventA = {
+        latestVersion: '1.0.0',
+        bundleVersion: '58',
+        downloadUrl: targetA.jsBundle.downloadUrl,
+        fileSize: targetA.jsBundle.fileSize,
+        sha256: targetA.jsBundle.sha256,
+        signature: targetA.jsBundle.signature,
+      };
+      const targetB = {
+        latestVersion: '1.0.0',
+        jsBundleVersion: '59',
+        jsBundle: {
+          downloadUrl: 'https://cdn.onekey.so/full-59.zip',
+          fileSize: 2048,
+          sha256: 'c'.repeat(64),
+          signature: 'sig-59',
+        },
+        status: EAppUpdateStatus.notify,
+        updateStrategy: EUpdateStrategy.manual,
+      };
+
+      svc.getUpdateInfo.mockResolvedValue(targetA);
+      svc.getDownloadEvent.mockResolvedValue(eventA);
+      svc.downloadPackage.mockResolvedValue(true);
+
+      let finishHungA!: () => void;
+      bundleUpd.verifyBundleASC.mockReset();
+      bundleUpd.verifyBundleASC.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finishHungA = resolve;
+          }),
+      );
+      bundleUpd.downloadBundle.mockReset();
+      bundleUpd.downloadBundle.mockResolvedValue({
+        latestVersion: '1.0.0',
+        bundleVersion: '59',
+        downloadUrl: targetB.jsBundle.downloadUrl,
+        fileSize: targetB.jsBundle.fileSize,
+        sha256: targetB.jsBundle.sha256,
+        signature: targetB.jsBundle.signature,
+      });
+      bundleUpd.downloadBundleASC.mockResolvedValue(undefined);
+      bundleUpd.verifyBundle.mockResolvedValue(undefined);
+
+      const { result } = renderHook(() => useDownloadPackage());
+
+      // 1. Initial verifyASC for A hangs and times out.
+      let initA!: Promise<void>;
+      act(() => {
+        initA = result.current.verifyASC();
+      });
+      await act(async () => {
+        for (let i = 0; i < 8; i += 1) {
+          // eslint-disable-next-line no-await-in-loop
+          await Promise.resolve();
+        }
+        await jest.advanceTimersByTimeAsync(60 * 60 * 1000 + 6000);
+        await initA;
+      });
+
+      // 2. First recovery for A times out after 5s and registers late callback.
+      let timedOutRecovery!: Promise<void>;
+      act(() => {
+        timedOutRecovery = result.current.verifyASC();
+      });
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(5500);
+        await timedOutRecovery;
+      });
+
+      // 3. When hung A settles, preflight sees A (passes preflight), then
+      //    inside-mutex getUpdateInfo pauses while target B's downloadPackage starts!
+      let releaseInsideMutexRead!: (v: unknown) => void;
+      let postSettleReads = 0;
+      svc.getUpdateInfo.mockImplementation(() => {
+        postSettleReads += 1;
+        if (postSettleReads === 1) {
+          // Preflight read sees A still recoverable.
+          return Promise.resolve(targetA);
+        }
+        if (postSettleReads === 2) {
+          // Inside-mutex revalidation pauses while B's downloadPackage arrives.
+          return new Promise((resolve) => {
+            releaseInsideMutexRead = resolve;
+          });
+        }
+        return Promise.resolve(targetB);
+      });
+
+      finishHungA();
+      await act(async () => {
+        for (let i = 0; i < 8; i += 1) {
+          // eslint-disable-next-line no-await-in-loop
+          await Promise.resolve();
+        }
+      });
+      expect(postSettleReads).toBe(2);
+
+      // Dispatch B's download while stale A callback holds the deferred mutex slot.
+      let downloadB!: Promise<void>;
+      act(() => {
+        downloadB = result.current.downloadPackage({ userInitiated: true });
+      });
+
+      // Release stale A's inside-mutex read with target B -> A skips, B runs!
+      svc.getDownloadEvent.mockResolvedValue(null);
+      releaseInsideMutexRead(targetB);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(7000);
+        await downloadB;
+      });
+
+      expect(bundleUpd.verifyBundleASC).toHaveBeenCalledTimes(1);
+      expect(bundleUpd.downloadBundle).toHaveBeenCalledTimes(1);
+      expect(bundleUpd.downloadBundle).toHaveBeenCalledWith(
+        expect.objectContaining({
+          bundleVersion: '59',
+          sha256: targetB.jsBundle.sha256,
+        }),
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test('withForegroundStageTimeout bounds a stalled onTimeout callback so it rejects within grace window', async () => {
     jest.useFakeTimers();
     try {

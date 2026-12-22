@@ -11,10 +11,14 @@ const path = require('path');
 const OCI_REGISTRY = 'ghcr.io';
 const OCI_REPOSITORY = 'onekeyhq/ota-base-bundle';
 const OCI_ARTIFACT_TYPE = 'application/vnd.onekey.ota-base-bundle.v1';
+const PINNED_MANIFESTS_DIR = '.github/ota-base-manifests';
 const MIN_BASE_VERSION = '6.8.0';
 const SUPPORTED_PLATFORMS = Object.freeze(['desktop', 'ios', 'android']);
 const SHA256_DIGEST_RE = /^sha256:[0-9a-f]{64}$/i;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
+const COMMIT_SHA_RE = /^[0-9a-f]{40}$/i;
+const GITHUB_REPO_RE = /^[^/\s]+\/[^/\s]+$/;
+const TRUSTED_PIN_REFS = new Set(['x', 'refs/heads/x']);
 const STABLE_SEMVER_RE = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
 function parseStableSemver(value) {
@@ -65,11 +69,36 @@ function getOciTag({ appVersion, platform }) {
   return `v${validVersion}-${validPlatform}`;
 }
 
+function getImmutableOciTag({
+  appVersion,
+  platform,
+  metadataSha256,
+  baseBundleSha256,
+  buildId = '',
+}) {
+  const baseTag = getOciTag({ appVersion, platform });
+  const suffix = crypto
+    .createHash('sha256')
+    .update(
+      `${String(metadataSha256 || '').toLowerCase()}:${String(baseBundleSha256 || '').toLowerCase()}:${String(buildId || '').trim()}`,
+    )
+    .digest('hex')
+    .slice(0, 12);
+  return `${baseTag}-${suffix}`;
+}
+
+function getPinnedManifestRecordPath({ appVersion, platform }) {
+  const validPlatform = assertValidPlatform(platform);
+  const validVersion = assertValidAppVersion(appVersion);
+  return `${PINNED_MANIFESTS_DIR}/v${validVersion}-${validPlatform}.json`;
+}
+
 function getOciReference({
   appVersion,
   platform,
   registry = OCI_REGISTRY,
   repository = OCI_REPOSITORY,
+  tag = '',
 }) {
   if (typeof registry !== 'string' || registry.trim().length === 0) {
     throw new Error('registry must be a non-empty string');
@@ -77,8 +106,8 @@ function getOciReference({
   if (typeof repository !== 'string' || repository.trim().length === 0) {
     throw new Error('repository must be a non-empty string');
   }
-  const tag = getOciTag({ appVersion, platform });
-  return `${registry.trim()}/${repository.trim()}:${tag}`;
+  const resolvedTag = tag || getOciTag({ appVersion, platform });
+  return `${registry.trim()}/${repository.trim()}:${resolvedTag}`;
 }
 
 function assertValidDigest(digest) {
@@ -137,7 +166,7 @@ function isManifestNotFoundError(error) {
   const registryOutput =
     streamParts.filter(Boolean).join('\n') ||
     (error?.message ? String(error.message).trim() : '');
-  return /manifest unknown|name unknown|reference not found|\b404\s+not\s+found\b|status(?:\s+code)?[:=\s]+404\b/i.test(
+  return /manifest unknown|name unknown|reference not found|failed to resolve digest:\s*not found|:\s*not found(?:\s|$)|\b404\s+not\s+found\b|status(?:\s+code)?[:=\s]+404\b/i.test(
     registryOutput,
   );
 }
@@ -275,10 +304,251 @@ function validateAndExtractBaseBundleTar({
   return { valid: true, baseBundleDir: extractDir };
 }
 
+function validatePinnedBaseRecord(
+  rawRecord,
+  {
+    appVersion,
+    platform,
+    registry = OCI_REGISTRY,
+    repository = OCI_REPOSITORY,
+  },
+) {
+  if (!rawRecord || typeof rawRecord !== 'object' || Array.isArray(rawRecord)) {
+    throw new Error('Pinned OTA base record must be a JSON object');
+  }
+  if (rawRecord.schemaVersion !== 1) {
+    throw new Error(
+      `Pinned OTA base record schemaVersion must be 1 (got ${String(rawRecord.schemaVersion)})`,
+    );
+  }
+  const validPlatform = assertValidPlatform(platform);
+  const validVersion = assertValidAppVersion(appVersion);
+  const expectedRegistry = String(registry || '').trim();
+  const expectedRepository = String(repository || '').trim();
+
+  if (
+    String(rawRecord.appVersion || '')
+      .trim()
+      .replace(/^v/, '') !== validVersion
+  ) {
+    throw new Error(
+      `Pinned OTA base record appVersion mismatch: expected ${validVersion}, got ${String(rawRecord.appVersion || '')}`,
+    );
+  }
+  if (
+    String(rawRecord.platform || '')
+      .trim()
+      .toLowerCase() !== validPlatform
+  ) {
+    throw new Error(
+      `Pinned OTA base record platform mismatch: expected ${validPlatform}, got ${String(rawRecord.platform || '')}`,
+    );
+  }
+  const recRegistry = String(rawRecord.registry || '').trim();
+  if (recRegistry !== expectedRegistry) {
+    throw new Error(
+      `Pinned OTA base record registry mismatch: expected ${expectedRegistry}, got ${recRegistry}`,
+    );
+  }
+  const recRepository = String(rawRecord.repository || '').trim();
+  if (recRepository !== expectedRepository) {
+    throw new Error(
+      `Pinned OTA base record repository mismatch: expected ${expectedRepository}, got ${recRepository}`,
+    );
+  }
+  const manifestDigest = assertValidDigest(rawRecord.manifestDigest);
+  const expectedPublishedRef = getOciDigestReference({
+    digest: manifestDigest,
+    registry: expectedRegistry,
+    repository: expectedRepository,
+  });
+  if (
+    rawRecord.publishedReference !== undefined &&
+    String(rawRecord.publishedReference || '').trim() !== expectedPublishedRef
+  ) {
+    throw new Error(
+      `Pinned OTA base record publishedReference mismatch: expected ${expectedPublishedRef}, got ${String(rawRecord.publishedReference || '')}`,
+    );
+  }
+  const metadataSha256 = String(rawRecord.metadataSha256 || '')
+    .trim()
+    .toLowerCase();
+  if (!SHA256_HEX_RE.test(metadataSha256)) {
+    throw new Error('Pinned OTA base record has invalid metadataSha256');
+  }
+  const baseBundleSha256 = String(rawRecord.baseBundleSha256 || '')
+    .trim()
+    .toLowerCase();
+  if (!SHA256_HEX_RE.test(baseBundleSha256)) {
+    throw new Error('Pinned OTA base record has invalid baseBundleSha256');
+  }
+  const assetIndexSha256 = rawRecord.assetIndexSha256
+    ? String(rawRecord.assetIndexSha256).trim().toLowerCase()
+    : '';
+  if (assetIndexSha256 && !SHA256_HEX_RE.test(assetIndexSha256)) {
+    throw new Error('Pinned OTA base record has invalid assetIndexSha256');
+  }
+  const sourceCommit = String(rawRecord.sourceCommit || '')
+    .trim()
+    .toLowerCase();
+  if (!COMMIT_SHA_RE.test(sourceCommit)) {
+    throw new Error('Pinned OTA base record has invalid sourceCommit');
+  }
+  const buildId = String(rawRecord.buildId || '').trim();
+  if (!buildId) {
+    throw new Error('Pinned OTA base record is missing buildId');
+  }
+  const packageSha256 = String(rawRecord.packageSha256 || '')
+    .trim()
+    .toLowerCase();
+  if (!SHA256_HEX_RE.test(packageSha256)) {
+    throw new Error('Pinned OTA base record has invalid packageSha256');
+  }
+  return {
+    schemaVersion: 1,
+    appVersion: validVersion,
+    platform: validPlatform,
+    registry: expectedRegistry,
+    repository: expectedRepository,
+    manifestDigest,
+    publishedReference: expectedPublishedRef,
+    metadataSha256,
+    baseBundleSha256,
+    ...(assetIndexSha256 ? { assetIndexSha256 } : {}),
+    sourceCommit,
+    buildId,
+    ...(rawRecord.buildNumber
+      ? { buildNumber: String(rawRecord.buildNumber).trim() }
+      : {}),
+    ...(rawRecord.profile ? { profile: String(rawRecord.profile).trim() } : {}),
+    ...(rawRecord.project ? { project: String(rawRecord.project).trim() } : {}),
+    packageSha256,
+  };
+}
+
+function fetchTrustedPinnedBaseRecord({
+  repo,
+  appVersion,
+  platform,
+  trustedRef = 'x',
+  registry = OCI_REGISTRY,
+  repository = OCI_REPOSITORY,
+  execFileSyncImpl = execFileSync,
+}) {
+  const expectedRepo = String(repo || '').trim();
+  if (!GITHUB_REPO_RE.test(expectedRepo)) {
+    throw new Error(`Invalid GitHub repository "${String(repo)}"`);
+  }
+  const normalizedRef = String(trustedRef || '').trim();
+  if (!TRUSTED_PIN_REFS.has(normalizedRef)) {
+    throw new Error(
+      `Untrusted OTA base record ref "${normalizedRef}": only protected branch "x" is allowed`,
+    );
+  }
+  const apiRef = 'x';
+  const validPlatform = assertValidPlatform(platform);
+  const validVersion = assertValidAppVersion(appVersion);
+  const recordPath = getPinnedManifestRecordPath({
+    appVersion: validVersion,
+    platform: validPlatform,
+  });
+
+  let apiResponse;
+  try {
+    const raw = execFileSyncImpl(
+      'gh',
+      ['api', `repos/${expectedRepo}/contents/${recordPath}?ref=${apiRef}`],
+      {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        maxBuffer: 4 * 1024 * 1024,
+      },
+    );
+    apiResponse = JSON.parse(String(raw || ''));
+  } catch (error) {
+    if (
+      isManifestNotFoundError(error) ||
+      /\b404\b/.test(formatExecError(error))
+    ) {
+      return {
+        found: false,
+        missingRecord: true,
+        recordPath,
+        trustedRef: apiRef,
+        reason: `No CODEOWNERS-reviewed OTA base manifest record found at ${recordPath} on ${apiRef}`,
+      };
+    }
+    return {
+      found: false,
+      invalid: true,
+      recordPath,
+      trustedRef: apiRef,
+      reason: `Failed to fetch trusted OTA base record ${recordPath} from ${apiRef}: ${formatExecError(error)}`,
+    };
+  }
+
+  if (
+    !apiResponse ||
+    apiResponse.type !== 'file' ||
+    apiResponse.path !== recordPath ||
+    apiResponse.encoding !== 'base64' ||
+    typeof apiResponse.content !== 'string'
+  ) {
+    return {
+      found: false,
+      invalid: true,
+      recordPath,
+      trustedRef: apiRef,
+      reason: `Unexpected GitHub Contents API payload for ${recordPath} on ${apiRef}`,
+    };
+  }
+
+  let parsed;
+  try {
+    const decoded = Buffer.from(
+      apiResponse.content.replace(/\s+/g, ''),
+      'base64',
+    ).toString('utf8');
+    parsed = JSON.parse(decoded);
+  } catch (error) {
+    return {
+      found: false,
+      invalid: true,
+      recordPath,
+      trustedRef: apiRef,
+      reason: `Invalid JSON in trusted OTA base record ${recordPath} on ${apiRef}: ${error.message}`,
+    };
+  }
+
+  try {
+    const record = validatePinnedBaseRecord(parsed, {
+      appVersion: validVersion,
+      platform: validPlatform,
+      registry,
+      repository,
+    });
+    return {
+      found: true,
+      record,
+      recordPath,
+      trustedRef: apiRef,
+    };
+  } catch (error) {
+    return {
+      found: false,
+      invalid: true,
+      recordPath,
+      trustedRef: apiRef,
+      reason: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
 function validatePulledBaseFiles({
   resolvedOutputDir,
   validVersion,
   validPlatform,
+  expectedPinnedRecord = null,
   execFileSyncImpl = execFileSync,
 }) {
   const metadataPath = path.join(resolvedOutputDir, 'base-metadata.json');
@@ -388,14 +658,64 @@ function validatePulledBaseFiles({
     fs.existsSync(assetIndexPath) &&
     fs.statSync(assetIndexPath).isFile() &&
     fs.statSync(assetIndexPath).size > 0;
+  let actualAssetIndexSha256 = '';
+  if (hasAssetIndex) {
+    actualAssetIndexSha256 = sha256File(assetIndexPath);
+  }
   if (baseRelease.assetIndexSha256) {
     if (
       !hasAssetIndex ||
-      sha256File(assetIndexPath) !==
+      actualAssetIndexSha256 !==
         String(baseRelease.assetIndexSha256).toLowerCase()
     ) {
       return invalidate(
         'base-asset-index.json missing or sha256 mismatch against base-release.json',
+      );
+    }
+  }
+
+  if (expectedPinnedRecord) {
+    if (metadataSha256 !== expectedPinnedRecord.metadataSha256) {
+      return invalidate(
+        `Pulled base-metadata.json sha256 mismatch against pinned record: expected ${expectedPinnedRecord.metadataSha256}, got ${metadataSha256}`,
+      );
+    }
+    if (actualArchiveSha256 !== expectedPinnedRecord.baseBundleSha256) {
+      return invalidate(
+        `Pulled base-bundle.tar.gz sha256 mismatch against pinned record: expected ${expectedPinnedRecord.baseBundleSha256}, got ${actualArchiveSha256}`,
+      );
+    }
+    if (
+      expectedPinnedRecord.assetIndexSha256 &&
+      actualAssetIndexSha256 !== expectedPinnedRecord.assetIndexSha256
+    ) {
+      return invalidate(
+        `Pulled base-asset-index.json sha256 mismatch against pinned record: expected ${expectedPinnedRecord.assetIndexSha256}, got ${actualAssetIndexSha256 || '(missing)'}`,
+      );
+    }
+    if (
+      String(baseRelease.sourceCommit || '')
+        .trim()
+        .toLowerCase() !== expectedPinnedRecord.sourceCommit
+    ) {
+      return invalidate(
+        `Pulled base-release.json sourceCommit mismatch against pinned record: expected ${expectedPinnedRecord.sourceCommit}, got ${String(baseRelease.sourceCommit || '')}`,
+      );
+    }
+    if (
+      String(baseRelease.buildId || '').trim() !== expectedPinnedRecord.buildId
+    ) {
+      return invalidate(
+        `Pulled base-release.json buildId mismatch against pinned record: expected ${expectedPinnedRecord.buildId}, got ${String(baseRelease.buildId || '')}`,
+      );
+    }
+    if (
+      String(baseRelease.packageSha256 || '')
+        .trim()
+        .toLowerCase() !== expectedPinnedRecord.packageSha256
+    ) {
+      return invalidate(
+        `Pulled base-release.json packageSha256 mismatch against pinned record: expected ${expectedPinnedRecord.packageSha256}, got ${String(baseRelease.packageSha256 || '')}`,
       );
     }
   }
@@ -429,7 +749,9 @@ function checkOrPullBaseManifest({
   outputDir,
   registry = OCI_REGISTRY,
   repository = OCI_REPOSITORY,
+  tag = '',
   expectedDigest = '',
+  expectedPinnedRecord = null,
   requireReleaseRecord: _requireReleaseRecord = true,
   execFileSyncImpl = execFileSync,
 }) {
@@ -446,6 +768,7 @@ function checkOrPullBaseManifest({
         platform: validPlatform,
         registry,
         repository,
+        tag,
       });
 
   fs.mkdirSync(resolvedOutputDir, { recursive: true });
@@ -473,6 +796,7 @@ function checkOrPullBaseManifest({
     resolvedOutputDir,
     validVersion,
     validPlatform,
+    expectedPinnedRecord,
     execFileSyncImpl,
   });
   if (validation.valid) {
@@ -502,6 +826,126 @@ function checkOrPullBaseManifest({
   return { found: false, reference };
 }
 
+function pullPinnedBaseManifest({
+  repo,
+  appVersion,
+  platform,
+  outputDir,
+  trustedRef = 'x',
+  registry = OCI_REGISTRY,
+  repository = OCI_REPOSITORY,
+  execFileSyncImpl = execFileSync,
+}) {
+  const lookup = fetchTrustedPinnedBaseRecord({
+    repo,
+    appVersion,
+    platform,
+    trustedRef,
+    registry,
+    repository,
+    execFileSyncImpl,
+  });
+  if (!lookup.found) {
+    return lookup;
+  }
+  const pulled = checkOrPullBaseManifest({
+    appVersion,
+    platform,
+    outputDir,
+    registry: lookup.record.registry,
+    repository: lookup.record.repository,
+    expectedDigest: lookup.record.manifestDigest,
+    expectedPinnedRecord: lookup.record,
+    execFileSyncImpl,
+  });
+  return {
+    ...pulled,
+    recordPath: lookup.recordPath,
+    trustedRef: lookup.trustedRef,
+    manifestDigest: lookup.record.manifestDigest,
+    pinnedRecord: lookup.record,
+  };
+}
+
+function resolveOrasReference(reference, execFileSyncImpl = execFileSync) {
+  try {
+    const out = execFileSyncImpl('oras', ['resolve', reference], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const digest = parseOrasDigest(String(out || ''));
+    if (!digest) {
+      throw new Error(
+        `Failed to parse OCI manifest digest from oras resolve ${reference}`,
+      );
+    }
+    return { found: true, digest };
+  } catch (error) {
+    if (isManifestNotFoundError(error)) {
+      return { found: false, digest: '' };
+    }
+    throw new Error(
+      `Failed to resolve OTA base manifest at ${reference}: ${formatExecError(error)}`,
+      { cause: error },
+    );
+  }
+}
+
+function resolveOrasDigest(reference, execFileSyncImpl = execFileSync) {
+  try {
+    const resolved = resolveOrasReference(reference, execFileSyncImpl);
+    return resolved.found ? resolved.digest : '';
+  } catch {
+    return '';
+  }
+}
+
+function buildPinnedBaseRecord({
+  appVersion,
+  platform,
+  registry = OCI_REGISTRY,
+  repository = OCI_REPOSITORY,
+  manifestDigest,
+  baseRelease,
+}) {
+  const validDigest = assertValidDigest(manifestDigest);
+  const pinnedReference = getOciDigestReference({
+    digest: validDigest,
+    registry,
+    repository,
+  });
+  return {
+    schemaVersion: 1,
+    appVersion,
+    platform,
+    registry: String(registry || OCI_REGISTRY).trim(),
+    repository: String(repository || OCI_REPOSITORY).trim(),
+    manifestDigest: validDigest,
+    publishedReference: pinnedReference,
+    metadataSha256: baseRelease.metadataSha256,
+    baseBundleSha256: baseRelease.baseBundleSha256,
+    ...(baseRelease.assetIndexSha256
+      ? { assetIndexSha256: baseRelease.assetIndexSha256 }
+      : {}),
+    sourceCommit: baseRelease.sourceCommit || '',
+    ...(baseRelease.buildId ? { buildId: baseRelease.buildId } : {}),
+    ...(baseRelease.buildNumber
+      ? { buildNumber: baseRelease.buildNumber }
+      : {}),
+    ...(baseRelease.profile ? { profile: baseRelease.profile } : {}),
+    ...(baseRelease.project ? { project: baseRelease.project } : {}),
+    ...(baseRelease.packageSha256
+      ? { packageSha256: baseRelease.packageSha256 }
+      : {}),
+    ...(baseRelease.hermesBytecodeVersion !== undefined
+      ? { hermesBytecodeVersion: baseRelease.hermesBytecodeVersion }
+      : {}),
+    ...(baseRelease.hermesReleaseVersion
+      ? { hermesReleaseVersion: baseRelease.hermesReleaseVersion }
+      : {}),
+  };
+}
+
 function pushBaseManifest({
   appVersion,
   platform,
@@ -518,6 +962,7 @@ function pushBaseManifest({
   hermesBytecodeVersion = null,
   hermesReleaseVersion = '',
   checkConflict = false,
+  uniqueTag = false,
   registry = OCI_REGISTRY,
   repository = OCI_REPOSITORY,
   createdAt,
@@ -563,18 +1008,31 @@ function pushBaseManifest({
 
   const validPlatform = assertValidPlatform(platform);
   const validVersion = assertValidAppVersion(appVersion);
-  const tag = getOciTag({ appVersion: validVersion, platform: validPlatform });
-  const reference = getOciReference({
-    appVersion: validVersion,
-    platform: validPlatform,
-    registry,
-    repository,
-  });
   const metadataSha256 = crypto
     .createHash('sha256')
     .update(metadataBytes)
     .digest('hex');
   const baseBundleSha256 = sha256File(baseBundleArchivePath);
+  const tag = uniqueTag
+    ? getImmutableOciTag({
+        appVersion: validVersion,
+        platform: validPlatform,
+        metadataSha256,
+        baseBundleSha256,
+        buildId,
+      })
+    : getOciTag({ appVersion: validVersion, platform: validPlatform });
+  const reference = getOciReference({
+    appVersion: validVersion,
+    platform: validPlatform,
+    registry,
+    repository,
+    tag,
+  });
+  const pinnedRecordPath = getPinnedManifestRecordPath({
+    appVersion: validVersion,
+    platform: validPlatform,
+  });
   let assetIndexSha256 = '';
   if (assetIndexPath) {
     if (
@@ -634,34 +1092,57 @@ function pushBaseManifest({
   };
 
   if (checkConflict) {
-    const inspectDir = fs.mkdtempSync(
-      path.join(os.tmpdir(), 'ota-base-oci-check-'),
-    );
-    try {
-      const existing = checkOrPullBaseManifest({
-        appVersion: validVersion,
-        platform: validPlatform,
-        outputDir: inspectDir,
-        registry,
-        repository,
-        execFileSyncImpl,
-      });
-      if (existing.invalid) {
-        throw new Error(
-          `Refusing to overwrite invalid existing OTA base manifest at ${reference}: ${existing.reason}`,
-        );
-      }
-      if (existing.found) {
+    const resolvedExisting = resolveOrasReference(reference, execFileSyncImpl);
+    if (resolvedExisting.found) {
+      const inspectDir = fs.mkdtempSync(
+        path.join(os.tmpdir(), 'ota-base-oci-check-'),
+      );
+      try {
+        const existing = checkOrPullBaseManifest({
+          appVersion: validVersion,
+          platform: validPlatform,
+          outputDir: inspectDir,
+          registry,
+          repository,
+          expectedDigest: resolvedExisting.digest,
+          execFileSyncImpl,
+        });
+        if (existing.invalid) {
+          throw new Error(
+            `Refusing to overwrite invalid existing OTA base manifest at ${reference} (${resolvedExisting.digest}): ${existing.reason}`,
+          );
+        }
+        if (!existing.found) {
+          throw new Error(
+            `Resolved existing OTA base manifest ${reference} to ${resolvedExisting.digest}, but manifest could not be pulled`,
+          );
+        }
         const existingSha256 =
           existing.metadataSha256 || sha256File(existing.metadataPath);
         const existingArchiveSha256 = existing.baseBundleSha256 || '';
-        const existingBuildId = existing.baseRelease?.buildId || '';
+        const existingAssetIndexSha256 = existing.baseRelease?.assetIndexSha256
+          ? String(existing.baseRelease.assetIndexSha256).trim().toLowerCase()
+          : '';
+        const existingBuildId = String(
+          existing.baseRelease?.buildId || '',
+        ).trim();
+        const existingSourceCommit = String(
+          existing.baseRelease?.sourceCommit || '',
+        )
+          .trim()
+          .toLowerCase();
+        const existingPackageSha256 = String(
+          existing.baseRelease?.packageSha256 || '',
+        )
+          .trim()
+          .toLowerCase();
         if (
           existingSha256 !== metadataSha256 ||
-          existingArchiveSha256 !== baseBundleSha256
+          existingArchiveSha256 !== baseBundleSha256 ||
+          existingAssetIndexSha256 !== assetIndexSha256
         ) {
           throw new Error(
-            `Conflict: existing OTA base manifest at ${reference} has metadataSha256=${existingSha256} baseBundleSha256=${existingArchiveSha256}, refusing to overwrite`,
+            `Conflict: existing OTA base manifest at ${reference} (${resolvedExisting.digest}) has metadataSha256=${existingSha256} baseBundleSha256=${existingArchiveSha256} assetIndexSha256=${existingAssetIndexSha256 || '(none)'}, refusing to overwrite`,
           );
         }
         if (
@@ -670,21 +1151,58 @@ function pushBaseManifest({
           existingBuildId !== trimmedBuildId
         ) {
           throw new Error(
-            `Conflict: existing OTA base manifest at ${reference} belongs to buildId=${existingBuildId}, refusing to overwrite with buildId=${trimmedBuildId}`,
+            `Conflict: existing OTA base manifest at ${reference} (${resolvedExisting.digest}) belongs to buildId=${existingBuildId}, refusing to overwrite with buildId=${trimmedBuildId}`,
           );
         }
+        if (
+          baseRelease.sourceCommit &&
+          existingSourceCommit &&
+          existingSourceCommit !== baseRelease.sourceCommit.toLowerCase()
+        ) {
+          throw new Error(
+            `Conflict: existing OTA base manifest at ${reference} (${resolvedExisting.digest}) belongs to sourceCommit=${existingSourceCommit}, refusing to overwrite with sourceCommit=${baseRelease.sourceCommit}`,
+          );
+        }
+        if (
+          trimmedPackageSha256 &&
+          existingPackageSha256 &&
+          existingPackageSha256 !== trimmedPackageSha256
+        ) {
+          throw new Error(
+            `Conflict: existing OTA base manifest at ${reference} (${resolvedExisting.digest}) belongs to packageSha256=${existingPackageSha256}, refusing to overwrite with packageSha256=${trimmedPackageSha256}`,
+          );
+        }
+        const existingRelease = existing.baseRelease || baseRelease;
+        const pinnedReference = getOciDigestReference({
+          digest: resolvedExisting.digest,
+          registry,
+          repository,
+        });
+        const pinnedRecord = buildPinnedBaseRecord({
+          appVersion: validVersion,
+          platform: validPlatform,
+          registry,
+          repository,
+          manifestDigest: resolvedExisting.digest,
+          baseRelease: existingRelease,
+        });
         return {
           pushed: false,
           alreadyExists: true,
           idempotent: true,
           reference,
+          digest: resolvedExisting.digest,
+          manifestDigest: resolvedExisting.digest,
+          pinnedReference,
+          pinnedRecordPath,
+          pinnedRecord,
           metadataSha256,
           baseBundleSha256,
-          baseRelease: existing.baseRelease || baseRelease,
+          baseRelease: existingRelease,
         };
+      } finally {
+        fs.rmSync(inspectDir, { recursive: true, force: true });
       }
-    } finally {
-      fs.rmSync(inspectDir, { recursive: true, force: true });
     }
   }
 
@@ -770,11 +1288,40 @@ function pushBaseManifest({
     fs.rmSync(stagingDir, { recursive: true, force: true });
   }
 
-  const digest = parseOrasDigest(pushOutput);
+  const digest =
+    parseOrasDigest(pushOutput) ||
+    resolveOrasDigest(reference, execFileSyncImpl);
+  if (uniqueTag && !digest) {
+    throw new Error(
+      `Failed to resolve immutable OCI manifest digest after pushing ${reference}`,
+    );
+  }
+  const pinnedRecord = digest
+    ? buildPinnedBaseRecord({
+        appVersion: validVersion,
+        platform: validPlatform,
+        registry,
+        repository,
+        manifestDigest: digest,
+        baseRelease,
+      })
+    : undefined;
   return {
     pushed: true,
     reference,
-    ...(digest ? { digest } : {}),
+    ...(digest
+      ? {
+          digest,
+          manifestDigest: digest,
+          pinnedReference: getOciDigestReference({
+            digest,
+            registry,
+            repository,
+          }),
+          pinnedRecordPath,
+          pinnedRecord,
+        }
+      : {}),
     metadataSha256,
     baseBundleSha256,
     baseRelease,
@@ -802,6 +1349,8 @@ function parseCliArgs(argv) {
     '--package-sha256': 'packageSha256',
     '--channel': 'channel',
     '--expected-digest': 'expectedDigest',
+    '--repo': 'repo',
+    '--trusted-ref': 'trustedRef',
     '--registry': 'registry',
     '--repository': 'repository',
   };
@@ -809,6 +1358,7 @@ function parseCliArgs(argv) {
     '--require-release-record': 'requireReleaseRecord',
     '--check-conflict': 'checkConflict',
     '--no-check-conflict': 'noCheckConflict',
+    '--unique-tag': 'uniqueTag',
   };
 
   const options = {};
@@ -854,7 +1404,8 @@ function printUsage() {
       '  tag --app-version <ver> --platform <desktop|ios|android>',
       '  reference --app-version <ver> --platform <desktop|ios|android> [--registry <reg>] [--repository <repo>]',
       '  pull --app-version <ver> --platform <desktop|ios|android> --output-dir <dir> [--expected-digest <sha256:...>] [--require-release-record]',
-      '  push --app-version <ver> --platform <desktop|ios|android> --metadata-path <path> [--source-commit <sha>] [--build-id <id>] [--build-number <num>] [--profile <name>] [--project <slug>] [--package-sha256 <hex>]',
+      '  pull-pinned --repo <owner/repo> --app-version <ver> --platform <desktop|ios|android> --output-dir <dir> [--trusted-ref x]',
+      '  push --app-version <ver> --platform <desktop|ios|android> --metadata-path <path> [--unique-tag] [--source-commit <sha>] [--build-id <id>] [--build-number <num>] [--profile <name>] [--project <slug>] [--package-sha256 <hex>]',
     ].join('\n'),
   );
 }
@@ -893,6 +1444,21 @@ function runCli(argv = process.argv.slice(2)) {
       console.log(JSON.stringify(result));
       return 0;
     }
+    case 'pull-pinned': {
+      if (!isIncrementalSupported(options.appVersion)) {
+        console.log(
+          JSON.stringify({
+            found: false,
+            skipped: true,
+            reason: `Incremental OTA requires version >= ${MIN_BASE_VERSION}`,
+          }),
+        );
+        return 0;
+      }
+      const result = pullPinnedBaseManifest(options);
+      console.log(JSON.stringify(result));
+      return 0;
+    }
     case 'push': {
       if (!isIncrementalSupported(options.appVersion)) {
         throw new Error(
@@ -927,15 +1493,23 @@ module.exports = {
   OCI_ARTIFACT_TYPE,
   OCI_REGISTRY,
   OCI_REPOSITORY,
+  PINNED_MANIFESTS_DIR,
   SUPPORTED_PLATFORMS,
   assertValidDigest,
+  buildPinnedBaseRecord,
   checkOrPullBaseManifest,
+  fetchTrustedPinnedBaseRecord,
+  getImmutableOciTag,
   getOciDigestReference,
   getOciReference,
   getOciTag,
+  getPinnedManifestRecordPath,
   isIncrementalSupported,
   parseCliArgs,
   parseOrasDigest,
+  pullPinnedBaseManifest,
   pushBaseManifest,
+  resolveOrasReference,
   runCli,
+  validatePinnedBaseRecord,
 };

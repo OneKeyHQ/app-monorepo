@@ -297,4 +297,64 @@ describe('retainDownloadMutexUntil bounded recovery', () => {
       jest.useRealTimers();
     }
   });
+
+  test('does not drop deferred settlement callback when pending native settles right after registration while timed-out attempt is exiting', async () => {
+    jest.useFakeTimers();
+    try {
+      let resolveNative!: () => void;
+      retainDownloadMutexUntil(
+        new Promise<void>((resolve) => {
+          resolveNative = resolve;
+        }),
+      );
+
+      const recoveredRun = jest.fn(() => Promise.resolve());
+      const first = withDownloadMutex(recoveredRun, {
+        pendingWaitTimeoutMs: 100,
+        onPendingTimeout: async () => {
+          scheduleAfterPendingNativeOperation(() => {
+            void withDownloadMutex(recoveredRun, { isDeferredRecovery: true });
+          });
+          // Simulate native operation settling right after registration while
+          // this timed-out onPendingTimeout handler has not exited yet.
+          resolveNative();
+          await Promise.resolve();
+        },
+      });
+
+      await jest.advanceTimersByTimeAsync(150);
+      await first;
+      for (let i = 0; i < 6; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await Promise.resolve();
+      }
+
+      expect(recoveredRun).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('normal caller arriving while a stale deferred recovery holds the mutex re-enters and runs when deferred recovery skips', async () => {
+    let releaseStaleRead!: () => void;
+    const staleDeferred = withDownloadMutex(
+      async () => {
+        await new Promise<void>((resolve) => {
+          releaseStaleRead = resolve;
+        });
+        return 'skipped';
+      },
+      { isDeferredRecovery: true },
+    );
+
+    const newTargetDownload = jest.fn(() => Promise.resolve());
+    const joined = withDownloadMutex(newTargetDownload);
+
+    expect(newTargetDownload).not.toHaveBeenCalled();
+    releaseStaleRead();
+    await staleDeferred;
+    await joined;
+
+    expect(newTargetDownload).toHaveBeenCalledTimes(1);
+  });
 });

@@ -1,32 +1,35 @@
 name: release-ota-base-archive
 
 # Protected, manually-dispatched archival workflow that publishes official OTA
-# base manifests (`base-metadata.json` + `base-release.json` + optional
-# `base-asset-index.json`) to GHCR:
-#   ghcr.io/onekeyhq/ota-base-bundle:v<appVersion>-<platform>
+# base manifests (`base-metadata.json` + `base-release.json` + `base-bundle.tar.gz`
+# + optional `base-asset-index.json`) to GHCR using content/build-scoped tags and
+# outputs the immutable OCI manifest digest + a ready-to-commit pinned record for
+# `.github/ota-base-manifests/v<appVersion>-<platform>.json` (reviewed via PR /
+# CODEOWNERS on `x`).
 #
 # Separation of privilege:
-#   - NO job in this workflow (or any hot-update workflow) grants `GITHUB_TOKEN`
-#     `packages: write`; all workflow tokens stay strictly `packages: read`.
-#   - Live GHCR publication runs ONLY in `archive-base` inside the GitHub
-#     protected environment `ota-base-archive-publish`, which repository/org
-#     admins restrict to reviewed release branches (`x` and `release/*`, NEVER
-#     `v*` tags or `hotfix/*`) and equip with a dedicated publishing credential
-#     (`OTA_BASE_GHCR_PUBLISH_TOKEN` + `OTA_BASE_GHCR_PUBLISH_USERNAME`).
+#   - ONLY the live `archive-base` job (restricted to protected release branches
+#     `x` / `release/*` inside approval environment `ota-base-archive-publish`)
+#     grants `GITHUB_TOKEN` `packages: write` for ORAS push to GHCR (no separate
+#     PAT/username dependency).
 #   - `archive-base-dry-run` runs desktop dry-runs with read-only permissions
 #     and zero secrets.
 #   - `archive-mobile-dry-run` runs mobile dry-runs strictly on protected
 #     release branches with `packages: read` and `EXPO_TOKEN`, passing
 #     `--dry-run` to the archival script.
 #   - Daily / QA / hot-update workflows (`release-native-bundle.yml`,
-#     `release-desktop-bundle.yml`) remain strictly read-only (`packages: read`).
+#     `release-desktop-bundle.yml`) remain strictly read-only (`packages: read`)
+#     and pull ONLY by immutable `@sha256:...` digest from the CODEOWNERS-reviewed
+#     `.github/ota-base-manifests/v<appVersion>-<platform>.json` record on `x`.
 #   - Mobile archives strictly require an explicitly approved `production-store`
-#     EAS build ID (verified via `eas build:view <ID> --json`, never "latest").
+#     EAS build ID (verified via `eas build:view <ID> --json`, never "latest")
+#     and a PR/CODEOWNERS-reviewed mobile approval record.
 #   - Desktop archives strictly read the verified `desktop-renderer-<sha>` and
 #     `desktop-renderer-provenance-<sha>` artifacts from an approved
 #     `release-desktop-all.yml` run.
-#   - Pushes fail closed if an existing GHCR tag already holds a different
-#     `metadataSha256` or `buildId` (idempotent when identical).
+#   - Pushes target content/build-scoped tags so another build for the same
+#     version can never block or overwrite the official baseline; hot-update CI
+#     only trusts the digest pinned in `.github/ota-base-manifests/` on `x`.
 
 on:
   workflow_dispatch:
@@ -353,7 +356,7 @@ jobs:
       actions: read
       deployments: read
       pull-requests: read
-      packages: read
+      packages: write
     steps:
       - name: Enforce protected release branch for live GHCR archival
         env:
@@ -457,19 +460,10 @@ jobs:
 
       - name: Log in to GHCR
         env:
-          GHCR_TOKEN: ${{ secrets.OTA_BASE_GHCR_PUBLISH_TOKEN }}
-          GHCR_USERNAME: ${{ vars.OTA_BASE_GHCR_PUBLISH_USERNAME }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          if [ -z "$GHCR_TOKEN" ]; then
-            echo "::error::Live GHCR archival requires environment-scoped secret OTA_BASE_GHCR_PUBLISH_TOKEN from protected environment 'ota-base-archive-publish' (restricted to reviewed release branches x and release/*). Repository GITHUB_TOKEN intentionally has no packages:write access."
-            exit 1
-          fi
-          if [ -z "$GHCR_USERNAME" ]; then
-            echo "::error::Live GHCR archival requires environment-scoped variable OTA_BASE_GHCR_PUBLISH_USERNAME (dedicated publisher account or 'x-access-token' for an installation token) from protected environment 'ota-base-archive-publish'."
-            exit 1
-          fi
-          printf '%s' "$GHCR_TOKEN" | oras login ghcr.io --username "$GHCR_USERNAME" --password-stdin
+          printf '%s' "$GHCR_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
 
       - name: Archive mobile official OTA base from approved EAS production-store build
         if: ${{ inputs.platform == 'ios' || inputs.platform == 'android' }}
@@ -505,11 +499,25 @@ jobs:
           fi
           RESULT="$(node development/scripts/archive-ota-base-bundle.js "${ARGS[@]}")"
           echo "$RESULT"
+          PINNED_RECORD_PATH="$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).pinnedRecordPath || ""))' "$RESULT")"
+          MANIFEST_DIGEST="$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).manifestDigest || ""))' "$RESULT")"
+          PINNED_RECORD_JSON="$(node -e 'process.stdout.write(JSON.stringify(JSON.parse(process.argv[1]).pinnedRecord, null, 2))' "$RESULT")"
           {
             echo "### Official OTA Base Archival ($PLATFORM $APP_VERSION)"
+            echo "- **Immutable OCI Manifest Digest**: \`${MANIFEST_DIGEST}\`"
+            echo "- **Repository Pin Path (commit via PR reviewed by CODEOWNERS to \`x\`)**: \`${PINNED_RECORD_PATH}\`"
+            echo ""
+            echo "#### Ready-to-Commit Pinned Record (\`${PINNED_RECORD_PATH}\`)"
+            echo '```json'
+            echo "$PINNED_RECORD_JSON"
+            echo '```'
+            echo ""
+            echo "<details><summary>Full archival output</summary>"
+            echo ""
             echo '```json'
             echo "$RESULT"
             echo '```'
+            echo "</details>"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Verify and download approved desktop release renderer artifact
@@ -585,9 +593,23 @@ jobs:
           fi
           RESULT="$(node development/scripts/archive-ota-base-bundle.js "${ARGS[@]}")"
           echo "$RESULT"
+          PINNED_RECORD_PATH="$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).pinnedRecordPath || ""))' "$RESULT")"
+          MANIFEST_DIGEST="$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).manifestDigest || ""))' "$RESULT")"
+          PINNED_RECORD_JSON="$(node -e 'process.stdout.write(JSON.stringify(JSON.parse(process.argv[1]).pinnedRecord, null, 2))' "$RESULT")"
           {
             echo "### Official OTA Base Archival (desktop $APP_VERSION)"
+            echo "- **Immutable OCI Manifest Digest**: \`${MANIFEST_DIGEST}\`"
+            echo "- **Repository Pin Path (commit via PR reviewed by CODEOWNERS to \`x\`)**: \`${PINNED_RECORD_PATH}\`"
+            echo ""
+            echo "#### Ready-to-Commit Pinned Record (\`${PINNED_RECORD_PATH}\`)"
+            echo '```json'
+            echo "$PINNED_RECORD_JSON"
+            echo '```'
+            echo ""
+            echo "<details><summary>Full archival output</summary>"
+            echo ""
             echo '```json'
             echo "$RESULT"
             echo '```'
+            echo "</details>"
           } >> "$GITHUB_STEP_SUMMARY"

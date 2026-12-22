@@ -1,7 +1,8 @@
 # Mobile Official OTA Base Approval Records
 
 Live publication of official iOS and Android OTA base bundles to GHCR
-(`ghcr.io/onekeyhq/ota-base-bundle:v<appVersion>-<platform>`) via
+(`ghcr.io/onekeyhq/ota-base-bundle:v<appVersion>-<platform>-<12hex>`, pinned by
+immutable `@sha256:...` manifest digest) via
 [release-ota-base-archive.yml](../workflows/release-ota-base-archive.yml)
 is **rejected fail-closed** unless dispatched from a protected release branch
 (`refs/heads/x` or `refs/heads/release/*` — **never `v*` tags or `hotfix/*`**)
@@ -19,34 +20,33 @@ containing a merged, PR-reviewed release approval record at:
 - `refs/tags/v*` is **explicitly rejected** for live mobile archival because
   tag creation rules (`Auto-imported tag create protections`) do not bind
   tagged commits to branch PR/CODEOWNERS review history.
-- **Registry write access is enforced outside the dispatched workflow
-  revision**:
-  - No workflow job grants `GITHUB_TOKEN` `packages: write` (all jobs remain
-    `packages: read`).
-  - Live GHCR publication runs exclusively inside the GitHub protected
-    environment `ota-base-archive-publish`, which authenticates `oras login`
-    using the environment-scoped secret `OTA_BASE_GHCR_PUBLISH_TOKEN` and
-    variable `OTA_BASE_GHCR_PUBLISH_USERNAME`.
-  - Required one-time repository/org administrator setup before live archival:
-    1. **GHCR Package Settings** (`ghcr.io/onekeyhq/ota-base-bundle` → Package
-       settings → Manage Actions access): ensure repository `GITHUB_TOKEN`
-       does **not** have `Write` access (keep `Read`-only); grant `Write` only
-       to the dedicated OTA publisher bot/service account or GitHub App.
-    2. **Protected Environment** (Repository Settings → Environments →
-       `ota-base-archive-publish`):
-       - **Deployment branches and tags**: set to _Selected branches and tags_
-         allowing **only** branch patterns `x` and `release/*` (disallow all
-         tags including `v*`, and disallow `hotfix/*`).
-       - **Required reviewers** (recommended): `@OneKeyHQ/big-fe-reviewer` or
-         release admins.
-       - **Environment secret**: `OTA_BASE_GHCR_PUBLISH_TOKEN` (least-privilege
-         token with `write:packages` scoped to
-         `ghcr.io/onekeyhq/ota-base-bundle`).
-       - **Environment variable**: `OTA_BASE_GHCR_PUBLISH_USERNAME` (publisher
-         account username, or `x-access-token` for an installation token).
+- **Two-stage GHCR publication & digest-pinned activation**:
+  - Only the live `archive-base` job in
+    [release-ota-base-archive.yml](../workflows/release-ota-base-archive.yml)
+    grants `GITHUB_TOKEN` `packages: write` and logs in to GHCR with
+    `GITHUB_TOKEN` + ORAS (no separate GHCR PAT or username secret required),
+    gated by the protected environment `ota-base-archive-publish` and protected
+    branches `refs/heads/x` or `refs/heads/release/*`.
   - Read-only dry-runs (`archive-base-dry-run` for desktop and
-    `archive-mobile-dry-run` for mobile) do not use `ota-base-archive-publish`
-    and never receive GHCR write credentials.
+    `archive-mobile-dry-run` for mobile) and all hot-update workflows stay
+    strictly `packages: read` and do not use `ota-base-archive-publish`.
+  - Each archived build pushes to a content/build-scoped OCI tag
+    (`v<appVersion>-<platform>-<12hex>`) so another build for the same version
+    cannot block or overwrite the official baseline, and emits the immutable
+    `manifestDigest` (`sha256:<64-hex>`) and ready-to-commit `pinnedRecord` JSON
+    for `.github/ota-base-manifests/v<appVersion>-<platform>.json`.
+  - Hot-update workflows (`release-native-bundle.yml` and
+    `release-desktop-bundle.yml`) never pull mutable `:tag` references, never
+    trust unreviewed `inputs.checkout_ref` files, and accept no manual digest
+    override inputs. They fetch `development/scripts/ota-base-bundle-oci.js` and
+    `.github/ota-base-manifests/v<appVersion>-<platform>.json` strictly from
+    protected branch `x` and pull exclusively by immutable `@sha256:...` digest.
+  - Recommended environment setup (Repository Settings → Environments →
+    `ota-base-archive-publish`):
+    - **Deployment branches and tags**: _Selected branches and tags_ allowing
+      only `x` and `release/*` (disallow all tags including `v*`, and disallow
+      `hotfix/*`).
+    - **Required reviewers**: `@OneKeyHQ/big-fe-reviewer` or release admins.
 - Active GitHub branch protection rules on `x` and `release/*` enforce
   `requiresCodeOwnerReviews: true` (matching `/.github/ @OneKeyHQ/big-fe-reviewer`
   in [CODEOWNERS](../CODEOWNERS)), `dismissesStaleReviews: true`,
@@ -95,7 +95,11 @@ containing a merged, PR-reviewed release approval record at:
    with `approvedBy` set to the reviewing approver's GitHub handle, obtain
    `@OneKeyHQ/big-fe-reviewer` approval on the final PR head, and merge.
 3. Dispatch `release-ota-base-archive.yml` on that protected branch with
-   `dry_run: false`.
+   `dry_run: false` and approve the `ota-base-archive-publish` environment gate.
+4. Copy the emitted `pinnedRecord` JSON from the `archive-base` job summary into
+   `.github/ota-base-manifests/v<appVersion>-<platform>.json`, open a PR
+   targeting `x`, obtain `@OneKeyHQ/big-fe-reviewer` approval, and merge (see
+   [../ota-base-manifests/README.md](../ota-base-manifests/README.md)).
 
 ## Record Schema (`schemaVersion: 1`)
 

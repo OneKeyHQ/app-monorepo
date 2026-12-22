@@ -468,15 +468,29 @@ test('End-to-End CI pipeline: whitelisted OCI base archival -> verified pull -> 
 
     // Helper simulating GHCR OCI store between archive-ota-base-bundle.js and ota-base-bundle-oci.js
     const ociStore = new Map();
+    const ociTagToDigest = new Map();
+    const ociDigestToBundle = new Map();
     const makeOrasExec = () => (cmd, args, opts) => {
       if (cmd === 'unzip') {
         return execFileSync('unzip', args, opts);
       }
       assert.equal(cmd, 'oras');
+      if (args[0] === 'resolve') {
+        const ref = args[1];
+        const digest = ociTagToDigest.get(ref);
+        if (!digest) {
+          const err = new Error('not found');
+          err.stderr = 'Error: failed to resolve digest: not found';
+          throw err;
+        }
+        return `${digest}\n`;
+      }
       if (args[0] === 'pull') {
         const outDir = args[2];
         const ref = args[3];
-        const stored = ociStore.get(ref);
+        const stored = ref.includes('@')
+          ? ociDigestToBundle.get(ref.split('@')[1])
+          : ociStore.get(ref);
         if (!stored) {
           const err = new Error('manifest unknown');
           err.stderr = 'manifest unknown';
@@ -493,8 +507,16 @@ test('End-to-End CI pipeline: whitelisted OCI base archival -> verified pull -> 
         for (const f of fs.readdirSync(opts.cwd)) {
           bundle[f] = fs.readFileSync(path.join(opts.cwd, f));
         }
+        const hash = crypto.createHash('sha256');
+        for (const name of Object.keys(bundle).toSorted()) {
+          hash.update(name);
+          hash.update(bundle[name]);
+        }
+        const digest = `sha256:${hash.digest('hex')}`;
         ociStore.set(ref, bundle);
-        return `Pushed ${ref}\nDigest: sha256:${'b'.repeat(64)}\n`;
+        ociTagToDigest.set(ref, digest);
+        ociDigestToBundle.set(digest, bundle);
+        return `Pushed ${ref}\nDigest: ${digest}\n`;
       }
       throw new Error(`Unexpected cmd: ${cmd}`);
     };
@@ -510,7 +532,7 @@ test('End-to-End CI pipeline: whitelisted OCI base archival -> verified pull -> 
       'Payload/OneKey.app/main.jsbundle': baseCode,
       'Payload/OneKey.app/common.bundle': sharedAsset,
     });
-    archiveMobileBase({
+    const iosArchiveRes = archiveMobileBase({
       platform: 'ios',
       appVersion: '6.9.0',
       buildId: 'eas-ios-1',
@@ -565,7 +587,7 @@ test('End-to-End CI pipeline: whitelisted OCI base archival -> verified pull -> 
       'base/assets/common.bundle': sharedAsset,
       'base/res/drawable-nodpi-v4/banner.png': basePng,
     });
-    archiveMobileBase({
+    const androidArchiveRes = archiveMobileBase({
       platform: 'android',
       appVersion: '6.9.0',
       buildId: 'eas-android-1',
@@ -623,7 +645,7 @@ test('End-to-End CI pipeline: whitelisted OCI base archival -> verified pull -> 
       path.join(desktopRenderer, 'static/bin/bridge/onekeyd'),
       'native-bridge-must-not-archive',
     );
-    archiveDesktopBase({
+    const desktopArchiveRes = archiveDesktopBase({
       appVersion: '6.9.0',
       rendererDir: desktopRenderer,
       sourceCommit: commitSha,
@@ -660,17 +682,31 @@ test('End-to-End CI pipeline: whitelisted OCI base archival -> verified pull -> 
       }
     }
 
-    // Now simulate CI pull + generate-ota-diff-bundle.js for ALL 3 platforms!
+    // Now simulate CI digest-pinned pull + generate-ota-diff-bundle.js for ALL 3 platforms!
     for (const cfg of [
-      { ociPlatform: 'ios', appType: 'ios' },
-      { ociPlatform: 'android', appType: 'android' },
-      { ociPlatform: 'desktop', appType: 'electron' },
+      {
+        ociPlatform: 'ios',
+        appType: 'ios',
+        archived: iosArchiveRes,
+      },
+      {
+        ociPlatform: 'android',
+        appType: 'android',
+        archived: androidArchiveRes,
+      },
+      {
+        ociPlatform: 'desktop',
+        appType: 'electron',
+        archived: desktopArchiveRes,
+      },
     ]) {
       const pullDir = path.join(tmpDir, `pull-${cfg.ociPlatform}`);
       const pulled = checkOrPullBaseManifest({
         appVersion: '6.9.0',
         platform: cfg.ociPlatform,
         outputDir: pullDir,
+        expectedDigest: cfg.archived.manifestDigest,
+        expectedPinnedRecord: cfg.archived.pinnedRecord,
         execFileSyncImpl: orasExec,
       });
       assert.equal(

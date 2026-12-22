@@ -41,9 +41,21 @@ export interface IWithDownloadMutexOptions {
    * runs this handler and resolves cleanly instead of rejecting.
    */
   onPendingTimeout?: (error: DownloadMutexBlockedError) => Promise<void> | void;
+  /**
+   * Marks a deferred late-settlement recovery entry. If this recovery returns
+   * `'skipped'` (because the update target changed or is no longer recoverable),
+   * any non-deferred caller that arrived while it held the mutex will re-enter
+   * `withDownloadMutex` so the newer operation (e.g. a new target's download)
+   * is never swallowed.
+   */
+  isDeferredRecovery?: boolean;
 }
 
+export type TDownloadMutexRunResult = 'executed' | 'skipped' | void;
+
 let inFlightDownloadPackage: Promise<void> | null = null;
+let inFlightDeferredOutcome: Promise<TDownloadMutexRunResult> | null = null;
+let hasActiveWaiterForPending = false;
 let pendingNativeOperation: Promise<void> | null = null;
 let pendingSettlementCallback: (() => void) | null = null;
 
@@ -90,8 +102,22 @@ export function retainDownloadMutexUntil(pending: Promise<unknown>): void {
       pendingNativeOperation = null;
       const callback = pendingSettlementCallback;
       pendingSettlementCallback = null;
-      if (!inFlightDownloadPackage) {
-        callback?.();
+      // If a live waiter is currently blocked inside waitForPromiseWithTimeout,
+      // it is about to wake up and run under the mutex; skip the redundant
+      // deferred callback so both cannot overlap. Otherwise, if a timed-out
+      // attempt is merely finishing its onPendingTimeout exit, wait for that
+      // exiting slot to clear before firing the callback so recovery is never
+      // dropped.
+      if (!callback || hasActiveWaiterForPending) {
+        return;
+      }
+      const exitingSlot = inFlightDownloadPackage;
+      if (exitingSlot) {
+        void exitingSlot.finally(() => {
+          callback();
+        });
+      } else {
+        callback();
       }
     }
   });
@@ -143,10 +169,22 @@ export function getInFlightDownloadPackage(): Promise<void> | null {
  * automatically if the prior operation settles later (or after app restart).
  */
 export function withDownloadMutex(
-  run: () => Promise<void>,
+  run: () => Promise<TDownloadMutexRunResult>,
   options?: IWithDownloadMutexOptions,
 ): Promise<void> {
   if (inFlightDownloadPackage) {
+    if (!options?.isDeferredRecovery && inFlightDeferredOutcome) {
+      const deferred = inFlightDeferredOutcome;
+      const currentSlot = inFlightDownloadPackage;
+      return currentSlot
+        .then(() => deferred)
+        .then((outcome) => {
+          if (outcome === 'skipped') {
+            return withDownloadMutex(run, options);
+          }
+          return undefined;
+        });
+    }
     return inFlightDownloadPackage;
   }
   const waitForPrior = pendingNativeOperation;
@@ -154,32 +192,47 @@ export function withDownloadMutex(
     0,
     options?.pendingWaitTimeoutMs ?? DEFAULT_PENDING_NATIVE_WAIT_TIMEOUT_MS,
   );
-  const execute = async () => {
+  const execute = async (): Promise<TDownloadMutexRunResult> => {
     if (waitForPrior) {
-      const priorSettled = await waitForPromiseWithTimeout(
-        waitForPrior,
-        waitMs,
-      );
+      hasActiveWaiterForPending = true;
+      let priorSettled = false;
+      try {
+        priorSettled = await waitForPromiseWithTimeout(waitForPrior, waitMs);
+      } finally {
+        hasActiveWaiterForPending = false;
+      }
       if (!priorSettled && pendingNativeOperation !== null) {
         const blockedError = new DownloadMutexBlockedError();
         if (options?.onPendingTimeout) {
           await options.onPendingTimeout(blockedError);
-          return;
+          return 'skipped';
         }
         throw blockedError;
       }
     }
-    await run();
+    return run();
   };
-  inFlightDownloadPackage = execute().finally(() => {
-    inFlightDownloadPackage = null;
-  });
-  return inFlightDownloadPackage;
+  const outcomePromise = execute();
+  if (options?.isDeferredRecovery) {
+    inFlightDeferredOutcome = outcomePromise.catch(() => 'skipped' as const);
+  }
+  const wrapped = outcomePromise
+    .then(() => undefined)
+    .finally(() => {
+      if (inFlightDownloadPackage === wrapped) {
+        inFlightDownloadPackage = null;
+        inFlightDeferredOutcome = null;
+      }
+    });
+  inFlightDownloadPackage = wrapped;
+  return wrapped;
 }
 
 // Test-only: clears the slot between cases. Not exported from index.ts.
 export function __resetDownloadMutexForTests() {
   inFlightDownloadPackage = null;
+  inFlightDeferredOutcome = null;
+  hasActiveWaiterForPending = false;
   pendingNativeOperation = null;
   pendingSettlementCallback = null;
 }
