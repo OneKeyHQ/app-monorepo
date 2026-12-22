@@ -19,12 +19,14 @@ let mockWatchlistStorageReady = true;
 let mockSelectedSpotCategory: string | undefined;
 let mockSpotCategories: IMarketSpotCategory[];
 let mockIsNative = true;
+let mockIsNativeAndroid = false;
 let mockIsFocused = true;
 let mockRootRoutersLength = 1;
 let mockRouteName: string = ETabMarketRoutes.TabMarket;
 const mockSetSelection = jest.fn();
 const mockActions = { current: { refreshWatchListV2: jest.fn() } };
 const mockUseRefreshWatchListV2OnEvents = jest.fn();
+const mockAppErrorLog = jest.fn();
 let mockWindowControlsOffset = 0;
 let mockLayoutProps:
   | {
@@ -103,8 +105,11 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   get isNative() {
     return mockIsNative;
   },
+  get isNativeAndroid() {
+    return mockIsNativeAndroid;
+  },
   get isNativeIOS() {
-    return mockIsNative;
+    return mockIsNative && !mockIsNativeAndroid;
   },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
@@ -128,7 +133,16 @@ jest.mock('@onekeyhq/shared/src/performance/init', () => ({
   debugLandingLog: jest.fn(),
 }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
-  defaultLogger: { market: { navigation: {} } },
+  defaultLogger: {
+    app: {
+      error: {
+        log: (...args: unknown[]) => {
+          mockAppErrorLog(...args);
+        },
+      },
+    },
+    market: { navigation: {} },
+  },
 }));
 jest.mock('../../../components/AccountSelector', () => ({
   AccountSelectorProviderMirror: ({ children }: PropsWithChildren) => children,
@@ -217,12 +231,14 @@ beforeEach(() => {
   mockSelectedSpotCategory = undefined;
   mockSpotCategories = [];
   mockIsNative = true;
+  mockIsNativeAndroid = false;
   mockIsFocused = true;
   mockRootRoutersLength = 1;
   mockRouteName = ETabMarketRoutes.TabMarket;
   mockWindowControlsOffset = 0;
   mockActions.current.refreshWatchListV2.mockClear();
   mockUseRefreshWatchListV2OnEvents.mockClear();
+  mockAppErrorLog.mockClear();
 });
 
 it.each([false, true])(
@@ -389,7 +405,8 @@ it('keeps the native search row pinned beside the window controls', () => {
   expect(mockLayoutProps?.searchHeader).toBeUndefined();
 });
 
-it('keeps the native loading fallback on Watchlist tab until watchlist storage is ready without duplicate startup reads', () => {
+it('keeps the Android loading fallback on Watchlist tab until watchlist storage is ready without duplicate startup reads', () => {
+  mockIsNativeAndroid = true;
   mockBannerLoading = false;
   mockCategoryLoading = false;
   mockSelectedMarketTab = 'watchlist';
@@ -417,11 +434,20 @@ it('keeps the native loading fallback on Watchlist tab until watchlist storage i
   expect(mockActions.current.refreshWatchListV2).toHaveBeenCalledTimes(1);
 });
 
-it('does not block non-Watchlist native tabs or unmount the layout when switching to Watchlist before storage is ready', () => {
+it('does not block iOS or non-Watchlist Android tabs or unmount the layout when switching to Watchlist before storage is ready', () => {
   mockBannerLoading = false;
   mockCategoryLoading = false;
-  mockSelectedMarketTab = 'trending';
+  mockSelectedMarketTab = 'watchlist';
   mockWatchlistStorageReady = false;
+
+  // iOS does not use the Android-only full-page watchlist gate.
+  const iosScreen = render(<MarketHomeV2 />);
+  expect(iosScreen.queryByTestId('loading')).toBeNull();
+  expect(iosScreen.getByTestId('pager')).toBeTruthy();
+  iosScreen.unmount();
+
+  mockIsNativeAndroid = true;
+  mockSelectedMarketTab = 'trending';
 
   const screen = render(<MarketHomeV2 />);
   expect(screen.queryByTestId('loading')).toBeNull();

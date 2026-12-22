@@ -99,8 +99,12 @@ function useRefreshWatchListV2OnFocus(
       return;
     }
     void Promise.resolve(actions.current.refreshWatchListV2()).catch(
-      (error) => {
-        console.error('Failed to refresh watchlist data:', error);
+      (error: unknown) => {
+        defaultLogger.app.error.log(
+          `MarketHomeV2 failed to refresh watchlist on focus: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
       },
     );
   }, [actions, isFocused]);
@@ -380,7 +384,7 @@ const useMarketHomeLayoutProps = () => {
   );
 
   const shouldWaitForWatchlistReady = Boolean(
-    platformEnv.isNative &&
+    platformEnv.isNativeAndroid &&
     selectedMarketTab === 'watchlist' &&
     !isWatchlistStorageReady,
   );
