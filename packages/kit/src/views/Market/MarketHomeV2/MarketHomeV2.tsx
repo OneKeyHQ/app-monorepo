@@ -90,6 +90,15 @@ function MarketWatchListFallbackSync() {
   return null;
 }
 
+function LayoutMountedLatch({
+  latchRef,
+}: {
+  latchRef: React.MutableRefObject<boolean>;
+}) {
+  latchRef.current = true;
+  return null;
+}
+
 function useRefreshWatchListV2OnFocus(
   isFocused: boolean,
   isWatchlistReady: boolean,
@@ -99,9 +108,12 @@ function useRefreshWatchListV2OnFocus(
   isWatchlistReadyRef.current = isWatchlistReady;
 
   useEffect(() => {
-    // Initial hydration is owned by marketWatchListV2Atom's onMount; skip the
-    // redundant focus read until storage has mounted once.
-    if (!isFocused || !isWatchlistReadyRef.current) {
+    // On Android, initial hydration is owned by AndroidWatchListAtomMount's
+    // onMount; skip the redundant focus read until storage has mounted once.
+    if (
+      !isFocused ||
+      (platformEnv.isNativeAndroid && !isWatchlistReadyRef.current)
+    ) {
       return;
     }
     void Promise.resolve(actions.current.refreshWatchListV2()).catch(
@@ -482,11 +494,10 @@ function MarketHomeLayoutContent({
       </LazyPageContainer>
     );
   }
-  hasRenderedLayoutRef.current = true;
-
   return (
     <LazyPageContainer eager={platformEnv.isWeb}>
       {platformEnv.isNativeAndroid ? <AndroidWatchListAtomMount /> : null}
+      <LayoutMountedLatch latchRef={hasRenderedLayoutRef} />
       {md || platformEnv.isNative ? (
         <MobileLayout
           {...layoutProps}
@@ -653,47 +664,28 @@ function BaseMarketHomeWithProvider({
     layoutProps,
     isWatchlistStorageReady,
     shouldWaitForSpotCategoryReady,
-    shouldWaitForWatchlistReady,
   } = useMarketHomeLayoutProps();
   useRefreshWatchListV2OnFocus(isFocused, isWatchlistStorageReady);
   const { isLoading: isBannerPending } = useMarketBannerState();
-  const hasRenderedLayoutRef = useRef(false);
-  const shouldGateInitialWatchlist =
-    !hasRenderedLayoutRef.current && shouldWaitForWatchlistReady;
-  let content: ReactNode;
   if (
     shouldWaitForSpotCategoryReady ||
-    shouldGateInitialWatchlist ||
     (platformEnv.isNative && isBannerPending)
   ) {
-    content = platformEnv.isNative ? (
-      <YStack flex={1}>
-        {platformEnv.isNativeAndroid ? <MarketWatchListFallbackSync /> : null}
-        <MarketHomeLoadingFallback />
-      </YStack>
-    ) : null;
-  } else {
-    hasRenderedLayoutRef.current = true;
-    // In nested outer pagers (Discovery: Market/Earn/Browser), keep Market mounted
-    // and let Freeze control inactive-page performance. Unmounting here causes
-    // visible flashes when the outer pager finishes settling.
-    content =
-      !isFocused && !nestedPager ? null : (
-        <MobileLayout
-          {...layoutProps}
-          isFocused={isFocused}
-          tabsRef={tabsRef}
-          nestedPager={nestedPager}
-        />
-      );
+    return platformEnv.isNative ? <MarketHomeLoadingFallback /> : null;
+  }
+  // In nested outer pagers (Discovery: Market/Earn/Browser), keep Market mounted
+  // and let Freeze control inactive-page performance. Unmounting here causes
+  // visible flashes when the outer pager finishes settling.
+  if (!isFocused && !nestedPager) {
+    return null;
   }
   return (
-    <>
-      {platformEnv.isNativeAndroid && content ? (
-        <AndroidWatchListAtomMount />
-      ) : null}
-      {content}
-    </>
+    <MobileLayout
+      {...layoutProps}
+      isFocused={isFocused}
+      tabsRef={tabsRef}
+      nestedPager={nestedPager}
+    />
   );
 }
 

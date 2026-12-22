@@ -21,6 +21,7 @@ let mockSpotCategories: IMarketSpotCategory[];
 let mockIsNative = true;
 let mockIsNativeAndroid = false;
 let mockIsFocused = true;
+let mockLazyContainerRenders = true;
 let mockRootRoutersLength = 1;
 let mockRouteName: string = ETabMarketRoutes.TabMarket;
 const mockSetSelection = jest.fn();
@@ -149,7 +150,8 @@ jest.mock('../../../components/AccountSelector', () => ({
   AccountSelectorProviderMirror: ({ children }: PropsWithChildren) => children,
 }));
 jest.mock('../../../components/LazyPageContainer', () => ({
-  LazyPageContainer: ({ children }: PropsWithChildren) => children,
+  LazyPageContainer: ({ children }: PropsWithChildren) =>
+    mockLazyContainerRenders ? children : null,
 }));
 jest.mock('../../../components/TabPageHeader', () => ({
   TabPageHeader: () => null,
@@ -238,6 +240,7 @@ beforeEach(() => {
   mockIsNative = true;
   mockIsNativeAndroid = false;
   mockIsFocused = true;
+  mockLazyContainerRenders = true;
   mockRootRoutersLength = 1;
   mockRouteName = ETabMarketRoutes.TabMarket;
   mockWindowControlsOffset = 0;
@@ -456,14 +459,21 @@ it('does not block or prematurely mount watchlist on desktop/iOS, and does not u
   expect(mockUseRefreshWatchListV2OnEvents).not.toHaveBeenCalled();
   desktopScreen.unmount();
 
-  // iOS does not use the Android-only full-page watchlist gate or mount helper.
+  // iOS does not use the Android-only full-page watchlist gate or mount helper,
+  // and keeps focus refresh active during banner loading.
   platformEnv.isDesktop = false;
   mockIsNative = true;
+  mockBannerLoading = true;
   mockSelectedMarketTab = 'watchlist';
+  mockActions.current.refreshWatchListV2.mockClear();
   const iosScreen = render(<MarketHomeV2 />);
+  expect(iosScreen.getByTestId('loading')).toBeTruthy();
+  expect(mockUseMarketWatchListV2MountedAtom).not.toHaveBeenCalled();
+  expect(mockActions.current.refreshWatchListV2).toHaveBeenCalledTimes(1);
+  mockBannerLoading = false;
+  iosScreen.rerender(<MarketHomeV2 />);
   expect(iosScreen.queryByTestId('loading')).toBeNull();
   expect(iosScreen.getByTestId('pager')).toBeTruthy();
-  expect(mockUseMarketWatchListV2MountedAtom).not.toHaveBeenCalled();
   iosScreen.unmount();
 
   mockIsNativeAndroid = true;
@@ -474,6 +484,33 @@ it('does not block or prematurely mount watchlist on desktop/iOS, and does not u
   expect(screen.getByTestId('pager')).toBeTruthy();
 
   mockSelectedMarketTab = 'watchlist';
+  screen.rerender(<MarketHomeV2 />);
+  expect(screen.queryByTestId('loading')).toBeNull();
+  expect(screen.getByTestId('pager')).toBeTruthy();
+});
+
+it('does not latch the Android watchlist gate while LazyPageContainer suppresses children on blurred mount', () => {
+  mockIsNativeAndroid = true;
+  mockBannerLoading = false;
+  mockCategoryLoading = false;
+  mockSelectedMarketTab = 'trending';
+  mockWatchlistStorageReady = false;
+  mockIsFocused = false;
+  mockLazyContainerRenders = false;
+
+  const screen = render(<MarketHomeV2 />);
+  expect(screen.queryByTestId('pager')).toBeNull();
+  expect(screen.queryByTestId('loading')).toBeNull();
+
+  // Navigating from Home directly into Favorites focuses Market for the first time.
+  mockSelectedMarketTab = 'watchlist';
+  mockIsFocused = true;
+  mockLazyContainerRenders = true;
+  screen.rerender(<MarketHomeV2 />);
+  expect(screen.getByTestId('loading')).toBeTruthy();
+  expect(screen.queryByTestId('pager')).toBeNull();
+
+  mockWatchlistStorageReady = true;
   screen.rerender(<MarketHomeV2 />);
   expect(screen.queryByTestId('loading')).toBeNull();
   expect(screen.getByTestId('pager')).toBeTruthy();
