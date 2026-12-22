@@ -3,8 +3,10 @@
 import { act, fireEvent, render } from '@testing-library/react';
 
 import { SEARCH_ITEM_ID } from '@onekeyhq/shared/src/consts/discovery';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { EEnterMethod } from '@onekeyhq/shared/src/logger/scopes/discovery/scenes/dapp';
 import { SearchScene } from '@onekeyhq/shared/src/logger/scopes/universalSearch/scenes/search';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import {
   EUniversalSearchSource,
@@ -25,6 +27,8 @@ const TEST_MNEMONIC =
 const mockHandleWebSite = jest.fn();
 const mockAddIntoRecentSearchList = jest.fn();
 const mockUniversalSearchClick = jest.fn();
+const mockOpenUrlExternal = jest.fn();
+const mockOpenUrlInSystemBrowser = jest.fn(async (_url: string) => true);
 const mockIsWalletSecretSearchInput = jest.fn(
   async (input: string) => input === TEST_MNEMONIC,
 );
@@ -68,6 +72,13 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/universalSearch', () => ({
 
 jest.mock('../../../Discovery/hooks/useWebSiteHandler', () => ({
   useWebSiteHandler: () => mockHandleWebSite,
+}));
+
+jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({
+  openUrlExternal: (url: string) => {
+    mockOpenUrlExternal(url);
+  },
+  openUrlInSystemBrowser: (url: string) => mockOpenUrlInSystemBrowser(url),
 }));
 
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
@@ -325,5 +336,110 @@ describe('UniversalSearchDappItem', () => {
 
     expect(mockIsWalletSecretSearchInput).not.toHaveBeenCalled();
     expect(mockAddIntoRecentSearchList).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('UniversalSearchDappItem web search of 32-byte hex', () => {
+  // secp256k1 private key 1: public, and the shape of a transaction hash.
+  const HEX = `0x${'0'.repeat(63)}1`;
+  const press = async (input: string, allowHex64WebSearch?: boolean) => {
+    const { getByTestId, unmount } = render(
+      <UniversalSearchDappItem
+        item={buildGoogleSearchItem(input)}
+        getSearchInput={() => input}
+        source={EUniversalSearchSource.Unknown}
+        allowHex64WebSearch={allowHex64WebSearch}
+      />,
+    );
+    await act(async () => {
+      fireEvent.click(getByTestId('dapp-result'));
+      await Promise.resolve();
+      await Promise.resolve();
+      jest.runAllTimers();
+    });
+    unmount();
+  };
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+    // The credential check withholds every text of these cases.
+    mockIsWalletSecretSearchInput.mockImplementation(async () => true);
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    mockIsWalletSecretSearchInput.mockImplementation(
+      async (input: string) => input === TEST_MNEMONIC,
+    );
+  });
+
+  it.each([HEX, HEX.slice(2), `0X${'A'.repeat(64)}`])(
+    'opens the web search of %s with the option and keeps nothing',
+    async (text) => {
+      await press(text, true);
+
+      expect(mockHandleWebSite.mock.calls).toEqual([
+        [
+          {
+            dApp: undefined,
+            webSite: {
+              title: 'Google',
+              url: uriUtils.buildGoogleSearchUrl(text),
+            },
+            enterMethod: EEnterMethod.search,
+          },
+        ],
+      ]);
+      expect(mockAddIntoRecentSearchList).not.toHaveBeenCalled();
+      // What the click writes: the row's kind, without the text or the title.
+      expect(getLoggedClick()).toEqual([
+        {
+          source: EUniversalSearchSource.Unknown,
+          type: 'dApps',
+          itemId: SEARCH_ITEM_ID,
+        },
+      ]);
+    },
+  );
+
+  it.each([
+    ['desktop', 'isDesktop', mockOpenUrlExternal],
+    ['mobile', 'isNative', mockOpenUrlInSystemBrowser],
+  ] as const)(
+    'opens it in the system browser on %s, not in the in-app browser',
+    async (_, platform, open) => {
+      const replaced = jest.replaceProperty(platformEnv, platform, true);
+      await press(HEX, true);
+      replaced.restore();
+
+      expect(open.mock.calls).toEqual([[uriUtils.buildGoogleSearchUrl(HEX)]]);
+      expect(mockHandleWebSite).not.toHaveBeenCalled();
+      expect(mockAddIntoRecentSearchList).not.toHaveBeenCalled();
+    },
+  );
+
+  it('ends the error of a failed open on mobile, which holds the address', async () => {
+    const replaced = jest.replaceProperty(platformEnv, 'isNative', true);
+    const opened = Promise.reject(new OneKeyLocalError(`no app for ${HEX}`));
+    const handled = jest.spyOn(opened, 'catch');
+    mockOpenUrlInSystemBrowser.mockReturnValueOnce(opened);
+    await press(HEX, true);
+    replaced.restore();
+
+    expect(handled).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [HEX, undefined],
+    [`${HEX} note`, true],
+    [`key=${HEX}`, true],
+    [TEST_MNEMONIC, true],
+  ])('does nothing for %s with the option %s', async (text, option) => {
+    await press(text, option);
+
+    expect(mockUniversalSearchClick).not.toHaveBeenCalled();
+    expect(mockHandleWebSite).not.toHaveBeenCalled();
+    expect(mockAddIntoRecentSearchList).not.toHaveBeenCalled();
   });
 });

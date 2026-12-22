@@ -66,7 +66,11 @@ import {
   isDetailSearchChainToken,
 } from '@onekeyhq/kit/src/views/Market/utils/marketSearchList';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import { isGoogleSearchItem } from '@onekeyhq/shared/src/consts/discovery';
+import {
+  GOOGLE_LOGO_URL,
+  SEARCH_ITEM_ID,
+  isGoogleSearchItem,
+} from '@onekeyhq/shared/src/consts/discovery';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -81,6 +85,7 @@ import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { isMarketSearchStockListing } from '@onekeyhq/shared/src/utils/marketSearchStock';
 import { isHex64KeyFormat } from '@onekeyhq/shared/src/utils/privateKeyFormatUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
 import type {
@@ -1718,7 +1723,31 @@ export function UniversalSearch({
               address={lookupAddress}
               isLookingUp={isAddressLookupRun}
               onLookUp={handleAddressLookUp}
-            />
+            >
+              {/* The text may be a transaction hash, which the app cannot
+                  look up: the web search row opens it on a press. */}
+              {effectiveDeferredTypes.includes(EUniversalSearchType.Dapp) ? (
+                <UniversalSearchDappItem
+                  item={{
+                    type: EUniversalSearchType.Dapp,
+                    payload: {
+                      dappId: SEARCH_ITEM_ID,
+                      name: `${intl.formatMessage({
+                        id: ETranslations.explore_search_placeholder,
+                      })} "${lookupAddress}"`,
+                      url: uriUtils.buildGoogleSearchUrl(lookupAddress),
+                      logo: GOOGLE_LOGO_URL,
+                      description: '',
+                      networkIds: [],
+                      tags: [],
+                    },
+                  }}
+                  getSearchInput={getSearchInput}
+                  source={source}
+                  allowHex64WebSearch
+                />
+              ) : null}
+            </UniversalSearchAddressLookup>
           ) : (
             noResultsComponent
           );
@@ -1881,6 +1910,8 @@ export function UniversalSearch({
     searchRun,
     effectiveDeferredTypes,
     handleAddressLookUp,
+    getSearchInput,
+    source,
   ]);
 
   return (

@@ -22,6 +22,7 @@ import {
 import type {
   IUniversalSearchAddress,
   IUniversalSearchBatchResult,
+  IUniversalSearchDapp,
   IUniversalSearchPerp,
   IUniversalSearchResultItem,
   IUniversalSearchSettings,
@@ -312,10 +313,28 @@ jest.mock('../components/UniversalSearchAddressLookup', () => ({
     address: string;
     isLookingUp: boolean;
     onLookUp: () => void;
+    // The web search row, shown here by its title and its option.
+    children?: {
+      props: { item: IUniversalSearchDapp; allowHex64WebSearch?: boolean };
+    } | null;
   }) => (
-    <button type="button" disabled={props.isLookingUp} onClick={props.onLookUp}>
-      {`look up ${props.address}`}
-    </button>
+    <>
+      <button
+        type="button"
+        disabled={props.isLookingUp}
+        onClick={props.onLookUp}
+      >
+        {`look up ${props.address}`}
+      </button>
+      {props.children ? (
+        <i
+          data-testid="web-search-row"
+          data-allow={String(props.children.props.allowHex64WebSearch)}
+        >
+          {props.children.props.item.payload.name}
+        </i>
+      ) : null}
+    </>
   ),
   UniversalSearchNotSearchedLine: () => <p>may be a private key</p>,
 }));
@@ -985,6 +1004,27 @@ describe('look up by address', () => {
     },
   );
 
+  it.each([HEX, HEX.slice(2)])(
+    'offers the web search of %s below the lookup row, with its option',
+    async (text) => {
+      await searchFor(text);
+      const webSearch = screen.getByTestId('web-search-row');
+      expect(webSearch.textContent).toBe(
+        `${ETranslations.explore_search_placeholder} "${text}"`,
+      );
+      expect(webSearch.dataset.allow).toBe('true');
+      expect(row()?.compareDocumentPosition(webSearch)).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+    },
+  );
+
+  it('offers no web search when the search leaves dApps out', async () => {
+    await searchFor(HEX, { filterTypes: [EUniversalSearchType.Address] });
+    expect(row()).toBeTruthy();
+    expect(screen.queryByTestId('web-search-row')).toBeNull();
+  });
+
   it('offers no row when an account on the device has the address', async () => {
     mockResults = { [EUniversalSearchType.Address]: { items: [found] } };
     await searchFor(HEX);
@@ -1035,7 +1075,7 @@ describe('look up by address', () => {
     await press();
     await waitFor(() => expect(getResultOrder()).toEqual(['Found']));
     spies.forEach((spy) => spy.mockRestore());
-    expect(written.flat().map(String).join('\n')).not.toContain(HEX.slice(2));
+    expect(JSON.stringify(written)).not.toContain(HEX.slice(2));
   });
 
   it('shows the empty state when a press finds nothing', async () => {

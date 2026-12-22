@@ -9,6 +9,12 @@ import { useUniversalSearchActions } from '@onekeyhq/kit/src/states/jotai/contex
 import { isGoogleSearchItem } from '@onekeyhq/shared/src/consts/discovery';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EEnterMethod } from '@onekeyhq/shared/src/logger/scopes/discovery/scenes/dapp';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import {
+  openUrlExternal,
+  openUrlInSystemBrowser,
+} from '@onekeyhq/shared/src/utils/openUrlUtils';
+import { isHex64KeyFormat } from '@onekeyhq/shared/src/utils/privateKeyFormatUtils';
 import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import type {
   EUniversalSearchSource,
@@ -21,12 +27,26 @@ interface IUniversalSearchDappItemProps {
   item: IUniversalSearchDapp;
   getSearchInput: () => string;
   source: EUniversalSearchSource;
+  // Set only on the web search row that universal search offers for bare
+  // 32-byte hex, which may be a transaction hash: a press opens the web search
+  // for that text outside the app, although it has the format of a private key.
+  allowHex64WebSearch?: boolean;
+}
+
+function openInSystemBrowser(url: string) {
+  if (platformEnv.isNative) {
+    // The error of a failed open holds the address, so it ends here.
+    void openUrlInSystemBrowser(url).catch(() => {});
+    return;
+  }
+  openUrlExternal(url);
 }
 
 export function UniversalSearchDappItem({
   item,
   getSearchInput,
   source,
+  allowHex64WebSearch,
 }: IUniversalSearchDappItemProps) {
   const { name, dappId, logo, isExactUrl } = item.payload;
   const isGoogle = isGoogleSearchItem(dappId);
@@ -90,10 +110,15 @@ export function UniversalSearchDappItem({
     // Read once: the steps below run later, and the field may have changed by
     // then.
     const searchInput = getSearchInput();
+    const isHex64WebSearch =
+      isGoogle &&
+      Boolean(allowHex64WebSearch) &&
+      isHex64KeyFormat(searchInput.trim());
     // The web search row sends this text to the search engine. For a wallet
     // credential the press does nothing: no step below runs.
     if (
       isGoogle &&
+      !isHex64WebSearch &&
       (await backgroundApiProxy.serviceDiscovery.isWalletSecretSearchInput(
         searchInput,
       ))
@@ -110,6 +135,13 @@ export function UniversalSearchDappItem({
       itemTitle: name,
     });
 
+    // Not in the in-app browser, which keeps the address with its tab. Web and
+    // the extension have none: `handleWebSite` opens a browser tab there.
+    if (isHex64WebSearch && (platformEnv.isDesktop || platformEnv.isNative)) {
+      openInSystemBrowser(uriUtils.buildGoogleSearchUrl(searchInput));
+      return;
+    }
+
     setTimeout(() => {
       handleWebSite({
         dApp: isGoogle ? undefined : item.payload,
@@ -125,6 +157,11 @@ export function UniversalSearchDappItem({
         enterMethod: EEnterMethod.search,
       });
     }, 100);
+
+    // Bare 32-byte hex is the format of a private key too: not kept.
+    if (isHex64WebSearch) {
+      return;
+    }
 
     // Add to recent search list
     setTimeout(() => {
@@ -173,6 +210,7 @@ export function UniversalSearchDappItem({
       }
     }, 10);
   }, [
+    allowHex64WebSearch,
     getSearchInput,
     handleWebSite,
     isGoogle,
