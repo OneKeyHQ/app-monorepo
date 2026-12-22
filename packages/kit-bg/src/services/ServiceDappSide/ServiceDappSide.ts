@@ -107,6 +107,18 @@ class ServiceDappSide extends ServiceBase {
 
   disconnectingAccountIds = new Set<string>();
 
+  private readonly disconnectListeners = new Set<(id: string) => void>();
+
+  // Web DApp removes accounts without marking them disconnected in the atom.
+  onAccountDisconnect(accountId: string, onDisconnect: () => void) {
+    const listener = (id: string) => {
+      if (id === accountId) onDisconnect();
+    };
+    this.disconnectListeners.add(listener);
+    if (this.disconnectingAccountIds.has(accountId)) onDisconnect();
+    return () => this.disconnectListeners.delete(listener);
+  }
+
   async markExternalAccountsDisconnected({
     accountIds,
   }: {
@@ -177,6 +189,7 @@ class ServiceDappSide extends ServiceBase {
     }
     this.disconnectingAccountIds.add(resolvedAccountId);
     try {
+      this.disconnectListeners.forEach((notify) => notify(resolvedAccountId));
       // eslint-disable-next-line no-param-reassign
       account =
         account ||

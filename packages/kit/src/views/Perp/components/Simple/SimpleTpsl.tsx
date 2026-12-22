@@ -1,7 +1,7 @@
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
-import { SizableText, XStack, YStack } from '@onekeyhq/components';
+import { Icon, SizableText, XStack, YStack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { formatLocalizedNumberString } from '@onekeyhq/shared/src/utils/numberUtils';
 import { classifyTpSlOrder } from '@onekeyhq/shared/src/utils/perpsTpSlUtils';
@@ -14,6 +14,8 @@ import {
   getSimpleTpslPnl,
   isSimplePositionSizedOrder,
 } from '../../utils/simpleOrderSummary';
+
+import { simplePerpsEditableRowStyle } from './simpleStyles';
 
 import type { IPositionTpslOrders } from '../OrderInfoPanel/utils/positionTpslSnapshot';
 
@@ -78,14 +80,13 @@ export function SimplePositionTpsl({
         return (
           <XStack
             key={kind}
-            testID={order ? undefined : `perps-simple-add-${kind}`}
+            testID={`perps-simple-${order ? 'edit' : 'add'}-${kind}`}
             minHeight={32}
             alignItems="center"
             justifyContent="space-between"
             gap="$3"
             accessibilityRole="button"
-            hoverStyle={{ opacity: 0.8 }}
-            pressStyle={{ opacity: 0.6 }}
+            {...simplePerpsEditableRowStyle}
             onPress={onEdit}
           >
             <SizableText flexShrink={1} size="$bodyMd" color="$textSubdued">
@@ -93,9 +94,16 @@ export function SimplePositionTpsl({
             </SizableText>
             {order ? (
               <YStack flex={1} minWidth={0} alignItems="flex-end" gap="$0.5">
-                <SizableText size="$bodyMdMedium">
-                  {simplePrice(order.triggerPx)}
-                </SizableText>
+                <XStack alignItems="center" gap="$2" maxWidth="100%">
+                  <SizableText
+                    size="$bodyMdMedium"
+                    flexShrink={1}
+                    textAlign="right"
+                  >
+                    {simplePrice(order.triggerPx)}
+                  </SizableText>
+                  <Icon name="PencilOutline" size="$4" color="$iconSubdued" />
+                </XStack>
                 {classifyTpSlOrder(order)?.isMarket === false ? (
                   <SizableText size="$bodySm" color="$textSubdued">
                     {`${intl.formatMessage({ id: ETranslations.perp_trade_limit_pirce })} ${simplePrice(order.limitPx)}`}

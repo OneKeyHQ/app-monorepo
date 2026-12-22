@@ -1,7 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 
-import { useIntl } from 'react-intl';
 import { View } from 'react-native';
 import {
   CollapsiblePagerView,
@@ -20,7 +19,6 @@ import { NativePerpsMarketList } from '@onekeyhq/kit/src/components/NativePerpsM
 import type { IPerpsMarketRowItem } from '@onekeyhq/kit/src/components/NativePerpsMarketList/marketNativeListRows';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import { useSimpleMarketAssetCtxs } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
-import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   getDexIndexByAssetId,
@@ -54,7 +52,6 @@ type IMarketPageProps = {
   category: IMarketCategory;
   isSelected: boolean;
   deferRows: boolean;
-  pendingQuoteText: string;
   swipeRevision?: number;
   onOpen: (coin: string) => void;
   tokenSearchAliases?: ITokenSearchAliases;
@@ -87,7 +84,6 @@ const SimpleMarketPage = memo(function SimpleMarketPage({
   category,
   isSelected,
   deferRows,
-  pendingQuoteText,
   swipeRevision,
   onOpen,
   tokenSearchAliases,
@@ -144,7 +140,7 @@ const SimpleMarketPage = memo(function SimpleMarketPage({
       favorites={favorites}
       tokens={tokens}
       pendingQuoteText={
-        isSelected || (swipeRevision ?? 0) > 0 ? pendingQuoteText : undefined
+        isSelected || (swipeRevision ?? 0) > 0 ? '- -' : undefined
       }
       onMoveFavoriteToTop={
         category.id === 'favorites' ? favorites.moveToTop : undefined
@@ -203,10 +199,6 @@ export function SimpleMarketList({
   refreshing,
   onRefresh,
 }: ISimpleMarketListProps) {
-  const intl = useIntl();
-  const pendingQuoteText = intl.formatMessage({
-    id: ETranslations.tray_loading_title,
-  });
   const pagerRef = useRef<CollapsiblePagerView>(null);
   const [overviewHeight, setOverviewHeight] = useState<number | null>(null);
   const [categoriesHeight, setCategoriesHeight] = useState<number | null>(null);
@@ -385,7 +377,6 @@ export function SimpleMarketList({
             deferRows={
               Math.abs(index - controller.selectedIndex) > builtDistance
             }
-            pendingQuoteText={pendingQuoteText}
             swipeRevision={
               isHomeFocused && Math.abs(index - controller.selectedIndex) === 1
                 ? swipeRevision

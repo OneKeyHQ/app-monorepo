@@ -633,17 +633,19 @@ function PerpSimpleLayoutContent() {
       renderOverview={(preview) => (
         <YStack p="$5" pb="$1" gap="$6">
           <SimpleNetworkAlert />
+          {/* The centered summary already has space above the amount. */}
           <YStack
-            gap="$4"
             px="$5"
-            py="$4"
+            pt="$2"
+            pb="$6"
             {...simplePerpsCardStyle}
             borderRadius="$6"
           >
-            <XStack alignItems="stretch" gap="$4">
+            <XStack alignItems="stretch" gap="$4" mb="$2">
               <YStack flex={1} minWidth={0} gap="$1">
                 <YStack
                   gap="$1"
+                  justifyContent="center"
                   // Reserve both PnL lines before the period selector wraps.
                   minHeight={
                     platformEnv.isNative ? ACCOUNT_SUMMARY_HEIGHT : undefined
@@ -836,12 +838,12 @@ function PerpSimpleLayoutContent() {
               }
             />
             {preview ? (
-              <XStack gap="$3">
+              <XStack gap="$3" mt="$4">
                 <Skeleton flex={1} height={48} radius="round" />
                 <Skeleton flex={1} height={48} radius="round" />
               </XStack>
             ) : (
-              <XStack gap="$3">
+              <XStack gap="$3" mt="$4">
                 <PerpActionButton
                   testID={
                     account.accountAddress
