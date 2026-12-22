@@ -13,7 +13,6 @@ import { NotImplemented } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
-import systemTimeUtils from '@onekeyhq/shared/src/utils/systemTimeUtils';
 import { EMessageTypesTron } from '@onekeyhq/shared/types/message';
 import type {
   IAccountToken,
@@ -325,7 +324,7 @@ class ProviderApiTron extends ProviderApiBase {
     );
   }
 
-  private async _getRefBlockState({
+  private _getRefBlockState({
     networkId,
     transaction,
   }: {
@@ -365,19 +364,7 @@ class ProviderApiTron extends ProviderApiBase {
         timestamp: parseInt(block.timestamp ?? '', 16) * 1000,
       };
     };
-    // How old a node's head is tells how far the node may lag. That is read
-    // against the later of two clocks, as each can run late: the device's
-    // when it is set wrong, the server time estimate when the device slept
-    // since it was taken. Failing to get an estimate is not a failed lookup,
-    // it leaves the head's age unknown.
-    await systemTimeUtils.ensureFreshServerTime().catch(() => false);
-    const serverNow = systemTimeUtils.getEstimatedServerTime();
-    return getTronTxRefBlockState({
-      encodedTx: transaction,
-      getBlock,
-      now:
-        serverNow === undefined ? undefined : Math.max(serverNow, Date.now()),
-    });
+    return getTronTxRefBlockState({ encodedTx: transaction, getBlock });
   }
 
   @permissionRequired()

@@ -20,12 +20,18 @@ const blockId = (chain: string, height: number) =>
   height.toString(16).padStart(16, '0') +
   createHash('sha256').update(`${chain}:${height}`).digest('hex').slice(16);
 
-const builtOn = (chain: string, height: number) => {
+// A transaction built at NOW, valid for `livesMs`: a minute unless told.
+const builtOn = (
+  chain: string,
+  height: number,
+  { livesMs = 60_000 }: { livesMs?: number } = {},
+) => {
   const id = blockId(chain, height);
   return {
     raw_data: {
       ref_block_bytes: id.slice(12, 16),
       ref_block_hash: id.slice(16, 32),
+      expiration: NOW + livesMs,
     },
   };
 };
@@ -47,7 +53,7 @@ function node(chain: string, { head = HEAD, headAgeMs = 1500 } = {}) {
 const stateOn = (
   getBlock: ReturnType<typeof node>,
   encodedTx: { raw_data: Record<string, unknown> },
-) => getTronTxRefBlockState({ encodedTx, getBlock, now: NOW });
+) => getTronTxRefBlockState({ encodedTx, getBlock });
 
 describe('getTronTxRefBlockState', () => {
   it.each([0, 1, 19, 65_535])(
@@ -75,7 +81,7 @@ describe('getTronTxRefBlockState', () => {
     await expect(stateOn(node('mainnet'), tx)).resolves.toBe('own');
   });
 
-  it.each([0, 1, 19, 40_000])(
+  it.each([200, 40_000])(
     'tells a block %s behind the head on another chain from its own',
     async (behind) => {
       await expect(
@@ -84,72 +90,88 @@ describe('getTronTxRefBlockState', () => {
     },
   );
 
-  it.each([
-    ['mainnet', 1],
-    ['mainnet', 1200],
-    ['nile', 1],
-    ['nile', 1200],
-  ])(
-    'cannot tell for a %s block %s ahead of what the node has seen',
-    async (chain, ahead) => {
-      // The node building a transaction can be ahead of the one asked here.
+  it.each([0, 1, 19, 199])(
+    'cannot tell another chain’s block %s behind the head from one of a fork',
+    async (behind) => {
+      // This near its head the node may hold a block its chain ends up
+      // dropping for the referenced one.
       await expect(
-        stateOn(node('mainnet'), builtOn(chain, HEAD + ahead)),
+        stateOn(node('mainnet'), builtOn('the winning fork', HEAD - behind)),
       ).resolves.toBe('unseen');
     },
   );
 
-  it('rules out a reference further ahead than a fresh node can lag', async () => {
-    await expect(
-      stateOn(node('mainnet'), builtOn('nile', HEAD + 1201)),
-    ).resolves.toBe('foreign');
-  });
+  // The next block with the referenced height bytes is `ahead` past the head,
+  // and made `ahead` intervals after it at the earliest. A chain refuses a
+  // transaction whose expiration is not past the time of its head.
+  describe('a block the node may have yet to see', () => {
+    it.each(['mainnet', 'nile'])(
+      'cannot tell while a transaction built on %s may outlive it',
+      async (chain) => {
+        await expect(
+          stateOn(node('mainnet'), builtOn(chain, HEAD + 1)),
+        ).resolves.toBe('unseen');
+        await expect(
+          stateOn(
+            node('mainnet', { headAgeMs: 0 }),
+            builtOn(chain, HEAD + 20, { livesMs: 20 * BLOCK_MS + 1 }),
+          ),
+        ).resolves.toBe('unseen');
+      },
+    );
 
-  it('rules nothing out without a time known to be right', async () => {
-    // How old the head is tells how far the node may lag. The device clock
-    // does not: one that runs late makes a stale head look fresh.
-    const noTime = (encodedTx: { raw_data: Record<string, unknown> }) =>
-      getTronTxRefBlockState({
-        encodedTx,
-        getBlock: node('mainnet'),
-        now: undefined,
+    it('rules it out when the transaction expires by the time it is made', async () => {
+      await expect(
+        stateOn(
+          node('mainnet', { headAgeMs: 0 }),
+          builtOn('nile', HEAD + 20, { livesMs: 20 * BLOCK_MS }),
+        ),
+      ).resolves.toBe('foreign');
+    });
+
+    it('cannot tell for a node hours behind, whatever clock it is read by', async () => {
+      const twoHoursBehind = node('mainnet', {
+        headAgeMs: 2 * 60 * 60 * 1000,
       });
-    await expect(noTime(builtOn('nile', HEAD - 19))).resolves.toBe('unseen');
-    await expect(noTime(builtOn('nile', HEAD + 40_000))).resolves.toBe(
-      'unseen',
-    );
-    // What the node has seen stays certain.
-    await expect(noTime(builtOn('mainnet', HEAD - 19))).resolves.toBe('own');
-  });
+      await expect(
+        stateOn(twoHoursBehind, builtOn('mainnet', HEAD + 2400)),
+      ).resolves.toBe('unseen');
+    });
 
-  it('widens what it cannot tell by how old the node’s head is', async () => {
-    // Ten minutes stale: about 200 blocks the node may be missing.
-    const stale = () => node('mainnet', { headAgeMs: 10 * 60 * 1000 });
-    await expect(
-      stateOn(stale(), builtOn('mainnet', HEAD + 150)),
-    ).resolves.toBe('unseen');
-    await expect(stateOn(stale(), builtOn('nile', HEAD + 1400))).resolves.toBe(
-      'unseen',
-    );
-    await expect(stateOn(stale(), builtOn('nile', HEAD + 1401))).resolves.toBe(
-      'foreign',
-    );
-    // What the node has seen stays certain.
-    await expect(stateOn(stale(), builtOn('mainnet', HEAD - 19))).resolves.toBe(
-      'own',
-    );
-    await expect(stateOn(stale(), builtOn('nile', HEAD - 19))).resolves.toBe(
-      'foreign',
+    it('takes a transaction that lives for a day to outlive a day of blocks', async () => {
+      const livesMs = 24 * 60 * 60 * 1000;
+      await expect(
+        stateOn(node('mainnet'), builtOn('nile', HEAD + 28_800, { livesMs })),
+      ).resolves.toBe('unseen');
+      await expect(
+        stateOn(node('mainnet'), builtOn('nile', HEAD + 28_801, { livesMs })),
+      ).resolves.toBe('foreign');
+    });
+
+    it.each([undefined, null, '1797912714000', Number.NaN, 0.5])(
+      'cannot tell when the transaction expires at %p',
+      async (expiration) => {
+        const expiringAt = (chain: string) => {
+          const tx = builtOn(chain, HEAD - 40_000);
+          return { raw_data: { ...tx.raw_data, expiration } };
+        };
+        await expect(
+          stateOn(node('mainnet'), expiringAt('nile')),
+        ).resolves.toBe('unseen');
+        // What the node has seen stays certain.
+        await expect(
+          stateOn(node('mainnet'), expiringAt('mainnet')),
+        ).resolves.toBe('own');
+      },
     );
   });
 
   it('cannot tell without a head, or a head that says when it was made', async () => {
-    const tx = builtOn('nile', HEAD - 19);
+    const tx = builtOn('nile', HEAD - 40_000);
     await expect(
       getTronTxRefBlockState({
         encodedTx: tx,
         getBlock: async () => undefined,
-        now: NOW,
       }),
     ).resolves.toBe('unseen');
     const undated = node('mainnet');
@@ -160,13 +182,12 @@ describe('getTronTxRefBlockState', () => {
           const block = await undated(height);
           return block && { ...block, timestamp: Number.NaN };
         },
-        now: NOW,
       }),
     ).resolves.toBe('unseen');
   });
 
   describe('a node that has its head but does not show the referenced block', () => {
-    const tx = builtOn('mainnet', HEAD - 19);
+    const tx = builtOn('mainnet', HEAD - 40_000);
     const full = node('mainnet');
     const showing = (
       shown: (
@@ -252,7 +273,6 @@ describe('getTronTxRefBlockState', () => {
       getTronTxRefBlockState({
         encodedTx: builtOn('mainnet', HEAD - 19),
         getBlock: () => Promise.reject(nodeDown),
-        now: NOW,
       }),
     ).rejects.toThrow('node is down');
   });

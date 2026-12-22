@@ -44,19 +44,6 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
     },
   },
 }));
-// The server's clock as the wallet knows it. `now` is undefined when it knows
-// none; `refresh` asks the server for it.
-const mockServerClock = {
-  now: (): number | undefined => Date.now(),
-  refresh: async (): Promise<boolean> => true,
-};
-jest.mock('@onekeyhq/shared/src/utils/systemTimeUtils', () => ({
-  __esModule: true,
-  default: {
-    ensureFreshServerTime: () => mockServerClock.refresh(),
-    getEstimatedServerTime: () => mockServerClock.now(),
-  },
-}));
 jest.mock('./backgroundProviders', () => ({ providerApiLoaders: {} }));
 jest.mock('../states/jotai/atoms', () => ({ perpsActiveAccountAtom: {} }));
 jest.mock('../vaults/factory', () => ({
@@ -226,7 +213,7 @@ describe('Tron signTransaction', () => {
 
   // The wallet's nodes: each network answers for its own chain. A network
   // in `headOnly` has its head and returns no other block. `headAgeMs` is
-  // how long ago, by the device clock, the heads were made.
+  // how long ago the heads were made.
   const nodes =
     ({
       down = [] as string[],
@@ -260,19 +247,18 @@ describe('Tron signTransaction', () => {
   ];
   beforeEach(() => {
     mockRefusalLog.mockClear();
-    mockServerClock.now = () => Date.now();
-    mockServerClock.refresh = async () => true;
   });
 
   // As a node builds it: the transaction names the block it was built on.
   const referencing = (refBlockBytes: string, refBlockHash: string) => {
+    const builtAt = Date.now();
     const transaction = {
       visible: false,
       raw_data: {
         ref_block_bytes: refBlockBytes,
         ref_block_hash: refBlockHash,
-        expiration: 1_795_000_060_000,
-        timestamp: 1_795_000_000_000,
+        expiration: builtAt + 60_000,
+        timestamp: builtAt,
         contract: [
           {
             type: 'TransferContract',
@@ -426,76 +412,56 @@ describe('Tron signTransaction', () => {
     });
   });
 
-  describe('a mainnet node that lags while the device clock runs as late', () => {
-    // Two hours: more than a node with a fresh head is taken to lag by.
+  it('does not clear a mainnet block a node hours behind has yet to see, by a clock as late', async () => {
     const LATE_MS = 2 * 60 * 60 * 1000;
+    const h = setup('tron', fixtures.tron.address, NILE);
+    const tx = builtOn('mainnet', MAINNET_HEAD + 2000);
+    const deviceClock = jest
+      .spyOn(Date, 'now')
+      .mockReturnValue(Date.now() - LATE_MS);
+    try {
+      // The head is as old as the clock is late: by it, the head is fresh.
+      h.sendProxyRequest.mockImplementation(nodes());
+      await h.refusesWith(RESOURCE_UNAVAILABLE, 'tron_signTransaction', tx);
+    } finally {
+      deviceClock.mockRestore();
+    }
+    expect(asked(h)).toEqual([MAINNET, NILE]);
+  });
 
-    it('does not clear a mainnet block the node has yet to see', async () => {
-      // By the device clock the head is fresh. By the server's it is stale.
-      mockServerClock.now = () => Date.now() + LATE_MS;
+  describe('a block near the head of the mainnet node, which may be on a fork', () => {
+    it('does not clear a transaction built on the other fork', async () => {
       const h = setup('tron', fixtures.tron.address, NILE);
       h.sendProxyRequest.mockImplementation(nodes());
       await h.refusesWith(
         RESOURCE_UNAVAILABLE,
         'tron_signTransaction',
-        builtOn('mainnet', MAINNET_HEAD + 2000),
+        builtOn('the winning mainnet fork', MAINNET_HEAD - 1),
       );
       expect(asked(h)).toEqual([MAINNET, NILE]);
     });
-  });
 
-  describe('a server time estimate that runs late, as after the device slept', () => {
-    const LATE_MS = 2 * 60 * 60 * 1000;
-
-    it('does not clear a mainnet block a node as far behind has yet to see', async () => {
-      // The estimate stopped while the device slept: it is where the stale
-      // head is, so by it the head is fresh. The device clock moved on.
-      mockServerClock.now = () => Date.now() - LATE_MS;
-      const h = setup('tron', fixtures.tron.address, NILE);
-      h.sendProxyRequest.mockImplementation(nodes({ headAgeMs: LATE_MS }));
-      await h.refusesWith(
-        RESOURCE_UNAVAILABLE,
-        'tron_signTransaction',
-        builtOn('mainnet', MAINNET_HEAD + 2000),
-      );
-      expect(asked(h)).toEqual([MAINNET, NILE]);
-    });
-  });
-
-  describe('without a server clock to read the head’s age against', () => {
-    it.each([
-      ['knows none', async () => false],
-      [
-        'cannot ask for one',
-        async () => {
-          throw noChain;
-        },
-      ],
-    ])(
-      'leaves a testnet transaction to the connected testnet when the wallet %s',
-      async (_why, refresh) => {
-        mockServerClock.now = () => undefined;
-        mockServerClock.refresh = refresh;
-        const h = setup('tron', fixtures.tron.address, NILE);
-        h.sendProxyRequest.mockImplementation(nodes());
-        await h.confirms(
-          'tron_signTransaction',
-          builtOn('nile', NILE_HEAD - 19),
-        );
-        expect(asked(h)).toEqual([MAINNET, NILE]);
-      },
-    );
-
-    it('still refuses a mainnet transaction', async () => {
-      mockServerClock.now = () => undefined;
-      mockServerClock.refresh = async () => false;
+    it('leaves a testnet transaction to the connected testnet', async () => {
       const h = setup('tron', fixtures.tron.address, NILE);
       h.sendProxyRequest.mockImplementation(nodes());
-      await h.refuses(
+      await h.confirms(
         'tron_signTransaction',
-        builtOn('mainnet', MAINNET_HEAD - 19),
+        builtOn('nile', nileBlockNumberedLike(MAINNET_HEAD - 1)),
       );
+      expect(asked(h)).toEqual([MAINNET, NILE]);
     });
+  });
+
+  it('refuses a transaction that shows another expiration than it is signed with', async () => {
+    // What it expires at decides whether mainnet is ruled out.
+    const h = setup('tron', fixtures.tron.address, NILE);
+    h.sendProxyRequest.mockImplementation(nodes());
+    const tx = builtOn('mainnet', MAINNET_HEAD + 5);
+    await h.refuses('tron_signTransaction', {
+      ...tx,
+      raw_data: { ...tx.raw_data, expiration: 1 },
+    });
+    expect(h.sendProxyRequest).not.toHaveBeenCalled();
   });
 
   describe('a block newer than the mainnet node has seen', () => {

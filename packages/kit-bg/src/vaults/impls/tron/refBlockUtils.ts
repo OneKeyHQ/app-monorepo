@@ -9,17 +9,17 @@ export type ITronBlockRef = {
 // What a chain's node can say of the block a transaction references.
 // - own: the chain has that block, the transaction was built on it.
 // - foreign: the chain has another block in its place, the transaction was not built on it.
-// - unseen: the node cannot tell: the block would be newer than what it has seen,
-//   or it did not show the block that sits in its place.
+// - unseen: the node cannot tell: the block may be one it has yet to see, or one of
+//   another fork, or it did not show the block that sits in its place.
 // - unreadable: the reference is not one any chain accepts.
 export type ITronRefBlockState = 'own' | 'foreign' | 'unseen' | 'unreadable';
 
 // A chain remembers one block per value of the two referenced height bytes.
 const REF_BLOCK_WINDOW = 65_536;
 const BLOCK_INTERVAL_MS = 3000;
-// How far a node with a fresh head is taken to lag behind its chain: an hour of
-// blocks.
-const NODE_LAG_MARGIN_BLOCKS = 1200;
+// How far behind a node's head another block than its own may still win the
+// height: ten minutes of blocks. Irreversible ones trail the head by about twenty.
+const REVERSIBLE_BLOCKS = 200;
 
 const REF_BLOCK_BYTES_PATTERN = /^[0-9a-f]{4}$/i;
 const REF_BLOCK_HASH_PATTERN = /^[0-9a-f]{16}$/i;
@@ -42,20 +42,23 @@ const isBlockAt = (
 export async function getTronTxRefBlockState({
   encodedTx,
   getBlock,
-  now,
 }: {
   // As a DApp sends it: nothing about its shape is taken for granted.
   encodedTx: {
-    raw_data?: { ref_block_bytes?: unknown; ref_block_hash?: unknown } | null;
+    raw_data?: {
+      ref_block_bytes?: unknown;
+      ref_block_hash?: unknown;
+      expiration?: unknown;
+    } | null;
   };
   // The block at `height`, or the head when no height is given.
   getBlock: (height?: number) => Promise<ITronBlockRef | undefined>;
-  // The time, in ms, from a clock known not to run late: with one that does, a
-  // stale head looks fresh. Undefined when there is no such clock.
-  now: number | undefined;
 }): Promise<ITronRefBlockState> {
-  const { ref_block_bytes: refBlockBytes, ref_block_hash: refBlockHash } =
-    encodedTx.raw_data ?? {};
+  const {
+    ref_block_bytes: refBlockBytes,
+    ref_block_hash: refBlockHash,
+    expiration,
+  } = encodedTx.raw_data ?? {};
   if (
     typeof refBlockBytes !== 'string' ||
     typeof refBlockHash !== 'string' ||
@@ -92,25 +95,21 @@ export async function getTronTxRefBlockState({
     return 'own';
   }
 
-  // Another block sits where the referenced one would be. That rules the
-  // chain out unless the referenced block is one the node has yet to see: the
-  // next one with those height bytes, `ahead` blocks past the head. A node is
-  // taken to miss the blocks made since its head, and a margin on top. Without
-  // the time there is no telling how many that is.
-  if (now === undefined) {
+  // Another block sits where the referenced one would be. Near the head that
+  // tells nothing: the node may be on a fork that its chain drops.
+  if (behind < REVERSIBLE_BLOCKS) {
     return 'unseen';
   }
+  // Further back it rules the chain out, unless the referenced block is one
+  // the node has yet to see: the next one with those height bytes, `ahead`
+  // blocks past the head. How far the node lags is not known, but that block
+  // is made `ahead` intervals after the head at the earliest, and a chain
+  // refuses a transaction whose expiration is not past the time of its head.
+  // One that expires by then is never valid there.
   const ahead = REF_BLOCK_WINDOW - behind;
-  const headAgeBlocks = Math.max(
-    0,
-    Math.floor((now - head.timestamp) / BLOCK_INTERVAL_MS),
-  );
-  // A head that does not say when it was made bounds nothing.
-  if (
-    Number.isNaN(headAgeBlocks) ||
-    ahead <= headAgeBlocks + NODE_LAG_MARGIN_BLOCKS
-  ) {
-    return 'unseen';
-  }
-  return 'foreign';
+  const isExpiredByThen =
+    typeof expiration === 'number' &&
+    Number.isSafeInteger(expiration) &&
+    expiration <= head.timestamp + ahead * BLOCK_INTERVAL_MS;
+  return isExpiredByThen ? 'foreign' : 'unseen';
 }
