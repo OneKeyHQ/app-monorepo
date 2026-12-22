@@ -19,6 +19,7 @@ import { preloadEarnPayWithTokenSelect } from '@onekeyhq/kit/src/routes/lazyEarn
 import { isTaskAccountAddress } from '@onekeyhq/kit/src/views/Earn/tasks/taskAccount';
 import { normalizeTaskAccountAddress } from '@onekeyhq/kit/src/views/Earn/tasks/taskAddress';
 import {
+  useCurrencyPersistAtom,
   useSettingsPersistAtom,
   useTokenSelectorFilterPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -807,7 +808,8 @@ export function useLoanPayWith({
 
   // ---------- The picker ----------
 
-  const [{ currencyInfo }] = useSettingsPersistAtom();
+  const [{ currencyInfo, useGasAccountByDefault }] = useSettingsPersistAtom();
+  const [{ currencyMap }] = useCurrencyPersistAtom();
   const [{ swapShowLpTokensOnly }] = useTokenSelectorFilterPersistAtom();
   const isWide = useIsEarnDesktopDesign();
   // The picker opens on the market's network: the wallet's tokens there
@@ -1375,10 +1377,15 @@ export function useLoanPayWith({
           throw new EarnSwapError('cancelled');
         }
         setSwapPhase('confirming');
-        const swapRecovery = createEarnSwapRecovery({ prepared, currencyInfo });
+        let activePrepared = prepared;
+        let waitPromise: ReturnType<typeof waitForEarnSwap> | undefined;
+        const swapRecovery = createEarnSwapRecovery({
+          prepared: activePrepared,
+          currencyInfo,
+        });
         confirmationOwnsReservation = true;
         const sent = await confirmEarnSwap({
-          prepared,
+          prepared: activePrepared,
           reservation,
           fundingKey,
           isCurrent,
@@ -1386,12 +1393,50 @@ export function useLoanPayWith({
           signal,
           navigateToConfirm: navigationToTxConfirm,
           swapRecovery,
+          onPreparedChange: (nextPrepared) => {
+            activePrepared = nextPrepared;
+          },
+          reviewDialog: {
+            intl,
+            currencyInfo,
+            currencyMap,
+            useGasAccountByDefault,
+            rebuildPrepared: async (slippagePercentage) => {
+              const rebuiltPrepared = await prepareEarnSwap({
+                quote: freshQuote,
+                fromToken,
+                toToken,
+                amount: payAmount,
+                account: fromAccount,
+                toAccount,
+                slippageOverride: slippagePercentage,
+              });
+              return {
+                prepared: rebuiltPrepared,
+                swapRecovery: createEarnSwapRecovery({
+                  prepared: rebuiltPrepared,
+                  currencyInfo,
+                }),
+              };
+            },
+          },
           onAccepted: async (acceptedId, accepted) => {
             try {
-              await recordSwap(acceptedId, prepared, accepted);
+              await recordSwap(acceptedId, activePrepared, accepted);
             } catch {
               throw new EarnSwapError('unknown');
             }
+            if (!accepted || !isCurrent() || signal.aborted) return;
+            setSwapPhase('landing');
+            waitPromise = waitForEarnSwap({
+              txId: acceptedId,
+              prepared: activePrepared,
+              toToken,
+              account: fromAccount,
+              toAccount,
+              signal,
+            });
+            void waitPromise.catch(() => undefined);
           },
         });
         if (!sent) {
@@ -1403,14 +1448,15 @@ export function useLoanPayWith({
         if (!isCurrent()) return undefined;
         txId = sent.signedTx.txid;
         setSwapPhase('landing');
-        const { receivedAmount } = await waitForEarnSwap({
-          txId,
-          prepared,
-          toToken,
-          account: fromAccount,
-          toAccount,
-          signal,
-        });
+        const { receivedAmount } = await (waitPromise ??
+          waitForEarnSwap({
+            txId,
+            prepared: activePrepared,
+            toToken,
+            account: fromAccount,
+            toAccount,
+            signal,
+          }));
         if (!receivedAmount) {
           // Landed with no amount to carry on with: its tokens are in the
           // wallet, for the form to take as any balance
@@ -1505,6 +1551,7 @@ export function useLoanPayWith({
       canVerifySwapOutput,
       collateral,
       currencyInfo,
+      currencyMap,
       fromAccount,
       fromToken,
       fundingKey,
@@ -1525,6 +1572,7 @@ export function useLoanPayWith({
       toAccount,
       toToken,
       tokensKey,
+      useGasAccountByDefault,
     ],
   );
 
@@ -1558,6 +1606,12 @@ export function useLoanPayWith({
           navigateToConfirm: navigationToTxConfirm,
           isCurrent: isSendCurrent,
           onBroadcast,
+          reviewDialog: {
+            intl,
+            currencyInfo,
+            currencyMap,
+            useGasAccountByDefault,
+          },
         });
       } catch (error: unknown) {
         if (!isSendCurrent()) return false;
@@ -1573,6 +1627,7 @@ export function useLoanPayWith({
     },
     [
       currencyInfo,
+      currencyMap,
       fromAccount,
       fromToken,
       intl,
@@ -1583,6 +1638,7 @@ export function useLoanPayWith({
       scope,
       toAccount,
       toToken,
+      useGasAccountByDefault,
     ],
   );
 

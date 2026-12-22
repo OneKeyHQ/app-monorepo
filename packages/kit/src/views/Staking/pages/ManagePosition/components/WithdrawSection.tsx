@@ -41,7 +41,6 @@ import {
   useUniversalBorrowRepayWithCollateral,
   useUniversalBorrowWithdraw,
 } from '@onekeyhq/kit/src/views/Borrow/hooks/useUniversalBorrowHooks';
-import { EarnAprSuffixText } from '@onekeyhq/kit/src/views/Earn/components/EarnAprSuffixText';
 import {
   getEarnAnalyticsLayout,
   useIsEarnDesktopDesign,
@@ -251,9 +250,10 @@ export const WithdrawSection = ({
   }, [protocolInfo?.providerDetail.name, providerName]);
   // In a modal or on the withdraw page the card names what the withdrawal
   // takes from: the caller's offer card, else one from the position's own
-  // details (Lido, which the token's offers don't list)
+  // details (Lido, which the token's offers don't list). By its name alone, a
+  // loan's market (D473, P271) as a deposit's protocol (OK-69219): a rate
+  // picks where to deposit, not what to take out
   const networkLogoURI = useNetworkLogoUri({ networkId });
-  const apyText = protocolInfo?.apyDetail?.description?.text;
   const shownOfferSwitch = useMemo(() => {
     if (offerSwitch || !isInModalContext || !protocolInfo) {
       return offerSwitch;
@@ -263,25 +263,18 @@ export const WithdrawSection = ({
         logoURI={protocolInfo.providerDetail.logoURI}
         networkLogoURI={networkLogoURI}
         name={borrowProviderDisplayName}
-        aprElement={
-          // A loan's withdraw names its market alone (D473, P271)
-          apyText && !useBorrowApi ? (
-            <EarnAprSuffixText text={apyText} size="$headingLg" />
-          ) : null
-        }
+        aprElement={null}
         isSwitchEnabled={false}
         showChevron={false}
         onPress={noop}
       />
     );
   }, [
-    apyText,
     borrowProviderDisplayName,
     isInModalContext,
     networkLogoURI,
     offerSwitch,
     protocolInfo,
-    useBorrowApi,
   ]);
 
   const token = useMemo(
