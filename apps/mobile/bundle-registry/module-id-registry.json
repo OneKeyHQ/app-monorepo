@@ -27437,6 +27437,7 @@
     "packages/kit/src/views/Prime/hooks/usePrimeRedemptionSubmit.ts": 13010,
     "packages/kit/src/views/Prime/hooks/usePrimeRequirements.tsx": 4885,
     "packages/kit/src/views/Prime/hooks/usePrimeSubscriptionPackages.ts": 13302,
+    "packages/kit/src/views/Prime/hooks/usePrimeToolNavigation.ts": 24225,
     "packages/kit/src/views/Prime/hooks/usePrimeWebCheckoutPurchase.ts": 21463,
     "packages/kit/src/views/Prime/hooks/usePrimeWebCheckoutRecovery.ts": 5808,
     "packages/kit/src/views/Prime/pages/OneKeyId/ProfileEditPage.tsx": 10315,

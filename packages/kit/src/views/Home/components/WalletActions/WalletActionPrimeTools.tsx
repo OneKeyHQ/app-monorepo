@@ -3,27 +3,19 @@ import { useCallback } from 'react';
 import { useIntl } from 'react-intl';
 
 import { useOneKeyAuth } from '@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth';
-import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import type { IAccountSelectorActiveAccountInfo } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useAccountSelectorLazyAction } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/actionsLazy';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
-import { EModalRoutes } from '@onekeyhq/shared/src/routes';
-import { EModalAddressRiskCheckRoutes } from '@onekeyhq/shared/src/routes/addressRiskCheck';
-import { EModalBulkCopyAddressesRoutes } from '@onekeyhq/shared/src/routes/bulkCopyAddresses';
 import { EPrimeFeatures } from '@onekeyhq/shared/src/routes/prime';
-import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
-import { EPrimeFreeTrialPendingActionType } from '@onekeyhq/shared/types/prime/primeFreeTrialTypes';
 
-import { usePrimeFeatureAccess } from '../../../Prime/hooks/usePrimeFeatureAccess';
+import { usePrimeToolNavigation } from '../../../Prime/hooks/usePrimeToolNavigation';
 
 import { WalletMoreItem } from './WalletMoreItem';
 
-// Prime entries of the wallet More menu besides bulk send. Access goes through
-// the shared Prime gate: free trial when there is quota, else login or the
-// Prime page.
+// Prime entries of the wallet More menu besides bulk send.
 
 type IActiveContext = {
   walletId?: string;
@@ -53,7 +45,6 @@ export function WalletActionBulkCopyAddresses({
   onClose: () => void;
 }) {
   const intl = useIntl();
-  const navigation = useAppNavigation();
   const {
     activeAccount: { network, wallet },
   } = useActiveAccount({ num: 0 });
@@ -61,7 +52,7 @@ export function WalletActionBulkCopyAddresses({
   const hasPrimeAccess = Boolean(
     isPrimeSubscriptionActive && user?.onekeyUserId,
   );
-  const { ensureFeatureAccess } = usePrimeFeatureAccess();
+  const { openBulkCopyAddresses } = usePrimeToolNavigation();
   const isSameActiveContext = useIsSameActiveContext();
 
   const handlePress = useCallback(async () => {
@@ -74,44 +65,22 @@ export function WalletActionBulkCopyAddresses({
         isPrimeActive,
       });
     }
-    const networkId = networkUtils.toNetworkIdFallback({
-      networkId: network?.id,
-      allNetworkFallbackToBtc: true,
-    });
-    if (!networkId) return;
-    const access = await ensureFeatureAccess({
-      featureId: EPrimeFeatures.BulkCopyAddresses,
+    await openBulkCopyAddresses({
+      walletId: wallet?.id,
       networkId: network?.id,
       isContextValid: isSameActiveContext({
         walletId: wallet?.id,
         networkId: network?.id,
       }),
-      extPopup: {
-        mode: 'pendingAction',
-        action: {
-          type: EPrimeFreeTrialPendingActionType.BulkCopyAddresses,
-          walletId: wallet?.id,
-          networkId,
-        },
-      },
-    });
-    if (!access.granted) return;
-    navigation.pushModal(EModalRoutes.BulkCopyAddressesModal, {
-      screen: EModalBulkCopyAddressesRoutes.BulkCopyAddressesModal,
-      params: {
-        walletId: wallet?.id,
-        networkId,
-      },
     });
   }, [
     onClose,
     hasPrimeAccess,
     isPrimeActive,
     network?.id,
-    ensureFeatureAccess,
+    openBulkCopyAddresses,
     isSameActiveContext,
     wallet?.id,
-    navigation,
   ]);
 
   return (
@@ -137,7 +106,6 @@ export function WalletActionAddressRiskCheck({
   onClose: () => void;
 }) {
   const intl = useIntl();
-  const navigation = useAppNavigation();
   const {
     activeAccount: { network, wallet },
   } = useActiveAccount({ num: 0 });
@@ -145,7 +113,7 @@ export function WalletActionAddressRiskCheck({
   const hasPrimeAccess = Boolean(
     isPrimeSubscriptionActive && user?.onekeyUserId,
   );
-  const { ensureFeatureAccess } = usePrimeFeatureAccess();
+  const { openAddressRiskCheck } = usePrimeToolNavigation();
   const isSameActiveContext = useIsSameActiveContext();
 
   const handlePress = useCallback(async () => {
@@ -158,36 +126,21 @@ export function WalletActionAddressRiskCheck({
         isPrimeActive,
       });
     }
-    const access = await ensureFeatureAccess({
-      featureId: EPrimeFeatures.AddressRiskCheck,
+    await openAddressRiskCheck({
       networkId: network?.id,
-      loginOnly: true,
       isContextValid: isSameActiveContext({
         walletId: wallet?.id,
         networkId: network?.id,
       }),
-      extPopup: {
-        mode: 'pendingAction',
-        action: {
-          type: EPrimeFreeTrialPendingActionType.AddressRiskCheck,
-          networkId: network?.id,
-        },
-      },
-    });
-    if (!access.granted) return;
-    navigation.pushModal(EModalRoutes.AddressRiskCheckModal, {
-      screen: EModalAddressRiskCheckRoutes.AddressRiskCheckInput,
-      params: { networkId: network?.id },
     });
   }, [
     onClose,
     hasPrimeAccess,
     isPrimeActive,
     network?.id,
-    ensureFeatureAccess,
+    openAddressRiskCheck,
     isSameActiveContext,
     wallet?.id,
-    navigation,
   ]);
 
   return (
