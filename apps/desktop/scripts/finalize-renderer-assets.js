@@ -10,6 +10,48 @@ const appBuildDir = path.join(root, 'app', 'build');
 const publicStaticDir = path.join(root, 'public', 'static');
 const appBuildStaticDir = path.join(appBuildDir, 'static');
 
+const EXCLUDED_STATIC_RELATIVE_PATHS = new Set([
+  'preload-webview-test.js',
+  'js-sdk/onekey-js-sdk.js',
+  'js-sdk/onekey-js-sdk.js.map',
+  'js-sdk/onekey-js-sdk.min.js',
+  'js-sdk/onekey-js-sdk.min.js.map',
+]);
+
+function isExcludedDesktopStaticAsset(relativeStaticPath) {
+  if (!relativeStaticPath) {
+    return false;
+  }
+  const normalized = relativeStaticPath
+    .replaceAll('\\', '/')
+    .replace(/^\/+/, '');
+  if (!normalized) {
+    return false;
+  }
+  if (path.posix.basename(normalized) === '.DS_Store') {
+    return true;
+  }
+  return EXCLUDED_STATIC_RELATIVE_PATHS.has(normalized);
+}
+
+async function copyDesktopStaticAssets({
+  srcStaticDir = publicStaticDir,
+  destStaticDir = appBuildStaticDir,
+} = {}) {
+  if (!(await fs.pathExists(srcStaticDir))) {
+    console.log(`Info: No ${srcStaticDir} found to copy.`);
+    return false;
+  }
+  console.log(`Copying ${srcStaticDir} to ${destStaticDir}...`);
+  await fs.copy(srcStaticDir, destStaticDir, {
+    filter: (srcPath) => {
+      const relative = path.relative(srcStaticDir, srcPath);
+      return !isExcludedDesktopStaticAsset(relative);
+    },
+  });
+  return true;
+}
+
 async function postBuild() {
   try {
     // The old script did `mv ./web-build ./app/build`.
@@ -27,13 +69,7 @@ async function postBuild() {
       process.exit(1);
     }
 
-    // The old script did `rsync -a public/static/ app/build/static`.
-    if (await fs.pathExists(publicStaticDir)) {
-      console.log(`Copying ${publicStaticDir} to ${appBuildStaticDir}...`);
-      await fs.copy(publicStaticDir, appBuildStaticDir);
-    } else {
-      console.log(`Info: No ${publicStaticDir} found to copy.`);
-    }
+    await copyDesktopStaticAssets();
 
     stripProductionArtifacts(appBuildDir, 'Desktop packaged renderer assets');
 
@@ -44,4 +80,12 @@ async function postBuild() {
   }
 }
 
-postBuild();
+if (require.main === module) {
+  void postBuild();
+}
+
+module.exports = {
+  copyDesktopStaticAssets,
+  isExcludedDesktopStaticAsset,
+  postBuild,
+};
