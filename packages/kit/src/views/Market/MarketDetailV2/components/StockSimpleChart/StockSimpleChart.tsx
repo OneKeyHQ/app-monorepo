@@ -538,6 +538,7 @@ export function StockSimpleChartContent({
     priceMode: requestPriceMode,
     range: displayedRange,
     session: displayedSession,
+    sessionsSupported: displayedSessionsSupported,
   });
   // Yesterday's run: a later session before it has begun today, or the run
   // still on screen right after the open until the chart refreshes.
@@ -574,6 +575,7 @@ export function StockSimpleChartContent({
     points: displayedChartState.data,
     priceMode: requestPriceMode,
     priceUpdatedAt: stockDetail?.priceUpdatedAt,
+    range: displayedRange,
     session: displayedSession,
   });
   // The quote can trail the newest bucket by a minute or two, which holds the

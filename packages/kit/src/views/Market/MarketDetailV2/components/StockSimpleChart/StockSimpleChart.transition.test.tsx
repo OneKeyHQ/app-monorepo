@@ -202,15 +202,72 @@ it.each(['1D', '1W', '1M'] as const)(
 );
 
 it.each([
+  // Hong Kong trades while the US session it reports is overnight.
+  ['1Y', '2026-12-22T02:46:31Z', true],
+  ['5Y', '2026-12-22T02:46:31Z', true],
+  ['1Y', '2026-12-22T08:30:00Z', false],
+] as const)(
+  'pulses a Hong Kong Share %s line at %s by its own close: %s',
+  (range, now, pulseLastPoint) => {
+    const data: IMarketTokenChart = [
+      [Date.parse('2026-12-21T08:00:00Z') / 1000, 44.61],
+      [Date.parse('2026-12-22T08:00:00Z') / 1000, 44.89],
+    ];
+    const props = {
+      ...base,
+      isNative: false,
+      networkId: '',
+      tokenAddress: '',
+      priceMode: 'share' as const,
+      stockId: 'TCENT',
+      range,
+      stockDetail: {
+        price: '44.89',
+        priceUpdatedAt: '2026-12-22T02:43:00Z',
+        marketStatus: { isOpen: true, session: 'OVERNIGHT' },
+        tags: ['HK'],
+      } as IMarketStockPublicDetail,
+    };
+    mockPromiseResult.mockReturnValue({
+      result: {
+        data,
+        range,
+        scopeKey: buildStockSimpleChartScopeKey({
+          ...props,
+          sessionsSupported: false,
+        }),
+        assetKey: buildStockSimpleChartAssetKey(props),
+        status: 'success',
+      },
+      isLoading: false,
+      run: jest.fn(),
+    });
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.parse(now));
+    try {
+      render(<StockSimpleChartContent {...props} />);
+      expect(mockChart.mock.calls.at(-1)?.[0]).toMatchObject({
+        data,
+        pulseLastPoint,
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+
+it.each([
   // The quote is stamped minutes behind the newest bucket.
   ['1D', 'REGULAR', '2026-12-21T19:04:00Z', '2026-12-21T19:06:11Z', true],
   // Overnight the quote stays at the regular close.
   ['1D', 'OVERNIGHT', '2026-12-22T02:42:00Z', '2026-12-22T02:45:03Z', true],
   ['1Y', 'REGULAR', '2026-12-21T21:00:00Z', '2026-12-21T19:06:11Z', true],
+  // After the close the quote is the daily bucket's own price, not a live one.
+  ['1Y', 'POST_MARKET', '2026-12-21T21:00:00Z', '2026-12-21T22:00:00Z', false],
+  ['5Y', 'OVERNIGHT', '2026-12-21T21:00:00Z', '2026-12-22T02:45:03Z', false],
   // A closed market never pulses, however recent its last bucket.
   ['1D', 'CLOSED', '2026-12-22T00:59:00Z', '2026-12-22T01:01:00Z', false],
 ] as const)(
-  'pulses a running Share %s line in %s without moving it to an older quote',
+  'pulses a Share %s line in %s only while it runs, keeping its last candle',
   (range, session, tail, now, pulseLastPoint) => {
     const data: IMarketTokenChart = [
       [Date.parse('2026-12-20T21:00:00Z') / 1000, 141.2],

@@ -463,6 +463,9 @@ const STOCK_SHARE_CHART_LIVE_TAIL_SECONDS: Record<
   All: 0,
 };
 
+const STOCK_SHARE_CHART_DAILY_RANGES: ReadonlySet<IStockSimpleChartRange> =
+  new Set(['1Y', '5Y', 'All']);
+
 /**
  * Whether a share range without a session is still gaining points. The quote's
  * timestamp cannot tell: it moves in steps of minutes during the day and stays
@@ -475,6 +478,7 @@ export function isStockSimpleChartRangeLive({
   priceMode,
   range,
   session,
+  sessionsSupported,
 }: {
   // The raw backend enum on the quote's market status, e.g. `PRE_MARKET`.
   marketSession?: string;
@@ -483,12 +487,15 @@ export function isStockSimpleChartRangeLive({
   priceMode: 'share' | 'token';
   range: IStockSimpleChartRange;
   session?: IStockSimpleChartSession;
+  // Listings elsewhere still report the US session, which says nothing about
+  // their own market.
+  sessionsSupported: boolean;
 }): boolean {
   if (priceMode !== 'share' || session) {
     return false;
   }
   // Only 1D carries overnight buckets; the other ranges stop at post-market.
-  if (marketSession === 'OVERNIGHT' && range !== '1D') {
+  if (sessionsSupported && marketSession === 'OVERNIGHT' && range !== '1D') {
     return false;
   }
   const lastTimestamp = points.at(-1)?.[0];
@@ -893,6 +900,7 @@ export function shouldMergeStockSimpleChartLivePrice({
   points,
   priceMode,
   priceUpdatedAt,
+  range,
   session,
 }: {
   // Whether the series is today's run of the session rather than an earlier
@@ -903,6 +911,7 @@ export function shouldMergeStockSimpleChartLivePrice({
   points: IMarketTokenChart;
   priceMode: 'share' | 'token';
   priceUpdatedAt?: string;
+  range: IStockSimpleChartRange;
   session?: IStockSimpleChartSession;
 }): boolean {
   if (priceMode === 'token') {
@@ -921,10 +930,15 @@ export function shouldMergeStockSimpleChartLivePrice({
     return false;
   }
   const lastTimestamp = points.at(-1)?.[0];
-  return (
-    lastTimestamp !== undefined &&
-    Date.parse(priceUpdatedAt ?? '') / 1000 >= lastTimestamp
-  );
+  if (lastTimestamp === undefined) {
+    return false;
+  }
+  const quotedAt = Date.parse(priceUpdatedAt ?? '') / 1000;
+  // A daily bucket is stamped with its close, so a quote from that moment is
+  // the bucket's own price: pinning it would draw the close as a live one.
+  return STOCK_SHARE_CHART_DAILY_RANGES.has(range)
+    ? quotedAt > lastTimestamp
+    : quotedAt >= lastTimestamp;
 }
 
 function shouldDropLiveMergeTailPoint({

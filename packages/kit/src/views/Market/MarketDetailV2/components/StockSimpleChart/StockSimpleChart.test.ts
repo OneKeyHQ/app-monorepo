@@ -1384,6 +1384,7 @@ describe('isStockSimpleChartRangeLive', () => {
           points: [[Date.parse(tail) / 1000, 141]],
           priceMode: 'share',
           range,
+          sessionsSupported: true,
         }),
       ).toBe(expected);
     },
@@ -1395,6 +1396,7 @@ describe('isStockSimpleChartRangeLive', () => {
       points: [[1_800_000_000, 141]] as [number, number][],
       priceMode: 'share' as const,
       range: '1D' as const,
+      sessionsSupported: true,
     };
     expect(isStockSimpleChartRangeLive(live)).toBe(true);
     expect(isStockSimpleChartRangeLive({ ...live, session: 'regular' })).toBe(
@@ -1506,9 +1508,31 @@ describe('shouldMergeStockSimpleChartLivePrice', () => {
     (priceUpdatedAt, expected) => {
       expect(
         shouldMergeStockSimpleChartLivePrice({
+          range: '1D',
           points,
           priceMode: 'share',
           priceUpdatedAt,
+        }),
+      ).toBe(expected);
+    },
+  );
+
+  it.each([
+    // After the close the quote is the daily bucket's own price.
+    ['1Y', '2026-12-21T21:00:00.000Z', false],
+    ['5Y', '2026-12-21T21:00:00.000Z', false],
+    // A new trade, e.g. in the next pre-market, moves past it.
+    ['1Y', '2026-12-22T09:05:00.000Z', true],
+    ['5Y', '2026-12-22T09:05:00.000Z', true],
+  ] as const)(
+    'merges a Share quote into the daily %s line only past its close (%s)',
+    (range, priceUpdatedAt, expected) => {
+      expect(
+        shouldMergeStockSimpleChartLivePrice({
+          points: [[Date.parse('2026-12-21T21:00:00Z') / 1000, 141.44]],
+          priceMode: 'share',
+          priceUpdatedAt,
+          range,
         }),
       ).toBe(expected);
     },
@@ -1530,6 +1554,7 @@ describe('shouldMergeStockSimpleChartLivePrice', () => {
     (session, marketSession, expected) => {
       expect(
         shouldMergeStockSimpleChartLivePrice({
+          range: '1D',
           marketSession,
           points,
           priceMode: 'share',
@@ -1543,6 +1568,7 @@ describe('shouldMergeStockSimpleChartLivePrice', () => {
   it('keeps Token live merging independent of the share quote timestamp', () => {
     expect(
       shouldMergeStockSimpleChartLivePrice({
+        range: '1D',
         points,
         priceMode: 'token',
         priceUpdatedAt: '2026-11-11T21:00:00Z',
