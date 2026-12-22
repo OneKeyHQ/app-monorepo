@@ -21,6 +21,7 @@ import type {
   IEarnDesktopHoldRow,
   IEarnDesktopTokenOffer,
 } from './earnDesktopHome.utils';
+import type { IEarnDesktopSortState } from './EarnDesktopSortLabel';
 import type { IEarnDesktopAccountMarket } from './useEarnDesktopHomeData';
 
 export type ICatalogNetworks = Map<string, { name: string; logoURI: string }>;
@@ -106,6 +107,70 @@ export function isCatalogEntryAvailable(offer: IEarnCatalogOffer) {
   return Boolean(
     offer.actionType &&
     offer.actions.includes(offer.kind === 'protocol' ? 'deposit' : 'supply'),
+  );
+}
+
+/**
+ * An option closed to deposits whose positions are still taken out (Lido,
+ * Babylon). The catalog says so in the offer's actions, the protocols list in
+ * its group. A catalog offer closed for another reason (paused, a region) is
+ * put in that group too (asDesktopOffer), so for those the group says nothing
+ * (OK-69151)
+ */
+export function isWithdrawOnlyOffer(offer: {
+  item: { provider: Pick<IStakeProtocolListItem['provider'], 'group'> };
+  catalogOffer?: Pick<IEarnCatalogOffer, 'actions'>;
+}) {
+  return offer.catalogOffer
+    ? offer.catalogOffer.actions.includes('withdrawOnly')
+    : offer.item.provider.group === EStakeProtocolGroupEnum.WithdrawOnly;
+}
+
+/**
+ * What an offer's rate cell says in place of its rate: Redeemable, or
+ * Withdrawal only for one closed to deposits (OK-69151)
+ */
+export function getOfferRateLabel(
+  offer: IEarnDesktopTokenOffer,
+): 'redeem' | 'withdrawOnly' | undefined {
+  if (offer.kind !== 'protocol') {
+    return undefined;
+  }
+  if (offer.item.aprInfo?.button?.type === 'redeem') {
+    return 'redeem';
+  }
+  return isWithdrawOnlyOffer(offer) ? 'withdrawOnly' : undefined;
+}
+
+/**
+ * A token's offers in the order its picked header asks for. By rate, an offer
+ * that says something in place of its rate comes after the rates shown,
+ * either way
+ */
+export function sortTokenOffers(
+  offers: IEarnDesktopTokenOffer[],
+  { key, direction }: IEarnDesktopSortState<'apr' | 'tvl'>,
+  isCatalog: boolean,
+) {
+  const hidesRate = (offer: IEarnDesktopTokenOffer) =>
+    key === 'apr' && getOfferRateLabel(offer) !== undefined;
+  if (isCatalog) {
+    const value = (offer: IEarnDesktopTokenOffer) => {
+      if (hidesRate(offer)) {
+        return undefined;
+      }
+      return key === 'apr'
+        ? catalogRateValue(offer.catalogOffer?.rate)
+        : offer.catalogOffer?.tvlFiatValue;
+    };
+    return offers.toSorted((a, b) =>
+      compareCatalogValues(value(a), value(b), direction === 'desc'),
+    );
+  }
+  const sign = direction === 'desc' ? -1 : 1;
+  return offers.toSorted(
+    (a, b) =>
+      Number(hidesRate(a)) - Number(hidesRate(b)) || sign * (a[key] - b[key]),
   );
 }
 

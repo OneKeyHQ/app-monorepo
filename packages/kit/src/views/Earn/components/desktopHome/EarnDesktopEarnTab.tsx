@@ -84,12 +84,13 @@ import {
 } from '../phoneHome/earnHomeRequestStore';
 
 import {
-  catalogRateValue,
   compareCatalogValues,
   getCatalogDepositRoute,
   getCatalogDeposits,
   getCatalogMaturity,
+  getOfferRateLabel,
   isCatalogEntryAvailable,
+  sortTokenOffers,
 } from './desktopCatalog';
 import { EarnAccountMarketsError } from './EarnAccountMarketsError';
 import { ANIMATE_ONLY_BG_COLOR } from './earnDesktopColorEase';
@@ -151,6 +152,11 @@ type ITokenCategory = IEarnDesktopTokenCategory;
 export type IEarnDesktopCategoryRequest = {
   category: IEarnDesktopTokenCategory;
   at: number;
+  /**
+   * The Earn window's Compare all, back on the list its window opened over:
+   * a row open in the category, on screen, stays open where it is
+   */
+  keepsPlace?: boolean;
 };
 
 // The header, the token rows and the offers under an open row share one
@@ -209,6 +215,7 @@ const NETWORK_TRIGGER_PROPS = {
 const PINNED_HEADER_PROPS = platformEnv.isNative
   ? undefined
   : ({ position: 'sticky', top: 0, zIndex: 1, bg: '$bgApp' } as const);
+const EARN_HEADER_TEST_ID = 'earn-desktop-earn-header';
 
 function TableRate({
   asset,
@@ -793,25 +800,10 @@ function TokenOffers({
   const [offerSort, setOfferSort] = useState<IEarnDesktopSortState<IOfferSort>>(
     { key: 'apr', direction: 'desc' },
   );
-  const sortedOffers = useMemo(() => {
-    if (row.catalog) {
-      const value = (offer: IEarnDesktopTokenOffer) =>
-        offerSort.key === 'apr'
-          ? catalogRateValue(offer.catalogOffer?.rate)
-          : offer.catalogOffer?.tvlFiatValue;
-      return offers.toSorted((a, b) =>
-        compareCatalogValues(
-          value(a),
-          value(b),
-          offerSort.direction === 'desc',
-        ),
-      );
-    }
-    const sign = offerSort.direction === 'desc' ? -1 : 1;
-    return offers.toSorted(
-      (a, b) => sign * (a[offerSort.key] - b[offerSort.key]),
-    );
-  }, [row.catalog, offerSort, offers]);
+  const sortedOffers = useMemo(
+    () => sortTokenOffers(offers, offerSort, Boolean(row.catalog)),
+    [row.catalog, offerSort, offers],
+  );
   const handleOfferSort = useCallback((key: IOfferSort) => {
     setOfferSort((current) =>
       current.key === key
@@ -1209,7 +1201,42 @@ function TokenOffers({
             ? getEarnProviderDisplayName(item.provider.name)
             : (normalizeToEarnProvider(item.provider.name) ??
               item.provider.name);
-          const isRedeem = item.aprInfo?.button?.type === 'redeem';
+          const rateLabel = getOfferRateLabel(offer);
+          // A rate for an option that takes deposits; one closed to them,
+          // its positions still taken out, says so in its place, as a
+          // redeemable one does (OK-69151)
+          let rateCell = (
+            <TableRate
+              missing={Boolean(
+                offer.catalogOffer &&
+                !offer.catalogOffer.rate &&
+                !offer.catalogOffer.aprInfo,
+              )}
+              asset={{
+                aprWithoutFee: item.provider.aprWithoutFee ?? '',
+                aprInfo: item.aprInfo,
+                rewardUnit: item.provider.rewardUnit,
+              }}
+            />
+          );
+          if (rateLabel === 'redeem') {
+            rateCell = (
+              <SizableText size="$bodyLgMedium" color="$textInfo">
+                {item.aprInfo?.button?.text?.text ||
+                  intl.formatMessage({ id: ETranslations.defi_redeemable })}
+              </SizableText>
+            );
+          } else if (rateLabel === 'withdrawOnly') {
+            rateCell = (
+              <SizableText
+                size="$bodyLgMedium"
+                color="$textSubdued"
+                testID={`earn-desktop-offer-withdraw-only-${offer.key}`}
+              >
+                {intl.formatMessage({ id: ETranslations.earn_withdrawal_only })}
+              </SizableText>
+            );
+          }
           // The vault under the protocol, as the Protocols page names it; a
           // fixed-rate offer, titled by its maturity, says how long is left
           // (its protocol is the logo)
@@ -1283,25 +1310,7 @@ function TokenOffers({
                 )}
               </Stack>
               <Stack {...COLUMNS.apr}>
-                {isRedeem ? (
-                  <SizableText size="$bodyLgMedium" color="$textInfo">
-                    {item.aprInfo?.button?.text?.text ||
-                      intl.formatMessage({ id: ETranslations.defi_redeemable })}
-                  </SizableText>
-                ) : (
-                  <TableRate
-                    missing={Boolean(
-                      offer.catalogOffer &&
-                      !offer.catalogOffer.rate &&
-                      !offer.catalogOffer.aprInfo,
-                    )}
-                    asset={{
-                      aprWithoutFee: item.provider.aprWithoutFee ?? '',
-                      aprInfo: item.aprInfo,
-                      rewardUnit: item.provider.rewardUnit,
-                    }}
-                  />
-                )}
+                {rateCell}
                 {!isWide && deposited > 0 ? (
                   <DepositedLine value={deposited} />
                 ) : null}
@@ -1712,6 +1721,39 @@ function BasicTokenRow({
 
 const TokenRow = memo(BasicTokenRow);
 
+// An element on the page by its testID. Web and desktop only: the page is
+// the document
+function findElementByTestId(testId: string): HTMLElement | undefined {
+  return (
+    globalThis.document?.querySelector<HTMLElement>(
+      `[data-testid="${globalThis.CSS?.escape?.(testId) ?? testId}"]`,
+    ) ?? undefined
+  );
+}
+
+// A token's row on the page, by its key
+function findTokenRowElement(key: string) {
+  return findElementByTestId(`earn-desktop-row-${key}`);
+}
+
+// Whether any of an element shows in the list: inside the window and every
+// box that clips it (on web, the page's own scroller), below the header the
+// rows pass under once it is pinned
+function isElementOnScreen(element: HTMLElement) {
+  const rect = element.getBoundingClientRect();
+  const header = findElementByTestId(EARN_HEADER_TEST_ID);
+  let top = Math.max(0, header?.getBoundingClientRect().bottom ?? 0);
+  let bottom = globalThis.innerHeight;
+  for (let node = element.parentElement; node; node = node.parentElement) {
+    if (getComputedStyle(node).overflowY !== 'visible') {
+      const box = node.getBoundingClientRect();
+      top = Math.max(top, box.top);
+      bottom = Math.min(bottom, box.bottom);
+    }
+  }
+  return rect.height > 0 && rect.bottom > top && rect.top < bottom;
+}
+
 function BasicEarnDesktopEarnTab({
   refreshGeneration,
   catalogRows,
@@ -1730,6 +1772,7 @@ function BasicEarnDesktopEarnTab({
   isWalletKnown,
   openRequest,
   categoryRequest,
+  onShowList,
 }: {
   refreshGeneration?: number;
   catalogRows?: IDesktopCatalogRow[];
@@ -1751,6 +1794,8 @@ function BasicEarnDesktopEarnTab({
   isWalletKnown: boolean;
   openRequest?: IEarnDesktopOpenRequest;
   categoryRequest?: IEarnDesktopCategoryRequest;
+  /** Brings the list into view, for a request that keeps no row in place */
+  onShowList?: () => void;
 }) {
   const intl = useIntl();
   const media = useMedia();
@@ -1932,17 +1977,21 @@ function BasicEarnDesktopEarnTab({
   }, [allRows, classOfRow]);
   // Fixed-rate tokens have a category of their own, so the kinds keep to
   // the flexible ones, as on the Tokens page
-  const categoryRows = useMemo(() => {
-    if (category === 'all') {
-      return allRows;
-    }
-    if (category === 'fixedIncome') {
-      return allRows.filter((row) => row.isFixedRate);
-    }
-    return allRows.filter(
-      (row) => !row.isFixedRate && classOfRow(row) === category,
-    );
-  }, [allRows, category, classOfRow]);
+  const isRowOfCategory = useCallback(
+    (row: IEarnTableRow, of: ITokenCategory) => {
+      if (of === 'all') return true;
+      if (of === 'fixedIncome') return row.isFixedRate;
+      return !row.isFixedRate && classOfRow(row) === of;
+    },
+    [classOfRow],
+  );
+  const categoryRows = useMemo(
+    () =>
+      category === 'all'
+        ? allRows
+        : allRows.filter((row) => isRowOfCategory(row, category)),
+    [allRows, category, isRowOfCategory],
+  );
 
   const { availableNetworkIds, networkAssetCounts } = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -2131,18 +2180,18 @@ function BasicEarnDesktopEarnTab({
     // Web and desktop only: the page scrolls as the document
     clearTimeout(openScrollTimerRef.current);
     openScrollTimerRef.current = setTimeout(() => {
-      const testId = `earn-desktop-row-${row.key}`;
-      globalThis.document
-        ?.querySelector(
-          `[data-testid="${globalThis.CSS?.escape?.(testId) ?? testId}"]`,
-        )
-        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      findTokenRowElement(row.key)?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
     }, 50);
   }, [allRows, openRequest]);
   useEffect(() => () => clearTimeout(openScrollTimerRef.current), []);
 
   // A card's title asks for its category: every token of it, the other
-  // filters let go
+  // filters let go. Compare all comes back to the list its window opened
+  // over: the row open in the category stays open, where it is on screen,
+  // as the rows around it change. Without one the list shows (OK-69081)
   const handledCategoryAtRef = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (
@@ -2152,11 +2201,35 @@ function BasicEarnDesktopEarnTab({
       return;
     }
     handledCategoryAtRef.current = categoryRequest.at;
+    const openRow =
+      categoryRequest.keepsPlace && openKey
+        ? allRows.find((row) => row.key === openKey)
+        : undefined;
+    const openRowElement =
+      openRow && isRowOfCategory(openRow, categoryRequest.category)
+        ? findTokenRowElement(openRow.key)
+        : undefined;
+    const keepsOpenRow = Boolean(
+      openRowElement && isElementOnScreen(openRowElement),
+    );
+    if (keepsOpenRow) {
+      pinScroll(openRowElement);
+    }
     setCategory(categoryRequest.category);
     setSearchText('');
     setSelectedNetworkIds([]);
-    setOpenKey(undefined);
-  }, [categoryRequest]);
+    if (!keepsOpenRow) {
+      setOpenKey(undefined);
+      if (categoryRequest.keepsPlace) onShowList?.();
+    }
+  }, [
+    allRows,
+    categoryRequest,
+    isRowOfCategory,
+    onShowList,
+    openKey,
+    pinScroll,
+  ]);
 
   const isFiltered = Boolean(
     searchText.trim() || selectedNetworkIds.length || category !== 'all',
@@ -2275,10 +2348,7 @@ function BasicEarnDesktopEarnTab({
         <WalletColumnContext.Provider value={showWalletColumn}>
           <WalletBalancesKnownContext.Provider value={isWalletKnown}>
             <YStack mx="$-5">
-              <YStack
-                testID="earn-desktop-earn-header"
-                {...PINNED_HEADER_PROPS}
-              >
+              <YStack testID={EARN_HEADER_TEST_ID} {...PINNED_HEADER_PROPS}>
                 <ListItem gap={ROW_GAP} minHeight="$8">
                   {/* No label over the tokens: their symbols name them (D100) */}
                   <Stack {...COLUMNS.asset} />
