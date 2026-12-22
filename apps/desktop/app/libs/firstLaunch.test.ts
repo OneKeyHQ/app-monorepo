@@ -4,6 +4,8 @@ import path from 'node:path';
 
 import { app } from 'electron';
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+
 import {
   DESKTOP_FIRST_LAUNCH_DIR,
   DESKTOP_FIRST_LAUNCH_FILE,
@@ -56,6 +58,16 @@ describe('Desktop firstLaunch', () => {
     expect(evaluateDesktopFirstLaunch({ userDataDir })).toBe(false);
   });
 
+  it('returns false for existing installs with OneKey.json or IndexedDB and writes the marker', () => {
+    for (const marker of ['OneKey.json', 'IndexedDB']) {
+      const userDataDir = createTempDir();
+      fs.writeFileSync(path.join(userDataDir, marker), '');
+
+      expect(evaluateDesktopFirstLaunch({ userDataDir })).toBe(false);
+      expect(fs.existsSync(markerPathFor(userDataDir))).toBe(true);
+    }
+  });
+
   it('creates missing userData directories on fresh install / clean reinstall', () => {
     const parent = createTempDir();
     const userDataDir = path.join(parent, 'brand-new-userdata');
@@ -76,13 +88,23 @@ describe('Desktop firstLaunch', () => {
     expect(fs.existsSync(markerPathFor(userDataDir))).toBe(false);
   });
 
-  it('fails closed when atomic marker creation fails', () => {
+  it('fails closed without throwing on fs errors or app.getPath errors', () => {
     const userDataDir = createTempDir();
-    jest.spyOn(fs, 'writeFileSync').mockImplementationOnce(() => {
-      throw Object.assign(new Error('EEXIST'), { code: 'EEXIST' });
+    jest.spyOn(fs, 'existsSync').mockImplementationOnce(() => {
+      throw new OneKeyLocalError('EACCES');
     });
-
     expect(evaluateDesktopFirstLaunch({ userDataDir })).toBe(false);
+
+    jest.spyOn(fs, 'writeFileSync').mockImplementationOnce(() => {
+      throw Object.assign(new OneKeyLocalError('EEXIST'), { code: 'EEXIST' });
+    });
+    expect(evaluateDesktopFirstLaunch({ userDataDir })).toBe(false);
+
+    (app.getPath as jest.Mock).mockImplementationOnce(() => {
+      throw new OneKeyLocalError('userData unavailable');
+    });
+    expect(() => initDesktopFirstLaunch()).not.toThrow();
+    expect(isDesktopFirstLaunch()).toBe(false);
   });
 
   it('initializes singleton once from Electron app state', () => {
