@@ -285,6 +285,8 @@ export class PrimeSubscriptionScene extends BaseScene {
     entryPoint:
       | 'settingsPage'
       | 'moreActions'
+      // Wallet page More menu
+      | 'walletMore'
       | 'approvalPopup'
       | 'primePage'
       | 'walletEdit'
