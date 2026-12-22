@@ -67,6 +67,7 @@ import {
 } from '@onekeyhq/kit/src/views/Market/utils/marketSearchList';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { isGoogleSearchItem } from '@onekeyhq/shared/src/consts/discovery';
+import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { getSearchTypeTrackingName } from '@onekeyhq/shared/src/logger/scopes/universalSearch/types';
@@ -95,6 +96,7 @@ import {
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '../../../components/AccountSelector';
 import { ListItem } from '../../../components/ListItem';
+import { useIsMounted } from '../../../hooks/useIsMounted';
 import useListenTabFocusState from '../../../hooks/useListenTabFocusState';
 import { usePromiseResult } from '../../../hooks/usePromiseResult';
 import { useActiveAccount } from '../../../states/jotai/contexts/accountSelector';
@@ -1101,14 +1103,18 @@ export function UniversalSearch({
     run: number;
     isEmpty?: boolean;
   }>();
+  const isMountedRef = useIsMounted();
   // Only a press on the row runs this. The text was withheld as a possible
   // private key, so nothing here logs it or saves it to recent searches.
   const handleAddressLookUp = useCallback(async () => {
     const input = searchInputRef.current;
     const run = searchRunRef.current;
-    // An answer for text that changed after the press is dropped.
+    // An answer for text that changed after the press, or for a search that
+    // was closed, is dropped.
     const isStale = () =>
-      run !== searchRunRef.current || input !== searchInputRef.current;
+      !isMountedRef.current ||
+      run !== searchRunRef.current ||
+      input !== searchInputRef.current;
     setAddressLookup({ run });
     try {
       const result =
@@ -1125,7 +1131,9 @@ export function UniversalSearch({
         }),
       );
       setAddressLookup({ run, isEmpty: true });
-    } catch {
+    } catch (error) {
+      // The failure is shown here, once, and not for a stale answer.
+      errorToastUtils.toastIfErrorDisable(error);
       if (isStale()) return;
       setAddressLookup(undefined);
       Toast.error({
@@ -1137,7 +1145,12 @@ export function UniversalSearch({
         }),
       });
     }
-  }, [activeAccount?.network?.id, buildSearchResultSections, intl]);
+  }, [
+    activeAccount?.network?.id,
+    buildSearchResultSections,
+    intl,
+    isMountedRef,
+  ]);
 
   const filterSections = useMemo(() => {
     if (isInAllTab) {

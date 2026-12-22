@@ -10,7 +10,14 @@ import {
   GOOGLE_LOGO_URL,
   SEARCH_ITEM_ID,
 } from '@onekeyhq/shared/src/consts/discovery';
-import { IMPL_EVM, IMPL_NEAR } from '@onekeyhq/shared/src/engine/engineConsts';
+import {
+  IMPL_APTOS,
+  IMPL_BFC,
+  IMPL_EVM,
+  IMPL_NEAR,
+  IMPL_STARKNET,
+  IMPL_SUI,
+} from '@onekeyhq/shared/src/engine/engineConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -77,6 +84,15 @@ const UNIVERSAL_SEARCH_STOCK_LIMIT = 10;
 // Server accepts 1-100 chars for `keyword` and 1-50 for `limit`.
 const HELP_CENTER_SEARCH_KEYWORD_MAX_LENGTH = 100;
 const HELP_CENTER_SEARCH_LIMIT = 20;
+// The chain types whose local address check takes bare 32-byte hex, in the
+// order of their rows. Starknet takes only a value that fits a felt.
+const HEX64_ADDRESS_IMPLS = [
+  IMPL_APTOS,
+  IMPL_NEAR,
+  IMPL_SUI,
+  IMPL_BFC,
+  IMPL_STARKNET,
+];
 
 @backgroundClass()
 class ServiceUniversalSearch extends ServiceBase {
@@ -1171,18 +1187,29 @@ class ServiceUniversalSearch extends ServiceBase {
     input: string;
     networkId?: string;
     // Set by a press on "Look up by address" in universal search, never while
-    // text is typed: bare 32-byte hex is then checked as an address, and on
-    // every network, since no indexed network takes that format.
+    // text is typed: bare 32-byte hex is then checked as an address on the
+    // device, by the chain types that take that format. Nothing is sent.
     isHex64AddressLookup?: boolean;
   }): Promise<IUniversalSearchSingleResult> {
-    const { serviceValidator } = this.backgroundApi;
+    const { serviceNetwork, serviceValidator } = this.backgroundApi;
     const trimmedInput = input.trim();
-    const isLookup = !!isHex64AddressLookup && isHex64KeyFormat(trimmedInput);
+    if (isHex64AddressLookup && isHex64KeyFormat(trimmedInput)) {
+      const { networks } = await serviceNetwork.getAllNetworks();
+      const networkIds = HEX64_ADDRESS_IMPLS.flatMap((impl) =>
+        networks.filter((item) => item.impl === impl).map((item) => item.id),
+      );
+      // Lower case is the spelling each of these checks takes.
+      return this.findExternalAddresses({
+        input: trimmedInput.toLowerCase(),
+        networkId,
+        batchValidateResult: { networkIds },
+      });
+    }
 
     // Step 1: Get indexed networks and batch validate
     const networkIdList = await this.getUniversalValidateNetworkIds({
       networkId,
-      indexedOnly: !isLookup,
+      indexedOnly: true,
     });
     if (!networkIdList.length) {
       return { items: [] } as IUniversalSearchSingleResult;
@@ -1190,7 +1217,6 @@ class ServiceUniversalSearch extends ServiceBase {
     const batchValidateResult = await serviceValidator.validateAddressBatch({
       networkIdList,
       accountAddress: trimmedInput,
-      allowHex64Address: isLookup,
     });
 
     if (!batchValidateResult.isValid) {

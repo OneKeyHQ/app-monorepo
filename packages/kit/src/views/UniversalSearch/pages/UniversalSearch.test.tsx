@@ -3,7 +3,13 @@
 import { act } from 'react';
 import type { ComponentProps, ReactNode } from 'react';
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -985,7 +991,7 @@ describe('look up by address', () => {
     expect(row()).toBeNull();
   });
 
-  it('shows what the one request of a press finds', async () => {
+  it('shows what the check of a press finds', async () => {
     mockLookUp.mockResolvedValue({ items: [found] });
     await press();
     await waitFor(() => expect(getResultOrder()).toEqual(['Found']));
@@ -1002,12 +1008,24 @@ describe('look up by address', () => {
     expect(row()).toBeNull();
   });
 
-  it('shows an error and the row again when the check fails', async () => {
-    mockLookUp.mockRejectedValue(new Error('offline'));
+  it('shows one error and the row again when the check fails', async () => {
+    // An error the shared layer would show a toast of its own for.
+    const error = Object.assign(new Error('chunk'), { autoToast: true });
+    mockLookUp.mockRejectedValue(error);
     await press();
     expect(row()?.disabled).toBe(true);
     await waitFor(() => expect(mockToastError).toHaveBeenCalledTimes(1));
     expect(row()?.disabled).toBe(false);
+    expect(error.autoToast).toBe(false);
+  });
+
+  it('shows no error for a check that fails after the search is closed', async () => {
+    let fail = (_: Error) => {};
+    mockLookUp.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+    await press();
+    cleanup();
+    await act(async () => fail(new Error('chunk')));
+    expect(mockToastError).not.toHaveBeenCalled();
   });
 
   it('drops a late answer and starts changed text without a lookup', async () => {
