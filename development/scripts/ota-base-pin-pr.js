@@ -607,7 +607,7 @@ function syncPinnedManifestPr({
     }
   };
 
-  const assertBaseAndCanonicalUnchanged = (actionLabel) => {
+  const assertCallerApprovalUnchanged = (actionLabel) => {
     assertBaseUnchanged(actionLabel);
     const liveCallerApproval =
       resolvedApprovalRef &&
@@ -625,14 +625,18 @@ function syncPinnedManifestPr({
         `Approval on "${resolvedApprovalRef}" changed or is no longer current before ${actionLabel} (${liveCallerApproval.reason || 'record mutated'}); aborting reconciliation so existing managed branches and PRs remain untouched.`,
       );
     }
+    return String(liveCallerApproval?.branchHeadSha || '')
+      .trim()
+      .toLowerCase();
+  };
+
+  const assertCanonicalApprovalUnchanged = (actionLabel) => {
     if (verifiedCanonicalOverride) {
-      const latest =
-        (resolvedApprovalRef === canonicalBaseRef && liveCallerApproval) ||
-        checkApprovalStillCurrent({
-          ...expectedApprovalCheck,
-          ref: canonicalBaseRef,
-          checkCanonicalBase: false,
-        });
+      const latest = checkApprovalStillCurrent({
+        ...expectedApprovalCheck,
+        ref: canonicalBaseRef,
+        checkCanonicalBase: false,
+      });
       if (
         !latest?.current ||
         latest.branchHeadSha !== verifiedCanonicalOverride.branchHeadSha
@@ -647,9 +651,6 @@ function syncPinnedManifestPr({
         );
       }
     }
-    return String(liveCallerApproval?.branchHeadSha || '')
-      .trim()
-      .toLowerCase();
   };
 
   const assertApprovalBranchUnchanged = (
@@ -662,14 +663,6 @@ function syncPinnedManifestPr({
     }
     const branchName = approvalBranchRef.slice('refs/heads/'.length);
     const liveRef = gh.getBranchRef(expectedRepo, branchName);
-    if (expectedSha === null) {
-      if (liveRef.exists) {
-        throw new Error(
-          `Approval branch "${branchName}" appeared (missing -> ${liveRef.sha}) before ${actionLabel}; aborting reconciliation so existing managed branches and PRs remain untouched.`,
-        );
-      }
-      return;
-    }
     if (
       !COMMIT_SHA_RE.test(expectedSha) ||
       !liveRef.exists ||
@@ -796,7 +789,13 @@ function syncPinnedManifestPr({
       });
     } catch (error) {
       if (isLinkedRelease && isGhNotFoundError(error)) {
-        return { ref: prApprovalRef, sha: null };
+        if (verifyCanonicalApprovalAtBase()) {
+          return null;
+        }
+        throw new Error(
+          `Missing approval branch ${prApprovalRef} for open pin PR #${targetPr.number}; a verified canonical approval is required for automated reconciliation.`,
+          { cause: error },
+        );
       }
       throw error;
     }
@@ -808,12 +807,17 @@ function syncPinnedManifestPr({
         `Conflicting or missing canonical approval on ${canonicalBaseRef} for ${recordPath}: open pin PR #${targetPr.number} is bound to ${canonicalBaseRef}, which lacks a current verified approval matching ${validated.buildId} (${originCheck.reason || 'missing or unverified approval'}); refusing cross-ref update or closure from ${resolvedApprovalRef}.`,
       );
     }
-    if (!originCheck.current && !originCheck.deleted) {
+    if (!originCheck.current) {
       if (isLinkedRelease && verifyCanonicalApprovalAtBase()) {
         return null;
       }
+      if (originCheck.deleted) {
+        throw new Error(
+          `Missing approval on ${prApprovalRef} for open pin PR #${targetPr.number}; a verified canonical approval is required for automated reconciliation.`,
+        );
+      }
       throw new Error(
-        `Conflicting active approvals across refs for ${recordPath}: open pin PR #${targetPr.number} is bound to ${prApprovalRef} which still approves a different build (${originCheck.reason}), while ${resolvedApprovalRef} proposes ${validated.buildId} (${validated.manifestDigest}). Align or remove the stale approval on ${prApprovalRef} or close PR #${targetPr.number} manually before retrying.`,
+        `Conflicting active approvals across refs for ${recordPath}: open pin PR #${targetPr.number} is bound to ${prApprovalRef} which still approves a different build (${originCheck.reason}), while ${resolvedApprovalRef} proposes ${validated.buildId} (${validated.manifestDigest}). Align the approval on ${prApprovalRef} or close PR #${targetPr.number} manually before retrying.`,
       );
     }
     return isLinkedRelease
@@ -830,7 +834,7 @@ function syncPinnedManifestPr({
     actionLabel,
     { crossRefPrs = [], afterCrossRef = null } = {},
   ) => {
-    const validatedTriggerSha = assertBaseAndCanonicalUnchanged(actionLabel);
+    const validatedTriggerSha = assertCallerApprovalUnchanged(actionLabel);
     const linkedReleaseChecks = new Map();
     crossRefPrs.filter(Boolean).forEach((pr) => {
       const check = assertNoCrossRefPrConflict(pr);
@@ -847,7 +851,8 @@ function syncPinnedManifestPr({
     for (const [linkedRef, linkedSha] of linkedReleaseChecks.entries()) {
       assertApprovalBranchUnchanged(linkedRef, linkedSha, actionLabel);
     }
-    // Recheck `x` LAST — immediately before any ref write, PR mutation, or closure.
+    // Refresh review evidence after the other reads and confirm the base revision last.
+    assertCanonicalApprovalUnchanged(actionLabel);
     assertBaseUnchanged(actionLabel);
   };
 

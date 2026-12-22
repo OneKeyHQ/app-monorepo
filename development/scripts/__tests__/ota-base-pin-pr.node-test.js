@@ -3715,6 +3715,25 @@ test('validates canonical x approval on every write boundary (including deleted 
             graphqlCalls.length >= 2,
             `${mode}/valid should refresh canonical x provenance at write boundaries`,
           );
+          const reconciliationCalls = sim.apiLog.slice(logStart);
+          const managedWrites = reconciliationCalls.flatMap((call, index) =>
+            call.method === 'PATCH' &&
+            (call.endpoint.includes('/pulls/101') ||
+              call.endpoint.includes('/git/refs/heads/ota-base-manifest'))
+              ? [index]
+              : [],
+          );
+          assert.ok(managedWrites.length > 0);
+          for (const index of managedWrites) {
+            assert.match(
+              reconciliationCalls[index - 2].endpoint,
+              /\/commits\/[0-9a-f]{40}\/pulls\?/,
+            );
+            assert.match(
+              reconciliationCalls[index - 1].endpoint,
+              /\/git\/ref\/heads\/x$/,
+            );
+          }
         }
       }
     }
@@ -3816,7 +3835,7 @@ test('validates canonical x approval on every write boundary (including deleted 
     }
   }));
 
-test('rechecks linked release branch tips at write boundaries when no canonical x override authorizes conflict (5017796325)', () =>
+test('rechecks linked release approvals at write boundaries and requires canonical approval when a linked approval is missing', () =>
   withTempDir((tmpDir) => {
     const approvalPath = '.github/ota-base-approvals/v6.9.0-ios.json';
     const manifestPath = '.github/ota-base-manifests/v6.9.0-ios.json';
@@ -3834,7 +3853,18 @@ test('rechecks linked release branch tips at write boundaries when no canonical 
         storeReleaseRef: `appstoreconnect://releases/${rec.buildId}`,
       });
 
-    for (const mode of ['close', 'update', 'canonical-override']) {
+    for (const mode of [
+      'close',
+      'update',
+      'canonical-override',
+      'deleted-linked',
+      'missing-linked-branch',
+      'deleted-linked-canonical',
+    ]) {
+      const hasCanonicalOverride =
+        mode === 'canonical-override' || mode === 'deleted-linked-canonical';
+      const missingLinked =
+        mode.startsWith('deleted-linked') || mode === 'missing-linked-branch';
       const sim = createRealGitGhSimulator(path.join(tmpDir, mode));
       const src = sim.git(['rev-parse', 'x']);
       const recA = makePinnedRecord({
@@ -3872,20 +3902,29 @@ test('rechecks linked release branch tips at write boundaries when no canonical 
       });
       assert.equal(prB.prNumber, 101);
 
-      if (mode === 'canonical-override') {
+      if (hasCanonicalOverride) {
         // Canonical x approves A (superseding release/6.9.0 which stays on B).
         sim.commitReviewedApprovalOnX(
           approvalPath,
           makeApproval(recA),
           'chore: canonical x approves A',
         );
-      } else {
+      } else if (!missingLinked) {
         // Align release/6.9.0 to A so initial cross-ref check passes, with NO approval on x.
         sim.commitFilesOnBranch(
           'release/6.9.0',
           { [approvalPath]: makeApproval(recA) },
           'chore: align release/6.9.0 to A',
         );
+      }
+
+      if (mode === 'missing-linked-branch') {
+        sim.git(['branch', '-D', 'release/6.9.0']);
+      } else if (missingLinked) {
+        sim.git(['checkout', 'release/6.9.0']);
+        sim.git(['rm', approvalPath]);
+        sim.git(['commit', '-m', 'chore: remove linked approval']);
+        sim.git(['checkout', 'x']);
       }
 
       sim.git(['branch', 'release/6.9.0-rc', src]);
@@ -3926,6 +3965,7 @@ test('rechecks linked release branch tips at write boundaries when no canonical 
             }
             // Mutate linked release/6.9.0 RIGHT DURING its approval read inside assertWriteBoundary.
             if (
+              !missingLinked &&
               armed &&
               !switchedLinked &&
               method === 'GET' &&
@@ -3946,17 +3986,19 @@ test('rechecks linked release branch tips at write boundaries when no canonical 
           },
         });
 
-      if (mode === 'canonical-override') {
+      if (hasCanonicalOverride) {
         const res = runCaller();
-        assert.equal(switchedLinked, true);
+        assert.equal(switchedLinked, !missingLinked);
         assert.equal(res.status, 'pr_updated');
         assert.equal(res.prNumber, 101);
       } else {
         assert.throws(
           runCaller,
-          /Approval branch "release\/6\.9\.0" moved or was deleted/,
+          missingLinked
+            ? /Missing approval .*verified canonical approval is required/
+            : /Approval branch "release\/6\.9\.0" moved or was deleted/,
         );
-        assert.equal(switchedLinked, true);
+        assert.equal(switchedLinked, !missingLinked);
         assert.equal(sim.openPrs[0].state, 'open');
         assert.equal(
           sim.git(['rev-parse', 'refs/heads/ota-base-manifest/v6.9.0-ios']),
