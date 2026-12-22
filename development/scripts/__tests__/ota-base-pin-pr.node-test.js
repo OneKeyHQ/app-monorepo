@@ -99,7 +99,7 @@ function createRealGitGhSimulator(tmpDir, { hooks = {} } = {}) {
       reviewerType = 'User',
       reviewState = 'APPROVED',
       reviewDecision = 'APPROVED',
-      onBehalfOfTeams = [],
+      onBehalfOfTeams = ['onekeyhq/big-fe-reviewer'],
       files = [],
       headSha = commitSha,
     } = {},
@@ -144,7 +144,8 @@ function createRealGitGhSimulator(tmpDir, { hooks = {} } = {}) {
       commitFilesOnBranch(
         'x',
         {
-          '.github/CODEOWNERS': '.github/ota-base-approvals/ @reviewer-alice\n',
+          '.github/CODEOWNERS':
+            '.github/ota-base-approvals/ @OneKeyHQ/big-fe-reviewer\n',
         },
         'chore: add CODEOWNERS',
       );
@@ -1082,7 +1083,7 @@ test('syncPinnedManifestPr paginates open PRs beyond 100, ignores non-8hex/fork 
       ...trailingOtherPrs,
     );
 
-    // 4. Retry B: MUST paginate page 1 -> page 2, stop before page 3, ignore all decoys,
+    // 4. Retry B: MUST scan all pages (1 -> 2 -> 3), ignore all decoys,
     //    and return pr_already_up_to_date for PR #102 with zero writes.
     const logBeforeRetryB = sim.apiLog.length;
     const rBRetry = syncPinnedManifestPr({
@@ -1099,8 +1100,8 @@ test('syncPinnedManifestPr paginates open PRs beyond 100, ignores non-8hex/fork 
       .map((c) => new URLSearchParams(c.endpoint.split('?')[1]).get('page'));
     assert.deepEqual(
       retryPullPages,
-      ['1', '2'],
-      'must stop paginating as soon as page 2 yields the matching PR',
+      ['1', '2', '3'],
+      'must collect matching PRs across all pages so split-page obsolete PRs are not missed',
     );
     assert.equal(
       retryCalls.some((c) =>
@@ -1108,6 +1109,37 @@ test('syncPinnedManifestPr paginates open PRs beyond 100, ignores non-8hex/fork 
       ),
       false,
       'retry B must perform zero write API calls',
+    );
+
+    // 4b. Split-page recovery (5016258215): clean replacement PR #102 on page 1 and
+    //     superseded conflicted PR #101 (re-opened to simulate interrupted close) on page 2 ->
+    //     retry MUST keep #102 up to date AND close #101 across page boundaries.
+    const pr101 = makeOtherPr(101, 'ota-base-manifest/v6.9.0-ios');
+    pr101.body = pr102.body;
+    sim.openPrs.splice(
+      0,
+      sim.openPrs.length,
+      pr102,
+      ...page1Decoys.slice(0, 99),
+      pr101,
+    );
+    const splitRecovery = syncPinnedManifestPr({
+      repo: 'OneKeyHQ/app-monorepo',
+      pinnedRecord: recordB,
+      execFileSyncImpl: sim.execFileSyncImpl,
+    });
+    assert.equal(splitRecovery.status, 'pr_already_up_to_date');
+    assert.equal(splitRecovery.prNumber, 102);
+    assert.deepEqual(splitRecovery.closedSupersededPrNumbers, [101]);
+    assert.equal(pr101.state, 'closed');
+    assert.equal(pr102.state, 'open');
+    // Restore page-2 layout for Step 5.
+    sim.openPrs.splice(
+      0,
+      sim.openPrs.length,
+      ...page1Decoys,
+      pr102,
+      ...trailingOtherPrs,
     );
 
     // 5. Re-issue C: MUST find PR #102 on page 2 and fast-forward update it in place (NO PR #103!).
@@ -1519,7 +1551,7 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
           'x',
           {
             '.github/CODEOWNERS':
-              '.github/ota-base-approvals/ @reviewer-alice\n',
+              '.github/ota-base-approvals/ @OneKeyHQ/big-fe-reviewer\n',
           },
           'chore: add CODEOWNERS',
         );
@@ -1763,7 +1795,7 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
             pinned,
             matchingRelease: true,
             approvalOverrides: { approvedBy: '@outsider-bob' },
-            prReviewOpts: { reviewer: 'outsider-bob' },
+            prReviewOpts: { reviewer: 'outsider-bob', onBehalfOfTeams: [] },
           },
           pattern: /lacks verified time-of-approval CODEOWNERS authority/,
         },
@@ -2032,81 +2064,131 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
     assert.equal(simConfHuman.openPrs[0].state, 'open');
     assert.equal(simConfHuman.openPrs.length, 1);
 
-    // 5015957674: CODEOWNERS must be evaluated at the approval PR's governing base revision,
-    // not a later x tip that retroactively granted ownership to the reviewer.
-    const simRetro = createRealGitGhSimulator(
-      path.join(tmpDir, 'retro-codeowner'),
-    );
-    simRetro.commitFilesOnBranch(
-      'x',
-      { '.github/CODEOWNERS': '.github/ota-base-approvals/ @owner-charlie\n' },
-      'chore: initial CODEOWNERS without alice',
-    );
-    const retroSourceCommit = simRetro.git(['rev-parse', 'x']);
-    const retroA = makePinnedRecord({
-      manifestDigest: `sha256:${'a'.repeat(64)}`,
-      buildId: 'eas-ios-retro-A',
-      sourceCommit: retroSourceCommit,
-      packageSha256: '4'.repeat(64),
-    });
-    const retroB = makePinnedRecord({
-      manifestDigest: `sha256:${'b'.repeat(64)}`,
-      buildId: 'eas-ios-retro-B',
-      sourceCommit: retroSourceCommit,
-      packageSha256: '5'.repeat(64),
-    });
-    simRetro.git(['branch', 'release/6.9.0', 'x']);
-    simRetro.commitFilesOnBranch(
-      'release/6.9.0',
-      { [approvalPath]: makeApproval(retroB) },
-      'chore: approve B on release/6.9.0',
-    );
-    syncPinnedManifestPr({
-      repo: 'OneKeyHQ/app-monorepo',
-      pinnedRecord: retroB,
-      approvalRef: 'refs/heads/release/6.9.0',
-      approvalRecordPath: approvalPath,
-      randomSuffix: 'bbbbbbbbbbb1',
-      execFileSyncImpl: simRetro.execFileSyncImpl,
-    });
-    const retroApprovalSha = simRetro.commitFilesOnBranch(
-      'x',
-      { [approvalPath]: makeApproval(retroA) },
-      'chore: merge A reviewed by alice before she was code owner',
-    );
-    simRetro.recordMergedApprovalPr(retroApprovalSha, {
-      baseRef: 'x',
-      files: [approvalPath],
-      reviewer: 'reviewer-alice',
-    });
-    // Later commit grants alice ownership on x; must NOT retroactively validate retroApprovalSha.
-    simRetro.commitFilesOnBranch(
-      'x',
-      { '.github/CODEOWNERS': '.github/ota-base-approvals/ @reviewer-alice\n' },
-      'chore: grant alice CODEOWNERS after approval PR merged',
-    );
-    simRetro.git(['branch', 'release/6.9.0-rc', 'x']);
-    assert.throws(
-      () =>
-        syncPinnedManifestPr({
+    // 5015957674 + 5016234526: CODEOWNERS must be evaluated at the approval PR's governing
+    // base revision AND require GitHub's submission-time onBehalfOf team attestation (rejecting
+    // direct user-only CODEOWNERS rules and pre-merge direct user grants without team onBehalfOf,
+    // while accepting mixed team+user rules when the reviewer actually approved onBehalfOf the team).
+    for (const grantCase of [
+      {
+        tag: 'post-merge-team-grant',
+        initialCodeowners:
+          '.github/ota-base-approvals/ @OneKeyHQ/other-reviewers\n',
+        laterCodeowners:
+          '.github/ota-base-approvals/ @OneKeyHQ/big-fe-reviewer\n',
+        onBehalfOfTeams: ['onekeyhq/big-fe-reviewer'],
+        pattern: /lacks verified time-of-approval CODEOWNERS authority/,
+      },
+      {
+        tag: 'direct-user-only-rule',
+        initialCodeowners: '.github/ota-base-approvals/ @reviewer-alice\n',
+        onBehalfOfTeams: [],
+        pattern: /lacks a team owner/,
+      },
+      {
+        tag: 'pre-merge-direct-user-grant-no-team-attestation',
+        initialCodeowners:
+          '.github/ota-base-approvals/ @OneKeyHQ/big-fe-reviewer @reviewer-alice\n',
+        onBehalfOfTeams: [],
+        pattern: /lacks verified time-of-approval CODEOWNERS authority/,
+      },
+      {
+        tag: 'mixed-team-and-user-with-team-attestation-ok',
+        initialCodeowners:
+          '.github/ota-base-approvals/ @OneKeyHQ/big-fe-reviewer @reviewer-alice\n',
+        onBehalfOfTeams: ['onekeyhq/big-fe-reviewer'],
+        pattern: null,
+      },
+    ]) {
+      const simGrant = createRealGitGhSimulator(
+        path.join(tmpDir, grantCase.tag),
+      );
+      simGrant.commitFilesOnBranch(
+        'x',
+        { '.github/CODEOWNERS': grantCase.initialCodeowners },
+        'chore: initial CODEOWNERS',
+      );
+      const grantSrc = simGrant.git(['rev-parse', 'x']);
+      const grantA = makePinnedRecord({
+        manifestDigest: `sha256:${'a'.repeat(64)}`,
+        buildId: 'eas-ios-grant-A',
+        sourceCommit: grantSrc,
+        packageSha256: '4'.repeat(64),
+      });
+      const grantB = makePinnedRecord({
+        manifestDigest: `sha256:${'b'.repeat(64)}`,
+        buildId: 'eas-ios-grant-B',
+        sourceCommit: grantSrc,
+        packageSha256: '5'.repeat(64),
+      });
+      simGrant.git(['branch', 'release/6.9.0', 'x']);
+      simGrant.commitFilesOnBranch(
+        'release/6.9.0',
+        { [approvalPath]: makeApproval(grantB) },
+        'chore: approve B on release/6.9.0',
+      );
+      syncPinnedManifestPr({
+        repo: 'OneKeyHQ/app-monorepo',
+        pinnedRecord: grantB,
+        approvalRef: 'refs/heads/release/6.9.0',
+        approvalRecordPath: approvalPath,
+        randomSuffix: 'bbbbbbbbbbb1',
+        execFileSyncImpl: simGrant.execFileSyncImpl,
+      });
+      const grantApprovalSha = simGrant.commitFilesOnBranch(
+        'x',
+        { [approvalPath]: makeApproval(grantA) },
+        'chore: merge canonical A',
+      );
+      simGrant.recordMergedApprovalPr(grantApprovalSha, {
+        baseRef: 'x',
+        files: [approvalPath],
+        reviewer: 'reviewer-alice',
+        onBehalfOfTeams: grantCase.onBehalfOfTeams,
+      });
+      if (grantCase.laterCodeowners) {
+        simGrant.commitFilesOnBranch(
+          'x',
+          { '.github/CODEOWNERS': grantCase.laterCodeowners },
+          'chore: update CODEOWNERS after approval PR merged',
+        );
+      }
+      simGrant.git(['branch', 'release/6.9.0-rc', 'x']);
+      if (grantCase.pattern) {
+        assert.throws(
+          () =>
+            syncPinnedManifestPr({
+              repo: 'OneKeyHQ/app-monorepo',
+              pinnedRecord: grantA,
+              approvalRef: 'refs/heads/release/6.9.0-rc',
+              approvalRecordPath: approvalPath,
+              randomSuffix: 'bbbbbbbbbbb2',
+              execFileSyncImpl: simGrant.execFileSyncImpl,
+            }),
+          grantCase.pattern,
+        );
+        assert.equal(simGrant.openPrs[0].state, 'open');
+      } else {
+        const res = syncPinnedManifestPr({
           repo: 'OneKeyHQ/app-monorepo',
-          pinnedRecord: retroA,
+          pinnedRecord: grantA,
           approvalRef: 'refs/heads/release/6.9.0-rc',
           approvalRecordPath: approvalPath,
           randomSuffix: 'bbbbbbbbbbb2',
-          execFileSyncImpl: simRetro.execFileSyncImpl,
-        }),
-      /lacks verified time-of-approval CODEOWNERS authority/,
-    );
-    assert.equal(simRetro.openPrs[0].state, 'open');
+          execFileSyncImpl: simGrant.execFileSyncImpl,
+        });
+        assert.equal(res.status, 'pr_updated');
+      }
+    }
 
-    // 5015951704: same release/* caller without canonical override must still revalidate
-    // resolvedApprovalRef before managed writes (including conflicted replacement) and closure
-    // when the release approval is deleted or superseded while x stays unchanged.
+    // 5015951704 + 5016258131: same release/* caller without canonical override must still
+    // revalidate resolvedApprovalRef (including same-build record mutations like schemaVersion:2
+    // or cleared approvedBy) before managed writes and closure while x stays unchanged.
     for (const mode of [
       'same-ref-delete-during-staging',
       'same-ref-supersede-during-conflict-replace',
       'same-ref-delete-before-close',
+      'same-ref-mutate-schema-during-staging',
+      'same-ref-clear-approver-before-close',
     ]) {
       const simRel = createRealGitGhSimulator(path.join(tmpDir, mode));
       const relSrc = simRel.git(['rev-parse', 'x']);
@@ -2134,7 +2216,10 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
         sourceCommit: relSrc,
         packageSha256: '7'.repeat(64),
       });
-      if (mode === 'same-ref-delete-before-close') {
+      if (
+        mode === 'same-ref-delete-before-close' ||
+        mode === 'same-ref-clear-approver-before-close'
+      ) {
         simRel.commitFilesOnBranch(
           'x',
           {
@@ -2191,12 +2276,14 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
               const endpoint = String(
                 args.find((a) => a.startsWith('repos/')) || '',
               );
-              const trigger =
-                mode === 'same-ref-delete-before-close'
-                  ? !mutatedRelease && endpoint.includes('/compare/x...')
-                  : !mutatedRelease &&
-                    method === 'PUT' &&
-                    endpoint.includes('/contents/');
+              const isCloseMode =
+                mode === 'same-ref-delete-before-close' ||
+                mode === 'same-ref-clear-approver-before-close';
+              const trigger = isCloseMode
+                ? !mutatedRelease && endpoint.includes('/compare/x...')
+                : !mutatedRelease &&
+                  method === 'PUT' &&
+                  endpoint.includes('/contents/');
               if (trigger) {
                 mutatedRelease = true;
                 if (mode === 'same-ref-supersede-during-conflict-replace') {
@@ -2204,6 +2291,20 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
                     'release/6.9.0',
                     { [approvalPath]: makeApproval(relD) },
                     'chore: supersede release approval to D during staging',
+                  );
+                } else if (mode === 'same-ref-mutate-schema-during-staging') {
+                  simRel.commitFilesOnBranch(
+                    'release/6.9.0',
+                    {
+                      [approvalPath]: makeApproval(relA, { schemaVersion: 2 }),
+                    },
+                    'chore: mutate same-build schemaVersion during staging',
+                  );
+                } else if (mode === 'same-ref-clear-approver-before-close') {
+                  simRel.commitFilesOnBranch(
+                    'release/6.9.0',
+                    { [approvalPath]: makeApproval(relA, { approvedBy: '' }) },
+                    'chore: clear same-build approvedBy before close',
                   );
                 } else {
                   simRel.git(['checkout', 'release/6.9.0']);
@@ -2219,7 +2320,7 @@ test('canonical x approval supersedes a managed release-branch PR (via x or matc
               return res;
             },
           }),
-        /Approval on "refs\/heads\/release\/6\.9\.0" is no longer current before/,
+        /Approval on "refs\/heads\/release\/6\.9\.0" changed or is no longer current before/,
       );
       assert.equal(mutatedRelease, true);
       assert.equal(simRel.openPrs.length, 1);
@@ -2255,6 +2356,7 @@ test('direct x and approvalRecordPath-only callers enforce full schema/CODEOWNER
           overrides: { approvedBy: '@outsider-bob' },
           recordPr: true,
           reviewer: 'outsider-bob',
+          onBehalfOfTeams: [],
           pattern: /lacks verified time-of-approval CODEOWNERS authority/,
         },
       ]) {
@@ -2265,7 +2367,7 @@ test('direct x and approvalRecordPath-only callers enforce full schema/CODEOWNER
           'x',
           {
             '.github/CODEOWNERS':
-              '.github/ota-base-approvals/ @reviewer-alice\n',
+              '.github/ota-base-approvals/ @OneKeyHQ/big-fe-reviewer\n',
           },
           'chore: add CODEOWNERS',
         );
@@ -2296,6 +2398,9 @@ test('direct x and approvalRecordPath-only callers enforce full schema/CODEOWNER
             baseRef: 'x',
             files: [iosPath],
             ...(bad.reviewer ? { reviewer: bad.reviewer } : {}),
+            ...(bad.onBehalfOfTeams
+              ? { onBehalfOfTeams: bad.onBehalfOfTeams }
+              : {}),
           });
         }
         const logStart = sim.apiLog.length;

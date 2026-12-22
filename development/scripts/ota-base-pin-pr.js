@@ -9,6 +9,7 @@ const path = require('path');
 
 const {
   checkApprovalStillCurrent,
+  resolveCodeownersForPath,
   validateDesktopReleaseApprovalRecord,
   validateMobileReleaseApprovalRecord,
   verifyReleaseApprovalProvenance,
@@ -266,6 +267,7 @@ function createGhClient(execFileSyncImpl) {
   const listOpenPrsForPrefix = (repo, branchPrefix, baseBranch) => {
     const baseParam = encodeURIComponent(baseBranch);
     const expectedRepoLower = repo.toLowerCase();
+    const allMatches = [];
     for (let page = 1; page <= MAX_OPEN_PR_PAGES; page += 1) {
       const list = api(
         `repos/${repo}/pulls?state=open&base=${baseParam}&per_page=${OPEN_PR_PAGE_SIZE}&page=${page}`,
@@ -275,19 +277,18 @@ function createGhClient(execFileSyncImpl) {
           `Unexpected GitHub pulls response on page ${page} for ${repo} (base=${baseBranch})`,
         );
       }
-      const matches = list.filter((pr) => {
-        const headRef = String(pr?.head?.ref || '');
-        const headRepo = String(pr?.head?.repo?.full_name || '');
-        return (
-          headRepo.toLowerCase() === expectedRepoLower &&
-          isManagedPinPrBranchName(headRef, branchPrefix)
-        );
-      });
-      if (matches.length > 0) {
-        return matches;
-      }
+      allMatches.push(
+        ...list.filter((pr) => {
+          const headRef = String(pr?.head?.ref || '');
+          const headRepo = String(pr?.head?.repo?.full_name || '');
+          return (
+            headRepo.toLowerCase() === expectedRepoLower &&
+            isManagedPinPrBranchName(headRef, branchPrefix)
+          );
+        }),
+      );
       if (list.length < OPEN_PR_PAGE_SIZE) {
-        return [];
+        return allMatches;
       }
     }
     throw new Error(
@@ -365,6 +366,7 @@ function syncPinnedManifestPr({
 
   // 0. If bound to a live approval record on a protected branch, confirm the approval
   //    has not been superseded or deleted on the triggering ref OR on canonical `x`.
+  let initialCallerApprovalSnapshot = '';
   if (approvalRef || approvalRecordPath) {
     const liveApproval = checkApprovalStillCurrent({
       ...expectedApprovalCheck,
@@ -387,6 +389,9 @@ function syncPinnedManifestPr({
         prUrl: '',
       };
     }
+    initialCallerApprovalSnapshot = JSON.stringify(
+      liveApproval.latestApproval || null,
+    );
   }
   const recordContent = formatPinnedRecordJson({
     ...validated,
@@ -495,6 +500,16 @@ function syncPinnedManifestPr({
         `Missing .github/CODEOWNERS at governing approval base revision ${governingBaseSha || 'unknown'}; refusing cross-ref override`,
       );
     }
+    const resolvedOwners = resolveCodeownersForPath(
+      codeownersFile.content,
+      resolvedApprovalPath,
+    );
+    if (resolvedOwners.teamOwners.length === 0) {
+      throw new Error(
+        `CODEOWNERS rule for ${resolvedApprovalPath} at governing approval base revision ${governingBaseSha} lacks a team owner; refusing canonical pin write without submission-time onBehalfOf team attestation`,
+      );
+    }
+    const teamOnlyCodeowners = `${resolvedApprovalPath} ${resolvedOwners.teamOwners.map((t) => `@${t}`).join(' ')}\n`;
     const provenance = verifyReleaseApprovalProvenance({
       repo: expectedRepo,
       ref: canonicalBaseRef,
@@ -502,9 +517,14 @@ function syncPinnedManifestPr({
       sourceCommit: validated.sourceCommit,
       approvalRecordPath: resolvedApprovalPath,
       approvalRecord: canonicalCheck.latestApproval,
-      codeownersContent: codeownersFile.content,
+      codeownersContent: teamOnlyCodeowners,
       execFileSyncImpl,
     });
+    if (provenance?.codeOwnerAuthority?.type !== 'onBehalfOf') {
+      throw new Error(
+        `Canonical ${canonicalBaseRef} approval lacks submission-time onBehalfOf team CODEOWNERS attestation (got "${provenance?.codeOwnerAuthority?.type || 'none'}")`,
+      );
+    }
     return {
       branchHeadSha: canonicalCheck.branchHeadSha,
       approvalCommitSha: provenance.approvalCommitSha,
@@ -533,9 +553,14 @@ function syncPinnedManifestPr({
         ...expectedApprovalCheck,
         ref: resolvedApprovalRef,
       });
-    if (liveCallerApproval && !liveCallerApproval.current) {
+    if (
+      liveCallerApproval &&
+      (!liveCallerApproval.current ||
+        JSON.stringify(liveCallerApproval.latestApproval || null) !==
+          initialCallerApprovalSnapshot)
+    ) {
       throw new Error(
-        `Approval on "${resolvedApprovalRef}" is no longer current before ${actionLabel} (${liveCallerApproval.reason || 'changed'}); aborting reconciliation so existing managed branches and PRs remain untouched.`,
+        `Approval on "${resolvedApprovalRef}" changed or is no longer current before ${actionLabel} (${liveCallerApproval.reason || 'record mutated'}); aborting reconciliation so existing managed branches and PRs remain untouched.`,
       );
     }
     if (verifiedCanonicalOverride) {
