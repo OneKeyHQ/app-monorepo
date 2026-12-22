@@ -1109,6 +1109,21 @@ final class BootRecoveryStateMachine {
       && hasCurrentGenerationUIReadiness()
   }
 
+  /// True only when `generation` matches the active runtime generation and this generation
+  /// has already durably settled in `.healthy` (`attemptSettled == true`, no pending healthy
+  /// persistence retry) in normal non-harness, non-recovery flow.
+  func isSettledHealthy(forGeneration generation: Int) -> Bool {
+    !isHarnessMode
+      && !isDeferredForProtectedData
+      && !recoveryGateLatched
+      && !recoveryCompletedAwaitingRestart
+      && generation > 0
+      && generation == runtimeGeneration
+      && currentRecord.phase == .healthy
+      && currentRecord.attemptSettled
+      && pendingVerifiedHealthyProof == nil
+  }
+
   private(set) var isForegroundActive: Bool = false
   private(set) var hasNativeWindowSurface: Bool = false
   private(set) var hasJSLayoutEvidence: Bool = false
@@ -2440,6 +2455,10 @@ final class BootRecoveryStateMachine {
       return false
     }
 
+    if isSettledHealthy(forGeneration: generation) {
+      return false
+    }
+
     guard currentRecord.phase != .recoveryShown && currentRecord.phase != .healthy else {
       log("main_ui_ready ignored: phase=\(currentRecord.phase.rawValue) source=\(source)")
       return false
@@ -2530,6 +2549,10 @@ final class BootRecoveryStateMachine {
       log(
         "main_ui_ready_revoked rejected: stale_generation provided=\(generation) current=\(runtimeGeneration) token=\(sourceToken)"
       )
+      return false
+    }
+
+    if isSettledHealthy(forGeneration: generation) {
       return false
     }
 
@@ -2626,6 +2649,10 @@ final class BootRecoveryStateMachine {
     let trimmedSourceToken = sourceToken.trimmingCharacters(in: .whitespacesAndNewlines)
     let trimmedOperationToken = operationToken.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedSourceToken.isEmpty else {
+      return false
+    }
+
+    if isSettledHealthy(forGeneration: generation) {
       return false
     }
 
@@ -2751,6 +2778,10 @@ final class BootRecoveryStateMachine {
       return false
     }
 
+    if isSettledHealthy(forGeneration: generation) {
+      return false
+    }
+
     guard currentRecord.phase != .recoveryShown && currentRecord.phase != .healthy else {
       return false
     }
@@ -2801,6 +2832,10 @@ final class BootRecoveryStateMachine {
       log(
         "stability_probe_ack rejected: stale_generation provided=\(generation) current=\(runtimeGeneration)"
       )
+      return false
+    }
+
+    if isSettledHealthy(forGeneration: generation) {
       return false
     }
 

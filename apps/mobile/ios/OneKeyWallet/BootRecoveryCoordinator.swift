@@ -473,41 +473,56 @@ final class BootRecoveryCoordinator {
       return
     }
 
-    let deliverOnMain = { [weak self] in
+    queue.async { [weak self] in
       guard let self else {
         completion?(false)
         return
       }
-      let nativeWindowValid = Self.inspectWindowLayoutOnMain(window: nil)
-      self.queue.async {
-        let accepted = self.stateMachine.onMainUIReady(
-          generation: generation,
-          hasJSLayout: hasJSLayout,
-          hasNativeWindowSurface: nativeWindowValid,
-          source: source,
-          sourceToken: sourceToken
-        )
-        self.rescheduleTimerLocked()
-        completion?(accepted)
-      }
-    }
-
-    #if DEBUG && targetEnvironment(simulator)
-    if let delaySeconds = BootRecoveryDebugHarness.customDelayUIReadySeconds {
-      let now = ProcessInfo.processInfo.systemUptime
-      let baseUptime = syncOnQueue { firstForegroundActiveUptime } ?? now
-      let remaining = (baseUptime + delaySeconds) - now
-      if remaining > 0.05 {
-        BootRecoveryBridge.logInfo(
-          "[DebugHarness] delaying main_ui_ready by \(String(format: "%.2f", remaining))s source=\(source)"
-        )
-        DispatchQueue.main.asyncAfter(deadline: .now() + remaining, execute: deliverOnMain)
+      if self.stateMachine.isSettledHealthy(forGeneration: generation) {
+        completion?(false)
         return
       }
-    }
-    #endif
 
-    DispatchQueue.main.async(execute: deliverOnMain)
+      let deliverOnMain = { [weak self] in
+        guard let self else {
+          completion?(false)
+          return
+        }
+        let nativeWindowValid = Self.inspectWindowLayoutOnMain(window: nil)
+        self.queue.async {
+          if self.stateMachine.isSettledHealthy(forGeneration: generation) {
+            completion?(false)
+            return
+          }
+          let accepted = self.stateMachine.onMainUIReady(
+            generation: generation,
+            hasJSLayout: hasJSLayout,
+            hasNativeWindowSurface: nativeWindowValid,
+            source: source,
+            sourceToken: sourceToken
+          )
+          self.rescheduleTimerLocked()
+          completion?(accepted)
+        }
+      }
+
+      #if DEBUG && targetEnvironment(simulator)
+      if let delaySeconds = BootRecoveryDebugHarness.customDelayUIReadySeconds {
+        let now = ProcessInfo.processInfo.systemUptime
+        let baseUptime = self.firstForegroundActiveUptime ?? now
+        let remaining = (baseUptime + delaySeconds) - now
+        if remaining > 0.05 {
+          BootRecoveryBridge.logInfo(
+            "[DebugHarness] delaying main_ui_ready by \(String(format: "%.2f", remaining))s source=\(source)"
+          )
+          DispatchQueue.main.asyncAfter(deadline: .now() + remaining, execute: deliverOnMain)
+          return
+        }
+      }
+      #endif
+
+      DispatchQueue.main.async(execute: deliverOnMain)
+    }
   }
 
   func handleRevokeMainUIReady(
@@ -523,6 +538,10 @@ final class BootRecoveryCoordinator {
 
     queue.async { [weak self] in
       guard let self else {
+        completion?(false)
+        return
+      }
+      if self.stateMachine.isSettledHealthy(forGeneration: generation) {
         completion?(false)
         return
       }
@@ -551,27 +570,42 @@ final class BootRecoveryCoordinator {
       return
     }
 
-    // Hop through main queue to preserve strict FIFO ordering with handleMainUIReady
-    // and verify the live native window surface before granting a bounded lease.
-    // Even if source/operationToken/duration are invalid, forwarding into
-    // onBeginInteractiveOperation guarantees trimmedSourceToken is revoked.
-    DispatchQueue.main.async { [weak self] in
+    queue.async { [weak self] in
       guard let self else {
         completion?(false)
         return
       }
-      let nativeWindowValid = Self.inspectWindowLayoutOnMain(window: nil)
-      self.queue.async {
-        let accepted = self.stateMachine.onBeginInteractiveOperation(
-          generation: generation,
-          source: trimmedSource,
-          sourceToken: trimmedSourceToken,
-          operationToken: trimmedOperationToken,
-          maxDurationSeconds: maxDurationMs / 1000.0,
-          hasNativeWindowSurface: nativeWindowValid
-        )
-        self.rescheduleTimerLocked()
-        completion?(accepted)
+      if self.stateMachine.isSettledHealthy(forGeneration: generation) {
+        completion?(false)
+        return
+      }
+
+      // Hop through main queue to preserve strict FIFO ordering with handleMainUIReady
+      // and verify the live native window surface before granting a bounded lease.
+      // Even if source/operationToken/duration are invalid, forwarding into
+      // onBeginInteractiveOperation guarantees trimmedSourceToken is revoked.
+      DispatchQueue.main.async { [weak self] in
+        guard let self else {
+          completion?(false)
+          return
+        }
+        let nativeWindowValid = Self.inspectWindowLayoutOnMain(window: nil)
+        self.queue.async {
+          if self.stateMachine.isSettledHealthy(forGeneration: generation) {
+            completion?(false)
+            return
+          }
+          let accepted = self.stateMachine.onBeginInteractiveOperation(
+            generation: generation,
+            source: trimmedSource,
+            sourceToken: trimmedSourceToken,
+            operationToken: trimmedOperationToken,
+            maxDurationSeconds: maxDurationMs / 1000.0,
+            hasNativeWindowSurface: nativeWindowValid
+          )
+          self.rescheduleTimerLocked()
+          completion?(accepted)
+        }
       }
     }
   }
@@ -589,6 +623,10 @@ final class BootRecoveryCoordinator {
 
     queue.async { [weak self] in
       guard let self else {
+        completion?(false)
+        return
+      }
+      if self.stateMachine.isSettledHealthy(forGeneration: generation) {
         completion?(false)
         return
       }
@@ -652,21 +690,36 @@ final class BootRecoveryCoordinator {
       return
     }
 
-    DispatchQueue.main.async { [weak self] in
+    queue.async { [weak self] in
       guard let self else {
         completion?(false)
         return
       }
-      let nativeWindowValid = Self.inspectWindowLayoutOnMain(window: nil)
-      self.queue.async {
-        let accepted = self.stateMachine.onMainUIStabilityProbeAck(
-          generation: generation,
-          sourceToken: trimmedToken,
-          challenge: trimmedChallenge,
-          hasNativeWindowSurface: nativeWindowValid
-        )
-        self.rescheduleTimerLocked()
-        completion?(accepted)
+      if self.stateMachine.isSettledHealthy(forGeneration: generation) {
+        completion?(false)
+        return
+      }
+
+      DispatchQueue.main.async { [weak self] in
+        guard let self else {
+          completion?(false)
+          return
+        }
+        let nativeWindowValid = Self.inspectWindowLayoutOnMain(window: nil)
+        self.queue.async {
+          if self.stateMachine.isSettledHealthy(forGeneration: generation) {
+            completion?(false)
+            return
+          }
+          let accepted = self.stateMachine.onMainUIStabilityProbeAck(
+            generation: generation,
+            sourceToken: trimmedToken,
+            challenge: trimmedChallenge,
+            hasNativeWindowSurface: nativeWindowValid
+          )
+          self.rescheduleTimerLocked()
+          completion?(accepted)
+        }
       }
     }
   }

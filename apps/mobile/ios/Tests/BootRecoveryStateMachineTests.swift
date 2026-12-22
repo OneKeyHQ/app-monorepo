@@ -280,6 +280,7 @@ struct BootRecoveryStateMachineTests {
     testColdForegroundIntentInactiveMarkerAndSettlementRegressions()
     testActiveSceneConnectionPreflightWatchdogAndCrashAccounting()
     testInteractiveStartupOperationLeaseBoundsAndLifecycle()
+    testSettledHealthyTokenFastExitRearmAndPendingPersistRegressions()
     print("BootRecoveryStateMachineTests: ALL \(checks) checks passed")
   }
 
@@ -8202,6 +8203,123 @@ struct BootRecoveryStateMachineTests {
         sm.evaluateTimers() == .foregroundHangDetected(confirmedFailureCount: 2),
         "op-lease-storage: stalled repair caught after 90s cap + remaining budget"
       )
+    }
+  }
+
+  private static func testSettledHealthyTokenFastExitRearmAndPendingPersistRegressions() {
+    func reachStabilityChallenge(
+      _ sm: BootRecoveryStateMachine,
+      clock: FakeClock,
+      generation: Int,
+      token: String
+    ) -> String {
+      markCoreRuntimesReady(sm)
+      expect(
+        sm.onMainUIReady(
+          generation: generation,
+          hasJSLayout: true,
+          hasNativeWindowSurface: true,
+          source: "BasicPage",
+          sourceToken: token
+        ),
+        "settled-healthy-fast: gen \(generation) initial ready accepted"
+      )
+      clock.advance(5.0)
+      _ = sm.evaluateTimers()
+      guard let challenge = sm.pendingStabilityChallenge?.challenge else {
+        preconditionFailure("FAILED: settled-healthy-fast: expected stability challenge for gen \(generation)")
+      }
+      return challenge
+    }
+
+    // 1. Settled healthy current-generation token signals (report/revoke/begin/end/ack) are silent no-ops
+    //    with no logs or state/persistence mutations; rearming a new generation clears fast-exit and can
+    //    settle healthy normally.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let logs = LogCollector()
+      let sm = makeMachine(persistence: store, clock: clock, logs: logs)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted(identity: builtinId)
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+
+      let g1Challenge = reachStabilityChallenge(sm, clock: clock, generation: 1, token: "BasicPage#g1")
+      expect(!sm.isSettledHealthy(forGeneration: 1), "settled-healthy-fast: false before probe ack")
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: 1,
+          sourceToken: "BasicPage#g1",
+          challenge: g1Challenge,
+          hasNativeWindowSurface: true
+        ),
+        "settled-healthy-fast: gen 1 probe ack settles healthy"
+      )
+      expect(sm.isSettledHealthy(forGeneration: 1), "settled-healthy-fast: gen 1 durably settled healthy")
+      expect(!sm.isSettledHealthy(forGeneration: 0) && !sm.isSettledHealthy(forGeneration: 2), "settled-healthy-fast: non-current generations false")
+
+      logs.lines.removeAll()
+      let savesBefore = store.saveCount
+      let mirrorsBefore = store.mirrorWriteCount
+      let activeTokensBefore = sm.activeMainUIReadyTokens
+
+      expect(!sm.onMainUIReady(generation: 1, hasJSLayout: true, hasNativeWindowSurface: true, source: "BasicPage", sourceToken: "BasicPage#post"), "settled-healthy-fast: ready no-op")
+      expect(!sm.onMainUIReadyRevoked(generation: 1, sourceToken: "BasicPage#post"), "settled-healthy-fast: revoke no-op")
+      expect(!sm.onBeginInteractiveOperation(generation: 1, source: "AppResetStartupGate", sourceToken: "BasicPage#post", operationToken: "AppResetStartupGate#postOp", maxDurationSeconds: 30.0, hasNativeWindowSurface: true), "settled-healthy-fast: begin op no-op")
+      expect(!sm.onEndInteractiveOperation(generation: 1, operationToken: "AppResetStartupGate#postOp"), "settled-healthy-fast: end op no-op")
+      expect(!sm.onMainUIStabilityProbeAck(generation: 1, sourceToken: "BasicPage#post", challenge: g1Challenge, hasNativeWindowSurface: true), "settled-healthy-fast: probe ack no-op")
+
+      expect(logs.lines.isEmpty, "settled-healthy-fast: zero logs emitted for healthy token signals")
+      expect(store.saveCount == savesBefore && store.mirrorWriteCount == mirrorsBefore, "settled-healthy-fast: no persistence or mirror writes")
+      expect(sm.activeMainUIReadyTokens == activeTokensBefore && !sm.hasActiveInteractiveOperation, "settled-healthy-fast: no token or op state mutation")
+      expect(sm.currentRecord.phase == .healthy && sm.currentRecord.attemptSettled && sm.evaluateTimers() == .idle, "settled-healthy-fast: remains settled healthy and idle")
+
+      // Rearm generation 2 -> must NOT fast-exit and must settle healthy normally.
+      sm.onHostReloadWillStart(identity: builtinId, reason: "BackgroundThread.restart(all):rearm_fast_exit")
+      expect(sm.runtimeGeneration == 2 && !sm.isSettledHealthy(forGeneration: 1) && !sm.isSettledHealthy(forGeneration: 2), "rearm-fast: fast-exit cleared on new generation")
+      let g2Challenge = reachStabilityChallenge(sm, clock: clock, generation: 2, token: "BasicPage#g2")
+      expect(
+        sm.onMainUIStabilityProbeAck(
+          generation: 2,
+          sourceToken: "BasicPage#g2",
+          challenge: g2Challenge,
+          hasNativeWindowSurface: true
+        ),
+        "rearm-fast: gen 2 settles healthy normally"
+      )
+      expect(sm.isSettledHealthy(forGeneration: 2) && !sm.isSettledHealthy(forGeneration: 1), "rearm-fast: only settled gen 2 fast-exits")
+
+      logs.lines.removeAll()
+      expect(!sm.onMainUIReady(generation: 1, hasJSLayout: true, hasNativeWindowSurface: true, source: "BasicPage", sourceToken: "BasicPage#stale"), "rearm-fast: stale gen 1 still rejected")
+      expect(logs.lines.contains { $0.contains("main_ui_ready rejected: stale_generation") }, "rearm-fast: stale gen 1 diagnostic log preserved")
+    }
+
+    // 2. Pending healthy persistence proof must NOT fast-exit; revocation still invalidates the
+    //    unpersisted proof so a later retry cannot settle healthy.
+    do {
+      let store = InMemoryPersistence()
+      let clock = FakeClock()
+      let logs = LogCollector()
+      let sm = makeMachine(persistence: store, clock: clock, logs: logs)
+      _ = sm.onProcessLaunch(identity: builtinId, crashEvidence: .noNativeCrash, isHarnessMode: false)
+      sm.onHostStarted(identity: builtinId)
+      _ = sm.onForegroundActive(hasValidLayoutSurface: true)
+
+      let challenge = reachStabilityChallenge(sm, clock: clock, generation: 1, token: "BasicPage#pending")
+      store.saveRecordShouldSucceed = false
+      _ = sm.onMainUIStabilityProbeAck(
+        generation: 1,
+        sourceToken: "BasicPage#pending",
+        challenge: challenge,
+        hasNativeWindowSurface: true
+      )
+      expect(!sm.isSettledHealthy(forGeneration: 1), "pending-persist: not settled healthy while proof unpersisted")
+      expect(sm.onMainUIReadyRevoked(generation: 1, sourceToken: "BasicPage#pending"), "pending-persist: revoke NOT fast-exited")
+      expect(logs.lines.contains { $0.contains("healthy_persist_proof invalidated: revoked_token") }, "pending-persist: unpersisted proof invalidated")
+
+      store.saveRecordShouldSucceed = true
+      clock.advance(2.0)
+      expect(sm.evaluateTimers() != .becameHealthy && !sm.isSettledHealthy(forGeneration: 1), "pending-persist: invalidated proof cannot settle healthy on retry")
     }
   }
 }
