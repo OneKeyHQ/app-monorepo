@@ -455,26 +455,29 @@ export function UniversalSearch({
     [displaySections],
   );
   const selectorTokens = useUniversalSearchSelectorTokens(tokenSectionItems);
-  // A searched contract address: All leads with its token as a card.
-  const cardToken = useMemo(
+  // A searched contract address: All leads with its token, as a card on mobile
+  // and as the first row of the desktop table.
+  const addressToken = useMemo(
     () => findContractAddressToken(tokenSectionItems, searchValue),
     [searchValue, tokenSectionItems],
   );
-  // The rows under the card leave out its token, and the records without a
-  // symbol the search adds for other chains it has no token data on.
+  const cardToken = useMobileListOwner ? addressToken : undefined;
+  // The rows leave out the card's token, and the records without a symbol the
+  // search adds for other chains it has no token data on.
   const isListedInAll = useCallback(
     (item: IUniversalSearchResultItem) =>
-      !cardToken ||
+      !addressToken ||
       item.type !== EUniversalSearchType.V2MarketToken ||
       (item !== cardToken && Boolean(item.payload.symbol?.trim())),
-    [cardToken],
+    [addressToken, cardToken],
   );
   const allTabTokens = useMemo(() => {
-    const entries = selectorTokens.entries.filter(({ raw }) =>
-      isListedInAll(raw),
-    );
+    const entries = partition(
+      selectorTokens.entries.filter(({ raw }) => isListedInAll(raw)),
+      ({ raw }) => raw === addressToken,
+    ).flat();
     return { entries, tokens: entries.map(({ token }) => token) };
-  }, [isListedInAll, selectorTokens]);
+  }, [addressToken, isListedInAll, selectorTokens]);
 
   // Tabs without results stay hidden.
   const visibleTabTitles = useMemo(() => {
@@ -1116,7 +1119,7 @@ export function UniversalSearch({
   const filterSections = useMemo(() => {
     if (isInAllTab) {
       const sectionsWithSliceData = displaySections.map((i) => {
-        if (cardToken && isMarketSection(i.tabIndex)) {
+        if (addressToken && isMarketSection(i.tabIndex)) {
           // Previewed after filtering, so rows left out take no slot.
           const rows = i.data.filter(isListedInAll);
           return {
@@ -1136,9 +1139,9 @@ export function UniversalSearch({
             perp: PRIORITIZED_SECONDARY_TAB_INDEX,
           })
         : sectionsWithSliceData;
-      if (cardToken) {
+      if (addressToken) {
         // Tokens arrive in the first search round, so with them on top the
-        // later rounds only add below the card.
+        // later rounds only add below them.
         const [tokenSections, otherSections] = partition(
           resultSections,
           (section) => isMarketSection(section.tabIndex),
@@ -1152,7 +1155,7 @@ export function UniversalSearch({
     return displaySections.filter((i) => i.title === activeTab);
   }, [
     activeTab,
-    cardToken,
+    addressToken,
     customerSupportSection,
     displaySections,
     isFocusInMarketTab,
@@ -1544,7 +1547,7 @@ export function UniversalSearch({
           } else if (isMarketSection(section.tabIndex)) {
             content = (
               <MarketSearchTokenSection
-                leading={tokenCard}
+                showTradeButton={Boolean(addressToken)}
                 items={allTabTokens.tokens.slice(0, section.data.length)}
                 showMore={Boolean(section.showMore)}
                 onShowMore={() => handleTabPress(section.title)}
@@ -1589,6 +1592,7 @@ export function UniversalSearch({
     refreshStocks,
     renderItem,
     ShowMoreButton,
+    addressToken,
     allTabTokens,
     cardToken,
     stockResult.items,

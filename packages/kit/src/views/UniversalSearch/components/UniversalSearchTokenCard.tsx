@@ -44,6 +44,7 @@ function parseFigure(value?: string) {
 /**
  * The token a searched contract address belongs to, with its key figures and
  * a button into its Market detail page, where it is traded.
+ * Mobile only: the desktop table lists it as a row with a trade button.
  */
 export function UniversalSearchTokenCard({
   item,
@@ -52,6 +53,7 @@ export function UniversalSearchTokenCard({
 }: {
   item: IUniversalSearchV2MarketToken;
   onPress: (item: IUniversalSearchV2MarketToken) => void;
+  // One line, on a tablet wide enough for the table columns.
   tableLayout?: boolean;
 }) {
   const intl = useIntl();

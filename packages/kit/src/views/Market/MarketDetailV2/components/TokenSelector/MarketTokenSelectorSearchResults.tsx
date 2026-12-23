@@ -55,6 +55,8 @@ import {
   TOKEN_SELECTOR_SHOW_MORE_HEIGHT,
   TOKEN_SELECTOR_STAR_COLUMN_WIDTH,
   TOKEN_SELECTOR_TABLE_PADDING,
+  TOKEN_SELECTOR_TRADE_COLUMN_WIDTH,
+  TOKEN_SELECTOR_TRADE_NAME_COLUMN_WIDTH,
   convertSearchTokenToMarketToken,
 } from './constants';
 import { MarketStockSelectorTable } from './MarketStockSelectorList';
@@ -631,18 +633,31 @@ export function MarketSearchTokenSection({
   onShowMore,
   onPress,
   headerBg,
-  leading,
+  showTradeButton,
 }: {
   items: IMarketSearchResultToken[];
   showMore: boolean;
   onShowMore: () => void;
   onPress: (item: IMarketSearchResultToken) => void;
   headerBg?: '$bg' | '$bgApp';
-  // Between the title and the table, e.g. universal search's token card.
-  leading?: ReactNode;
+  // Ends each row with a trade button, for a contract address search.
+  showTradeButton?: boolean;
 }) {
   const intl = useIntl();
-  const headerCells = useSearchTokenHeaderCells();
+  const metricCells = useSearchTokenHeaderCells();
+  const headerCells = useMemo(
+    () =>
+      showTradeButton
+        ? [
+            ...metricCells,
+            { key: 'trade', width: TOKEN_SELECTOR_TRADE_COLUMN_WIDTH },
+          ]
+        : metricCells,
+    [metricCells, showTradeButton],
+  );
+  const nameColumnWidth = showTradeButton
+    ? TOKEN_SELECTOR_TRADE_NAME_COLUMN_WIDTH
+    : TOKEN_SELECTOR_SEARCH_NAME_COLUMN_WIDTH;
   return (
     <YStack>
       <MarketSearchSectionTitle
@@ -651,14 +666,13 @@ export function MarketSearchTokenSection({
         })}
         bg={headerBg}
       />
-      {leading}
       {items.length > 0 ? (
         <YStack px={TOKEN_SELECTOR_TABLE_PADDING}>
           <SelectorTableHeader
             bg={headerBg}
             nameTitle={intl.formatMessage({ id: ETranslations.global_name })}
             cells={headerCells}
-            nameColumnWidth={TOKEN_SELECTOR_SEARCH_NAME_COLUMN_WIDTH}
+            nameColumnWidth={nameColumnWidth}
           />
           {items.map((item) => (
             <MarketTokenSelectorRow
@@ -667,7 +681,8 @@ export function MarketSearchTokenSection({
               onPress={onPress as (item: IMarketToken) => void}
               subtitleVariant="nameAddress"
               columns={SEARCH_TOKEN_COLUMNS}
-              nameColumnWidth={TOKEN_SELECTOR_SEARCH_NAME_COLUMN_WIDTH}
+              nameColumnWidth={nameColumnWidth}
+              showTradeButton={showTradeButton}
             />
           ))}
         </YStack>

@@ -325,17 +325,17 @@ jest.mock(
     MarketSearchStockSection: () => null,
     MarketSearchTokenSection: ({
       items,
-      leading,
       showMore,
+      showTradeButton,
     }: {
       items: { id: string }[];
-      leading?: ReactNode;
       showMore: boolean;
+      showTradeButton?: boolean;
     }) => (
       <>
-        {leading}
         <div
           data-testid="token-section"
+          data-trade={String(Boolean(showTradeButton))}
           data-token-ids={items.map(({ id }) => id).join()}
         />
         {showMore ? <span>show more tokens</span> : null}
@@ -1021,16 +1021,22 @@ describe.each([
   });
 
   it.each([undefined, 'market'] as const)(
-    'leads with one card and lists the other named tokens under it (initialTab=%s)',
+    'leads with the most liquid token, then the other named ones (initialTab=%s)',
     async (initialTab) => {
       await searchFor(address.toLowerCase(), { initialTab });
+      // A card on mobile, the first row of the table on desktop.
       expect(getResultOrder()).toEqual([
-        'card evm--8453',
+        ...(gtMd ? [] : ['card evm--8453']),
         'tokens',
         'Wallet result',
       ]);
-      expect(getListedTokens()).toBe(`evm--1_${address}`);
-      // The card does not take the token out of the logged results.
+      expect(getListedTokens()).toBe(
+        [...(gtMd ? [`evm--8453_${address}`] : []), `evm--1_${address}`].join(),
+      );
+      if (gtMd) {
+        expect(screen.getByTestId('token-section').dataset.trade).toBe('true');
+      }
+      // Neither changes the logged results.
       expect(mockUniversalSearchQuery).toHaveBeenCalledWith(
         expect.objectContaining({
           exposedTypes: expect.stringContaining('market:3'),
@@ -1039,15 +1045,17 @@ describe.each([
     },
   );
 
-  it('gives no preview row to the card or to blank records', async () => {
+  it('gives no preview row to blank records or to the card', async () => {
     const blanks = ['1', '2', '3', '4', '5'].map((id) =>
       tokenOn(`evm--${id}`, '--', ''),
     );
     mockResults[EUniversalSearchType.V2MarketToken] = {
-      items: [...blanks, tokenOn('evm--8453', '500'), tokenOn('evm--10', '3')],
+      items: [...blanks, tokenOn('evm--10', '3'), tokenOn('evm--8453', '500')],
     };
     await searchFor(address);
-    expect(getListedTokens()).toBe(`evm--10_${address}`);
+    expect(getListedTokens()).toBe(
+      [...(gtMd ? [`evm--8453_${address}`] : []), `evm--10_${address}`].join(),
+    );
     expect(screen.queryByText('show more tokens')).toBeNull();
   });
 
@@ -1057,6 +1065,9 @@ describe.each([
     expect(getListedTokens()).toBe(
       `evm--1_${address},evm--8453_${address},evm--56_${address}`,
     );
+    if (gtMd) {
+      expect(screen.getByTestId('token-section').dataset.trade).toBe('false');
+    }
   });
 
   it('shows no card in a DApp-only search', async () => {
