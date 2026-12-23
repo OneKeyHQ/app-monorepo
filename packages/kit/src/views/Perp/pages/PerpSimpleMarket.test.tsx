@@ -475,7 +475,20 @@ const mocks = {
   },
   '../hooks/useCoinOrderBookTop': { useCoinOrderBookTop: () => ({}) },
   '../components/PerpKeyboardAwareDialogContent': {
-    PerpKeyboardAwareDialogContent: Mirror,
+    PerpKeyboardAwareDialogContent: ({
+      children,
+      keypadAction,
+    }: {
+      children: ReactNode | ((pinned: boolean) => ReactNode);
+      keypadAction?: ReactNode;
+    }) => (
+      <div
+        data-testid="dialog-body"
+        data-has-keypad-action={Boolean(keypadAction)}
+      >
+        {typeof children === 'function' ? children(false) : children}
+      </div>
+    ),
   },
   '../components/PerpsSlider': { PerpsSlider: Empty },
   '../components/TradingGuardWrapper': { TradingGuardWrapper: Mirror },
@@ -1540,6 +1553,9 @@ it.each(['Easy', 'Pro'] as const)(
       }
       pressClose(view);
       const dialog = render(<>{closeContent}</>);
+      expect(dialog.getByTestId('dialog-body').dataset.hasKeypadAction).toBe(
+        String(mode === 'Pro'),
+      );
       const confirm = () =>
         pressHandlers.get(dialog.getByTestId('perp-processed-value-btn'))?.();
       getMarketOrderReferencePrice.mockClear();

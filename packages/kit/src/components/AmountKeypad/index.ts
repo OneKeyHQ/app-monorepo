@@ -28,3 +28,4 @@ export {
   parseAmountText,
 } from './amountKeypadRules';
 export type { IAmountKeyResult, IAmountKeypadKey } from './amountKeypadRules';
+export { useKeyboardOverKeypad } from './useKeyboardOverKeypad';
