@@ -8,7 +8,7 @@ import {
   resumeDownloadStage,
   shouldDownloadRelease,
   shouldQueuePreparedUpdate,
-  transferAction,
+  transferStep,
 } from './policy';
 import { EAppUpdateStatus, EUpdateStrategy } from './type';
 
@@ -131,13 +131,13 @@ describe('App-owned update policy', () => {
   });
 
   test('cold startup resumes exactly the recorded operation', () => {
-    expect(transferAction(EAppUpdateStatus.downloadPackage)).toBe(
-      'DownloadPackage',
+    expect(transferStep(EAppUpdateStatus.downloadPackage)).toBe(
+      'downloadPackage',
     );
-    expect(transferAction(EAppUpdateStatus.downloadASC)).toBe('FetchSignature');
-    expect(transferAction(EAppUpdateStatus.verifyASC)).toBe('VerifySignature');
-    expect(transferAction(EAppUpdateStatus.verifyPackage)).toBe('CheckPackage');
-    expect(transferAction(EAppUpdateStatus.ready)).toBeNull();
+    expect(transferStep(EAppUpdateStatus.downloadASC)).toBe('downloadASC');
+    expect(transferStep(EAppUpdateStatus.verifyASC)).toBe('verifyASC');
+    expect(transferStep(EAppUpdateStatus.verifyPackage)).toBe('verifyPackage');
+    expect(transferStep(EAppUpdateStatus.ready)).toBeNull();
   });
 
   test('retry does not redownload after a signature failure', () => {

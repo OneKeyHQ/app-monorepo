@@ -1,5 +1,10 @@
 // cspell:ignore OCDS
 import { globalNetInfo } from '@onekeyhq/components/src/hooks/useNetInfo';
+import {
+  Event as Result,
+  State,
+  runCommand,
+} from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   EUpdateErrorCode,
@@ -12,8 +17,6 @@ import {
 } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
-const DOWNLOAD_RETRY_MAX_ATTEMPTS = 5;
-const URL_REFRESH_MAX_RETRIES = 3;
 const DOWNLOAD_RETRY_BASE_DELAY_MS = 1500;
 const DOWNLOAD_RETRY_MAX_DELAY_MS = 60_000;
 // Cap on how long we'll camp on the NetInfo listener before falling back to
@@ -228,223 +231,128 @@ export interface IDownloadRetryOptions {
   isFallbackFailure?: (error: unknown) => boolean;
 }
 
-/**
- * Retries `operation` on transient bundle / APK download failures (network
- * drops, partial truncation, transient server 5xx) up to
- * DOWNLOAD_RETRY_MAX_ATTEMPTS times. The native modules persist their
- * resume artifact (iOS .resume / Android & Desktop .partial) on each failure,
- * so each retry is a true range-resume rather than a from-byte-zero re-fetch.
- *
- * Wait strategy is reachability-aware: while NetInfo reports offline we camp
- * on its listener (capped by DOWNLOAD_RETRY_OFFLINE_WAIT_MS) and only release
- * once the link comes back; when online we use exponential backoff
- * (`1500 * 2^attempt + jitter[0,500)`, capped at DOWNLOAD_RETRY_MAX_DELAY_MS).
- *
- * Bails immediately for unrecoverable codes (SHA mismatch, HTTP
- * 401/403/404/410/501/505, config errors) so we don't waste backoff windows on
- * deterministic dead states.
- *
- * OCDS v1.1 §5.11 termination contract (active only when `options` carries
- * attempt-budget hooks — kit-bg's ServiceAppUpdate provides them):
- *   - On entry, if the service-instance budget is already exhausted, the
- *     download is terminal immediately.
- *   - Each attempt increments the budget; when the counter or a caller-supplied
- *     deadline trips, the loop ends with a DownloadGaveUpError.
- *   - A 401/403 (permanent-this-URL) triggers a single bounded URL refresh and
- *     one more attempt against the freshly-signed URL before going terminal.
- *   - On success the attempt budget is reset.
- */
+// The same request is resumed after renewal, including a verification call
+// that is fetching the full archive internally. The policy bounds both loops.
 export async function runDownloadWithRetry<T>(
   operation: () => Promise<T>,
   context: string,
-  options?: IDownloadRetryOptions,
+  options: IDownloadRetryOptions = {},
 ): Promise<T> {
-  const fallbackStep: TUpdateErrorStep = options?.step ?? 'download';
-  // §5.11 entry guard: a target that already exhausted the current service
-  // instance's budget is terminal before we run another download attempt.
-  if (options?.getBudget) {
-    const entry = await options.getBudget();
-    if (entry.givenUp) {
-      defaultLogger.app.appUpdate.log(
-        `${context}: attempt budget already exhausted on entry reason=${
-          entry.reason ?? ''
-        } — terminal`,
-      );
-      throw new DownloadGaveUpError({
-        reason: entry.reason ?? 'maxAttempts',
-        step: fallbackStep,
-      });
-    }
+  const { signal, step = 'download' } = options;
+  const budget = await options.getBudget?.();
+  if (budget?.givenUp)
+    throw new DownloadGaveUpError({
+      reason: budget.reason ?? 'maxAttempts',
+      step,
+    });
+  let value: { data: T } | undefined;
+  let last: Error | undefined;
+  let requestFailed = false;
+  let cause: unknown;
+  let attempt = -1;
+  let refreshAttempt = -1;
+
+  function onError(e: unknown): Result.Cancelled | Result.ActionFailed {
+    requestFailed = false;
+    const error = getUpdateError(e, step);
+    last = createUpdateError(error);
+    return error.code === EUpdateErrorCode.cancelled
+      ? Result.Cancelled
+      : Result.ActionFailed;
   }
 
-  // Tracks whether we've already spent the one-shot 401/403 URL refresh.
-  let urlRefreshed = false;
-  let lastError: Error | undefined;
+  async function wait(index: number) {
+    await waitBeforeRetry(index, context, signal);
+    throwIfAborted(signal, step);
+    return Result.Elapsed as const;
+  }
 
-  for (let attempt = 0; attempt <= DOWNLOAD_RETRY_MAX_ATTEMPTS; attempt += 1) {
-    throwIfAborted(options?.signal, fallbackStep);
-    // §5.11 — record before running so every native operation counts against
-    // the current service instance's attempt budget.
-    if (options?.recordAttempt) {
-      // eslint-disable-next-line no-await-in-loop
-      const budget = await options.recordAttempt();
-      if (budget.givenUp) {
-        defaultLogger.app.appUpdate.log(
-          `${context}: attempt budget exhausted reason=${
-            budget.reason ?? ''
-          } — terminal`,
-        );
-        throw new DownloadGaveUpError({
-          reason: budget.reason ?? 'maxAttempts',
-          cause: lastError,
-          step: fallbackStep,
-        });
-      }
-    }
-    throwIfAborted(options?.signal, fallbackStep);
-    try {
-      // eslint-disable-next-line no-await-in-loop
-      const result = await operation();
-      // §5.11 — success clears the attempt budget so the next target starts
-      // fresh and a stale give-up does not linger in this service instance.
-      if (options?.resetBudget) {
-        // eslint-disable-next-line no-await-in-loop
-        await options.resetBudget().catch(() => undefined);
-      }
-      return result;
-    } catch (e) {
-      // §4 — a 401/403 (permanent-this-URL) is not a blind retry: refresh the
-      // signed URL ONCE and try again against the fresh one. If the refresh
-      // yields no fresh URL, the URL is dead → terminal.
-      const updateError = getUpdateError(e, fallbackStep);
-      lastError = createUpdateError(updateError);
-      if (updateError.code === EUpdateErrorCode.cancelled) {
-        throw createUpdateError(updateError);
-      }
-      throwIfAborted(options?.signal, fallbackStep);
-      if (
-        shouldRefreshUpdateUrl(updateError) &&
-        options?.refreshUrl &&
-        !urlRefreshed &&
-        attempt < DOWNLOAD_RETRY_MAX_ATTEMPTS
-      ) {
-        urlRefreshed = true;
-        defaultLogger.app.appUpdate.log(
-          `${context}: 401/403 permanent-this-url — refreshing signed URL`,
-        );
-        let refreshedOk = false;
-        let lastTransientRefreshError: IUpdateErrorDTO | undefined;
-        for (
-          let refreshAttempt = 0;
-          refreshAttempt <= URL_REFRESH_MAX_RETRIES;
-          refreshAttempt += 1
-        ) {
-          throwIfAborted(options?.signal, fallbackStep);
-          let cancelledRefreshError: IUpdateErrorDTO | undefined;
-          // eslint-disable-next-line no-await-in-loop
-          const refreshOutcome = await options
-            .refreshUrl()
-            .catch((refreshErr: unknown) => {
-              const classified = getUpdateError(refreshErr, fallbackStep);
-              if (classified.code === EUpdateErrorCode.cancelled) {
-                cancelledRefreshError = classified;
-                return false;
+  const state = await runCommand(
+    Result.Transport,
+    {
+      async onRunRequest() {
+        attempt += 1;
+        throwIfAborted(signal, step);
+        const current = await options.recordAttempt?.();
+        if (current?.givenUp) {
+          last = new DownloadGaveUpError({
+            reason: current.reason ?? 'maxAttempts',
+            cause: last,
+            step,
+          });
+          return Result.ActionFailed;
+        }
+        throwIfAborted(signal, step);
+        try {
+          value = { data: await operation() };
+          await options.resetBudget?.().catch(() => undefined);
+          return Result.Succeeded;
+        } catch (e) {
+          const error = getUpdateError(e, step);
+          requestFailed = error.code !== EUpdateErrorCode.cancelled;
+          cause = e;
+          last = createUpdateError(error);
+          if (error.code === EUpdateErrorCode.cancelled)
+            return Result.Cancelled;
+          throwIfAborted(signal, step);
+          if (options.refreshUrl && shouldRefreshUpdateUrl(error))
+            return Result.UrlExpired;
+          return isRetryableUpdateError(error)
+            ? Result.Transient
+            : Result.Rejected;
+        }
+      },
+      onWaitNetwork: () => wait(attempt),
+      async onRenewLink() {
+        requestFailed = false;
+        const status = await runCommand(
+          Result.Renew,
+          {
+            onWaitLink: () => wait(refreshAttempt),
+            async onRequestLink() {
+              refreshAttempt += 1;
+              throwIfAborted(signal, step);
+              const response = await options
+                .refreshUrl?.()
+                .catch((e: unknown) => {
+                  const error = getUpdateError(e, step);
+                  if (error.code === EUpdateErrorCode.cancelled)
+                    throw createUpdateError(error);
+                  return isRetryableUpdateError(error)
+                    ? { refreshed: false, retryableError: error }
+                    : false;
+                });
+              throwIfAborted(signal, step);
+              if (response === true || (response && response.refreshed))
+                return Result.Renewed;
+              if (response && response.retryableError) {
+                last = createUpdateError({ ...response.retryableError, step });
+                return Result.Transient;
               }
-              return isRetryableUpdateError(classified)
-                ? { refreshed: false as const, retryableError: classified }
-                : false;
-            });
-          if (cancelledRefreshError) {
-            throw createUpdateError(cancelledRefreshError);
-          }
-          throwIfAborted(options?.signal, fallbackStep);
-          refreshedOk =
-            typeof refreshOutcome === 'boolean'
-              ? refreshOutcome
-              : refreshOutcome.refreshed;
-          if (refreshedOk) {
-            break;
-          }
-          if (
-            typeof refreshOutcome === 'object' &&
-            refreshOutcome.retryableError
-          ) {
-            lastTransientRefreshError = refreshOutcome.retryableError;
-            if (refreshAttempt < URL_REFRESH_MAX_RETRIES) {
-              defaultLogger.app.appUpdate.log(
-                `${context}: signed URL refresh transient failure (${refreshAttempt + 1}/${URL_REFRESH_MAX_RETRIES}) — retrying refresh after backoff code=${refreshOutcome.retryableError.code}`,
-              );
-              // eslint-disable-next-line no-await-in-loop
-              await waitBeforeRetry(
-                refreshAttempt,
-                `${context}:refreshUrl`,
-                options?.signal,
-              );
-              throwIfAborted(options?.signal, fallbackStep);
-              // eslint-disable-next-line no-continue
-              continue;
-            }
-            defaultLogger.app.appUpdate.log(
-              `${context}: signed URL refresh failed transiently after ${URL_REFRESH_MAX_RETRIES + 1} attempts — preserving retryable error code=${refreshOutcome.retryableError.code}`,
-            );
-            throw createUpdateError({
-              ...lastTransientRefreshError,
-              step: fallbackStep,
-            });
-          }
-          throw new DownloadGaveUpError({
-            reason: 'urlDead',
-            cause: e,
-            step: fallbackStep,
-          });
-        }
-        // Retry immediately against the fresh URL (no backoff: this is not a
-        // transient network failure, the prior URL was simply expired).
-        // eslint-disable-next-line no-continue
-        continue;
-      }
-      if (
-        !isRetryableUpdateError(updateError) ||
-        attempt === DOWNLOAD_RETRY_MAX_ATTEMPTS
-      ) {
-        // §5.11 — if the error that ends the run came from the single-stream
-        // fallback path, the fallback itself failed, which IS the terminal
-        // failure of the whole download. Surface it as a definitive give-up
-        // ('fallbackFailed') rather than leaking the bare transport error, so
-        // the fallback is never a silent black hole.
-        if (options?.isFallbackFailure?.(e)) {
-          defaultLogger.app.appUpdate.log(
-            `${context}: single-stream fallback failed — terminal (fallbackFailed) code=${
-              updateError.code
-            }`,
-          );
-          throw new DownloadGaveUpError({
-            reason: 'fallbackFailed',
-            cause: e,
-            step: fallbackStep,
-          });
-        }
-        throw createUpdateError(updateError);
-      }
-      const isOffline =
-        globalNetInfo.currentState().isInternetReachable === false;
-      const baseDelayMs = computeDownloadRetryDelayMs(attempt);
-      defaultLogger.app.appUpdate.log(
-        `${context}: retry ${attempt + 1}/${DOWNLOAD_RETRY_MAX_ATTEMPTS} ${
-          isOffline
-            ? `offline-wait≤${DOWNLOAD_RETRY_OFFLINE_WAIT_MS}ms`
-            : `in ${baseDelayMs}ms`
-        } — code=${updateError.code}`,
-      );
-      // eslint-disable-next-line no-await-in-loop
-      await waitBeforeRetry(attempt, context, options?.signal);
-      throwIfAborted(options?.signal, fallbackStep);
-    }
+              last = new DownloadGaveUpError({
+                reason: 'urlDead',
+                cause,
+                step,
+              });
+              return Result.ActionFailed;
+            },
+          },
+          onError,
+        );
+        return status === State.TransportDone
+          ? Result.Renewed
+          : Result.ActionFailed;
+      },
+    },
+    onError,
+  );
+  if (value && state === State.TransportDone) return value.data;
+  if (
+    requestFailed &&
+    !(last instanceof DownloadGaveUpError) &&
+    options.isFallbackFailure?.(cause)
+  ) {
+    throw new DownloadGaveUpError({ reason: 'fallbackFailed', cause, step });
   }
-  // Unreachable: the loop either returns on success or throws on the
-  // attempt === MAX iteration. Keep the throw to satisfy TS control flow.
-  throw createUpdateError({
-    code: EUpdateErrorCode.unknown,
-    step: fallbackStep,
-  });
+  throw last ?? createUpdateError({ code: EUpdateErrorCode.unknown, step });
 }

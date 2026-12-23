@@ -21,7 +21,7 @@ import {
   canInstallBundleFromUi,
   completionAction,
   releaseAction,
-  transferAction,
+  transferStep,
 } from '@onekeyhq/shared/src/appUpdate/policy';
 import {
   EAppEventBusNames,
@@ -659,15 +659,15 @@ export function useAppUpdateForegroundEffects(enabled = true) {
         toUpdatePreviewPage(true, { ...info, isForceUpdate: forceUpdate });
       }
 
-      const transfer = transferAction(info.status);
-      if (transfer === 'DownloadPackage') {
-        void downloadPackage();
-      } else if (transfer === 'FetchSignature') {
-        void downloadASC();
-      } else if (transfer === 'VerifySignature') {
-        void verifyASC();
-      } else if (transfer === 'CheckPackage') {
-        void verifyPackage();
+      const transfer = transferStep(info.status);
+      if (transfer) {
+        const handlers = {
+          downloadPackage,
+          downloadASC,
+          verifyASC,
+          verifyPackage,
+        };
+        void handlers[transfer]();
       } else if (
         info.status === EAppUpdateStatus.verifyASCFailed &&
         getUpdateFileType(info) === EUpdateFileType.jsBundle &&
@@ -908,18 +908,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
       if (state !== 'active') return;
       const step =
         await backgroundApiProxy.serviceAppUpdate.shouldResumeStalledDownload();
-      // Route by step so an ASC-only failure resumes via downloadASC()
-      // instead of downloadPackage(). The latter clears downloadedEvent
-      // and forces a full re-download of an already-on-disk package —
-      // wasted bandwidth, especially under foreground/background churn
-      // or a permanent 403/404 on the ASC URL.
-      if (step === 'downloadPackage') {
-        void downloadPackage();
-      } else if (step === 'downloadASC') {
-        void downloadASC();
-      } else if (step === 'verifyASC') {
-        void verifyASC();
-      }
+      if (step) void { downloadPackage, downloadASC, verifyASC }[step]();
     });
     return () => sub.remove();
   }, [downloadASC, downloadPackage, enabled, verifyASC]);

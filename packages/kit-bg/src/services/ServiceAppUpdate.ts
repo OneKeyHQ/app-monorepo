@@ -25,8 +25,10 @@ import {
   normalizeFeaturedChangelog,
   resolveUpdateDecision,
 } from '@onekeyhq/shared/src/appUpdate';
+import { Event as PolicyEvent } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import {
   resumeDownloadStage,
+  retryEvidence,
   shouldDownloadRelease,
 } from '@onekeyhq/shared/src/appUpdate/policy';
 import {
@@ -751,94 +753,99 @@ class ServiceAppUpdate extends ServiceBase {
   private startFailedRecoveryTimer() {
     clearTimeout(failedRecoveryTimerId);
     failedRecoveryTimerId = setTimeout(
-      async () => {
-        const appInfo = await appUpdatePersistAtom.get();
-        defaultLogger.app.appUpdate.log(
-          `Failed recovery timer fired, current status: ${appInfo.status}`,
-        );
-        if (
-          !ServiceAppUpdate.FAILED_STATUSES.includes(appInfo.status) ||
-          !appInfo.updateError ||
-          !isRetryableUpdateError(appInfo.updateError)
-        ) {
-          return;
-        }
-
-        // --- retry-limit gate ---
-        const targetKey = this.computeUpdateTargetKey(appInfo);
-        if (targetKey) {
-          const prev = failedRecoveryRetryCount.get(targetKey) || 0;
-          const next = prev + 1;
-          failedRecoveryRetryCount.set(targetKey, next);
-
-          if (next > MAX_FAILED_RECOVERY_RETRY) {
-            // Exhausted — freeze and ignore this target.
-            const now = Date.now();
-            defaultLogger.app.appUpdate.log(
-              `Failed recovery: retry exhausted for ${targetKey} (count=${next}), freezing`,
-            );
-            await appUpdatePersistAtom.set((p) => ({
-              ...p,
-              downloadRetryExhausted: true,
-              freezeUntil: now + FAILED_RECOVERY_FREEZE_MS,
-              ignoredTargets: {
-                ...p.ignoredTargets,
-                [targetKey]: {
-                  reason: 'DOWNLOAD_RETRY_EXHAUSTED',
-                  createdAt: now,
-                  expiresAt: now + FAILED_RECOVERY_IGNORE_TTL_MS,
-                },
-              },
-            }));
-            return;
-          }
-          defaultLogger.app.appUpdate.log(
-            `Failed recovery: resetting for ${targetKey} (retry ${next}/${MAX_FAILED_RECOVERY_RETRY})`,
-          );
-        }
-
-        // --- reset failed → notify for another attempt ---
-        await this.resetDownloadAttemptBudget({
-          targetKey: `${appInfo.latestVersion ?? ''}:${
-            getUpdateFileType(appInfo) === EUpdateFileType.jsBundle
-              ? (appInfo.jsBundleVersion ?? EUpdateFileType.jsBundle)
-              : EUpdateFileType.appShell
-          }`,
-        });
-        const isRetryableJsBundleVerifyAscFailed =
-          appInfo.status === EAppUpdateStatus.verifyASCFailed &&
-          getUpdateFileType(appInfo) === EUpdateFileType.jsBundle &&
-          Boolean(appInfo.downloadedEvent);
-        if (isRetryableJsBundleVerifyAscFailed) {
-          // Preserve verifyASCFailed + downloadedEvent so persisted native/desktop
-          // full-bundle fallback state and partial artifacts are resumed directly
-          // via verifyASC instead of restarting downloadPackage(). Signal the
-          // foreground so an already-foregrounded app retries without waiting
-          // for an AppState transition or restart.
-          defaultLogger.app.appUpdate.log(
-            'Failed recovery: refreshed attempt budget and requesting foreground verifyASC resume while preserving retryable jsBundle verifyASCFailed state',
-          );
-          appEventBus.emit(EAppEventBusNames.StartAutoDownloadUpdate, {
-            decision: 'jsBundleVerifyASCRecovery',
-            step: 'verifyASC',
-          });
-          return;
-        }
-        const shouldClearDownload =
-          ServiceAppUpdate.VERIFY_FAILED_STATUSES.includes(appInfo.status) ||
-          appInfo.status === EAppUpdateStatus.failed ||
-          appInfo.status === EAppUpdateStatus.updateIncomplete;
-        await appUpdatePersistAtom.set((p) => ({
-          ...p,
-          errorText: undefined,
-          updateError: undefined,
-          status: EAppUpdateStatus.notify,
-          downloadedEvent: shouldClearDownload ? undefined : p.downloadedEvent,
-        }));
-      },
+      async () => this.recoverFailedTransfer(await appUpdatePersistAtom.get()),
       timerUtils.getTimeDurationMs({ hour: 2 }),
     );
     (failedRecoveryTimerId as { unref?: () => void })?.unref?.();
+  }
+
+  private async recoverFailedTransfer(appInfo: IAppUpdateInfo) {
+    if (
+      !ServiceAppUpdate.FAILED_STATUSES.includes(appInfo.status) ||
+      !appInfo.updateError ||
+      !isRetryableUpdateError(appInfo.updateError)
+    ) {
+      return;
+    }
+
+    const targetKey = this.computeUpdateTargetKey(appInfo);
+    if (targetKey) {
+      const prev = failedRecoveryRetryCount.get(targetKey) || 0;
+      const next = prev + 1;
+      failedRecoveryRetryCount.set(targetKey, next);
+
+      if (next > MAX_FAILED_RECOVERY_RETRY) {
+        // Exhausted — freeze and ignore this target.
+        const now = Date.now();
+        defaultLogger.app.appUpdate.log(
+          `Failed recovery: retry exhausted for ${targetKey} (count=${next}), freezing`,
+        );
+        await appUpdatePersistAtom.set((p) =>
+          !matchesExpectedUpdateSnapshot(p, appInfo)
+            ? p
+            : {
+                ...p,
+                downloadRetryExhausted: true,
+                freezeUntil: now + FAILED_RECOVERY_FREEZE_MS,
+                ignoredTargets: {
+                  ...p.ignoredTargets,
+                  [targetKey]: {
+                    reason: 'DOWNLOAD_RETRY_EXHAUSTED',
+                    createdAt: now,
+                    expiresAt: now + FAILED_RECOVERY_IGNORE_TTL_MS,
+                  },
+                },
+              },
+        );
+        return;
+      }
+      defaultLogger.app.appUpdate.log(
+        `Failed recovery: resetting for ${targetKey} (retry ${next}/${MAX_FAILED_RECOVERY_RETRY})`,
+      );
+    }
+
+    // --- reset failed → notify for another attempt ---
+    await this.resetDownloadAttemptBudget({
+      targetKey: `${appInfo.latestVersion ?? ''}:${
+        getUpdateFileType(appInfo) === EUpdateFileType.jsBundle
+          ? (appInfo.jsBundleVersion ?? EUpdateFileType.jsBundle)
+          : EUpdateFileType.appShell
+      }`,
+    });
+    if (
+      getUpdateFileType(appInfo) === EUpdateFileType.jsBundle &&
+      retryEvidence(appInfo) === PolicyEvent.RetrySignature
+    ) {
+      if (
+        !matchesExpectedUpdateSnapshot(
+          await appUpdatePersistAtom.get(),
+          appInfo,
+        )
+      )
+        return;
+      appEventBus.emit(EAppEventBusNames.StartAutoDownloadUpdate, {
+        decision: 'jsBundleVerifyASCRecovery',
+        step: 'verifyASC',
+      });
+      return;
+    }
+    const shouldClearDownload =
+      ServiceAppUpdate.VERIFY_FAILED_STATUSES.includes(appInfo.status) ||
+      appInfo.status === EAppUpdateStatus.failed ||
+      appInfo.status === EAppUpdateStatus.updateIncomplete;
+    await appUpdatePersistAtom.set((p) =>
+      !matchesExpectedUpdateSnapshot(p, appInfo)
+        ? p
+        : {
+            ...p,
+            errorText: undefined,
+            updateError: undefined,
+            status: EAppUpdateStatus.notify,
+            downloadedEvent: shouldClearDownload
+              ? undefined
+              : p.downloadedEvent,
+          },
+    );
   }
 
   @backgroundMethod()
@@ -1030,6 +1037,33 @@ class ServiceAppUpdate extends ServiceBase {
       return snapshot;
     }
 
+    return (
+      (await this.invalidateMissing(snapshot, availability.status)) ??
+      appUpdatePersistAtom.get()
+    );
+  }
+
+  @backgroundMethod()
+  public async recoverMissingDiff(expected: IAppUpdateInfo) {
+    const receipt = expected.downloadedEvent;
+    if (
+      (expected.status !== EAppUpdateStatus.verifyASC &&
+        expected.status !== EAppUpdateStatus.verifyPackage) ||
+      getUpdateFileType(expected) !== EUpdateFileType.jsBundle ||
+      !(receipt?.diffDownloadUrl || receipt?.diffSha256) ||
+      receipt.latestVersion !== expected.latestVersion ||
+      receipt.bundleVersion !== expected.jsBundleVersion
+    )
+      return undefined;
+    return this.invalidateMissing(expected, 'diff', true);
+  }
+
+  private async invalidateMissing(
+    snapshot: IAppUpdateInfo,
+    reason: string,
+    diff = false,
+  ) {
+    const isJsBundle = getUpdateFileType(snapshot) === EUpdateFileType.jsBundle;
     const isAutoStrategy = isAutoUpdateStrategy(snapshot.updateStrategy);
     let nextStatus: EAppUpdateStatus;
     if (isAutoStrategy) {
@@ -1045,24 +1079,28 @@ class ServiceAppUpdate extends ServiceBase {
       ? `${APP_SHELL_PACKAGE_RECOVERY_RETRY_KEY_PREFIX}${updateTargetKey}`
       : null;
     let invalidated = false;
+    const sameTarget = (current: IAppUpdateInfo) =>
+      matchesExpectedUpdateSnapshot(current, snapshot) &&
+      current.updateStrategy === snapshot.updateStrategy &&
+      current.jsBundle?.diffDownloadUrl ===
+        snapshot.jsBundle?.diffDownloadUrl &&
+      current.downloadedEvent?.diffDownloadUrl ===
+        snapshot.downloadedEvent?.diffDownloadUrl &&
+      current.jsBundle?.diffSha256 === snapshot.jsBundle?.diffSha256 &&
+      current.jsBundle?.diffSignature === snapshot.jsBundle?.diffSignature &&
+      current.downloadedEvent?.diffSha256 ===
+        snapshot.downloadedEvent?.diffSha256 &&
+      current.downloadedEvent?.diffSignature ===
+        snapshot.downloadedEvent?.diffSignature;
     await this.appShellTargetMutex.runExclusive(async () => {
+      // Leave the receipt intact if cleanup fails. Verify ownership again
+      // before publishing recovery after the asynchronous host operation.
+      if (diff) {
+        if (!sameTarget(await appUpdatePersistAtom.get())) return;
+        await BundleUpdate.clearDownload();
+      }
       await appUpdatePersistAtom.set((current) => {
-        const isSamePackageState =
-          current.status === snapshot.status &&
-          current.latestVersion === snapshot.latestVersion &&
-          current.jsBundleVersion === snapshot.jsBundleVersion &&
-          current.updateStrategy === snapshot.updateStrategy &&
-          current.storeUrl === snapshot.storeUrl &&
-          current.downloadedEvent?.latestVersion ===
-            snapshot.downloadedEvent?.latestVersion &&
-          current.downloadedEvent?.bundleVersion ===
-            snapshot.downloadedEvent?.bundleVersion &&
-          current.downloadedEvent?.downloadUrl ===
-            snapshot.downloadedEvent?.downloadUrl &&
-          current.downloadedEvent?.sha256 === snapshot.downloadedEvent?.sha256;
-        if (!isSamePackageState) {
-          return current;
-        }
+        if (!sameTarget(current)) return current;
         invalidated = true;
         let fullFlowRetryByTarget = current.fullFlowRetryByTarget;
         if (recoveryTargetKey) {
@@ -1093,9 +1131,9 @@ class ServiceAppUpdate extends ServiceBase {
 
       if (invalidated) {
         clearTimeout(failedRecoveryTimerId);
-        if (isJsBundle) {
+        if (isJsBundle && !diff) {
           await BundleUpdate.clearDownload?.().catch(() => undefined);
-        } else if (platformEnv.isNativeAndroid) {
+        } else if (!isJsBundle && platformEnv.isNativeAndroid) {
           await AppUpdate.clearPackage?.().catch(() => undefined);
         }
         const latest = await appUpdatePersistAtom.get();
@@ -1121,7 +1159,7 @@ class ServiceAppUpdate extends ServiceBase {
 
     if (invalidated) {
       defaultLogger.app.appUpdate.log(
-        `reconcileAppShellPackage: ${availability.status} package invalidated ${snapshot.status} state (${nextStatus})`,
+        `reconcileAppShellPackage: ${reason} package invalidated ${snapshot.status} state (${nextStatus})`,
       );
       if (nextStatus === EAppUpdateStatus.notify) {
         setTimeout(() => {
@@ -1145,7 +1183,7 @@ class ServiceAppUpdate extends ServiceBase {
         }, 0);
       }
     }
-    return appUpdatePersistAtom.get();
+    return invalidated ? appUpdatePersistAtom.get() : undefined;
   }
 
   @backgroundMethod()
@@ -1905,50 +1943,8 @@ class ServiceAppUpdate extends ServiceBase {
         readyAt: undefined,
         installSource: undefined,
       }));
-    } else if (
-      ServiceAppUpdate.FAILED_STATUSES.includes(appInfo.status) &&
-      appInfo.updateError &&
-      isRetryableUpdateError(appInfo.updateError)
-    ) {
-      // Safety net: also subject to the same retry limit as
-      // startFailedRecoveryTimer to prevent infinite resets.
-      const targetKey = this.computeUpdateTargetKey(appInfo);
-      if (targetKey) {
-        const prev = failedRecoveryRetryCount.get(targetKey) || 0;
-        if (prev >= MAX_FAILED_RECOVERY_RETRY) {
-          await appUpdatePersistAtom.set((p) => ({
-            ...p,
-            downloadRetryExhausted: true,
-          }));
-          defaultLogger.app.appUpdate.log(
-            `refreshUpdateStatus: retry exhausted for ${targetKey} (count=${prev}), skipping reset`,
-          );
-          return;
-        }
-        failedRecoveryRetryCount.set(targetKey, prev + 1);
-      }
-
-      defaultLogger.app.appUpdate.log(
-        `refreshUpdateStatus: resetting failed status ${appInfo.status} to notify`,
-      );
-      await this.resetDownloadAttemptBudget({
-        targetKey: `${appInfo.latestVersion ?? ''}:${
-          getUpdateFileType(appInfo) === EUpdateFileType.jsBundle
-            ? (appInfo.jsBundleVersion ?? EUpdateFileType.jsBundle)
-            : EUpdateFileType.appShell
-        }`,
-      });
-      const shouldClearDownload =
-        ServiceAppUpdate.VERIFY_FAILED_STATUSES.includes(appInfo.status) ||
-        appInfo.status === EAppUpdateStatus.failed ||
-        appInfo.status === EAppUpdateStatus.updateIncomplete;
-      await appUpdatePersistAtom.set((prev) => ({
-        ...prev,
-        errorText: undefined,
-        updateError: undefined,
-        status: EAppUpdateStatus.notify,
-        downloadedEvent: shouldClearDownload ? undefined : prev.downloadedEvent,
-      }));
+    } else {
+      await this.recoverFailedTransfer(appInfo);
     }
   }
 
@@ -1996,6 +1992,7 @@ class ServiceAppUpdate extends ServiceBase {
 
   private armStageWatchdog(
     stage: 'download' | 'downloadASC' | 'verifyASC' | 'verifyPackage',
+    attemptId?: string,
   ) {
     clearTimeout(downloadTimeoutId);
     // Keep verify-stage watchdogs longer than the 30m download window so
@@ -2006,34 +2003,11 @@ class ServiceAppUpdate extends ServiceBase {
         ? timerUtils.getTimeDurationMs({ minute: 30 })
         : timerUtils.getTimeDurationMs({ minute: 60 });
     downloadTimeoutId = setTimeout(async () => {
-      switch (stage) {
-        case 'download':
-          await this.downloadPackageFailed({
-            code: EUpdateErrorCode.timeout,
-            step: 'download',
-          });
-          break;
-        case 'downloadASC':
-          await this.downloadASCFailed({
-            code: EUpdateErrorCode.timeout,
-            step: 'downloadASC',
-          });
-          break;
-        case 'verifyASC':
-          await this.verifyASCFailed({
-            code: EUpdateErrorCode.timeout,
-            step: 'verifyASC',
-          });
-          break;
-        case 'verifyPackage':
-          await this.verifyPackageFailed({
-            code: EUpdateErrorCode.timeout,
-            step: 'verifyPackage',
-          });
-          break;
-        default:
-          break;
-      }
+      await this.recordTransferFailure(
+        stage === 'download' ? 'downloadPackage' : stage,
+        { code: EUpdateErrorCode.timeout, step: stage },
+        attemptId,
+      );
     }, timeoutMs);
     (downloadTimeoutId as { unref?: () => void })?.unref?.();
   }
@@ -2118,7 +2092,7 @@ class ServiceAppUpdate extends ServiceBase {
       }
       if (!(await this.canDownloadCurrentTarget())) return false;
       clearTimeout(failedRecoveryTimerId);
-      this.armStageWatchdog('download');
+      this.armStageWatchdog('download', attemptId);
       await appUpdatePersistAtom.set((prev) => ({
         ...prev,
         errorText: undefined,
@@ -2193,6 +2167,7 @@ class ServiceAppUpdate extends ServiceBase {
     // downloadASC / verifyASC / done by the time we set, and we must
     // not regress those healthy states back to downloadPackage.
     let healed = false;
+    let attemptId: string | undefined;
     await appUpdatePersistAtom.set((prev) => {
       if (
         prev.status !== EAppUpdateStatus.downloadPackageFailed ||
@@ -2201,6 +2176,7 @@ class ServiceAppUpdate extends ServiceBase {
       )
         return prev;
       healed = true;
+      attemptId = prev.currentUpdateAttemptId;
       return {
         ...prev,
         status: EAppUpdateStatus.downloadPackage,
@@ -2217,16 +2193,7 @@ class ServiceAppUpdate extends ServiceBase {
     // the previous JS instance was killed and the foreground download
     // outlived it). Without this, percent could hit 100% but no further
     // step transitions would ever fire.
-    clearTimeout(downloadTimeoutId);
-    downloadTimeoutId = setTimeout(
-      async () => {
-        await this.downloadPackageFailed({
-          code: EUpdateErrorCode.timeout,
-          step: 'download',
-        });
-      },
-      timerUtils.getTimeDurationMs({ minute: 30 }),
-    );
+    this.armStageWatchdog('download', attemptId);
   }
 
   private async recordTransferFailure(
@@ -2832,7 +2799,7 @@ class ServiceAppUpdate extends ServiceBase {
         return false;
       }
       if (step === 'downloadASC') clearTimeout(failedRecoveryTimerId);
-      this.armStageWatchdog(step);
+      this.armStageWatchdog(step, attemptId);
       await appUpdatePersistAtom.set((prev) => ({
         ...prev,
         errorText: undefined,

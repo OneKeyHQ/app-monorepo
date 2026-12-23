@@ -7636,6 +7636,84 @@ describe('update self-healing and startup self-check', () => {
     expect(updated.jsBundle?.diffSignature).toBeUndefined();
   });
 
+  test('launch refresh preserves the same retryable signature receipt as the timer', async () => {
+    const downloadedEvent = {
+      latestVersion: '1.0.0',
+      bundleVersion: '89',
+      sha256: 'a'.repeat(64),
+    };
+    resetAtom({
+      latestVersion: '1.0.0',
+      jsBundleVersion: '89',
+      downloadedEvent,
+      updateError: { code: EUpdateErrorCode.networkError, step: 'verifyASC' },
+      status: EAppUpdateStatus.verifyASCFailed,
+    });
+    await service.refreshUpdateStatus();
+    expect(atomValue.status).toBe(EAppUpdateStatus.verifyASCFailed);
+    expect(atomValue.downloadedEvent).toEqual(downloadedEvent);
+  });
+
+  describe('missing diff ownership', () => {
+    const {
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const downloadedEvent = {
+      latestVersion: '1.0.0',
+      bundleVersion: '91',
+      diffSha256: 'b'.repeat(64),
+      sha256: 'a'.repeat(64),
+    };
+    beforeEach(() => {
+      resetAtom({
+        status: EAppUpdateStatus.verifyPackage,
+        latestVersion: '1.0.0',
+        jsBundleVersion: '91',
+        currentUpdateAttemptId: 'original',
+        downloadedEvent,
+        updateStrategy: EUpdateStrategy.manual,
+      });
+      BundleUpdate.clearDownload.mockClear();
+    });
+
+    test('concurrent reports clean exactly once', async () => {
+      const snapshot = { ...atomValue };
+      const results = await Promise.all([
+        service.recoverMissingDiff(snapshot),
+        service.recoverMissingDiff(snapshot),
+      ]);
+      expect(results.filter(Boolean)).toHaveLength(1);
+      expect(BundleUpdate.clearDownload).toHaveBeenCalledTimes(1);
+      expect(atomValue.status).toBe(EAppUpdateStatus.updateIncomplete);
+      expect(atomValue.downloadedEvent).toBeUndefined();
+    });
+
+    test.each([
+      { currentUpdateAttemptId: 'new' },
+      { status: EAppUpdateStatus.ready },
+      { jsBundleVersion: '92' },
+      { downloadedEvent: { ...downloadedEvent, diffSha256: 'other' } },
+      { downloadedEvent: { ...downloadedEvent, sha256: 'other' } },
+    ])('ignores stale report %o', async (change) => {
+      const snapshot = { ...atomValue };
+      resetAtom({ ...snapshot, ...change });
+      await expect(
+        service.recoverMissingDiff(snapshot),
+      ).resolves.toBeUndefined();
+      expect(BundleUpdate.clearDownload).not.toHaveBeenCalled();
+      expect(atomValue).toMatchObject(change);
+    });
+
+    test('cleanup rejection leaves the receipt intact', async () => {
+      BundleUpdate.clearDownload.mockRejectedValueOnce(new Error('storage'));
+      await expect(
+        service.recoverMissingDiff({ ...atomValue }),
+      ).rejects.toThrow('storage');
+      expect(atomValue.downloadedEvent).toEqual(downloadedEvent);
+      expect(atomValue.status).toBe(EAppUpdateStatus.verifyPackage);
+    });
+  });
+
   test('2-hour failed recovery timer signals foreground verifyASC resume while preserving verifyASCFailed and downloadedEvent', async () => {
     jest.useFakeTimers();
     const emitSpy = jest.spyOn(appEventBus, 'emit');

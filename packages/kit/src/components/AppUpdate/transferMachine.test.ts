@@ -11,15 +11,32 @@ import { failureOutcome, runTransferMachine } from './transferMachine';
 
 type ITransferActions = Parameters<typeof runTransferMachine>[0];
 
-function actions(diffMissing = false): ITransferActions {
+function actions(name?: keyof ITransferActions): ITransferActions {
   return {
     onReadTransfer: async () => Outcome.BeginDownload,
-    onReadArtifact: async () => Outcome.DiffEligible,
-    onDownloadPackage: async () => Outcome.DiffDownloaded,
+    onReadArtifact: async () =>
+      name === 'onDownloadFull' ? Outcome.FullOnly : Outcome.DiffEligible,
+    onDownloadFull: async () => Outcome.FullDownloaded,
+    onCancelAttempt: async () => Outcome.Cancelled,
+    onRecordFailure: async () => Outcome.Recorded,
+    onReconcileMissing: async () => Outcome.Reconciled,
+    onDownloadDiff: async () => Outcome.DiffDownloaded,
     onFetchSignature: async () => Outcome.Fetched,
     onVerifySignature: async () => Outcome.SignatureValid,
-    onCheckPackage: async () =>
-      diffMissing ? Outcome.DiffMissing : Outcome.PackageValid,
+    async onCheckPackage() {
+      switch (name) {
+        case 'onDisableDiff':
+          return Outcome.DiffMissing;
+        case 'onReconcileMissing':
+          return Outcome.Missing;
+        case 'onCancelAttempt':
+          return Outcome.Cancelled;
+        case 'onRecordFailure':
+          return Outcome.Rejected;
+        default:
+          return Outcome.PackageValid;
+      }
+    },
     onPrepareTarget: async () => Outcome.Published,
     onDisableDiff: async () => Outcome.Marked,
   };
@@ -28,7 +45,11 @@ function actions(diffMissing = false): ITransferActions {
 const retry = {
   onReadTransfer: State.CheckLater,
   onReadArtifact: State.CheckLater,
-  onDownloadPackage: State.RetryDownload,
+  onDownloadFull: State.RetryDownload,
+  onCancelAttempt: State.Stopped,
+  onRecordFailure: State.Stopped,
+  onReconcileMissing: State.CheckLater,
+  onDownloadDiff: State.RetryDownload,
   onFetchSignature: State.RetryFetch,
   onVerifySignature: State.RetryVerify,
   onCheckPackage: State.RetryPackage,
@@ -42,12 +63,16 @@ describe.each(Object.keys(retry) as (keyof ITransferActions)[])(
     test.each([
       [EUpdateErrorCode.securityRejected, Outcome.Rejected, State.Stopped],
       [EUpdateErrorCode.storageError, Outcome.ActionFailed, State.Stopped],
-      [EUpdateErrorCode.cancelled, Outcome.Cancelled, State.Paused],
+      [
+        EUpdateErrorCode.cancelled,
+        Outcome.Cancelled,
+        name === 'onRecordFailure' ? State.Stopped : State.Paused,
+      ],
       [EUpdateErrorCode.timeout, Outcome.Transient, retry[name]],
     ] as const)(
       'handles a rejected promise with %s',
       async (code, outcome, state) => {
-        const bindings = actions(name === 'onDisableDiff');
+        const bindings = actions(name);
         const error = { code, step: 'download' as const };
         expect(failureOutcome(error)).toBe(outcome);
         const fail = jest.fn(async (): Promise<never> => {
@@ -60,7 +85,7 @@ describe.each(Object.keys(retry) as (keyof ITransferActions)[])(
     );
 
     test('a synchronous host error stops this transaction', async () => {
-      const bindings = actions(name === 'onDisableDiff');
+      const bindings = actions(name);
       bindings[name] = () => {
         throw new TypeError('bad host response');
       };

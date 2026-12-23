@@ -277,11 +277,11 @@ test('keeps app-shell progress scope stable until the target version changes', (
 });
 
 test.each([
-  [EAppUpdateStatus.downloadPackageFailed, mockDownloadPackage],
-  [EAppUpdateStatus.downloadASCFailed, mockDownloadASC],
-  [EAppUpdateStatus.verifyASCFailed, mockVerifyASC],
-  [EAppUpdateStatus.verifyPackageFailed, mockDownloadPackage],
-])('retryable %s resumes the failed step', async (status, expected) => {
+  EAppUpdateStatus.downloadPackageFailed,
+  EAppUpdateStatus.downloadASCFailed,
+  EAppUpdateStatus.verifyASCFailed,
+  EAppUpdateStatus.verifyPackageFailed,
+])('retryable %s delegates stage selection to Transfer', async (status) => {
   mockDownloadPackage.mockClear();
   mockDownloadASC.mockClear();
   mockVerifyASC.mockClear();
@@ -304,33 +304,30 @@ test.each([
   expect(view.getByTestId('header-update-whats-new').textContent).toBe(
     ETranslations.settings_whats_new,
   );
-  expect(expected).toHaveBeenCalledTimes(1);
-  expect(mockDownloadPackage).toHaveBeenCalledTimes(
-    status === EAppUpdateStatus.downloadPackageFailed ||
-      status === EAppUpdateStatus.verifyPackageFailed
-      ? 1
-      : 0,
-  );
+  expect(mockDownloadPackage).toHaveBeenCalledTimes(1);
+  expect(mockDownloadPackage).toHaveBeenCalledWith({ userInitiated: true });
+  expect(mockDownloadASC).not.toHaveBeenCalled();
+  expect(mockVerifyASC).not.toHaveBeenCalled();
 });
 
 test.each([
-  [EAppUpdateStatus.downloadASCFailed, mockDownloadASC],
-  [EAppUpdateStatus.verifyASCFailed, mockVerifyASC],
+  EAppUpdateStatus.downloadASCFailed,
+  EAppUpdateStatus.verifyASCFailed,
 ])(
-  'overlapping retries while the target gate is pending run %s once',
-  async (status, expected) => {
-    mockCanDownload.mockReset();
+  'overlapping retries while the transfer is pending run %s once',
+  async (status) => {
+    mockDownloadPackage.mockReset();
     mockDownloadPackage.mockClear();
     mockDownloadASC.mockClear();
     mockVerifyASC.mockClear();
     let resolveGate: (allowed: boolean) => void = () => {};
-    mockCanDownload.mockImplementationOnce(
+    mockDownloadPackage.mockImplementationOnce(
       () =>
         new Promise<boolean>((resolve) => {
           resolveGate = resolve;
         }),
     );
-    mockCanDownload.mockResolvedValue(true);
+
     const view = render(
       <UpdateCapsule
         showUpdate
@@ -352,57 +349,17 @@ test.each([
       fireEvent.click(view.getByTestId('header-update-retry'));
     });
     // The second click must be rejected while the first one is still awaiting
-    // the target gate.
-    expect(mockCanDownload).toHaveBeenCalledTimes(1);
+    // the transfer.
+    expect(mockDownloadPackage).toHaveBeenCalledTimes(1);
     await act(async () => {
       resolveGate(true);
     });
-    expect(expected).toHaveBeenCalledTimes(1);
+    expect(mockDownloadPackage).toHaveBeenCalledTimes(1);
     // The guard must be released after the retry settles.
     await act(async () => {
       fireEvent.click(view.getByTestId('header-update-retry'));
     });
-    expect(expected).toHaveBeenCalledTimes(2);
-  },
-);
-
-test.each([
-  [EAppUpdateStatus.downloadASCFailed, mockDownloadASC],
-  [EAppUpdateStatus.verifyASCFailed, mockVerifyASC],
-])(
-  'denied target gate releases the in-flight retry guard for %s',
-  async (status, expected) => {
-    mockCanDownload.mockReset();
-    mockDownloadPackage.mockClear();
-    mockDownloadASC.mockClear();
-    mockVerifyASC.mockClear();
-    mockCanDownload.mockResolvedValueOnce(false);
-    mockCanDownload.mockResolvedValue(true);
-    const view = render(
-      <UpdateCapsule
-        showUpdate
-        onWhatsNew={() => {}}
-        data={{
-          latestVersion: '2.0.0',
-          updateAt: 0,
-          updateStrategy: EUpdateStrategy.manual,
-          status,
-          updateError: {
-            code: EUpdateErrorCode.networkError,
-            step: 'download',
-          },
-        }}
-      />,
-    );
-    await act(async () => {
-      fireEvent.click(view.getByTestId('header-update-retry'));
-    });
-    expect(expected).not.toHaveBeenCalled();
-    // A denied retry must still release the guard so the user can try again.
-    await act(async () => {
-      fireEvent.click(view.getByTestId('header-update-retry'));
-    });
-    expect(expected).toHaveBeenCalledTimes(1);
+    expect(mockDownloadPackage).toHaveBeenCalledTimes(2);
   },
 );
 
@@ -685,7 +642,7 @@ test.each([
   EUpdateErrorCode.integrityFailed,
   EUpdateErrorCode.securityRejected,
 ])(
-  'jsBundle verifyASCFailed with %s clears artifact and re-downloads cleanly instead of re-verifying rejected bytes',
+  'jsBundle verifyASCFailed with %s delegates rejected bytes to Transfer',
   async (errorCode) => {
     mockPrepareUserUpdateRetry.mockClear();
     mockDownloadPackage.mockClear();
@@ -710,78 +667,11 @@ test.each([
     await act(async () => {
       fireEvent.click(view.getByTestId('header-update-retry'));
     });
-    expect(mockPrepareUserUpdateRetry).toHaveBeenCalledWith({
-      preserveArtifact: false,
-    });
+    expect(mockPrepareUserUpdateRetry).not.toHaveBeenCalled();
     expect(mockDownloadPackage).toHaveBeenCalledWith({ userInitiated: true });
     expect(mockVerifyASC).not.toHaveBeenCalled();
   },
 );
-
-test('capsule retry calls prepareUserUpdateRetry before target gate so frozen/exhausted targets recover', async () => {
-  let targetFrozen = true;
-  mockPrepareUserUpdateRetry.mockImplementationOnce(async () => {
-    targetFrozen = false;
-    return {};
-  });
-  mockCanDownload.mockImplementationOnce(async () => !targetFrozen);
-  mockDownloadPackage.mockClear();
-
-  const view = render(
-    <UpdateCapsule
-      showUpdate
-      onWhatsNew={() => {}}
-      data={{
-        latestVersion: '2.0.0',
-        downloadUrl: 'https://cdn.onekey.so/OneKey-Wallet-2.0.0.dmg',
-        updateAt: 0,
-        updateStrategy: EUpdateStrategy.manual,
-        status: EAppUpdateStatus.downloadPackageFailed,
-        downloadRetryExhausted: true,
-        updateError: {
-          code: EUpdateErrorCode.networkError,
-          step: 'download',
-        },
-      }}
-    />,
-  );
-  await act(async () => {
-    fireEvent.click(view.getByTestId('header-update-retry'));
-  });
-  expect(mockPrepareUserUpdateRetry).toHaveBeenCalledWith({
-    preserveArtifact: false,
-  });
-  expect(mockDownloadPackage).toHaveBeenCalledWith({ userInitiated: true });
-});
-
-test('capsule downloadASCFailed retry preserves artifact when clearing user retry freeze', async () => {
-  mockPrepareUserUpdateRetry.mockClear();
-  mockDownloadASC.mockClear();
-  const view = render(
-    <UpdateCapsule
-      showUpdate
-      onWhatsNew={() => {}}
-      data={{
-        latestVersion: '2.0.0',
-        downloadUrl: 'https://cdn.onekey.so/OneKey-Wallet-2.0.0.dmg',
-        updateAt: 0,
-        updateStrategy: EUpdateStrategy.manual,
-        status: EAppUpdateStatus.downloadASCFailed,
-        updateError: {
-          code: EUpdateErrorCode.networkError,
-          step: 'downloadASC',
-        },
-      }}
-    />,
-  );
-  await act(async () => {
-    fireEvent.click(view.getByTestId('header-update-retry'));
-  });
-  expect(mockPrepareUserUpdateRetry).toHaveBeenCalledWith({
-    preserveArtifact: true,
-  });
-  expect(mockDownloadASC).toHaveBeenCalledTimes(1);
-});
 
 test('install-time integrityFailed marks receipt Contents as Changed instead of Unchanged', () => {
   const { UpdateVerifyReceipt: RealReceipt } = jest.requireActual(

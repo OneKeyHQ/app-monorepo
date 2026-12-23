@@ -97,12 +97,8 @@ function DownloadVerify({
   usePreventRemove(!!isForceUpdate, () => {});
   const { data } = useAppUpdateInfo();
   const navigation = useAppNavigation();
-  const {
-    downloadPackage,
-    downloadASC,
-    showUpdateInCompleteDialog,
-    installPackage,
-  } = useDownloadPackage();
+  const { downloadPackage, showUpdateInCompleteDialog, installPackage } =
+    useDownloadPackage();
 
   const showInCompleteDialog = useCallback(() => {
     showUpdateInCompleteDialog({
@@ -231,13 +227,9 @@ function DownloadVerify({
     data.status === EAppUpdateStatus.manualInstall ||
     canRetryFromFooter;
 
-  const handleRetryFromFooter = useCallback(() => {
-    if (data.status === EAppUpdateStatus.downloadASCFailed) {
-      void downloadASC();
-      return;
-    }
+  const handleRetry = useCallback(() => {
     void downloadPackage({ userInitiated: true });
-  }, [data.status, downloadASC, downloadPackage]);
+  }, [downloadPackage]);
 
   let confirmButtonTextId = ETranslations.global_install;
   if (data.status === EAppUpdateStatus.manualInstall) {
@@ -250,7 +242,7 @@ function DownloadVerify({
   if (data.status === EAppUpdateStatus.manualInstall) {
     handleFooterConfirm = handleToManualInstall;
   } else if (canRetryFromFooter) {
-    handleFooterConfirm = handleRetryFromFooter;
+    handleFooterConfirm = handleRetry;
   }
 
   let postDownloadErrorTextId =
@@ -299,9 +291,7 @@ function DownloadVerify({
             }}
             renderAction={({ status }) =>
               status === EStepItemStatus.Failed ? (
-                <RetryButton
-                  onPress={() => void downloadPackage({ userInitiated: true })}
-                />
+                <RetryButton onPress={handleRetry} />
               ) : null
             }
           />
@@ -330,7 +320,7 @@ function DownloadVerify({
             }}
             renderAction={({ status }) =>
               status === EStepItemStatus.Failed ? (
-                <RetryButton onPress={downloadASC} />
+                <RetryButton onPress={handleRetry} />
               ) : null
             }
           />
@@ -399,11 +389,7 @@ function DownloadVerify({
               if (status === EStepItemStatus.Failed) {
                 return (
                   <XStack gap="$3" flexWrap="wrap">
-                    <RetryButton
-                      onPress={() =>
-                        void downloadPackage({ userInitiated: true })
-                      }
-                    />
+                    <RetryButton onPress={handleRetry} />
                     <ContactUsButton
                       onPress={() => {
                         void handleContactSupport();
@@ -480,11 +466,7 @@ function DownloadVerify({
               if (status === EStepItemStatus.Failed) {
                 return (
                   <XStack gap="$3" flexWrap="wrap">
-                    <RetryButton
-                      onPress={() =>
-                        void downloadPackage({ userInitiated: true })
-                      }
-                    />
+                    <RetryButton onPress={handleRetry} />
                     <ContactUsButton
                       onPress={() => {
                         void handleContactSupport();
@@ -510,9 +492,7 @@ function DownloadVerify({
                 id: postDownloadErrorTextId,
               })}
             </SizableText>
-            <RetryButton
-              onPress={() => void downloadPackage({ userInitiated: true })}
-            />
+            <RetryButton onPress={handleRetry} />
           </XStack>
         ) : null}
       </Page.Body>

@@ -1,4 +1,9 @@
 import {
+  EUpdateErrorCode,
+  isRetryableUpdateError,
+} from '../modules3rdParty/auto-update/error';
+
+import {
   Event as PolicyEvent,
   State as PolicyState,
   actionFor,
@@ -80,16 +85,24 @@ export function shouldDownloadRelease(input: IReleaseInput) {
 
 // A persisted in-flight stage requests resumption. The hook retains its
 // mutex, receipt checks and retry budget.
-export function transferAction(status: EAppUpdateStatus) {
-  switch (status) {
-    case EAppUpdateStatus.downloadPackage:
-      return actionFor(PolicyState.RetryDownload, PolicyEvent.Available);
-    case EAppUpdateStatus.downloadASC:
-      return actionFor(PolicyState.RetryFetch, PolicyEvent.Available);
-    case EAppUpdateStatus.verifyASC:
-      return actionFor(PolicyState.RetryVerify, PolicyEvent.Available);
-    case EAppUpdateStatus.verifyPackage:
-      return actionFor(PolicyState.RetryPackage, PolicyEvent.Available);
+export function transferStep(status: EAppUpdateStatus) {
+  const waiting: Partial<Record<EAppUpdateStatus, PolicyState>> = {
+    [EAppUpdateStatus.downloadPackage]: PolicyState.RetryDownload,
+    [EAppUpdateStatus.downloadASC]: PolicyState.RetryFetch,
+    [EAppUpdateStatus.verifyASC]: PolicyState.RetryVerify,
+    [EAppUpdateStatus.verifyPackage]: PolicyState.RetryPackage,
+  };
+  const state = waiting[status];
+  if (state === undefined) return null;
+  switch (actionFor(state, PolicyEvent.Available)) {
+    case 'ReadArtifact':
+      return 'downloadPackage' as const;
+    case 'FetchSignature':
+      return 'downloadASC' as const;
+    case 'VerifySignature':
+      return 'verifyASC' as const;
+    case 'CheckPackage':
+      return 'verifyPackage' as const;
     default:
       return null;
   }
@@ -143,37 +156,64 @@ export function shouldQueuePreparedUpdate({
   return next === PolicyState.Queue || next === PolicyState.Cold;
 }
 
-// The SDK chooses full vs delta internally. Never enqueue a second download
-// when only the signature or its verification needs to resume.
+// Only classify persisted evidence here. Transfer selects the next action.
+export function retryEvidence(
+  info: IAppUpdateInfo,
+):
+  | PolicyEvent.BeginDownload
+  | PolicyEvent.InvalidReceipt
+  | PolicyEvent.RetryFetchOnly
+  | PolicyEvent.RetrySignature
+  | PolicyEvent.RetryArchive {
+  const { status, downloadedEvent: receipt, updateError: error } = info;
+  if (
+    ![
+      EAppUpdateStatus.downloadASCFailed,
+      EAppUpdateStatus.verifyASCFailed,
+      EAppUpdateStatus.verifyPackageFailed,
+    ].includes(status)
+  )
+    return PolicyEvent.BeginDownload;
+  const digest = info.jsBundle?.sha256 ?? info.sha256;
+  if (
+    !receipt ||
+    !info.latestVersion ||
+    (receipt.latestVersion && receipt.latestVersion !== info.latestVersion) ||
+    (receipt.bundleVersion && receipt.bundleVersion !== info.jsBundleVersion) ||
+    (digest && receipt.sha256 && digest !== receipt.sha256) ||
+    (error &&
+      [
+        EUpdateErrorCode.integrityFailed,
+        EUpdateErrorCode.securityRejected,
+        EUpdateErrorCode.incompatible,
+        EUpdateErrorCode.packageMissing,
+        EUpdateErrorCode.invalidArgument,
+      ].includes(error.code))
+  )
+    return PolicyEvent.InvalidReceipt;
+  if (status === EAppUpdateStatus.downloadASCFailed)
+    return PolicyEvent.RetryFetchOnly;
+  if (status === EAppUpdateStatus.verifyASCFailed)
+    return PolicyEvent.RetrySignature;
+  return error && isRetryableUpdateError(error)
+    ? PolicyEvent.RetryArchive
+    : PolicyEvent.InvalidReceipt;
+}
+
 export function resumeDownloadStage(
   status: EAppUpdateStatus,
   isBundle: boolean,
 ): 'downloadPackage' | 'downloadASC' | 'verifyASC' | null {
-  let waiting: PolicyState;
-  switch (status) {
-    case EAppUpdateStatus.downloadPackageFailed:
-      waiting = PolicyState.RetryDownload;
-      break;
-    case EAppUpdateStatus.downloadASCFailed:
-      waiting = PolicyState.RetryFetch;
-      break;
-    case EAppUpdateStatus.verifyASCFailed:
-      if (!isBundle) return null;
-      waiting = PolicyState.RetryVerify;
-      break;
-    default:
-      return null;
-  }
-  switch (actionFor(waiting, PolicyEvent.Available)) {
-    case 'DownloadPackage':
-      return 'downloadPackage';
-    case 'FetchSignature':
-      return 'downloadASC';
-    case 'VerifySignature':
-      return 'verifyASC';
-    default:
-      return null;
-  }
+  const stages: Partial<Record<EAppUpdateStatus, EAppUpdateStatus>> = {
+    [EAppUpdateStatus.downloadPackageFailed]: EAppUpdateStatus.downloadPackage,
+    [EAppUpdateStatus.downloadASCFailed]: EAppUpdateStatus.downloadASC,
+    [EAppUpdateStatus.verifyASCFailed]: isBundle
+      ? EAppUpdateStatus.verifyASC
+      : undefined,
+  };
+  const stage = stages[status];
+  const next = stage && transferStep(stage);
+  return next && next !== 'verifyPackage' ? next : null;
 }
 
 export function reconcileStartup(

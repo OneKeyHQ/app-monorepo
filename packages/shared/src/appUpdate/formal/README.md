@@ -55,21 +55,32 @@ mutex, budgets, cancellation and native admission checks around each effect.
 sends a single `Transfer` command to a new generated Machine inside the foreground
 download mutex. It runs through publication, pause, recovery or failure. The
 background status and receipt remain the checkpoint for the next launch.
-Transport retries and signed URL renewal stay inside the action. JS fallback
-marks the next eligible attempt as full-only and yields to existing recovery.
+The generated command binding requires all 12 reachable transfer handlers
+and captures them before any I/O. Publishing Ready ends this transaction.
+DispatchReady belongs to a later handoff. UI entry points send a manual
+retry intent. ReadTransfer checks the live receipt and reports evidence for
+signature fetch, signature verification, package verification or a new download.
+
+The Transport command bounds each request to six attempts. An expired link
+can start one Renew command with up to four attempts. The host supplies the
+request, cancellation, backoff, offline wait and shared budget. A renewal
+returns to the original operation, including signature verification.
 The host owns scheduling, UI and installation. Outside this transaction the
-app continues to use projections. An unexpected action fails closed.
+app continues to use projections.
 A numeric generated ordinal must never enter storage or an IPC payload.
 
 ### Transfer action results
 
-Every transfer action has its own success results and four shared failure
-results defined by `TransferRow`. `Rejected` covers denied admission or
+Transfer actions declare their success results and the four shared failures
+in `TransferRow`. RecordFailure and CancelAttempt settle the command without
+recursively scheduling more failure handling. `Rejected` covers denied admission or
 validation. `ActionFailed` covers host failures without a retry path.
 `Cancelled` pauses. `Transient` waits at the corresponding retry boundary.
 A changed owner returns `Superseded` where applicable. Only package absence
 during verification with an incremental receipt can emit `DiffMissing`.
-`DisableDiff` reports `Marked` only after successful cleanup. The SDK adapter
+`DisableDiff` reports `Marked` only after the service checks the attempt,
+target and receipt under its mutex, clears once and publishes recovery.
+A stale report yields Superseded. A failed cleanup leaves the receipt intact. The SDK adapter
 maps exceptions to results. The generated runtime rejects an out-of-contract
 return even if the host reports success.
 
@@ -88,7 +99,7 @@ return even if the host reports success.
 
 ## Host-only work and limits
 
-- The [SDK fallback model](https://github.com/OneKeyHQ/app-modules/blob/8d176f82c56e99f86139c5491e9d4b12b16c99f8/native-modules/react-native-bundle-update/formal/BundleFallback.tla)
+- The [SDK fallback model](https://github.com/OneKeyHQ/app-modules/blob/def097c1e4e52802f13a208984b4519f9917bdf2/native-modules/react-native-bundle-update/formal/BundleFallback.tla)
   checks decisions inside an opaque SDK call. Transport failures can use a
   session marker. Reconstruction fallback requires a durable descriptor.
   JS cannot observe every intermediate step or issue a second fallback.

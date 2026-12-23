@@ -140,12 +140,8 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
     return result;
   }, []);
 
-  const {
-    downloadPackage,
-    downloadASC,
-    installPackage,
-    showUpdateInCompleteDialog,
-  } = useDownloadPackage();
+  const { downloadPackage, installPackage, showUpdateInCompleteDialog } =
+    useDownloadPackage();
 
   const onUpdateActionWithInfo = useCallback(
     (snapshot?: IAppUpdateInfo) => {
@@ -209,6 +205,23 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
       latestVersion: appUpdateInfo.latestVersion,
       jsBundleVersion: appUpdateInfo.jsBundleVersion,
     });
+    function startTransfer() {
+      if (appUpdateInfo.status === EAppUpdateStatus.notify) {
+        void downloadPackage();
+      } else if (
+        [
+          EAppUpdateStatus.done,
+          EAppUpdateStatus.failed,
+          EAppUpdateStatus.downloadPackageFailed,
+          EAppUpdateStatus.downloadASCFailed,
+          EAppUpdateStatus.verifyASCFailed,
+          EAppUpdateStatus.verifyPackageFailed,
+        ].includes(appUpdateInfo.status)
+      ) {
+        void downloadPackage({ userInitiated: true });
+      }
+      toDownloadAndVerifyPage();
+    }
     if (fileType === EUpdateFileType.jsBundle) {
       // Hot update only surfaces once the bundle is silently downloaded
       // (status === ready); clicking applies it and restarts. For any other
@@ -226,22 +239,7 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
         );
         return;
       }
-      if (appUpdateInfo.status === EAppUpdateStatus.notify) {
-        void downloadPackage();
-      } else if (appUpdateInfo.status === EAppUpdateStatus.downloadASCFailed) {
-        void downloadASC();
-      } else if (
-        [
-          EAppUpdateStatus.done,
-          EAppUpdateStatus.failed,
-          EAppUpdateStatus.downloadPackageFailed,
-          EAppUpdateStatus.verifyASCFailed,
-          EAppUpdateStatus.verifyPackageFailed,
-        ].includes(appUpdateInfo.status)
-      ) {
-        void downloadPackage({ userInitiated: true });
-      }
-      toDownloadAndVerifyPage();
+      startTransfer();
       return;
     }
     // Major version (appShell). App Store builds open the store; direct-channel
@@ -253,22 +251,7 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
       return;
     }
     if (appUpdateInfo.downloadUrl || appUpdateInfo.jsBundle?.downloadUrl) {
-      if (appUpdateInfo.status === EAppUpdateStatus.notify) {
-        void downloadPackage();
-      } else if (appUpdateInfo.status === EAppUpdateStatus.downloadASCFailed) {
-        void downloadASC();
-      } else if (
-        [
-          EAppUpdateStatus.done,
-          EAppUpdateStatus.failed,
-          EAppUpdateStatus.downloadPackageFailed,
-          EAppUpdateStatus.verifyASCFailed,
-          EAppUpdateStatus.verifyPackageFailed,
-        ].includes(appUpdateInfo.status)
-      ) {
-        void downloadPackage({ userInitiated: true });
-      }
-      toDownloadAndVerifyPage();
+      startTransfer();
     }
   }, [
     appUpdateInfo.status,
@@ -278,7 +261,6 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
     appUpdateInfo.storeUrl,
     appUpdateInfo.downloadUrl,
     appUpdateInfo.jsBundle?.downloadUrl,
-    downloadASC,
     downloadPackage,
     installPackage,
     navigation,

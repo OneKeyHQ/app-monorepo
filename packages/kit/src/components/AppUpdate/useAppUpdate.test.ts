@@ -24,6 +24,7 @@ jest.mock('../../background/instance/backgroundApiProxy', () => {
   const svc = {
     getUpdateInfo: jest.fn(),
     reconcileAppShellPackage: jest.fn(),
+    recoverMissingDiff: jest.fn(),
     invalidateCorruptedReadyPackage: jest.fn(),
     prepareUserUpdateRetry: jest.fn(),
     verifyDesktopAppShellBeforeDownload: jest.fn(),
@@ -496,6 +497,7 @@ function resetAllMocks() {
   svc.invalidateCorruptedReadyPackage.mockImplementation(() =>
     svc.getUpdateInfo(),
   );
+  svc.recoverMissingDiff.mockResolvedValue({ status: EAppUpdateStatus.notify });
   svc.prepareUserUpdateRetry.mockImplementation(() => svc.getUpdateInfo());
   svc.verifyDesktopAppShellBeforeDownload.mockResolvedValue({ allowed: true });
   svc.getDownloadEvent.mockResolvedValue(null);
@@ -712,6 +714,22 @@ describe('runDownloadWithRetry', () => {
     ).resolves.toBe('ok');
     expect(refreshUrl).toHaveBeenCalledTimes(1);
     expect(op).toHaveBeenCalledTimes(2);
+  });
+
+  test('a second expired URL stops the original request without another renewal', async () => {
+    const operation = jest
+      .fn()
+      .mockRejectedValue(updateFailure(EUpdateErrorCode.httpError, 403));
+    const refreshUrl = jest.fn().mockResolvedValue(true);
+    const error = await runDownloadWithRetry(operation, 'expired', {
+      refreshUrl,
+    }).catch((e: unknown) => e);
+    expect(getUpdateError(error, 'download')).toMatchObject({
+      code: EUpdateErrorCode.httpError,
+      httpStatus: 403,
+    });
+    expect(operation).toHaveBeenCalledTimes(2);
+    expect(refreshUrl).toHaveBeenCalledTimes(1);
   });
 
   test('a failed URL refresh gives up with controlled HTTP cause', async () => {
@@ -4785,6 +4803,67 @@ describe('generated update transfer machine', () => {
     bundleUpd.clearDownload.mockResolvedValue(undefined);
   });
 
+  test.each([
+    [EAppUpdateStatus.downloadASCFailed, 'downloadASC'],
+    [EAppUpdateStatus.verifyASCFailed, 'verifyASC'],
+    [EAppUpdateStatus.verifyPackageFailed, 'verifyPackage'],
+  ] as const)(
+    'manual retry for %s preserves the receipt and enters %s',
+    async (status, step) => {
+      svc.getUpdateInfo.mockResolvedValue({
+        ...target,
+        status,
+        downloadedEvent: receipt,
+        updateError: { code: EUpdateErrorCode.networkError, step },
+      });
+      const { result } = renderHook(() => useDownloadPackage());
+      svc.canDownloadCurrentTarget
+        .mockResolvedValueOnce(false)
+        .mockResolvedValue(true);
+      await act(async () => {
+        await result.current.downloadPackage({ userInitiated: true });
+      });
+      expect(svc[step]).not.toHaveBeenCalled();
+      await act(async () => {
+        await result.current.downloadPackage({ userInitiated: true });
+      });
+      expect(svc.prepareUserUpdateRetry).toHaveBeenCalledWith({
+        preserveArtifact: true,
+      });
+      expect(
+        svc.prepareUserUpdateRetry.mock.invocationCallOrder[0],
+      ).toBeLessThan(svc.canDownloadCurrentTarget.mock.invocationCallOrder[0]);
+      expect(svc[step]).toHaveBeenCalledWith(true, undefined);
+      expect(bundleUpd.downloadBundle).not.toHaveBeenCalled();
+      expect(bundleUpd.downloadBundleASC).toHaveBeenCalledTimes(
+        step === 'downloadASC' ? 1 : 0,
+      );
+      expect(bundleUpd.verifyBundleASC).toHaveBeenCalledTimes(
+        step === 'verifyPackage' ? 0 : 1,
+      );
+      expect(svc.readyToInstall).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  test.each([
+    EUpdateErrorCode.securityRejected,
+    EUpdateErrorCode.integrityFailed,
+  ])('restarts the download after %s', async (code) => {
+    svc.getUpdateInfo.mockResolvedValue({
+      ...target,
+      status: EAppUpdateStatus.verifyASCFailed,
+      downloadedEvent: receipt,
+      updateError: { code, step: 'verifyASC' },
+    });
+    const { result } = renderHook(() => useDownloadPackage());
+    await act(async () => {
+      await result.current.downloadPackage({ userInitiated: true });
+    });
+    expect(svc.prepareUserUpdateRetry).toHaveBeenCalledWith(undefined);
+    expect(bundleUpd.downloadBundle).toHaveBeenCalledTimes(1);
+    expect(svc.verifyASC).toHaveBeenCalledWith(false, expect.any(String));
+  });
+
   test('one transfer command runs each effect once and waits for ready publication', async () => {
     const send = jest.spyOn(Machine.prototype, 'send');
     try {
@@ -4797,7 +4876,11 @@ describe('generated update transfer machine', () => {
       await act(async () => {
         await result.current.downloadPackage();
       });
-      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls.map(([event]) => event)).toEqual([
+        PolicyEvent.Transfer,
+        PolicyEvent.Transport,
+        PolicyEvent.Transport,
+      ]);
       expect(send).toHaveBeenCalledWith(PolicyEvent.Transfer);
       await expect(send.mock.results[0].value).resolves.toBe(PolicyState.Ready);
       const [stored, id] = svc.updateDownloadedEvent.mock.calls[0];
@@ -4847,7 +4930,7 @@ describe('generated update transfer machine', () => {
         step: 'verifyPackage',
       }),
     );
-    bundleUpd.clearDownload.mockRejectedValueOnce(
+    svc.recoverMissingDiff.mockRejectedValueOnce(
       createUpdateError({
         code: EUpdateErrorCode.storageError,
         step: 'cleanup',
@@ -4950,19 +5033,16 @@ describe('generated update transfer machine', () => {
     expect(svc.verifyPackage).toHaveBeenCalledWith(true, undefined);
     expect(bundleUpd.verifyBundleASC).not.toHaveBeenCalled();
     expect(bundleUpd.verifyBundle).toHaveBeenCalledTimes(1);
-    expect(bundleUpd.clearDownload).toHaveBeenCalledTimes(fallback ? 1 : 0);
+    expect(svc.recoverMissingDiff).toHaveBeenCalledTimes(fallback ? 1 : 0);
+    expect(bundleUpd.clearDownload).not.toHaveBeenCalled();
     expect(bundleUpd.downloadBundle).not.toHaveBeenCalled();
     expect(svc.readyToInstall).not.toHaveBeenCalled();
   });
 
-  test.each([
-    { status: EAppUpdateStatus.notify },
-    { jsBundleVersion: '56' },
-    { currentUpdateAttemptId: 'new-attempt' },
-  ])('stale diff failure cannot clear a newer transfer %o', async (change) => {
-    svc.getUpdateInfo
-      .mockResolvedValueOnce(target)
-      .mockResolvedValue({ ...target, ...change });
+  test('the service receives the original attempt when the target changes', async () => {
+    const captured = { ...target, currentUpdateAttemptId: 'original' };
+    svc.getUpdateInfo.mockResolvedValueOnce(captured);
+    svc.recoverMissingDiff.mockResolvedValueOnce(undefined);
     bundleUpd.verifyBundle.mockRejectedValueOnce(
       createUpdateError({
         code: EUpdateErrorCode.packageMissing,
@@ -4974,6 +5054,10 @@ describe('generated update transfer machine', () => {
       await result.current.verifyPackage();
     });
     expect(bundleUpd.verifyBundle).toHaveBeenCalledTimes(1);
+    expect(svc.recoverMissingDiff).toHaveBeenCalledWith({
+      ...captured,
+      downloadedEvent: receipt,
+    });
     expect(bundleUpd.clearDownload).not.toHaveBeenCalled();
     expect(svc.verifyPackageFailed).not.toHaveBeenCalled();
     expect(svc.readyToInstall).not.toHaveBeenCalled();
@@ -5125,7 +5209,8 @@ describe('useDownloadPackage incremental diff orchestration', () => {
       await result.current.verifyASC();
     });
 
-    expect(bundleUpd.clearDownload).toHaveBeenCalled();
+    expect(svc.recoverMissingDiff).toHaveBeenCalledTimes(1);
+    expect(bundleUpd.clearDownload).not.toHaveBeenCalled();
 
     bundleUpd.downloadBundle.mockResolvedValue({
       latestVersion: '1.0.0',
@@ -5254,10 +5339,6 @@ describe('useDownloadPackage incremental diff orchestration', () => {
         diffSha256: jsBundle.diffSha256,
         diffSignature: jsBundle.diffSignature,
       });
-      svc.reconcileAppShellPackage.mockResolvedValueOnce({
-        status: EAppUpdateStatus.notify,
-      });
-      bundleUpd.clearDownload.mockResolvedValueOnce(undefined);
       bundleUpd.verifyBundleASC.mockRejectedValueOnce(
         createUpdateError({
           code: EUpdateErrorCode.packageMissing,
@@ -5270,10 +5351,16 @@ describe('useDownloadPackage incremental diff orchestration', () => {
         await result.current.verifyASC();
       });
 
-      expect(svc.reconcileAppShellPackage).toHaveBeenCalledWith({
-        forceMissing: true,
-        allowJsBundle: true,
-      });
+      expect(svc.recoverMissingDiff).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: EAppUpdateStatus.verifyASC,
+          downloadedEvent: expect.objectContaining({
+            diffSha256: jsBundle.diffSha256,
+          }),
+        }),
+      );
+      expect(svc.reconcileAppShellPackage).not.toHaveBeenCalled();
+      expect(bundleUpd.clearDownload).not.toHaveBeenCalled();
       expect(svc.verifyASCFailed).not.toHaveBeenCalled();
     } finally {
       mockPlatformEnv.isDesktop = prevDesktop;

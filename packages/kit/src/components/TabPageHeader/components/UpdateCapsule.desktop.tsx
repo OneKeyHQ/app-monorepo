@@ -203,8 +203,7 @@ export function UpdateCapsule({
   );
   const previousStatus = useRef(data.status);
   const keyboardStarting = useRef(false);
-  const { downloadPackage, downloadASC, verifyASC, installPackage } =
-    useDownloadPackage();
+  const { downloadPackage, installPackage } = useDownloadPackage();
   const progressScope = useMemo(
     () =>
       getAppUpdateProgressScope({
@@ -405,58 +404,12 @@ export function UpdateCapsule({
     // interleaving points where a second click would otherwise pass the guard.
     retryInFlight.current = true;
     try {
-      const isInvalidVerifyAscArtifact =
-        data.updateError?.code === EUpdateErrorCode.integrityFailed ||
-        data.updateError?.code === EUpdateErrorCode.securityRejected ||
-        data.updateError?.code === EUpdateErrorCode.incompatible ||
-        data.updateError?.code === EUpdateErrorCode.packageMissing;
-      if (data.status !== EAppUpdateStatus.notify) {
-        const preserveArtifact =
-          data.status === EAppUpdateStatus.downloadASCFailed ||
-          (data.status === EAppUpdateStatus.verifyASCFailed &&
-            !isInvalidVerifyAscArtifact);
-        await backgroundApiProxy.serviceAppUpdate
-          .prepareUserUpdateRetry?.({ preserveArtifact })
-          .catch(() => undefined);
-      }
-      // Enforce hard target safety gates (https://, non-store, BOOT_FAILED)
-      // after clearing user-retryable freeze/exhaustion state.
-      if (
-        !(await backgroundApiProxy.serviceAppUpdate.canDownloadCurrentTarget())
-      ) {
-        return;
-      }
-      switch (data.status) {
-        case EAppUpdateStatus.downloadASCFailed:
-          // Installer is already on disk; only the ASC fetch failed. Resuming
-          // downloadPackage() would clear downloadedEvent and re-download the
-          // whole installer.
-          await downloadASC();
-          break;
-        case EAppUpdateStatus.verifyASCFailed:
-          if (isInvalidVerifyAscArtifact) {
-            await downloadPackage({ userInitiated: true });
-          } else {
-            await verifyASC();
-          }
-          break;
-        case EAppUpdateStatus.notify:
-          await downloadPackage();
-          break;
-        default:
-          await downloadPackage({ userInitiated: true });
-          break;
-      }
+      if (data.status === EAppUpdateStatus.notify) await downloadPackage();
+      else await downloadPackage({ userInitiated: true });
     } finally {
       retryInFlight.current = false;
     }
-  }, [
-    data.status,
-    data.updateError?.code,
-    downloadASC,
-    downloadPackage,
-    verifyASC,
-  ]);
+  }, [data.status, downloadPackage]);
 
   const startDownload = useCallback(async () => {
     setStarting(true);

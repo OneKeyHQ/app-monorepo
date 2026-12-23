@@ -346,7 +346,7 @@ describe('DownloadVerify self-healing UI retry flows', () => {
     },
   );
 
-  test('downloadASCFailed footer Retry resumes downloadASC without re-downloading full package', async () => {
+  test('downloadASCFailed footer retry sends one manual transfer intent', async () => {
     mockState.data = {
       latestVersion: '2.0.0',
       updateAt: 0,
@@ -363,8 +363,8 @@ describe('DownloadVerify self-healing UI retry flows', () => {
     await act(async () => {
       fireEvent.click(footerConfirm);
     });
-    expect(mockDownloadASC).toHaveBeenCalledTimes(1);
-    expect(mockDownloadPackage).not.toHaveBeenCalled();
+    expect(mockDownloadPackage).toHaveBeenCalledWith({ userInitiated: true });
+    expect(mockDownloadASC).not.toHaveBeenCalled();
   });
 
   test('manualInstall status enables footer Manual Update button instead of keeping it disabled', async () => {
