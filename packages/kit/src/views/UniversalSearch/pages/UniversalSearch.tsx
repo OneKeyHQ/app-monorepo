@@ -9,7 +9,7 @@ import {
 } from 'react';
 import type { ReactNode } from 'react';
 
-import { noop } from 'lodash';
+import { noop, sortBy } from 'lodash';
 import { useIntl } from 'react-intl';
 import { useSharedValue } from 'react-native-reanimated';
 import { useDebouncedCallback } from 'use-debounce';
@@ -131,6 +131,11 @@ import {
   toUniversalSearchStockItem,
   useUniversalSearchSelectorTokens,
 } from '../components/UniversalSearchMarketResults';
+import { UniversalSearchTokenCard } from '../components/UniversalSearchTokenCard';
+import {
+  findContractAddressToken,
+  matchContractAddress,
+} from '../contractAddressToken';
 import { isCustomerSupportSearchQuery } from '../customerSupportSearch';
 import { useSettingsSearch } from '../hooks/useSettingsSearch';
 import { useUniversalSearchMarketPress } from '../hooks/useUniversalSearchMarketPress';
@@ -466,6 +471,36 @@ export function UniversalSearch({
     [displaySections],
   );
   const selectorTokens = useUniversalSearchSelectorTokens(tokenSectionItems);
+  // A searched contract address: All leads with its token, as the first row of
+  // a table or, where the list is too narrow for one, as a card.
+  const addressToken = useMemo(
+    () => findContractAddressToken(tokenSectionItems, searchValue),
+    [searchValue, tokenSectionItems],
+  );
+  const cardToken = tableLayout ? undefined : addressToken;
+  // Holds without a token to lead with too, when every match is a blank record.
+  const isAddressMatched = useMemo(
+    () => matchContractAddress(tokenSectionItems, searchValue).length > 0,
+    [searchValue, tokenSectionItems],
+  );
+  // The rows leave out the card's token, and the records without a symbol the
+  // search adds for other chains it has no token data on.
+  const isListedInAll = useCallback(
+    (item: IUniversalSearchResultItem) =>
+      !isAddressMatched ||
+      item.type !== EUniversalSearchType.V2MarketToken ||
+      (item !== cardToken && Boolean(item.payload.symbol?.trim())),
+    [cardToken, isAddressMatched],
+  );
+  const allTabTokens = useMemo(() => {
+    const listed = selectorTokens.entries.filter(({ raw }) =>
+      isListedInAll(raw),
+    );
+    const entries = addressToken
+      ? sortBy(listed, ({ raw }) => raw !== addressToken)
+      : listed;
+    return { entries, tokens: entries.map(({ token }) => token) };
+  }, [addressToken, isListedInAll, selectorTokens]);
 
   // Tabs without results stay hidden.
   const visibleTabTitles = useMemo(() => {
@@ -1159,19 +1194,40 @@ export function UniversalSearch({
 
   const filterSections = useMemo(() => {
     if (isInAllTab) {
-      const sectionsWithSliceData = displaySections.map((i) => ({
-        ...i,
-        data: i.sliceData ?? i.data,
-      }));
+      const sectionsWithSliceData = displaySections.flatMap((i) => {
+        if (isAddressMatched && isMarketSection(i.tabIndex)) {
+          // Previewed after filtering, so rows left out take no slot.
+          const rows = i.data.filter(isListedInAll);
+          if (!rows.length && !cardToken) {
+            return [];
+          }
+          return [
+            {
+              ...i,
+              data: rows.slice(0, MARKET_PREVIEW_LIMIT),
+              showMore: rows.length > MARKET_PREVIEW_LIMIT,
+            },
+          ];
+        }
+        return [{ ...i, data: i.sliceData ?? i.data }];
+      });
 
       // When focused in Market tab, prioritize Stocks, then Tokens, then Perps.
-      const resultSections = isFocusInMarketTab
+      let resultSections = isFocusInMarketTab
         ? prioritizeMarketFocusedSections(sectionsWithSliceData, {
             stocks: STOCK_TAB_INDEX,
             market: MARKET_TAB_INDEX,
             perp: PRIORITIZED_SECONDARY_TAB_INDEX,
           })
         : sectionsWithSliceData;
+      if (addressToken) {
+        // Tokens arrive in the first search round, so with them on top the
+        // later rounds only add below them.
+        resultSections = sortBy(
+          resultSections,
+          (section) => !isMarketSection(section.tabIndex),
+        );
+      }
       return showsCustomerSupport
         ? [customerSupportSection, ...resultSections]
         : resultSections;
@@ -1179,10 +1235,14 @@ export function UniversalSearch({
     return displaySections.filter((i) => i.title === activeTab);
   }, [
     activeTab,
+    addressToken,
+    cardToken,
     customerSupportSection,
     displaySections,
+    isAddressMatched,
     isFocusInMarketTab,
     isInAllTab,
+    isListedInAll,
     showsCustomerSupport,
   ]);
 
@@ -1448,6 +1508,9 @@ export function UniversalSearch({
     ? MobileMarketSearchShowMoreButton
     : MarketSearchShowMoreButton;
   const renderMarketAll = useCallback(() => {
+    const tokenCard = cardToken ? (
+      <UniversalSearchTokenCard item={cardToken} onPress={pressMarketItem} />
+    ) : null;
     const stockLoadMore = isLoneStockSection
       ? {
           isLoadingMore: isLoadingMoreStocks,
@@ -1496,11 +1559,12 @@ export function UniversalSearch({
             } else if (isMarketSection(section.tabIndex)) {
               body = (
                 <MobileMarketSearchTokenRows
-                  entries={selectorTokens.entries.slice(0, section.data.length)}
+                  entries={allTabTokens.entries.slice(0, section.data.length)}
                   showMore={Boolean(section.showMore)}
                   onShowMore={() => handleTabPress(section.title)}
                   onPress={pressMarketItem}
                   tableLayout={tableLayout}
+                  showTradeButton={Boolean(addressToken)}
                 />
               );
             } else {
@@ -1509,23 +1573,31 @@ export function UniversalSearch({
             return {
               key: String(section.tabIndex),
               title: section.title,
-              header:
-                tableLayout &&
-                (isStockSection(section.tabIndex) ||
-                  isMarketSection(section.tabIndex)) ? (
-                  <MarketTableHeader
-                    tableLayout
-                    showRank={false}
-                    metric={
-                      isStockSection(section.tabIndex)
-                        ? 'marketCap'
-                        : 'liquidity'
-                    }
-                    changeTitle={
-                      isStockSection(section.tabIndex) ? 'change' : '24h'
-                    }
-                  />
-                ) : undefined,
+              header: (
+                <>
+                  {isMarketSection(section.tabIndex) ? tokenCard : null}
+                  {tableLayout &&
+                  (isStockSection(section.tabIndex) ||
+                    isMarketSection(section.tabIndex)) ? (
+                    <MarketTableHeader
+                      tableLayout
+                      showRank={false}
+                      metric={
+                        isStockSection(section.tabIndex)
+                          ? 'marketCap'
+                          : 'liquidity'
+                      }
+                      changeTitle={
+                        isStockSection(section.tabIndex) ? 'change' : '24h'
+                      }
+                      showTradeButton={
+                        isMarketSection(section.tabIndex) &&
+                        Boolean(addressToken)
+                      }
+                    />
+                  ) : null}
+                </>
+              ),
               body,
             };
           })}
@@ -1556,7 +1628,8 @@ export function UniversalSearch({
           } else if (isMarketSection(section.tabIndex)) {
             content = (
               <MarketSearchTokenSection
-                items={selectorTokens.tokens.slice(0, section.data.length)}
+                showTradeButton={Boolean(addressToken)}
+                items={allTabTokens.tokens.slice(0, section.data.length)}
                 showMore={Boolean(section.showMore)}
                 onShowMore={() => handleTabPress(section.title)}
                 onPress={handleTokenRowPress}
@@ -1600,8 +1673,9 @@ export function UniversalSearch({
     refreshStocks,
     renderItem,
     ShowMoreButton,
-    selectorTokens.entries,
-    selectorTokens.tokens,
+    addressToken,
+    allTabTokens,
+    cardToken,
     stockResult.items,
   ]);
 

@@ -11,6 +11,7 @@ import {
 } from '@onekeyhq/shared/src/utils/appVisibility';
 import {
   getSwapTwapOrderRetainedAllowance,
+  isSwapTwapHistoryOrder,
   isSwapTwapOrderEnded,
   shouldListSwapTwapOrder,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
@@ -138,8 +139,7 @@ export function useSwapTwapOrders({
       generation: number,
     ) => {
       const openItems = currentOrders.filter(
-        (order) =>
-          !isSwapTwapOrderEnded(order.lastState?.status) && !order.cancelTxId,
+        (order) => !isSwapTwapHistoryOrder(order) && !order.cancelTxId,
       );
       if (!openItems.length) {
         if (generation === requestIdRef.current) {
@@ -309,7 +309,11 @@ export function useSwapTwapOrders({
 
   const hasOpenOrders = useMemo(
     () =>
-      orders.some((order) => !isSwapTwapOrderEnded(order.lastState?.status)),
+      orders.some(
+        (order) =>
+          !isSwapTwapOrderEnded(order.lastState?.status) ||
+          Boolean(order.swapOrderId && order.cancelTxId && !order.manualCancel),
+      ),
     [orders],
   );
   // History-only snapshots already have a stable empty open tab.
@@ -346,17 +350,12 @@ export function useSwapTwapOrders({
 
   const openOrders = useMemo(
     () =>
-      loading
-        ? []
-        : orders.filter(
-            (order) => !isSwapTwapOrderEnded(order.lastState?.status),
-          ),
+      loading ? [] : orders.filter((order) => !isSwapTwapHistoryOrder(order)),
     [orders, loading],
   );
 
   const historyOrders = useMemo(
-    () =>
-      orders.filter((order) => isSwapTwapOrderEnded(order.lastState?.status)),
+    () => orders.filter(isSwapTwapHistoryOrder),
     [orders],
   );
 
@@ -365,7 +364,7 @@ export function useSwapTwapOrders({
       if (
         order.userAddress.toLowerCase() !== address ||
         order.cancelTxId ||
-        isSwapTwapOrderEnded(order.lastState?.status)
+        isSwapTwapHistoryOrder(order)
       ) {
         return undefined;
       }
