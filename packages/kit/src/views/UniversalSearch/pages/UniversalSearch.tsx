@@ -9,7 +9,7 @@ import {
 } from 'react';
 import type { ReactNode } from 'react';
 
-import { noop } from 'lodash';
+import { noop, partition } from 'lodash';
 import { useIntl } from 'react-intl';
 import { useSharedValue } from 'react-native-reanimated';
 import { useDebouncedCallback } from 'use-debounce';
@@ -118,6 +118,8 @@ import {
   toUniversalSearchStockItem,
   useUniversalSearchSelectorTokens,
 } from '../components/UniversalSearchMarketResults';
+import { UniversalSearchTokenCard } from '../components/UniversalSearchTokenCard';
+import { findContractAddressToken } from '../contractAddressToken';
 import { isCustomerSupportSearchQuery } from '../customerSupportSearch';
 import { useSettingsSearch } from '../hooks/useSettingsSearch';
 import { useUniversalSearchMarketPress } from '../hooks/useUniversalSearchMarketPress';
@@ -453,6 +455,26 @@ export function UniversalSearch({
     [displaySections],
   );
   const selectorTokens = useUniversalSearchSelectorTokens(tokenSectionItems);
+  // A searched contract address: All leads with its token as a card.
+  const cardToken = useMemo(
+    () => findContractAddressToken(tokenSectionItems, searchValue),
+    [searchValue, tokenSectionItems],
+  );
+  // The rows under the card leave out its token, and the records without a
+  // symbol the search adds for other chains it has no token data on.
+  const isListedInAll = useCallback(
+    (item: IUniversalSearchResultItem) =>
+      !cardToken ||
+      item.type !== EUniversalSearchType.V2MarketToken ||
+      (item !== cardToken && Boolean(item.payload.symbol?.trim())),
+    [cardToken],
+  );
+  const allTabTokens = useMemo(() => {
+    const entries = selectorTokens.entries.filter(({ raw }) =>
+      isListedInAll(raw),
+    );
+    return { entries, tokens: entries.map(({ token }) => token) };
+  }, [isListedInAll, selectorTokens]);
 
   // Tabs without results stay hidden.
   const visibleTabTitles = useMemo(() => {
@@ -1093,19 +1115,36 @@ export function UniversalSearch({
 
   const filterSections = useMemo(() => {
     if (isInAllTab) {
-      const sectionsWithSliceData = displaySections.map((i) => ({
-        ...i,
-        data: i.sliceData ?? i.data,
-      }));
+      const sectionsWithSliceData = displaySections.map((i) => {
+        if (cardToken && isMarketSection(i.tabIndex)) {
+          // Previewed after filtering, so rows left out take no slot.
+          const rows = i.data.filter(isListedInAll);
+          return {
+            ...i,
+            data: rows.slice(0, MARKET_PREVIEW_LIMIT),
+            showMore: rows.length > MARKET_PREVIEW_LIMIT,
+          };
+        }
+        return { ...i, data: i.sliceData ?? i.data };
+      });
 
       // When focused in Market tab, prioritize Stocks, then Tokens, then Perps.
-      const resultSections = isFocusInMarketTab
+      let resultSections = isFocusInMarketTab
         ? prioritizeMarketFocusedSections(sectionsWithSliceData, {
             stocks: STOCK_TAB_INDEX,
             market: MARKET_TAB_INDEX,
             perp: PRIORITIZED_SECONDARY_TAB_INDEX,
           })
         : sectionsWithSliceData;
+      if (cardToken) {
+        // Tokens arrive in the first search round, so with them on top the
+        // later rounds only add below the card.
+        const [tokenSections, otherSections] = partition(
+          resultSections,
+          (section) => isMarketSection(section.tabIndex),
+        );
+        resultSections = [...tokenSections, ...otherSections];
+      }
       return showsCustomerSupport
         ? [customerSupportSection, ...resultSections]
         : resultSections;
@@ -1113,10 +1152,12 @@ export function UniversalSearch({
     return displaySections.filter((i) => i.title === activeTab);
   }, [
     activeTab,
+    cardToken,
     customerSupportSection,
     displaySections,
     isFocusInMarketTab,
     isInAllTab,
+    isListedInAll,
     showsCustomerSupport,
   ]);
 
@@ -1382,6 +1423,13 @@ export function UniversalSearch({
     ? MobileMarketSearchShowMoreButton
     : MarketSearchShowMoreButton;
   const renderMarketAll = useCallback(() => {
+    const tokenCard = cardToken ? (
+      <UniversalSearchTokenCard
+        item={cardToken}
+        onPress={pressMarketItem}
+        tableLayout={tableLayout}
+      />
+    ) : null;
     const stockLoadMore = isLoneStockSection
       ? {
           isLoadingMore: isLoadingMoreStocks,
@@ -1430,7 +1478,7 @@ export function UniversalSearch({
             } else if (isMarketSection(section.tabIndex)) {
               body = (
                 <MobileMarketSearchTokenRows
-                  entries={selectorTokens.entries.slice(0, section.data.length)}
+                  entries={allTabTokens.entries.slice(0, section.data.length)}
                   showMore={Boolean(section.showMore)}
                   onShowMore={() => handleTabPress(section.title)}
                   onPress={pressMarketItem}
@@ -1443,23 +1491,29 @@ export function UniversalSearch({
             return {
               key: String(section.tabIndex),
               title: section.title,
-              header:
-                tableLayout &&
-                (isStockSection(section.tabIndex) ||
-                  isMarketSection(section.tabIndex)) ? (
-                  <MarketTableHeader
-                    tableLayout
-                    showRank={false}
-                    metric={
-                      isStockSection(section.tabIndex)
-                        ? 'marketCap'
-                        : 'liquidity'
-                    }
-                    changeTitle={
-                      isStockSection(section.tabIndex) ? 'change' : '24h'
-                    }
-                  />
-                ) : undefined,
+              header: (
+                <>
+                  {isMarketSection(section.tabIndex) ? tokenCard : null}
+                  {tableLayout &&
+                  (isStockSection(section.tabIndex) ||
+                    // The card can be the only token.
+                    (isMarketSection(section.tabIndex) &&
+                      section.data.length > 0)) ? (
+                    <MarketTableHeader
+                      tableLayout
+                      showRank={false}
+                      metric={
+                        isStockSection(section.tabIndex)
+                          ? 'marketCap'
+                          : 'liquidity'
+                      }
+                      changeTitle={
+                        isStockSection(section.tabIndex) ? 'change' : '24h'
+                      }
+                    />
+                  ) : null}
+                </>
+              ),
               body,
             };
           })}
@@ -1490,7 +1544,8 @@ export function UniversalSearch({
           } else if (isMarketSection(section.tabIndex)) {
             content = (
               <MarketSearchTokenSection
-                items={selectorTokens.tokens.slice(0, section.data.length)}
+                leading={tokenCard}
+                items={allTabTokens.tokens.slice(0, section.data.length)}
                 showMore={Boolean(section.showMore)}
                 onShowMore={() => handleTabPress(section.title)}
                 onPress={handleTokenRowPress}
@@ -1534,8 +1589,8 @@ export function UniversalSearch({
     refreshStocks,
     renderItem,
     ShowMoreButton,
-    selectorTokens.entries,
-    selectorTokens.tokens,
+    allTabTokens,
+    cardToken,
     stockResult.items,
   ]);
 

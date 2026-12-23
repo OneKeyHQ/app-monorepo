@@ -631,12 +631,15 @@ export function MarketSearchTokenSection({
   onShowMore,
   onPress,
   headerBg,
+  leading,
 }: {
   items: IMarketSearchResultToken[];
   showMore: boolean;
   onShowMore: () => void;
   onPress: (item: IMarketSearchResultToken) => void;
   headerBg?: '$bg' | '$bgApp';
+  // Between the title and the table, e.g. universal search's token card.
+  leading?: ReactNode;
 }) {
   const intl = useIntl();
   const headerCells = useSearchTokenHeaderCells();
@@ -648,6 +651,7 @@ export function MarketSearchTokenSection({
         })}
         bg={headerBg}
       />
+      {leading}
       {items.length > 0 ? (
         <YStack px={TOKEN_SELECTOR_TABLE_PADDING}>
           <SelectorTableHeader

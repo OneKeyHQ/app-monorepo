@@ -13,6 +13,7 @@ import {
   EUniversalSearchType,
 } from '@onekeyhq/shared/types/search';
 import type {
+  IUniversalSearchAddress,
   IUniversalSearchBatchResult,
   IUniversalSearchPerp,
   IUniversalSearchResultItem,
@@ -37,14 +38,8 @@ const mockFetchAssetDetail = jest.fn<
   [{ assetId: string; autoHandleError: boolean }]
 >();
 let mockGtMd = true;
-let mockIsNative = false;
 let mockBodyWidth = 0;
 const mockIntl = { formatMessage: ({ id }: { id: string }) => id };
-const mockEmptyTokens = {
-  tokens: [],
-  entries: [],
-  itemByTokenId: new Map<string, IUniversalSearchV2MarketToken>(),
-};
 const mockStockResult = {
   total: 0,
   isLoading: false,
@@ -295,8 +290,28 @@ jest.mock('../components/SearchResultItems', () => {
     UniversalSearchCustomerSupportItem: Row,
   };
 });
+jest.mock('../components/UniversalSearchTokenCard', () => ({
+  UniversalSearchTokenCard: ({
+    item,
+  }: {
+    item: IUniversalSearchV2MarketToken;
+  }) => <span data-testid="token-card">{item.payload.network}</span>,
+}));
 jest.mock('../components/UniversalSearchMarketResults', () => ({
-  useUniversalSearchSelectorTokens: () => mockEmptyTokens,
+  useUniversalSearchSelectorTokens: (items: IUniversalSearchV2MarketToken[]) =>
+    jest.requireActual<typeof import('react')>('react').useMemo(() => {
+      const entries = items.map((raw) => ({
+        raw,
+        token: { id: `${raw.payload.network}_${raw.payload.address}` },
+      }));
+      return {
+        entries,
+        tokens: entries.map(({ token }) => token),
+        itemByTokenId: new Map(
+          entries.map(({ raw, token }) => [token.id, raw]),
+        ),
+      };
+    }, [items]),
   toUniversalSearchStockItem: (stock: IMarketStockPublicItem) => ({
     type: EUniversalSearchType.MarketStock,
     payload: { ...stock, network: '', address: '' },
@@ -308,7 +323,24 @@ jest.mock(
     MarketSearchSectionTitle: () => null,
     MarketSearchShowMoreButton: () => null,
     MarketSearchStockSection: () => null,
-    MarketSearchTokenSection: () => <div data-testid="token-section" />,
+    MarketSearchTokenSection: ({
+      items,
+      leading,
+      showMore,
+    }: {
+      items: { id: string }[];
+      leading?: ReactNode;
+      showMore: boolean;
+    }) => (
+      <>
+        {leading}
+        <div
+          data-testid="token-section"
+          data-token-ids={items.map(({ id }) => id).join()}
+        />
+        {showMore ? <span>show more tokens</span> : null}
+      </>
+    ),
     SearchResultsSkeleton: () => null,
   }),
 );
@@ -344,14 +376,22 @@ jest.mock(
       />
     ),
     MobileMarketSearchTokenRows: ({
+      entries,
+      showMore,
       tableLayout,
     }: {
+      entries: { token: { id: string } }[];
+      showMore: boolean;
       tableLayout?: boolean;
     }) => (
-      <div
-        data-testid="mobile-token-rows"
-        data-table-layout={String(tableLayout)}
-      />
+      <>
+        <div
+          data-testid="mobile-token-rows"
+          data-token-ids={entries.map(({ token }) => token.id).join()}
+          data-table-layout={String(tableLayout)}
+        />
+        {showMore ? <span>show more tokens</span> : null}
+      </>
     ),
     MobileMarketSearchSectionTitle: () => null,
     MobileMarketSearchShowMoreButton: () => null,
@@ -390,12 +430,10 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
   default: {
     // Read while modules load, before any `let` here is initialized; tests
-    // change it through `setIsWeb`.
+    // change them through `setIsWeb` and `setIsNative`.
     isWeb: true,
     isWebDappMode: false,
-    get isNative() {
-      return mockIsNative;
-    },
+    isNative: false,
   },
 }));
 jest.mock('@onekeyhq/shared/src/travelMode', () => ({
@@ -408,6 +446,12 @@ function setIsWeb(isWeb: boolean) {
   jest.requireMock<{ default: { isWeb: boolean } }>(
     '@onekeyhq/shared/src/platformEnv',
   ).default.isWeb = isWeb;
+}
+
+function setIsNative(isNative: boolean) {
+  jest.requireMock<{ default: { isNative: boolean } }>(
+    '@onekeyhq/shared/src/platformEnv',
+  ).default.isNative = isNative;
 }
 
 function setTravelMode(isTravelMode: boolean) {
@@ -443,7 +487,7 @@ async function search(filterTypes?: EUniversalSearchType[]) {
 
 beforeEach(() => {
   mockGtMd = true;
-  mockIsNative = false;
+  setIsNative(false);
   mockBodyWidth = 0;
   mockWatchlistItems = [];
   mockStocks = [];
@@ -467,7 +511,7 @@ beforeEach(() => {
 });
 
 it('uses native search body width for mobile list columns without changing the list owner', async () => {
-  mockIsNative = true;
+  setIsNative(true);
   mockGtMd = true;
   mockStocks = [
     {
@@ -716,17 +760,22 @@ async function searchFor(
   );
 }
 
-// Result rows and token sections in screen order.
+// Result rows, the token card and token sections in screen order.
 function getResultOrder() {
   return Array.from(
     document.querySelectorAll(
-      '[data-testid="result-row"], [data-testid="token-section"], [data-testid="mobile-token-rows"]',
+      '[data-testid="result-row"], [data-testid="token-card"], [data-testid="token-section"], [data-testid="mobile-token-rows"]',
     ),
-  ).map((node) =>
-    node.getAttribute('data-testid') === 'result-row'
-      ? node.textContent
-      : 'tokens',
-  );
+  ).map((node) => {
+    switch (node.getAttribute('data-testid')) {
+      case 'result-row':
+        return node.textContent;
+      case 'token-card':
+        return `card ${node.textContent}`;
+      default:
+        return 'tokens';
+    }
+  });
 }
 
 function settingsResult(id: string, title: string): IUniversalSearchSettings {
@@ -924,3 +973,95 @@ it.each([
     expect(getResultOrder()).toEqual(expectedOrder);
   },
 );
+
+describe.each([
+  ['desktop', true],
+  ['mobile', false],
+] as const)('contract address search on %s', (_layout, gtMd) => {
+  const address = '0x6982508145454Ce325dDbE47a25d4ec3d2311933';
+  const tokenOn = (network: string, liquidity: string, symbol = 'PEPE') =>
+    ({
+      type: EUniversalSearchType.V2MarketToken,
+      payload: { network, address, symbol, liquidity },
+    }) as IUniversalSearchV2MarketToken;
+  const getListedTokens = () =>
+    screen
+      .getByTestId(gtMd ? 'token-section' : 'mobile-token-rows')
+      .getAttribute('data-token-ids');
+
+  beforeEach(() => {
+    mockGtMd = gtMd;
+    mockStocks = [
+      {
+        stockId: 'PEPE',
+        symbol: 'PEPE',
+        name: 'Pepe',
+        logoUrl: '',
+        assetType: 'stock',
+        currency: 'USD',
+      },
+    ];
+    mockResults = {
+      [EUniversalSearchType.Address]: {
+        items: [
+          {
+            type: EUniversalSearchType.Address,
+            payload: { name: 'Wallet result' },
+          } as unknown as IUniversalSearchAddress,
+        ],
+      },
+      [EUniversalSearchType.V2MarketToken]: {
+        items: [
+          tokenOn('evm--1', '10'),
+          tokenOn('evm--8453', '500'),
+          tokenOn('evm--56', '--', ''),
+        ],
+      },
+    };
+  });
+
+  it.each([undefined, 'market'] as const)(
+    'leads with one card and lists the other named tokens under it (initialTab=%s)',
+    async (initialTab) => {
+      await searchFor(address.toLowerCase(), { initialTab });
+      expect(getResultOrder()).toEqual([
+        'card evm--8453',
+        'tokens',
+        'Wallet result',
+      ]);
+      expect(getListedTokens()).toBe(`evm--1_${address}`);
+      // The card does not take the token out of the logged results.
+      expect(mockUniversalSearchQuery).toHaveBeenCalledWith(
+        expect.objectContaining({
+          exposedTypes: expect.stringContaining('market:3'),
+        }),
+      );
+    },
+  );
+
+  it('gives no preview row to the card or to blank records', async () => {
+    const blanks = ['1', '2', '3', '4', '5'].map((id) =>
+      tokenOn(`evm--${id}`, '--', ''),
+    );
+    mockResults[EUniversalSearchType.V2MarketToken] = {
+      items: [...blanks, tokenOn('evm--8453', '500'), tokenOn('evm--10', '3')],
+    };
+    await searchFor(address);
+    expect(getListedTokens()).toBe(`evm--10_${address}`);
+    expect(screen.queryByText('show more tokens')).toBeNull();
+  });
+
+  it('keeps the usual order and rows for a name search', async () => {
+    await searchFor('PEPE');
+    expect(getResultOrder()).toEqual(['Wallet result', 'tokens']);
+    expect(getListedTokens()).toBe(
+      `evm--1_${address},evm--8453_${address},evm--56_${address}`,
+    );
+  });
+
+  it('shows no card in a DApp-only search', async () => {
+    mockResults = {};
+    await searchFor(address, { filterTypes: [EUniversalSearchType.Dapp] });
+    expect(getResultOrder()).toEqual([]);
+  });
+});

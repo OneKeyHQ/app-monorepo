@@ -87,5 +87,6 @@ export default {
     'packages/kit/src/views/Swap/hooks/useSwapIncognitoRecipientInput\\.test\\.ts',
     'packages/kit/src/views/Swap/pages/components/SwapReviewDialog\\.test\\.tsx',
     'packages/kit/src/views/UniversalSearch/components/SearchResultItems/UniversalSearchDappItem\\.test\\.tsx',
+    'packages/kit/src/views/UniversalSearch/components/UniversalSearchTokenCard\\.test\\.tsx',
   ],
 };
