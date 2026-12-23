@@ -10,14 +10,18 @@ import type {
   IResponseAppUpdateInfo,
 } from '@onekeyhq/shared/src/appUpdate';
 import {
+  APP_UPDATE_CANCEL,
   APP_UPDATE_DOWNLOAD_ENTRY_STATUSES,
-  APP_UPDATE_IN_FLIGHT_STATUSES,
+  APP_UPDATE_FAILED_STATUSES,
+  APP_UPDATE_TIMEOUT,
   EAppUpdateStatus,
   EPendingInstallTaskAction,
   EPendingInstallTaskStatus,
   EPendingInstallTaskType,
   EUpdateFileType,
   EUpdateStrategy,
+  MAX_FAILED_RECOVERY_RETRY,
+  canRetryAppUpdate,
   getUpdateFileType,
   isAutoUpdateStrategy,
   isFirstLaunchAfterUpdated,
@@ -78,6 +82,7 @@ import {
 } from '../states/jotai/atoms';
 import { devSettingsPersistAtom } from '../states/jotai/atoms/devSettings';
 
+import { publishVerifiedAppUpdate, writeAppUpdate } from './appUpdateState';
 import ServiceBase from './ServiceBase';
 import {
   APP_SHELL_PACKAGE_RECOVERY_RETRY_KEY_PREFIX,
@@ -163,7 +168,6 @@ function clearDesktopAppShellTarget(info: IAppUpdateInfo): IAppUpdateInfo {
 // target that was already given up on stays ignored.
 // ---------------------------------------------------------------------------
 const failedRecoveryRetryCount = new Map<string, number>();
-const MAX_FAILED_RECOVERY_RETRY = 3;
 const FAILED_RECOVERY_FREEZE_MS = 24 * 60 * 60 * 1000; // 24 h
 const FAILED_RECOVERY_IGNORE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 d
 const APP_SHELL_PACKAGE_RECONCILE_STATUSES: ReadonlySet<EAppUpdateStatus> =
@@ -766,13 +770,13 @@ class ServiceAppUpdate extends ServiceBase {
           const next = prev + 1;
           failedRecoveryRetryCount.set(targetKey, next);
 
-          if (next > MAX_FAILED_RECOVERY_RETRY) {
+          if (!canRetryAppUpdate(prev)) {
             // Exhausted — freeze and ignore this target.
             const now = Date.now();
             defaultLogger.app.appUpdate.log(
               `Failed recovery: retry exhausted for ${targetKey} (count=${next}), freezing`,
             );
-            await appUpdatePersistAtom.set((p) => ({
+            await writeAppUpdate((p) => ({
               ...p,
               downloadRetryExhausted: true,
               freezeUntil: now + FAILED_RECOVERY_FREEZE_MS,
@@ -823,7 +827,7 @@ class ServiceAppUpdate extends ServiceBase {
           ServiceAppUpdate.VERIFY_FAILED_STATUSES.includes(appInfo.status) ||
           appInfo.status === EAppUpdateStatus.failed ||
           appInfo.status === EAppUpdateStatus.updateIncomplete;
-        await appUpdatePersistAtom.set((p) => ({
+        await writeAppUpdate((p) => ({
           ...p,
           errorText: undefined,
           updateError: undefined,
@@ -869,7 +873,7 @@ class ServiceAppUpdate extends ServiceBase {
     latestVersion: string,
     downloadUrl: string,
   ) {
-    await appUpdatePersistAtom.set((prev) =>
+    await writeAppUpdate((prev) =>
       platformEnv.isDesktop &&
       getUpdateFileType(prev) === EUpdateFileType.appShell &&
       prev.updateStrategy !== EUpdateStrategy.force &&
@@ -887,7 +891,7 @@ class ServiceAppUpdate extends ServiceBase {
     latestVersion: string,
     downloadUrl: string,
   ) {
-    await appUpdatePersistAtom.set((prev) =>
+    await writeAppUpdate((prev) =>
       prev.latestVersion === latestVersion &&
       prev.downloadUrl === downloadUrl &&
       prev.installSource === attemptedSource
@@ -1041,7 +1045,7 @@ class ServiceAppUpdate extends ServiceBase {
       : null;
     let invalidated = false;
     await this.appShellTargetMutex.runExclusive(async () => {
-      await appUpdatePersistAtom.set((current) => {
+      await writeAppUpdate((current) => {
         const isSamePackageState =
           current.status === snapshot.status &&
           current.latestVersion === snapshot.latestVersion &&
@@ -1210,7 +1214,7 @@ class ServiceAppUpdate extends ServiceBase {
         getUpdateErrorI18nKey(safeError) ?? ETranslations.global_update_failed;
 
       let invalidated = false;
-      await appUpdatePersistAtom.set((current) => {
+      await writeAppUpdate((current) => {
         if (!matchesExpectedReadySnapshot(current, postCleanupSnapshot)) {
           return current;
         }
@@ -1343,7 +1347,7 @@ class ServiceAppUpdate extends ServiceBase {
         // ignore storage read error during user retry prep
       }
 
-      await appUpdatePersistAtom.set((prev) => {
+      await writeAppUpdate((prev) => {
         const nextIgnored = { ...prev.ignoredTargets };
         for (const key of [computedTargetKey, appShellTargetKey]) {
           if (
@@ -1725,7 +1729,7 @@ class ServiceAppUpdate extends ServiceBase {
       // Preserve cached content on malformed responses; an absent payload is a
       // valid empty result (e.g. platform filtering removed every card).
       if (data.featuredChangelog && !featuredChangelog) return;
-      await appUpdatePersistAtom.set((prev) =>
+      await writeAppUpdate((prev) =>
         prev.latestVersion === installedVersion && !prev.jsBundleVersion
           ? { ...prev, featuredChangelog }
           : prev,
@@ -1866,14 +1870,7 @@ class ServiceAppUpdate extends ServiceBase {
     return step;
   }
 
-  static FAILED_STATUSES: EAppUpdateStatus[] = [
-    EAppUpdateStatus.downloadPackageFailed,
-    EAppUpdateStatus.downloadASCFailed,
-    EAppUpdateStatus.verifyASCFailed,
-    EAppUpdateStatus.verifyPackageFailed,
-    EAppUpdateStatus.failed,
-    EAppUpdateStatus.updateIncomplete,
-  ];
+  static FAILED_STATUSES = Array.from(APP_UPDATE_FAILED_STATUSES);
 
   static VERIFY_FAILED_STATUSES: EAppUpdateStatus[] = [
     EAppUpdateStatus.verifyASCFailed,
@@ -1898,7 +1895,7 @@ class ServiceAppUpdate extends ServiceBase {
       );
       // Snapshot before the reset below clears jsBundleVersion
       this.reportOtaTelemetry({ event: 'INSTALL_SUCCESS', appInfo });
-      await appUpdatePersistAtom.set((prev) => ({
+      await writeAppUpdate((prev) => ({
         ...prev,
         updateAt: 0,
         updateStrategy: EUpdateStrategy.manual,
@@ -1922,8 +1919,8 @@ class ServiceAppUpdate extends ServiceBase {
       const targetKey = this.computeUpdateTargetKey(appInfo);
       if (targetKey) {
         const prev = failedRecoveryRetryCount.get(targetKey) || 0;
-        if (prev >= MAX_FAILED_RECOVERY_RETRY) {
-          await appUpdatePersistAtom.set((p) => ({
+        if (!canRetryAppUpdate(prev)) {
+          await writeAppUpdate((p) => ({
             ...p,
             downloadRetryExhausted: true,
           }));
@@ -1949,7 +1946,7 @@ class ServiceAppUpdate extends ServiceBase {
         ServiceAppUpdate.VERIFY_FAILED_STATUSES.includes(appInfo.status) ||
         appInfo.status === EAppUpdateStatus.failed ||
         appInfo.status === EAppUpdateStatus.updateIncomplete;
-      await appUpdatePersistAtom.set((prev) => ({
+      await writeAppUpdate((prev) => ({
         ...prev,
         errorText: undefined,
         updateError: undefined,
@@ -2001,38 +1998,36 @@ class ServiceAppUpdate extends ServiceBase {
     APP_UPDATE_DOWNLOAD_ENTRY_STATUSES,
   );
 
-  private armStageWatchdog(
-    stage: 'download' | 'downloadASC' | 'verifyASC' | 'verifyPackage',
-  ) {
+  private armStageWatchdog(stage: EAppUpdateStatus) {
     clearTimeout(downloadTimeoutId);
     // Keep verify-stage watchdogs longer than the 30m download window so
     // slow GPG/hash steps never prematurely fail while still guaranteeing
     // bounded recovery against permanent hangs (V5).
     const timeoutMs =
-      stage === 'download'
+      stage === EAppUpdateStatus.downloadPackage
         ? timerUtils.getTimeDurationMs({ minute: 30 })
         : timerUtils.getTimeDurationMs({ minute: 60 });
     downloadTimeoutId = setTimeout(async () => {
-      switch (stage) {
-        case 'download':
+      switch (APP_UPDATE_TIMEOUT[stage]) {
+        case EAppUpdateStatus.downloadPackageFailed:
           await this.downloadPackageFailed({
             code: EUpdateErrorCode.timeout,
             step: 'download',
           });
           break;
-        case 'downloadASC':
+        case EAppUpdateStatus.downloadASCFailed:
           await this.downloadASCFailed({
             code: EUpdateErrorCode.timeout,
             step: 'downloadASC',
           });
           break;
-        case 'verifyASC':
+        case EAppUpdateStatus.verifyASCFailed:
           await this.verifyASCFailed({
             code: EUpdateErrorCode.timeout,
             step: 'verifyASC',
           });
           break;
-        case 'verifyPackage':
+        case EAppUpdateStatus.verifyPackageFailed:
           await this.verifyPackageFailed({
             code: EUpdateErrorCode.timeout,
             step: 'verifyPackage',
@@ -2055,9 +2050,9 @@ class ServiceAppUpdate extends ServiceBase {
     jsBundleVersion?: string;
   }): Promise<void> {
     await this.appShellTargetMutex.runExclusive(async () => {
-      clearTimeout(downloadTimeoutId);
-      await appUpdatePersistAtom.set((prev) => {
-        if (!APP_UPDATE_IN_FLIGHT_STATUSES.has(prev.status)) {
+      await writeAppUpdate((prev) => {
+        const status = APP_UPDATE_CANCEL[prev.status];
+        if (!status) {
           return prev;
         }
         if (
@@ -2067,12 +2062,10 @@ class ServiceAppUpdate extends ServiceBase {
         ) {
           return prev;
         }
-        if (!isLegalAppUpdateTransition(prev.status, EAppUpdateStatus.notify)) {
-          return prev;
-        }
+        clearTimeout(downloadTimeoutId);
         return {
           ...prev,
-          status: EAppUpdateStatus.notify,
+          status,
           errorText: undefined,
           updateError: undefined,
           downloadedEvent:
@@ -2121,8 +2114,8 @@ class ServiceAppUpdate extends ServiceBase {
       }
       if (!(await this.canDownloadCurrentTarget())) return false;
       clearTimeout(failedRecoveryTimerId);
-      this.armStageWatchdog('download');
-      await appUpdatePersistAtom.set((prev) => ({
+      this.armStageWatchdog(EAppUpdateStatus.downloadPackage);
+      await writeAppUpdate((prev) => ({
         ...prev,
         errorText: undefined,
         updateError: undefined,
@@ -2195,7 +2188,7 @@ class ServiceAppUpdate extends ServiceBase {
     // downloadASC / verifyASC / done by the time we set, and we must
     // not regress those healthy states back to downloadPackage.
     let healed = false;
-    await appUpdatePersistAtom.set((prev) => {
+    await writeAppUpdate((prev) => {
       if (
         prev.status !== EAppUpdateStatus.downloadPackageFailed ||
         !prev.updateError ||
@@ -2219,16 +2212,7 @@ class ServiceAppUpdate extends ServiceBase {
     // the previous JS instance was killed and the foreground download
     // outlived it). Without this, percent could hit 100% but no further
     // step transitions would ever fire.
-    clearTimeout(downloadTimeoutId);
-    downloadTimeoutId = setTimeout(
-      async () => {
-        await this.downloadPackageFailed({
-          code: EUpdateErrorCode.timeout,
-          step: 'download',
-        });
-      },
-      timerUtils.getTimeDurationMs({ minute: 30 }),
-    );
+    this.armStageWatchdog(EAppUpdateStatus.downloadPackage);
   }
 
   private async updateErrorText(
@@ -2242,7 +2226,7 @@ class ServiceAppUpdate extends ServiceBase {
         ? 'downloadASC'
         : 'download',
     );
-    await appUpdatePersistAtom.set((prev) => ({
+    await writeAppUpdate((prev) => ({
       ...prev,
       errorText:
         getUpdateErrorI18nKey(safeError) ?? ETranslations.global_update_failed,
@@ -2274,7 +2258,7 @@ class ServiceAppUpdate extends ServiceBase {
       snapshot,
     );
     await this.appShellTargetMutex.runExclusive(async () => {
-      await appUpdatePersistAtom.set((prev) =>
+      await writeAppUpdate((prev) =>
         matchesFailedPackageSnapshot(prev, failedSnapshot)
           ? {
               ...prev,
@@ -2473,7 +2457,7 @@ class ServiceAppUpdate extends ServiceBase {
   @backgroundMethod()
   public async updateDownloadedEvent(downloadedEvent: IUpdateDownloadedEvent) {
     await this.appShellTargetMutex.runExclusive(async () => {
-      await appUpdatePersistAtom.set((prev) => ({
+      await writeAppUpdate((prev) => ({
         ...prev,
         downloadedEvent,
       }));
@@ -2537,7 +2521,7 @@ class ServiceAppUpdate extends ServiceBase {
       this.shouldUpdateFromReleaseInfo(latest);
 
     if (!latest || !eligible) {
-      await appUpdatePersistAtom.set((prev) =>
+      await writeAppUpdate((prev) =>
         matchesTarget(prev) ? clearDesktopAppShellTarget(prev) : prev,
       );
       return { allowed: false };
@@ -2569,7 +2553,7 @@ class ServiceAppUpdate extends ServiceBase {
     }
 
     let updateInfo: IAppUpdateInfo | undefined;
-    await appUpdatePersistAtom.set((prev) => {
+    await writeAppUpdate((prev) => {
       if (!matchesTarget(prev)) return prev;
       updateInfo = {
         ...prev,
@@ -2752,7 +2736,7 @@ class ServiceAppUpdate extends ServiceBase {
       bundleVersion: jsBundleVersion,
       signature: 'dev-simulated-signature',
     };
-    await appUpdatePersistAtom.set((prev) => ({
+    await writeAppUpdate((prev) => ({
       ...prev,
       updateAt: Date.now(),
       updateStrategy,
@@ -2795,8 +2779,8 @@ class ServiceAppUpdate extends ServiceBase {
         );
         return;
       }
-      this.armStageWatchdog('verifyPackage');
-      await appUpdatePersistAtom.set((prev) => ({
+      this.armStageWatchdog(EAppUpdateStatus.verifyPackage);
+      await writeAppUpdate((prev) => ({
         ...prev,
         errorText: undefined,
         updateError: undefined,
@@ -2821,8 +2805,8 @@ class ServiceAppUpdate extends ServiceBase {
         );
         return;
       }
-      this.armStageWatchdog('verifyASC');
-      await appUpdatePersistAtom.set((prev) => ({
+      this.armStageWatchdog(EAppUpdateStatus.verifyASC);
+      await writeAppUpdate((prev) => ({
         ...prev,
         errorText: undefined,
         updateError: undefined,
@@ -2851,8 +2835,8 @@ class ServiceAppUpdate extends ServiceBase {
         return;
       }
       clearTimeout(failedRecoveryTimerId);
-      this.armStageWatchdog('downloadASC');
-      await appUpdatePersistAtom.set((prev) => ({
+      this.armStageWatchdog(EAppUpdateStatus.downloadASC);
+      await writeAppUpdate((prev) => ({
         ...prev,
         errorText: undefined,
         updateError: undefined,
@@ -2881,7 +2865,7 @@ class ServiceAppUpdate extends ServiceBase {
       snapshot,
     );
     await this.appShellTargetMutex.runExclusive(async () => {
-      await appUpdatePersistAtom.set((prev) =>
+      await writeAppUpdate((prev) =>
         matchesFailedPackageSnapshot(prev, failedSnapshot)
           ? {
               ...prev,
@@ -2909,7 +2893,7 @@ class ServiceAppUpdate extends ServiceBase {
       const installError = normalizeUpdateErrorDTO(error, 'install');
       await this.appShellTargetMutex.runExclusive(async () => {
         clearTimeout(downloadTimeoutId);
-        await appUpdatePersistAtom.set((prev) =>
+        await writeAppUpdate((prev) =>
           prev.status === EAppUpdateStatus.verifyPackage
             ? {
                 ...prev,
@@ -2944,7 +2928,7 @@ class ServiceAppUpdate extends ServiceBase {
       snapshot,
     );
     await this.appShellTargetMutex.runExclusive(async () => {
-      await appUpdatePersistAtom.set((prev) =>
+      await writeAppUpdate((prev) =>
         matchesFailedPackageSnapshot(prev, failedSnapshot)
           ? {
               ...prev,
@@ -2967,7 +2951,7 @@ class ServiceAppUpdate extends ServiceBase {
   public async installLocationFailed(error: IUpdateErrorDTO) {
     const safeError = normalizeUpdateErrorDTO(error, 'install');
     if (safeError.code !== EUpdateErrorCode.installLocation) return;
-    await appUpdatePersistAtom.set((prev) =>
+    await writeAppUpdate((prev) =>
       prev.status === EAppUpdateStatus.verifyPackage ||
       prev.status === EAppUpdateStatus.ready
         ? {
@@ -2990,7 +2974,7 @@ class ServiceAppUpdate extends ServiceBase {
     )
       return snapshot;
     let quarantined = false;
-    await appUpdatePersistAtom.set((prev) => {
+    await writeAppUpdate((prev) => {
       if (!matchesFailedPackageSnapshot(prev, snapshot)) return prev;
       quarantined = true;
       return { ...prev, blockedDownloadUrl: snapshot.downloadUrl };
@@ -3002,7 +2986,7 @@ class ServiceAppUpdate extends ServiceBase {
       return snapshot;
     try {
       await AppUpdate.clearPackage();
-      await appUpdatePersistAtom.set((prev) =>
+      await writeAppUpdate((prev) =>
         matchesFailedPackageSnapshot(prev, snapshot)
           ? { ...prev, downloadedEvent: undefined }
           : prev,
@@ -3045,10 +3029,7 @@ class ServiceAppUpdate extends ServiceBase {
     return this.appShellTargetMutex.runExclusive(async () => {
       const appInfo = await appUpdatePersistAtom.get();
       const { status } = appInfo;
-      if (
-        status !== EAppUpdateStatus.verifyPackage &&
-        status !== EAppUpdateStatus.ready
-      ) {
+      if (!isLegalAppUpdateTransition(status, EAppUpdateStatus.ready)) {
         defaultLogger.app.appUpdate.log(
           `readyToInstall: rejected, current status=${status}`,
         );
@@ -3068,7 +3049,7 @@ class ServiceAppUpdate extends ServiceBase {
           'readyToInstall: downloaded release identity does not match target',
         );
         let resetToNotify = false;
-        await appUpdatePersistAtom.set((prev) => {
+        await writeAppUpdate((prev) => {
           if (
             prev.status !== status ||
             prev.latestVersion !== latest.latestVersion ||
@@ -3127,7 +3108,7 @@ class ServiceAppUpdate extends ServiceBase {
             false,
           )
         ) {
-          await appUpdatePersistAtom.set((prev) =>
+          await writeAppUpdate((prev) =>
             prev.status === status &&
             prev.latestVersion === latest.latestVersion &&
             prev.downloadedEvent?.downloadUrl === downloadedEvent?.downloadUrl
@@ -3176,49 +3157,21 @@ class ServiceAppUpdate extends ServiceBase {
         stage: 'ready_to_install',
         appInfo: latest,
       });
-      let reachedReady = false;
-      await appUpdatePersistAtom.set((prev) => {
-        const isSameVerifiedPackage =
-          (prev.status === EAppUpdateStatus.verifyPackage ||
-            prev.status === EAppUpdateStatus.ready) &&
-          prev.latestVersion === latest.latestVersion &&
-          prev.jsBundleVersion === latest.jsBundleVersion &&
-          prev.jsBundle?.sha256 === latest.jsBundle?.sha256 &&
-          prev.downloadedEvent?.latestVersion === latest.latestVersion &&
-          prev.downloadedEvent?.bundleVersion ===
-            latest.downloadedEvent?.bundleVersion &&
-          prev.downloadedEvent?.downloadUrl ===
-            latest.downloadedEvent?.downloadUrl &&
-          prev.downloadedEvent?.sha256 === latest.downloadedEvent?.sha256 &&
-          isMatchingDownloadedRelease({
-            event: prev.downloadedEvent,
-            appVersion: prev.latestVersion,
-            bundleVersion: prev.jsBundleVersion,
-            sha256: prev.jsBundle?.sha256,
-            isJsBundle: getUpdateFileType(prev) === EUpdateFileType.jsBundle,
-          });
-        if (!isSameVerifiedPackage) {
-          return prev;
-        }
-        reachedReady = true;
-        return {
-          ...prev,
-          status: EAppUpdateStatus.ready,
-          readyAt:
-            platformEnv.isDesktop &&
-            getUpdateFileType(prev) === EUpdateFileType.appShell &&
-            prev.updateStrategy === EUpdateStrategy.manual &&
-            status === EAppUpdateStatus.ready
-              ? prev.readyAt
-              : (prev.readyAt ?? Date.now()),
-          installSource:
-            platformEnv.isDesktop &&
-            getUpdateFileType(prev) === EUpdateFileType.appShell &&
-            prev.updateStrategy !== EUpdateStrategy.force
-              ? (prev.installSource ?? 'quit')
-              : prev.installSource,
-        };
-      });
+      const reachedReady = await publishVerifiedAppUpdate(latest, (prev) => ({
+        readyAt:
+          platformEnv.isDesktop &&
+          getUpdateFileType(prev) === EUpdateFileType.appShell &&
+          prev.updateStrategy === EUpdateStrategy.manual &&
+          status === EAppUpdateStatus.ready
+            ? prev.readyAt
+            : (prev.readyAt ?? Date.now()),
+        installSource:
+          platformEnv.isDesktop &&
+          getUpdateFileType(prev) === EUpdateFileType.appShell &&
+          prev.updateStrategy !== EUpdateStrategy.force
+            ? (prev.installSource ?? 'quit')
+            : prev.installSource,
+      }));
       if (
         !reachedReady &&
         platformEnv.isDesktop &&
@@ -3250,7 +3203,7 @@ class ServiceAppUpdate extends ServiceBase {
     // `undefined`) for that field because the jotai persist layer drops
     // `undefined` keys during JSON serialization, which would leave the
     // previous timestamp on disk and silently re-suppress the dialog.
-    await appUpdatePersistAtom.set({
+    await writeAppUpdate({
       latestVersion: platformEnv.version,
       jsBundleVersion: platformEnv.bundleVersion,
       updateStrategy: EUpdateStrategy.manual,
@@ -3289,7 +3242,7 @@ class ServiceAppUpdate extends ServiceBase {
 
   @backgroundMethod()
   public async resetToManualInstall() {
-    await appUpdatePersistAtom.set((prev) => ({
+    await writeAppUpdate((prev) => ({
       ...prev,
       errorText: undefined,
       updateError: undefined,
@@ -3299,7 +3252,7 @@ class ServiceAppUpdate extends ServiceBase {
 
   @backgroundMethod()
   public async resetToInComplete() {
-    await appUpdatePersistAtom.set((prev) => ({
+    await writeAppUpdate((prev) => ({
       ...prev,
       errorText: undefined,
       updateError: undefined,
@@ -3309,7 +3262,7 @@ class ServiceAppUpdate extends ServiceBase {
 
   @backgroundMethod()
   public async updateLastDialogShownAt() {
-    await appUpdatePersistAtom.set((prev) => ({
+    await writeAppUpdate((prev) => ({
       ...prev,
       lastUpdateDialogShownAt: Date.now(),
     }));
@@ -3320,7 +3273,7 @@ class ServiceAppUpdate extends ServiceBase {
   // re-emit the same id as the original softwareUpdateStarted event.
   @backgroundMethod()
   public async setCurrentUpdateAttemptId(attemptId: string | undefined) {
-    await appUpdatePersistAtom.set((prev) => ({
+    await writeAppUpdate((prev) => ({
       ...prev,
       currentUpdateAttemptId: attemptId,
     }));
@@ -3335,7 +3288,7 @@ class ServiceAppUpdate extends ServiceBase {
     // number that round-trips through persist, and showUpdateDialogUI's
     // truthy gate (`if (lastUpdateDialogShownAt && now - ... < INTERVAL)`)
     // still treats it as "never shown".
-    await appUpdatePersistAtom.set((prev) => ({
+    await writeAppUpdate((prev) => ({
       ...prev,
       lastUpdateDialogShownAt: 0,
     }));
@@ -3564,7 +3517,7 @@ class ServiceAppUpdate extends ServiceBase {
           requestSeq,
           appVersion: platformEnv.version || '',
         });
-        await appUpdatePersistAtom.set((prev) => ({
+        await writeAppUpdate((prev) => ({
           ...prev,
           ...(scheduled
             ? {
@@ -3647,7 +3600,7 @@ class ServiceAppUpdate extends ServiceBase {
           requestSeq,
           appVersion: releaseInfo.version || platformEnv.version || '',
         });
-        await appUpdatePersistAtom.set((prev) => ({
+        await writeAppUpdate((prev) => ({
           ...prev,
           ...(scheduled
             ? {
@@ -3681,7 +3634,7 @@ class ServiceAppUpdate extends ServiceBase {
           (releaseInfo.jsBundleCount ?? 1) === 0;
         if (isPendingTaskSameTarget && !isForceUpdate && !isRollback) {
           if (releaseInfo.updateStrategy !== undefined) {
-            await appUpdatePersistAtom.set((prev) =>
+            await writeAppUpdate((prev) =>
               prev.updateStrategy !== releaseInfo.updateStrategy
                 ? {
                     ...prev,
@@ -3768,7 +3721,7 @@ class ServiceAppUpdate extends ServiceBase {
               ) {
                 if (isDownloadRetryExhausted) {
                   failedRecoveryRetryCount.delete(targetKey);
-                  await appUpdatePersistAtom.set((prev) => {
+                  await writeAppUpdate((prev) => {
                     const nextIgnored = prev.ignoredTargets
                       ? { ...prev.ignoredTargets }
                       : undefined;
@@ -4118,7 +4071,7 @@ class ServiceAppUpdate extends ServiceBase {
         };
         for (;;) {
           supersededQuitTarget = undefined;
-          await appUpdatePersistAtom.set(publishReleaseInfo);
+          await writeAppUpdate(publishReleaseInfo);
           if (!supersededQuitTarget) break;
           await AppUpdate.prepareQuitInstall?.(undefined, supersededQuitTarget);
           revokedQuitTarget = supersededQuitTarget;
@@ -4541,7 +4494,7 @@ class ServiceAppUpdate extends ServiceBase {
     }
     // Stamp the attempt up-front so a partial failure still respects the 24h
     // window — cleanup is best-effort and must not retry every launch.
-    await appUpdatePersistAtom.set((prev) => ({
+    await writeAppUpdate((prev) => ({
       ...prev,
       lastPruneStaleArtifactsAt: now,
     }));

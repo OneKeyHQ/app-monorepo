@@ -29,7 +29,6 @@ import {
   AppUpdate,
   BundleUpdate,
 } from '@onekeyhq/shared/src/modules3rdParty/auto-update';
-import type { IUpdateDownloadedEvent } from '@onekeyhq/shared/src/modules3rdParty/auto-update';
 import {
   EUpdateErrorCode,
   type IUpdateErrorDTO,
@@ -47,37 +46,11 @@ import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import { appUpdatePersistAtom } from '../states/jotai/atoms';
 
+import { isMatchingDownloadedRelease, writeAppUpdate } from './appUpdateState';
+
 export const PLACEHOLDER_SIGNATURE = 'dev-no-signature';
 
-export function isMatchingDownloadedRelease({
-  event,
-  appVersion,
-  bundleVersion,
-  sha256,
-  isJsBundle,
-}: {
-  event: IUpdateDownloadedEvent;
-  appVersion?: string;
-  bundleVersion?: string;
-  sha256?: string;
-  isJsBundle: boolean;
-}): boolean {
-  if (
-    !appVersion ||
-    event?.latestVersion !== appVersion ||
-    !event.downloadUrl?.trim()
-  ) {
-    return false;
-  }
-  if (!isJsBundle) return true;
-  return Boolean(
-    bundleVersion &&
-    event.bundleVersion === bundleVersion &&
-    sha256 &&
-    /^[a-fA-F0-9]{64}$/.test(sha256) &&
-    event.sha256?.toLowerCase() === sha256.toLowerCase(),
-  );
-}
+export { isMatchingDownloadedRelease };
 const MAX_TASK_RETRY = 3;
 export const MAX_FULL_FLOW_RETRY = 2;
 export const APP_SHELL_PACKAGE_RECOVERY_RETRY_KEY_PREFIX = 'recovery:';
@@ -286,7 +259,7 @@ class ServicePendingInstallTask {
     this.fallbackRequestSeqCounter += 1;
     const fallbackSeq = this.fallbackRequestSeqCounter;
     let requestSeq = 0;
-    await appUpdatePersistAtom.set((prev) => {
+    await writeAppUpdate((prev) => {
       const prevSeq = Number(prev.lastRequestSeq || 0);
       const nextSeq =
         Number.isSafeInteger(prevSeq) && prevSeq > 0
@@ -367,7 +340,7 @@ class ServicePendingInstallTask {
       processStartedAt: activeProcessStartedAt,
       step: 'cleanupUpdateControlState:start',
     });
-    await appUpdatePersistAtom.set((prev) => {
+    await writeAppUpdate((prev) => {
       updaterInvoked = true;
       const ignoredTargets = this.pruneIgnoredTargets(
         prev.ignoredTargets || {},
@@ -455,7 +428,7 @@ class ServicePendingInstallTask {
   }
 
   private async resetTargetControlState(targetKey: string) {
-    await appUpdatePersistAtom.set((prev) => {
+    await writeAppUpdate((prev) => {
       const nextIgnoredTargets = { ...prev.ignoredTargets };
       delete nextIgnoredTargets[targetKey];
       const nextFullFlowRetryByTarget = { ...prev.fullFlowRetryByTarget };
@@ -473,7 +446,7 @@ class ServicePendingInstallTask {
 
   private async incrementFullFlowRetry(targetKey: string) {
     let nextCount = 0;
-    await appUpdatePersistAtom.set((prev) => {
+    await writeAppUpdate((prev) => {
       const fullFlowRetryByTarget = {
         ...prev.fullFlowRetryByTarget,
       };
@@ -497,7 +470,7 @@ class ServicePendingInstallTask {
     traceId: string,
   ) {
     const now = Date.now();
-    await appUpdatePersistAtom.set((prev) => {
+    await writeAppUpdate((prev) => {
       const ignoredTargets = this.pruneIgnoredTargets(
         {
           ...prev.ignoredTargets,
@@ -1231,7 +1204,7 @@ class ServicePendingInstallTask {
       let didInvalidateJsBundle = false;
       let jsBundleAlreadyInvalidated = false;
       if (isAppPackageInvalid) {
-        await appUpdatePersistAtom.set((current) => {
+        await writeAppUpdate((current) => {
           if (
             current.latestVersion !== task.targetAppVersion ||
             current.status !== EAppUpdateStatus.ready
@@ -1251,7 +1224,7 @@ class ServicePendingInstallTask {
           };
         });
       } else if (isJsBundleInvalid) {
-        await appUpdatePersistAtom.set((current) => {
+        await writeAppUpdate((current) => {
           const matchesTarget =
             current.latestVersion === task.targetAppVersion &&
             current.jsBundleVersion === task.targetBundleVersion;
@@ -1326,7 +1299,7 @@ class ServicePendingInstallTask {
           traceId,
         );
         if (isAppPackageInvalid || didInvalidateJsBundle) {
-          await appUpdatePersistAtom.set((current) => {
+          await writeAppUpdate((current) => {
             if (
               current.latestVersion !== task.targetAppVersion ||
               (didInvalidateJsBundle &&
@@ -1435,7 +1408,7 @@ class ServicePendingInstallTask {
               level: 'warn',
             });
             let resetToNotify = false;
-            await appUpdatePersistAtom.set((current) => {
+            await writeAppUpdate((current) => {
               if (
                 current.latestVersion !== task.targetAppVersion ||
                 (current.jsBundleVersion &&
@@ -1477,7 +1450,7 @@ class ServicePendingInstallTask {
         clearReason: 'non_retryable_update_error',
         level: 'warn',
       });
-      await appUpdatePersistAtom.set((current) => {
+      await writeAppUpdate((current) => {
         if (
           current.latestVersion !== task.targetAppVersion ||
           (task.type === EPendingInstallTaskType.jsBundleSwitch &&
@@ -1731,7 +1704,7 @@ class ServicePendingInstallTask {
       payload.updateStrategy !== EUpdateStrategy.force &&
       getUpdateFileType(appInfo) === EUpdateFileType.appShell;
     if (recordStartupSource) {
-      await appUpdatePersistAtom.set((prev) =>
+      await writeAppUpdate((prev) =>
         prev.latestVersion === payload.latestVersion &&
         prev.downloadUrl === appInfo.downloadUrl
           ? { ...prev, installSource: 'startup' }
@@ -1745,7 +1718,7 @@ class ServicePendingInstallTask {
     });
     const restoreStartupSource = async () => {
       if (!recordStartupSource) return;
-      await appUpdatePersistAtom.set((prev) =>
+      await writeAppUpdate((prev) =>
         prev.latestVersion === payload.latestVersion &&
         prev.downloadUrl === appInfo.downloadUrl &&
         prev.installSource === 'startup'

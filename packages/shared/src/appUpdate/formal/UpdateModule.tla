@@ -4,12 +4,11 @@
  * implemented in Phase 4 (F1-F6) for V1-V9.
  *)
 
-EXTENDS Naturals, FiniteSets
+EXTENDS UpdatePolicy, FiniteSets
 
 CONSTANTS
     Versions,
-    Workers,
-    MaxRetries
+    Workers
 
 VARIABLES
     atomStatus, atomKind, atomTarget, atomHasDownloadedEvent, atomBlockedUrl, atomRetryCount,
@@ -28,28 +27,6 @@ vars == <<
     workers, networkOnline, diskFull, serverVersion, verifiedVersion, installedVersion
 >>
 
-UpdateStatuses == {
-    "done", "notify",
-    "downloadPackage", "downloadPackageFailed",
-    "downloadASC", "downloadASCFailed",
-    "verifyASC", "verifyASCFailed",
-    "verifyPackage", "verifyPackageFailed",
-    "ready", "failed", "manualInstall", "updateIncomplete"
-}
-
-TerminalStatuses == {
-    "done", "notify", "ready", "manualInstall", "updateIncomplete",
-    "downloadPackageFailed", "downloadASCFailed",
-    "verifyASCFailed", "verifyPackageFailed", "failed"
-}
-
-FailedStatuses == {
-    "downloadPackageFailed", "downloadASCFailed",
-    "verifyASCFailed", "verifyPackageFailed", "failed", "updateIncomplete"
-}
-
-DownloadEntryStatuses == {"notify", "done", "downloadPackage"} \cup FailedStatuses
-
 WorkerPCs == {
     "idle",
     "dl_started", "dl_writing",
@@ -65,7 +42,7 @@ TypeOK ==
     /\ atomTarget \in Versions \cup {0}
     /\ atomHasDownloadedEvent \in BOOLEAN
     /\ atomBlockedUrl \in BOOLEAN
-    /\ atomRetryCount \in 0..MaxRetries
+    /\ atomRetryCount \in 0..RetryLimit
     /\ pendingTaskStatus \in {"none", "pending", "running", "applied_waiting_verify"}
     /\ pendingTaskKind \in {"none", "appShell", "jsBundle"}
     /\ pendingTaskTarget \in Versions \cup {0}
@@ -127,10 +104,10 @@ FetchNewRelease(k, v) ==
     /\ ~uiDownloadMutex
     /\ installPkgLock = "none"
     /\ ~mainInstallInProgress
-    /\ atomStatus \notin {"downloadPackage", "downloadASC", "verifyASC", "verifyPackage"}
+    /\ atomStatus \notin InFlightStatuses
     /\ ~(atomTarget = v /\ atomKind = k /\ atomStatus \in {"notify", "ready"})
     /\ serverVersion' = v
-    /\ atomStatus' = "notify"
+    /\ atomStatus' = Commit(atomStatus, "notify", FALSE)
     /\ atomKind' = k
     /\ atomTarget' = v
     /\ atomHasDownloadedEvent' = FALSE
@@ -155,7 +132,7 @@ DesktopRecallTarget ==
     /\ ~uiDownloadMutex
     /\ installPkgLock = "none"
     /\ ~mainInstallInProgress
-    /\ atomStatus' = "done"
+    /\ atomStatus' = Commit(atomStatus, "done", FALSE)
     /\ atomHasDownloadedEvent' = FALSE
     /\ atomBlockedUrl' = FALSE
     /\ macStagedIdentity' = 0
@@ -179,7 +156,7 @@ StartDownloadPackage(w) ==
     /\ ~atomBlockedUrl
     /\ atomStatus \in DownloadEntryStatuses
     /\ uiDownloadMutex' = TRUE
-    /\ atomStatus' = "downloadPackage"
+    /\ atomStatus' = Commit(atomStatus, "downloadPackage", FALSE)
     /\ atomHasDownloadedEvent' = FALSE
     /\ workers' = [workers EXCEPT ![w] = [pc |-> "dl_started", kind |-> atomKind, ver |-> atomTarget, holdsDlMutex |-> TRUE]]
     /\ UNCHANGED <<
@@ -218,7 +195,7 @@ CompleteDownloadPackage(w, corrupt) ==
     /\ diskPkgVersion' = workers[w].ver
     /\ verifiedVersion' = 0
     /\ atomHasDownloadedEvent' = TRUE
-    /\ atomStatus' = "downloadASC"
+    /\ atomStatus' = Commit(atomStatus, "downloadASC", FALSE)
     /\ workers' = [workers EXCEPT ![w].pc = "asc_fetching"]
     /\ UNCHANGED <<
         atomKind, atomTarget, atomBlockedUrl, atomRetryCount,
@@ -235,10 +212,10 @@ FailDownloadPackage(w, isIntegrity) ==
     /\ (~networkOnline \/ diskFull \/ isIntegrity)
     /\ uiDownloadMutex' = FALSE
     /\ workers' = [workers EXCEPT ![w] = IdleWorker]
-    /\ atomStatus' = "downloadPackageFailed"
+    /\ atomStatus' = Commit(atomStatus, "downloadPackageFailed", FALSE)
     /\ atomBlockedUrl' = IF isIntegrity /\ atomKind = "appShell" THEN TRUE ELSE atomBlockedUrl
     /\ diskPkgState' = IF isIntegrity THEN "none" ELSE diskPkgState
-    /\ atomRetryCount' = IF atomRetryCount < MaxRetries THEN atomRetryCount + 1 ELSE atomRetryCount
+    /\ UNCHANGED atomRetryCount
     /\ UNCHANGED <<
         atomKind, atomTarget, atomHasDownloadedEvent,
         pendingTaskStatus, pendingTaskKind, pendingTaskTarget,
@@ -252,7 +229,7 @@ FailDownloadPackage(w, isIntegrity) ==
 CancelDownloadPackage(w) ==
     /\ workers[w].pc \in {"dl_started", "dl_writing"}
     /\ uiDownloadMutex' = FALSE
-    /\ atomStatus' = "notify"
+    /\ atomStatus' = Commit(atomStatus, CancelTarget(atomStatus), FALSE)
     /\ atomHasDownloadedEvent' = FALSE
     /\ workers' = [workers EXCEPT ![w] = IdleWorker]
     /\ UNCHANGED <<
@@ -273,7 +250,7 @@ StartDownloadASC(w) ==
     /\ atomHasDownloadedEvent
     /\ atomStatus = "downloadASCFailed"
     /\ uiDownloadMutex' = TRUE
-    /\ atomStatus' = "downloadASC"
+    /\ atomStatus' = Commit(atomStatus, "downloadASC", FALSE)
     \* F3: does NOT clear diskAscState before network fetch succeeds!
     /\ workers' = [workers EXCEPT ![w] = [pc |-> "asc_fetching", kind |-> atomKind, ver |-> atomTarget, holdsDlMutex |-> TRUE]]
     /\ UNCHANGED <<
@@ -290,7 +267,7 @@ CompleteDownloadASC(w, ascValid) ==
     /\ ascValid \in BOOLEAN
     /\ networkOnline
     /\ diskAscState' = IF ascValid THEN "valid" ELSE "invalid"
-    /\ atomStatus' = "verifyASC"
+    /\ atomStatus' = Commit(atomStatus, "verifyASC", FALSE)
     /\ workers' = [workers EXCEPT ![w].pc = "asc_verifying"]
     /\ UNCHANGED <<
         atomKind, atomTarget, atomHasDownloadedEvent, atomBlockedUrl, atomRetryCount,
@@ -304,7 +281,7 @@ CompleteDownloadASC(w, ascValid) ==
 FailDownloadASC(w) ==
     /\ workers[w].pc = "asc_fetching"
     /\ uiDownloadMutex' = FALSE
-    /\ atomStatus' = "downloadASCFailed"
+    /\ atomStatus' = Commit(atomStatus, "downloadASCFailed", FALSE)
     /\ workers' = [workers EXCEPT ![w] = IdleWorker]
     /\ UNCHANGED <<
         atomKind, atomTarget, atomHasDownloadedEvent, atomBlockedUrl, atomRetryCount,
@@ -323,7 +300,7 @@ CompleteVerifyASC(w) ==
     /\ IF workers[w].kind = "jsBundle"
        THEN diskBundleExtract' = "valid_extracted"
        ELSE UNCHANGED diskBundleExtract
-    /\ atomStatus' = "verifyPackage"
+    /\ atomStatus' = Commit(atomStatus, "verifyPackage", FALSE)
     /\ workers' = [workers EXCEPT ![w].pc = "pkg_verifying"]
     /\ UNCHANGED <<
         atomKind, atomTarget, atomHasDownloadedEvent, atomBlockedUrl, atomRetryCount,
@@ -337,7 +314,7 @@ CompleteVerifyASC(w) ==
 FailVerifyASC(w) ==
     /\ workers[w].pc = "asc_verifying"
     /\ uiDownloadMutex' = FALSE
-    /\ atomStatus' = "verifyASCFailed"
+    /\ atomStatus' = Commit(atomStatus, "verifyASCFailed", FALSE)
     /\ workers' = [workers EXCEPT ![w] = IdleWorker]
     /\ UNCHANGED <<
         atomKind, atomTarget, atomHasDownloadedEvent, atomBlockedUrl, atomRetryCount,
@@ -356,7 +333,7 @@ CompleteVerifyPackageAndReady(w, isMacDesktop) ==
     /\ ( (workers[w].kind = "appShell" /\ diskPkgState = "complete_valid" /\ diskPkgVersion = workers[w].ver /\ diskAscState = "valid")
          \/ (workers[w].kind = "jsBundle" /\ diskBundleExtract = "valid_extracted") )
     /\ verifiedVersion' = workers[w].ver
-    /\ atomStatus' = "ready"
+    /\ atomStatus' = Commit(atomStatus, "ready", TRUE)
     /\ macStagedIdentity' =
         IF isMacDesktop /\ workers[w].kind = "appShell" THEN workers[w].ver ELSE macStagedIdentity
     /\ pendingTaskStatus' = "pending"
@@ -375,7 +352,7 @@ CompleteVerifyPackageAndReady(w, isMacDesktop) ==
 FailVerifyPackage(w) ==
     /\ workers[w].pc = "pkg_verifying"
     /\ uiDownloadMutex' = FALSE
-    /\ atomStatus' = "verifyPackageFailed"
+    /\ atomStatus' = Commit(atomStatus, "verifyPackageFailed", FALSE)
     /\ workers' = [workers EXCEPT ![w] = IdleWorker]
     /\ UNCHANGED <<
         atomKind, atomTarget, atomHasDownloadedEvent, atomBlockedUrl, atomRetryCount,
@@ -390,12 +367,8 @@ FailVerifyPackage(w) ==
 \* when no worker is actively running it.
 StageWatchdogTimeout ==
     /\ \A w \in Workers : workers[w].pc = "idle"
-    /\ atomStatus \in {"downloadPackage", "downloadASC", "verifyASC", "verifyPackage"}
-    /\ atomStatus' =
-        IF atomStatus = "downloadPackage" THEN "downloadPackageFailed"
-        ELSE IF atomStatus = "downloadASC" THEN "downloadASCFailed"
-        ELSE IF atomStatus = "verifyASC" THEN "verifyASCFailed"
-        ELSE "verifyPackageFailed"
+    /\ atomStatus \in InFlightStatuses
+    /\ atomStatus' = Commit(atomStatus, TimeoutTarget(atomStatus), FALSE)
     /\ UNCHANGED <<
         atomKind, atomTarget, atomHasDownloadedEvent, atomBlockedUrl, atomRetryCount,
         pendingTaskStatus, pendingTaskKind, pendingTaskTarget,
@@ -450,7 +423,7 @@ InstallFinishOrAwaitRestart(w, restartFailsSilently) ==
        THEN /\ installPkgLock' = "none"
             /\ mainInstallInProgress' = FALSE
             /\ macStagedIdentity' = 0
-            /\ atomStatus' = "done"
+            /\ atomStatus' = Commit(atomStatus, "done", FALSE)
             /\ pendingTaskStatus' = "none"
             /\ pendingTaskKind' = "none"
             /\ pendingTaskTarget' = 0
@@ -467,7 +440,7 @@ InstallFinishOrAwaitRestart(w, restartFailsSilently) ==
             ELSE /\ installPkgLock' = "none"
                  /\ bundleInstallStickyTarget' = 0
                  /\ macStagedIdentity' = 0
-                 /\ atomStatus' = "done"
+                 /\ atomStatus' = Commit(atomStatus, "done", FALSE)
                  /\ pendingTaskStatus' = "none"
                  /\ pendingTaskKind' = "none"
                  /\ pendingTaskTarget' = 0
@@ -531,7 +504,7 @@ ClearCache ==
     /\ ~mainInstallInProgress
     /\ ~uiDownloadMutex
     /\ installPkgLock = "none"
-    /\ atomStatus' = "done"
+    /\ atomStatus' = Commit(atomStatus, "done", FALSE)
     /\ atomHasDownloadedEvent' = FALSE
     /\ atomBlockedUrl' = FALSE
     /\ diskPkgState' = "none"
@@ -555,6 +528,7 @@ ClearCache ==
 
 \* 6. Process Crash & Cold Restart (F5: reconcileAppImageHandoff clears mismatched marker instead of stale_mismatch)
 ProcessCrashRestart ==
+    /\ atomRetryCount' = 0
     /\ uiDownloadMutex' = FALSE
     /\ installPkgLock' = "none"
     /\ bundleInstallStickyTarget' = 0
@@ -567,7 +541,7 @@ ProcessCrashRestart ==
     /\ diskActivePointer' = 0
     /\ installedVersion' = 0
     /\ UNCHANGED <<
-        atomStatus, atomKind, atomTarget, atomHasDownloadedEvent, atomBlockedUrl, atomRetryCount,
+        atomStatus, atomKind, atomTarget, atomHasDownloadedEvent, atomBlockedUrl,
         pendingTaskStatus, pendingTaskKind, pendingTaskTarget,
         diskPkgState, diskPkgVersion, diskAscState, diskBundleExtract,
         networkOnline, diskFull, serverVersion, verifiedVersion
@@ -595,7 +569,25 @@ ToggleDiskFull ==
         workers, networkOnline, serverVersion, verifiedVersion, installedVersion
        >>
 
+\* Abstract a retryable failure with a known target. Explicit user retries
+\* via StartDownloadPackage remain independent of this automatic budget.
+RecoverRetryableFailure ==
+    /\ atomStatus \in FailedStatuses
+    /\ ~atomBlockedUrl
+    /\ CanRetry(atomRetryCount)
+    /\ atomRetryCount' = atomRetryCount + 1
+    /\ atomStatus' = Commit(atomStatus, "notify", FALSE)
+    /\ UNCHANGED <<
+        atomKind, atomTarget, atomHasDownloadedEvent, atomBlockedUrl,
+        pendingTaskStatus, pendingTaskKind, pendingTaskTarget,
+        diskPkgState, diskPkgVersion, diskAscState, diskBundleExtract, diskActivePointer, diskHandoffMarker,
+        uiDownloadMutex, installPkgLock, bundleInstallStickyTarget, macStagedIdentity,
+        mainInstallInProgress, pendingTaskLockHeld, quitInstallHung,
+        workers, networkOnline, diskFull, serverVersion, verifiedVersion, installedVersion
+       >>
+
 Next ==
+    \/ RecoverRetryableFailure
     \/ \E k \in {"appShell", "jsBundle"}, v \in Versions : FetchNewRelease(k, v)
     \/ DesktopRecallTarget
     \/ \E w \in Workers : StartDownloadPackage(w)
@@ -682,9 +674,17 @@ AtomicUpdateOrRollback ==
           pendingTaskStatus \in {"applied_waiting_verify", "pending"} \/
           (\E w \in Workers : workers[w].pc \in {"inst_mutated_disk", "inst_awaiting_restart"}))
 
+\* Check every model action, including future actions that omit Commit.
+\* Publication must refer to the verification worker for the current target.
+PolicyConformance ==
+    [][atomStatus' = Commit(atomStatus, atomStatus',
+          verifiedVersion' = atomTarget /\ atomTarget /= 0 /\
+          (\E w \in Workers : workers[w].pc = "pkg_verifying" /\
+             workers[w].ver = atomTarget /\ workers[w].kind = atomKind))]_vars
+
 NoPermanentStuck ==
-    /\ (atomStatus \in {"downloadPackage", "downloadASC", "verifyASC", "verifyPackage"} ~>
-          atomStatus \in TerminalStatuses)
+    /\ (atomStatus \in InFlightStatuses ~>
+          atomStatus \in RecoveryDestinations)
     /\ (quitInstallHung ~> ~quitInstallHung)
 
 =============================================================================

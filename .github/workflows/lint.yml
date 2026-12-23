@@ -111,7 +111,7 @@ jobs:
           echo "run_icon_check=$(match '^(development/onekey-icons/|development/generated/onekey-icons/|packages/components/svg/|packages/components/src/primitives/Icon/|packages/components/package\.json$|\.github/workflows/lint\.yml$)')" >> "$GITHUB_OUTPUT"
           echo "run_dev_script_tests=$(match '^(development/|apps/cli/|apps/mobile/scripts/|apps/mobile/build-bundle-base\.js$|\.github/|package\.json$|yarn\.lock$)')" >> "$GITHUB_OUTPUT"
           echo "run_cli_build=$(match '^(apps/cli/|packages/shared/|packages/core/|package\.json$|yarn\.lock$|\.github/workflows/lint\.yml$)')" >> "$GITHUB_OUTPUT"
-          echo "run_app_update_formal=$(match '^(packages/shared/src/appUpdate/|packages/shared/src/modules3rdParty/auto-update/|packages/kit-bg/src/services/ServiceAppUpdate\.ts$|packages/kit-bg/src/services/servicePendingInstallTask\.ts$|packages/kit-bg/src/desktopApis/DesktopApiAppUpdate\.ts$|packages/kit-bg/src/desktopApis/DesktopApiBundleUpdate\.ts$|packages/kit/src/components/AppUpdate/|apps/desktop/app/libs/appQuitHandlers\.ts$)')" >> "$GITHUB_OUTPUT"
+          echo "run_app_update_formal=$(match '^(packages/kit-bg/src/services/appUpdateState\.ts$|\.github/workflows/lint\.yml$|packages/shared/src/appUpdate/|packages/shared/src/modules3rdParty/auto-update/|packages/kit-bg/src/services/ServiceAppUpdate\.ts$|packages/kit-bg/src/services/servicePendingInstallTask\.ts$|packages/kit-bg/src/desktopApis/DesktopApiAppUpdate\.ts$|packages/kit-bg/src/desktopApis/DesktopApiBundleUpdate\.ts$|packages/kit/src/components/AppUpdate/|apps/desktop/app/libs/appQuitHandlers\.ts$)')" >> "$GITHUB_OUTPUT"
 
       # development/lint/ts.js writes the tsgo incremental build info into the
       # Yarn cache folder; restore the latest copy so tsc only rechecks changes.
@@ -179,7 +179,18 @@ jobs:
           path: node_modules/.cache/tla
           key: tla2tools-${{ runner.os }}-${{ hashFiles('packages/shared/src/appUpdate/formal/verify-tla.sh') }}
 
-      - name: Verify app-update TLA+ formal model
+      - name: Install pinned Lean for app-update
+        if: steps.lint-scope.outputs.run_app_update_formal == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/lean.tar.zst"
+          curl -fsSL --retry 3 https://github.com/leanprover/lean4/releases/download/v4.24.0/lean-4.24.0-linux.tar.zst -o "$archive"
+          echo "b14f5e5159219dd1a1956c3b806813319f5e94ccd5bdfd56f54520609a5bb5ec  $archive" | sha256sum --check
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/lean-4.24.0-linux/bin" >> "$GITHUB_PATH"
+
+      - name: Verify app-update proofs, generated TypeScript and TLA+ model
         if: steps.lint-scope.outputs.run_app_update_formal == 'true'
         run: bash packages/shared/src/appUpdate/formal/verify-tla.sh
 

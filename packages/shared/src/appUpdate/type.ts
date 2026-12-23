@@ -1,3 +1,5 @@
+import { EAppUpdateStatus } from './stateMachine.generated';
+
 import type { IFeaturedChangelog } from './featuredChangelog';
 import type { ETranslations } from '../locale';
 import type { IUpdateDownloadedEvent } from '../modules3rdParty/auto-update';
@@ -244,19 +246,4 @@ export interface IAppUpdateInfo extends IBasicAppUpdateInfo {
   downloadRetryExhausted?: boolean;
 }
 
-export enum EAppUpdateStatus {
-  notify = 'notify',
-  downloadPackage = 'downloadPackage',
-  downloadPackageFailed = 'downloadPackageFailed',
-  downloadASC = 'downloadASC',
-  downloadASCFailed = 'downloadASCFailed',
-  verifyASC = 'verifyASC',
-  verifyASCFailed = 'verifyASCFailed',
-  verifyPackage = 'verifyPackage',
-  verifyPackageFailed = 'verifyPackageFailed',
-  ready = 'ready',
-  failed = 'failed',
-  done = 'done',
-  manualInstall = 'manualInstall',
-  updateIncomplete = 'updateIncomplete',
-}
+export { EAppUpdateStatus };

@@ -1757,6 +1757,27 @@ describe('ServiceAppUpdate state transitions', () => {
   // Download timeout
   // =========================================================================
   describe('download timeout', () => {
+    test('a cancellation for an old target leaves the current watchdog armed', async () => {
+      resetAtom({ status: EAppUpdateStatus.notify, latestVersion: '2.0.0' });
+      await service.downloadPackage();
+      await service.cancelInFlightUpdate({ latestVersion: '1.0.0' });
+      expect(atomValue.status).toBe(EAppUpdateStatus.downloadPackage);
+      await jest.advanceTimersByTimeAsync(30 * 60 * 1000);
+      expect(atomValue.status).toBe(EAppUpdateStatus.downloadPackageFailed);
+    });
+
+    test('an ordinary atom write cannot publish an unverified package or associated metadata', async () => {
+      const { writeAppUpdate } = await import('./appUpdateState');
+      resetAtom({ status: EAppUpdateStatus.verifyPackage });
+      const before = atomValue;
+      await writeAppUpdate({
+        ...atomValue,
+        status: EAppUpdateStatus.ready,
+        readyAt: 123,
+      });
+      expect(atomValue).toBe(before);
+    });
+
     test('downloadPackage triggers downloadPackageFailed after 30 minutes', async () => {
       resetAtom({ status: EAppUpdateStatus.notify });
 
@@ -1930,6 +1951,12 @@ describe('ServiceAppUpdate state transitions', () => {
 
       await service.downloadPackage();
       expect(atomValue.status).toBe(EAppUpdateStatus.downloadPackage);
+    });
+
+    test('reset can replace an unknown persisted status after a downgrade', async () => {
+      Object.assign(atomValue, { status: 'futureStatus' });
+      await service.reset();
+      expect(atomValue.status).toBe(EAppUpdateStatus.done);
     });
 
     test('reset clears timers without error even when no timers active', async () => {

@@ -1049,8 +1049,7 @@
     },
     {
       "files": [
-        "packages/kit-bg/src/services/ServiceAppUpdate.ts",
-        "packages/kit-bg/src/services/servicePendingInstallTask.ts"
+        "packages/kit-bg/src/services/appUpdateState.ts"
       ],
       "rules": {
         "onekey/no-direct-app-update-atom-write": "off"

@@ -3,15 +3,21 @@ import path from 'path';
 
 import {
   APP_UPDATE_ALLOWED_TRANSITIONS,
+  APP_UPDATE_CANCEL,
   APP_UPDATE_IN_FLIGHT_STATUSES,
+  APP_UPDATE_RECOVERY_STATUSES,
+  APP_UPDATE_TERMINAL_STATUSES,
+  APP_UPDATE_TIMEOUT,
   EAppUpdateStatus,
+  canCommitAppUpdate,
+  canRetryAppUpdate,
   isLegalAppUpdateTransition,
 } from '.';
 
 describe('AppUpdate state machine invariants & TLA+ spec alignment', () => {
-  it('keeps UpdateModule.tla UpdateStatuses 1:1 aligned with EAppUpdateStatus', () => {
+  it('keeps UpdatePolicy.tla UpdateStatuses 1:1 aligned with EAppUpdateStatus', () => {
     const tlaSource = fs.readFileSync(
-      path.join(__dirname, 'formal/UpdateModule.tla'),
+      path.join(__dirname, 'formal/UpdatePolicy.tla'),
       'utf8',
     );
     const match = tlaSource.match(/UpdateStatuses\s*==\s*\{([^}]+)\}/);
@@ -21,6 +27,43 @@ describe('AppUpdate state machine invariants & TLA+ spec alignment', () => {
       .toSorted();
     const tsStatuses = Object.values(EAppUpdateStatus).toSorted();
     expect(tlaStatuses).toEqual(tsStatuses);
+  });
+
+  it('keeps a return to notify distinct from completing the update', () => {
+    expect(APP_UPDATE_TERMINAL_STATUSES.has(EAppUpdateStatus.notify)).toBe(
+      false,
+    );
+    expect(APP_UPDATE_RECOVERY_STATUSES.has(EAppUpdateStatus.notify)).toBe(
+      true,
+    );
+    for (const from of APP_UPDATE_IN_FLIGHT_STATUSES) {
+      expect(APP_UPDATE_CANCEL[from]).toBe(EAppUpdateStatus.notify);
+      expect(APP_UPDATE_TIMEOUT[from]).toBe(`${from}Failed`);
+    }
+  });
+
+  it('requires verification when entering ready and limits automatic recovery to three retries', () => {
+    expect(
+      canCommitAppUpdate(
+        EAppUpdateStatus.verifyPackage,
+        EAppUpdateStatus.ready,
+        false,
+      ),
+    ).toBe(false);
+    expect(
+      canCommitAppUpdate(
+        EAppUpdateStatus.verifyPackage,
+        EAppUpdateStatus.ready,
+        true,
+      ),
+    ).toBe(true);
+    expect([0, 1, 2, 3, 4].map(canRetryAppUpdate)).toEqual([
+      true,
+      true,
+      true,
+      false,
+      false,
+    ]);
   });
 
   it('defines allowed transitions for every EAppUpdateStatus and enforces NoCorruptInstall graph invariant', () => {

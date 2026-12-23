@@ -47,8 +47,12 @@ if ! command -v java >/dev/null 2>&1; then
   exit 1
 fi
 
+bash "$SCRIPT_DIR/generate.sh" --check "$JAR_PATH"
+
 TMP_META="$(mktemp -d)"
 trap 'rm -rf "$TMP_META"' EXIT
+
+cd "$SCRIPT_DIR"
 
 echo "=== [1/3] SANY syntax & semantic check ==="
 java -cp "$JAR_PATH" tla2sany.SANY "${SCRIPT_DIR}/UpdateModule.tla"
@@ -61,7 +65,7 @@ java -XX:+UseParallelGC -cp "$JAR_PATH" tlc2.TLC \
   -config "${SCRIPT_DIR}/UpdateModule.safety.cfg" \
   "${SCRIPT_DIR}/UpdateModule.tla"
 
-echo "=== [3/3] TLC Safety + Liveness verification (Versions={1}, Workers={1}) ==="
+echo "=== [3/3] TLC Safety + Liveness verification (Versions={1}, Workers={1,2}) ==="
 java -XX:+UseParallelGC -cp "$JAR_PATH" tlc2.TLC \
   -workers auto \
   -cleanup \
