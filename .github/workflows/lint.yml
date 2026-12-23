@@ -1,6 +1,12 @@
 name: 01-lint
 
 on:
+  merge_group:
+    types: [checks_requested]
+    branches:
+      - x
+      - hotfix/*
+      - release/*
   pull_request:
     branches:
       - x
@@ -79,11 +85,14 @@ jobs:
 
       # Design intent (CI performance):
       # Keep core repo lint (yarn lint, release supply-chain check, native storage
-      # check) unconditional on every PR, while scoping auxiliary build/script checks
-      # to PRs that touch their relevant paths. Scheduled nightly runs execute all
-      # auxiliary checks unconditionally.
+      # check) unconditional on every PR and merge_group, while scoping auxiliary
+      # build/script checks to runs that touch their relevant paths. Scheduled
+      # nightly runs execute all auxiliary checks unconditionally.
       - name: Determine scoped auxiliary lint checks
         id: lint-scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
           set -euo pipefail
           set_all() {
@@ -93,13 +102,31 @@ jobs:
             echo "run_dev_script_tests=true" >> "$GITHUB_OUTPUT"
             echo "run_cli_build=true" >> "$GITHUB_OUTPUT"
             echo "run_app_update_formal=true" >> "$GITHUB_OUTPUT"
+            echo "cspell_diff_base=" >> "$GITHUB_OUTPUT"
           }
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
+          diff_base=""
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            diff_base="HEAD^1"
+          elif [ "$EVENT_NAME" = "merge_group" ]; then
+            if [ -z "$MERGE_GROUP_BASE_SHA" ]; then
+              echo "::warning::Missing merge_group base_sha; running all auxiliary lint checks."
+              set_all
+              exit 0
+            fi
+            if ! git cat-file -e "${MERGE_GROUP_BASE_SHA}^{commit}" 2>/dev/null; then
+              if ! git fetch --no-tags --depth=1 origin "$MERGE_GROUP_BASE_SHA" 2>/dev/null; then
+                echo "::warning::Failed to fetch merge_group base_sha ${MERGE_GROUP_BASE_SHA}; running all auxiliary lint checks."
+                set_all
+                exit 0
+              fi
+            fi
+            diff_base="$MERGE_GROUP_BASE_SHA"
+          else
             set_all
             exit 0
           fi
-          if ! changed="$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD 2>/dev/null)"; then
-            echo "::warning::Failed to compute PR diff; running all auxiliary lint checks."
+          if ! changed="$(git -c core.quotePath=false diff --no-renames --name-only "$diff_base" HEAD 2>/dev/null)"; then
+            echo "::warning::Failed to compute diff against ${diff_base}; running all auxiliary lint checks."
             set_all
             exit 0
           fi
@@ -112,6 +139,7 @@ jobs:
           echo "run_dev_script_tests=$(match '^(development/|apps/cli/|apps/mobile/scripts/|apps/mobile/build-bundle-base\.js$|\.github/|package\.json$|yarn\.lock$)')" >> "$GITHUB_OUTPUT"
           echo "run_cli_build=$(match '^(apps/cli/|packages/shared/|packages/core/|package\.json$|yarn\.lock$|\.github/workflows/lint\.yml$)')" >> "$GITHUB_OUTPUT"
           echo "run_app_update_formal=$(match '^(packages/shared/src/appUpdate/|packages/shared/src/modules3rdParty/auto-update/|packages/kit-bg/src/services/ServiceAppUpdate\.ts$|packages/kit-bg/src/services/servicePendingInstallTask\.ts$|packages/kit-bg/src/desktopApis/DesktopApiAppUpdate\.ts$|packages/kit-bg/src/desktopApis/DesktopApiBundleUpdate\.ts$|packages/kit/src/components/AppUpdate/|apps/desktop/app/libs/appQuitHandlers\.ts$)')" >> "$GITHUB_OUTPUT"
+          echo "cspell_diff_base=$diff_base" >> "$GITHUB_OUTPUT"
 
       # development/lint/ts.js writes the tsgo incremental build info into the
       # Yarn cache folder; restore the latest copy so tsc only rechecks changes.
@@ -205,9 +233,10 @@ jobs:
       - name: Run lint
         env:
           NODE_OPTIONS: '--max_old_space_size=4096'
-          # Pull requests spellcheck only the files they change (or everything
-          # when cspell inputs change); branch runs spellcheck every file.
-          ONEKEY_CSPELL_DIFF_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+          # Pull requests and merge groups spellcheck only the files they change
+          # (or everything when cspell inputs change); scheduled runs spellcheck
+          # every file.
+          ONEKEY_CSPELL_DIFF_BASE: ${{ steps.lint-scope.outputs.cspell_diff_base }}
         run: |
           mkdir -p ci-ai
           set +e
@@ -217,11 +246,11 @@ jobs:
           exit "$status"
 
       # Design intent (10 GB cache hygiene):
-      # Only publish tsc-buildinfo from non-PR runs (e.g. nightly on x), because
-      # GitHub Actions scopes PR caches to their own branch and other PRs cannot
-      # reuse them. PRs restore the latest shared x buildinfo instead.
+      # Only publish tsc-buildinfo from non-PR/non-merge_group runs (e.g. nightly
+      # on x), because GitHub Actions scopes PR and gh-readonly-queue caches to
+      # ephemeral branches that other runs cannot reuse.
       - name: Save TypeScript build info
-        if: always() && github.event_name != 'pull_request' && steps.tsc-cache.outputs.path != ''
+        if: always() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && steps.tsc-cache.outputs.path != ''
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         continue-on-error: true
         with:
@@ -233,6 +262,7 @@ jobs:
         run: >-
           node --test
           .github/scripts/commit-signatures-workflow.node-test.js
+          .github/scripts/merge-queue-workflows.node-test.js
           development/scripts/command-batches.node-test.js
           development/scripts/fonts-sync.node-test.js
           development/scripts/review-score-gate.node-test.js

@@ -2,6 +2,12 @@ name: 02-unittest
 run-name: ${{ (inputs.max_workers && inputs.max_workers != 'default') && format('Unit test worker benchmark ({0})', inputs.max_workers) || '' }}
 
 on:
+  merge_group:
+    types: [checks_requested]
+    branches:
+      - x
+      - hotfix/*
+      - release/*
   workflow_dispatch:
     inputs:
       max_workers:
