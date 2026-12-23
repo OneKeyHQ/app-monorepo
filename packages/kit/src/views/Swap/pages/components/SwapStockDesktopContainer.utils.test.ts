@@ -1,6 +1,7 @@
 import type { IMarketTokenChart } from '@onekeyhq/shared/types/market';
 
 import {
+  ESwapStockChannelAsyncStatus,
   ESwapStockChannelStage,
   ESwapStockTradeSide,
 } from '../../hooks/swapStockChannelUtils';
@@ -11,10 +12,10 @@ import {
   STOCK_DESKTOP_HEADER_SLOT_PROPS,
   getStockChartCoinGeckoIdState,
   getStockChartDisplayState,
-  getStockDisabledActionButtonProps,
   getStockMarketTokenSubtitle,
   getStockNetworkLogoUri,
   getStockReceiveDisplayScope,
+  isStockActionChannelInitializing,
   isStockChartRequestReady,
   isStockMarketPanelLoadingStage,
   isStockReceivePairSynced,
@@ -274,43 +275,63 @@ describe('SwapStockDesktopContainer utils', () => {
     });
   });
 
-  it('keeps disabled buy actions in the buy color family', () => {
+  it('treats the Stock action gate as initializing only while initial quote metadata is pending', () => {
     expect(
-      getStockDisabledActionButtonProps(
-        ESwapStockTradeSide.Buy,
-        ESwapStockChannelStage.MissingPayToken,
-      ),
-    ).toEqual({
-      bg: '$bgSuccessStrong',
-      color: '$textOnColor',
-      disabledStyle: {
-        opacity: 0.6,
-      },
-    });
-  });
-
-  it('keeps disabled sell actions in the sell color family', () => {
+      isStockActionChannelInitializing({
+        channelStage: ESwapStockChannelStage.Ready,
+        payTokenStatus: ESwapStockChannelAsyncStatus.Ready,
+        stockAmountMetadataPending: true,
+        stockTokenStatus: ESwapStockChannelAsyncStatus.Ready,
+      }),
+    ).toBe(true);
     expect(
-      getStockDisabledActionButtonProps(
-        ESwapStockTradeSide.Sell,
-        ESwapStockChannelStage.MissingPayToken,
-      ),
-    ).toEqual({
-      bg: '$bgCriticalStrong',
-      color: '$textOnColor',
-      disabledStyle: {
-        opacity: 0.6,
-      },
-    });
-  });
-
-  it('keeps market-status loading actions neutral', () => {
+      isStockActionChannelInitializing({
+        channelStage: ESwapStockChannelStage.Ready,
+        payTokenStatus: ESwapStockChannelAsyncStatus.Ready,
+        stockAmountMetadataPending: false,
+        stockTokenStatus: ESwapStockChannelAsyncStatus.Ready,
+      }),
+    ).toBe(false);
     expect(
-      getStockDisabledActionButtonProps(
-        ESwapStockTradeSide.Buy,
-        ESwapStockChannelStage.CheckingMarketStatus,
-      ),
-    ).toBeUndefined();
+      isStockActionChannelInitializing({
+        channelStage: ESwapStockChannelStage.CheckingMarketStatus,
+        payTokenStatus: ESwapStockChannelAsyncStatus.Ready,
+        stockAmountMetadataPending: false,
+        stockTokenStatus: ESwapStockChannelAsyncStatus.Ready,
+      }),
+    ).toBe(true);
+    expect(
+      isStockActionChannelInitializing({
+        channelStage: ESwapStockChannelStage.InitializingStock,
+        payTokenStatus: ESwapStockChannelAsyncStatus.Idle,
+        stockAmountMetadataPending: false,
+        stockTokenStatus: ESwapStockChannelAsyncStatus.Initializing,
+      }),
+    ).toBe(true);
+    expect(
+      isStockActionChannelInitializing({
+        channelStage: ESwapStockChannelStage.InitializingPayToken,
+        payTokenStatus: ESwapStockChannelAsyncStatus.Initializing,
+        stockAmountMetadataPending: false,
+        stockTokenStatus: ESwapStockChannelAsyncStatus.Ready,
+      }),
+    ).toBe(true);
+    expect(
+      isStockActionChannelInitializing({
+        channelStage: ESwapStockChannelStage.MarketUnavailable,
+        payTokenStatus: ESwapStockChannelAsyncStatus.Ready,
+        stockAmountMetadataPending: true,
+        stockTokenStatus: ESwapStockChannelAsyncStatus.Ready,
+      }),
+    ).toBe(false);
+    expect(
+      isStockActionChannelInitializing({
+        channelStage: ESwapStockChannelStage.MissingPayToken,
+        payTokenStatus: ESwapStockChannelAsyncStatus.Empty,
+        stockAmountMetadataPending: false,
+        stockTokenStatus: ESwapStockChannelAsyncStatus.Ready,
+      }),
+    ).toBe(false);
   });
 
   it('shows market panel skeletons while Stock identity or detail initializes', () => {

@@ -1,42 +1,59 @@
 import { useIntl } from 'react-intl';
 
-import { IconButton } from '@onekeyhq/components';
+import { Button, IconButton } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
-import { normalizeSwapTwapCowEventId } from '@onekeyhq/shared/src/utils/swapTwapUtils';
-import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
+import { getTwapExplorerUrl } from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import type {
+  ISwapTwapLocalOrder,
+  ISwapTwapOrderPart,
+} from '@onekeyhq/shared/types/swap/twapTypes';
 
 import { logTwapOrderAction } from '../utils/twapAnalytics';
 
-const COW_EXPLORER_PREFIXES = new Map([
-  ['evm--1', ''],
-  ['evm--42161', '/arb1'],
-  ['evm--8453', '/base'],
-]);
-
-// CoW Explorer identifies the whole schedule by its indexed event ID.
-// Wait for `/swap/v1/twap-orders` to supply `cowEventId` (OK-70036) rather than
-// issuing an automatic third-party lookup from the user's device.
 export function TwapOrderExplorerButton({
   order,
+  part,
+  label,
 }: {
-  order: Pick<ISwapTwapLocalOrder, 'networkId' | 'cowEventId' | 'lastState'>;
+  order: Pick<ISwapTwapLocalOrder, 'networkId' | 'twapSupportUrl'>;
+  part?: ISwapTwapOrderPart;
+  label?: string;
 }) {
   const intl = useIntl();
-  const prefix = COW_EXPLORER_PREFIXES.get(order.networkId);
-  const eventId =
-    normalizeSwapTwapCowEventId(order.cowEventId) ??
-    normalizeSwapTwapCowEventId(order.lastState?.cowEventId);
-  if (prefix === undefined || !eventId) return null;
-
-  const url = `https://explorer.cow.fi${prefix}/twap/${eventId}`;
+  const url = getTwapExplorerUrl(
+    part ? part.orderSupportUrl : order.twapSupportUrl,
+    part,
+  );
+  if (!url) return null;
+  const open = () => {
+    logTwapOrderAction({ action: 'explorer', networkId: order.networkId });
+    openUrlExternal(url);
+  };
+  if (label)
+    return (
+      <Button
+        testID="swap-twap-view-status"
+        variant="secondary"
+        size="large"
+        borderRadius="$full"
+        iconAfter="OpenOutline"
+        onPress={open}
+      >
+        {label}
+      </Button>
+    );
   const title = intl.formatMessage({
     id: ETranslations.global_view_in_blockchain_explorer,
   });
 
   return (
     <IconButton
-      testID="swap-twap-detail-explorer"
+      testID={
+        part
+          ? `swap-twap-part-explorer-${part.index}`
+          : 'swap-twap-detail-explorer'
+      }
       title={title}
       aria-label={title}
       variant="tertiary"
@@ -44,10 +61,7 @@ export function TwapOrderExplorerButton({
       icon="OpenOutline"
       iconSize="$4"
       size="small"
-      onPress={() => {
-        logTwapOrderAction({ action: 'explorer', networkId: order.networkId });
-        openUrlExternal(url);
-      }}
+      onPress={open}
     />
   );
 }
