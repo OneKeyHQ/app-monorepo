@@ -21,6 +21,7 @@ import {
   resolveStockSimpleChartDisplayPoints,
   resolveStockSimpleChartHeadlinePreviousClose,
   resolveStockSimpleChartLivePrice,
+  resolveStockSimpleChartMarketSession,
   resolveStockSimpleChartMinRefreshMs,
   resolveStockSimpleChartPreviousClose,
   resolveStockSimpleChartPulseLastPoint,
@@ -734,6 +735,25 @@ describe('stock simple chart request identity', () => {
     });
 
     expect(secondVariant).not.toEqual(firstVariant);
+  });
+});
+
+describe('resolveStockSimpleChartMarketSession', () => {
+  it.each([
+    [
+      'the title session',
+      { currentSession: 'overnight' as const },
+      'OVERNIGHT',
+    ],
+    ['a closed title', {}, 'CLOSED'],
+    ['the quote without a title', undefined, 'REGULAR'],
+  ])('follows %s', (_name, titleQuote, expected) => {
+    expect(
+      resolveStockSimpleChartMarketSession({
+        quoteSession: 'REGULAR',
+        titleQuote,
+      }),
+    ).toBe(expected);
   });
 });
 
@@ -2014,6 +2034,51 @@ describe('shouldEndStockSimpleChartOnLatestTrade', () => {
         tradedAt: 30_000,
       }),
     ).toBe(false);
+  });
+
+  it('takes only its own trades into a single session', () => {
+    const args = {
+      marketSession: 'PRE_MARKET',
+      points,
+      range: '1D' as const,
+      session: 'preMarket' as const,
+      tradedAt: 30_000,
+    };
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({
+        ...args,
+        tradeSession: 'overnight',
+      }),
+    ).toBe(false);
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({
+        ...args,
+        tradeSession: 'preMarket',
+      }),
+    ).toBe(true);
+  });
+
+  it('keeps a new day off full hours still showing the day before', () => {
+    const args = {
+      isSessionSeriesCurrent: false,
+      marketSession: 'OVERNIGHT',
+      points,
+      range: '1D' as const,
+      tradedAt: 30_000,
+      tradeSession: 'overnight',
+    };
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({ ...args, session: 'fullHours' }),
+    ).toBe(false);
+    // The rolling day runs across both, and a closed market has no new day.
+    expect(shouldEndStockSimpleChartOnLatestTrade(args)).toBe(true);
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({
+        ...args,
+        marketSession: 'CLOSED',
+        session: 'fullHours',
+      }),
+    ).toBe(true);
   });
 
   it('keeps a bucket newer than the trade', () => {

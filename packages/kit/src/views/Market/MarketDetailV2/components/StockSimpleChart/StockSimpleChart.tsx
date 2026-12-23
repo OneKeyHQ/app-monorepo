@@ -52,6 +52,7 @@ import {
   resolveStockSimpleChartDisplayPoints,
   resolveStockSimpleChartHeadlinePreviousClose,
   resolveStockSimpleChartLivePrice,
+  resolveStockSimpleChartMarketSession,
   resolveStockSimpleChartMinRefreshMs,
   resolveStockSimpleChartPreviousClose,
   resolveStockSimpleChartPulseLastPoint,
@@ -504,8 +505,11 @@ export function StockSimpleChartContent({
     priceMode: requestPriceMode,
     range: displayedRange,
   });
-  const marketSession = stockDetail?.marketStatus?.session;
   const titleQuote = requestPriceMode === 'share' ? shareTitleQuote : undefined;
+  const marketSession = resolveStockSimpleChartMarketSession({
+    quoteSession: stockDetail?.marketStatus?.session,
+    titleQuote,
+  });
   const latestTrade = titleQuote?.latest;
   const closeReference = resolveStockSimpleChartCloseReference({
     marketSession,
@@ -596,6 +600,7 @@ export function StockSimpleChartContent({
     range: displayedRange,
     session: displayedSession,
     tradedAt: latestTrade?.time,
+    tradeSession: latestTrade?.session,
   });
   const shouldMergeLivePrice = shouldMergeStockSimpleChartLivePrice({
     isSessionSeriesCurrent,

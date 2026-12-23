@@ -388,13 +388,27 @@ export function resolveStockSimpleChartSessionEnd({
 }
 
 /**
- * The previous session close is drawn only where the move is measured from it:
- * a session of the trading day. Every range is a rolling window measured from
- * its own first point, so the line would disagree with the figure beside it.
- * A session drawn from the previous trading day has no line either: the quote's
- * previous close is that very day's close, the end of the series rather than
- * its reference.
+ * The session the chart is in, as the quote's market status names it. A US
+ * share follows its title, which reads the schedule: the quote refreshes on its
+ * own clock and can still name the session before.
  */
+export function resolveStockSimpleChartMarketSession({
+  quoteSession,
+  titleQuote,
+}: {
+  quoteSession?: string;
+  titleQuote?: {
+    currentSession?: Exclude<IStockSimpleChartSession, 'fullHours'>;
+  };
+}): string | undefined {
+  if (!titleQuote) {
+    return quoteSession;
+  }
+  return titleQuote.currentSession
+    ? STOCK_SIMPLE_CHART_LIVE_MARKET_SESSIONS[titleQuote.currentSession]
+    : 'CLOSED';
+}
+
 /**
  * The quote whose previous close frames the chart. A new trading day opens
  * overnight, before the quote moves its previous close on, so the day is
@@ -420,6 +434,14 @@ export function resolveStockSimpleChartCloseReference({
   return isOvernight ? undefined : stockDetail;
 }
 
+/**
+ * The previous session close is drawn only where the move is measured from it:
+ * a session of the trading day. Every range is a rolling window measured from
+ * its own first point, so the line would disagree with the figure beside it.
+ * A session drawn from the previous trading day has no line either: the quote's
+ * previous close is that very day's close, the end of the series rather than
+ * its reference.
+ */
 export function resolveStockSimpleChartPreviousClose({
   isPreviousDaySession = false,
   marketSession,
@@ -974,7 +996,8 @@ export function resolveStockSimpleChartBucketSeconds({
 /**
  * A single session is a closed slice unless the market is in it right now:
  * pinning a price to it otherwise drags the line from that session's last
- * bucket to the present.
+ * bucket to the present. All sessions stays open to the last trades of its day
+ * after the close, but not to those of a new day it has not loaded yet.
  */
 function isStockSimpleChartSessionSettled({
   isSessionSeriesCurrent,
@@ -985,13 +1008,16 @@ function isStockSimpleChartSessionSettled({
   marketSession?: string;
   session?: IStockSimpleChartSession;
 }): boolean {
-  const liveMarketSession = session
-    ? STOCK_SIMPLE_CHART_LIVE_MARKET_SESSIONS[session]
-    : undefined;
-  return Boolean(
-    liveMarketSession &&
-    (marketSession !== liveMarketSession || !isSessionSeriesCurrent),
-  );
+  if (!session) {
+    return false;
+  }
+  const isRunning = isStockSimpleChartSessionRunning({
+    marketSession,
+    session,
+  });
+  return session === 'fullHours'
+    ? isRunning && !isSessionSeriesCurrent
+    : !isRunning || !isSessionSeriesCurrent;
 }
 
 /**
@@ -1007,6 +1033,7 @@ export function shouldEndStockSimpleChartOnLatestTrade({
   range,
   session,
   tradedAt,
+  tradeSession,
 }: {
   isSessionSeriesCurrent?: boolean;
   marketSession?: string;
@@ -1015,9 +1042,12 @@ export function shouldEndStockSimpleChartOnLatestTrade({
   session?: IStockSimpleChartSession;
   // Unix seconds.
   tradedAt?: number;
+  tradeSession?: string;
 }): boolean {
   const lastTimestamp = points.at(-1)?.[0];
   if (
+    // A single session only takes its own trades.
+    (session && session !== 'fullHours' && tradeSession !== session) ||
     tradedAt === undefined ||
     lastTimestamp === undefined ||
     isStockSimpleChartSessionSettled({

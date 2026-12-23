@@ -41,6 +41,8 @@ export type IStockShareTitleQuote = {
     /** The market is trading this session now, so the price is still moving. */
     isCurrent: boolean;
   };
+  /** The session the title is in, undefined while the market is closed. */
+  currentSession?: IStockShareTradeSession;
   isRegular: boolean;
   isClosed: boolean;
   isHalted: boolean;
@@ -142,6 +144,31 @@ function isDailyCloseStale({
     hour <= 20 &&
     day > getNewYorkClock(closeTime).day
   );
+}
+
+/** Whether a quote from outside regular hours is a trade made since the close. */
+function isQuoteSinceClose({
+  closeTime,
+  isAtClosePrice,
+  isPreMarket,
+  quoteTime,
+  scheduledClose,
+}: {
+  closeTime?: number;
+  isAtClosePrice: boolean;
+  isPreMarket: boolean;
+  quoteTime?: number;
+  scheduledClose?: number;
+}): boolean {
+  if (quoteTime === undefined) {
+    // An undated quote is only the close when the daily feed says so.
+    return isPreMarket || !isAtClosePrice;
+  }
+  if (closeTime === undefined) {
+    return !isClosingBell(quoteTime, scheduledClose);
+  }
+  const slack = isAtClosePrice ? CLOSE_TIME_SLACK_SECONDS : 0;
+  return quoteTime > closeTime + slack;
 }
 
 /** The session a quote from outside regular hours was made in. */
@@ -260,7 +287,7 @@ export function resolveStockShareTitleQuote({
     priceChangePercent: stockDetail.priceChange24hPercent,
     time: parseSeconds(stockDetail.priceUpdatedAt),
   };
-  const state = { isClosed: !currentSession, isHalted };
+  const state = { currentSession, isClosed: !currentSession, isHalted };
   if (currentSession === 'regular') {
     return {
       main: quote,
@@ -289,54 +316,43 @@ export function resolveStockShareTitleQuote({
   const isAtLastClose =
     lastClose !== undefined &&
     new BigNumber(quote.price).eq(String(lastClose.point.c));
-  // An undated quote is only the close when the daily feed says so.
-  let isQuoteLive = isPreMarket || !isAtLastClose;
-  if (quote.time !== undefined) {
-    const isClosingPrint =
-      isAtLastClose && quote.time <= lastClose.time + CLOSE_TIME_SLACK_SECONDS;
-    isQuoteLive = lastClose
-      ? quote.time > lastClose.time && !isClosingPrint
-      : !isClosingBell(quote.time, scheduledClose);
-  }
+  const isQuoteLive = isQuoteSinceClose({
+    closeTime: lastClose?.time,
+    isAtClosePrice: isAtLastClose,
+    isPreMarket,
+    quoteTime: quote.time,
+    scheduledClose,
+  });
   // A delayed quote can still carry a price from before the bell.
   const isQuoteOutdated =
     lastClose !== undefined &&
     quote.time !== undefined &&
     quote.time < lastClose.time;
 
-  let main: IStockShareTitleQuote['main'] = {
-    ...quote,
-    time: lastClose?.time ?? quote.time,
-  };
-  let isCloseKnown = true;
-  if (isQuoteLive || isQuoteOutdated) {
-    // Only pre-market is sure to report the last close as its previous one:
-    // earlier it can still be the close of the day before.
-    const price =
-      lastClose?.point.c ??
-      (isPreMarket ? getMarketStockPreviousClose(stockDetail) : undefined);
-    isCloseKnown = price !== undefined;
-    if (price === undefined) {
-      // Not known to be the close, so it is not dated as one.
-      main = { ...quote, time: undefined };
-    } else {
-      const closePrice = String(price);
-      main = {
-        price: closePrice,
-        time: lastClose?.time,
-        ...measureFrom(closePrice, closeBefore?.point.c),
-      };
-    }
-  }
-  if (!isCloseKnown) {
-    // Without the close no trade can be told from it or measured against it.
+  const isQuoteTheClose = !isQuoteLive && !isQuoteOutdated;
+  // Only pre-market is sure to report the last close as its previous one:
+  // earlier it can still be the close of the day before.
+  const closePrice = isQuoteTheClose
+    ? quote.price
+    : (lastClose?.point.c ??
+      (isPreMarket ? getMarketStockPreviousClose(stockDetail) : undefined));
+  if (closePrice === undefined) {
+    // Not known to be the close, so it is not dated as one. No trade can be
+    // told from it or measured against it either.
     return {
-      main,
+      main: { ...quote, time: undefined },
       isRegular: false,
       ...state,
       isLatestPending: dailyPoints === undefined && !isDailyFailed,
     };
   }
+  const main: IStockShareTitleQuote['main'] = isQuoteTheClose
+    ? { ...quote, time: lastClose?.time ?? quote.time }
+    : {
+        price: String(closePrice),
+        time: lastClose?.time,
+        ...measureFrom(String(closePrice), closeBefore?.point.c),
+      };
 
   const closeTime = main.time;
   const lastTrade = lastValidPoint(
