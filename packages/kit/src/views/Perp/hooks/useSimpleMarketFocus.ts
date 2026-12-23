@@ -21,6 +21,8 @@ import {
   onVisibilityStateChange,
 } from '@onekeyhq/shared/src/utils/appVisibility';
 
+import { mountPerpTab } from '../PerpTabLayout/perpTabLayoutState';
+
 export function useSimpleMarketFocus(coin: string, enabled: boolean) {
   const [instrument] = useActiveTradeInstrumentAtom();
   const actions = useHyperliquidActions();
@@ -39,6 +41,7 @@ export function useSimpleMarketFocus(coin: string, enabled: boolean) {
     instrument.mode === 'perp' &&
     instrument.coin === coin &&
     isTradeInstrumentLoaded(instrument);
+  useEffect(() => mountPerpTab(), []);
   useEffect(() => onVisibilityStateChange(setIsVisible), []);
   useEffect(() => {
     const refreshMetadata = pendingMetaRefresh.current;
