@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import type { ReactElement } from 'react';
 
 import { useRoute } from '@react-navigation/native';
@@ -22,6 +28,7 @@ import type {
 } from '@onekeyhq/shared/src/routes/intercom';
 
 import {
+  SupportPanelContext,
   useSupportIsFocused,
   useSupportNavigation,
 } from '../hooks/useSupportNavigation';
@@ -98,10 +105,18 @@ export function SupportSessionBoundary({
     getIntercomSessionGeneration,
   );
   const sameUser = (isLoggedIn ? onekeyUserId : null) === route.params.userId;
+  // Support of another user closes. A page does it with a redirect, which goes
+  // back in the app's own navigation. In the panel that would close the page
+  // behind it.
+  const inPanel = !!useContext(SupportPanelContext);
+  const closesPanel = inPanel && !sameUser;
+  useEffect(() => {
+    if (closesPanel) navigation.close();
+  }, [closesPanel, navigation]);
   if (!sameUser || locked)
     return (
       <Page
-        shouldRedirect={() => !sameUser}
+        shouldRedirect={() => !sameUser && !inPanel}
         onRedirected={() => navigation.close()}
       />
     );

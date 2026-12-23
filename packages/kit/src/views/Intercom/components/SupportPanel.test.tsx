@@ -1,10 +1,17 @@
 /** @jest-environment jsdom */
 
-import { StrictMode, useSyncExternalStore } from 'react';
+import { Fragment, StrictMode, useSyncExternalStore } from 'react';
 import type { CSSProperties, PropsWithChildren, Ref } from 'react';
 
+import { overlayStore } from '@onekeyfe/react-native-native-overlay';
 import { DefaultTheme, ThemeProvider } from '@react-navigation/native';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from '@testing-library/react';
 
 import {
   EIntercomRoutes,
@@ -14,6 +21,7 @@ import {
 import {
   closeSupportPanel,
   getSupportPanel,
+  isSupportPanelFocused,
   openSupportPanel,
   removeSupportPanel,
   subscribeToSupportPanel,
@@ -21,13 +29,11 @@ import {
 
 import { SupportPanel } from './SupportPanel';
 
-type IOverlay = {
-  visible: boolean;
-  onPresented: () => void;
-  onClose: () => void;
-  [option: string]: unknown;
-};
+import type { OverlayView } from '@onekeyfe/react-native-native-overlay';
+
+type IOverlay = Parameters<typeof OverlayView>[0];
 let mockOverlay: IOverlay;
+let mockHasLayers = false;
 let mockLocked = false;
 const mockLockListeners = new Set<() => void>();
 const mockPageView = jest.fn<void, [string]>();
@@ -38,12 +44,22 @@ const mockAppNavigation = {
   setParams: jest.fn(),
 };
 
+// The overlay renders with it. The stand-in of the test setup has no views.
+jest.mock('react-native', () =>
+  jest.requireActual<typeof import('react-native')>('react-native'),
+);
 jest.mock('@onekeyfe/react-native-native-overlay', () => {
   const { createPortal } =
     jest.requireActual<typeof import('react-dom')>('react-dom');
+  const actual = jest.requireActual<
+    typeof import('@onekeyfe/react-native-native-overlay')
+  >('@onekeyfe/react-native-native-overlay');
   return {
-    OverlayView: ({ children, ...props }: PropsWithChildren<IOverlay>) => {
+    overlayStore: actual.overlayStore,
+    OverlayView: ({ children, ...props }: IOverlay) => {
       mockOverlay = props;
+      if (mockHasLayers)
+        return <actual.OverlayView {...props}>{children}</actual.OverlayView>;
       return createPortal(
         <div data-testid="layer">{children}</div>,
         document.body,
@@ -52,7 +68,8 @@ jest.mock('@onekeyfe/react-native-native-overlay', () => {
   };
 });
 jest.mock('@onekeyhq/components', () => {
-  const { createContext } = jest.requireActual<typeof import('react')>('react');
+  const { createContext, useEffect } =
+    jest.requireActual<typeof import('react')>('react');
   const { StackRouter, createNavigatorFactory, useNavigationBuilder } =
     jest.requireActual<typeof import('@react-navigation/native')>(
       '@react-navigation/native',
@@ -61,14 +78,22 @@ jest.mock('@onekeyhq/components', () => {
   function StackNavigator({
     children,
     screenLayout,
+    screenOptions,
   }: Pick<
     Parameters<typeof useNavigationBuilder>[1],
     'children' | 'screenLayout'
-  >) {
+  > & { screenOptions: { keyboardHandlingEnabled?: boolean } }) {
     const { state, descriptors, NavigationContent } = useNavigationBuilder(
       StackRouter,
       { children, screenLayout },
     );
+    // It puts the keyboard away when a page comes, on the web by taking the
+    // focus from the text field that has it, wherever that is.
+    const { keyboardHandlingEnabled = true } = screenOptions;
+    useEffect(() => {
+      if (keyboardHandlingEnabled)
+        (document.activeElement as HTMLElement | null)?.blur();
+    }, [keyboardHandlingEnabled, state.index]);
     return (
       <NavigationContent>
         {state.routes.map(({ key }) => (
@@ -84,6 +109,7 @@ jest.mock('@onekeyhq/components', () => {
     useTheme: () => ({ bgApp: { val: '#ffffff' } }),
     YStack: ({
       children,
+      id,
       testID,
       className,
       role,
@@ -91,6 +117,7 @@ jest.mock('@onekeyhq/components', () => {
       ref,
       'aria-label': label,
     }: PropsWithChildren<{
+      id?: string;
       testID?: string;
       className?: string;
       role?: string;
@@ -101,6 +128,7 @@ jest.mock('@onekeyhq/components', () => {
     }>) => (
       <div
         ref={ref}
+        id={id}
         data-testid={testID}
         className={className}
         role={role}
@@ -226,14 +254,14 @@ function Panel() {
     <SupportPanel key={panel.id} panel={panel} ownsKey={ownsKey} />
   ) : null;
 }
-function App() {
+function App({ mode: Mode = StrictMode }: { mode?: typeof StrictMode }) {
   return (
-    <StrictMode>
+    <Mode>
       <ThemeProvider value={DefaultTheme}>
         <input data-testid="page" />
         <Panel />
       </ThemeProvider>
-    </StrictMode>
+    </Mode>
   );
 }
 
@@ -251,8 +279,8 @@ const lock = (locked: boolean) =>
     mockLocked = locked;
     mockLockListeners.forEach((listener) => listener());
   });
-const presented = () => act(() => mockOverlay.onPresented());
-const exited = () => act(() => mockOverlay.onClose());
+const presented = () => act(() => mockOverlay.onPresented?.());
+const exited = () => act(() => mockOverlay.onClose?.('programmatic'));
 const frame = () => screen.getByTestId('support-panel');
 const pages = () =>
   screen.getAllByRole('textbox', { hidden: true }).flatMap((field) => {
@@ -274,12 +302,15 @@ const front = () => {
 };
 
 let opener: HTMLElement;
+const start = (mode?: typeof StrictMode) => {
+  render(<App mode={mode} />);
+  opener = screen.getByTestId('page');
+  opener.focus();
+};
 beforeEach(() => {
   mockLocked = false;
   jest.clearAllMocks();
-  render(<App />);
-  opener = screen.getByTestId('page');
-  opener.focus();
+  start();
 });
 afterEach(() => {
   act(() => {
@@ -303,6 +334,62 @@ it('floats above the pages without blocking them', () => {
   expect(frame().classList.contains('app-region-no-drag')).toBe(true);
   expect(front()).toBe('IntercomHome');
   expect(mockPageView.mock.calls.at(-1)).toEqual(['IntercomHome']);
+});
+
+describe('with a password prompt', () => {
+  const layers = () => overlayStore.getSnapshot().entries.map(({ id }) => id);
+  const ask = () =>
+    act(() => {
+      overlayStore.request({ id: 'password', level: 'secure' });
+    });
+  const answer = () => act(() => overlayStore.finalize('password'));
+  const canBeSeen = () => getComputedStyle(frame()).opacity !== '0';
+  beforeEach(() => {
+    mockHasLayers = true;
+    // jsdom has no animations.
+    Element.prototype.animate = () =>
+      ({ finished: Promise.resolve(), cancel: jest.fn() }) as never;
+    // The effects of strict mode ask for a second place and block it with the
+    // first one. The app does not use that mode.
+    cleanup();
+    start(Fragment);
+  });
+  afterEach(() => {
+    mockHasLayers = false;
+    answer();
+  });
+
+  it('waits for the one that is there, unseen and without the focus', async () => {
+    ask();
+    await act(async () => show());
+    expect(layers()).toEqual(['password']);
+    expect(canBeSeen()).toBe(false);
+    expect(document.activeElement).toBe(opener);
+    await act(async () => answer());
+    expect(layers()).toEqual([expect.not.stringMatching('password')]);
+    expect(canBeSeen()).toBe(true);
+    expect(document.activeElement).toBe(frame());
+  });
+
+  it('is below one that comes later', async () => {
+    await act(async () => show());
+    ask();
+    expect(layers()).toEqual([expect.any(String), 'password']);
+    expect(overlayStore.getBlockingTop()?.id).toBe('password');
+    expect(canBeSeen()).toBe(true);
+  });
+
+  it('does not wait for the support that is just closing', async () => {
+    await act(async () => show());
+    const [closing] = layers();
+    Element.prototype.animate = () =>
+      ({ finished: new Promise(jest.fn()), cancel: jest.fn() }) as never;
+    await act(async () => closeSupportPanel());
+    expect(layers()).toEqual([closing]);
+    await act(async () => show());
+    expect(layers()).toEqual([expect.not.stringMatching(closing)]);
+    expect(canBeSeen()).toBe(true);
+  });
 });
 
 it('moves between its pages without the navigation of the app', () => {
@@ -393,6 +480,17 @@ it('takes the focus when it is there and gives it back when it closes', () => {
   exited();
   expect(getSupportPanel()).toBeUndefined();
   expect(screen.queryByTestId('support-panel')).toBeNull();
+});
+
+it('knows for the shortcuts of the desktop app whether it has the focus', () => {
+  show();
+  expect(isSupportPanelFocused()).toBe(false);
+  presented();
+  expect(isSupportPanelFocused()).toBe(true);
+  field('IntercomHome').focus();
+  expect(isSupportPanelFocused()).toBe(true);
+  opener.focus();
+  expect(isSupportPanelFocused()).toBe(false);
 });
 
 it('leaves the focus to a page the user went to', () => {

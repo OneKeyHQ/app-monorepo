@@ -8,6 +8,7 @@ import type { IDialogContainerProps } from '@onekeyhq/components';
 import { Dialog } from '@onekeyhq/components';
 import { EAppUpdateRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
 
+import { BESIDE_PANEL_STYLES } from '../../Intercom/components/supportPanelLayout';
 import { markPendingContactSupportHandoff } from '../hooks/useForceUpdateContactSupport';
 
 import { showFeaturedChangelogDialog } from './showFeaturedChangelogDialog';
@@ -206,4 +207,7 @@ it('stays locked and open beside the support panel', async () => {
   expect(mockPushModal).not.toHaveBeenCalled();
   expect(mockContainerProps.disableSystemClose).toBe(true);
   expect(await props.onBeforeClose?.()).toBe(false);
+  // The panel makes room for the card, so the update button stays free.
+  const { className = '' } = mockContainerProps.floatingPanelProps ?? {};
+  expect(BESIDE_PANEL_STYLES).toContain(`.${className} { translate: `);
 });

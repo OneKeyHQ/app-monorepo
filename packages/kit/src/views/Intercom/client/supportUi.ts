@@ -14,9 +14,14 @@ import { isSupportPanelOpen, openSupportPanel } from './supportPanel';
 // extension's popup and side panel, and narrower windows show a page.
 function hasRoomForPanel() {
   const { isDesktop, isExtensionUiExpandTab, isWeb, isWebMobile } = platformEnv;
+  const matches = (query: string) => globalThis.matchMedia(query).matches;
+  // A tablet browser that requests the desktop site sends a desktop user agent.
+  // Its primary pointer still tells that it is a tablet.
+  const isWebOnComputer =
+    isWeb && !isWebMobile && !matches('(pointer: coarse)');
   return (
-    !!(isDesktop || isExtensionUiExpandTab || (isWeb && !isWebMobile)) &&
-    globalThis.matchMedia('(min-width: 768px)').matches
+    !!(isDesktop || isExtensionUiExpandTab || isWebOnComputer) &&
+    matches('(min-width: 768px)')
   );
 }
 
@@ -43,7 +48,11 @@ export function opensSupportInPanel() {
 
 export function presentIntercomSupportUi(
   params: IIntercomSupportRoute,
-  { hasUnread = false }: { hasUnread?: boolean } = {},
+  {
+    hasUnread = false,
+    // What the caller went by before support was ready to show.
+    inPanel = opensSupportInPanel(),
+  }: { hasUnread?: boolean; inPanel?: boolean } = {},
 ) {
   const navigation = rootNavigationRef.current;
   if (!navigation?.isReady()) return false;
@@ -62,7 +71,7 @@ export function presentIntercomSupportUi(
     screen: EModalRoutes.IntercomModal,
     params: { screen, params },
   };
-  if (opensSupportInPanel()) {
+  if (inPanel || isSupportPanelOpen()) {
     openSupportPanel({ screen, params });
   } else if (isSupportPageOnTop()) {
     navigation.navigate({

@@ -27,6 +27,13 @@ export const getSupportPanel = () => panel;
 
 export const isSupportPanelOpen = () => !!panel?.open;
 
+export const SUPPORT_PANEL_ID = 'support-panel';
+
+// The desktop app gets its shortcuts from the system, not as key events that
+// the panel could stop. Those for the page in front ask this first.
+export const isSupportPanelFocused = () =>
+  !!document.activeElement?.closest(`#${SUPPORT_PANEL_ID}`);
+
 export function subscribeToSupportPanel(listener: () => void) {
   listeners.add(listener);
   return () => {

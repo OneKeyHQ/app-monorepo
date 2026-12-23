@@ -79,7 +79,11 @@ function stack(routes: IRoute[]) {
   mockRoot = { key: 'root-key', index: routes.length - 1, routes };
 }
 // React Native has no `matchMedia`.
-function openWindow(platform: IMockPlatform, width?: number) {
+function openWindow(
+  platform: IMockPlatform,
+  width?: number,
+  pointer: 'fine' | 'coarse' = 'fine',
+) {
   mockPlatform = platform;
   Object.assign(globalThis, {
     matchMedia:
@@ -87,6 +91,7 @@ function openWindow(platform: IMockPlatform, width?: number) {
         ? undefined
         : (query: string) => ({
             matches:
+              query === `(pointer: ${pointer})` ||
               width >= Number(/^\(min-width: (\d+)px\)$/.exec(query)?.[1]),
           }),
   });
@@ -301,6 +306,35 @@ describe('support beside the pages', () => {
       expect(getSupportPanel()).toBeUndefined();
       expect(mockDispatch).toHaveBeenCalledTimes(1);
     }
+  });
+
+  it('opens as a page on a tablet whose browser requests the desktop site', () => {
+    openWindow({ isWeb: true }, 1280, 'coarse');
+    expect(opensSupportInPanel()).toBe(false);
+    presentIntercomSupportUi({ userId: 'A' });
+    expect(mockDispatch).toHaveBeenCalledTimes(1);
+    expect(getSupportPanel()).toBeUndefined();
+    // The desktop app runs on computers only, some with a touch screen.
+    openWindow({ isDesktop: true }, 1280, 'coarse');
+    expect(opensSupportInPanel()).toBe(true);
+  });
+
+  it('takes the form its caller went by, or the panel that is open by now', () => {
+    openWindow({ isWeb: true }, 700);
+    presentIntercomSupportUi({ userId: 'A' }, { inPanel: true });
+    expect(getSupportPanel()?.open).toBe(true);
+    expect(mockDispatch).not.toHaveBeenCalled();
+
+    const conversation = { userId: 'A', conversationId: '9' };
+    presentIntercomSupportUi(conversation, { inPanel: false });
+    expect(getSupportPanel()?.request.params).toBe(conversation);
+    expect(mockDispatch).not.toHaveBeenCalled();
+
+    closeSupportPanel();
+    openWindow({ isWeb: true }, 1280);
+    presentIntercomSupportUi({ userId: 'A' }, { inPanel: false });
+    expect(getSupportPanel()?.open).toBe(false);
+    expect(mockDispatch).toHaveBeenCalledTimes(1);
   });
 
   it('opens once and goes to what is asked for next', () => {

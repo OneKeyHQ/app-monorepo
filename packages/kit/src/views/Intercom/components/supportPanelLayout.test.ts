@@ -34,3 +34,9 @@ it.each([
     `width: min(90%, calc(100vw - ${left + 16 + 400 + 20}px));`,
   );
 });
+
+it('moves the card of a forced update beside the panel and never out of the window', () => {
+  expect(load({ isDesktop: true }).BESIDE_PANEL_STYLES).toContain(
+    '.onekey-update-dialog { translate: min(0px, max(16px - 50vw + 50%, 50vw - 436px - 50%)) 0; }',
+  );
+});

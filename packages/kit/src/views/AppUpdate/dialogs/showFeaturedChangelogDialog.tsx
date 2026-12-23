@@ -557,7 +557,12 @@ export function showFeaturedChangelogDialog(
         store={dialogStore}
         showFooter={false}
         showHeader={false}
-        floatingPanelProps={{ width: 480, overflow: 'hidden' }}
+        floatingPanelProps={{
+          width: 480,
+          overflow: 'hidden',
+          // The support panel moves this card (see supportPanelLayout).
+          className: 'onekey-update-dialog',
+        }}
         renderContent={
           <FeaturedChangelogPreviewContext.Provider value={previewData}>
             <FeaturedChangelogContent

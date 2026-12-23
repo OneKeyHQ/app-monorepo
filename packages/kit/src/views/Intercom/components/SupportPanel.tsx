@@ -36,7 +36,11 @@ import type {
   IIntercomSupportRoute,
 } from '@onekeyhq/shared/src/routes/intercom';
 
-import { closeSupportPanel, removeSupportPanel } from '../client/supportPanel';
+import {
+  SUPPORT_PANEL_ID,
+  closeSupportPanel,
+  removeSupportPanel,
+} from '../client/supportPanel';
 import { SupportPanelContext } from '../hooks/useSupportNavigation';
 import { IntercomRouter } from '../router';
 
@@ -45,6 +49,7 @@ import {
   ENTER_STYLES,
   EXIT_STYLES,
   FRAME_WIDE_STYLE,
+  HIDDEN_STYLES,
 } from './supportPanelLayout';
 
 import type { ISupportPanel } from '../client/supportPanel';
@@ -233,6 +238,9 @@ export function SupportPanel({ panel, ownsKey }: ISupportPanelProps) {
         headerShown: false,
         headerMode: 'float',
         animation: 'slide_from_right',
+        // Would take the focus from any text field, that of a password prompt
+        // as well. The panel looks after its own (see PanelPage).
+        keyboardHandlingEnabled: false,
         cardStyle: { backgroundColor: theme.bgApp.val },
         transitionSpec: {
           open: { animation: 'timing', config: { duration: 250 } },
@@ -246,13 +254,15 @@ export function SupportPanel({ panel, ownsKey }: ISupportPanelProps) {
   if (!open) styles = EXIT_STYLES;
   return (
     <>
+      <style>{HIDDEN_STYLES}</style>
       {isLocked ? null : <style>{styles}</style>}
       <OverlayView
         visible={visible}
         // Above pages, dialogs and popovers, below toasts and the lock screen.
-        // A password prompt has the same level: it opens above the panel and
-        // blocks it.
+        // A password prompt has the same level. It opens above the panel and
+        // blocks it; the panel waits for one that is already there.
         level="secure"
+        strategy="queue"
         blocking={false}
         backdrop={false}
         dismissOnBackPress={false}
@@ -267,6 +277,7 @@ export function SupportPanel({ panel, ownsKey }: ISupportPanelProps) {
       >
         <YStack
           ref={frame}
+          id={SUPPORT_PANEL_ID}
           testID="support-panel"
           // Leaves the drag area at the top of the desktop window.
           className="app-region-no-drag"
