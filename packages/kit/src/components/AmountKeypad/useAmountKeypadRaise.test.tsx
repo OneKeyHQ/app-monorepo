@@ -121,6 +121,11 @@ describe('a touch', () => {
     expect(blurAmount).toHaveBeenCalledTimes(1);
   });
 
+  it("is also a press on the control it lands on, not only the typing's end", () => {
+    const page = renderHook(() => useEarnFormPageTouch()).result.current;
+    expect(page.pageTouchProps.keyboardShouldPersistTaps).toBe('handled');
+  });
+
   it("leaves the page's other form its touches", () => {
     const pageTouchTarget: IEarnFormPageTouchTarget = { current: undefined };
     const hook = renderRaise({ pageTouchTarget });

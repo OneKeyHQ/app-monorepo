@@ -142,9 +142,6 @@ const BorrowManagePosition = () => {
     () => ({
       ...(isDoneFrame ? DONE_FRAME_SCROLL_PROPS : FORM_SCROLL_PROPS),
       ...pageTouchProps,
-      // As on Stake's page: a press on one of the form's own controls is
-      // theirs, not only the end of the typing
-      keyboardShouldPersistTaps: 'handled' as const,
     }),
     [isDoneFrame, pageTouchProps],
   );

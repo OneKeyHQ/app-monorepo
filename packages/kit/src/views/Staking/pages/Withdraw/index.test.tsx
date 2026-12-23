@@ -37,7 +37,11 @@ const mockGetEarnAccount = jest.fn<Promise<unknown>, [unknown]>();
 const mockFetchTokensDetails = jest.fn<Promise<unknown[]>, [unknown]>();
 const mockFeeShortfallParams = jest.fn<void, [unknown]>();
 let mockActionInline = true;
-let mockPageTouchStart: ((event: unknown) => void) | undefined;
+type IPageScrollProps = {
+  onTouchStart?: (event: unknown) => void;
+  keyboardShouldPersistTaps?: string;
+};
+let mockPageScrollProps: IPageScrollProps | undefined;
 
 const nativeEth: IEarnToken = {
   uniqueKey: 'evm--1_native',
@@ -103,9 +107,9 @@ jest.mock('@onekeyhq/components', () => {
         scrollProps,
       }: {
         children?: ReactNode;
-        scrollProps?: { onTouchStart?: typeof mockPageTouchStart };
+        scrollProps?: IPageScrollProps;
       }) => {
-        mockPageTouchStart = scrollProps?.onTouchStart;
+        mockPageScrollProps = scrollProps;
         return <div>{children}</div>;
       },
       {
@@ -493,7 +497,11 @@ it('puts the raised in-app keypad away on a touch elsewhere on the page', async 
     const footer = view.getByTestId('form-footer');
     act(() => amount.focus());
     expect(footer.dataset.keypadRaised).toBe('true');
-    act(() => mockPageTouchStart?.({ nativeEvent: { timestamp: 1 } }));
+    // A press on another control is that control's too
+    expect(mockPageScrollProps?.keyboardShouldPersistTaps).toBe('handled');
+    act(() =>
+      mockPageScrollProps?.onTouchStart?.({ nativeEvent: { timestamp: 1 } }),
+    );
     expect(footer.dataset.keypadRaised).toBe('false');
     expect(document.activeElement).not.toBe(amount);
     await act(async () => undefined);

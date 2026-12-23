@@ -133,7 +133,6 @@ const ClaimPage = () => {
     () => ({
       // The page's own default, kept beside the touch handlers
       showsVerticalScrollIndicator: false,
-      keyboardShouldPersistTaps: 'handled' as const,
       ...pageTouchProps,
     }),
     [pageTouchProps],

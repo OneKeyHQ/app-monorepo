@@ -27,7 +27,7 @@ export const EarnFormPageTouchContext = createContext<
 
 /**
  * The page's side: the target to provide through EarnFormPageTouchContext and
- * the handlers for the page's scroll view
+ * the props for the page's scroll view
  */
 export function useEarnFormPageTouch() {
   const [pageTouchTarget] = useState<IEarnFormPageTouchTarget>(() => ({
@@ -38,6 +38,9 @@ export function useEarnFormPageTouch() {
       onTouchStart: (event: GestureResponderEvent) =>
         pageTouchTarget.current?.(event),
       onScrollBeginDrag: () => pageTouchTarget.current?.(),
+      // A press on one of the form's own controls is theirs, not only the end
+      // of the typing
+      keyboardShouldPersistTaps: 'handled' as const,
     }),
     [pageTouchTarget],
   );
