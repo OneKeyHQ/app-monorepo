@@ -4,7 +4,7 @@ export const PQ_DEMO_CHAIN_ID = 31_337;
 export const PQ_DEMO_NETWORK_ID = 'evm--31337';
 export const PQ_DEMO_NETWORK_NAME = 'OneKey PQ Devnet (31337)';
 export const PQ_DEMO_DEFAULT_RPC_URL = 'http://127.0.0.1:8545';
-// Standard local Anvil/Hardhat devnet test account #0 private key (never use in production).
+// Standard local Anvil/Hardhat devnet test account #0 private key (devnet 31337 only).
 export const PQ_DEMO_DEFAULT_DEPLOYER_PRIVATE_KEY =
   '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
 
@@ -13,11 +13,66 @@ export const PQ_DEMO_PUBLIC_KEY_BYTES = 40;
 export const PQ_DEMO_SIGNATURE_BYTES = 6772;
 export const PQ_DEMO_AMOUNT = 1_000_000;
 export const PQ_DEMO_ACCOUNT_NONCE = 0;
-export const PQ_DEMO_GAS_LIMIT = 1_000_000;
+export const PQ_DEMO_MIN_GAS_LIMIT = 500_000;
+export const PQ_DEMO_GAS_LIMIT = 600_000;
 export const PQ_DEMO_MAX_FEE_PER_GAS = 2_000_000_000;
 export const PQ_DEMO_MAX_PRIORITY_FEE_PER_GAS = 100_000_000;
 export const PQ_DEMO_EIP712_NAME = 'OneKeyPro2Lean160';
 export const PQ_DEMO_EIP712_VERSION = '1';
+
+// Listed firmware networks configured with SLIP-44 coin type 1 (e.g. Sepolia 11155111).
+// Pro 2 df848884 PQ transfer validates path strictly via chain keychain schema.
+export const PQ_DEMO_SLIP44_ONE_TESTNET_CHAIN_IDS = new Set<number>([
+  3, 4, 5, 6, 9, 12, 13, 16, 18, 31, 62, 63, 67, 97, 162, 256, 420, 595, 821,
+  1001, 1007, 1140, 1287, 19_515, 43_113, 44_787, 49_797, 62_320, 73_799,
+  78_110, 80_001, 246_785, 11_155_111, 99_415_706,
+]);
+
+export function resolvePQHardwarePath(
+  chainId?: number | string | null,
+  accountPath?: string,
+): string {
+  const normalized = (accountPath?.trim() || PQ_DEMO_PATH).replace(/h/gi, "'");
+  if (chainId === null || chainId === undefined) {
+    return normalized;
+  }
+  const numericChainId = Number(chainId);
+  if (
+    Number.isFinite(numericChainId) &&
+    PQ_DEMO_SLIP44_ONE_TESTNET_CHAIN_IDS.has(numericChainId)
+  ) {
+    return normalized.replace(/^m\/44'\/60'\//i, "m/44'/1'/");
+  }
+  return normalized;
+}
+
+export const PQ_DEMO_PUBLIC_RPC_URLS: Record<number, string> = {
+  1: 'https://ethereum-rpc.publicnode.com',
+  11_155_111: 'https://ethereum-sepolia-rpc.publicnode.com',
+  8453: 'https://mainnet.base.org',
+  84_532: 'https://sepolia.base.org',
+  42_161: 'https://arb1.arbitrum.io/rpc',
+  421_614: 'https://sepolia-rollup.arbitrum.io/rpc',
+  560_048: 'https://ethereum-hoodi-rpc.publicnode.com',
+  31_337: PQ_DEMO_DEFAULT_RPC_URL,
+};
+
+export function getDefaultPQRpcUrl(chainId?: number | string | null): string {
+  const numericChainId = Number(chainId);
+  if (Number.isSafeInteger(numericChainId) && numericChainId > 0) {
+    return PQ_DEMO_PUBLIC_RPC_URLS[numericChainId] ?? '';
+  }
+  return '';
+}
+
+export type IPQDemoChainDeployment = {
+  rpcUrl?: string;
+  verifierAddress?: string;
+  tokenAddress?: string;
+  accountAddress?: string;
+  ownerAddress?: string;
+  relayerAddress?: string;
+};
 
 export type IPQDemoSettingsAtom = {
   enabled: boolean;
@@ -27,14 +82,16 @@ export type IPQDemoSettingsAtom = {
   tokenAddress: string;
   accountAddress: string;
   externalDeployerUrl: string;
+  deploymentsByChainId: Record<string, IPQDemoChainDeployment>;
 };
 
 export const PQ_DEMO_SETTINGS_DEFAULT: IPQDemoSettingsAtom = {
   enabled: false,
-  rpcUrl: PQ_DEMO_DEFAULT_RPC_URL,
-  deployerPrivateKey: PQ_DEMO_DEFAULT_DEPLOYER_PRIVATE_KEY,
+  rpcUrl: '',
+  deployerPrivateKey: '',
   verifierAddress: '',
   tokenAddress: '',
   accountAddress: '',
   externalDeployerUrl: '',
+  deploymentsByChainId: {},
 };

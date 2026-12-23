@@ -20,6 +20,7 @@ import {
 import { makeTimeoutPromise } from '@onekeyhq/shared/src/background/backgroundUtils';
 import { HARDWARE_SDK_VERSION } from '@onekeyhq/shared/src/config/appConfig';
 import {
+  type IPQDemoChainDeployment,
   type IPQDemoSettingsAtom,
   PQ_DEMO_CHAIN_ID,
   PQ_DEMO_DEFAULT_RPC_URL,
@@ -136,7 +137,14 @@ import {
   getPersistedPqDemoSettings,
   setPersistedPqDemoSettings,
 } from './pqDemoSettingsStore';
-import { prepareDevnetEnvironment } from './pqDevnetManager';
+import {
+  type IPQChainStatusSummary,
+  executeAndBroadcastPQERC20Transfer,
+  generateRandomPQRelayerWallet,
+  getPQChainStatusSummary,
+  prepareDevnetEnvironment,
+  resolveEffectiveRpcUrl,
+} from './pqDevnetManager';
 import serviceHardwareUtils from './serviceHardwareUtils';
 import { mapThirdPartySearchTargetToSearchDevice } from './thirdPartyDeviceMapping';
 
@@ -5787,6 +5795,47 @@ class ServiceHardware extends ServiceBase {
     }
   }
 
+  private async resolvePqNetworkContext({
+    networkId,
+    chainId,
+    rpcUrl,
+  }: {
+    networkId?: string;
+    chainId?: number | string;
+    rpcUrl?: string;
+  }): Promise<{
+    chainId: number;
+    customRpcUrl?: string;
+  }> {
+    let resolvedChainId = chainId ? Number(chainId) : undefined;
+    let customRpcUrl: string | undefined;
+    if (networkId) {
+      const customRpc = await this.backgroundApi.serviceCustomRpc
+        .getCustomRpcForNetwork(networkId)
+        .catch(() => undefined);
+      if (customRpc?.enabled && customRpc.rpc) {
+        customRpcUrl = customRpc.rpc;
+      }
+      if (!resolvedChainId) {
+        const net = await this.backgroundApi.serviceNetwork
+          .getNetwork({ networkId })
+          .catch(() => undefined);
+        if (net?.chainId) {
+          resolvedChainId = Number(net.chainId);
+        }
+      }
+    }
+    return {
+      chainId:
+        resolvedChainId &&
+        Number.isSafeInteger(resolvedChainId) &&
+        resolvedChainId > 0
+          ? resolvedChainId
+          : PQ_DEMO_CHAIN_ID,
+      customRpcUrl: rpcUrl?.trim() || customRpcUrl,
+    };
+  }
+
   @backgroundMethod()
   async getPqDemoSettings(): Promise<IPQDemoSettingsAtom> {
     return getPersistedPqDemoSettings();
@@ -5797,8 +5846,11 @@ class ServiceHardware extends ServiceBase {
     rpcUrl,
   }: { rpcUrl?: string } = {}): Promise<string> {
     const current = await getPersistedPqDemoSettings();
-    const effectiveRpcUrl =
-      (rpcUrl ?? current?.rpcUrl)?.trim() || PQ_DEMO_DEFAULT_RPC_URL;
+    const effectiveRpcUrl = resolveEffectiveRpcUrl({
+      chainId: PQ_DEMO_CHAIN_ID,
+      rpcUrlOverride: rpcUrl,
+      settings: current,
+    });
 
     const networkInfo: IServerNetwork = {
       impl: IMPL_EVM,
@@ -5827,7 +5879,7 @@ class ServiceHardware extends ServiceBase {
 
     await this.backgroundApi.serviceCustomRpc.upsertCustomNetworkInfo({
       networkInfo,
-      rpcUrl: effectiveRpcUrl,
+      rpcUrl: effectiveRpcUrl || PQ_DEMO_DEFAULT_RPC_URL,
     });
     return PQ_DEMO_NETWORK_ID;
   }
@@ -5844,14 +5896,156 @@ class ServiceHardware extends ServiceBase {
   }
 
   @backgroundMethod()
-  async preparePqDevnetEnvironment({
-    ownerAddress,
-  }: { ownerAddress?: string } = {}) {
+  async generatePqRelayerKey(): Promise<{
+    address: string;
+    privateKey: string;
+  }> {
+    const generated = generateRandomPQRelayerWallet();
+    await setPersistedPqDemoSettings({
+      deployerPrivateKey: generated.privateKey,
+    });
+    return generated;
+  }
+
+  @backgroundMethod()
+  async getPqChainStatus(
+    params: {
+      networkId?: string;
+      chainId?: number | string;
+      rpcUrl?: string;
+      ownerAddress?: string;
+      accountPath?: string;
+      tokenAddress?: string;
+    } = {},
+  ): Promise<IPQChainStatusSummary> {
     const settings = await getPersistedPqDemoSettings();
-    await this.ensurePqDevnetNetwork({ rpcUrl: settings.rpcUrl });
-    return prepareDevnetEnvironment({
+    const ctx = await this.resolvePqNetworkContext({
+      networkId: params.networkId,
+      chainId: params.chainId,
+      rpcUrl: params.rpcUrl,
+    });
+    return getPQChainStatusSummary({
       settings,
-      ownerAddress,
+      chainId: ctx.chainId,
+      rpcUrl: params.rpcUrl,
+      customRpcUrl: ctx.customRpcUrl,
+      ownerAddress: params.ownerAddress,
+      accountPath: params.accountPath,
+      tokenAddress: params.tokenAddress,
+    });
+  }
+
+  @backgroundMethod()
+  async preparePqDevnetEnvironment(
+    params: {
+      ownerAddress?: string;
+      networkId?: string;
+      chainId?: number | string;
+      rpcUrl?: string;
+      accountPath?: string;
+      tokenAddress?: string;
+      deployAccount?: boolean;
+      forceNewAccount?: boolean;
+    } = {},
+  ) {
+    const settings = await getPersistedPqDemoSettings();
+    const ctx = await this.resolvePqNetworkContext({
+      networkId: params.networkId,
+      chainId: params.chainId,
+      rpcUrl: params.rpcUrl,
+    });
+    if (ctx.chainId === PQ_DEMO_CHAIN_ID) {
+      await this.ensurePqDevnetNetwork({
+        rpcUrl: params.rpcUrl ?? settings.rpcUrl,
+      });
+    }
+    const status = await prepareDevnetEnvironment({
+      settings,
+      chainId: ctx.chainId,
+      rpcUrl: params.rpcUrl,
+      customRpcUrl: ctx.customRpcUrl,
+      ownerAddress: params.ownerAddress,
+      accountPath: params.accountPath,
+      tokenAddress: params.tokenAddress,
+      deployAccount: params.deployAccount ?? Boolean(params.ownerAddress),
+      forceNewAccount: params.forceNewAccount,
+    });
+
+    const chainKey = String(status.chainId);
+    const prevChainDep: IPQDemoChainDeployment =
+      settings.deploymentsByChainId?.[chainKey] ?? {};
+    const nextChainDep: IPQDemoChainDeployment = {
+      ...prevChainDep,
+      rpcUrl: params.rpcUrl?.trim() || prevChainDep.rpcUrl || status.rpcUrl,
+      verifierAddress: status.verifier,
+      tokenAddress: status.token,
+      accountAddress: status.account || prevChainDep.accountAddress,
+      ownerAddress: status.ownerAddress || prevChainDep.ownerAddress,
+      relayerAddress: status.deployerAddress,
+    };
+    const nextPatch: Partial<IPQDemoSettingsAtom> = {
+      deploymentsByChainId: {
+        ...settings.deploymentsByChainId,
+        [chainKey]: nextChainDep,
+      },
+    };
+    if (status.chainId === PQ_DEMO_CHAIN_ID) {
+      nextPatch.verifierAddress = status.verifier;
+      nextPatch.tokenAddress = status.token;
+      if (status.account) {
+        nextPatch.accountAddress = status.account;
+      }
+    }
+    await setPersistedPqDemoSettings(nextPatch);
+    return status;
+  }
+
+  @backgroundMethod()
+  async executePqDirectTransfer(params: {
+    walletId: string;
+    accountId: string;
+    networkId: string;
+    ownerAddress: string;
+    accountPath?: string;
+    tokenAddress?: string;
+    recipientAddress: string;
+    amount: string;
+    rpcUrl?: string;
+  }) {
+    const settings = await getPersistedPqDemoSettings();
+    const ctx = await this.resolvePqNetworkContext({
+      networkId: params.networkId,
+      rpcUrl: params.rpcUrl,
+    });
+    const deviceParams =
+      await this.backgroundApi.serviceAccount.getWalletDeviceParams({
+        walletId: params.walletId,
+        hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+      });
+    const { dbDevice, deviceCommonParams } = checkIsDefined(deviceParams);
+    if (dbDevice.deviceType && dbDevice.deviceType !== EDeviceType.Pro2) {
+      throw new OneKeyLocalError(
+        'PQ dual-sign demo is only supported on OneKey Pro 2 (Protocol V2 USB)',
+      );
+    }
+    const connectId = dbDevice.connectId || '';
+    const sdk = await this.getSDKInstance({
+      connectId,
+    });
+    return executeAndBroadcastPQERC20Transfer({
+      sdk,
+      connectId,
+      deviceId: dbDevice.deviceId,
+      expectedOwnerAddress: params.ownerAddress,
+      accountPath: params.accountPath,
+      chainId: ctx.chainId,
+      rpcUrl: params.rpcUrl,
+      customRpcUrl: ctx.customRpcUrl,
+      tokenAddress: params.tokenAddress,
+      recipientAddress: params.recipientAddress,
+      amount: params.amount,
+      settings,
+      deviceCommonParams,
     });
   }
 }

@@ -4,6 +4,7 @@ import { EDeviceType } from '@onekeyfe/hd-shared';
 import {
   PQ_DEMO_GAS_LIMIT,
   PQ_DEMO_NETWORK_ID,
+  computePQTokenTransferData,
 } from '@onekeyhq/core/src/chains/evm/sdkEvm/pqDemo';
 
 import { executeEvmPQDualSignTransaction } from '../../../services/ServiceHardware/pqDevnetManager';
@@ -120,9 +121,9 @@ describe('EVM PQ Demo routing in KeyringHardware and Vault', () => {
       }),
     ).rejects.toThrow('only supported on OneKey Pro 2');
 
-    // Account index #1 falls back to normal evmSignTransaction.
-    await makeKeyring({
-      path: "m/44'/60'/0'/0/1",
+    // Account index #2 on Devnet 31337 also routes cleanly in multi-account PQ demo.
+    const pqAcct2Result = await makeKeyring({
+      path: "m/44'/60'/0'/0/2",
       chainId: '31337',
     }).signTransaction({
       unsignedTx: baseUnsignedTx as never,
@@ -130,9 +131,9 @@ describe('EVM PQ Demo routing in KeyringHardware and Vault', () => {
       signOnly: false,
       password: '',
     });
-    expect(sdk.evmSignTransaction).toHaveBeenCalledTimes(1);
+    expect(pqAcct2Result.rawTx).toBe('0x02deadbeef');
 
-    // Non-31337 chain falls back to normal evmSignTransaction.
+    // Non-31337 native ETH (empty data) falls back to normal evmSignTransaction.
     await makeKeyring({
       path: "m/44'/60'/0'/0/0",
       chainId: '1',
@@ -142,7 +143,114 @@ describe('EVM PQ Demo routing in KeyringHardware and Vault', () => {
       signOnly: false,
       password: '',
     });
+    expect(sdk.evmSignTransaction).toHaveBeenCalledTimes(1);
+
+    // Sepolia 11155111 ERC-20 transfer routes to PQ dual-sign when configured.
+    const tokenAddr = '0x7777777777777777777777777777777777777777';
+    const leanAccAddr = '0x8888888888888888888888888888888888888888';
+    const thirdPartyRecipient = '0x9999999999999999999999999999999999999999';
+    jest.mocked(pqDemoSettingsPersistAtom.get).mockResolvedValue({
+      enabled: true,
+      deploymentsByChainId: {
+        '11155111': {
+          accountAddress: leanAccAddr,
+          tokenAddress: tokenAddr,
+        },
+      },
+    } as never);
+    const erc20SendTx = {
+      encodedTx: {
+        from: '0x1111111111111111111111111111111111111111',
+        to: tokenAddr,
+        value: '0x0',
+        data: computePQTokenTransferData({
+          recipient: thirdPartyRecipient,
+          amount: '1500000',
+        }),
+      },
+    };
+    await makeKeyring({
+      path: "m/44'/60'/0'/0/0",
+      chainId: '11155111',
+    }).signTransaction({
+      unsignedTx: erc20SendTx as never,
+      deviceParams: pro2DeviceParams as never,
+      signOnly: false,
+      password: '',
+    });
+    expect(executeEvmPQDualSignTransaction).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        chainId: 11_155_111,
+        tokenAddress: tokenAddr,
+        recipientAddress: thirdPartyRecipient,
+        amount: '1500000',
+      }),
+    );
+
+    // ERC-20 transfer depositing directly into LeanAccount falls back to normal EOA send!
+    const fundAccountTx = {
+      encodedTx: {
+        from: '0x1111111111111111111111111111111111111111',
+        to: tokenAddr,
+        value: '0x0',
+        nonce: '0x0',
+        gasLimit: '0x10000',
+        gasPrice: '0x3b9aca00',
+        data: computePQTokenTransferData({
+          recipient: leanAccAddr,
+          amount: '1500000',
+        }),
+      },
+    };
+    await makeKeyring({
+      path: "m/44'/60'/0'/0/0",
+      chainId: '11155111',
+    }).signTransaction({
+      unsignedTx: fundAccountTx as never,
+      deviceParams: pro2DeviceParams as never,
+      signOnly: false,
+      password: '',
+    });
     expect(sdk.evmSignTransaction).toHaveBeenCalledTimes(2);
+  });
+
+  test('Vault.estimateFee upgrades Sepolia legacy ERC-20 quotes to EIP-1559 with PQ_DEMO_GAS_LIMIT', async () => {
+    jest.mocked(pqDemoSettingsPersistAtom.get).mockResolvedValue({
+      enabled: true,
+      deploymentsByChainId: {
+        '11155111': {
+          accountAddress: '0x8888888888888888888888888888888888888888',
+          tokenAddress: '0x7777777777777777777777777777777777777777',
+        },
+      },
+    } as never);
+    const superEstimateFee = jest
+      .spyOn(Object.getPrototypeOf(VaultEvm.prototype), 'estimateFee')
+      .mockResolvedValueOnce({
+        data: {
+          data: {
+            isEIP1559: false,
+            gas: [{ gasPrice: '1.5', gasLimit: '65000' }],
+          },
+        },
+      } as never);
+    const vault = Object.assign(Object.create(VaultEvm.prototype), {
+      networkId: 'evm--11155111',
+    }) as VaultEvm;
+    const fee = await vault.estimateFee({
+      encodedTx: {
+        to: '0x7777777777777777777777777777777777777777',
+        data: computePQTokenTransferData({
+          recipient: '0x9999999999999999999999999999999999999999',
+          amount: '1000000',
+        }),
+      },
+    } as never);
+    expect(fee.data.data.isEIP1559).toBe(true);
+    expect(fee.data.data.gasEIP1559?.[0]?.gasLimit).toBe(
+      String(PQ_DEMO_GAS_LIMIT),
+    );
+    superEstimateFee.mockRestore();
   });
 
   test('Vault.estimateFee returns fixed PQ EIP-1559 fee quote on Devnet 31337 when enabled', async () => {

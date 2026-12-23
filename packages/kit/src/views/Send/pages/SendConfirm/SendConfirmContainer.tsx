@@ -17,7 +17,7 @@ import {
   useInscriptionProtectionStateAtom,
   usePqDemoSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import { PQ_DEMO_NETWORK_ID } from '@onekeyhq/shared/src/config/pqDemo';
+import { IMPL_EVM } from '@onekeyhq/shared/src/engine/engineConsts';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -164,12 +164,12 @@ function SendConfirmContainer() {
     () => (
       <>
         <Page.Body testID={SendTestIDs.confirmPage}>
-          {pqDemoSettings?.enabled && networkId === PQ_DEMO_NETWORK_ID ? (
+          {pqDemoSettings?.enabled && network?.impl === IMPL_EVM ? (
             <Notice
               mb="$2.5"
               fullBleed
               type="info"
-              title="Pro 2 PQ Dual-Sign Demo Active: Confirming executes CreateSession (20130) → Deploy LeanAccount & MockUSDC → Dual-Sign 1 mUSDC transfer to Owner (20131)."
+              title="Pro 2 PQ Dual-Sign Demo Active: ERC-20 transfers from Owner run CreateSession (20130) → Relayer setSessionPublicKey → Dual-Sign (20131). ETH & LeanAccount deposits sign normally."
             />
           ) : null}
           <Stack>
@@ -251,6 +251,7 @@ function SendConfirmContainer() {
     ),
     [
       pqDemoSettings?.enabled,
+      network?.impl,
       sendFeeStatus.errMessage,
       sendFeeStatus.status,
       intl,

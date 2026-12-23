@@ -36,10 +36,10 @@ index 0000000..8ce5d55
 \ No newline at end of file
 diff --git a/node_modules/@onekeyfe/hd-core/dist/api/evm/pqUtils.d.ts b/node_modules/@onekeyfe/hd-core/dist/api/evm/pqUtils.d.ts
 new file mode 100644
-index 0000000..94710ae
+index 0000000..d516efb
 --- /dev/null
 +++ b/node_modules/@onekeyfe/hd-core/dist/api/evm/pqUtils.d.ts
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,72 @@
 +import { HardwareErrorCode } from '@onekeyfe/hd-shared';
 +import type { EthereumPQCreateSessionOneKey, EthereumPQSignTransferOneKey, TypedCall } from '@onekeyfe/hd-transport';
 +import type { Device } from '../../device/Device';
@@ -59,20 +59,28 @@ index 0000000..94710ae
 +export declare const PQ_SESSION_ID_BYTES = 16;
 +export declare const PQ_ADDRESS_BYTES = 20;
 +export declare const PQ_HASH_BYTES = 32;
++export declare const PQ_UINT64_MAX: bigint;
++export declare const PQ_UINT256_MAX: bigint;
 +export declare function normalizeFixedHexBytes(value: unknown, byteLength: number, fieldName: string, options?: {
 +    nonZero?: boolean;
 +    errorCode?: (typeof HardwareErrorCode)[keyof typeof HardwareErrorCode];
 +}): string;
 +export declare function normalizeEvenHexBytes(value: unknown, fieldName: string, errorCode?: 805): string;
 +export declare function validatePQPath(path: unknown): number[];
++export declare function parsePQBigInt(value: unknown, fieldName: string, min?: bigint, max?: bigint): bigint;
++export declare function encodePQUint64(value: unknown, fieldName: string, min?: bigint): string;
++export declare function encodePQUint256Pair(value: unknown, fieldName: string): {
++    value: bigint;
++    small?: string;
++    large?: string;
++};
 +export declare function validatePQBindingParams(payload: Record<string, unknown>): {
 +    address_n: number[];
 +    expected_address: string;
-+    chain_id: number;
++    chain_id: string;
 +    account: string;
 +    token: string;
 +};
-+export declare function validateExactUint32(value: unknown, expected: number | undefined, fieldName: string): number;
 +export declare function assertPQUsbTransport(device: Pick<Device, 'isProtocolV2'>): void;
 +export type PQChunkStreamResult = {
 +    sessionId: string;
@@ -119,7 +127,7 @@ index 92c48c1..314c75c 100644
  export { default as evmSignMessageEIP712 } from './evm/EVMSignMessageEIP712';
  export { default as evmSignTransaction } from './evm/EVMSignTransaction';
 diff --git a/node_modules/@onekeyfe/hd-core/dist/index.d.ts b/node_modules/@onekeyfe/hd-core/dist/index.d.ts
-index 9c2f37e..d2d97b7 100644
+index 9c2f37e..d120b5d 100644
 --- a/node_modules/@onekeyfe/hd-core/dist/index.d.ts
 +++ b/node_modules/@onekeyfe/hd-core/dist/index.d.ts
 @@ -2131,6 +2131,48 @@ declare function evmGetPublicKey(connectId: string, deviceId: string, params: Co
@@ -129,7 +137,7 @@ index 9c2f37e..d2d97b7 100644
 +type EVMPQCreateSessionParams = {
 +    path?: string | number[];
 +    expectedAddress: string;
-+    chainId?: number;
++    chainId?: number | string;
 +    account: string;
 +    token: string;
 +};
@@ -144,17 +152,17 @@ index 9c2f37e..d2d97b7 100644
 +type EVMPQSignTransferParams = {
 +    path?: string | number[];
 +    expectedAddress: string;
-+    chainId?: number;
++    chainId?: number | string;
 +    account: string;
 +    token: string;
 +    sessionId: string;
 +    recipient?: string;
-+    amount?: number;
-+    accountNonce?: number;
-+    nonce: number;
-+    gasLimit?: number;
-+    maxGasFee?: number;
-+    maxPriorityFee?: number;
++    amount?: string | number;
++    accountNonce?: string | number;
++    nonce: string | number;
++    gasLimit?: string | number;
++    maxGasFee?: string | number;
++    maxPriorityFee?: string | number;
 +};
 +type EVMPQSignedTransfer = {
 +    sessionId: string;
@@ -196,7 +204,7 @@ index 9c2f37e..d2d97b7 100644
 -export { AccountAddress, AccountAddresses, AlephiumAddress, AlephiumGetAddressParams, AlephiumSignMessageParams, AlephiumSignTransactionParams, AlephiumSignedTx, AlgoAddress, AlgoGetAddressParams, AlgoSignTransactionParams, AlgoSignedTx, AllFirmwareRelease, AllNetworkAddressParams, AllNetworkGetAddressParams, AptosAddress, AptosGetAddressParams, AptosGetPublicKeyParams, AptosMessageSignature, AptosPublicKey, AptosSignInMessageParams, AptosSignInMessageSignature, AptosSignMessageParams, AptosSignTransactionParams, AptosSignedTx, AssetsMap, BTCAddress, BTCDeriveContextHashParams, BTCGetAddressParams, BTCGetPublicKeyParams, BTCPublicKey, BTCSignMessageParams, BTCSignTransactionParams, BTCVerifyMessageParams, BenfenAddress, BenfenGetAddressParams, BenfenGetPublicKeyParams, BenfenPublicKey, BenfenSignMessageParams, BenfenSignTransactionParams, BenfenSignedTx, BleReleaseInfoEvent, BleReleaseInfoPayload, BridgeReleaseCheckResult, CORE_EVENT, CallMethod, CallMethodAnyResponse, CallMethodKeys, CallMethodPayload, CallMethodResponse, CallMethodUnion, CardanoAddress, CardanoGetAddressMethodParams, CardanoGetAddressParams, CardanoSignMessageMethodParams, CardanoSignMessageParams, CardanoSignTransaction, CardanoSignedTxData, CipheredKeyValue, CipheredKeyValueParams, ClearSessionCacheParams, ClearSessionCachePayload, CommonParams, ConfluxAddress, ConfluxGetAddressParams, ConfluxSignMessageCIP23Params, ConfluxSignMessageParams, ConfluxSignTransactionParams, ConfluxSignedTx, ConfluxTransaction, ConnectSettings, Core, CoreApi, CoreMessage, CosmosAddress, CosmosGetAddressParams, CosmosGetPublicKeyParams, CosmosPublicKey, CosmosSignTransactionParams, CosmosSignedTx, DEFAULT_PRIORITY, DEVICE, DEVICE_EVENT, DEVICE_SETTINGS_NEVER_TIMEOUT_MS, DEVICE_SETTINGS_SHARED_FIELDS, DEVICE_SETTINGS_V1_ONLY_FIELDS, DEVICE_SETTINGS_V2_ONLY_FIELDS, DataManager, Device$1 as Device, DeviceButtonRequest, DeviceButtonRequestPayload, DeviceChangePinParams, DeviceConnnectRequest, DeviceDisconnnectRequest, DeviceEvent, DeviceEventListenerFn, DeviceEventMessage, DeviceFeaturesMode, DeviceFeaturesPayload, DeviceFeaturesProtocol, DeviceFeaturesRaw, DeviceFeaturesRawPatch, DeviceFeaturesVerify, DeviceFirmwareRange, DeviceFlagsParams, DeviceModelToTypes, DeviceProgress, DeviceRecoveryParams, DeviceResetParams, DeviceSendFeatures, DeviceSendState, DeviceSendSupportFeatures, DeviceSettingsCapabilities, DeviceSettingsDurationOption, DeviceSettingsField, DeviceSettingsParams, DeviceSettingsProtocol, DeviceSettingsValueOption, DeviceState, DeviceStateEvent, DeviceStateIdentity, DeviceStateMode, DeviceStatePatch, DeviceStateProtocol, DeviceStateScope, DeviceStateSection, DeviceStateSecurityElement, DeviceStateSecurityElements, DeviceStateSecurityElementsPatch, DeviceStateSettings, DeviceStateStatus, DeviceStateUpdateSource, DeviceStateVersions, DeviceStatus, DeviceSupportFeatures, DeviceSupportFeaturesPayload, DeviceTypeMap, DeviceTypeToModels, DeviceUnlockParams, DeviceUploadResourceParams, DeviceUploadResourceResponse, DeviceVerifyParams, DeviceVerifySignature, DnxAddress, DnxGetAddressParams, DnxSignTransactionParams, DnxSignature, DnxTxKey, EOneKeyDeviceMode, EVMAccessList, EVMAddress, EVMAuthorization, EVMAuthorizationSignature, EVMGetAddressParams, EVMGetPublicKeyParams, EVMPublicKey, EVMSignMessageEIP712Params, EVMSignMessageParams, EVMSignTransactionParams, EVMSignTypedDataParams, EVMSignedTx, EVMTransaction, EVMTransactionEIP1559, EVMTransactionEIP7702, EVMVerifyMessageParams, EthereumSignTypedDataMessage, EthereumSignTypedDataTypeProperty, EthereumSignTypedDataTypes, FIRMWARE, FIRMWARE_EVENT, Features, FilecoinAddress, FilecoinGetAddressParams, FilecoinSignTransactionParams, FilecoinSignedTx, FirmwareArtifactReader, FirmwareArtifactReference, FirmwareEvent, FirmwareMessage, FirmwareProcessing, FirmwareProgress, FirmwareRange, FirmwareRelease, FirmwareReleaseCheckResult, FirmwareTip, FirmwareUpdateArtifactParams, FirmwareUpdateBinaryParams, FirmwareUpdateCapabilities, FirmwareUpdateHostBinding, FirmwareUpdateParams, FirmwareUpdatePlan, FirmwareUpdatePlanArtifact, FirmwareUpdatePlanArtifactRole, FirmwareUpdatePlanForceTarget, FirmwareUpdatePlanTarget, FirmwareUpdatePreparedArtifact, FirmwareUpdatePreparedArtifactInput, FirmwareUpdatePreparedEntry, FirmwareUpdatePreparedPlan, FirmwareUpdateTipMessage, FirmwareUpdateV3Params, FirmwareUpdateV4Params, FirmwareUpdateV4Target, GetDeviceStateParams, GetPassphraseStateParams, HardwareSDKLowLevel, HardwareTopLevelSdk, HardwareUiInteractionMeta, IBLEFirmwareReleaseInfo, IDeviceBLEFirmwareStatus, IDeviceFirmwareStatus, IDeviceModel, IDeviceType, IFRAME, IFirmwareField, IFirmwareReleaseInfo, IFirmwareUpdateProgressType, IFirmwareUpdateTipMessage, IFrameBridge, IFrameCallMessage, IFrameCallback, IFrameCallbackMessage, IFrameCancelMessage, IFrameEvent, IFrameEventMessage, IFrameInit, IFrameSwitchTransport, IFrameSwitchTransportMessage, ILocale, IProtocolV2FirmwareComponent, IProtocolV2FirmwareComponentTarget, IProtocolV2ResourceSource, IProtocolV2Resources, ITransportStatus, IVersionArray, IVersionRange, KaspaAddress, KaspaGetAddressParams, KaspaSignInputParams, KaspaSignOutputParams, KaspaSignTransactionParams, KaspaSignature, KaspaStreamingSignInputParams, KaspaStreamingSignOutputParams, KnownDevice, LOG, LOG_EVENT, LogBlockEvent, LogEvent, LogEventMessage, LogOutput, LoggerNames, LowLevelCoreApi, LowLevelInjectApi, MajorVersion, MethodResponseMessage, MoneroAddress, MoneroEncryptedKeyImage, MoneroGetAddressParams, MoneroGetWatchKeyParams, MoneroKeyImageSyncParams, MoneroKeyImageSyncResult, MoneroKeyImageTransfer, MoneroSignTransactionParams, MoneroSignTransactionResult, MoneroWatchKey, NEMAddress, NEMAggregateModificationTransaction, NEMGetAddressParams, NEMImportanceTransaction, NEMMosaic, NEMMosaicCreationTransaction, NEMMultisigTransaction, NEMProvisionNamespaceTransaction, NEMSignTransactionParams, NEMSupplyChangeTransaction, NEMTransaction, NEMTransferTransaction, NearAddress, NearGetAddressParams, NearSignTransactionParams, NervosAddress, NervosGetAddressParams, NervosSignTransactionParams, NervosSignedTx, NexaAddress, NexaGetAddressParams, NexaSignInputParams, NexaSignOutputParams, NexaSignTransactionParams, NexaSignature, NormalizedFeatures, OnekeyFeatures, OpenWalletSessionMode, OpenWalletSessionModeValue, OpenWalletSessionParams, OpenWalletSessionPayload, PRO2_WALLPAPER_HEIGHT, PRO2_WALLPAPER_WIDTH, PROTOCOL_V2_NEVER_TIMEOUT_MS, Params, PassphraseRequestPayload, PolkadotAddress, PolkadotGetAddressParams, PolkadotSignTransactionParams, PolkadotSignedTx, PostMessageEvent, PreviousAddressResult, Pro2WallpaperColorFormat, ProtocolV2ComponentReleaseInfo, ProtocolV2FirmwareComponentRelease, ProtocolV2FirmwareComponentReleaseStatus, ProtocolV2FirmwareReleaseStatus, ProtocolV2UiCompletion, ProtocolV2UiEventMetadata, ProtocolV2UiEventSource, RESPONSE_EVENT, RefTransaction, ReleaseInfo, ReleaseInfoEvent, ReleaseInfoPayload, RemoteConfigResponse, RequestContext, Response, ScdoAddress, ScdoGetAddressParams, ScdoSignMessageParams, ScdoSignTransactionParams, ScdoSignedTx, SdkTracingContext, SearchDevice, SignedTransaction, SolSignMessageParams, SolSignMessageResponse, SolSignOffchainMessageParams, SolSignOffchainMessageResponse, SolanaAddress, SolanaGetAddressParams, SolanaSignTransactionParams, SolanaSignedTx, StarcoinAddress, StarcoinGetAddressParams, StarcoinGetPublicKeyParams, StarcoinPublicKey, StarcoinSignMessageParams, StarcoinSignTransactionParams, StarcoinVerifyMessageParams, StarknetAddress, StarknetDeployAccountV3Params, StarknetExportPrivacyViewingKeyParams, StarknetGetAddressParams, StarknetGetPublicKeyParams, StarknetInvokeV3Params, StarknetPrivacyViewingKey, StarknetPublicKey, StarknetResourceBound, StarknetResourceBounds, StarknetSignTransactionParams, StarknetSignedTx, StarknetUint64, StellarAddress, StellarAsset, StellarGetAddressParams, StellarOperation, StellarSignTransactionParams, StellarTransaction, StrictFeatures, Success, SuiAddress, SuiGetAddressParams, SuiGetPublicKeyParams, SuiPublicKey, SuiSignMessageParams, SuiSignTransactionParams, SuiSignedTx, SupportFeatureType, SupportFeatures, TestProtocolV2PingParams, TonAddress, TonGetAddressParams, TonSignDataParams, TonSignMessageParams, TonSignProofParams, TopLevelInjectApi, TransactionOptions, TransportReleaseStatus, TronAddress, TronDelegateResourceContract, TronFreezeBalanceV2Contract, TronGetAddressParams, TronSignMessageParams, TronSignTransactionParams, TronTransaction, TronTransactionContract, TronTransferContract, TronTriggerSmartContract, TronUnDelegateResourceContract, TronUnfreezeBalanceV2Contract, TronWithdrawBalanceContract, TronWithdrawExpireUnfreezeContract, UI_EVENT, UI_REQUEST, UI_RESPONSE, UiEvent, UiEventMessage, UiPromise, UiPromiseResponse, UiRequestButton, UiRequestDeviceAction, UiRequestFirmwareProgressing, UiRequestPassphrase, UiRequestPassphraseOnDevice, UiRequestSelectDeviceForSwitchFirmwareWebDevice, UiRequestSelectDeviceInBootloaderForWebDevice, UiRequestWindowClose, UiRequestWithoutPayload, UiResponseCorrelation, UiResponseCorrelationFields, UiResponseEvent, UiResponseMessage, UiResponsePassphrase, UiResponsePin, UiResponseSelectDeviceForSwitchFirmwareWebDevice, UiResponseSelectDeviceInBootloaderForWebDevice, UnavailableCapabilities, UnavailableCapability, Unsuccessful, UsbDeviceIdentity, VersionArray, ZcashAddress, ZcashFullViewingKey, ZcashGetAddressParams, ZcashGetFullViewingKeyParams, ZcashSignPcztParams, ZcashSignedPczt, checkNeedUpdateBootForClassicAndMini, checkNeedUpdateBootForTouch, cleanupCallback, cleanupSdkInstance, completeRequestContext, corsValidator, createDeviceMessage, createErrorMessage, createFirmwareMessage, createIFrameMessage, createLogMessage, createRequestContext, createResponseMessage, createSdkTracingContext, createUiMessage, createUiResponse, HardwareSdk as default, enableLog, encodePro2Wallpaper, executeCallback, formatLogMethodLabel, formatRequestContext, generateInstanceId, generateSdkInstanceId, getActiveRequestsByDeviceInstance, getAutoLockOptions, getAutoShutDownOptions, getDeviceBLEFirmwareVersion, getDeviceBleName, getDeviceBoardloaderVersion, getDeviceBootloaderVersion, getDeviceFirmwareVersion, getDeviceLabel, getDeviceSerialNo, getDeviceSettingsCapabilities, getDeviceType, getDeviceTypeByBleName, getDeviceUUID, getEnv, getFirmwareType, getFirmwareUpdateField, getFirmwareUpdateFieldArray, getFirmwareUpdateHostBindingGeneration, getHDPath, getHomeScreenDefaultList, getHomeScreenHex, getHomeScreenSize, getLanguageConfig, getLog, getLogBlockLabel, getLogger, getMethodSupportedProtocols, getMethodVersionRange, getNftSize, getOutputScriptType, getSDKVersion, getSafeLogPayload, getSafeLogTask, getScriptType, getTimeStamp, httpRequest, init$1 as initCore, isBleConnect, isValidVersionArray, isValidVersionString, normalizeSafetyCheckLevel, normalizeVersionArray, parseConnectSettings, parseMessage, patchFeatures, preloadSessionCache, probeUsbDeviceIdentitiesWithTransport, projectFeatures as projectDeviceStateFeatures, registerFirmwareUpdateHostBinding, safeThrowError, setLoggerPostMessage, supportInputPinOnSoftware, switchTransport, transportEnv, unregisterFirmwareUpdateHostBinding, updateRequestContext, versionCompare, versionSplit, wait, whitelist, whitelistExtension };
 +export { AccountAddress, AccountAddresses, AlephiumAddress, AlephiumGetAddressParams, AlephiumSignMessageParams, AlephiumSignTransactionParams, AlephiumSignedTx, AlgoAddress, AlgoGetAddressParams, AlgoSignTransactionParams, AlgoSignedTx, AllFirmwareRelease, AllNetworkAddressParams, AllNetworkGetAddressParams, AptosAddress, AptosGetAddressParams, AptosGetPublicKeyParams, AptosMessageSignature, AptosPublicKey, AptosSignInMessageParams, AptosSignInMessageSignature, AptosSignMessageParams, AptosSignTransactionParams, AptosSignedTx, AssetsMap, BTCAddress, BTCDeriveContextHashParams, BTCGetAddressParams, BTCGetPublicKeyParams, BTCPublicKey, BTCSignMessageParams, BTCSignTransactionParams, BTCVerifyMessageParams, BenfenAddress, BenfenGetAddressParams, BenfenGetPublicKeyParams, BenfenPublicKey, BenfenSignMessageParams, BenfenSignTransactionParams, BenfenSignedTx, BleReleaseInfoEvent, BleReleaseInfoPayload, BridgeReleaseCheckResult, CORE_EVENT, CallMethod, CallMethodAnyResponse, CallMethodKeys, CallMethodPayload, CallMethodResponse, CallMethodUnion, CardanoAddress, CardanoGetAddressMethodParams, CardanoGetAddressParams, CardanoSignMessageMethodParams, CardanoSignMessageParams, CardanoSignTransaction, CardanoSignedTxData, CipheredKeyValue, CipheredKeyValueParams, ClearSessionCacheParams, ClearSessionCachePayload, CommonParams, ConfluxAddress, ConfluxGetAddressParams, ConfluxSignMessageCIP23Params, ConfluxSignMessageParams, ConfluxSignTransactionParams, ConfluxSignedTx, ConfluxTransaction, ConnectSettings, Core, CoreApi, CoreMessage, CosmosAddress, CosmosGetAddressParams, CosmosGetPublicKeyParams, CosmosPublicKey, CosmosSignTransactionParams, CosmosSignedTx, DEFAULT_PRIORITY, DEVICE, DEVICE_EVENT, DEVICE_SETTINGS_NEVER_TIMEOUT_MS, DEVICE_SETTINGS_SHARED_FIELDS, DEVICE_SETTINGS_V1_ONLY_FIELDS, DEVICE_SETTINGS_V2_ONLY_FIELDS, DataManager, Device$1 as Device, DeviceButtonRequest, DeviceButtonRequestPayload, DeviceChangePinParams, DeviceConnnectRequest, DeviceDisconnnectRequest, DeviceEvent, DeviceEventListenerFn, DeviceEventMessage, DeviceFeaturesMode, DeviceFeaturesPayload, DeviceFeaturesProtocol, DeviceFeaturesRaw, DeviceFeaturesRawPatch, DeviceFeaturesVerify, DeviceFirmwareRange, DeviceFlagsParams, DeviceModelToTypes, DeviceProgress, DeviceRecoveryParams, DeviceResetParams, DeviceSendFeatures, DeviceSendState, DeviceSendSupportFeatures, DeviceSettingsCapabilities, DeviceSettingsDurationOption, DeviceSettingsField, DeviceSettingsParams, DeviceSettingsProtocol, DeviceSettingsValueOption, DeviceState, DeviceStateEvent, DeviceStateIdentity, DeviceStateMode, DeviceStatePatch, DeviceStateProtocol, DeviceStateScope, DeviceStateSection, DeviceStateSecurityElement, DeviceStateSecurityElements, DeviceStateSecurityElementsPatch, DeviceStateSettings, DeviceStateStatus, DeviceStateUpdateSource, DeviceStateVersions, DeviceStatus, DeviceSupportFeatures, DeviceSupportFeaturesPayload, DeviceTypeMap, DeviceTypeToModels, DeviceUnlockParams, DeviceUploadResourceParams, DeviceUploadResourceResponse, DeviceVerifyParams, DeviceVerifySignature, DnxAddress, DnxGetAddressParams, DnxSignTransactionParams, DnxSignature, DnxTxKey, EOneKeyDeviceMode, EVMAccessList, EVMAddress, EVMAuthorization, EVMAuthorizationSignature, EVMGetAddressParams, EVMGetPublicKeyParams, EVMPQCreateSessionParams, EVMPQSession, EVMPQSignTransferParams, EVMPQSignedTransfer, EVMPublicKey, EVMSignMessageEIP712Params, EVMSignMessageParams, EVMSignTransactionParams, EVMSignTypedDataParams, EVMSignedTx, EVMTransaction, EVMTransactionEIP1559, EVMTransactionEIP7702, EVMVerifyMessageParams, EthereumSignTypedDataMessage, EthereumSignTypedDataTypeProperty, EthereumSignTypedDataTypes, FIRMWARE, FIRMWARE_EVENT, Features, FilecoinAddress, FilecoinGetAddressParams, FilecoinSignTransactionParams, FilecoinSignedTx, FirmwareArtifactReader, FirmwareArtifactReference, FirmwareEvent, FirmwareMessage, FirmwareProcessing, FirmwareProgress, FirmwareRange, FirmwareRelease, FirmwareReleaseCheckResult, FirmwareTip, FirmwareUpdateArtifactParams, FirmwareUpdateBinaryParams, FirmwareUpdateCapabilities, FirmwareUpdateHostBinding, FirmwareUpdateParams, FirmwareUpdatePlan, FirmwareUpdatePlanArtifact, FirmwareUpdatePlanArtifactRole, FirmwareUpdatePlanForceTarget, FirmwareUpdatePlanTarget, FirmwareUpdatePreparedArtifact, FirmwareUpdatePreparedArtifactInput, FirmwareUpdatePreparedEntry, FirmwareUpdatePreparedPlan, FirmwareUpdateTipMessage, FirmwareUpdateV3Params, FirmwareUpdateV4Params, FirmwareUpdateV4Target, GetDeviceStateParams, GetPassphraseStateParams, HardwareSDKLowLevel, HardwareTopLevelSdk, HardwareUiInteractionMeta, IBLEFirmwareReleaseInfo, IDeviceBLEFirmwareStatus, IDeviceFirmwareStatus, IDeviceModel, IDeviceType, IFRAME, IFirmwareField, IFirmwareReleaseInfo, IFirmwareUpdateProgressType, IFirmwareUpdateTipMessage, IFrameBridge, IFrameCallMessage, IFrameCallback, IFrameCallbackMessage, IFrameCancelMessage, IFrameEvent, IFrameEventMessage, IFrameInit, IFrameSwitchTransport, IFrameSwitchTransportMessage, ILocale, IProtocolV2FirmwareComponent, IProtocolV2FirmwareComponentTarget, IProtocolV2ResourceSource, IProtocolV2Resources, ITransportStatus, IVersionArray, IVersionRange, KaspaAddress, KaspaGetAddressParams, KaspaSignInputParams, KaspaSignOutputParams, KaspaSignTransactionParams, KaspaSignature, KaspaStreamingSignInputParams, KaspaStreamingSignOutputParams, KnownDevice, LOG, LOG_EVENT, LogBlockEvent, LogEvent, LogEventMessage, LogOutput, LoggerNames, LowLevelCoreApi, LowLevelInjectApi, MajorVersion, MethodResponseMessage, MoneroAddress, MoneroEncryptedKeyImage, MoneroGetAddressParams, MoneroGetWatchKeyParams, MoneroKeyImageSyncParams, MoneroKeyImageSyncResult, MoneroKeyImageTransfer, MoneroSignTransactionParams, MoneroSignTransactionResult, MoneroWatchKey, NEMAddress, NEMAggregateModificationTransaction, NEMGetAddressParams, NEMImportanceTransaction, NEMMosaic, NEMMosaicCreationTransaction, NEMMultisigTransaction, NEMProvisionNamespaceTransaction, NEMSignTransactionParams, NEMSupplyChangeTransaction, NEMTransaction, NEMTransferTransaction, NearAddress, NearGetAddressParams, NearSignTransactionParams, NervosAddress, NervosGetAddressParams, NervosSignTransactionParams, NervosSignedTx, NexaAddress, NexaGetAddressParams, NexaSignInputParams, NexaSignOutputParams, NexaSignTransactionParams, NexaSignature, NormalizedFeatures, OnekeyFeatures, OpenWalletSessionMode, OpenWalletSessionModeValue, OpenWalletSessionParams, OpenWalletSessionPayload, PRO2_WALLPAPER_HEIGHT, PRO2_WALLPAPER_WIDTH, PROTOCOL_V2_NEVER_TIMEOUT_MS, Params, PassphraseRequestPayload, PolkadotAddress, PolkadotGetAddressParams, PolkadotSignTransactionParams, PolkadotSignedTx, PostMessageEvent, PreviousAddressResult, Pro2WallpaperColorFormat, ProtocolV2ComponentReleaseInfo, ProtocolV2FirmwareComponentRelease, ProtocolV2FirmwareComponentReleaseStatus, ProtocolV2FirmwareReleaseStatus, ProtocolV2UiCompletion, ProtocolV2UiEventMetadata, ProtocolV2UiEventSource, RESPONSE_EVENT, RefTransaction, ReleaseInfo, ReleaseInfoEvent, ReleaseInfoPayload, RemoteConfigResponse, RequestContext, Response, ScdoAddress, ScdoGetAddressParams, ScdoSignMessageParams, ScdoSignTransactionParams, ScdoSignedTx, SdkTracingContext, SearchDevice, SignedTransaction, SolSignMessageParams, SolSignMessageResponse, SolSignOffchainMessageParams, SolSignOffchainMessageResponse, SolanaAddress, SolanaGetAddressParams, SolanaSignTransactionParams, SolanaSignedTx, StarcoinAddress, StarcoinGetAddressParams, StarcoinGetPublicKeyParams, StarcoinPublicKey, StarcoinSignMessageParams, StarcoinSignTransactionParams, StarcoinVerifyMessageParams, StarknetAddress, StarknetDeployAccountV3Params, StarknetExportPrivacyViewingKeyParams, StarknetGetAddressParams, StarknetGetPublicKeyParams, StarknetInvokeV3Params, StarknetPrivacyViewingKey, StarknetPublicKey, StarknetResourceBound, StarknetResourceBounds, StarknetSignTransactionParams, StarknetSignedTx, StarknetUint64, StellarAddress, StellarAsset, StellarGetAddressParams, StellarOperation, StellarSignTransactionParams, StellarTransaction, StrictFeatures, Success, SuiAddress, SuiGetAddressParams, SuiGetPublicKeyParams, SuiPublicKey, SuiSignMessageParams, SuiSignTransactionParams, SuiSignedTx, SupportFeatureType, SupportFeatures, TestProtocolV2PingParams, TonAddress, TonGetAddressParams, TonSignDataParams, TonSignMessageParams, TonSignProofParams, TopLevelInjectApi, TransactionOptions, TransportReleaseStatus, TronAddress, TronDelegateResourceContract, TronFreezeBalanceV2Contract, TronGetAddressParams, TronSignMessageParams, TronSignTransactionParams, TronTransaction, TronTransactionContract, TronTransferContract, TronTriggerSmartContract, TronUnDelegateResourceContract, TronUnfreezeBalanceV2Contract, TronWithdrawBalanceContract, TronWithdrawExpireUnfreezeContract, UI_EVENT, UI_REQUEST, UI_RESPONSE, UiEvent, UiEventMessage, UiPromise, UiPromiseResponse, UiRequestButton, UiRequestDeviceAction, UiRequestFirmwareProgressing, UiRequestPassphrase, UiRequestPassphraseOnDevice, UiRequestSelectDeviceForSwitchFirmwareWebDevice, UiRequestSelectDeviceInBootloaderForWebDevice, UiRequestWindowClose, UiRequestWithoutPayload, UiResponseCorrelation, UiResponseCorrelationFields, UiResponseEvent, UiResponseMessage, UiResponsePassphrase, UiResponsePin, UiResponseSelectDeviceForSwitchFirmwareWebDevice, UiResponseSelectDeviceInBootloaderForWebDevice, UnavailableCapabilities, UnavailableCapability, Unsuccessful, UsbDeviceIdentity, VersionArray, ZcashAddress, ZcashFullViewingKey, ZcashGetAddressParams, ZcashGetFullViewingKeyParams, ZcashSignPcztParams, ZcashSignedPczt, checkNeedUpdateBootForClassicAndMini, checkNeedUpdateBootForTouch, cleanupCallback, cleanupSdkInstance, completeRequestContext, corsValidator, createDeviceMessage, createErrorMessage, createFirmwareMessage, createIFrameMessage, createLogMessage, createRequestContext, createResponseMessage, createSdkTracingContext, createUiMessage, createUiResponse, HardwareSdk as default, enableLog, encodePro2Wallpaper, executeCallback, formatLogMethodLabel, formatRequestContext, generateInstanceId, generateSdkInstanceId, getActiveRequestsByDeviceInstance, getAutoLockOptions, getAutoShutDownOptions, getDeviceBLEFirmwareVersion, getDeviceBleName, getDeviceBoardloaderVersion, getDeviceBootloaderVersion, getDeviceFirmwareVersion, getDeviceLabel, getDeviceSerialNo, getDeviceSettingsCapabilities, getDeviceType, getDeviceTypeByBleName, getDeviceUUID, getEnv, getFirmwareType, getFirmwareUpdateField, getFirmwareUpdateFieldArray, getFirmwareUpdateHostBindingGeneration, getHDPath, getHomeScreenDefaultList, getHomeScreenHex, getHomeScreenSize, getLanguageConfig, getLog, getLogBlockLabel, getLogger, getMethodSupportedProtocols, getMethodVersionRange, getNftSize, getOutputScriptType, getSDKVersion, getSafeLogPayload, getSafeLogTask, getScriptType, getTimeStamp, httpRequest, init$1 as initCore, isBleConnect, isValidVersionArray, isValidVersionString, normalizeSafetyCheckLevel, normalizeVersionArray, parseConnectSettings, parseMessage, patchFeatures, preloadSessionCache, probeUsbDeviceIdentitiesWithTransport, projectFeatures as projectDeviceStateFeatures, registerFirmwareUpdateHostBinding, safeThrowError, setLoggerPostMessage, supportInputPinOnSoftware, switchTransport, transportEnv, unregisterFirmwareUpdateHostBinding, updateRequestContext, versionCompare, versionSplit, wait, whitelist, whitelistExtension };
 diff --git a/node_modules/@onekeyfe/hd-core/dist/index.js b/node_modules/@onekeyfe/hd-core/dist/index.js
-index c625459..2b333a1 100644
+index c625459..12f252e 100644
 --- a/node_modules/@onekeyfe/hd-core/dist/index.js
 +++ b/node_modules/@onekeyfe/hd-core/dist/index.js
 @@ -1636,6 +1636,8 @@ const createCoreApi = (call) => ({
@@ -231,7 +239,7 @@ index c625459..2b333a1 100644
  		},
  		reserved: [
  			[
-@@ -41311,6 +41320,198 @@ var nested = {
+@@ -41311,6 +41320,210 @@ var nested = {
  				id: 2
  			}
  		}
@@ -253,7 +261,7 @@ index c625459..2b333a1 100644
 +			},
 +			chain_id: {
 +				rule: "required",
-+				type: "uint32",
++				type: "uint64",
 +				id: 3
 +			},
 +			account: {
@@ -285,7 +293,7 @@ index c625459..2b333a1 100644
 +			},
 +			chain_id: {
 +				rule: "required",
-+				type: "uint32",
++				type: "uint64",
 +				id: 3
 +			},
 +			account: {
@@ -309,34 +317,46 @@ index c625459..2b333a1 100644
 +				id: 7
 +			},
 +			amount: {
-+				rule: "required",
-+				type: "uint32",
++				type: "uint64",
 +				id: 8
 +			},
 +			account_nonce: {
-+				rule: "required",
-+				type: "uint32",
++				type: "uint64",
 +				id: 9
 +			},
 +			nonce: {
 +				rule: "required",
-+				type: "uint32",
++				type: "uint64",
 +				id: 10
 +			},
 +			gas_limit: {
 +				rule: "required",
-+				type: "uint32",
++				type: "uint64",
 +				id: 11
 +			},
 +			max_gas_fee: {
-+				rule: "required",
-+				type: "uint32",
++				type: "uint64",
 +				id: 12
 +			},
 +			max_priority_fee: {
-+				rule: "required",
-+				type: "uint32",
++				type: "uint64",
 +				id: 13
++			},
++			amount_be: {
++				type: "bytes",
++				id: 14
++			},
++			account_nonce_be: {
++				type: "bytes",
++				id: 15
++			},
++			max_gas_fee_be: {
++				type: "bytes",
++				id: 16
++			},
++			max_priority_fee_be: {
++				type: "bytes",
++				id: 17
 +			}
 +		}
 +	},
@@ -430,7 +450,7 @@ index c625459..2b333a1 100644
  	}
  };
  var MessagesProtocolV2JSON = {
-@@ -46959,12 +47160,14 @@ class Device extends events.exports {
+@@ -46959,12 +47172,14 @@ class Device extends events.exports {
              return;
          }
          const originalSession = this.originalDescriptor.session;
@@ -447,7 +467,7 @@ index c625459..2b333a1 100644
          }
      }
      updateFromCache(device) {
-@@ -59585,6 +59788,369 @@ class EVMGetPublicKey extends BaseMethod {
+@@ -59585,6 +59800,405 @@ class EVMGetPublicKey extends BaseMethod {
      }
  }
  
@@ -468,6 +488,8 @@ index c625459..2b333a1 100644
 +const PQ_ADDRESS_BYTES = 20;
 +const PQ_HASH_BYTES = 32;
 +const PQ_ZERO_ADDRESS = '00'.repeat(PQ_ADDRESS_BYTES);
++const PQ_UINT64_MAX = BigInt('0xffffffffffffffff');
++const PQ_UINT256_MAX = BigInt('0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff');
 +function normalizeFixedHexBytes(value, byteLength, fieldName, options) {
 +    const throwErr = (message) => {
 +        if ((options === null || options === void 0 ? void 0 : options.errorCode) !== undefined) {
@@ -502,19 +524,62 @@ index c625459..2b333a1 100644
 +    if (path === undefined) {
 +        return [...PQ_FIXED_PATH];
 +    }
-+    const addressN = validatePath(path, 5);
-+    if (addressN.length !== PQ_FIXED_PATH.length ||
-+        addressN.some((segment, index) => segment !== PQ_FIXED_PATH[index])) {
-+        throw invalidParameter("PQ demo requires fixed path m/44'/60'/0'/0/0");
++    const addressN = validateStrictPath(path, 1);
++    if (addressN.length > 5) {
++        throw invalidParameter('PQ transfer path supports at most 5 BIP-32 levels');
 +    }
 +    return addressN;
 +}
-+function validatePQBindingParams(payload) {
-+    const addressN = validatePQPath(payload.path);
-+    const chainId = payload.chainId === undefined ? PQ_CHAIN_ID : Number(payload.chainId);
-+    if (!Number.isSafeInteger(chainId) || chainId !== PQ_CHAIN_ID) {
-+        throw invalidParameter(`PQ demo requires chainId ${PQ_CHAIN_ID}`);
++function parsePQBigInt(value, fieldName, min = 0n, max = PQ_UINT256_MAX) {
++    let parsed;
++    if (typeof value === 'bigint') {
++        parsed = value;
 +    }
++    else if (typeof value === 'number') {
++        if (!Number.isSafeInteger(value)) {
++            throw invalidParameter(`${fieldName} must be a safe integer number or decimal string`);
++        }
++        parsed = BigInt(value);
++    }
++    else if (typeof value === 'string') {
++        const trimmed = value.trim();
++        if (!/^\d+$/.test(trimmed)) {
++            throw invalidParameter(`${fieldName} must be a non-negative integer`);
++        }
++        parsed = BigInt(trimmed);
++    }
++    else {
++        throw invalidParameter(`${fieldName} must be an integer value`);
++    }
++    if (parsed < min || parsed > max) {
++        throw invalidParameter(`${fieldName} must be between ${min.toString()} and ${max.toString()}`);
++    }
++    return parsed;
++}
++function encodePQUint64(value, fieldName, min = 0n) {
++    return parsePQBigInt(value, fieldName, min, PQ_UINT64_MAX).toString(10);
++}
++function encodePQUint256Pair(value, fieldName) {
++    const big = parsePQBigInt(value, fieldName, 0n, PQ_UINT256_MAX);
++    if (big <= PQ_UINT64_MAX) {
++        return {
++            value: big,
++            small: big.toString(10),
++        };
++    }
++    let hex = big.toString(16);
++    if (hex.length % 2 !== 0) {
++        hex = `0${hex}`;
++    }
++    return {
++        value: big,
++        large: hex,
++    };
++}
++function validatePQBindingParams(payload) {
++    var _a;
++    const addressN = validatePQPath(payload.path);
++    const chainId = encodePQUint64((_a = payload.chainId) !== null && _a !== void 0 ? _a : PQ_CHAIN_ID, 'chainId', 1n);
 +    const expectedAddress = normalizeFixedHexBytes(payload.expectedAddress, PQ_ADDRESS_BYTES, 'expectedAddress', { nonZero: true });
 +    const account = normalizeFixedHexBytes(payload.account, PQ_ADDRESS_BYTES, 'account', {
 +        nonZero: true,
@@ -532,20 +597,10 @@ index c625459..2b333a1 100644
 +    return {
 +        address_n: addressN,
 +        expected_address: expectedAddress,
-+        chain_id: PQ_CHAIN_ID,
++        chain_id: chainId,
 +        account,
 +        token,
 +    };
-+}
-+function validateExactUint32(value, expected, fieldName) {
-+    const numeric = Number(value);
-+    if (!Number.isSafeInteger(numeric) || numeric < 0 || numeric > 0xffffffff) {
-+        throw invalidParameter(`${fieldName} must be a valid uint32`);
-+    }
-+    if (expected !== undefined && numeric !== expected) {
-+        throw invalidParameter(`${fieldName} must equal ${expected}`);
-+    }
-+    return numeric;
 +}
 +function assertPQUsbTransport(device) {
 +    if (!device.isProtocolV2()) {
@@ -683,7 +738,7 @@ index c625459..2b333a1 100644
 +            { name: 'expectedAddress', type: 'string', required: true },
 +            { name: 'account', type: 'string', required: true },
 +            { name: 'token', type: 'string', required: true },
-+            { name: 'chainId', type: 'number' },
++            { name: 'chainId', type: 'uint' },
 +            { name: 'keepSession', type: 'boolean' },
 +        ]);
 +        this.params = validatePQBindingParams(this.payload);
@@ -743,34 +798,35 @@ index c625459..2b333a1 100644
 +            { name: 'account', type: 'string', required: true },
 +            { name: 'token', type: 'string', required: true },
 +            { name: 'sessionId', type: 'string', required: true },
-+            { name: 'nonce', type: 'number', required: true },
-+            { name: 'chainId', type: 'number' },
++            { name: 'nonce', type: 'uint', required: true },
++            { name: 'chainId', type: 'uint' },
 +            { name: 'recipient', type: 'string' },
-+            { name: 'amount', type: 'number' },
-+            { name: 'accountNonce', type: 'number' },
-+            { name: 'gasLimit', type: 'number' },
-+            { name: 'maxGasFee', type: 'number' },
-+            { name: 'maxPriorityFee', type: 'number' },
++            { name: 'amount', type: 'uint' },
++            { name: 'accountNonce', type: 'uint' },
++            { name: 'gasLimit', type: 'uint' },
++            { name: 'maxGasFee', type: 'uint' },
++            { name: 'maxPriorityFee', type: 'uint' },
 +            { name: 'keepSession', type: 'boolean' },
 +        ]);
 +        const binding = validatePQBindingParams(this.payload);
 +        const sessionId = normalizeFixedHexBytes(this.payload.sessionId, PQ_SESSION_ID_BYTES, 'sessionId');
 +        const recipient = this.payload.recipient === undefined
 +            ? binding.expected_address
-+            : normalizeFixedHexBytes(this.payload.recipient, PQ_ADDRESS_BYTES, 'recipient', {
-+                nonZero: true,
-+            });
-+        if (recipient !== binding.expected_address) {
-+            throw hdShared.ERRORS.TypedError(hdShared.HardwareErrorCode.CallMethodInvalidParameter, 'PQ demo requires recipient to equal expectedAddress');
++            : normalizeFixedHexBytes(this.payload.recipient, PQ_ADDRESS_BYTES, 'recipient');
++        const amountPair = encodePQUint256Pair((_a = this.payload.amount) !== null && _a !== void 0 ? _a : PQ_AMOUNT, 'amount');
++        const accountNoncePair = encodePQUint256Pair((_b = this.payload.accountNonce) !== null && _b !== void 0 ? _b : PQ_ACCOUNT_NONCE, 'accountNonce');
++        const nonce = encodePQUint64(this.payload.nonce, 'nonce', 0n);
++        const gasLimit = encodePQUint64((_c = this.payload.gasLimit) !== null && _c !== void 0 ? _c : PQ_GAS_LIMIT, 'gasLimit', 1n);
++        const maxGasFeePair = encodePQUint256Pair((_d = this.payload.maxGasFee) !== null && _d !== void 0 ? _d : PQ_MAX_GAS_FEE, 'maxGasFee');
++        const maxPriorityFeePair = encodePQUint256Pair((_e = this.payload.maxPriorityFee) !== null && _e !== void 0 ? _e : PQ_MAX_PRIORITY_FEE, 'maxPriorityFee');
++        if (maxPriorityFeePair.value > maxGasFeePair.value) {
++            throw hdShared.ERRORS.TypedError(hdShared.HardwareErrorCode.CallMethodInvalidParameter, 'maxPriorityFee cannot exceed maxGasFee');
 +        }
-+        const amount = validateExactUint32((_a = this.payload.amount) !== null && _a !== void 0 ? _a : PQ_AMOUNT, PQ_AMOUNT, 'amount');
-+        const accountNonce = validateExactUint32((_b = this.payload.accountNonce) !== null && _b !== void 0 ? _b : PQ_ACCOUNT_NONCE, PQ_ACCOUNT_NONCE, 'accountNonce');
-+        const nonce = validateExactUint32(this.payload.nonce, undefined, 'nonce');
-+        const gasLimit = validateExactUint32((_c = this.payload.gasLimit) !== null && _c !== void 0 ? _c : PQ_GAS_LIMIT, PQ_GAS_LIMIT, 'gasLimit');
-+        const maxGasFee = validateExactUint32((_d = this.payload.maxGasFee) !== null && _d !== void 0 ? _d : PQ_MAX_GAS_FEE, PQ_MAX_GAS_FEE, 'maxGasFee');
-+        const maxPriorityFee = validateExactUint32((_e = this.payload.maxPriorityFee) !== null && _e !== void 0 ? _e : PQ_MAX_PRIORITY_FEE, PQ_MAX_PRIORITY_FEE, 'maxPriorityFee');
-+        this.params = Object.assign(Object.assign({}, binding), { session_id: sessionId, recipient,
-+            amount, account_nonce: accountNonce, nonce, gas_limit: gasLimit, max_gas_fee: maxGasFee, max_priority_fee: maxPriorityFee });
++        this.params = Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign({}, binding), { session_id: sessionId, recipient }), (amountPair.small !== undefined ? { amount: amountPair.small } : {})), (amountPair.large !== undefined ? { amount_be: amountPair.large } : {})), (accountNoncePair.small !== undefined ? { account_nonce: accountNoncePair.small } : {})), (accountNoncePair.large !== undefined ? { account_nonce_be: accountNoncePair.large } : {})), { nonce, gas_limit: gasLimit }), (maxGasFeePair.small !== undefined ? { max_gas_fee: maxGasFeePair.small } : {})), (maxGasFeePair.large !== undefined ? { max_gas_fee_be: maxGasFeePair.large } : {})), (maxPriorityFeePair.small !== undefined
++            ? { max_priority_fee: maxPriorityFeePair.small }
++            : {})), (maxPriorityFeePair.large !== undefined
++            ? { max_priority_fee_be: maxPriorityFeePair.large }
++            : {}));
 +    }
 +    getVersionRange() {
 +        return {
@@ -817,7 +873,7 @@ index c625459..2b333a1 100644
  function signMessage ({ typedCall, params, }) {
      return __awaiter(this, void 0, void 0, function* () {
          const res = yield typedCall('EthereumSignMessageOneKey', 'EthereumMessageSignatureOneKey', Object.assign({}, params));
-@@ -68126,6 +68692,8 @@ var ApiMethods = /*#__PURE__*/Object.freeze({
+@@ -68126,6 +68740,8 @@ var ApiMethods = /*#__PURE__*/Object.freeze({
      confluxSignTransaction: ConfluxSignTransaction,
      evmGetAddress: EvmGetAddress,
      evmGetPublicKey: EVMGetPublicKey,
@@ -826,7 +882,7 @@ index c625459..2b333a1 100644
      evmSignMessage: EVMSignMessage$2,
      evmSignMessageEIP712: EVMSignMessageEIP712,
      evmSignTransaction: EVMSignTransaction,
-@@ -69293,6 +69861,12 @@ function initDeviceForBle(method) {
+@@ -69293,6 +69909,12 @@ function initDeviceForBle(method) {
  }
  function canSkipInitialize(method, device) {
      var _a;
@@ -841,7 +897,7 @@ index c625459..2b333a1 100644
          reasons.push('method.disallow');
 diff --git a/node_modules/@onekeyfe/hd-core/dist/types/api/evmPQCreateSession.d.ts b/node_modules/@onekeyfe/hd-core/dist/types/api/evmPQCreateSession.d.ts
 new file mode 100644
-index 0000000..0625719
+index 0000000..19928cf
 --- /dev/null
 +++ b/node_modules/@onekeyfe/hd-core/dist/types/api/evmPQCreateSession.d.ts
 @@ -0,0 +1,16 @@
@@ -849,7 +905,7 @@ index 0000000..0625719
 +export type EVMPQCreateSessionParams = {
 +    path?: string | number[];
 +    expectedAddress: string;
-+    chainId?: number;
++    chainId?: number | string;
 +    account: string;
 +    token: string;
 +};
@@ -864,7 +920,7 @@ index 0000000..0625719
 \ No newline at end of file
 diff --git a/node_modules/@onekeyfe/hd-core/dist/types/api/evmPQSignTransfer.d.ts b/node_modules/@onekeyfe/hd-core/dist/types/api/evmPQSignTransfer.d.ts
 new file mode 100644
-index 0000000..a955c5e
+index 0000000..74669cf
 --- /dev/null
 +++ b/node_modules/@onekeyfe/hd-core/dist/types/api/evmPQSignTransfer.d.ts
 @@ -0,0 +1,28 @@
@@ -872,17 +928,17 @@ index 0000000..a955c5e
 +export type EVMPQSignTransferParams = {
 +    path?: string | number[];
 +    expectedAddress: string;
-+    chainId?: number;
++    chainId?: number | string;
 +    account: string;
 +    token: string;
 +    sessionId: string;
 +    recipient?: string;
-+    amount?: number;
-+    accountNonce?: number;
-+    nonce: number;
-+    gasLimit?: number;
-+    maxGasFee?: number;
-+    maxPriorityFee?: number;
++    amount?: string | number;
++    accountNonce?: string | number;
++    nonce: string | number;
++    gasLimit?: string | number;
++    maxGasFee?: string | number;
++    maxPriorityFee?: string | number;
 +};
 +export type EVMPQSignedTransfer = {
 +    sessionId: string;

@@ -12,6 +12,7 @@ import {
   PQ_DEMO_GAS_LIMIT,
   PQ_DEMO_MAX_FEE_PER_GAS,
   PQ_DEMO_MAX_PRIORITY_FEE_PER_GAS,
+  PQ_DEMO_MIN_GAS_LIMIT,
   PQ_DEMO_PATH,
   PQ_DEMO_PUBLIC_KEY_BYTES,
   assertPQAddress,
@@ -21,6 +22,7 @@ import {
   computePQTokenTransferData,
   finalizePQSignedEip1559Tx,
   predictCreateAddress,
+  resolvePQHardwarePath,
 } from '@onekeyhq/core/src/chains/evm/sdkEvm/pqDemo';
 import {
   PQ_DEMO_LEANSPHINCS_INITCODE,
@@ -32,34 +34,37 @@ import {
 } from '@onekeyhq/core/src/chains/evm/sdkEvm/pqDemoArtifacts';
 import type { IEncodedTxEvm } from '@onekeyhq/core/src/chains/evm/types';
 import type { ISignedTxPro } from '@onekeyhq/core/src/types';
+import { getDefaultPQRpcUrl } from '@onekeyhq/shared/src/config/pqDemo';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { convertDeviceResponse } from '@onekeyhq/shared/src/errors/utils/deviceErrorUtils';
 
-import {
-  type IPQDemoSettingsAtom,
-  PQ_DEMO_SETTINGS_DEFAULT,
-} from '../../states/jotai/atoms/hardware';
+import { type IPQDemoSettingsAtom } from '../../states/jotai/atoms/hardware';
 
 import type { CommonParams, CoreApi } from '@onekeyfe/hd-core';
 
 const MIN_OWNER_ETH_BALANCE = ethers.utils.parseEther('0.01');
 const TOP_UP_OWNER_ETH_AMOUNT = ethers.utils.parseEther('0.5');
-const REQUIRED_MAX_TX_FEE = ethers.BigNumber.from(PQ_DEMO_GAS_LIMIT).mul(
-  PQ_DEMO_MAX_FEE_PER_GAS,
-);
 const DEFAULT_MINT_MUSDC_AMOUNT = 10_000_000; // 10 mUSDC (6 decimals)
 
-const cachedVerifiersByRpc = new Map<string, string>();
+const cachedVerifiersByChainRpc = new Map<string, string>();
 
 type IPQLeanAccountContract = ethers.Contract & {
   owner: () => Promise<string>;
   verifier: () => Promise<string>;
+  relayer?: () => Promise<string>;
   publicKey: () => Promise<string>;
   nonce: () => Promise<ethers.BigNumber>;
+  setSessionPublicKey: (
+    publicKey: string,
+    overrides?: ethers.Overrides,
+  ) => Promise<ethers.ContractTransaction>;
 };
 
 type IPQMockUsdcContract = ethers.Contract & {
   balanceOf: (account: string) => Promise<ethers.BigNumber>;
+  decimals?: () => Promise<number>;
+  symbol?: () => Promise<string>;
+  name?: () => Promise<string>;
   mint: (
     to: string,
     amount: ethers.BigNumberish,
@@ -68,47 +73,200 @@ type IPQMockUsdcContract = ethers.Contract & {
 };
 
 export type IPQDevnetPreparedPlan = {
+  chainId: number;
   rpcUrl: string;
+  path: string;
   owner: string;
   verifier: string;
   token: string;
   account: string;
   deployerAddress: string;
   expectedBaseNonce: number;
+  accountNonce: number;
   shouldDeployToken: boolean;
   shouldDeployAccount: boolean;
+  shouldSetSessionKey: boolean;
+  isPersistentAccount: boolean;
   externalDeployerUrl?: string;
 };
 
 export type IPQDevnetPreparedEnvStatus = {
   rpcUrl: string;
   chainId: number;
+  hardwarePath: string;
   deployerAddress: string;
+  deployerEthBalanceWei?: string;
   verifier: string;
   token: string;
+  account?: string;
+  accountNonce?: number;
   ownerAddress?: string;
   ownerEthBalanceWei?: string;
+  accountTokenBalance?: string;
+  ownerTokenBalance?: string;
 };
+
+export type IPQChainStatusSummary = {
+  chainId: number;
+  rpcUrl: string;
+  hardwarePath: string;
+  ownerAddress?: string;
+  ownerEthBalanceWei?: string;
+  deployerAddress?: string;
+  deployerEthBalanceWei?: string;
+  verifierAddress?: string;
+  verifierValid?: boolean;
+  tokenAddress?: string;
+  accountAddress?: string;
+  accountDeployed?: boolean;
+  accountOwner?: string;
+  accountVerifier?: string;
+  accountRelayer?: string;
+  accountNonce?: number;
+  accountTokenBalance?: string;
+  ownerTokenBalance?: string;
+  rpcError?: string;
+};
+
+export type IPQFeeResolution = {
+  gasLimit: ethers.BigNumber;
+  maxGasFee: ethers.BigNumber;
+  maxPriorityFee: ethers.BigNumber;
+};
+
+function normalizePositiveChainId(chainId?: number | string | null): number {
+  if (chainId === null || chainId === undefined || chainId === '') {
+    return PQ_DEMO_CHAIN_ID;
+  }
+  const numeric = Number(chainId);
+  if (!Number.isSafeInteger(numeric) || numeric <= 0) {
+    throw new OneKeyLocalError(`Invalid EVM chainId: ${String(chainId)}`);
+  }
+  return numeric;
+}
+
+function isLocalhostRpcUrl(url?: string): boolean {
+  if (!url) return false;
+  return /(?:127\.0\.0\.1|localhost)/i.test(url);
+}
+
+function parseOptionalBigNumber(
+  value?: string | number | null,
+): ethers.BigNumber | undefined {
+  if (value === undefined || value === null || value === '') {
+    return undefined;
+  }
+  const bn = ethers.BigNumber.from(value);
+  return bn.gt(0) ? bn : undefined;
+}
+
+const MAX_SAFE_INTEGER_BN = ethers.BigNumber.from(
+  String(Number.MAX_SAFE_INTEGER),
+);
+
+function toSDKUintParam(value: ethers.BigNumberish): number | string {
+  const bn = ethers.BigNumber.from(value);
+  if (bn.lte(MAX_SAFE_INTEGER_BN)) {
+    return bn.toNumber();
+  }
+  return bn.toString();
+}
 
 export function createPQJsonRpcProvider(rpcUrl: string) {
   return new ethers.providers.JsonRpcProvider({ url: rpcUrl });
 }
 
-export function resolvePQDemoConfig(settings?: Partial<IPQDemoSettingsAtom>) {
-  const rpcUrl = (settings?.rpcUrl ?? PQ_DEMO_SETTINGS_DEFAULT.rpcUrl).trim();
-  const deployerPrivateKey = (
-    settings?.deployerPrivateKey ?? PQ_DEMO_SETTINGS_DEFAULT.deployerPrivateKey
-  ).trim();
+export function resolveEffectiveRpcUrl({
+  chainId,
+  rpcUrlOverride,
+  customRpcUrl,
+  settings,
+}: {
+  chainId?: number | string | null;
+  rpcUrlOverride?: string;
+  customRpcUrl?: string;
+  settings?: Partial<IPQDemoSettingsAtom>;
+}): string {
+  const numericChainId = normalizePositiveChainId(chainId);
+  const chainDeployment =
+    settings?.deploymentsByChainId?.[String(numericChainId)];
+  const legacyRpc = (settings?.rpcUrl ?? '').trim();
+  const candidates = [
+    (rpcUrlOverride ?? '').trim(),
+    (chainDeployment?.rpcUrl ?? '').trim(),
+    (customRpcUrl ?? '').trim(),
+    numericChainId === PQ_DEMO_CHAIN_ID || !isLocalhostRpcUrl(legacyRpc)
+      ? legacyRpc
+      : '',
+    getDefaultPQRpcUrl(numericChainId),
+    numericChainId === PQ_DEMO_CHAIN_ID ? PQ_DEMO_DEFAULT_RPC_URL : '',
+  ];
+  return candidates.find(Boolean) ?? '';
+}
+
+export function resolvePQDemoConfig(
+  settings?: Partial<IPQDemoSettingsAtom>,
+  options?: {
+    chainId?: number | string | null;
+    rpcUrl?: string;
+    customRpcUrl?: string;
+    verifierAddress?: string;
+    tokenAddress?: string;
+    accountAddress?: string;
+  },
+) {
+  const chainId = normalizePositiveChainId(options?.chainId);
+  const chainDep = settings?.deploymentsByChainId?.[String(chainId)];
+  const useLegacyTopLevel = chainId === PQ_DEMO_CHAIN_ID;
+
+  const rpcUrl = resolveEffectiveRpcUrl({
+    chainId,
+    rpcUrlOverride: options?.rpcUrl,
+    customRpcUrl: options?.customRpcUrl,
+    settings,
+  });
+
+  const rawKey = (settings?.deployerPrivateKey ?? '').trim();
+  const deployerPrivateKey =
+    rawKey ||
+    (chainId === PQ_DEMO_CHAIN_ID ? PQ_DEMO_DEFAULT_DEPLOYER_PRIVATE_KEY : '');
+
   return {
-    rpcUrl: rpcUrl || PQ_DEMO_DEFAULT_RPC_URL,
-    deployerPrivateKey:
-      deployerPrivateKey || PQ_DEMO_DEFAULT_DEPLOYER_PRIVATE_KEY,
-    verifierOverride: (settings?.verifierAddress ?? '').trim(),
-    tokenOverride: (settings?.tokenAddress ?? '').trim(),
-    accountOverride: (settings?.accountAddress ?? '').trim(),
+    chainId,
+    rpcUrl,
+    deployerPrivateKey,
+    verifierOverride: (
+      options?.verifierAddress ??
+      chainDep?.verifierAddress ??
+      (useLegacyTopLevel ? settings?.verifierAddress : '') ??
+      ''
+    ).trim(),
+    tokenOverride: (
+      options?.tokenAddress ??
+      chainDep?.tokenAddress ??
+      (useLegacyTopLevel ? settings?.tokenAddress : '') ??
+      ''
+    ).trim(),
+    accountOverride: (
+      options?.accountAddress ??
+      chainDep?.accountAddress ??
+      (useLegacyTopLevel ? settings?.accountAddress : '') ??
+      ''
+    ).trim(),
     externalDeployerUrl: (settings?.externalDeployerUrl ?? '')
       .trim()
       .replace(/\/+$/, ''),
+  };
+}
+
+export function generateRandomPQRelayerWallet(): {
+  address: string;
+  privateKey: string;
+} {
+  const wallet = ethers.Wallet.createRandom();
+  return {
+    address: wallet.address,
+    privateKey: wallet.privateKey,
   };
 }
 
@@ -132,7 +290,15 @@ export function assertPQDistinctNonZeroAddresses(
   return { owner: normOwner, account: normAccount, token: normToken };
 }
 
-export async function assertDevnet31337Provider(rpcUrl: string) {
+export async function assertPQEvmProvider(
+  rpcUrl: string,
+  expectedChainId: number = PQ_DEMO_CHAIN_ID,
+) {
+  if (!rpcUrl) {
+    throw new OneKeyLocalError(
+      `No RPC URL configured for chainId ${expectedChainId}. Add a Custom RPC or set an RPC URL in PQ Demo settings.`,
+    );
+  }
   const provider = createPQJsonRpcProvider(rpcUrl);
   let network: ethers.providers.Network;
   try {
@@ -140,15 +306,19 @@ export async function assertDevnet31337Provider(rpcUrl: string) {
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     throw new OneKeyLocalError(
-      `Failed to connect to local Devnet 31337 RPC (${rpcUrl}): ${msg}`,
+      `Failed to connect to EVM RPC (${rpcUrl}) for chainId ${expectedChainId}: ${msg}`,
     );
   }
-  if (network.chainId !== PQ_DEMO_CHAIN_ID) {
+  if (network.chainId !== expectedChainId) {
     throw new OneKeyLocalError(
-      `Devnet RPC ${rpcUrl} returned chainId ${network.chainId}, expected ${PQ_DEMO_CHAIN_ID}`,
+      `RPC ${rpcUrl} returned chainId ${network.chainId}, expected ${expectedChainId}`,
     );
   }
   return provider;
+}
+
+export async function assertDevnet31337Provider(rpcUrl: string) {
+  return assertPQEvmProvider(rpcUrl, PQ_DEMO_CHAIN_ID);
 }
 
 async function verifyLeanSphincsAt(
@@ -168,11 +338,13 @@ async function verifyLeanSphincsAt(
 async function ensureLeanSphincsVerifier({
   provider,
   deployer,
+  chainId,
   rpcUrl,
   verifierOverride,
 }: {
   provider: ethers.providers.JsonRpcProvider;
   deployer: ethers.Wallet;
+  chainId: number;
   rpcUrl: string;
   verifierOverride?: string;
 }): Promise<string> {
@@ -187,7 +359,8 @@ async function ensureLeanSphincsVerifier({
     return normalized;
   }
 
-  const cached = cachedVerifiersByRpc.get(rpcUrl);
+  const cacheKey = `${chainId}:${rpcUrl}`;
+  const cached = cachedVerifiersByChainRpc.get(cacheKey);
   if (cached && (await verifyLeanSphincsAt(provider, cached))) {
     return cached;
   }
@@ -206,7 +379,7 @@ async function ensureLeanSphincsVerifier({
       `Deployed LeanSphincs at ${deployed} did not match expected runtime codehash`,
     );
   }
-  cachedVerifiersByRpc.set(rpcUrl, deployed);
+  cachedVerifiersByChainRpc.set(cacheKey, deployed);
   return deployed;
 }
 
@@ -214,13 +387,21 @@ async function ensureOwnerGasBalance({
   provider,
   deployer,
   owner,
+  chainId,
+  requiredWei,
 }: {
   provider: ethers.providers.JsonRpcProvider;
-  deployer: ethers.Wallet;
+  deployer?: ethers.Wallet;
   owner: string;
-}) {
+  chainId: number;
+  requiredWei?: ethers.BigNumber;
+}): Promise<ethers.BigNumber> {
   const balance = await provider.getBalance(owner);
-  if (balance.gte(MIN_OWNER_ETH_BALANCE)) {
+  const minimum = requiredWei ?? MIN_OWNER_ETH_BALANCE;
+  if (balance.gte(minimum)) {
+    return balance;
+  }
+  if (chainId !== PQ_DEMO_CHAIN_ID || !deployer) {
     return balance;
   }
   const deployerBalance = await deployer.getBalance();
@@ -237,20 +418,194 @@ async function ensureOwnerGasBalance({
   return provider.getBalance(owner);
 }
 
-export async function prepareDevnetEnvironment({
+async function isMockUsdcContract(
+  provider: ethers.providers.JsonRpcProvider,
+  tokenAddress: string,
+): Promise<boolean> {
+  try {
+    const token = new ethers.Contract(
+      tokenAddress,
+      PQ_DEMO_MOCK_USDC_ABI,
+      provider,
+    ) as IPQMockUsdcContract;
+    const [symbol, name] = await Promise.all([
+      token.symbol?.() ?? Promise.resolve(''),
+      token.name?.() ?? Promise.resolve(''),
+    ]);
+    return symbol === 'mUSDC' && name === 'MockUSD Coin';
+  } catch {
+    return false;
+  }
+}
+
+export async function getPQChainStatusSummary({
   settings,
+  chainId,
+  rpcUrl,
+  customRpcUrl,
   ownerAddress,
+  accountPath,
+  tokenAddress,
 }: {
   settings?: Partial<IPQDemoSettingsAtom>;
+  chainId?: number | string | null;
+  rpcUrl?: string;
+  customRpcUrl?: string;
   ownerAddress?: string;
+  accountPath?: string;
+  tokenAddress?: string;
+}): Promise<IPQChainStatusSummary> {
+  const config = resolvePQDemoConfig(settings, {
+    chainId,
+    rpcUrl,
+    customRpcUrl,
+    tokenAddress,
+  });
+  const hardwarePath = resolvePQHardwarePath(config.chainId, accountPath);
+  const normOwner = ownerAddress
+    ? assertPQAddress(ownerAddress, 'ownerAddress')
+    : undefined;
+
+  let deployerAddress: string | undefined;
+  if (config.deployerPrivateKey) {
+    try {
+      deployerAddress = new ethers.Wallet(config.deployerPrivateKey).address;
+    } catch {
+      deployerAddress = undefined;
+    }
+  }
+
+  const summary: IPQChainStatusSummary = {
+    chainId: config.chainId,
+    rpcUrl: config.rpcUrl,
+    hardwarePath,
+    ownerAddress: normOwner,
+    deployerAddress,
+    verifierAddress: config.verifierOverride || undefined,
+    tokenAddress: config.tokenOverride || undefined,
+    accountAddress: config.accountOverride || undefined,
+  };
+
+  if (!config.rpcUrl) {
+    summary.rpcError = `No RPC URL resolved for chainId ${config.chainId}`;
+    return summary;
+  }
+
+  try {
+    const provider = await assertPQEvmProvider(config.rpcUrl, config.chainId);
+
+    const [ownerEth, deployerEth] = await Promise.all([
+      normOwner ? provider.getBalance(normOwner) : Promise.resolve(undefined),
+      deployerAddress
+        ? provider.getBalance(deployerAddress)
+        : Promise.resolve(undefined),
+    ]);
+    summary.ownerEthBalanceWei = ownerEth?.toString();
+    summary.deployerEthBalanceWei = deployerEth?.toString();
+
+    if (config.verifierOverride) {
+      summary.verifierValid = await verifyLeanSphincsAt(
+        provider,
+        config.verifierOverride,
+      );
+    }
+
+    if (config.accountOverride) {
+      const accountCode = await provider.getCode(config.accountOverride);
+      summary.accountDeployed = Boolean(accountCode && accountCode !== '0x');
+      if (summary.accountDeployed) {
+        const leanAccount = new ethers.Contract(
+          config.accountOverride,
+          PQ_DEMO_LEAN_ACCOUNT_ABI,
+          provider,
+        ) as IPQLeanAccountContract;
+        const [accOwner, accVerifier, accNonce, accRelayer] = await Promise.all(
+          [
+            leanAccount.owner(),
+            leanAccount.verifier(),
+            leanAccount.nonce(),
+            leanAccount.relayer?.().catch(() => ''),
+          ],
+        );
+        summary.accountOwner = accOwner;
+        summary.accountVerifier = accVerifier;
+        summary.accountRelayer = accRelayer || undefined;
+        summary.accountNonce = accNonce.toNumber();
+      }
+    }
+
+    if (config.tokenOverride) {
+      const tokenCode = await provider.getCode(config.tokenOverride);
+      if (tokenCode && tokenCode !== '0x') {
+        const erc20 = new ethers.Contract(
+          config.tokenOverride,
+          PQ_DEMO_MOCK_USDC_ABI,
+          provider,
+        ) as IPQMockUsdcContract;
+        const [accBal, ownBal] = await Promise.all([
+          config.accountOverride
+            ? erc20.balanceOf(config.accountOverride)
+            : Promise.resolve(undefined),
+          normOwner ? erc20.balanceOf(normOwner) : Promise.resolve(undefined),
+        ]);
+        summary.accountTokenBalance = accBal?.toString();
+        summary.ownerTokenBalance = ownBal?.toString();
+      }
+    }
+  } catch (error) {
+    summary.rpcError = error instanceof Error ? error.message : String(error);
+  }
+
+  return summary;
+}
+
+export async function prepareDevnetEnvironment({
+  settings,
+  chainId,
+  rpcUrl,
+  customRpcUrl,
+  ownerAddress,
+  accountPath,
+  tokenAddress,
+  deployAccount,
+  forceNewAccount = false,
+}: {
+  settings?: Partial<IPQDemoSettingsAtom>;
+  chainId?: number | string | null;
+  rpcUrl?: string;
+  customRpcUrl?: string;
+  ownerAddress?: string;
+  accountPath?: string;
+  tokenAddress?: string;
+  deployAccount?: boolean;
+  forceNewAccount?: boolean;
 }): Promise<IPQDevnetPreparedEnvStatus> {
-  const config = resolvePQDemoConfig(settings);
-  const provider = await assertDevnet31337Provider(config.rpcUrl);
+  const config = resolvePQDemoConfig(settings, {
+    chainId,
+    rpcUrl,
+    customRpcUrl,
+    tokenAddress,
+  });
+  if (!config.deployerPrivateKey) {
+    throw new OneKeyLocalError(
+      'No Local Relayer private key configured. Generate or paste a test Relayer key in Settings -> Pro 2 PQ Dual-Sign Demo.',
+    );
+  }
+
+  const provider = await assertPQEvmProvider(config.rpcUrl, config.chainId);
   const deployer = new ethers.Wallet(config.deployerPrivateKey, provider);
+  const hardwarePath = resolvePQHardwarePath(config.chainId, accountPath);
+  const deployerBalance = await deployer.getBalance();
+  if (deployerBalance.isZero()) {
+    throw new OneKeyLocalError(
+      `Local Relayer ${deployer.address} has 0 native gas balance on chainId ${config.chainId}. Fund it with test ETH first.`,
+    );
+  }
 
   const verifier = await ensureLeanSphincsVerifier({
     provider,
     deployer,
+    chainId: config.chainId,
     rpcUrl: config.rpcUrl,
     verifierOverride: config.verifierOverride,
   });
@@ -258,11 +613,12 @@ export async function prepareDevnetEnvironment({
   let token = config.tokenOverride
     ? assertPQAddress(config.tokenOverride, 'tokenAddress')
     : '';
+  let deployedNewToken = false;
   if (token) {
     const tokenCode = await provider.getCode(token);
     if (!tokenCode || tokenCode === '0x') {
       throw new OneKeyLocalError(
-        `Configured mUSDC token ${token} has no contract code on devnet 31337`,
+        `Configured ERC-20 token ${token} has no contract code on chainId ${config.chainId}`,
       );
     }
   } else {
@@ -271,43 +627,176 @@ export async function prepareDevnetEnvironment({
       PQ_DEMO_MOCK_USDC_BYTECODE,
       deployer,
     );
-    const contract = await factory.deploy();
+    const contract = await factory.deploy({ gasLimit: 1_500_000 });
     await contract.deployed();
     token = ethers.utils.getAddress(contract.address);
+    deployedNewToken = true;
   }
 
+  const normalizedOwner = ownerAddress
+    ? assertPQAddress(ownerAddress, 'ownerAddress')
+    : undefined;
   let ownerBalanceWei: string | undefined;
-  if (ownerAddress) {
-    const normalizedOwner = assertPQAddress(ownerAddress, 'ownerAddress');
+  if (normalizedOwner) {
     const bal = await ensureOwnerGasBalance({
       provider,
       deployer,
       owner: normalizedOwner,
+      chainId: config.chainId,
     });
     ownerBalanceWei = bal.toString();
   }
 
+  const shouldDeployPersistentAccount =
+    Boolean(normalizedOwner) &&
+    (deployAccount ?? config.chainId !== PQ_DEMO_CHAIN_ID);
+
+  let account = config.accountOverride
+    ? assertPQAddress(config.accountOverride, 'accountAddress')
+    : '';
+  let accountNonce: number | undefined;
+
+  if (shouldDeployPersistentAccount && normalizedOwner) {
+    let reuseExisting = false;
+    if (account && !forceNewAccount) {
+      const code = await provider.getCode(account);
+      if (code && code !== '0x') {
+        const contract = new ethers.Contract(
+          account,
+          PQ_DEMO_LEAN_ACCOUNT_ABI,
+          provider,
+        ) as IPQLeanAccountContract;
+        const [accOwner, accVerifier, accRelayer, accNonce] = await Promise.all(
+          [
+            contract.owner(),
+            contract.verifier(),
+            contract.relayer?.().catch(() => ''),
+            contract.nonce(),
+          ],
+        );
+        if (
+          accOwner.toLowerCase() === normalizedOwner.toLowerCase() &&
+          accVerifier.toLowerCase() === verifier.toLowerCase() &&
+          Boolean(accRelayer) &&
+          (accRelayer || '').toLowerCase() === deployer.address.toLowerCase()
+        ) {
+          reuseExisting = true;
+          accountNonce = accNonce.toNumber();
+        }
+      }
+    }
+
+    if (!reuseExisting) {
+      const accountFactory = new ethers.ContractFactory(
+        PQ_DEMO_LEAN_ACCOUNT_ABI,
+        PQ_DEMO_LEAN_ACCOUNT_BYTECODE,
+        deployer,
+      );
+      const deployedAccount = await accountFactory.deploy(
+        normalizedOwner,
+        verifier,
+        deployer.address,
+        '0x',
+        { gasLimit: 2_000_000 },
+      );
+      await deployedAccount.deployed();
+      account = ethers.utils.getAddress(deployedAccount.address);
+      accountNonce = 0;
+    }
+
+    const canMint =
+      deployedNewToken || (await isMockUsdcContract(provider, token));
+    if (canMint) {
+      const usdc = new ethers.Contract(
+        token,
+        PQ_DEMO_MOCK_USDC_ABI,
+        deployer,
+      ) as IPQMockUsdcContract;
+      const [accBal, ownerBal] = await Promise.all([
+        usdc.balanceOf(account),
+        usdc.balanceOf(normalizedOwner),
+      ]);
+      if (accBal.lt(DEFAULT_MINT_MUSDC_AMOUNT)) {
+        const tx = await usdc.mint(account, DEFAULT_MINT_MUSDC_AMOUNT, {
+          gasLimit: 200_000,
+        });
+        await tx.wait(1);
+      }
+      if (ownerBal.lt(DEFAULT_MINT_MUSDC_AMOUNT)) {
+        const tx = await usdc.mint(normalizedOwner, DEFAULT_MINT_MUSDC_AMOUNT, {
+          gasLimit: 200_000,
+        });
+        await tx.wait(1);
+      }
+    }
+  }
+
+  let accountTokenBalance: string | undefined;
+  let ownerTokenBalance: string | undefined;
+  if (token) {
+    const erc20 = new ethers.Contract(
+      token,
+      PQ_DEMO_MOCK_USDC_ABI,
+      provider,
+    ) as IPQMockUsdcContract;
+    const [accBal, ownBal] = await Promise.all([
+      account ? erc20.balanceOf(account) : Promise.resolve(undefined),
+      normalizedOwner
+        ? erc20.balanceOf(normalizedOwner)
+        : Promise.resolve(undefined),
+    ]);
+    accountTokenBalance = accBal?.toString();
+    ownerTokenBalance = ownBal?.toString();
+  }
+
+  const finalDeployerBalance = await provider.getBalance(deployer.address);
   return {
     rpcUrl: config.rpcUrl,
-    chainId: PQ_DEMO_CHAIN_ID,
+    chainId: config.chainId,
+    hardwarePath,
     deployerAddress: deployer.address,
+    deployerEthBalanceWei: finalDeployerBalance.toString(),
     verifier,
     token,
-    ownerAddress,
+    account: account || undefined,
+    accountNonce,
+    ownerAddress: normalizedOwner,
     ownerEthBalanceWei: ownerBalanceWei,
+    accountTokenBalance,
+    ownerTokenBalance,
   };
 }
 
 export async function preparePQDeploymentPlan({
   settings,
   owner,
+  chainId,
+  rpcUrl,
+  customRpcUrl,
+  accountPath,
+  tokenAddress,
+  requiredMaxTxFee,
+  requiredAmount = PQ_DEMO_AMOUNT,
 }: {
   settings?: Partial<IPQDemoSettingsAtom>;
   owner: string;
+  chainId?: number | string | null;
+  rpcUrl?: string;
+  customRpcUrl?: string;
+  accountPath?: string;
+  tokenAddress?: string;
+  requiredMaxTxFee?: ethers.BigNumber;
+  requiredAmount?: ethers.BigNumberish;
 }): Promise<IPQDevnetPreparedPlan> {
-  const config = resolvePQDemoConfig(settings);
+  const config = resolvePQDemoConfig(settings, {
+    chainId,
+    rpcUrl,
+    customRpcUrl,
+    tokenAddress,
+  });
   const normOwner = assertPQAddress(owner, 'owner');
-  const provider = await assertDevnet31337Provider(config.rpcUrl);
+  const provider = await assertPQEvmProvider(config.rpcUrl, config.chainId);
+  const path = resolvePQHardwarePath(config.chainId, accountPath);
 
   if (config.externalDeployerUrl) {
     let account = config.accountOverride;
@@ -321,8 +810,9 @@ export async function preparePQDeploymentPlan({
         verifier?: string;
       }>(`${config.externalDeployerUrl}/prepare`, {
         owner: normOwner,
-        chainId: PQ_DEMO_CHAIN_ID,
+        chainId: config.chainId,
         rpcUrl: config.rpcUrl,
+        path,
       });
       account = account || resp.data?.account || '';
       token = token || resp.data?.token || '';
@@ -330,30 +820,65 @@ export async function preparePQDeploymentPlan({
     }
 
     const checked = assertPQDistinctNonZeroAddresses(normOwner, account, token);
+    let accountNonce = PQ_DEMO_ACCOUNT_NONCE;
+    let isPersistentAccount = false;
+    const code = await provider.getCode(checked.account).catch(() => '0x');
+    if (code && code !== '0x') {
+      const leanAccount = new ethers.Contract(
+        checked.account,
+        PQ_DEMO_LEAN_ACCOUNT_ABI,
+        provider,
+      ) as IPQLeanAccountContract;
+      accountNonce = (await leanAccount.nonce()).toNumber();
+      isPersistentAccount = true;
+    }
+
     return {
+      chainId: config.chainId,
       rpcUrl: config.rpcUrl,
+      path,
       owner: checked.owner,
       verifier: verifier ? assertPQAddress(verifier, 'verifier') : '',
       token: checked.token,
       account: checked.account,
       deployerAddress: '',
       expectedBaseNonce: 0,
+      accountNonce,
       shouldDeployToken: false,
       shouldDeployAccount: false,
+      shouldSetSessionKey: false,
+      isPersistentAccount,
       externalDeployerUrl: config.externalDeployerUrl,
     };
   }
 
+  if (!config.deployerPrivateKey) {
+    throw new OneKeyLocalError(
+      'No Local Relayer private key configured. Generate or paste a funded test Relayer key in Settings -> Pro 2 PQ Dual-Sign Demo.',
+    );
+  }
   const deployer = new ethers.Wallet(config.deployerPrivateKey, provider);
   await ensureOwnerGasBalance({
     provider,
     deployer,
     owner: normOwner,
+    chainId: config.chainId,
+    requiredWei: requiredMaxTxFee,
   });
+
+  if (requiredMaxTxFee) {
+    const ownerBalance = await provider.getBalance(normOwner);
+    if (ownerBalance.lt(requiredMaxTxFee)) {
+      throw new OneKeyLocalError(
+        `Owner EOA ${normOwner} balance (${ethers.utils.formatEther(ownerBalance)} ETH) is below required max tx fee (${ethers.utils.formatEther(requiredMaxTxFee)} ETH) on chainId ${config.chainId}`,
+      );
+    }
+  }
 
   const verifier = await ensureLeanSphincsVerifier({
     provider,
     deployer,
+    chainId: config.chainId,
     rpcUrl: config.rpcUrl,
     verifierOverride: config.verifierOverride,
   });
@@ -371,7 +896,7 @@ export async function preparePQDeploymentPlan({
     const tokenCode = await provider.getCode(token);
     if (!tokenCode || tokenCode === '0x') {
       throw new OneKeyLocalError(
-        `Configured mUSDC token ${token} is not deployed at chainId ${PQ_DEMO_CHAIN_ID}`,
+        `Configured ERC-20 token ${token} is not deployed at chainId ${config.chainId}`,
       );
     }
     shouldDeployToken = false;
@@ -382,15 +907,61 @@ export async function preparePQDeploymentPlan({
 
   let account: string;
   let shouldDeployAccount = true;
+  let shouldSetSessionKey = false;
+  let isPersistentAccount = false;
+  let accountNonce = PQ_DEMO_ACCOUNT_NONCE;
+
   if (config.accountOverride) {
     account = assertPQAddress(config.accountOverride, 'accountAddress');
     const accountCode = await provider.getCode(account);
-    if (accountCode && accountCode !== '0x') {
-      shouldDeployAccount = false;
-    } else {
+    if (!accountCode || accountCode === '0x') {
       throw new OneKeyLocalError(
-        `Configured LeanAccount override ${account} has no deployed contract code (leave blank for automatic per-session deployment)`,
+        `Configured LeanAccount override ${account} has no deployed contract code (run Prepare PQ Contracts or leave blank)`,
       );
+    }
+    const leanAccount = new ethers.Contract(
+      account,
+      PQ_DEMO_LEAN_ACCOUNT_ABI,
+      provider,
+    ) as IPQLeanAccountContract;
+    const [onchainOwner, onchainRelayer, onchainNonce] = await Promise.all([
+      leanAccount.owner(),
+      leanAccount.relayer?.().catch(() => ''),
+      leanAccount.nonce(),
+    ]);
+    if (onchainOwner.toLowerCase() !== normOwner.toLowerCase()) {
+      throw new OneKeyLocalError(
+        `Persistent LeanAccount ${account} owner (${onchainOwner}) does not match active Pro 2 address (${normOwner})`,
+      );
+    }
+    if (
+      !onchainRelayer ||
+      onchainRelayer.toLowerCase() !== deployer.address.toLowerCase()
+    ) {
+      throw new OneKeyLocalError(
+        `Persistent LeanAccount ${account} relayer (${onchainRelayer || 'none'}) does not match Local Relayer (${deployer.address}). Re-prepare contracts in Settings -> PQ Demo.`,
+      );
+    }
+    shouldDeployAccount = false;
+    shouldSetSessionKey = true;
+    isPersistentAccount = true;
+    accountNonce = onchainNonce.toNumber();
+
+    if (!shouldDeployToken) {
+      const erc20 = new ethers.Contract(
+        token,
+        PQ_DEMO_MOCK_USDC_ABI,
+        provider,
+      ) as IPQMockUsdcContract;
+      const accBalance = await erc20.balanceOf(account);
+      if (accBalance.lt(requiredAmount)) {
+        const canMint = await isMockUsdcContract(provider, token);
+        if (!canMint) {
+          throw new OneKeyLocalError(
+            `LeanAccount ${account} holds ${accBalance.toString()} token units, below transfer amount ${ethers.BigNumber.from(requiredAmount).toString()}. Transfer tokens to ${account} first.`,
+          );
+        }
+      }
     }
   } else {
     account = predictCreateAddress(deployer.address, nextNonce);
@@ -398,15 +969,20 @@ export async function preparePQDeploymentPlan({
 
   const checked = assertPQDistinctNonZeroAddresses(normOwner, account, token);
   return {
+    chainId: config.chainId,
     rpcUrl: config.rpcUrl,
+    path,
     owner: checked.owner,
     verifier,
     token: checked.token,
     account: checked.account,
     deployerAddress: deployer.address,
     expectedBaseNonce,
+    accountNonce,
     shouldDeployToken,
     shouldDeployAccount,
+    shouldSetSessionKey,
+    isPersistentAccount,
   };
 }
 
@@ -417,6 +993,9 @@ export async function verifyOnChainPQDeployment({
   account,
   token,
   expectedPublicKey,
+  expectedAccountNonce = PQ_DEMO_ACCOUNT_NONCE,
+  requiredAmount = PQ_DEMO_AMOUNT,
+  requiredMaxTxFee,
 }: {
   provider: ethers.providers.JsonRpcProvider;
   owner: string;
@@ -424,6 +1003,9 @@ export async function verifyOnChainPQDeployment({
   account: string;
   token: string;
   expectedPublicKey: string;
+  expectedAccountNonce?: number;
+  requiredAmount?: ethers.BigNumberish;
+  requiredMaxTxFee?: ethers.BigNumber;
 }): Promise<number> {
   const normPk = assertPQFixedHexBytes(
     expectedPublicKey,
@@ -436,7 +1018,7 @@ export async function verifyOnChainPQDeployment({
   }
   const tokenCode = await provider.getCode(token);
   if (!tokenCode || tokenCode === '0x') {
-    throw new OneKeyLocalError(`MockUSDC ${token} has no deployed code`);
+    throw new OneKeyLocalError(`ERC-20 token ${token} has no deployed code`);
   }
 
   const leanAccount = new ethers.Contract(
@@ -473,26 +1055,30 @@ export async function verifyOnChainPQDeployment({
       'LeanAccount publicKey does not match session key from hardware',
     );
   }
-  if (!onchainNonce.eq(PQ_DEMO_ACCOUNT_NONCE)) {
+  if (!onchainNonce.eq(expectedAccountNonce)) {
     throw new OneKeyLocalError(
-      `LeanAccount nonce must be ${PQ_DEMO_ACCOUNT_NONCE}, got ${onchainNonce.toString()}`,
+      `LeanAccount nonce must be ${expectedAccountNonce}, got ${onchainNonce.toString()}`,
     );
   }
 
-  const usdc = new ethers.Contract(
+  const erc20 = new ethers.Contract(
     token,
     PQ_DEMO_MOCK_USDC_ABI,
     provider,
   ) as IPQMockUsdcContract;
-  const tokenBalance = await usdc.balanceOf(account);
-  if (tokenBalance.lt(PQ_DEMO_AMOUNT)) {
+  const tokenBalance = await erc20.balanceOf(account);
+  const reqAmountBn = ethers.BigNumber.from(requiredAmount);
+  if (tokenBalance.lt(reqAmountBn)) {
     throw new OneKeyLocalError(
-      `LeanAccount ${account} mUSDC balance ${tokenBalance.toString()} is below ${PQ_DEMO_AMOUNT}`,
+      `LeanAccount ${account} token balance ${tokenBalance.toString()} is below ${reqAmountBn.toString()}`,
     );
   }
 
+  const minOwnerWei =
+    requiredMaxTxFee ??
+    ethers.BigNumber.from(PQ_DEMO_GAS_LIMIT).mul(PQ_DEMO_MAX_FEE_PER_GAS);
   const ownerBalance = await provider.getBalance(owner);
-  if (ownerBalance.lt(REQUIRED_MAX_TX_FEE)) {
+  if (ownerBalance.lt(minOwnerWei)) {
     throw new OneKeyLocalError(
       `Owner EOA ${owner} ETH balance is below required max fee`,
     );
@@ -506,19 +1092,29 @@ export async function deployAndVerifyPQContracts({
   settings,
   sessionId,
   publicKey,
+  requiredAmount = PQ_DEMO_AMOUNT,
+  requiredMaxTxFee,
 }: {
   plan: IPQDevnetPreparedPlan;
   settings?: Partial<IPQDemoSettingsAtom>;
   sessionId: string;
   publicKey: string;
+  requiredAmount?: ethers.BigNumberish;
+  requiredMaxTxFee?: ethers.BigNumber;
 }): Promise<{ eoaNonce: number }> {
   const normPk = assertPQFixedHexBytes(
     publicKey,
     PQ_DEMO_PUBLIC_KEY_BYTES,
     'publicKey',
   );
-  const config = resolvePQDemoConfig(settings);
-  const provider = await assertDevnet31337Provider(plan.rpcUrl);
+  const config = resolvePQDemoConfig(settings, {
+    chainId: plan.chainId,
+    rpcUrl: plan.rpcUrl,
+    verifierAddress: plan.verifier,
+    tokenAddress: plan.token,
+    accountAddress: plan.account,
+  });
+  const provider = await assertPQEvmProvider(plan.rpcUrl, plan.chainId);
 
   if (plan.externalDeployerUrl) {
     await axios.post(`${plan.externalDeployerUrl}/deploy`, {
@@ -528,8 +1124,10 @@ export async function deployAndVerifyPQContracts({
       token: plan.token,
       verifier: plan.verifier || undefined,
       sessionId,
-      chainId: PQ_DEMO_CHAIN_ID,
+      chainId: plan.chainId,
       rpcUrl: plan.rpcUrl,
+      accountNonce: plan.accountNonce,
+      mode: plan.isPersistentAccount ? 'setSessionKey' : 'deploy',
     });
     const eoaNonce = await verifyOnChainPQDeployment({
       provider,
@@ -538,6 +1136,9 @@ export async function deployAndVerifyPQContracts({
       account: plan.account,
       token: plan.token,
       expectedPublicKey: normPk,
+      expectedAccountNonce: plan.accountNonce,
+      requiredAmount,
+      requiredMaxTxFee,
     });
     return { eoaNonce };
   }
@@ -549,7 +1150,7 @@ export async function deployAndVerifyPQContracts({
   );
   if (nextNonce !== plan.expectedBaseNonce) {
     throw new OneKeyLocalError(
-      `Devnet deployer nonce changed between CreateSession and deploy (${plan.expectedBaseNonce} -> ${nextNonce}); aborting before signing`,
+      `Relayer nonce changed between CreateSession and prepare (${plan.expectedBaseNonce} -> ${nextNonce}); aborting before signing`,
     );
   }
 
@@ -581,8 +1182,9 @@ export async function deployAndVerifyPQContracts({
     const account = await accountFactory.deploy(
       plan.owner,
       plan.verifier,
+      deployer.address,
       normPk,
-      { nonce: nextNonce, gasLimit: 2_500_000 },
+      { nonce: nextNonce, gasLimit: 2_000_000 },
     );
     await account.deployed();
     nextNonce += 1;
@@ -591,16 +1193,40 @@ export async function deployAndVerifyPQContracts({
         `LeanAccount deployed at ${account.address}, expected predicted ${plan.account}`,
       );
     }
+  } else if (plan.shouldSetSessionKey) {
+    const leanAccount = new ethers.Contract(
+      plan.account,
+      PQ_DEMO_LEAN_ACCOUNT_ABI,
+      deployer,
+    ) as IPQLeanAccountContract;
+    const setKeyTx = await leanAccount.setSessionPublicKey(normPk, {
+      nonce: nextNonce,
+      gasLimit: 200_000,
+    });
+    await setKeyTx.wait(1);
+    nextNonce += 1;
   }
 
-  const usdc = new ethers.Contract(
+  const erc20 = new ethers.Contract(
     plan.token,
     PQ_DEMO_MOCK_USDC_ABI,
     deployer,
   ) as IPQMockUsdcContract;
-  const currentBalance = await usdc.balanceOf(plan.account);
-  if (currentBalance.lt(PQ_DEMO_AMOUNT)) {
-    const mintTx = await usdc.mint(plan.account, DEFAULT_MINT_MUSDC_AMOUNT, {
+  const reqAmountBn = ethers.BigNumber.from(requiredAmount);
+  const currentBalance = await erc20.balanceOf(plan.account);
+  if (currentBalance.lt(reqAmountBn)) {
+    const canMint =
+      plan.shouldDeployToken ||
+      (await isMockUsdcContract(provider, plan.token));
+    if (!canMint) {
+      throw new OneKeyLocalError(
+        `LeanAccount ${plan.account} token balance ${currentBalance.toString()} is below ${reqAmountBn.toString()}`,
+      );
+    }
+    const mintTarget = reqAmountBn.gt(DEFAULT_MINT_MUSDC_AMOUNT)
+      ? reqAmountBn
+      : ethers.BigNumber.from(DEFAULT_MINT_MUSDC_AMOUNT);
+    const mintTx = await erc20.mint(plan.account, mintTarget, {
       nonce: nextNonce,
       gasLimit: 200_000,
     });
@@ -614,23 +1240,96 @@ export async function deployAndVerifyPQContracts({
     account: plan.account,
     token: plan.token,
     expectedPublicKey: normPk,
+    expectedAccountNonce: plan.accountNonce,
+    requiredAmount,
+    requiredMaxTxFee,
   });
 
   return { eoaNonce };
 }
 
+export async function resolveLivePQFees({
+  rpcUrl,
+  chainId,
+  encodedTx,
+}: {
+  rpcUrl: string;
+  chainId: number;
+  encodedTx?: Partial<IEncodedTxEvm>;
+}): Promise<IPQFeeResolution> {
+  const requestedGas = parseOptionalBigNumber(encodedTx?.gasLimit);
+  const gasLimit =
+    requestedGas && requestedGas.gte(PQ_DEMO_MIN_GAS_LIMIT)
+      ? requestedGas
+      : ethers.BigNumber.from(PQ_DEMO_GAS_LIMIT);
+
+  const encodedMaxFee =
+    parseOptionalBigNumber(encodedTx?.maxFeePerGas) ??
+    parseOptionalBigNumber(encodedTx?.gasPrice);
+  const encodedPriority = parseOptionalBigNumber(
+    encodedTx?.maxPriorityFeePerGas,
+  );
+
+  if (encodedMaxFee && encodedPriority && encodedMaxFee.gte(encodedPriority)) {
+    return {
+      gasLimit,
+      maxGasFee: encodedMaxFee,
+      maxPriorityFee: encodedPriority,
+    };
+  }
+
+  if (chainId === PQ_DEMO_CHAIN_ID && !encodedMaxFee) {
+    return {
+      gasLimit,
+      maxGasFee: ethers.BigNumber.from(PQ_DEMO_MAX_FEE_PER_GAS),
+      maxPriorityFee: ethers.BigNumber.from(PQ_DEMO_MAX_PRIORITY_FEE_PER_GAS),
+    };
+  }
+
+  const provider = await assertPQEvmProvider(rpcUrl, chainId);
+  const feeData = await provider.getFeeData();
+  const priority =
+    encodedPriority ??
+    (feeData.maxPriorityFeePerGas && feeData.maxPriorityFeePerGas.gt(0)
+      ? feeData.maxPriorityFeePerGas
+      : ethers.utils.parseUnits('1', 'gwei'));
+  let maxFee =
+    encodedMaxFee ??
+    (feeData.maxFeePerGas && feeData.maxFeePerGas.gt(0)
+      ? feeData.maxFeePerGas
+      : undefined) ??
+    (feeData.lastBaseFeePerGas && feeData.lastBaseFeePerGas.gt(0)
+      ? feeData.lastBaseFeePerGas.mul(2).add(priority)
+      : undefined) ??
+    (feeData.gasPrice && feeData.gasPrice.gt(0)
+      ? feeData.gasPrice.mul(2)
+      : ethers.BigNumber.from(PQ_DEMO_MAX_FEE_PER_GAS));
+
+  if (maxFee.lt(priority)) {
+    maxFee = priority.mul(2);
+  }
+
+  return {
+    gasLimit,
+    maxGasFee: maxFee,
+    maxPriorityFee: priority,
+  };
+}
+
 export async function simulatePQExecuteCall({
   rpcUrl,
+  chainId = PQ_DEMO_CHAIN_ID,
   owner,
   account,
   executeData,
 }: {
   rpcUrl: string;
+  chainId?: number;
   owner: string;
   account: string;
   executeData: string;
 }): Promise<void> {
-  const provider = await assertDevnet31337Provider(rpcUrl);
+  const provider = await assertPQEvmProvider(rpcUrl, chainId);
   try {
     await provider.call({
       from: owner,
@@ -641,7 +1340,7 @@ export async function simulatePQExecuteCall({
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     throw new OneKeyLocalError(
-      `PQ transfer pre-broadcast simulation failed on devnet: ${msg}`,
+      `PQ transfer pre-broadcast simulation failed on chainId ${chainId}: ${msg}`,
     );
   }
 }
@@ -651,6 +1350,13 @@ export async function executeEvmPQDualSignTransaction({
   connectId,
   deviceId,
   expectedOwnerAddress,
+  accountPath = PQ_DEMO_PATH,
+  chainId = PQ_DEMO_CHAIN_ID,
+  rpcUrl,
+  customRpcUrl,
+  tokenAddress,
+  recipientAddress,
+  amount = PQ_DEMO_AMOUNT,
   encodedTx,
   settings,
   deviceCommonParams,
@@ -659,16 +1365,45 @@ export async function executeEvmPQDualSignTransaction({
   connectId: string;
   deviceId: string;
   expectedOwnerAddress: string;
+  accountPath?: string;
+  chainId?: number | string;
+  rpcUrl?: string;
+  customRpcUrl?: string;
+  tokenAddress?: string;
+  recipientAddress?: string;
+  amount?: ethers.BigNumberish;
   encodedTx: IEncodedTxEvm;
   settings?: Partial<IPQDemoSettingsAtom>;
   deviceCommonParams?: CommonParams;
 }): Promise<ISignedTxPro> {
+  const effectiveChainId = normalizePositiveChainId(chainId);
   const expectedOwner = assertPQAddress(expectedOwnerAddress, 'owner');
+  const effectiveRecipient = recipientAddress
+    ? assertPQAddress(recipientAddress, 'recipient', { nonZero: false })
+    : expectedOwner;
+  const effectiveAmount = ethers.BigNumber.from(amount);
+  const hardwarePath = resolvePQHardwarePath(effectiveChainId, accountPath);
+
+  const resolvedConfig = resolvePQDemoConfig(settings, {
+    chainId: effectiveChainId,
+    rpcUrl,
+    customRpcUrl,
+    tokenAddress,
+  });
+
+  if (
+    !resolvedConfig.deployerPrivateKey &&
+    !resolvedConfig.externalDeployerUrl
+  ) {
+    throw new OneKeyLocalError(
+      'No Local Relayer private key configured. Generate or paste a funded test Relayer key in Settings -> Pro 2 PQ Dual-Sign Demo.',
+    );
+  }
 
   const derivedAddressResult = await convertDeviceResponse(async () =>
     sdk.evmGetAddress(connectId, deviceId, {
-      path: PQ_DEMO_PATH,
-      chainId: PQ_DEMO_CHAIN_ID,
+      path: hardwarePath,
+      chainId: effectiveChainId,
       showOnOneKey: false,
       ...deviceCommonParams,
     }),
@@ -679,20 +1414,34 @@ export async function executeEvmPQDualSignTransaction({
   );
   if (hardwareOwner.toLowerCase() !== expectedOwner.toLowerCase()) {
     throw new OneKeyLocalError(
-      `Hardware account #0 address (${hardwareOwner}) does not match active account (${expectedOwner})`,
+      `Hardware address (${hardwareOwner}) at ${hardwarePath} does not match active account (${expectedOwner})`,
     );
   }
+
+  const fees = await resolveLivePQFees({
+    rpcUrl: resolvedConfig.rpcUrl,
+    chainId: effectiveChainId,
+    encodedTx,
+  });
+  const requiredMaxTxFee = fees.gasLimit.mul(fees.maxGasFee);
 
   const plan = await preparePQDeploymentPlan({
     settings,
     owner: hardwareOwner,
+    chainId: effectiveChainId,
+    rpcUrl: resolvedConfig.rpcUrl,
+    customRpcUrl,
+    accountPath: hardwarePath,
+    tokenAddress: tokenAddress || undefined,
+    requiredMaxTxFee,
+    requiredAmount: effectiveAmount,
   });
 
   const session = await convertDeviceResponse(async () =>
     sdk.evmPQCreateSession(connectId, deviceId, {
-      path: PQ_DEMO_PATH,
+      path: plan.path,
       expectedAddress: hardwareOwner,
-      chainId: PQ_DEMO_CHAIN_ID,
+      chainId: plan.chainId,
       account: plan.account,
       token: plan.token,
       ...deviceCommonParams,
@@ -717,30 +1466,32 @@ export async function executeEvmPQDualSignTransaction({
       settings,
       sessionId: session.sessionId,
       publicKey: session.publicKey,
+      requiredAmount: effectiveAmount,
+      requiredMaxTxFee,
     });
 
     const signed = await convertDeviceResponse(async () =>
       sdk.evmPQSignTransfer(connectId, deviceId, {
-        path: PQ_DEMO_PATH,
+        path: plan.path,
         expectedAddress: hardwareOwner,
-        chainId: PQ_DEMO_CHAIN_ID,
+        chainId: plan.chainId,
         account: plan.account,
         token: plan.token,
         sessionId: session.sessionId,
-        recipient: hardwareOwner,
-        amount: PQ_DEMO_AMOUNT,
-        accountNonce: PQ_DEMO_ACCOUNT_NONCE,
+        recipient: effectiveRecipient,
+        amount: toSDKUintParam(effectiveAmount),
+        accountNonce: toSDKUintParam(plan.accountNonce),
         nonce: eoaNonce,
-        gasLimit: PQ_DEMO_GAS_LIMIT,
-        maxGasFee: PQ_DEMO_MAX_FEE_PER_GAS,
-        maxPriorityFee: PQ_DEMO_MAX_PRIORITY_FEE_PER_GAS,
+        gasLimit: toSDKUintParam(fees.gasLimit),
+        maxGasFee: toSDKUintParam(fees.maxGasFee),
+        maxPriorityFee: toSDKUintParam(fees.maxPriorityFee),
       }),
     );
     sessionActive = false;
 
     const transferData = computePQTokenTransferData({
-      recipient: hardwareOwner,
-      amount: PQ_DEMO_AMOUNT,
+      recipient: effectiveRecipient,
+      amount: effectiveAmount,
     });
     const executeData = computePQAccountExecuteData({
       token: plan.token,
@@ -748,9 +1499,13 @@ export async function executeEvmPQDualSignTransaction({
       pqSignature: signed.pqSignature,
     });
     const unsignedTx = buildPQUnsignedEip1559Tx({
+      chainId: plan.chainId,
       account: plan.account,
       nonce: eoaNonce,
       executeData,
+      gasLimit: fees.gasLimit,
+      maxFeePerGas: fees.maxGasFee,
+      maxPriorityFeePerGas: fees.maxPriorityFee,
     });
     const finalized = finalizePQSignedEip1559Tx({
       unsignedTx,
@@ -763,6 +1518,7 @@ export async function executeEvmPQDualSignTransaction({
 
     await simulatePQExecuteCall({
       rpcUrl: plan.rpcUrl,
+      chainId: plan.chainId,
       owner: hardwareOwner,
       account: plan.account,
       executeData,
@@ -778,9 +1534,9 @@ export async function executeEvmPQDualSignTransaction({
         value: '0',
         data: executeData,
         nonce: eoaNonce,
-        gasLimit: String(PQ_DEMO_GAS_LIMIT),
-        maxFeePerGas: String(PQ_DEMO_MAX_FEE_PER_GAS),
-        maxPriorityFeePerGas: String(PQ_DEMO_MAX_PRIORITY_FEE_PER_GAS),
+        gasLimit: fees.gasLimit.toString(),
+        maxFeePerGas: fees.maxGasFee.toString(),
+        maxPriorityFeePerGas: fees.maxPriorityFee.toString(),
       },
     };
   } catch (error) {
@@ -793,4 +1549,59 @@ export async function executeEvmPQDualSignTransaction({
     }
     throw error;
   }
+}
+
+export async function executeAndBroadcastPQERC20Transfer(params: {
+  sdk: CoreApi;
+  connectId: string;
+  deviceId: string;
+  expectedOwnerAddress: string;
+  accountPath?: string;
+  chainId?: number | string;
+  rpcUrl?: string;
+  customRpcUrl?: string;
+  tokenAddress?: string;
+  recipientAddress: string;
+  amount: ethers.BigNumberish;
+  settings?: Partial<IPQDemoSettingsAtom>;
+  deviceCommonParams?: CommonParams;
+}): Promise<{
+  txid: string;
+  rawTx: string;
+  accountAddress: string;
+  chainId: number;
+  rpcUrl: string;
+}> {
+  const effectiveChainId = normalizePositiveChainId(params.chainId);
+  const resolvedConfig = resolvePQDemoConfig(params.settings, {
+    chainId: effectiveChainId,
+    rpcUrl: params.rpcUrl,
+    customRpcUrl: params.customRpcUrl,
+    tokenAddress: params.tokenAddress,
+  });
+
+  const signed = await executeEvmPQDualSignTransaction({
+    ...params,
+    chainId: effectiveChainId,
+    rpcUrl: resolvedConfig.rpcUrl,
+    encodedTx: {
+      from: params.expectedOwnerAddress,
+      to: '',
+      value: '0',
+      data: '0x',
+    },
+  });
+
+  const provider = await assertPQEvmProvider(
+    resolvedConfig.rpcUrl,
+    effectiveChainId,
+  );
+  const txResponse = await provider.sendTransaction(signed.rawTx);
+  return {
+    txid: txResponse.hash || signed.txid,
+    rawTx: signed.rawTx,
+    accountAddress: (signed.encodedTx as IEncodedTxEvm).to,
+    chainId: effectiveChainId,
+    rpcUrl: resolvedConfig.rpcUrl,
+  };
 }

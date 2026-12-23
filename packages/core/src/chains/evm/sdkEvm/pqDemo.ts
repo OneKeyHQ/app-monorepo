@@ -11,11 +11,13 @@ import {
   PQ_DEMO_GAS_LIMIT,
   PQ_DEMO_MAX_FEE_PER_GAS,
   PQ_DEMO_MAX_PRIORITY_FEE_PER_GAS,
+  PQ_DEMO_MIN_GAS_LIMIT,
   PQ_DEMO_NETWORK_ID,
   PQ_DEMO_NETWORK_NAME,
   PQ_DEMO_PATH,
   PQ_DEMO_PUBLIC_KEY_BYTES,
   PQ_DEMO_SIGNATURE_BYTES,
+  resolvePQHardwarePath,
 } from '@onekeyhq/shared/src/config/pqDemo';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
@@ -37,11 +39,13 @@ export {
   PQ_DEMO_GAS_LIMIT,
   PQ_DEMO_MAX_FEE_PER_GAS,
   PQ_DEMO_MAX_PRIORITY_FEE_PER_GAS,
+  PQ_DEMO_MIN_GAS_LIMIT,
   PQ_DEMO_NETWORK_ID,
   PQ_DEMO_NETWORK_NAME,
   PQ_DEMO_PATH,
   PQ_DEMO_PUBLIC_KEY_BYTES,
   PQ_DEMO_SIGNATURE_BYTES,
+  resolvePQHardwarePath,
 };
 
 const erc20Interface = new ethers.utils.Interface(PQ_DEMO_MOCK_USDC_ABI);
@@ -57,14 +61,15 @@ const EXECUTE_TYPEHASH = ethers.utils.id(
 );
 
 export function isPQDemoEligiblePath(path?: string): boolean {
-  if (!path) return false;
+  if (!path) return true;
   const normalized = path.trim().replace(/h/gi, "'");
-  return normalized === PQ_DEMO_PATH;
+  return /^m(?:\/\d+'?){1,5}$/i.test(normalized);
 }
 
 export function isPQDemoChainId(chainId?: number | string | null): boolean {
-  if (chainId === null || chainId === undefined) return false;
-  return Number(chainId) === PQ_DEMO_CHAIN_ID;
+  if (chainId === null || chainId === undefined || chainId === '') return false;
+  const numeric = Number(chainId);
+  return Number.isSafeInteger(numeric) && numeric > 0;
 }
 
 export function assertPQAddress(
@@ -115,13 +120,42 @@ export function computePQTokenTransferData({
   amount = PQ_DEMO_AMOUNT,
 }: {
   recipient: string;
-  amount?: number;
+  amount?: ethers.BigNumberish;
 }): string {
-  const normalizedRecipient = assertPQAddress(recipient, 'recipient');
+  const normalizedRecipient = assertPQAddress(recipient, 'recipient', {
+    nonZero: false,
+  });
   return erc20Interface.encodeFunctionData('transfer', [
     normalizedRecipient,
-    amount,
+    ethers.BigNumber.from(amount),
   ]);
+}
+
+export function decodePQERC20TransferData(data?: string):
+  | {
+      recipient: string;
+      amount: string;
+    }
+  | undefined {
+  if (!data || typeof data !== 'string') {
+    return undefined;
+  }
+  const normalized = data.trim();
+  if (!/^0xa9059cbb[0-9a-fA-F]{128}$/i.test(normalized)) {
+    return undefined;
+  }
+  try {
+    const decoded = erc20Interface.decodeFunctionData('transfer', normalized);
+    const recipient = assertPQAddress(String(decoded[0]), 'recipient', {
+      nonZero: false,
+    });
+    const amount = ethers.BigNumber.from(
+      decoded[1] as ethers.BigNumberish,
+    ).toString();
+    return { recipient, amount };
+  } catch {
+    return undefined;
+  }
 }
 
 export function computePQAccountExecuteData({
@@ -131,7 +165,7 @@ export function computePQAccountExecuteData({
   pqSignature,
 }: {
   token: string;
-  value?: number;
+  value?: ethers.BigNumberish;
   transferData: string;
   pqSignature: string;
 }): string {
@@ -143,7 +177,7 @@ export function computePQAccountExecuteData({
   );
   return leanAccountInterface.encodeFunctionData('execute', [
     normalizedToken,
-    value,
+    ethers.BigNumber.from(value),
     transferData,
     normalizedSig,
   ]);
@@ -160,8 +194,8 @@ export function computePQInnerDigest({
   account: string;
   token: string;
   recipient: string;
-  amount?: number;
-  accountNonce?: number;
+  amount?: ethers.BigNumberish;
+  accountNonce?: ethers.BigNumberish;
   chainId?: number;
 }): string {
   const normalizedAccount = assertPQAddress(account, 'account');
@@ -189,7 +223,7 @@ export function computePQInnerDigest({
         normalizedToken,
         0,
         ethers.utils.keccak256(transferData),
-        accountNonce,
+        ethers.BigNumber.from(accountNonce),
       ],
     ),
   );
@@ -215,9 +249,9 @@ export function buildPQUnsignedEip1559Tx({
   nonce: number;
   executeData: string;
   chainId?: number;
-  gasLimit?: number;
-  maxFeePerGas?: number;
-  maxPriorityFeePerGas?: number;
+  gasLimit?: ethers.BigNumberish;
+  maxFeePerGas?: ethers.BigNumberish;
+  maxPriorityFeePerGas?: ethers.BigNumberish;
 }): ethers.utils.UnsignedTransaction {
   if (!Number.isSafeInteger(nonce) || nonce < 0) {
     throw new OneKeyLocalError('EOA nonce must be a non-negative integer');
@@ -226,9 +260,9 @@ export function buildPQUnsignedEip1559Tx({
     type: 2,
     chainId,
     nonce,
-    maxPriorityFeePerGas,
-    maxFeePerGas,
-    gasLimit,
+    maxPriorityFeePerGas: ethers.BigNumber.from(maxPriorityFeePerGas),
+    maxFeePerGas: ethers.BigNumber.from(maxFeePerGas),
+    gasLimit: ethers.BigNumber.from(gasLimit),
     to: assertPQAddress(account, 'account'),
     value: 0,
     data: executeData,

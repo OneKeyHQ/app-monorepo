@@ -8,6 +8,7 @@ import {
   buildSignedTxFromSignatureEvm,
 } from '@onekeyhq/core/src/chains/evm/sdkEvm';
 import {
+  decodePQERC20TransferData,
   isPQDemoChainId,
   isPQDemoEligiblePath,
 } from '@onekeyhq/core/src/chains/evm/sdkEvm/pqDemo';
@@ -21,6 +22,7 @@ import type {
   IUnsignedMessageEth,
   IUnsignedTxPro,
 } from '@onekeyhq/core/src/types';
+import { PQ_DEMO_CHAIN_ID } from '@onekeyhq/shared/src/config/pqDemo';
 import { NotImplemented, OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   convertDeviceError,
@@ -95,13 +97,43 @@ export class KeyringHardware extends KeyringHardwareBase {
     });
     const path = await this.vault.getAccountPath();
     const chainId = await this.getNetworkChainId();
+    const numericChainId = Number(chainId);
     const { unsignedTx } = params;
+    const pqEncodedTx = unsignedTx.encodedTx as IEncodedTxEvm;
     const pqDemoSettings = await getPersistedPqDemoSettings();
-    if (
+    const decodedTransfer = decodePQERC20TransferData(pqEncodedTx?.data);
+    const chainDeployment =
+      pqDemoSettings?.deploymentsByChainId?.[String(numericChainId)];
+    const configuredAccount =
+      chainDeployment?.accountAddress ||
+      (numericChainId === PQ_DEMO_CHAIN_ID
+        ? pqDemoSettings?.accountAddress
+        : '');
+    const isFundingConfiguredAccount = Boolean(
+      decodedTransfer &&
+      configuredAccount &&
+      decodedTransfer.recipient.toLowerCase() ===
+        configuredAccount.toLowerCase(),
+    );
+    const hasConfiguredLivePqTarget = Boolean(
+      chainDeployment?.accountAddress ||
+      chainDeployment?.tokenAddress ||
+      pqDemoSettings?.deployerPrivateKey ||
+      pqDemoSettings?.externalDeployerUrl,
+    );
+    const isEmptyDevnetTx =
+      numericChainId === PQ_DEMO_CHAIN_ID &&
+      (!pqEncodedTx?.data || pqEncodedTx.data === '0x');
+    const shouldRouteToPQ = Boolean(
       pqDemoSettings?.enabled &&
       isPQDemoChainId(chainId) &&
-      isPQDemoEligiblePath(path)
-    ) {
+      isPQDemoEligiblePath(path) &&
+      !isFundingConfiguredAccount &&
+      (isEmptyDevnetTx ||
+        (decodedTransfer &&
+          (numericChainId === PQ_DEMO_CHAIN_ID || hasConfiguredLivePqTarget))),
+    );
+    if (shouldRouteToPQ) {
       const { dbDevice, deviceCommonParams } = checkIsDefined(
         params.deviceParams,
       );
@@ -112,12 +144,22 @@ export class KeyringHardware extends KeyringHardwareBase {
       }
       const { connectId = '', deviceId } = dbDevice;
       const expectedOwnerAddress = await this.vault.getAccountAddress();
+      const customRpc = await this.backgroundApi?.serviceCustomRpc
+        ?.getCustomRpcForNetwork?.(this.networkId)
+        .catch(() => undefined);
       return executeEvmPQDualSignTransaction({
         sdk,
         connectId,
         deviceId,
         expectedOwnerAddress,
-        encodedTx: unsignedTx.encodedTx as IEncodedTxEvm,
+        accountPath: path,
+        chainId: numericChainId,
+        customRpcUrl:
+          customRpc?.enabled && customRpc.rpc ? customRpc.rpc : undefined,
+        tokenAddress: decodedTransfer ? pqEncodedTx.to : undefined,
+        recipientAddress: decodedTransfer?.recipient,
+        amount: decodedTransfer?.amount,
+        encodedTx: pqEncodedTx,
         settings: pqDemoSettings,
         deviceCommonParams,
       });

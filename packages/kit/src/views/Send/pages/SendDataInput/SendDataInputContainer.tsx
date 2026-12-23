@@ -63,8 +63,7 @@ import {
   usePqDemoSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { ITransferInfo } from '@onekeyhq/kit-bg/src/vaults/types';
-import { PQ_DEMO_NETWORK_ID } from '@onekeyhq/shared/src/config/pqDemo';
-import { IMPL_ZCASH } from '@onekeyhq/shared/src/engine/engineConsts';
+import { IMPL_EVM, IMPL_ZCASH } from '@onekeyhq/shared/src/engine/engineConsts';
 import {
   OneKeyInternalError,
   OneKeyLocalError,
@@ -343,7 +342,7 @@ function SendDataInputContainer() {
   });
   const [pqDemoSettings] = usePqDemoSettingsPersistAtom();
   const isPQDemoActiveOnNetwork = Boolean(
-    pqDemoSettings?.enabled && currentAccount.networkId === PQ_DEMO_NETWORK_ID,
+    pqDemoSettings?.enabled && network?.impl === IMPL_EVM,
   );
 
   useEffect(() => {
@@ -1906,7 +1905,9 @@ function SendDataInputContainer() {
         <YStack gap="$2">
           <Notice
             type="info"
-            title="Pro 2 PQ Dual-Sign Demo (Devnet 31337): Confirm on EVM Account #0 runs CreateSession (20130) → Deploy/Verify → Dual-Sign 1 mUSDC transfer to Owner (20131)."
+            title={`Pro 2 PQ Dual-Sign Demo (${
+              network?.name || currentAccount.networkId
+            }): ERC-20 transfers from Owner run CreateSession (20130) → Relayer setSessionPublicKey → Dual-Sign (20131). ETH & LeanAccount deposits sign normally.`}
           />
           <XStack gap="$2" flexWrap="wrap">
             <Button
@@ -1938,10 +1939,12 @@ function SendDataInputContainer() {
                 void backgroundApiProxy.serviceHardware
                   .preparePqDevnetEnvironment({
                     ownerAddress: account.address,
+                    networkId: currentAccount.networkId,
+                    accountPath: account.path,
                   })
-                  .then(() => {
+                  .then((res) => {
                     Toast.success({
-                      title: 'Devnet 31337 funded & contracts ready',
+                      title: `Chain ${res.chainId} contracts ready (Account ${res.account?.slice(0, 8) || ''}...)`,
                     });
                   })
                   .catch((error: unknown) => {
@@ -1952,7 +1955,7 @@ function SendDataInputContainer() {
                   });
               }}
             >
-              Prepare Devnet &amp; Fund ETH
+              Prepare PQ Contracts
             </Button>
           </XStack>
         </YStack>

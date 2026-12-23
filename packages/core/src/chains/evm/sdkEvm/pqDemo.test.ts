@@ -1,12 +1,20 @@
 /* oxlint-disable @cspell/spellchecker */
-import { ethers } from './ethers';
 import {
   PQ_DEMO_DEFAULT_DEPLOYER_PRIVATE_KEY,
+  PQ_DEMO_GAS_LIMIT,
+  PQ_DEMO_MAX_FEE_PER_GAS,
+  PQ_DEMO_MAX_PRIORITY_FEE_PER_GAS,
+  resolvePQHardwarePath,
+} from '@onekeyhq/shared/src/config/pqDemo';
+
+import { ethers } from './ethers';
+import {
   buildPQUnsignedEip1559Tx,
   computePQAccountExecuteData,
   computePQInnerDigest,
   computePQTokenTransferData,
   computePQUnsignedEip1559Hash,
+  decodePQERC20TransferData,
   finalizePQSignedEip1559Tx,
   isPQDemoChainId,
   isPQDemoEligiblePath,
@@ -42,6 +50,7 @@ describe('pqDemo EVM helpers', () => {
       account: ACCOUNT,
       nonce: 7,
       executeData,
+      gasLimit: 1_000_000,
     });
     const unsignedHash = computePQUnsignedEip1559Hash(unsignedTx);
     expect(unsignedHash).toBe(
@@ -121,12 +130,69 @@ describe('pqDemo EVM helpers', () => {
     );
   });
 
-  test('path and chainId predicates only enable PQ demo for m/44/60/0/0/0 on 31337', () => {
+  test('path, coin-type resolution, and chainId predicates support live EVM chains', () => {
     expect(isPQDemoEligiblePath("m/44'/60'/0'/0/0")).toBe(true);
     expect(isPQDemoEligiblePath('m/44h/60h/0h/0/0')).toBe(true);
-    expect(isPQDemoEligiblePath("m/44'/60'/0'/0/1")).toBe(false);
+    expect(isPQDemoEligiblePath("m/44'/60'/0'/0/2")).toBe(true);
+    expect(isPQDemoEligiblePath("m/44'/60'/0'/0/0/1")).toBe(false);
+    expect(resolvePQHardwarePath(11_155_111, "m/44'/60'/0'/0/0")).toBe(
+      "m/44'/1'/0'/0/0",
+    );
+    expect(resolvePQHardwarePath(11_155_111, "m/44'/60'/0'/0/2")).toBe(
+      "m/44'/1'/0'/0/2",
+    );
+    expect(resolvePQHardwarePath(84_532, "m/44'/60'/0'/0/0")).toBe(
+      "m/44'/60'/0'/0/0",
+    );
     expect(isPQDemoChainId(31_337)).toBe(true);
     expect(isPQDemoChainId('31337')).toBe(true);
-    expect(isPQDemoChainId(1)).toBe(false);
+    expect(isPQDemoChainId(11_155_111)).toBe(true);
+    expect(isPQDemoChainId(1)).toBe(true);
+    expect(isPQDemoChainId(0)).toBe(false);
+  });
+
+  test('decodePQERC20TransferData and multi-chain uint256 PQ signing helpers work together', () => {
+    const recipient = '0x1111111111111111111111111111111111111111';
+    const largeAmount = '20000000000000000000'; // 20e18 (> 2^64)
+    const calldata = computePQTokenTransferData({
+      recipient,
+      amount: largeAmount,
+    });
+    expect(decodePQERC20TransferData(calldata)).toEqual({
+      recipient: ethers.utils.getAddress(recipient),
+      amount: largeAmount,
+    });
+    expect(decodePQERC20TransferData('0x')).toBeUndefined();
+    expect(decodePQERC20TransferData('0x095ea7b3')).toBeUndefined();
+
+    const digest = computePQInnerDigest({
+      chainId: 11_155_111,
+      account: ACCOUNT,
+      token: TOKEN,
+      recipient,
+      amount: largeAmount,
+      accountNonce: 3,
+    });
+    expect(digest).toMatch(/^0x[0-9a-f]{64}$/);
+
+    const executeData = computePQAccountExecuteData({
+      token: TOKEN,
+      transferData: calldata,
+      pqSignature: PQ_SIG,
+    });
+    const tx = buildPQUnsignedEip1559Tx({
+      chainId: 11_155_111,
+      account: ACCOUNT,
+      nonce: 12,
+      executeData,
+      gasLimit: PQ_DEMO_GAS_LIMIT,
+      maxFeePerGas: PQ_DEMO_MAX_FEE_PER_GAS,
+      maxPriorityFeePerGas: PQ_DEMO_MAX_PRIORITY_FEE_PER_GAS,
+    });
+    expect(tx.chainId).toBe(11_155_111);
+    expect(ethers.BigNumber.from(tx.gasLimit).toNumber()).toBe(
+      PQ_DEMO_GAS_LIMIT,
+    );
+    expect(computePQUnsignedEip1559Hash(tx)).toMatch(/^0x[0-9a-f]{64}$/);
   });
 });

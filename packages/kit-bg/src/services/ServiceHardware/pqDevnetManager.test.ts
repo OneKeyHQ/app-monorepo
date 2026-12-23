@@ -423,4 +423,220 @@ describe('pqDevnetManager', () => {
       }),
     );
   });
+
+  test('supports persistent LeanAccount on Sepolia 11155111 with coin-type 1 path, uint256 amount, and local relayer setSessionPublicKey', async () => {
+    const relayerKey =
+      '0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6';
+    const relayerWallet = new ethers.Wallet(relayerKey);
+    const verifier = ethers.utils.getAddress(`0x${'66'.repeat(20)}`);
+    const token = ethers.utils.getAddress(`0x${'77'.repeat(20)}`);
+    const persistentAccount = ethers.utils.getAddress(`0x${'88'.repeat(20)}`);
+    const recipient = ethers.utils.getAddress(`0x${'99'.repeat(20)}`);
+    const largeAmount = '25000000000000000000'; // 25e18 (> uint64 max)
+    const ownerEoaNonce = 11;
+    const persistentNonce = 3;
+    const callOrder: string[] = [];
+
+    const realKeccak256 = ethers.utils.keccak256;
+    jest
+      .spyOn(ethers.utils, 'keccak256')
+      .mockImplementation((data: ethers.utils.BytesLike) => {
+        if (data === '0x7665726966696572') {
+          return PQ_DEMO_LEANSPHINCS_RUNTIME_CODEHASH;
+        }
+        return realKeccak256(data);
+      });
+
+    jest.spyOn(ethers.providers, 'JsonRpcProvider').mockImplementation(() => {
+      const provider = {
+        getNetwork: jest.fn().mockResolvedValue({ chainId: 11_155_111 }),
+        getBalance: jest.fn().mockResolvedValue(ethers.utils.parseEther('1')),
+        getTransactionCount: jest.fn(async (addr: string) =>
+          addr.toLowerCase() === relayerWallet.address.toLowerCase()
+            ? 4
+            : ownerEoaNonce,
+        ),
+        getCode: jest.fn(async (addr: string) =>
+          addr.toLowerCase() === verifier.toLowerCase()
+            ? '0x7665726966696572'
+            : '0x6000',
+        ),
+        getFeeData: jest.fn().mockResolvedValue({
+          maxFeePerGas: ethers.BigNumber.from('3000000000'),
+          maxPriorityFeePerGas: ethers.BigNumber.from('500000000'),
+          lastBaseFeePerGas: ethers.BigNumber.from('1200000000'),
+        }),
+        call: jest.fn(async () => '0x'),
+        resolveName: jest.fn(async (n: string) => n),
+      };
+      return provider as never;
+    });
+
+    jest.spyOn(ethers, 'Wallet').mockImplementation((() => ({
+      address: relayerWallet.address,
+      getBalance: jest.fn().mockResolvedValue(ethers.utils.parseEther('0.5')),
+    })) as never);
+
+    let onchainPublicKey = '0x';
+    jest.spyOn(ethers, 'Contract').mockImplementation((addr: string) => {
+      if (addr.toLowerCase() === token.toLowerCase()) {
+        return {
+          balanceOf: jest
+            .fn()
+            .mockResolvedValue(ethers.BigNumber.from(largeAmount)),
+        } as never;
+      }
+      return {
+        owner: jest.fn().mockResolvedValue(OWNER),
+        verifier: jest.fn().mockResolvedValue(verifier),
+        relayer: jest.fn().mockResolvedValue(relayerWallet.address),
+        publicKey: jest.fn(async () => onchainPublicKey),
+        nonce: jest
+          .fn()
+          .mockResolvedValue(ethers.BigNumber.from(persistentNonce)),
+        setSessionPublicKey: jest.fn(async (pk: string) => {
+          callOrder.push('tx:setSessionPublicKey');
+          onchainPublicKey = pk;
+          return { wait: jest.fn().mockResolvedValue({ status: 1 }) };
+        }),
+      } as never;
+    });
+
+    const sdk = {
+      evmGetAddress: jest.fn(async () => ({
+        success: true,
+        payload: { address: OWNER },
+      })),
+      evmPQCreateSession: jest.fn(async () => {
+        callOrder.push('sdk:evmPQCreateSession');
+        return {
+          success: true,
+          payload: {
+            sessionId: SESSION_ID,
+            publicKey: PUBLIC_KEY,
+            owner: OWNER,
+            algorithm: PQ_DEMO_ALGORITHM,
+          },
+        };
+      }),
+      evmPQSignTransfer: jest.fn(async () => {
+        callOrder.push('sdk:evmPQSignTransfer');
+        const transferData = computePQTokenTransferData({
+          recipient,
+          amount: largeAmount,
+        });
+        const executeData = computePQAccountExecuteData({
+          token,
+          transferData,
+          pqSignature: PQ_SIGNATURE,
+        });
+        const unsignedTx = buildPQUnsignedEip1559Tx({
+          chainId: 11_155_111,
+          account: persistentAccount,
+          nonce: ownerEoaNonce,
+          executeData,
+          gasLimit: PQ_DEMO_GAS_LIMIT,
+          maxFeePerGas: '3000000000',
+          maxPriorityFeePerGas: '500000000',
+        });
+        const unsignedHash = computePQUnsignedEip1559Hash(unsignedTx);
+        // eslint-disable-next-line no-underscore-dangle
+        const sig = OWNER_WALLET._signingKey().signDigest(unsignedHash);
+        return {
+          success: true,
+          payload: {
+            sessionId: SESSION_ID,
+            owner: OWNER,
+            algorithm: PQ_DEMO_ALGORITHM,
+            pqSignature: PQ_SIGNATURE,
+            unsignedHash,
+            r: sig.r,
+            s: sig.s,
+            yParity: sig.recoveryParam,
+          },
+        };
+      }),
+      cancel: jest.fn(),
+    };
+
+    const result = await executeEvmPQDualSignTransaction({
+      sdk: sdk as never,
+      connectId: 'PR2-SEP',
+      deviceId: 'dev-sep',
+      expectedOwnerAddress: OWNER,
+      accountPath: "m/44'/60'/0'/0/0",
+      chainId: 11_155_111,
+      tokenAddress: token,
+      recipientAddress: recipient,
+      amount: largeAmount,
+      encodedTx: { from: OWNER, to: token, value: '0x0', data: '0x' },
+      settings: {
+        deployerPrivateKey: relayerKey,
+        deploymentsByChainId: {
+          '11155111': {
+            rpcUrl: 'https://sepolia.example.rpc',
+            verifierAddress: verifier,
+            tokenAddress: token,
+            accountAddress: persistentAccount,
+          },
+        },
+      },
+    });
+
+    expect(callOrder).toEqual([
+      'sdk:evmPQCreateSession',
+      'tx:setSessionPublicKey',
+      'sdk:evmPQSignTransfer',
+    ]);
+    // Sepolia (11155111) uses SLIP-44 coin type 1' automatically.
+    expect(sdk.evmGetAddress).toHaveBeenCalledWith(
+      'PR2-SEP',
+      'dev-sep',
+      expect.objectContaining({ path: "m/44'/1'/0'/0/0", chainId: 11_155_111 }),
+    );
+    expect(sdk.evmPQSignTransfer).toHaveBeenCalledWith(
+      'PR2-SEP',
+      'dev-sep',
+      expect.objectContaining({
+        path: "m/44'/1'/0'/0/0",
+        chainId: 11_155_111,
+        recipient,
+        amount: largeAmount,
+        accountNonce: persistentNonce,
+        nonce: ownerEoaNonce,
+      }),
+    );
+    expect(result.rawTx).toMatch(/^0x02/);
+  });
+
+  test('never defaults to Anvil #0 key on public chains when relayer key is missing', async () => {
+    jest.spyOn(ethers.providers, 'JsonRpcProvider').mockImplementation(
+      () =>
+        ({
+          getNetwork: jest.fn().mockResolvedValue({ chainId: 1 }),
+        }) as never,
+    );
+
+    await expect(
+      executeEvmPQDualSignTransaction({
+        sdk: {
+          evmGetAddress: jest.fn().mockResolvedValue({
+            success: true,
+            payload: { address: OWNER },
+          }),
+        } as never,
+        connectId: 'PR2-MAIN',
+        deviceId: 'dev-main',
+        expectedOwnerAddress: OWNER,
+        chainId: 1,
+        encodedTx: { from: OWNER, to: OWNER, value: '0x0', data: '0x' },
+        settings: {
+          deployerPrivateKey: '',
+          deploymentsByChainId: {
+            '1': { rpcUrl: 'https://mainnet.example.rpc' },
+          },
+        },
+      }),
+    ).rejects.toThrow('No Local Relayer private key configured');
+  });
 });

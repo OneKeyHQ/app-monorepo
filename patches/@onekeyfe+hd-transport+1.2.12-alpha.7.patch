@@ -1,32 +1,36 @@
 diff --git a/node_modules/@onekeyfe/hd-transport/dist/index.d.ts b/node_modules/@onekeyfe/hd-transport/dist/index.d.ts
-index 6983561..1d16492 100644
+index 6983561..2740324 100644
 --- a/node_modules/@onekeyfe/hd-transport/dist/index.d.ts
 +++ b/node_modules/@onekeyfe/hd-transport/dist/index.d.ts
-@@ -4678,6 +4678,50 @@ type StarknetSignedTx = {
+@@ -4678,6 +4678,54 @@ type StarknetSignedTx = {
      transaction_hash: string;
      signature: string;
  };
 +type EthereumPQCreateSessionOneKey = {
 +    address_n: number[];
 +    expected_address: string;
-+    chain_id: number;
++    chain_id: UintType;
 +    account: string;
 +    token: string;
 +};
 +type EthereumPQSignTransferOneKey = {
 +    address_n: number[];
 +    expected_address: string;
-+    chain_id: number;
++    chain_id: UintType;
 +    account: string;
 +    token: string;
 +    session_id: string;
 +    recipient: string;
-+    amount: UintType;
-+    account_nonce: number;
-+    nonce: number;
-+    gas_limit: number;
-+    max_gas_fee: number;
-+    max_priority_fee: number;
++    amount?: UintType;
++    account_nonce?: UintType;
++    nonce: UintType;
++    gas_limit: UintType;
++    max_gas_fee?: UintType;
++    max_priority_fee?: UintType;
++    amount_be?: string;
++    account_nonce_be?: string;
++    max_gas_fee_be?: string;
++    max_priority_fee_be?: string;
 +};
 +type EthereumPQChunkOneKey = {
 +    session_id: string;
@@ -53,7 +57,7 @@ index 6983561..1d16492 100644
  declare enum ProtocolV2FailureType {
      Failure_InvalidMessage = 1,
      Failure_UndefinedError = 2,
-@@ -5388,6 +5432,11 @@ type MessageType = {
+@@ -5388,6 +5436,11 @@ type MessageType = {
      StarknetCalldataRequest: StarknetCalldataRequest;
      StarknetCalldataAck: StarknetCalldataAck;
      StarknetSignedTx: StarknetSignedTx;
@@ -65,7 +69,7 @@ index 6983561..1d16492 100644
  };
  type MessageKey = keyof MessageType;
  type MessageResponse<T extends MessageKey> = {
-@@ -6288,6 +6337,11 @@ type messages_StarknetSignTx = StarknetSignTx;
+@@ -6288,6 +6341,11 @@ type messages_StarknetSignTx = StarknetSignTx;
  type messages_StarknetCalldataRequest = StarknetCalldataRequest;
  type messages_StarknetCalldataAck = StarknetCalldataAck;
  type messages_StarknetSignedTx = StarknetSignedTx;
@@ -77,7 +81,7 @@ index 6983561..1d16492 100644
  type messages_ProtocolV2FailureType = ProtocolV2FailureType;
  declare const messages_ProtocolV2FailureType: typeof ProtocolV2FailureType;
  type messages_Enum_ProtocolV2Capability = Enum_ProtocolV2Capability;
-@@ -7093,6 +7147,11 @@ declare namespace messages {
+@@ -7093,6 +7151,11 @@ declare namespace messages {
      messages_StarknetCalldataRequest as StarknetCalldataRequest,
      messages_StarknetCalldataAck as StarknetCalldataAck,
      messages_StarknetSignedTx as StarknetSignedTx,
@@ -89,7 +93,7 @@ index 6983561..1d16492 100644
      messages_ProtocolV2FailureType as ProtocolV2FailureType,
      messages_Enum_ProtocolV2Capability as Enum_ProtocolV2Capability,
      messages_ProtocolV2Capability as ProtocolV2Capability,
-@@ -7447,4 +7506,4 @@ declare const _default: {
+@@ -7447,4 +7510,4 @@ declare const _default: {
      withProtocolTimeout: typeof withProtocolTimeout;
  };
  
@@ -109,34 +113,38 @@ index 21fedf5..3158658 100644
  const redactLogValue = (value, seen) => {
      if (ArrayBuffer.isView(value)) {
 diff --git a/node_modules/@onekeyfe/hd-transport/dist/types/messages.d.ts b/node_modules/@onekeyfe/hd-transport/dist/types/messages.d.ts
-index 5ea331e..f9c2a49 100644
+index 5ea331e..8b7691b 100644
 --- a/node_modules/@onekeyfe/hd-transport/dist/types/messages.d.ts
 +++ b/node_modules/@onekeyfe/hd-transport/dist/types/messages.d.ts
-@@ -4168,6 +4168,50 @@ export type StarknetSignedTx = {
+@@ -4168,6 +4168,54 @@ export type StarknetSignedTx = {
      transaction_hash: string;
      signature: string;
  };
 +export type EthereumPQCreateSessionOneKey = {
 +    address_n: number[];
 +    expected_address: string;
-+    chain_id: number;
++    chain_id: UintType;
 +    account: string;
 +    token: string;
 +};
 +export type EthereumPQSignTransferOneKey = {
 +    address_n: number[];
 +    expected_address: string;
-+    chain_id: number;
++    chain_id: UintType;
 +    account: string;
 +    token: string;
 +    session_id: string;
 +    recipient: string;
-+    amount: UintType;
-+    account_nonce: number;
-+    nonce: number;
-+    gas_limit: number;
-+    max_gas_fee: number;
-+    max_priority_fee: number;
++    amount?: UintType;
++    account_nonce?: UintType;
++    nonce: UintType;
++    gas_limit: UintType;
++    max_gas_fee?: UintType;
++    max_priority_fee?: UintType;
++    amount_be?: string;
++    account_nonce_be?: string;
++    max_gas_fee_be?: string;
++    max_priority_fee_be?: string;
 +};
 +export type EthereumPQChunkOneKey = {
 +    session_id: string;
@@ -163,7 +171,7 @@ index 5ea331e..f9c2a49 100644
  export declare enum ProtocolV2FailureType {
      Failure_InvalidMessage = 1,
      Failure_UndefinedError = 2,
-@@ -4878,6 +4922,11 @@ export type MessageType = {
+@@ -4878,6 +4926,11 @@ export type MessageType = {
      StarknetCalldataRequest: StarknetCalldataRequest;
      StarknetCalldataAck: StarknetCalldataAck;
      StarknetSignedTx: StarknetSignedTx;
