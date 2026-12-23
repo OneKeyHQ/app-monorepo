@@ -69,4 +69,5 @@ java -XX:+UseParallelGC -cp "$JAR_PATH" tlc2.TLC \
   -config "${SCRIPT_DIR}/UpdateModule.liveness.cfg" \
   "${SCRIPT_DIR}/UpdateModule.tla"
 
+TLA2TOOLS_JAR="$JAR_PATH" bash "$SCRIPT_DIR/policy.sh" verify
 echo "All TLA+ formal checks passed."

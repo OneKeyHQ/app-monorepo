@@ -1890,6 +1890,46 @@ describe('useDownloadPackage', () => {
       expect(onSuccess).toHaveBeenCalled();
     });
 
+    test.each([
+      { jsBundleVersion: '6' },
+      { isRollbackTarget: true },
+      { downloadedEvent: undefined },
+      { downloadedEvent: { bundleVersion: '5', signature: 'replaced' } },
+      {
+        ignoredTargets: {
+          '1.0.0:5': {
+            reason: 'BOOT_FAILED',
+            expiresAt: Number.MAX_SAFE_INTEGER,
+          },
+        },
+      },
+    ])(
+      'stale or quarantined bundle never reaches the UI installer (%j)',
+      async (change) => {
+        const ready = {
+          latestVersion: '1.0.0',
+          jsBundleVersion: '5',
+          status: EAppUpdateStatus.ready,
+          updateStrategy: EUpdateStrategy.silent,
+          downloadedEvent: {
+            latestVersion: '1.0.0',
+            bundleVersion: '5',
+            signature: 'previous',
+          },
+        };
+        svc.getUpdateInfo
+          .mockResolvedValueOnce(ready)
+          .mockResolvedValueOnce({ ...ready, ...change });
+        const { result } = renderHook(() => useDownloadPackage());
+        const onSuccess = jest.fn();
+        await act(async () => {
+          await result.current.installPackage(onSuccess, jest.fn());
+        });
+        expect(bundleUpd.installBundle).not.toHaveBeenCalled();
+        expect(onSuccess).not.toHaveBeenCalled();
+      },
+    );
+
     test('jsBundle with no downloadedEvent → calls onFail immediately', async () => {
       const onSuccess = jest.fn();
       const onFail = jest.fn();

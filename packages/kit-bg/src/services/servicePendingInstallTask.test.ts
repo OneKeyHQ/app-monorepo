@@ -240,6 +240,63 @@ describe('servicePendingInstallTask', () => {
     else Reflect.deleteProperty(globalThis, 'desktopApi');
   });
 
+  test.each(['revoked', 'replaced', 'quarantined', 'expired'])(
+    'never switches a bundle %s during verification',
+    async (change) => {
+      const {
+        BundleUpdate,
+      } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      const replacement = makeSwitchTask({ revision: 2 });
+      pendingTaskValue = makeSwitchTask();
+      BundleUpdate.verifyExtractedBundle.mockImplementationOnce(async () => {
+        if (change === 'replaced') pendingTaskValue = replacement;
+        if (change === 'revoked') pendingTaskValue = undefined;
+        if (change === 'expired')
+          pendingTaskValue = { ...pendingTaskValue, expiresAt: Date.now() - 1 };
+        if (change === 'quarantined') {
+          setState({
+            ignoredTargets: {
+              '1.0.0:2': {
+                reason: 'BOOT_FAILED',
+                createdAt: Date.now(),
+                expiresAt: Number.MAX_SAFE_INTEGER,
+              },
+            },
+          });
+        }
+      });
+      await createService().processPendingInstallTask();
+      expect(BundleUpdate.verifyExtractedBundle).toHaveBeenCalledTimes(1);
+      expect(BundleUpdate.switchBundle).not.toHaveBeenCalled();
+      if (change === 'replaced') expect(pendingTaskValue).toEqual(replacement);
+      else expect(pendingTaskValue).toBeUndefined();
+    },
+  );
+
+  test('a replacement during package lookup prevents the shell handoff', async () => {
+    const {
+      AppUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const replacement = makeAppShellInstallTask({ revision: 2 });
+    pendingTaskValue = makeAppShellInstallTask();
+    setState({
+      latestVersion: '2.0.0',
+      status: EAppUpdateStatus.ready,
+      downloadedEvent: {
+        latestVersion: '2.0.0',
+        downloadUrl: 'https://cdn.onekey.so/app-2.0.0.pkg',
+      },
+    });
+    AppUpdate.checkPackageAvailability.mockImplementationOnce(async () => {
+      pendingTaskValue = replacement;
+      return { status: 'notApplicable' };
+    });
+    await createService().processPendingInstallTask();
+    expect(AppUpdate.checkPackageAvailability).toHaveBeenCalledTimes(1);
+    expect(AppUpdate.installPackage).not.toHaveBeenCalled();
+    expect(pendingTaskValue).toEqual(replacement);
+  });
+
   test('emits process finished event when there is no pending task', async () => {
     const service = createService();
 

@@ -20,6 +20,10 @@ import {
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
 import {
+  canInstallBundleFromUi,
+  shouldDisableDiff,
+} from '@onekeyhq/shared/src/appUpdate/policy';
+import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
@@ -329,8 +333,11 @@ async function markDiffFallbackIfPackageMissing({
   );
   if (
     fileType === EUpdateFileType.jsBundle &&
-    error.code === EUpdateErrorCode.packageMissing &&
-    isDiffEnabled
+    shouldDisableDiff(
+      error.step,
+      error.code === EUpdateErrorCode.packageMissing,
+      isDiffEnabled,
+    )
   ) {
     const targetKey = getDiffFallbackTargetKey(
       params?.latestVersion ?? appUpdateInfo?.latestVersion,
@@ -510,7 +517,7 @@ const useDownloadPackageImpl = () => {
         try {
           const data =
             await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-          const fileType = await getFileTypeFromUpdateInfo();
+          const fileType = getUpdateFileType(data);
           const showToastError = isShowToastError(data.updateStrategy);
           if (
             platformEnv.isDesktop &&
@@ -551,6 +558,16 @@ const useDownloadPackageImpl = () => {
                   step: 'install',
                 });
               }
+              const live =
+                await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+              if (
+                !canInstallBundleFromUi(
+                  data,
+                  live,
+                  String(platformEnv.bundleVersion || '0'),
+                )
+              )
+                return { lockUntilRestart: false };
               await BundleUpdate.installBundle(data.downloadedEvent);
               lockUntilRestart = true;
             } else {
@@ -649,12 +666,7 @@ const useDownloadPackageImpl = () => {
         }
       });
     },
-    [
-      getFileTypeFromUpdateInfo,
-      intl,
-      recoverAppShellPackage,
-      recoverCorruptedReadyPackage,
-    ],
+    [intl, recoverAppShellPackage, recoverCorruptedReadyPackage],
   );
 
   const verifyPackageInternal = useCallback(async () => {
@@ -1516,6 +1528,17 @@ const useDownloadPackageImpl = () => {
           });
         }
         if (fileType === EUpdateFileType.jsBundle) {
+          const live =
+            await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+          if (
+            !canInstallBundleFromUi(
+              initialUpdateInfo,
+              live,
+              String(platformEnv.bundleVersion || '0'),
+              params,
+            )
+          )
+            return { lockUntilRestart: false };
           await BundleUpdate.installBundle(params);
           lockUntilRestart = true;
         } else {

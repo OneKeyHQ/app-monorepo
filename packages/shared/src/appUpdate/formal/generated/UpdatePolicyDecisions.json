@@ -1,0 +1,1644 @@
+{
+  "start": "Assess",
+  "initialStates": [
+    "Assess"
+  ],
+  "states": [
+    "Artifact",
+    "Assess",
+    "AwaitUnlock",
+    "Builtin",
+    "Channel",
+    "CheckLater",
+    "Cold",
+    "Compare",
+    "Completed",
+    "Completion",
+    "Confirm",
+    "Deferred",
+    "Downloading",
+    "Forced",
+    "ForcedStore",
+    "FullOnly",
+    "Gate",
+    "Incomplete",
+    "Missing",
+    "Mode",
+    "Offer",
+    "OptIn",
+    "Package",
+    "Paused",
+    "Pending",
+    "Preference",
+    "Prepare",
+    "Queue",
+    "Ready",
+    "Recovery",
+    "RefreshUrl",
+    "Refreshing",
+    "Restart",
+    "RetryDownload",
+    "RetryFetch",
+    "RetryPackage",
+    "RetryPrepare",
+    "RetryTask",
+    "RetryVerify",
+    "SignatureCheck",
+    "SignatureFile",
+    "StartupCheck",
+    "Stopped",
+    "Store"
+  ],
+  "events": [
+    "Accept",
+    "Active",
+    "Aligned",
+    "Allowed",
+    "AlreadyBuiltin",
+    "AlreadySeen",
+    "AlreadyTried",
+    "AutoEnabled",
+    "AutoOff",
+    "AutoRetry",
+    "Available",
+    "BootFailed",
+    "BuildChanged",
+    "BundleNewer",
+    "BundleOlder",
+    "Busy",
+    "Cancel",
+    "Cancelled",
+    "Check",
+    "Compare",
+    "Corrupt",
+    "Deferred",
+    "DesktopPackage",
+    "DiffChanged",
+    "DiffDownloaded",
+    "DiffEligible",
+    "DiffMissing",
+    "DiffWithdrawn",
+    "Direct",
+    "EmptyCustom",
+    "Enabled",
+    "Exhausted",
+    "Expired",
+    "Fetched",
+    "Force",
+    "ForcedStore",
+    "Frozen",
+    "FullDownloaded",
+    "FullOnly",
+    "GraceExpired",
+    "HandedOff",
+    "InProgress",
+    "InstallNow",
+    "Invalid",
+    "LegacyReady",
+    "LocationDenied",
+    "Locked",
+    "Manual",
+    "ManualDesktop",
+    "Marked",
+    "Mismatch",
+    "Missing",
+    "NoChange",
+    "NoTask",
+    "NotDue",
+    "NotStarted",
+    "Offline",
+    "OlderCustom",
+    "OtherTarget",
+    "PackageValid",
+    "PendingValid",
+    "PolicyChanged",
+    "PreApplied",
+    "Prepared",
+    "Rechecked",
+    "Refresh",
+    "Rejected",
+    "Replaced",
+    "RestartError",
+    "RestartFailed",
+    "RetryDue",
+    "Rollback",
+    "RolledBack",
+    "Running",
+    "SameRelease",
+    "Seamless",
+    "ShellNewer",
+    "SignatureValid",
+    "Silent",
+    "Stale",
+    "StaleRunning",
+    "Startup",
+    "Store",
+    "Stored",
+    "Superseded",
+    "TargetChanged",
+    "Transient",
+    "Unchanged",
+    "Unlocked",
+    "Unsupported",
+    "UrlExpired",
+    "UserRetry",
+    "Withdraw",
+    "Withdrawn"
+  ],
+  "effects": [
+    "AssessTarget",
+    "CheckGate",
+    "CheckPackage",
+    "ClearBuiltin",
+    "ClearOldDownload",
+    "DisableDiff",
+    "DownloadPackage",
+    "FetchSignature",
+    "Finalize",
+    "Freeze",
+    "InspectActivation",
+    "InspectBuiltin",
+    "InspectDownload",
+    "InspectQueue",
+    "InspectRollback",
+    "InspectStore",
+    "None",
+    "NotifyDesktop",
+    "OpenStore",
+    "PrepareTarget",
+    "Quarantine",
+    "QueueBuiltin",
+    "QueueRollback",
+    "QueueTarget",
+    "ReadArtifact",
+    "ReadBudget",
+    "ReadChannel",
+    "ReadMode",
+    "ReadPreference",
+    "ReadReadyMode",
+    "ReadRecoveryBudget",
+    "ReadRelease",
+    "ReadRevision",
+    "ReadRollback",
+    "ReadStartup",
+    "RefreshSignedUrl",
+    "RestartOnly",
+    "RestoreBuiltin",
+    "Retire",
+    "RevalidateAndApply",
+    "ShowChangelog",
+    "ShowForced",
+    "ShowForcedReady",
+    "ShowForcedStore",
+    "ShowIncomplete",
+    "ShowOffer",
+    "ShowOptIn",
+    "ShowReady",
+    "ShowStore",
+    "VerifySignature"
+  ],
+  "resume": {
+    "AssessTarget": "AssessTarget",
+    "CheckGate": "CheckGate",
+    "CheckPackage": "CheckPackage",
+    "ClearBuiltin": "ClearBuiltin",
+    "ClearOldDownload": "ClearOldDownload",
+    "DisableDiff": "DisableDiff",
+    "DownloadPackage": "InspectDownload",
+    "FetchSignature": "FetchSignature",
+    "Finalize": "Finalize",
+    "Freeze": "Freeze",
+    "InspectActivation": "InspectActivation",
+    "InspectBuiltin": "None",
+    "InspectDownload": "None",
+    "InspectQueue": "None",
+    "InspectRollback": "None",
+    "InspectStore": "InspectStore",
+    "None": "None",
+    "NotifyDesktop": "NotifyDesktop",
+    "OpenStore": "InspectStore",
+    "PrepareTarget": "PrepareTarget",
+    "Quarantine": "Quarantine",
+    "QueueBuiltin": "InspectBuiltin",
+    "QueueRollback": "InspectRollback",
+    "QueueTarget": "InspectQueue",
+    "ReadArtifact": "ReadArtifact",
+    "ReadBudget": "ReadBudget",
+    "ReadChannel": "ReadChannel",
+    "ReadMode": "ReadMode",
+    "ReadPreference": "ReadPreference",
+    "ReadReadyMode": "ReadReadyMode",
+    "ReadRecoveryBudget": "ReadRecoveryBudget",
+    "ReadRelease": "ReadRelease",
+    "ReadRevision": "ReadRevision",
+    "ReadRollback": "ReadRollback",
+    "ReadStartup": "ReadStartup",
+    "RefreshSignedUrl": "RefreshSignedUrl",
+    "RestartOnly": "InspectActivation",
+    "RestoreBuiltin": "InspectActivation",
+    "Retire": "Retire",
+    "RevalidateAndApply": "InspectActivation",
+    "ShowChangelog": "ShowChangelog",
+    "ShowForced": "ShowForced",
+    "ShowForcedReady": "ShowForcedReady",
+    "ShowForcedStore": "ShowForcedStore",
+    "ShowIncomplete": "ShowIncomplete",
+    "ShowOffer": "ShowOffer",
+    "ShowOptIn": "ShowOptIn",
+    "ShowReady": "ShowReady",
+    "ShowStore": "ShowStore",
+    "VerifySignature": "VerifySignature"
+  },
+  "outcomes": {
+    "AssessTarget": [
+      "BootFailed",
+      "BundleNewer",
+      "BundleOlder",
+      "Frozen",
+      "Invalid",
+      "NoChange",
+      "ShellNewer",
+      "Stale"
+    ],
+    "CheckGate": [
+      "Allowed",
+      "BootFailed",
+      "Busy",
+      "Corrupt",
+      "Expired",
+      "Missing",
+      "Rejected",
+      "Withdrawn"
+    ],
+    "CheckPackage": [
+      "DiffMissing",
+      "Missing",
+      "PackageValid",
+      "Rejected",
+      "Transient"
+    ],
+    "ClearBuiltin": [],
+    "ClearOldDownload": [
+      "Rechecked",
+      "Superseded"
+    ],
+    "DisableDiff": [
+      "Marked",
+      "Superseded"
+    ],
+    "DownloadPackage": [
+      "Cancelled",
+      "DiffDownloaded",
+      "FullDownloaded",
+      "Missing",
+      "Rejected",
+      "Transient",
+      "UrlExpired"
+    ],
+    "FetchSignature": [
+      "Fetched",
+      "Rejected",
+      "Transient"
+    ],
+    "Finalize": [
+      "AlreadySeen",
+      "DesktopPackage",
+      "Force",
+      "Locked",
+      "Manual",
+      "Rollback",
+      "Seamless",
+      "Silent"
+    ],
+    "Freeze": [],
+    "InspectActivation": [
+      "Active",
+      "Expired",
+      "GraceExpired",
+      "HandedOff",
+      "Mismatch",
+      "NotStarted",
+      "RestartFailed",
+      "RolledBack",
+      "Superseded"
+    ],
+    "InspectBuiltin": [
+      "Rejected",
+      "Stored"
+    ],
+    "InspectDownload": [
+      "Cancelled",
+      "DiffDownloaded",
+      "FullDownloaded",
+      "Missing",
+      "Rejected",
+      "Transient",
+      "UrlExpired"
+    ],
+    "InspectQueue": [
+      "Rejected",
+      "Stored"
+    ],
+    "InspectRollback": [
+      "Rejected",
+      "Stored"
+    ],
+    "InspectStore": [
+      "Active",
+      "HandedOff",
+      "NotStarted",
+      "Superseded"
+    ],
+    "None": [],
+    "NotifyDesktop": [],
+    "OpenStore": [
+      "HandedOff",
+      "NotStarted",
+      "Rejected"
+    ],
+    "PrepareTarget": [
+      "LocationDenied",
+      "Prepared",
+      "Rejected",
+      "Transient"
+    ],
+    "Quarantine": [],
+    "QueueBuiltin": [
+      "Rejected",
+      "Stored"
+    ],
+    "QueueRollback": [
+      "Rejected",
+      "Stored"
+    ],
+    "QueueTarget": [
+      "Rejected",
+      "Stored"
+    ],
+    "ReadArtifact": [
+      "DiffEligible",
+      "FullOnly",
+      "Rejected"
+    ],
+    "ReadBudget": [
+      "Available",
+      "BootFailed",
+      "Exhausted",
+      "NotDue",
+      "Rejected"
+    ],
+    "ReadChannel": [
+      "Direct",
+      "ForcedStore",
+      "Store",
+      "Unsupported"
+    ],
+    "ReadMode": [
+      "Force",
+      "Manual",
+      "ManualDesktop",
+      "Seamless",
+      "Silent"
+    ],
+    "ReadPreference": [
+      "AutoOff",
+      "Enabled"
+    ],
+    "ReadReadyMode": [
+      "Force",
+      "Manual",
+      "ManualDesktop",
+      "Replaced",
+      "Rollback",
+      "Seamless",
+      "Silent"
+    ],
+    "ReadRecoveryBudget": [
+      "AutoRetry",
+      "BootFailed",
+      "Exhausted",
+      "NotDue",
+      "UserRetry"
+    ],
+    "ReadRelease": [
+      "BootFailed",
+      "Compare",
+      "EmptyCustom",
+      "Frozen",
+      "Invalid",
+      "Offline",
+      "Stale"
+    ],
+    "ReadRevision": [
+      "BootFailed",
+      "InProgress",
+      "PolicyChanged",
+      "Replaced",
+      "Stale",
+      "Unchanged",
+      "Withdrawn"
+    ],
+    "ReadRollback": [
+      "AlreadyBuiltin",
+      "OlderCustom",
+      "OtherTarget"
+    ],
+    "ReadStartup": [
+      "Aligned",
+      "AlreadyTried",
+      "BootFailed",
+      "BuildChanged",
+      "Expired",
+      "LegacyReady",
+      "Missing",
+      "NoTask",
+      "NotDue",
+      "PendingValid",
+      "PreApplied",
+      "Running",
+      "StaleRunning"
+    ],
+    "RefreshSignedUrl": [
+      "DiffChanged",
+      "DiffWithdrawn",
+      "Exhausted",
+      "Rejected",
+      "SameRelease",
+      "TargetChanged"
+    ],
+    "RestartOnly": [
+      "HandedOff",
+      "RestartFailed",
+      "Withdrawn"
+    ],
+    "RestoreBuiltin": [
+      "BootFailed",
+      "Cancelled",
+      "Deferred",
+      "Expired",
+      "HandedOff",
+      "Missing",
+      "NotStarted",
+      "Rejected",
+      "RestartFailed",
+      "Withdrawn"
+    ],
+    "Retire": [],
+    "RevalidateAndApply": [
+      "BootFailed",
+      "Cancelled",
+      "Deferred",
+      "Expired",
+      "HandedOff",
+      "Missing",
+      "NotStarted",
+      "Rejected",
+      "RestartFailed",
+      "Withdrawn"
+    ],
+    "ShowChangelog": [],
+    "ShowForced": [],
+    "ShowForcedReady": [],
+    "ShowForcedStore": [],
+    "ShowIncomplete": [],
+    "ShowOffer": [],
+    "ShowOptIn": [],
+    "ShowReady": [],
+    "ShowStore": [],
+    "VerifySignature": [
+      "DiffMissing",
+      "Missing",
+      "Rejected",
+      "SignatureValid",
+      "Transient"
+    ]
+  },
+  "table": {
+    "Artifact": {
+      "DiffEligible": {
+        "nextState": "Downloading",
+        "effect": "DownloadPackage"
+      },
+      "FullOnly": {
+        "nextState": "Downloading",
+        "effect": "DownloadPackage"
+      },
+      "Rejected": {
+        "nextState": "Stopped",
+        "effect": "None"
+      }
+    },
+    "Assess": {
+      "BootFailed": {
+        "nextState": "Stopped",
+        "effect": "Quarantine"
+      },
+      "Check": {
+        "nextState": "Assess",
+        "effect": "ReadRelease"
+      },
+      "Compare": {
+        "nextState": "Compare",
+        "effect": "AssessTarget"
+      },
+      "EmptyCustom": {
+        "nextState": "Builtin",
+        "effect": "QueueBuiltin"
+      },
+      "Frozen": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Invalid": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Offline": {
+        "nextState": "CheckLater",
+        "effect": "None"
+      },
+      "Stale": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Startup": {
+        "nextState": "StartupCheck",
+        "effect": "ReadStartup"
+      }
+    },
+    "AwaitUnlock": {
+      "Unlocked": {
+        "nextState": "Completion",
+        "effect": "Finalize"
+      }
+    },
+    "Builtin": {
+      "Rejected": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Stored": {
+        "nextState": "Cold",
+        "effect": "None"
+      }
+    },
+    "Channel": {
+      "Direct": {
+        "nextState": "Mode",
+        "effect": "ReadMode"
+      },
+      "ForcedStore": {
+        "nextState": "ForcedStore",
+        "effect": "ShowForcedStore"
+      },
+      "Store": {
+        "nextState": "Store",
+        "effect": "ShowStore"
+      },
+      "Unsupported": {
+        "nextState": "Stopped",
+        "effect": "None"
+      }
+    },
+    "CheckLater": {
+      "Cancel": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "RetryDue": {
+        "nextState": "Assess",
+        "effect": "ReadRelease"
+      }
+    },
+    "Cold": {
+      "BootFailed": {
+        "nextState": "Stopped",
+        "effect": "Quarantine"
+      },
+      "PolicyChanged": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
+      "Refresh": {
+        "nextState": "Cold",
+        "effect": "ReadRevision"
+      },
+      "Rejected": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Replaced": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
+      "Startup": {
+        "nextState": "StartupCheck",
+        "effect": "ReadStartup"
+      },
+      "Withdraw": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Withdrawn": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      }
+    },
+    "Compare": {
+      "BootFailed": {
+        "nextState": "Stopped",
+        "effect": "Quarantine"
+      },
+      "BundleNewer": {
+        "nextState": "Mode",
+        "effect": "ReadMode"
+      },
+      "BundleOlder": {
+        "nextState": "Artifact",
+        "effect": "ReadArtifact"
+      },
+      "Frozen": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Invalid": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "NoChange": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "ShellNewer": {
+        "nextState": "Channel",
+        "effect": "ReadChannel"
+      },
+      "Stale": {
+        "nextState": "Stopped",
+        "effect": "None"
+      }
+    },
+    "Completed": {},
+    "Completion": {
+      "AlreadySeen": {
+        "nextState": "Completed",
+        "effect": "None"
+      },
+      "DesktopPackage": {
+        "nextState": "Completed",
+        "effect": "NotifyDesktop"
+      },
+      "Force": {
+        "nextState": "Completed",
+        "effect": "ShowChangelog"
+      },
+      "Locked": {
+        "nextState": "AwaitUnlock",
+        "effect": "None"
+      },
+      "Manual": {
+        "nextState": "Completed",
+        "effect": "ShowChangelog"
+      },
+      "Rollback": {
+        "nextState": "Completed",
+        "effect": "None"
+      },
+      "Seamless": {
+        "nextState": "Completed",
+        "effect": "None"
+      },
+      "Silent": {
+        "nextState": "Completed",
+        "effect": "None"
+      }
+    },
+    "Confirm": {
+      "Active": {
+        "nextState": "Completion",
+        "effect": "Finalize"
+      },
+      "BootFailed": {
+        "nextState": "Stopped",
+        "effect": "Quarantine"
+      },
+      "Cancelled": {
+        "nextState": "Deferred",
+        "effect": "None"
+      },
+      "Deferred": {
+        "nextState": "Deferred",
+        "effect": "None"
+      },
+      "Expired": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "GraceExpired": {
+        "nextState": "RetryTask",
+        "effect": "None"
+      },
+      "Mismatch": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Missing": {
+        "nextState": "Recovery",
+        "effect": "None"
+      },
+      "NotStarted": {
+        "nextState": "Deferred",
+        "effect": "None"
+      },
+      "Rejected": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "RestartError": {
+        "nextState": "Restart",
+        "effect": "None"
+      },
+      "RestartFailed": {
+        "nextState": "Restart",
+        "effect": "None"
+      },
+      "RetryDue": {
+        "nextState": "Confirm",
+        "effect": "InspectActivation"
+      },
+      "RolledBack": {
+        "nextState": "Stopped",
+        "effect": "Quarantine"
+      },
+      "Startup": {
+        "nextState": "Confirm",
+        "effect": "InspectActivation"
+      },
+      "Superseded": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Withdrawn": {
+        "nextState": "Stopped",
+        "effect": "None"
+      }
+    },
+    "Deferred": {
+      "Startup": {
+        "nextState": "StartupCheck",
+        "effect": "ReadStartup"
+      },
+      "Withdraw": {
+        "nextState": "Stopped",
+        "effect": "None"
+      }
+    },
+    "Downloading": {
+      "Cancelled": {
+        "nextState": "Paused",
+        "effect": "None"
+      },
+      "DiffDownloaded": {
+        "nextState": "SignatureFile",
+        "effect": "FetchSignature"
+      },
+      "FullDownloaded": {
+        "nextState": "SignatureFile",
+        "effect": "FetchSignature"
+      },
+      "Missing": {
+        "nextState": "Recovery",
+        "effect": "None"
+      },
+      "Rejected": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Transient": {
+        "nextState": "RetryDownload",
+        "effect": "None"
+      },
+      "UrlExpired": {
+        "nextState": "RefreshUrl",
+        "effect": "None"
+      }
+    },
+    "Forced": {
+      "Accept": {
+        "nextState": "Artifact",
+        "effect": "ReadArtifact"
+      },
+      "BootFailed": {
+        "nextState": "Stopped",
+        "effect": "Quarantine"
+      },
+      "PolicyChanged": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
+      "Refresh": {
+        "nextState": "Forced",
+        "effect": "ReadRevision"
+      },
+      "Replaced": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
+      "Withdraw": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Withdrawn": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      }
+    },
+    "ForcedStore": {
+      "Accept": {
+        "nextState": "ForcedStore",
+        "effect": "OpenStore"
+      },
+      "Active": {
+        "nextState": "Completion",
+        "effect": "Finalize"
+      },
+      "BootFailed": {
+        "nextState": "Stopped",
+        "effect": "Quarantine"
+      },
+      "PolicyChanged": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
+      "Refresh": {
+        "nextState": "ForcedStore",
+        "effect": "ReadRevision"
+      },
+      "Rejected": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Replaced": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
+      "Startup": {
+        "nextState": "ForcedStore",
+        "effect": "InspectStore"
+      },
+      "Superseded": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Withdraw": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Withdrawn": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      }
+    },
+    "FullOnly": {
+      "Marked": {
+        "nextState": "Recovery",
+        "effect": "None"
+      },
+      "Superseded": {
+        "nextState": "Stopped",
+        "effect": "None"
+      }
+    },
+    "Gate": {
+      "Allowed": {
+        "nextState": "Confirm",
+        "effect": "RevalidateAndApply"
+      },
+      "BootFailed": {
+        "nextState": "Stopped",
+        "effect": "Quarantine"
+      },
+      "Corrupt": {
+        "nextState": "Recovery",
+        "effect": "None"
+      },
+      "Expired": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Missing": {
+        "nextState": "Missing",
+        "effect": "ReadRollback"
+      },
+      "PolicyChanged": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
+      "Refresh": {
+        "nextState": "Gate",
+        "effect": "ReadRevision"
+      },
+      "Rejected": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Replaced": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
+      "RetryDue": {
+        "nextState": "Gate",
+        "effect": "CheckGate"
+      },
+      "Startup": {
+        "nextState": "StartupCheck",
+        "effect": "ReadStartup"
+      },
+      "Withdraw": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Withdrawn": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      }
+    },
+    "Incomplete": {
+      "Accept": {
+        "nextState": "Artifact",
+        "effect": "ReadArtifact"
+      },
+      "BootFailed": {
+        "nextState": "Stopped",
+        "effect": "Quarantine"
+      },
+      "Cancel": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "PolicyChanged": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
+      "Refresh": {
+        "nextState": "Incomplete",
+        "effect": "ReadRevision"
+      },
+      "Replaced": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
+      "Withdraw": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Withdrawn": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      }
+    },
+    "Missing": {
+      "AlreadyBuiltin": {
+        "nextState": "Stopped",
+        "effect": "ClearBuiltin"
+      },
+      "OlderCustom": {
+        "nextState": "Confirm",
+        "effect": "RestoreBuiltin"
+      },
+      "OtherTarget": {
+        "nextState": "Recovery",
+        "effect": "None"
+      }
+    },
+    "Mode": {
+      "Force": {
+        "nextState": "Forced",
+        "effect": "ShowForced"
+      },
+      "Manual": {
+        "nextState": "Offer",
+        "effect": "ShowOffer"
+      },
+      "ManualDesktop": {
+        "nextState": "Offer",
+        "effect": "ShowOffer"
+      },
+      "Seamless": {
+        "nextState": "Preference",
+        "effect": "ReadPreference"
+      },
+      "Silent": {
+        "nextState": "Preference",
+        "effect": "ReadPreference"
+      }
+    },
+    "Offer": {
+      "Accept": {
+        "nextState": "Artifact",
+        "effect": "ReadArtifact"
+      },
+      "BootFailed": {
+        "nextState": "Stopped",
+        "effect": "Quarantine"
+      },
+      "Cancel": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "PolicyChanged": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
+      "Refresh": {
+        "nextState": "Offer",
+        "effect": "ReadRevision"
+      },
+      "Replaced": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
+      "Withdraw": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Withdrawn": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      }
+    },
+    "OptIn": {
+      "Accept": {
+        "nextState": "Artifact",
+        "effect": "ReadArtifact"
+      },
+      "AutoEnabled": {
+        "nextState": "Artifact",
+        "effect": "ReadArtifact"
+      },
+      "BootFailed": {
+        "nextState": "Stopped",
+        "effect": "Quarantine"
+      },
+      "Cancel": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "PolicyChanged": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
+      "Refresh": {
+        "nextState": "OptIn",
+        "effect": "ReadRevision"
+      },
+      "Replaced": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
+      "Withdraw": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Withdrawn": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      }
+    },
+    "Package": {
+      "DiffMissing": {
+        "nextState": "FullOnly",
+        "effect": "DisableDiff"
+      },
+      "Missing": {
+        "nextState": "Recovery",
+        "effect": "None"
+      },
+      "PackageValid": {
+        "nextState": "Prepare",
+        "effect": "PrepareTarget"
+      },
+      "Rejected": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Transient": {
+        "nextState": "RetryPackage",
+        "effect": "None"
+      }
+    },
+    "Paused": {
+      "Accept": {
+        "nextState": "Artifact",
+        "effect": "ReadArtifact"
+      },
+      "Withdraw": {
+        "nextState": "Stopped",
+        "effect": "None"
+      }
+    },
+    "Pending": {
+      "BootFailed": {
+        "nextState": "Stopped",
+        "effect": "Quarantine"
+      },
+      "InstallNow": {
+        "nextState": "Gate",
+        "effect": "CheckGate"
+      },
+      "PolicyChanged": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
+      "Refresh": {
+        "nextState": "Pending",
+        "effect": "ReadRevision"
+      },
+      "Replaced": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
+      "Startup": {
+        "nextState": "StartupCheck",
+        "effect": "ReadStartup"
+      },
+      "Withdraw": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Withdrawn": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      }
+    },
+    "Preference": {
+      "AutoOff": {
+        "nextState": "OptIn",
+        "effect": "ShowOptIn"
+      },
+      "Enabled": {
+        "nextState": "Artifact",
+        "effect": "ReadArtifact"
+      }
+    },
+    "Prepare": {
+      "LocationDenied": {
+        "nextState": "Incomplete",
+        "effect": "ShowIncomplete"
+      },
+      "Prepared": {
+        "nextState": "Ready",
+        "effect": "ReadReadyMode"
+      },
+      "Rejected": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Transient": {
+        "nextState": "RetryPrepare",
+        "effect": "None"
+      }
+    },
+    "Queue": {
+      "Rejected": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Stored": {
+        "nextState": "Pending",
+        "effect": "None"
+      }
+    },
+    "Ready": {
+      "BootFailed": {
+        "nextState": "Stopped",
+        "effect": "Quarantine"
+      },
+      "Force": {
+        "nextState": "Ready",
+        "effect": "ShowForcedReady"
+      },
+      "InstallNow": {
+        "nextState": "Gate",
+        "effect": "CheckGate"
+      },
+      "Manual": {
+        "nextState": "Ready",
+        "effect": "ShowReady"
+      },
+      "ManualDesktop": {
+        "nextState": "Queue",
+        "effect": "QueueTarget"
+      },
+      "PolicyChanged": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
+      "Refresh": {
+        "nextState": "Ready",
+        "effect": "ReadRevision"
+      },
+      "Replaced": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
+      "Rollback": {
+        "nextState": "Cold",
+        "effect": "QueueRollback"
+      },
+      "Seamless": {
+        "nextState": "Queue",
+        "effect": "QueueTarget"
+      },
+      "Silent": {
+        "nextState": "Queue",
+        "effect": "QueueTarget"
+      },
+      "Withdraw": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Withdrawn": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      }
+    },
+    "Recovery": {
+      "AutoRetry": {
+        "nextState": "Artifact",
+        "effect": "ReadArtifact"
+      },
+      "BootFailed": {
+        "nextState": "Stopped",
+        "effect": "Quarantine"
+      },
+      "Exhausted": {
+        "nextState": "Stopped",
+        "effect": "Freeze"
+      },
+      "RetryDue": {
+        "nextState": "Recovery",
+        "effect": "ReadRecoveryBudget"
+      },
+      "UserRetry": {
+        "nextState": "Incomplete",
+        "effect": "ShowIncomplete"
+      },
+      "Withdraw": {
+        "nextState": "Stopped",
+        "effect": "None"
+      }
+    },
+    "RefreshUrl": {
+      "DiffChanged": {
+        "nextState": "Refreshing",
+        "effect": "ClearOldDownload"
+      },
+      "DiffWithdrawn": {
+        "nextState": "Refreshing",
+        "effect": "ClearOldDownload"
+      },
+      "Exhausted": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Rejected": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "RetryDue": {
+        "nextState": "RefreshUrl",
+        "effect": "RefreshSignedUrl"
+      },
+      "SameRelease": {
+        "nextState": "Artifact",
+        "effect": "ReadArtifact"
+      },
+      "TargetChanged": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Withdraw": {
+        "nextState": "Stopped",
+        "effect": "None"
+      }
+    },
+    "Refreshing": {
+      "Rechecked": {
+        "nextState": "Artifact",
+        "effect": "ReadArtifact"
+      },
+      "Superseded": {
+        "nextState": "Stopped",
+        "effect": "None"
+      }
+    },
+    "Restart": {
+      "RetryDue": {
+        "nextState": "Confirm",
+        "effect": "RestartOnly"
+      },
+      "Startup": {
+        "nextState": "Confirm",
+        "effect": "InspectActivation"
+      }
+    },
+    "RetryDownload": {
+      "Available": {
+        "nextState": "Downloading",
+        "effect": "DownloadPackage"
+      },
+      "BootFailed": {
+        "nextState": "Stopped",
+        "effect": "Quarantine"
+      },
+      "Exhausted": {
+        "nextState": "Stopped",
+        "effect": "Freeze"
+      },
+      "Rejected": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "RetryDue": {
+        "nextState": "RetryDownload",
+        "effect": "ReadBudget"
+      },
+      "Withdraw": {
+        "nextState": "Stopped",
+        "effect": "None"
+      }
+    },
+    "RetryFetch": {
+      "Available": {
+        "nextState": "SignatureFile",
+        "effect": "FetchSignature"
+      },
+      "BootFailed": {
+        "nextState": "Stopped",
+        "effect": "Quarantine"
+      },
+      "Exhausted": {
+        "nextState": "Stopped",
+        "effect": "Freeze"
+      },
+      "Rejected": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "RetryDue": {
+        "nextState": "RetryFetch",
+        "effect": "ReadBudget"
+      },
+      "Withdraw": {
+        "nextState": "Stopped",
+        "effect": "None"
+      }
+    },
+    "RetryPackage": {
+      "Available": {
+        "nextState": "Package",
+        "effect": "CheckPackage"
+      },
+      "BootFailed": {
+        "nextState": "Stopped",
+        "effect": "Quarantine"
+      },
+      "Exhausted": {
+        "nextState": "Stopped",
+        "effect": "Freeze"
+      },
+      "Rejected": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "RetryDue": {
+        "nextState": "RetryPackage",
+        "effect": "ReadBudget"
+      },
+      "Withdraw": {
+        "nextState": "Stopped",
+        "effect": "None"
+      }
+    },
+    "RetryPrepare": {
+      "Available": {
+        "nextState": "Prepare",
+        "effect": "PrepareTarget"
+      },
+      "BootFailed": {
+        "nextState": "Stopped",
+        "effect": "Quarantine"
+      },
+      "Exhausted": {
+        "nextState": "Stopped",
+        "effect": "Freeze"
+      },
+      "Rejected": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "RetryDue": {
+        "nextState": "RetryPrepare",
+        "effect": "ReadBudget"
+      },
+      "Withdraw": {
+        "nextState": "Stopped",
+        "effect": "None"
+      }
+    },
+    "RetryTask": {
+      "Available": {
+        "nextState": "StartupCheck",
+        "effect": "ReadStartup"
+      },
+      "BootFailed": {
+        "nextState": "Stopped",
+        "effect": "Quarantine"
+      },
+      "Exhausted": {
+        "nextState": "Stopped",
+        "effect": "Freeze"
+      },
+      "Rejected": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "RetryDue": {
+        "nextState": "RetryTask",
+        "effect": "ReadBudget"
+      },
+      "Withdraw": {
+        "nextState": "Stopped",
+        "effect": "None"
+      }
+    },
+    "RetryVerify": {
+      "Available": {
+        "nextState": "SignatureCheck",
+        "effect": "VerifySignature"
+      },
+      "BootFailed": {
+        "nextState": "Stopped",
+        "effect": "Quarantine"
+      },
+      "Exhausted": {
+        "nextState": "Stopped",
+        "effect": "Freeze"
+      },
+      "Rejected": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "RetryDue": {
+        "nextState": "RetryVerify",
+        "effect": "ReadBudget"
+      },
+      "Withdraw": {
+        "nextState": "Stopped",
+        "effect": "None"
+      }
+    },
+    "SignatureCheck": {
+      "DiffMissing": {
+        "nextState": "FullOnly",
+        "effect": "DisableDiff"
+      },
+      "Missing": {
+        "nextState": "Recovery",
+        "effect": "None"
+      },
+      "Rejected": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "SignatureValid": {
+        "nextState": "Package",
+        "effect": "CheckPackage"
+      },
+      "Transient": {
+        "nextState": "RetryVerify",
+        "effect": "None"
+      }
+    },
+    "SignatureFile": {
+      "Fetched": {
+        "nextState": "SignatureCheck",
+        "effect": "VerifySignature"
+      },
+      "Rejected": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Transient": {
+        "nextState": "RetryFetch",
+        "effect": "None"
+      }
+    },
+    "StartupCheck": {
+      "Aligned": {
+        "nextState": "Completion",
+        "effect": "Finalize"
+      },
+      "AlreadyTried": {
+        "nextState": "Deferred",
+        "effect": "None"
+      },
+      "BootFailed": {
+        "nextState": "Stopped",
+        "effect": "Quarantine"
+      },
+      "BuildChanged": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Expired": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "LegacyReady": {
+        "nextState": "Gate",
+        "effect": "CheckGate"
+      },
+      "Missing": {
+        "nextState": "Missing",
+        "effect": "ReadRollback"
+      },
+      "NoTask": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "NotDue": {
+        "nextState": "RetryTask",
+        "effect": "None"
+      },
+      "PendingValid": {
+        "nextState": "Gate",
+        "effect": "CheckGate"
+      },
+      "PreApplied": {
+        "nextState": "Confirm",
+        "effect": "InspectActivation"
+      },
+      "Running": {
+        "nextState": "Deferred",
+        "effect": "None"
+      },
+      "StaleRunning": {
+        "nextState": "RetryTask",
+        "effect": "None"
+      }
+    },
+    "Stopped": {},
+    "Store": {
+      "Accept": {
+        "nextState": "Store",
+        "effect": "OpenStore"
+      },
+      "Active": {
+        "nextState": "Completion",
+        "effect": "Finalize"
+      },
+      "BootFailed": {
+        "nextState": "Stopped",
+        "effect": "Quarantine"
+      },
+      "Cancel": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "PolicyChanged": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
+      "Refresh": {
+        "nextState": "Store",
+        "effect": "ReadRevision"
+      },
+      "Rejected": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Replaced": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
+      "Startup": {
+        "nextState": "Store",
+        "effect": "InspectStore"
+      },
+      "Superseded": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Withdraw": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Withdrawn": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      }
+    }
+  }
+}

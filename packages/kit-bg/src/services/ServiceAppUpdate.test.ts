@@ -3570,6 +3570,36 @@ describe('ServiceAppUpdate state transitions', () => {
       expect(atomValue.status).toBe(EAppUpdateStatus.notify);
     });
 
+    test('drops deferred auto-download when the same version changes its artifact', async () => {
+      resetAtom({ status: EAppUpdateStatus.done, updateAt: 0 });
+      mockLatestInfo({
+        version: '1.0.0',
+        jsBundleVersion: '5',
+        jsBundle: {
+          downloadUrl: 'https://cdn.onekey.so/bundle-v5.zip',
+          sha256: 'abc',
+          fileSize: 2048,
+        },
+        updateStrategy: EUpdateStrategy.silent,
+      });
+      jest.spyOn(service, 'isNeedSyncAppUpdateInfo').mockResolvedValue(true);
+      jest.spyOn(service, 'refreshUpdateStatus').mockResolvedValue(undefined);
+      const emitSpy = jest.spyOn(appEventBus, 'emit');
+
+      await service.fetchAppUpdateInfo(true);
+      expect(atomValue.status).toBe(EAppUpdateStatus.notify);
+      atomValue = {
+        ...atomValue,
+        jsBundle: { ...atomValue.jsBundle!, sha256: 'def' },
+      };
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(emitSpy).not.toHaveBeenCalledWith(
+        EAppEventBusNames.StartAutoDownloadUpdate,
+        expect.anything(),
+      );
+    });
+
     test('auto-starts download for a seamless appShell upgrade discovered mid-session', async () => {
       resetAtom({ status: EAppUpdateStatus.done, updateAt: 0 });
       mockLatestInfo({

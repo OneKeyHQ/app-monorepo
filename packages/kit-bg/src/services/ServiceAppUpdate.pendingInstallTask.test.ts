@@ -1512,6 +1512,8 @@ describe('executeBundleSwitchTask rollback to builtin', () => {
     BundleUpdate.switchBundle.mockReset().mockResolvedValue(undefined);
 
     const rollbackTask = makeSwitchTask({
+      status: 'running',
+      runningStartedAt: Date.now(),
       taskId: 'jsbundle:1.0.0:0',
       targetBundleVersion: '0',
       payload: {
@@ -1521,6 +1523,7 @@ describe('executeBundleSwitchTask rollback to builtin', () => {
       },
     });
 
+    resetPendingTask(rollbackTask);
     // Call executeBundleSwitchTask directly via prototype.
     // It throws BUILTIN_FALLBACK_RELAUNCH after clearing the task and
     // triggering relaunch, so the caller's success path is skipped.

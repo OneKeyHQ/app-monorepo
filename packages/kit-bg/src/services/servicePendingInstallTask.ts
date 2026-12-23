@@ -16,6 +16,12 @@ import {
   resolveUpdateDecision,
 } from '@onekeyhq/shared/src/appUpdate';
 import {
+  canHandOffUpdate,
+  missingBundleRecovery,
+  reconcileStartup,
+  shouldQueuePreparedUpdate,
+} from '@onekeyhq/shared/src/appUpdate/policy';
+import {
   backgroundClass,
   backgroundMethod,
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
@@ -854,10 +860,11 @@ class ServicePendingInstallTask {
       decision.decision === 'appShellUpdate' &&
       releaseInfo.updateStrategy === EUpdateStrategy.manual;
     if (
-      decision.decision !== 'jsBundleRollback' &&
-      releaseInfo.updateStrategy !== EUpdateStrategy.seamless &&
-      releaseInfo.updateStrategy !== EUpdateStrategy.silent &&
-      !isManualDesktopAppUpdate
+      !shouldQueuePreparedUpdate({
+        decision: decision.decision,
+        strategy: releaseInfo.updateStrategy,
+        manualDesktop: !!isManualDesktopAppUpdate,
+      })
     ) {
       defaultLogger.app.appUpdate.pendingTaskUpsertDecision({
         traceId,
@@ -1548,6 +1555,43 @@ class ServicePendingInstallTask {
     return false;
   }
 
+  // Verification and package lookup yield to other writers. Never resurrect a
+  // withdrawn revision or overwrite a successor with an old install receipt.
+  private async requireCurrentHandoff(task: IPendingInstallTask) {
+    const control = await appUpdatePersistAtom.get();
+    const current = await getPendingInstallTask();
+    if (
+      !current ||
+      !this.isValidPendingInstallTask(current) ||
+      current.taskId !== task.taskId ||
+      current.revision !== task.revision ||
+      current.runningStartedAt !== task.runningStartedAt ||
+      current.status !== EPendingInstallTaskStatus.running ||
+      current.type !== task.type ||
+      this.getTargetKey(current) !== this.getTargetKey(task)
+    ) {
+      throw createUpdateError({
+        code: EUpdateErrorCode.cancelled,
+        step: 'install',
+      });
+    }
+    const ignored = control.ignoredTargets?.[this.getTargetKey(task)];
+    const now = Date.now();
+    if (
+      !canHandOffUpdate({
+        expired: Math.min(current.expiresAt, task.expiresAt) <= now,
+        quarantined:
+          ignored?.reason === 'BOOT_FAILED' && ignored.expiresAt > now,
+      })
+    ) {
+      await clearPendingInstallTask();
+      throw createUpdateError({
+        code: EUpdateErrorCode.cancelled,
+        step: 'install',
+      });
+    }
+  }
+
   private async executeBundleSwitchTask(
     task: Extract<
       IPendingInstallTask,
@@ -1567,17 +1611,21 @@ class ServicePendingInstallTask {
       // retrying the download — the builtin bundle is always available.
       const currentBundle = Number(platformEnv.bundleVersion || '0');
       const targetBundle = Number(bundleVersion || '0');
-      if (
+      const older =
         Number.isFinite(currentBundle) &&
         Number.isFinite(targetBundle) &&
-        targetBundle < currentBundle
-      ) {
+        targetBundle < currentBundle;
+      const recovery = missingBundleRecovery(
+        older,
+        older && (await this.isRunningBuiltinBundle()),
+      );
+      if (recovery !== 'recover') {
+        await this.requireCurrentHandoff(task);
         // If native already rolled back to builtin (e.g. bundle validation
         // failed at native startup), we are already running the builtin
         // bundle.  Just clear native metadata and the pending task — no
         // restart needed.
-        const alreadyBuiltin = await this.isRunningBuiltinBundle();
-        if (alreadyBuiltin) {
+        if (recovery === 'clear') {
           defaultLogger.app.appUpdate.log(
             `executeBundleSwitchTask: rollback target ${bundleVersion} not found locally, already on builtin — clearing without restart`,
           );
@@ -1644,6 +1692,7 @@ class ServicePendingInstallTask {
     // manualInstallPackage) cannot trigger rollback because
     // isNeedUpdate.shouldUpdate excludes jsBundleRollback.
 
+    await this.requireCurrentHandoff(task);
     // Persist appliedWaitingVerify BEFORE switchBundle because switchBundle
     // terminates the process (desktop: app.exit(0), native:
     // appRestart({ mode: All }) after 2.5s).  Code after switchBundle never
@@ -1738,11 +1787,6 @@ class ServicePendingInstallTask {
           : prev,
       );
     }
-    await setPendingInstallTask({
-      ...task,
-      status: EPendingInstallTaskStatus.appliedWaitingVerify,
-      lastError: undefined,
-    });
     const restoreStartupSource = async () => {
       if (!recordStartupSource) return;
       await appUpdatePersistAtom.set((prev) =>
@@ -1754,6 +1798,12 @@ class ServicePendingInstallTask {
       );
     };
     try {
+      await this.requireCurrentHandoff(task);
+      await setPendingInstallTask({
+        ...task,
+        status: EPendingInstallTaskStatus.appliedWaitingVerify,
+        lastError: undefined,
+      });
       const started = await AppUpdate.installPackage({
         ...appInfo,
         installSource:
@@ -2178,7 +2228,12 @@ class ServicePendingInstallTask {
         ...this.buildTaskLogFields(task),
       });
 
-      if (targetMatch) {
+      const startup = reconcileStartup(
+        targetMatch,
+        scheduledMatch,
+        !task.nextRetryAt || task.nextRetryAt <= now,
+      );
+      if (startup === 'complete') {
         await this.resetTargetControlState(targetKey);
         await this.clearPendingTaskWithLog({
           traceId,
@@ -2188,7 +2243,7 @@ class ServicePendingInstallTask {
         return;
       }
 
-      if (!scheduledMatch) {
+      if (startup === 'discard') {
         await this.clearPendingTaskWithLog({
           traceId,
           task,
@@ -2198,7 +2253,7 @@ class ServicePendingInstallTask {
         return;
       }
 
-      if (task.nextRetryAt && task.nextRetryAt > now) {
+      if (startup === 'wait') {
         defaultLogger.app.appUpdate.pendingTaskValidation({
           traceId,
           requestSeq,
@@ -2266,7 +2321,8 @@ class ServicePendingInstallTask {
           const currentTask = await getPendingInstallTask();
           if (
             currentTask?.taskId !== runningTask.taskId ||
-            currentTask.revision !== runningTask.revision
+            currentTask.revision !== runningTask.revision ||
+            currentTask.runningStartedAt !== runningTask.runningStartedAt
           )
             return;
           await setPendingInstallTask({
@@ -2288,12 +2344,9 @@ class ServicePendingInstallTask {
         if (runningTask.type === EPendingInstallTaskType.jsBundleSwitch) {
           return true;
         }
+        // Both installers persist the intent before handing off. The old
+        // revision may no longer own the task when the installer returns.
         const durationMs = Date.now() - startedAt;
-        await setPendingInstallTask({
-          ...runningTask,
-          status: EPendingInstallTaskStatus.appliedWaitingVerify,
-          lastError: undefined,
-        });
         defaultLogger.app.appUpdate.pendingSwitchResult({
           traceId,
           requestSeq,

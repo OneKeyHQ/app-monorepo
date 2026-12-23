@@ -1130,6 +1130,7 @@
   "globals": {},
   // Ignore patterns matching .eslintrc.js ignorePatterns
   "ignorePatterns": [
+    "packages/shared/src/appUpdate/formal/generated/**",
     "*.wasm.bin",
     ".worktree/**",
     ".claude/worktrees/**",

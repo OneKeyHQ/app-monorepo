@@ -26,6 +26,10 @@ import {
   resolveUpdateDecision,
 } from '@onekeyhq/shared/src/appUpdate';
 import {
+  resumeDownloadStage,
+  shouldDownloadRelease,
+} from '@onekeyhq/shared/src/appUpdate/policy';
+import {
   type EDesktopUpdateArch,
   isAllowedDesktopUpdateUrl,
   matchesLinuxAppImageArch,
@@ -120,7 +124,7 @@ function matchesFailedPackageSnapshot(
   );
 }
 
-function matchesExpectedReadySnapshot(
+function matchesExpectedUpdateSnapshot(
   current: IAppUpdateInfo,
   expected: IAppUpdateInfo,
 ) {
@@ -1161,7 +1165,7 @@ class ServiceAppUpdate extends ServiceBase {
           snapshot.status !== EAppUpdateStatus.manualInstall) ||
         isFirstLaunchAfterUpdated(snapshot) ||
         (expectedSnapshot &&
-          !matchesExpectedReadySnapshot(snapshot, expectedSnapshot))
+          !matchesExpectedUpdateSnapshot(snapshot, expectedSnapshot))
       ) {
         return snapshot;
       }
@@ -1211,7 +1215,7 @@ class ServiceAppUpdate extends ServiceBase {
 
       let invalidated = false;
       await appUpdatePersistAtom.set((current) => {
-        if (!matchesExpectedReadySnapshot(current, postCleanupSnapshot)) {
+        if (!matchesExpectedUpdateSnapshot(current, postCleanupSnapshot)) {
           return current;
         }
         invalidated = true;
@@ -1816,25 +1820,15 @@ class ServiceAppUpdate extends ServiceBase {
     this.resumeStalledDownloadLastFiredAt = claimedAt;
     const snapshot = await appUpdatePersistAtom.get();
     const { status, updateError } = snapshot;
-    let step: 'downloadPackage' | 'downloadASC' | 'verifyASC' | null = null;
-    if (
-      status === EAppUpdateStatus.downloadPackageFailed &&
-      updateError &&
-      isRetryableUpdateError(updateError)
-    ) {
-      step = 'downloadPackage';
-    } else if (
-      status === EAppUpdateStatus.downloadASCFailed &&
-      updateError &&
-      isRetryableUpdateError(updateError)
-    ) {
-      step = 'downloadASC';
-    } else if (
-      status === EAppUpdateStatus.verifyASCFailed &&
-      getUpdateFileType(snapshot) === EUpdateFileType.jsBundle &&
-      updateError &&
-      isRetryableUpdateError(updateError)
-    ) {
+    let step =
+      updateError && isRetryableUpdateError(updateError)
+        ? resumeDownloadStage(
+            status,
+            status === EAppUpdateStatus.verifyASCFailed &&
+              getUpdateFileType(snapshot) === EUpdateFileType.jsBundle,
+          )
+        : null;
+    if (step === 'verifyASC') {
       const targetKey = this.computeUpdateTargetKey(snapshot);
       const isForce = snapshot.updateStrategy === EUpdateStrategy.force;
       const skippedByControl =
@@ -1846,9 +1840,7 @@ class ServiceAppUpdate extends ServiceBase {
           false,
           { isForceUpdate: isForce },
         ));
-      if (!skippedByControl) {
-        step = 'verifyASC';
-      }
+      if (skippedByControl) step = null;
     }
     if (step === null) {
       // Release the claim so a subsequent foreground transition that DOES
@@ -3719,6 +3711,7 @@ class ServiceAppUpdate extends ServiceBase {
       );
       let blockedByControl = false;
       let shouldClearSupersededPendingTask = false;
+      let published: IAppUpdateInfo | undefined;
       await this.appShellTargetMutex.runExclusive(async () => {
         if (
           (decision.decision === 'jsBundleUpgrade' ||
@@ -3839,6 +3832,7 @@ class ServiceAppUpdate extends ServiceBase {
           | undefined;
         let revokedQuitTarget: typeof supersededQuitTarget;
         const publishReleaseInfo = (prev: IAppUpdateInfo): IAppUpdateInfo => {
+          published = undefined;
           if (revalidation) {
             if (!revalidation.matchesTarget(prev)) return prev;
             if (!shouldUpdate) return clearDesktopAppShellTarget(prev);
@@ -4065,7 +4059,7 @@ class ServiceAppUpdate extends ServiceBase {
             nextBundleVersion: effectiveJsBundleVersion ?? null,
           });
 
-          return {
+          published = {
             ...prev,
             ...releaseInfo,
             // Explicitly clear stale URLs when server no longer returns them
@@ -4115,6 +4109,7 @@ class ServiceAppUpdate extends ServiceBase {
               ? platformEnv.version
               : prev.previousAppVersion,
           };
+          return published;
         };
         for (;;) {
           supersededQuitTarget = undefined;
@@ -4134,35 +4129,21 @@ class ServiceAppUpdate extends ServiceBase {
         });
       }
 
-      // Auto-trigger the background download so the user does not need to
-      // manually initiate the update. Two cases qualify:
-      //   1. jsBundleRollback — always auto-downloaded; a rollback is a
-      //      corrective action, independent of the server-provided strategy.
-      //   2. A normal upgrade (jsBundleUpgrade / appShellUpdate) whose server
-      //      strategy is silent/seamless (isAutoUpdateStrategy). Without this,
-      //      an update discovered mid-session only flips status to `notify`
-      //      and the silent download never starts until the next cold start
-      //      re-runs the once-per-launch first-launch dispatch in
-      //      AppUpdateForeground — i.e. "must restart the app before the
-      //      download begins" (OK-55397). This mirrors that cold-start
-      //      auto-download path so mid-session discovery is handled the same
-      //      way. (Store-based app-shell updates are shipped as `manual` by
-      //      the server, so isAutoUpdateStrategy excludes them here.)
-      // The download flow eventually calls readyToInstall →
-      // syncPendingInstallTask → relaunch.
-      const shouldAutoDownload =
-        decision.decision === 'jsBundleRollback' ||
-        (isAutoUpdateStrategy(releaseInfo.updateStrategy) &&
-          (decision.decision === 'jsBundleUpgrade' ||
-            decision.decision === 'appShellUpdate'));
+      // Discovery and cold startup use the same pinned strategy. Store
+      // handoffs never run the direct downloader, even on a bad response.
       const autoDownloadEnabled =
         decision.decision !== 'appShellUpdate' ||
         !platformEnv.isDesktop ||
         (await settingsPersistAtom.get()).enableAutoDownloadAppUpdate !== false;
+      const expected = published;
       if (
-        shouldAutoDownload &&
-        autoDownloadEnabled &&
-        (await appUpdatePersistAtom.get()).status === EAppUpdateStatus.notify
+        expected?.status === EAppUpdateStatus.notify &&
+        shouldDownloadRelease({
+          decision: decision.decision,
+          strategy: releaseInfo.updateStrategy,
+          store: !!releaseInfo.storeUrl || !!platformEnv.isDesktopStore,
+          autoEnabled: autoDownloadEnabled,
+        })
       ) {
         // Verify target is not frozen/ignored before auto-triggering download.
         // Mirror the freeze-check target key built above (line ~1442) so the
@@ -4197,7 +4178,17 @@ class ServiceAppUpdate extends ServiceBase {
           setTimeout(() => {
             void (async () => {
               const current = await appUpdatePersistAtom.get();
-              if (current.status !== EAppUpdateStatus.notify) {
+              if (
+                !matchesExpectedUpdateSnapshot(current, expected) ||
+                current.updateStrategy !== expected.updateStrategy ||
+                current.isRollbackTarget !== expected.isRollbackTarget ||
+                current.jsBundle?.diffDownloadUrl !==
+                  expected.jsBundle?.diffDownloadUrl ||
+                current.jsBundle?.diffSha256 !==
+                  expected.jsBundle?.diffSha256 ||
+                current.jsBundle?.diffSignature !==
+                  expected.jsBundle?.diffSignature
+              ) {
                 return;
               }
               defaultLogger.app.appUpdate.log(

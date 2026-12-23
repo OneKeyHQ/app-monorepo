@@ -181,7 +181,17 @@ jobs:
 
       - name: Verify app-update TLA+ formal model
         if: steps.lint-scope.outputs.run_app_update_formal == 'true'
+        env:
+          UPDATE_POLICY_REPORT: ${{ runner.temp }}/update-policy
         run: bash packages/shared/src/appUpdate/formal/verify-tla.sh
+
+      - name: Upload the verified App policy for offline review
+        if: steps.lint-scope.outputs.run_app_update_formal == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: UpdatePolicy-review
+          path: ${{ runner.temp }}/update-policy/UpdatePolicy.html
+          if-no-files-found: error
 
       # A depth-2 checkout has only the two parents of the synthetic merge.
       # Pin both SHAs and paginate the comparison, including merge commits.

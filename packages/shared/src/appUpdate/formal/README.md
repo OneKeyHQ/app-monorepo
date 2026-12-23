@@ -1,0 +1,78 @@
+# App update policy
+
+[UpdatePolicy.tla](UpdatePolicy.tla) owns the business decisions. Edit the
+rules there and regenerate the JSON and TypeScript together. The separate
+[UpdateModule](UpdateModule.tla) model checks concurrent workers and durable
+state. It is not a second source of business decisions.
+
+## Generate and review
+
+Run from the App root with Node, Java 17, Git and the normal immutable Yarn
+install. The first command downloads and checks the pinned TLC jar, runs the
+existing concurrency checks, verifies the committed policy artifacts and
+writes the offline review. CI uploads the same file as `UpdatePolicy-review`.
+
+```sh
+formal=packages/shared/src/appUpdate/formal
+bash "$formal/verify-tla.sh"
+bash "$formal/policy.sh" generate
+bash "$formal/policy.sh" verify
+```
+
+The report is `node_modules/.cache/update-policy/UpdatePolicy.html`.
+Set `UPDATE_POLICY_REPORT` to change that directory. For a comparison set
+`UPDATE_POLICY_BASELINE` to an older file also named UpdatePolicy.tla.
+Use `policy.sh inspect` to preview changes before generation. Only verify
+compares artifacts, runs the runtime model and replays compiled TypeScript.
+The shell wrapper builds the CLI from a pinned public app-modules commit
+until a released dev dependency supports target selection. For offline work,
+set `TLA_DECISIONS_CLI` to a prebuilt lib/cli.js and `TLA2TOOLS_JAR` to
+the pinned v1.7.4 jar. No SDK upgrade or native build is needed.
+
+Start with the graph. Select a state and follow a branch in 推演. Try
+different results and interruptions. Use the action view for the allowed
+results and recovery operation. The command matrix distinguishes explicit
+waits from undeclared inputs. An amber cell means the model waits by
+default. Check whether a caller can actually send the command and what
+product behavior is intended. Do not turn all amber cells into explicit
+ignores. Labels at the end of the TLA+ file are display-only comments.
+
+## Runtime ownership
+
+[policy.ts](../policy.ts) translates persisted wire values and evidence into
+pure generated decisions. The background service owns the persisted update
+snapshot and pending install task. Foreground and background can inhabit
+different JS heaps. Neither caches a second mutable machine. Keep the existing
+mutex, budgets, cancellation and native admission checks around each effect.
+A numeric generated ordinal must never enter storage or an IPC payload.
+
+| Decision | Execution and evidence |
+| --- | --- |
+| Assess → Compare → Channel | ServiceAppUpdate checks freshness, an explicit empty release set with an active custom bundle, shell-first comparison, frozen targets and boot quarantine. An absent or malformed version alone cannot trigger rollback. |
+| Mode → Preference → Offer / Forced / Store / OptIn | Both discovery and initial UI use the same release policy. AppUpdateForeground presents a view after unlock. A displayed prompt is not consent. Accept, Cancel and AutoEnabled are later commands. Forced prompts ignore Cancel. Direct downloads exclude stores. |
+| Artifact → Downloading | The foreground hook calls BundleUpdate.downloadBundle or AppUpdate.downloadPackage. The returned artifact may differ from the requested one. A download receipt is not a verification result. |
+| SignatureFile → SignatureCheck → Package | Bundle downloadBundleASC validates inline signature parameters. verifyBundleASC handles verification, reconstruction and host fallback. verifyBundle checks the package. Shell adapters use downloadASC, verifyASC and verifyPackage. The hook keeps its mutex across the chain and waits for native settlement after timeouts. |
+| FullOnly / RefreshUrl / Recovery | Only PACKAGE_MISSING at a bundle verification stage with diff evidence sets the JS session marker keyed by target and digests. Clear obsolete bytes and consult the retry budget. Remove withdrawn diff fields on URL refresh. Never retry a rejected signature as a missing package. |
+| Prepare → Ready / Queue / Cold | Desktop preparation can be unavailable or denied. Manual and forced direct installs require user action. A new seamless task yields. Rollbacks wait for startup. Store handoff opens an external destination. |
+| StartupCheck → Missing / Gate | servicePendingInstallTask reconciles prelaunch, build identity, expiry, backoff and missing older bundles. Before handoff it checks durable task identity, revision, running attempt and boot quarantine. UI callbacks independently re-read the live receipt and cannot downgrade. |
+| Confirm → Restart / Deferred / Completion | A switch can terminate the process. An installer return, a prepared quit handler and a five-second healthy signal do not prove activation. Inspect the next launch. A failed restart can require only a restart. A confirmed rollback quarantines the failed target. |
+| Completion → AwaitUnlock / Completed | Keep an unconsumed receipt while locked. Auto and rollback flows skip the changelog. An eligible desktop shell uses its banner. Show a manual or forced changelog at most once. |
+
+## Host-only work and limits
+
+- The [SDK fallback model](https://github.com/OneKeyHQ/app-modules/blob/b993bce7cd0ad651f42c0458d47818bfe3c9c8c7/native-modules/react-native-bundle-update/formal/BundleFallback.tla)
+  checks decisions inside an opaque SDK call. Transport failures can use a
+  session marker. Reconstruction fallback requires a durable descriptor.
+  JS cannot observe every intermediate step or issue a second fallback.
+- Mobile native startup and the Electron main process own prelaunch selection,
+  validation, repeated boot failure and recovery when JS cannot start. Hosts
+  also own trusted verification, writes, locks and OS handoff. APK methods
+  are for Android direct distribution only. Desktop package availability
+  has more states than mobile. A false installer result cannot distinguish
+  busy, cancelled and disallowed.
+- The generated Machine is exercised by replay. Production uses projections
+  at the boundaries above. The existing services and hooks still execute
+  transfers, refresh URLs and manage persistence. TLC models abstract
+  outcomes and finite evidence. It cannot prove host I/O, process-wide
+  atomicity, platform-specific retry classification or a successful restart.
+  Validate those separately on packaged apps and devices.

@@ -18,6 +18,12 @@ import {
   markWhatsNewShown,
 } from '@onekeyhq/shared/src/appUpdate';
 import {
+  canInstallBundleFromUi,
+  completionAction,
+  releaseAction,
+  transferAction,
+} from '@onekeyhq/shared/src/appUpdate/policy';
+import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
@@ -362,9 +368,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
       jsBundleVersion: response?.jsBundleVersion,
       status: response?.status,
     });
-    const updateStrategy = response?.updateStrategy ?? EUpdateStrategy.manual;
     return {
-      isForceUpdate: isForceUpdateStrategy(updateStrategy),
       isNeedUpdate: shouldUpdate,
       isRollback,
       updateFileType: fileType,
@@ -391,7 +395,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
         .then(
           async ({
             isNeedUpdate: needUpdate,
-            isForceUpdate,
+            updateFileType,
             isRollback,
             response,
           }) => {
@@ -405,16 +409,30 @@ export function useAppUpdateForegroundEffects(enabled = true) {
             const updateStrategy =
               response?.updateStrategy ?? EUpdateStrategy.manual;
             if (needUpdate) {
-              if (isAutoUpdateStrategy(updateStrategy)) {
-                const canAutoDownload =
-                  !platformEnv.isDesktop ||
-                  !response ||
-                  getUpdateFileType(response) !== EUpdateFileType.appShell ||
-                  (await backgroundApiProxy.serviceSetting.getEnableAutoDownloadAppUpdate());
-                if (canAutoDownload) void downloadPackage();
-              } else if (isForceUpdate) {
+              const shell = updateFileType === EUpdateFileType.appShell;
+              const autoEnabled =
+                !shell ||
+                !platformEnv.isDesktop ||
+                !isAutoUpdateStrategy(updateStrategy) ||
+                (await backgroundApiProxy.serviceSetting.getEnableAutoDownloadAppUpdate());
+              if (cancelled) return;
+              const action = releaseAction({
+                decision: shell ? 'appShellUpdate' : 'jsBundleUpgrade',
+                strategy: updateStrategy,
+                store: !!response?.storeUrl || !!platformEnv.isDesktopStore,
+                autoEnabled,
+              });
+              if (action === 'ReadArtifact') {
+                void downloadPackage();
+              } else if (
+                action === 'ShowForced' ||
+                action === 'ShowForcedStore'
+              ) {
                 toUpdatePreviewPage(true, response);
-              } else if (platformEnv.isNative || platformEnv.isDesktop) {
+              } else if (
+                (action === 'ShowOffer' || action === 'ShowStore') &&
+                (platformEnv.isNative || platformEnv.isDesktop)
+              ) {
                 scheduleUpdateUi(() => {
                   showUpdateDialog(false, response);
                 }, 200);
@@ -581,25 +599,20 @@ export function useAppUpdateForegroundEffects(enabled = true) {
           fileType === EUpdateFileType.appShell &&
           info.updateStrategy !== EUpdateStrategy.force &&
           !info.storeUrl;
-        if (isDesktopPackage && info.latestVersion) {
+        const presentation = completionAction({
+          strategy: info.updateStrategy,
+          rollback: !!info.isRollbackTarget,
+          desktopPackage: !!isDesktopPackage,
+          alreadySeen: whatsNewAlreadyShown,
+        });
+        if (presentation === 'NotifyDesktop' && info.latestVersion) {
           await backgroundApiProxy.serviceAppUpdate.refreshCurrentFeaturedChangelog();
           desktopUpdateBanner = { version: info.latestVersion };
           appEventBus.emit(EAppEventBusNames.AppUpdateCompleted, {
             version: info.latestVersion,
           });
         }
-        // Auto-update strategies (silent + seamless) complete invisibly, so
-        // they must NOT pop the changelog / "what's new" page after the update
-        // applies — only user-facing (manual / force) updates do. Previously
-        // only `seamless` was excluded; `silent` is now treated identically
-        // per product requirement (silent updates must not show the changelog
-        // on completion, same as seamless).
-        if (
-          !isDesktopPackage &&
-          !isAutoUpdateStrategy(info.updateStrategy) &&
-          !info.isRollbackTarget &&
-          !whatsNewAlreadyShown
-        ) {
+        if (presentation === 'ShowChangelog') {
           if (fileType === EUpdateFileType.appShell) {
             await backgroundApiProxy.serviceAppUpdate.refreshCurrentFeaturedChangelog();
           }
@@ -646,13 +659,14 @@ export function useAppUpdateForegroundEffects(enabled = true) {
         toUpdatePreviewPage(true, { ...info, isForceUpdate: forceUpdate });
       }
 
-      if (info.status === EAppUpdateStatus.downloadPackage) {
+      const transfer = transferAction(info.status);
+      if (transfer === 'DownloadPackage') {
         void downloadPackage();
-      } else if (info.status === EAppUpdateStatus.downloadASC) {
+      } else if (transfer === 'FetchSignature') {
         void downloadASC();
-      } else if (info.status === EAppUpdateStatus.verifyASC) {
+      } else if (transfer === 'VerifySignature') {
         void verifyASC();
-      } else if (info.status === EAppUpdateStatus.verifyPackage) {
+      } else if (transfer === 'CheckPackage') {
         void verifyPackage();
       } else if (
         info.status === EAppUpdateStatus.verifyASCFailed &&
@@ -683,6 +697,17 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               const bundleEvent = info.downloadedEvent;
               void runWithInstallPackageLock(async () => {
                 try {
+                  const live =
+                    await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+                  if (
+                    !canInstallBundleFromUi(
+                      info,
+                      live,
+                      String(platformEnv.bundleVersion || '0'),
+                      bundleEvent,
+                    )
+                  )
+                    return { lockUntilRestart: false };
                   await BundleUpdate.installBundle(bundleEvent);
                   return { lockUntilRestart: true };
                 } catch (error: unknown) {
