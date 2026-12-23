@@ -13,9 +13,18 @@ type ITransferActions = Parameters<typeof runTransferMachine>[0];
 
 function actions(name?: keyof ITransferActions): ITransferActions {
   return {
-    onReadTransfer: async () => Outcome.BeginDownload,
+    async onReadTransfer() {
+      if (name === 'onKeepRetry') return Outcome.RetrySignature;
+      if (name === 'onResetRetry') return Outcome.InvalidReceipt;
+      return Outcome.BeginDownload;
+    },
+    onKeepRetry: async () => Outcome.Rechecked,
+    onResetRetry: async () => Outcome.Rechecked,
+    onFetchFullSignature: async () => Outcome.FullFetched,
+    onVerifyFullSignature: async () => Outcome.FullSigned,
+    onCheckFullPackage: async () => Outcome.PackageValid,
     onReadArtifact: async () =>
-      name === 'onDownloadFull' ? Outcome.FullOnly : Outcome.DiffEligible,
+      name?.includes('Full') ? Outcome.FullOnly : Outcome.DiffEligible,
     onDownloadFull: async () => Outcome.FullDownloaded,
     onCancelAttempt: async () => Outcome.Cancelled,
     onRecordFailure: async () => Outcome.Recorded,
@@ -45,6 +54,11 @@ function actions(name?: keyof ITransferActions): ITransferActions {
 const retry = {
   onReadTransfer: State.CheckLater,
   onReadArtifact: State.CheckLater,
+  onKeepRetry: State.Stopped,
+  onResetRetry: State.CheckLater,
+  onFetchFullSignature: State.RetryFetch,
+  onVerifyFullSignature: State.RetryVerify,
+  onCheckFullPackage: State.RetryPackage,
   onDownloadFull: State.RetryDownload,
   onCancelAttempt: State.Stopped,
   onRecordFailure: State.Stopped,
@@ -53,7 +67,7 @@ const retry = {
   onFetchSignature: State.RetryFetch,
   onVerifySignature: State.RetryVerify,
   onCheckPackage: State.RetryPackage,
-  onPrepareTarget: State.RetryPrepare,
+  onPrepareTarget: State.RetryPackage,
   onDisableDiff: State.CheckLater,
 } satisfies Record<keyof ITransferActions, State>;
 
@@ -66,7 +80,9 @@ describe.each(Object.keys(retry) as (keyof ITransferActions)[])(
       [
         EUpdateErrorCode.cancelled,
         Outcome.Cancelled,
-        name === 'onRecordFailure' ? State.Stopped : State.Paused,
+        name === 'onRecordFailure' || name === 'onKeepRetry'
+          ? State.Stopped
+          : State.Paused,
       ],
       [EUpdateErrorCode.timeout, Outcome.Transient, retry[name]],
     ] as const)(
@@ -98,4 +114,15 @@ test('the generated runtime still rejects an out-of-contract host return', async
   const bindings = actions();
   bindings.onVerifySignature = jest.fn().mockResolvedValue(Outcome.Published);
   await expect(runTransferMachine(bindings)).rejects.toThrow('InvalidInput');
+});
+
+test('a full-only request rejects an incremental receipt before fetching signatures', async () => {
+  const a = actions('onDownloadFull');
+  a.onDownloadFull = jest.fn().mockResolvedValue(Outcome.DiffDownloaded);
+  await expect(runTransferMachine(a)).rejects.toThrow('InvalidInput');
+});
+test('a full-only verification cannot trigger incremental recovery', async () => {
+  const a = actions('onDownloadFull');
+  a.onVerifyFullSignature = jest.fn().mockResolvedValue(Outcome.DiffMissing);
+  await expect(runTransferMachine(a)).rejects.toThrow('InvalidInput');
 });

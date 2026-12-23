@@ -2082,6 +2082,8 @@ describe('ServiceAppUpdate state transitions', () => {
       // which would clear downloadedEvent and force a full package
       // re-download even though the bytes are already on disk.
       resetAtom({
+        latestVersion: '2.0.0',
+        downloadedEvent: { latestVersion: '2.0.0' },
         status: EAppUpdateStatus.downloadASCFailed,
         updateError: { code: EUpdateErrorCode.timeout, step: 'downloadASC' },
       });
@@ -3052,6 +3054,7 @@ describe('ServiceAppUpdate state transitions', () => {
 
       expect(result).toEqual({
         refreshed: false,
+        superseded: true,
         downloadUrl: undefined,
         jsBundleDownloadUrl: undefined,
       });
@@ -4393,7 +4396,7 @@ describe('ServiceAppUpdate state transitions', () => {
       [EAppUpdateStatus.downloadPackageFailed, 'download'],
       [EAppUpdateStatus.downloadASCFailed, 'downloadASC'],
     ] as const)(
-      'resets retryable %s to notify and preserves event/version',
+      'resets retryable %s to notify and discards stale signature receipts',
       async (status, step) => {
         resetAtom({
           status,
@@ -4407,7 +4410,9 @@ describe('ServiceAppUpdate state transitions', () => {
         expect(atomValue.status).toBe(EAppUpdateStatus.notify);
         expect(atomValue.errorText).toBeUndefined();
         expect(atomValue.updateError).toBeUndefined();
-        expect(atomValue.downloadedEvent).toEqual({ latestVersion: '2.0.0' });
+        expect(atomValue.downloadedEvent).toEqual(
+          step === 'download' ? { latestVersion: '2.0.0' } : undefined,
+        );
         expect(atomValue.latestVersion).toBe(FUTURE_VERSION);
         expect(atomValue.updateStrategy).toBe(EUpdateStrategy.force);
         expect(atomValue.summary).toBe('Important update');
@@ -5481,17 +5486,30 @@ describe('ServiceAppUpdate refreshUpdateStatus failed branches', () => {
     expect(atomValue.downloadedEvent).toBeDefined();
   });
 
-  test('downloadASCFailed → notify, preserves downloadedEvent', async () => {
-    resetAtom({
-      status: EAppUpdateStatus.downloadASCFailed,
-      updateError: { code: EUpdateErrorCode.timeout, step: 'downloadASC' },
-      latestVersion: FUTURE_VERSION,
-      downloadedEvent: { latestVersion: '2.0.0' },
-    });
-    await service.refreshUpdateStatus();
-    expect(atomValue.status).toBe(EAppUpdateStatus.notify);
-    expect(atomValue.downloadedEvent).toBeDefined();
-  });
+  test.each([
+    [EAppUpdateStatus.downloadASCFailed, 'downloadASC'],
+    [EAppUpdateStatus.verifyASCFailed, 'verifyASC'],
+    [EAppUpdateStatus.verifyPackageFailed, 'verifyPackage'],
+  ] as const)(
+    '%s preserves the verified stage across foreground and launch recovery',
+    async (status, step) => {
+      const downloadedEvent = {
+        latestVersion: FUTURE_VERSION,
+        sha512: 'release',
+      };
+      resetAtom({
+        status,
+        latestVersion: FUTURE_VERSION,
+        sha512: 'release',
+        downloadedEvent,
+        updateError: { code: EUpdateErrorCode.timeout, step },
+      });
+      expect(await service.shouldResumeStalledDownload()).toBe(step);
+      await service.refreshUpdateStatus();
+      expect(atomValue.status).toBe(status);
+      expect(atomValue.downloadedEvent).toEqual(downloadedEvent);
+    },
+  );
 
   test('verifyASCFailed integrity failure stays blocked with downloadedEvent', async () => {
     resetAtom({
@@ -6594,14 +6612,15 @@ describe('update self-healing and startup self-check', () => {
     const prepared = await service.prepareUserUpdateRetry();
 
     expect(AppUpdate.clearPackage).toHaveBeenCalledTimes(1);
-    expect(prepared.errorText).toBeUndefined();
-    expect(prepared.updateError).toBeUndefined();
-    expect(prepared.blockedDownloadUrl).toBeUndefined();
-    expect(prepared.downloadRetryExhausted).toBe(false);
-    expect(prepared.freezeUntil).toBeUndefined();
-    expect(prepared.downloadedEvent).toBeUndefined();
-    expect(prepared.ignoredTargets?.['2.0.0:1']).toBeUndefined();
-    expect(prepared.ignoredTargets?.['1.0.0:5']).toMatchObject({
+    expect(prepared).toBeDefined();
+    expect(prepared?.errorText).toBeUndefined();
+    expect(prepared?.updateError).toBeUndefined();
+    expect(prepared?.blockedDownloadUrl).toBeUndefined();
+    expect(prepared?.downloadRetryExhausted).toBe(false);
+    expect(prepared?.freezeUntil).toBeUndefined();
+    expect(prepared?.downloadedEvent).toBeUndefined();
+    expect(prepared?.ignoredTargets?.['2.0.0:1']).toBeUndefined();
+    expect(prepared?.ignoredTargets?.['1.0.0:5']).toMatchObject({
       reason: 'BOOT_FAILED',
     });
     expect(service.fetchAppUpdateInfo).toHaveBeenCalledWith(true);
@@ -6631,7 +6650,7 @@ describe('update self-healing and startup self-check', () => {
     const prepared = await service.prepareUserUpdateRetry();
 
     expect(AppUpdate.clearPackage).not.toHaveBeenCalled();
-    expect(prepared.downloadedEvent).toBeDefined();
+    expect(prepared?.downloadedEvent).toBeDefined();
   });
 
   test('fetchAppUpdateInfo resets failed state when server updates jsBundle sha256 or rotates blocked downloadUrl', async () => {
@@ -7192,6 +7211,7 @@ describe('update self-healing and startup self-check', () => {
     resetAtom({
       latestVersion: '1.0.0',
       jsBundleVersion: '20',
+      downloadedEvent: { latestVersion: '1.0.0', bundleVersion: '20' },
       status: EAppUpdateStatus.verifyASCFailed,
       updateError: {
         code: EUpdateErrorCode.networkError,
@@ -7313,6 +7333,7 @@ describe('update self-healing and startup self-check', () => {
     resetAtom({
       latestVersion: '1.0.0',
       jsBundleVersion: '21',
+      downloadedEvent: { latestVersion: '1.0.0', bundleVersion: '21' },
       status: EAppUpdateStatus.verifyASCFailed,
       updateStrategy: EUpdateStrategy.seamless,
       updateError: {
@@ -7333,6 +7354,7 @@ describe('update self-healing and startup self-check', () => {
     resetAtom({
       latestVersion: '1.0.0',
       jsBundleVersion: '21',
+      downloadedEvent: { latestVersion: '1.0.0', bundleVersion: '21' },
       status: EAppUpdateStatus.verifyASCFailed,
       updateStrategy: EUpdateStrategy.force,
       updateError: {
@@ -7676,6 +7698,82 @@ describe('update self-healing and startup self-check', () => {
       BundleUpdate.clearDownload.mockClear();
     });
 
+    test('a replaced transfer rejects both stale admission and late failure reports', async () => {
+      resetAtom({
+        status: EAppUpdateStatus.notify,
+        currentUpdateAttemptId: 'current',
+        latestVersion: '1.0.0',
+        jsBundleVersion: '91',
+      });
+      const obsolete = { ...atomValue, jsBundleVersion: '90' };
+      await expect(service.downloadPackage(obsolete, 'stale')).resolves.toBe(
+        false,
+      );
+      await expect(
+        service.downloadPackage({ ...atomValue }, 'fresh'),
+      ).resolves.toBe(true);
+      const error = {
+        code: EUpdateErrorCode.storageError,
+        step: 'download' as const,
+      };
+      await expect(
+        service.downloadPackageFailed(error, { attemptId: 'stale' }),
+      ).resolves.toBe(false);
+      expect(atomValue.status).toBe(EAppUpdateStatus.downloadPackage);
+      await expect(
+        service.downloadPackageFailed(error, { attemptId: 'fresh' }),
+      ).resolves.toBe(true);
+      expect(atomValue.status).toBe(EAppUpdateStatus.downloadPackageFailed);
+    });
+
+    test('stale user retry never clears a newer receipt or its pending task', async () => {
+      const stale = { ...atomValue, currentUpdateAttemptId: 'old' };
+      const pending = {
+        targetAppVersion: '1.0.0',
+        targetBundleVersion: '91',
+        status: 'pending',
+      };
+      resetPendingTask(pending);
+      const before = { ...atomValue };
+      await expect(
+        service.prepareUserUpdateRetry({
+          expected: stale,
+          preserveArtifact: false,
+        }),
+      ).resolves.toBeUndefined();
+      expect(atomValue).toEqual(before);
+      expect(pendingInstallTaskValue).toEqual(pending);
+      expect(BundleUpdate.clearDownload).not.toHaveBeenCalled();
+    });
+
+    test('only the active attempt can clean a replaced diff', async () => {
+      const downloadUrl = 'https://cdn.onekey.so/new.zip';
+      resetAtom({
+        status: EAppUpdateStatus.downloadPackage,
+        currentUpdateAttemptId: 'new',
+        latestVersion: '1.0.0',
+        jsBundleVersion: '91',
+        jsBundle: { downloadUrl, sha256: 'full', diffSha256: 'fresh' },
+      });
+      const expected = {
+        attemptId: 'new',
+        latestVersion: '1.0.0',
+        jsBundleVersion: '91',
+        downloadUrl,
+        sha256: 'full',
+        diffSha256: 'fresh',
+      };
+      await expect(
+        service.clearReplacedDiff({ ...expected, attemptId: 'old' }),
+      ).resolves.toBe(false);
+      await expect(
+        service.clearReplacedDiff({ ...expected, diffSha256: 'stale' }),
+      ).resolves.toBe(false);
+      expect(BundleUpdate.clearDownload).not.toHaveBeenCalled();
+      await expect(service.clearReplacedDiff(expected)).resolves.toBe(true);
+      expect(BundleUpdate.clearDownload).toHaveBeenCalledTimes(1);
+    });
+
     test('concurrent reports clean exactly once', async () => {
       const snapshot = { ...atomValue };
       const results = await Promise.all([
@@ -7731,6 +7829,7 @@ describe('update self-healing and startup self-check', () => {
       resetAtom({
         latestVersion: '1.0.0',
         jsBundleVersion: '27',
+        jsBundle: { ...downloadedEvent, fileSize: 1024 },
         status: EAppUpdateStatus.verifyASC,
         updateStrategy: EUpdateStrategy.seamless,
         downloadedEvent,
@@ -7742,10 +7841,7 @@ describe('update self-healing and startup self-check', () => {
       });
       emitSpy.mockClear();
 
-      jest.advanceTimersByTime(2 * 60 * 60 * 1000);
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
+      await jest.advanceTimersByTimeAsync(2 * 60 * 60 * 1000);
 
       const infoAfterTimer = await service.getUpdateInfo();
       expect(infoAfterTimer.status).toBe(EAppUpdateStatus.verifyASCFailed);

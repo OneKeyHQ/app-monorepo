@@ -25,6 +25,7 @@ jest.mock('../../background/instance/backgroundApiProxy', () => {
     getUpdateInfo: jest.fn(),
     reconcileAppShellPackage: jest.fn(),
     recoverMissingDiff: jest.fn(),
+    clearReplacedDiff: jest.fn(),
     invalidateCorruptedReadyPackage: jest.fn(),
     prepareUserUpdateRetry: jest.fn(),
     verifyDesktopAppShellBeforeDownload: jest.fn(),
@@ -497,18 +498,19 @@ function resetAllMocks() {
   svc.invalidateCorruptedReadyPackage.mockImplementation(() =>
     svc.getUpdateInfo(),
   );
+  svc.clearReplacedDiff.mockResolvedValue(true);
   svc.recoverMissingDiff.mockResolvedValue({ status: EAppUpdateStatus.notify });
   svc.prepareUserUpdateRetry.mockImplementation(() => svc.getUpdateInfo());
   svc.verifyDesktopAppShellBeforeDownload.mockResolvedValue({ allowed: true });
   svc.getDownloadEvent.mockResolvedValue(null);
   svc.downloadPackage.mockResolvedValue(true);
-  svc.downloadPackageFailed.mockResolvedValue(undefined);
+  svc.downloadPackageFailed.mockResolvedValue(true);
   svc.downloadASC.mockResolvedValue(true);
-  svc.downloadASCFailed.mockResolvedValue(undefined);
+  svc.downloadASCFailed.mockResolvedValue(true);
   svc.verifyASC.mockResolvedValue(true);
-  svc.verifyASCFailed.mockResolvedValue(undefined);
+  svc.verifyASCFailed.mockResolvedValue(true);
   svc.verifyPackage.mockResolvedValue(true);
-  svc.verifyPackageFailed.mockResolvedValue(undefined);
+  svc.verifyPackageFailed.mockResolvedValue(true);
   svc.readyToInstall.mockResolvedValue(true);
   svc.processPendingInstallTask.mockResolvedValue(true);
   svc.updateDownloadedEvent.mockResolvedValue(true);
@@ -714,6 +716,27 @@ describe('runDownloadWithRetry', () => {
     ).resolves.toBe('ok');
     expect(refreshUrl).toHaveBeenCalledTimes(1);
     expect(op).toHaveBeenCalledTimes(2);
+  });
+
+  test('an expired URL preserves cleanup failure instead of reporting 403', async () => {
+    const op = jest
+      .fn()
+      .mockRejectedValue(updateFailure(EUpdateErrorCode.httpError, 403));
+    const error = await runDownloadWithRetry(op, 'test', {
+      refreshUrl: async () => ({ refreshed: true, change: 'withdrawn' }),
+      clearOldDownload: async () => {
+        throw createUpdateError({
+          code: EUpdateErrorCode.storageError,
+          step: 'cleanup',
+        });
+      },
+    }).catch((e: unknown) => e);
+    expect(error).toMatchObject({
+      data: {
+        updateError: { code: EUpdateErrorCode.storageError, step: 'cleanup' },
+      },
+    });
+    expect(op).toHaveBeenCalledTimes(1);
   });
 
   test('a second expired URL stops the original request without another renewal', async () => {
@@ -1066,7 +1089,7 @@ describe('useDownloadPackage', () => {
       expect(typeof startedAttemptId).toBe('string');
       expect(startedAttemptId?.length).toBeGreaterThan(0);
       expect(svc.downloadPackage).toHaveBeenCalledWith(
-        undefined,
+        expect.any(Object),
         startedAttemptId,
       );
     });
@@ -1123,29 +1146,28 @@ describe('useDownloadPackage', () => {
       expect(svc.downloadPackageFailed).toHaveBeenCalled();
     });
 
-    test('reads getDownloadEvent before downloadPackage and aborts when downloadPackage returns false', async () => {
-      const callOrder: string[] = [];
-      svc.getUpdateInfo.mockResolvedValue({
+    test('admits only the snapshot that supplied the receipt and stops on rejection', async () => {
+      const snapshot = {
         latestVersion: '2.0.0',
         downloadUrl: 'https://example.com/app.zip',
         updateStrategy: EUpdateStrategy.manual,
-      });
-      svc.getDownloadEvent.mockImplementation(async () => {
-        callOrder.push('getDownloadEvent');
-        return { latestVersion: '2.0.0' };
-      });
-      svc.downloadPackage.mockImplementation(async () => {
-        callOrder.push('downloadPackage');
-        return false;
-      });
-
+        downloadedEvent: { latestVersion: '2.0.0' },
+      };
+      svc.getUpdateInfo.mockResolvedValue(snapshot);
+      svc.downloadPackage.mockResolvedValueOnce(false);
       const { result } = renderHook(() => useDownloadPackage());
-
       await act(async () => {
         await result.current.downloadPackage();
       });
 
-      expect(callOrder).toEqual(['getDownloadEvent', 'downloadPackage']);
+      expect(svc.getUpdateInfo.mock.invocationCallOrder[0]).toBeLessThan(
+        svc.downloadPackage.mock.invocationCallOrder[0],
+      );
+      expect(svc.getDownloadEvent).not.toHaveBeenCalled();
+      expect(svc.downloadPackage).toHaveBeenCalledWith(
+        snapshot,
+        expect.any(String),
+      );
       expect(appUpd.downloadPackage).not.toHaveBeenCalled();
       expect(bundleUpd.downloadBundle).not.toHaveBeenCalled();
     });
@@ -4821,15 +4843,18 @@ describe('generated update transfer machine', () => {
         .mockResolvedValueOnce(false)
         .mockResolvedValue(true);
       await act(async () => {
-        await result.current.downloadPackage({ userInitiated: true });
+        await result.current.requestTransfer(status);
       });
       expect(svc[step]).not.toHaveBeenCalled();
       await act(async () => {
-        await result.current.downloadPackage({ userInitiated: true });
+        await result.current.requestTransfer(status);
       });
-      expect(svc.prepareUserUpdateRetry).toHaveBeenCalledWith({
-        preserveArtifact: true,
-      });
+      expect(svc.prepareUserUpdateRetry).toHaveBeenCalledWith(
+        expect.objectContaining({
+          expected: expect.objectContaining({ status }),
+          preserveArtifact: true,
+        }),
+      );
       expect(
         svc.prepareUserUpdateRetry.mock.invocationCallOrder[0],
       ).toBeLessThan(svc.canDownloadCurrentTarget.mock.invocationCallOrder[0]);
@@ -4859,9 +4884,42 @@ describe('generated update transfer machine', () => {
     await act(async () => {
       await result.current.downloadPackage({ userInitiated: true });
     });
-    expect(svc.prepareUserUpdateRetry).toHaveBeenCalledWith(undefined);
+    expect(svc.prepareUserUpdateRetry).toHaveBeenCalledWith(
+      expect.objectContaining({
+        preserveArtifact: false,
+        expected: expect.objectContaining({
+          status: EAppUpdateStatus.verifyASCFailed,
+        }),
+      }),
+    );
     expect(bundleUpd.downloadBundle).toHaveBeenCalledTimes(1);
     expect(svc.verifyASC).toHaveBeenCalledWith(false, expect.any(String));
+  });
+
+  test('manual snapshot failure surfaces an error before any writes', async () => {
+    svc.getUpdateInfo.mockRejectedValueOnce(
+      createUpdateError({
+        code: EUpdateErrorCode.networkError,
+        step: 'download',
+      }),
+    );
+    const { result } = renderHook(() => useDownloadPackage());
+    await act(async () => {
+      await result.current.downloadPackage({ userInitiated: true });
+    });
+    expect(mockToastError).toHaveBeenCalledTimes(1);
+    expect(svc.downloadPackage).not.toHaveBeenCalled();
+    expect(svc.downloadPackageFailed).not.toHaveBeenCalled();
+  });
+
+  test('a superseded retry cannot start a replacement download', async () => {
+    svc.prepareUserUpdateRetry.mockResolvedValueOnce(undefined);
+    const { result } = renderHook(() => useDownloadPackage());
+    await act(async () => {
+      await result.current.requestTransfer(EAppUpdateStatus.failed);
+    });
+    expect(svc.downloadPackage).not.toHaveBeenCalled();
+    expect(svc.downloadPackageFailed).not.toHaveBeenCalled();
   });
 
   test('one transfer command runs each effect once and waits for ready publication', async () => {
@@ -4886,7 +4944,7 @@ describe('generated update transfer machine', () => {
       const [stored, id] = svc.updateDownloadedEvent.mock.calls[0];
       expect(stored).not.toHaveProperty('headers');
       expect(stored).not.toHaveProperty('skipGPGVerification');
-      expect(svc.downloadPackage).toHaveBeenCalledWith(undefined, id);
+      expect(svc.downloadPackage).toHaveBeenCalledWith(target, id);
       expect(svc.verifyASC).toHaveBeenCalledWith(false, id);
       expect(svc.readyToInstall).toHaveBeenCalledWith(id);
       const effects = [
@@ -5212,6 +5270,14 @@ describe('useDownloadPackage incremental diff orchestration', () => {
     expect(svc.recoverMissingDiff).toHaveBeenCalledTimes(1);
     expect(bundleUpd.clearDownload).not.toHaveBeenCalled();
 
+    // Recovery published a new checkpoint before the user confirmed.
+    svc.getUpdateInfo.mockResolvedValue({
+      status: EAppUpdateStatus.updateIncomplete,
+      latestVersion: '1.0.0',
+      jsBundleVersion: '52',
+      jsBundle,
+      updateStrategy: EUpdateStrategy.manual,
+    });
     bundleUpd.downloadBundle.mockResolvedValue({
       latestVersion: '1.0.0',
       bundleVersion: '52',
@@ -5224,7 +5290,7 @@ describe('useDownloadPackage incremental diff orchestration', () => {
     bundleUpd.verifyBundle.mockResolvedValue(undefined);
 
     await act(async () => {
-      await result.current.downloadPackage({ userInitiated: true });
+      await result.current.requestTransfer(EAppUpdateStatus.updateIncomplete);
     });
 
     expect(bundleUpd.downloadBundle).toHaveBeenCalledWith(
@@ -5422,7 +5488,8 @@ describe('useDownloadPackage incremental diff orchestration', () => {
       await result.current.downloadPackage({ userInitiated: true });
     });
 
-    expect(bundleUpd.clearDownload).toHaveBeenCalledTimes(1);
+    expect(svc.clearReplacedDiff).toHaveBeenCalledTimes(1);
+    expect(bundleUpd.clearDownload).not.toHaveBeenCalled();
     expect(bundleUpd.downloadBundle).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({
@@ -5482,7 +5549,8 @@ describe('useDownloadPackage incremental diff orchestration', () => {
       await result.current.downloadPackage({ userInitiated: true });
     });
 
-    expect(bundleUpd.clearDownload).toHaveBeenCalledTimes(1);
+    expect(svc.clearReplacedDiff).toHaveBeenCalledTimes(1);
+    expect(bundleUpd.clearDownload).not.toHaveBeenCalled();
     expect(bundleUpd.downloadBundle).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({
@@ -6460,7 +6528,7 @@ describe('useDownloadPackage incremental diff orchestration', () => {
     expect(svc.fetchAppUpdateInfo).toHaveBeenCalledWith(true);
   });
 
-  test('never-settling native verifyBundleASC after timeout returns bounded feedback on retry without overlapping calls or wiping resume artifacts', async () => {
+  test('manual retry waits for late signature verification without overlapping calls or wiping artifacts', async () => {
     jest.useFakeTimers();
     try {
       const jsBundle = {
@@ -6495,9 +6563,15 @@ describe('useDownloadPackage incremental diff orchestration', () => {
       });
 
       bundleUpd.verifyBundleASC.mockReset();
-      bundleUpd.verifyBundleASC.mockImplementationOnce(
-        () => new Promise<void>(() => undefined),
-      );
+      let settle!: () => void;
+      bundleUpd.verifyBundleASC
+        .mockImplementationOnce(
+          () =>
+            new Promise<void>((resolve) => {
+              settle = resolve;
+            }),
+        )
+        .mockResolvedValue(undefined);
       bundleUpd.clearDownload.mockClear();
       mockToastError.mockClear();
 
@@ -6515,7 +6589,7 @@ describe('useDownloadPackage incremental diff orchestration', () => {
         await firstVerify;
       });
 
-      // Manual retry while prior native verifyBundleASC never settles must
+      // Manual retry while the prior native verifyBundleASC is pending must
       // settle after the bounded 5s wait (not hang forever), surface toast
       // feedback, preserve resume artifacts, and not overlap native calls.
       let retryDone = false;
@@ -6537,6 +6611,13 @@ describe('useDownloadPackage incremental diff orchestration', () => {
       expect(bundleUpd.downloadBundle).not.toHaveBeenCalled();
       expect(bundleUpd.clearDownload).not.toHaveBeenCalled();
       expect(mockToastError).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        settle();
+        await jest.advanceTimersByTimeAsync(6000);
+      });
+      expect(bundleUpd.verifyBundleASC).toHaveBeenCalledTimes(2);
+      expect(bundleUpd.downloadBundle).not.toHaveBeenCalled();
+      expect(bundleUpd.clearDownload).not.toHaveBeenCalled();
     } finally {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const { __resetDownloadMutexForTests } = require('./updateMutex') as {

@@ -11,7 +11,6 @@ import {
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
 import {
-  EAppUpdateStatus,
   EUpdateFileType,
   getUpdateFileType,
 } from '@onekeyhq/shared/src/appUpdate';
@@ -36,7 +35,7 @@ export const UpdatePreviewActionButton: IUpdatePreviewActionButton = ({
 
   const navigation = useAppNavigation();
 
-  const { downloadPackage, downloadASC } = useDownloadPackage();
+  const { requestTransfer } = useDownloadPackage();
 
   const updateFileType = getUpdateFileType({
     latestVersion: appUpdateInfo.data?.latestVersion,
@@ -65,23 +64,7 @@ export const UpdatePreviewActionButton: IUpdatePreviewActionButton = ({
         appUpdateInfo.data.downloadUrl ||
         appUpdateInfo.data.jsBundle?.downloadUrl
       ) {
-        const currentStatus = appUpdateInfo.data.status;
-        if (currentStatus === EAppUpdateStatus.notify) {
-          void downloadPackage();
-        } else if (currentStatus === EAppUpdateStatus.downloadASCFailed) {
-          void downloadASC?.();
-        } else if (
-          [
-            EAppUpdateStatus.done,
-            EAppUpdateStatus.failed,
-            EAppUpdateStatus.updateIncomplete,
-            EAppUpdateStatus.downloadPackageFailed,
-            EAppUpdateStatus.verifyASCFailed,
-            EAppUpdateStatus.verifyPackageFailed,
-          ].includes(currentStatus)
-        ) {
-          void downloadPackage({ userInitiated: true });
-        }
+        void requestTransfer(appUpdateInfo.data.status);
         navigation.push(EAppUpdateRoutes.DownloadVerify, {
           isForceUpdate,
         });
@@ -89,8 +72,7 @@ export const UpdatePreviewActionButton: IUpdatePreviewActionButton = ({
     }
   }, [
     appUpdateInfo.data,
-    downloadASC,
-    downloadPackage,
+    requestTransfer,
     isForceUpdate,
     navigation,
     shouldOpenStore,

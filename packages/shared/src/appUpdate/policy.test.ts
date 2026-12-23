@@ -1,3 +1,4 @@
+import { Event as PolicyEvent } from './formal/generated/UpdatePolicyDecisions';
 import {
   canHandOffUpdate,
   completionAction,
@@ -5,7 +6,7 @@ import {
   missingBundleRecovery,
   reconcileStartup,
   releaseAction,
-  resumeDownloadStage,
+  retryEvidence,
   shouldDownloadRelease,
   shouldQueuePreparedUpdate,
   transferStep,
@@ -140,18 +141,18 @@ describe('App-owned update policy', () => {
     expect(transferStep(EAppUpdateStatus.ready)).toBeNull();
   });
 
-  test('retry does not redownload after a signature failure', () => {
-    expect(resumeDownloadStage(EAppUpdateStatus.downloadASCFailed, false)).toBe(
-      'downloadASC',
+  test('a changed desktop digest invalidates the receipt before package retry', () => {
+    const info = {
+      latestVersion: '2.0.0',
+      updateAt: 0,
+      updateStrategy: EUpdateStrategy.manual,
+      status: EAppUpdateStatus.verifyASCFailed,
+      sha512: 'new',
+      downloadedEvent: { latestVersion: '2.0.0', sha512: 'old' },
+    };
+    expect(retryEvidence(info)).toBe(PolicyEvent.InvalidReceipt);
+    expect(retryEvidence({ ...info, sha512: 'old' })).toBe(
+      PolicyEvent.RetrySignature,
     );
-    expect(resumeDownloadStage(EAppUpdateStatus.verifyASCFailed, true)).toBe(
-      'verifyASC',
-    );
-    expect(
-      resumeDownloadStage(EAppUpdateStatus.verifyASCFailed, false),
-    ).toBeNull();
-    expect(
-      resumeDownloadStage(EAppUpdateStatus.downloadPackage, false),
-    ).toBeNull();
   });
 });

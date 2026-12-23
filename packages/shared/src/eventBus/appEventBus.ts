@@ -71,6 +71,7 @@ import type {
 import type { IAccountToken, ITokenFiat } from '../../types/token';
 import type { EDecodedTxStatus } from '../../types/tx';
 import type { EHomeWalletTab } from '../../types/wallet';
+import type { IRecoveryStep } from '../appUpdate/policy';
 import type { IOneKeyError } from '../errors/types/errorTypes';
 import type { IWebViewPageParams } from '../routes';
 import type { INativeStorageContractViolation } from '../storage/nativeStorageTypes';
@@ -766,7 +767,7 @@ export interface IAppEventBusPayload {
     decision: string;
     // Optional stage to resume instead of restarting from downloadPackage
     // (e.g. jsBundle verifyASCFailed recovery retains downloadedEvent/fallback).
-    step?: 'downloadPackage' | 'verifyASC';
+    step?: IRecoveryStep;
   };
   [EAppEventBusNames.OpenAppUpdateDetails]: undefined;
   [EAppEventBusNames.AppUpdateCompleted]: { version: string };

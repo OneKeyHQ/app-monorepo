@@ -41,10 +41,14 @@ export function failureOutcome(
   }
 }
 
+type ITransferActions = CommandActions<PolicyEvent.Transfer>;
 export function runTransferMachine(
-  actions: CommandActions<PolicyEvent.Transfer>,
+  actions: ITransferActions,
+  onFailure?: (error: IUpdateErrorDTO, method: keyof ITransferActions) => void,
 ) {
-  return runCommand(PolicyEvent.Transfer, actions, (error) =>
-    failureOutcome(getUpdateError(error, 'download')),
-  );
+  return runCommand(PolicyEvent.Transfer, actions, (error, method) => {
+    const dto = getUpdateError(error, 'download');
+    onFailure?.(dto, method);
+    return failureOutcome(dto);
+  });
 }

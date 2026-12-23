@@ -1,7 +1,8 @@
 {
   "start": "Assess",
   "initialStates": [
-    "Assess"
+    "Assess",
+    "Recovery"
   ],
   "states": [
     "Artifact",
@@ -42,7 +43,6 @@
     "Ready",
     "Reconciling",
     "Recovery",
-    "RefreshUrl",
     "Refreshing",
     "Renew1",
     "Renew2",
@@ -58,7 +58,6 @@
     "RetryDownload",
     "RetryFetch",
     "RetryPackage",
-    "RetryPrepare",
     "RetryTask",
     "RetryVerify",
     "SignatureCheck",
@@ -112,7 +111,9 @@
     "ForcedStore",
     "Frozen",
     "FullDownloaded",
+    "FullFetched",
     "FullOnly",
+    "FullSigned",
     "GraceExpired",
     "HandedOff",
     "InProgress",
@@ -120,6 +121,7 @@
     "Invalid",
     "InvalidReceipt",
     "LegacyReady",
+    "LimitReached",
     "Locked",
     "Manual",
     "ManualDesktop",
@@ -133,6 +135,7 @@
     "Offline",
     "OlderCustom",
     "OtherTarget",
+    "PackageLost",
     "PackageValid",
     "PendingValid",
     "PolicyChanged",
@@ -158,7 +161,6 @@
     "Rollback",
     "RolledBack",
     "Running",
-    "SameRelease",
     "Seamless",
     "ShellNewer",
     "SignatureValid",
@@ -186,6 +188,7 @@
   "effects": [
     "AssessTarget",
     "CancelAttempt",
+    "CheckFullPackage",
     "CheckGate",
     "CheckPackage",
     "ClearBuiltin",
@@ -193,16 +196,19 @@
     "DisableDiff",
     "DownloadDiff",
     "DownloadFull",
+    "FetchFullSignature",
     "FetchSignature",
     "Finalize",
     "Freeze",
     "InspectActivation",
     "InspectBuiltin",
     "InspectDownload",
+    "InspectFull",
     "InspectQueue",
     "InspectRequest",
     "InspectRollback",
     "InspectStore",
+    "KeepRetry",
     "None",
     "NotifyDesktop",
     "OpenStore",
@@ -214,9 +220,11 @@
     "ReadArtifact",
     "ReadBudget",
     "ReadChannel",
+    "ReadMissingBudget",
     "ReadMode",
     "ReadPreference",
     "ReadReadyMode",
+    "ReadReceipt",
     "ReadRecoveryBudget",
     "ReadRelease",
     "ReadRevision",
@@ -225,9 +233,9 @@
     "ReadTransfer",
     "ReconcileMissing",
     "RecordFailure",
-    "RefreshSignedUrl",
     "RenewLink",
     "RequestLink",
+    "ResetRetry",
     "RestartOnly",
     "RestoreBuiltin",
     "Retire",
@@ -237,11 +245,11 @@
     "ShowForced",
     "ShowForcedReady",
     "ShowForcedStore",
-    "ShowIncomplete",
     "ShowOffer",
     "ShowOptIn",
     "ShowReady",
     "ShowStore",
+    "VerifyFullSignature",
     "VerifySignature",
     "WaitLink",
     "WaitNetwork"
@@ -249,23 +257,27 @@
   "resume": {
     "AssessTarget": "AssessTarget",
     "CancelAttempt": "CancelAttempt",
+    "CheckFullPackage": "CheckFullPackage",
     "CheckGate": "CheckGate",
     "CheckPackage": "CheckPackage",
     "ClearBuiltin": "ClearBuiltin",
     "ClearOldDownload": "ClearOldDownload",
     "DisableDiff": "DisableDiff",
     "DownloadDiff": "InspectDownload",
-    "DownloadFull": "InspectDownload",
+    "DownloadFull": "InspectFull",
+    "FetchFullSignature": "FetchFullSignature",
     "FetchSignature": "FetchSignature",
     "Finalize": "Finalize",
     "Freeze": "Freeze",
     "InspectActivation": "InspectActivation",
     "InspectBuiltin": "None",
     "InspectDownload": "None",
+    "InspectFull": "None",
     "InspectQueue": "None",
     "InspectRequest": "None",
     "InspectRollback": "None",
     "InspectStore": "InspectStore",
+    "KeepRetry": "KeepRetry",
     "None": "None",
     "NotifyDesktop": "NotifyDesktop",
     "OpenStore": "InspectStore",
@@ -277,9 +289,11 @@
     "ReadArtifact": "ReadArtifact",
     "ReadBudget": "ReadBudget",
     "ReadChannel": "ReadChannel",
+    "ReadMissingBudget": "ReadMissingBudget",
     "ReadMode": "ReadMode",
     "ReadPreference": "ReadPreference",
     "ReadReadyMode": "ReadReadyMode",
+    "ReadReceipt": "ReadReceipt",
     "ReadRecoveryBudget": "ReadRecoveryBudget",
     "ReadRelease": "ReadRelease",
     "ReadRevision": "ReadRevision",
@@ -288,9 +302,9 @@
     "ReadTransfer": "ReadTransfer",
     "ReconcileMissing": "ReconcileMissing",
     "RecordFailure": "RecordFailure",
-    "RefreshSignedUrl": "RefreshSignedUrl",
     "RenewLink": "RenewLink",
     "RequestLink": "RequestLink",
+    "ResetRetry": "ResetRetry",
     "RestartOnly": "InspectActivation",
     "RestoreBuiltin": "InspectActivation",
     "Retire": "Retire",
@@ -300,11 +314,11 @@
     "ShowForced": "ShowForced",
     "ShowForcedReady": "ShowForcedReady",
     "ShowForcedStore": "ShowForcedStore",
-    "ShowIncomplete": "ShowIncomplete",
     "ShowOffer": "ShowOffer",
     "ShowOptIn": "ShowOptIn",
     "ShowReady": "ShowReady",
     "ShowStore": "ShowStore",
+    "VerifyFullSignature": "VerifyFullSignature",
     "VerifySignature": "VerifySignature",
     "WaitLink": "WaitLink",
     "WaitNetwork": "WaitNetwork"
@@ -324,6 +338,15 @@
       "ActionFailed",
       "Cancelled",
       "Rejected",
+      "Transient"
+    ],
+    "CheckFullPackage": [
+      "ActionFailed",
+      "Cancelled",
+      "Missing",
+      "PackageValid",
+      "Rejected",
+      "Superseded",
       "Transient"
     ],
     "CheckGate": [
@@ -348,6 +371,8 @@
     ],
     "ClearBuiltin": [],
     "ClearOldDownload": [
+      "ActionFailed",
+      "Cancelled",
       "Rechecked",
       "Superseded"
     ],
@@ -368,19 +393,25 @@
       "Missing",
       "Rejected",
       "Superseded",
-      "Transient",
-      "UrlExpired"
+      "Transient"
     ],
     "DownloadFull": [
       "ActionFailed",
       "Cancelled",
-      "DiffDownloaded",
       "FullDownloaded",
       "Missing",
       "Rejected",
       "Superseded",
-      "Transient",
-      "UrlExpired"
+      "Transient"
+    ],
+    "FetchFullSignature": [
+      "ActionFailed",
+      "Cancelled",
+      "FullFetched",
+      "Missing",
+      "Rejected",
+      "Superseded",
+      "Transient"
     ],
     "FetchSignature": [
       "ActionFailed",
@@ -425,8 +456,16 @@
       "Missing",
       "Rejected",
       "Superseded",
-      "Transient",
-      "UrlExpired"
+      "Transient"
+    ],
+    "InspectFull": [
+      "ActionFailed",
+      "Cancelled",
+      "FullDownloaded",
+      "Missing",
+      "Rejected",
+      "Superseded",
+      "Transient"
     ],
     "InspectQueue": [
       "Rejected",
@@ -449,6 +488,14 @@
       "HandedOff",
       "NotStarted",
       "Superseded"
+    ],
+    "KeepRetry": [
+      "ActionFailed",
+      "Cancelled",
+      "Rechecked",
+      "Rejected",
+      "Superseded",
+      "Transient"
     ],
     "None": [],
     "NotifyDesktop": [],
@@ -499,6 +546,11 @@
       "Store",
       "Unsupported"
     ],
+    "ReadMissingBudget": [
+      "AutoRetry",
+      "LimitReached",
+      "UserRetry"
+    ],
     "ReadMode": [
       "Force",
       "Manual",
@@ -519,12 +571,19 @@
       "Seamless",
       "Silent"
     ],
+    "ReadReceipt": [
+      "BeginDownload",
+      "InvalidReceipt",
+      "RetryArchive",
+      "RetryFetchOnly",
+      "RetrySignature",
+      "Superseded"
+    ],
     "ReadRecoveryBudget": [
-      "AutoRetry",
-      "BootFailed",
+      "Available",
       "Exhausted",
       "NotDue",
-      "UserRetry"
+      "Rejected"
     ],
     "ReadRelease": [
       "BootFailed",
@@ -576,6 +635,7 @@
       "RetryArchive",
       "RetryFetchOnly",
       "RetrySignature",
+      "Superseded",
       "Transient"
     ],
     "ReconcileMissing": [
@@ -594,14 +654,6 @@
       "Rejected",
       "Transient"
     ],
-    "RefreshSignedUrl": [
-      "DiffChanged",
-      "DiffWithdrawn",
-      "Exhausted",
-      "Rejected",
-      "SameRelease",
-      "TargetChanged"
-    ],
     "RenewLink": [
       "ActionFailed",
       "Cancelled",
@@ -610,7 +662,18 @@
     "RequestLink": [
       "ActionFailed",
       "Cancelled",
+      "DiffChanged",
+      "DiffWithdrawn",
       "Renewed",
+      "TargetChanged",
+      "Transient"
+    ],
+    "ResetRetry": [
+      "ActionFailed",
+      "Cancelled",
+      "Rechecked",
+      "Rejected",
+      "Superseded",
       "Transient"
     ],
     "RestartOnly": [
@@ -655,11 +718,19 @@
     "ShowForced": [],
     "ShowForcedReady": [],
     "ShowForcedStore": [],
-    "ShowIncomplete": [],
     "ShowOffer": [],
     "ShowOptIn": [],
     "ShowReady": [],
     "ShowStore": [],
+    "VerifyFullSignature": [
+      "ActionFailed",
+      "Cancelled",
+      "FullSigned",
+      "Missing",
+      "Rejected",
+      "Superseded",
+      "Transient"
+    ],
     "VerifySignature": [
       "ActionFailed",
       "Cancelled",
@@ -1016,7 +1087,7 @@
       },
       "FullDownloaded": {
         "nextState": "SignatureFile",
-        "effect": "FetchSignature"
+        "effect": "FetchFullSignature"
       },
       "Missing": {
         "nextState": "Reconciling",
@@ -1033,10 +1104,6 @@
       "Transient": {
         "nextState": "RetryDownload",
         "effect": "RecordFailure"
-      },
-      "UrlExpired": {
-        "nextState": "RefreshUrl",
-        "effect": "None"
       }
     },
     "Failing": {
@@ -1637,7 +1704,7 @@
         "effect": "None"
       },
       "Transient": {
-        "nextState": "RetryPrepare",
+        "nextState": "RetryPackage",
         "effect": "RecordFailure"
       }
     },
@@ -1741,57 +1808,59 @@
     },
     "Recovery": {
       "AutoRetry": {
-        "nextState": "Artifact",
-        "effect": "ReadArtifact"
+        "nextState": "RetryDownload",
+        "effect": "None"
       },
-      "BootFailed": {
-        "nextState": "Stopped",
-        "effect": "Quarantine"
+      "Available": {
+        "nextState": "Recovery",
+        "effect": "ReadReceipt"
+      },
+      "BeginDownload": {
+        "nextState": "RetryDownload",
+        "effect": "None"
       },
       "Exhausted": {
         "nextState": "Stopped",
         "effect": "Freeze"
       },
-      "RetryDue": {
-        "nextState": "Recovery",
-        "effect": "ReadRecoveryBudget"
+      "InvalidReceipt": {
+        "nextState": "RetryDownload",
+        "effect": "None"
       },
-      "UserRetry": {
+      "LimitReached": {
         "nextState": "Incomplete",
-        "effect": "ShowIncomplete"
-      },
-      "Withdraw": {
-        "nextState": "Stopped",
         "effect": "None"
-      }
-    },
-    "RefreshUrl": {
-      "DiffChanged": {
-        "nextState": "Refreshing",
-        "effect": "ClearOldDownload"
       },
-      "DiffWithdrawn": {
-        "nextState": "Refreshing",
-        "effect": "ClearOldDownload"
-      },
-      "Exhausted": {
-        "nextState": "Stopped",
-        "effect": "None"
+      "PackageLost": {
+        "nextState": "Recovery",
+        "effect": "ReadMissingBudget"
       },
       "Rejected": {
         "nextState": "Stopped",
         "effect": "None"
       },
+      "RetryArchive": {
+        "nextState": "RetryPackage",
+        "effect": "None"
+      },
       "RetryDue": {
-        "nextState": "RefreshUrl",
-        "effect": "RefreshSignedUrl"
+        "nextState": "Recovery",
+        "effect": "ReadRecoveryBudget"
       },
-      "SameRelease": {
-        "nextState": "Artifact",
-        "effect": "ReadArtifact"
+      "RetryFetchOnly": {
+        "nextState": "RetryFetch",
+        "effect": "None"
       },
-      "TargetChanged": {
+      "RetrySignature": {
+        "nextState": "RetryVerify",
+        "effect": "None"
+      },
+      "Superseded": {
         "nextState": "Stopped",
+        "effect": "None"
+      },
+      "UserRetry": {
+        "nextState": "Incomplete",
         "effect": "None"
       },
       "Withdraw": {
@@ -1800,9 +1869,17 @@
       }
     },
     "Refreshing": {
+      "ActionFailed": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Cancelled": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
       "Rechecked": {
-        "nextState": "Artifact",
-        "effect": "ReadArtifact"
+        "nextState": "TransportDone",
+        "effect": "None"
       },
       "Superseded": {
         "nextState": "Stopped",
@@ -1818,12 +1895,24 @@
         "nextState": "Stopped",
         "effect": "None"
       },
+      "DiffChanged": {
+        "nextState": "Refreshing",
+        "effect": "ClearOldDownload"
+      },
+      "DiffWithdrawn": {
+        "nextState": "Refreshing",
+        "effect": "ClearOldDownload"
+      },
       "Elapsed": {
         "nextState": "Renew2",
         "effect": "RequestLink"
       },
       "Renewed": {
         "nextState": "TransportDone",
+        "effect": "None"
+      },
+      "TargetChanged": {
+        "nextState": "Stopped",
         "effect": "None"
       },
       "Transient": {
@@ -1840,12 +1929,24 @@
         "nextState": "Stopped",
         "effect": "None"
       },
+      "DiffChanged": {
+        "nextState": "Refreshing",
+        "effect": "ClearOldDownload"
+      },
+      "DiffWithdrawn": {
+        "nextState": "Refreshing",
+        "effect": "ClearOldDownload"
+      },
       "Elapsed": {
         "nextState": "Renew3",
         "effect": "RequestLink"
       },
       "Renewed": {
         "nextState": "TransportDone",
+        "effect": "None"
+      },
+      "TargetChanged": {
+        "nextState": "Stopped",
         "effect": "None"
       },
       "Transient": {
@@ -1862,12 +1963,24 @@
         "nextState": "Stopped",
         "effect": "None"
       },
+      "DiffChanged": {
+        "nextState": "Refreshing",
+        "effect": "ClearOldDownload"
+      },
+      "DiffWithdrawn": {
+        "nextState": "Refreshing",
+        "effect": "ClearOldDownload"
+      },
       "Elapsed": {
         "nextState": "Renew4",
         "effect": "RequestLink"
       },
       "Renewed": {
         "nextState": "TransportDone",
+        "effect": "None"
+      },
+      "TargetChanged": {
+        "nextState": "Stopped",
         "effect": "None"
       },
       "Transient": {
@@ -1884,8 +1997,20 @@
         "nextState": "Stopped",
         "effect": "None"
       },
+      "DiffChanged": {
+        "nextState": "Refreshing",
+        "effect": "ClearOldDownload"
+      },
+      "DiffWithdrawn": {
+        "nextState": "Refreshing",
+        "effect": "ClearOldDownload"
+      },
       "Renewed": {
         "nextState": "TransportDone",
+        "effect": "None"
+      },
+      "TargetChanged": {
+        "nextState": "Stopped",
         "effect": "None"
       },
       "Transient": {
@@ -2158,6 +2283,10 @@
         "nextState": "Stopped",
         "effect": "Freeze"
       },
+      "Rechecked": {
+        "nextState": "SignatureFile",
+        "effect": "FetchSignature"
+      },
       "Rejected": {
         "nextState": "Stopped",
         "effect": "None"
@@ -2165,6 +2294,10 @@
       "RetryDue": {
         "nextState": "RetryFetch",
         "effect": "ReadBudget"
+      },
+      "Superseded": {
+        "nextState": "Stopped",
+        "effect": "None"
       },
       "Transient": {
         "nextState": "Stopped",
@@ -2196,6 +2329,10 @@
         "nextState": "Stopped",
         "effect": "Freeze"
       },
+      "Rechecked": {
+        "nextState": "Package",
+        "effect": "CheckPackage"
+      },
       "Rejected": {
         "nextState": "Stopped",
         "effect": "None"
@@ -2204,43 +2341,9 @@
         "nextState": "RetryPackage",
         "effect": "ReadBudget"
       },
-      "Transient": {
+      "Superseded": {
         "nextState": "Stopped",
         "effect": "None"
-      },
-      "Withdraw": {
-        "nextState": "Stopped",
-        "effect": "None"
-      }
-    },
-    "RetryPrepare": {
-      "ActionFailed": {
-        "nextState": "Stopped",
-        "effect": "None"
-      },
-      "Available": {
-        "nextState": "Prepare",
-        "effect": "PrepareTarget"
-      },
-      "BootFailed": {
-        "nextState": "Stopped",
-        "effect": "Quarantine"
-      },
-      "Cancelled": {
-        "nextState": "Stopped",
-        "effect": "None"
-      },
-      "Exhausted": {
-        "nextState": "Stopped",
-        "effect": "Freeze"
-      },
-      "Rejected": {
-        "nextState": "Stopped",
-        "effect": "None"
-      },
-      "RetryDue": {
-        "nextState": "RetryPrepare",
-        "effect": "ReadBudget"
       },
       "Transient": {
         "nextState": "Stopped",
@@ -2298,6 +2401,10 @@
         "nextState": "Stopped",
         "effect": "Freeze"
       },
+      "Rechecked": {
+        "nextState": "SignatureCheck",
+        "effect": "VerifySignature"
+      },
       "Rejected": {
         "nextState": "Stopped",
         "effect": "None"
@@ -2305,6 +2412,10 @@
       "RetryDue": {
         "nextState": "RetryVerify",
         "effect": "ReadBudget"
+      },
+      "Superseded": {
+        "nextState": "Stopped",
+        "effect": "None"
       },
       "Transient": {
         "nextState": "Stopped",
@@ -2327,6 +2438,10 @@
       "DiffMissing": {
         "nextState": "FullOnly",
         "effect": "DisableDiff"
+      },
+      "FullSigned": {
+        "nextState": "Package",
+        "effect": "CheckFullPackage"
       },
       "Missing": {
         "nextState": "Reconciling",
@@ -2361,6 +2476,10 @@
       "Fetched": {
         "nextState": "SignatureCheck",
         "effect": "VerifySignature"
+      },
+      "FullFetched": {
+        "nextState": "SignatureCheck",
+        "effect": "VerifyFullSignature"
       },
       "Missing": {
         "nextState": "Reconciling",
@@ -2498,6 +2617,10 @@
         "effect": "CancelAttempt"
       },
       "InvalidReceipt": {
+        "nextState": "Transfer",
+        "effect": "ResetRetry"
+      },
+      "Rechecked": {
         "nextState": "Artifact",
         "effect": "ReadArtifact"
       },
@@ -2518,16 +2641,20 @@
         "effect": "VerifySignature"
       },
       "RetryArchive": {
-        "nextState": "Package",
-        "effect": "CheckPackage"
+        "nextState": "RetryPackage",
+        "effect": "KeepRetry"
       },
       "RetryFetchOnly": {
-        "nextState": "SignatureFile",
-        "effect": "FetchSignature"
+        "nextState": "RetryFetch",
+        "effect": "KeepRetry"
       },
       "RetrySignature": {
-        "nextState": "SignatureCheck",
-        "effect": "VerifySignature"
+        "nextState": "RetryVerify",
+        "effect": "KeepRetry"
+      },
+      "Superseded": {
+        "nextState": "Stopped",
+        "effect": "None"
       },
       "Transient": {
         "nextState": "CheckLater",

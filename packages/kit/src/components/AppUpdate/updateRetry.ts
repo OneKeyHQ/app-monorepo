@@ -213,8 +213,14 @@ export interface IDownloadRetryOptions {
   // Returns true if a fresh URL is now available to retry against, false if
   // the URL could not be refreshed (→ terminal), or `{ refreshed: false,
   // retryableError }` when the refresh request itself failed transiently.
+  clearOldDownload?: () => Promise<boolean>;
   refreshUrl?: () => Promise<
-    boolean | { refreshed: boolean; retryableError?: IUpdateErrorDTO }
+    | boolean
+    | {
+        refreshed: boolean;
+        retryableError?: IUpdateErrorDTO;
+        change?: 'changed' | 'withdrawn' | 'superseded';
+      }
   >;
   // Optional abort signal (e.g., from a foreground stage timeout) that stops
   // any pending backoff/offline wait and prevents further attempts.
@@ -252,9 +258,15 @@ export async function runDownloadWithRetry<T>(
   let attempt = -1;
   let refreshAttempt = -1;
 
-  function onError(e: unknown): Result.Cancelled | Result.ActionFailed {
+  function onError(
+    e: unknown,
+    method: string,
+  ): Result.Cancelled | Result.ActionFailed {
     requestFailed = false;
-    const error = getUpdateError(e, step);
+    const error = getUpdateError(
+      e,
+      method === 'onClearOldDownload' ? 'cleanup' : step,
+    );
     last = createUpdateError(error);
     return error.code === EUpdateErrorCode.cancelled
       ? Result.Cancelled
@@ -308,6 +320,15 @@ export async function runDownloadWithRetry<T>(
         const status = await runCommand(
           Result.Renew,
           {
+            async onClearOldDownload() {
+              throwIfAborted(signal, step);
+              if (await options.clearOldDownload?.()) return Result.Rechecked;
+              last = createUpdateError({
+                code: EUpdateErrorCode.cancelled,
+                step,
+              });
+              return Result.Superseded;
+            },
             onWaitLink: () => wait(refreshAttempt),
             async onRequestLink() {
               refreshAttempt += 1;
@@ -316,13 +337,32 @@ export async function runDownloadWithRetry<T>(
                 .refreshUrl?.()
                 .catch((e: unknown) => {
                   const error = getUpdateError(e, step);
-                  if (error.code === EUpdateErrorCode.cancelled)
+                  if (
+                    error.code === EUpdateErrorCode.cancelled ||
+                    error.code === EUpdateErrorCode.storageError
+                  )
                     throw createUpdateError(error);
                   return isRetryableUpdateError(error)
                     ? { refreshed: false, retryableError: error }
                     : false;
                 });
               throwIfAborted(signal, step);
+              if (
+                response &&
+                typeof response === 'object' &&
+                'change' in response
+              ) {
+                if (response.change === 'changed') return Result.DiffChanged;
+                if (response.change === 'withdrawn')
+                  return Result.DiffWithdrawn;
+                if (response.change === 'superseded') {
+                  last = createUpdateError({
+                    code: EUpdateErrorCode.cancelled,
+                    step,
+                  });
+                  return Result.TargetChanged;
+                }
+              }
               if (response === true || (response && response.refreshed))
                 return Result.Renewed;
               if (response && response.retryableError) {

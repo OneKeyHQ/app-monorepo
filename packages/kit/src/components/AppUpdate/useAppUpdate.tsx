@@ -140,8 +140,12 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
     return result;
   }, []);
 
-  const { downloadPackage, installPackage, showUpdateInCompleteDialog } =
-    useDownloadPackage();
+  const {
+    requestTransfer,
+    downloadPackage,
+    installPackage,
+    showUpdateInCompleteDialog,
+  } = useDownloadPackage();
 
   const onUpdateActionWithInfo = useCallback(
     (snapshot?: IAppUpdateInfo) => {
@@ -206,20 +210,7 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
       jsBundleVersion: appUpdateInfo.jsBundleVersion,
     });
     function startTransfer() {
-      if (appUpdateInfo.status === EAppUpdateStatus.notify) {
-        void downloadPackage();
-      } else if (
-        [
-          EAppUpdateStatus.done,
-          EAppUpdateStatus.failed,
-          EAppUpdateStatus.downloadPackageFailed,
-          EAppUpdateStatus.downloadASCFailed,
-          EAppUpdateStatus.verifyASCFailed,
-          EAppUpdateStatus.verifyPackageFailed,
-        ].includes(appUpdateInfo.status)
-      ) {
-        void downloadPackage({ userInitiated: true });
-      }
+      void requestTransfer(appUpdateInfo.status);
       toDownloadAndVerifyPage();
     }
     if (fileType === EUpdateFileType.jsBundle) {
@@ -261,7 +252,7 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
     appUpdateInfo.storeUrl,
     appUpdateInfo.downloadUrl,
     appUpdateInfo.jsBundle?.downloadUrl,
-    downloadPackage,
+    requestTransfer,
     installPackage,
     navigation,
     showUpdateInCompleteDialog,

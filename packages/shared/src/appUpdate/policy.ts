@@ -83,29 +83,19 @@ export function shouldDownloadRelease(input: IReleaseInput) {
   return releaseAction(input) === 'ReadArtifact';
 }
 
-// A persisted in-flight stage requests resumption. The hook retains its
-// mutex, receipt checks and retry budget.
+export const recoverySteps = {
+  [PolicyState.RetryDownload]: 'downloadPackage',
+  [PolicyState.RetryFetch]: 'downloadASC',
+  [PolicyState.RetryVerify]: 'verifyASC',
+  [PolicyState.RetryPackage]: 'verifyPackage',
+} as const;
+export type IRecoveryStep = (typeof recoverySteps)[keyof typeof recoverySteps];
 export function transferStep(status: EAppUpdateStatus) {
-  const waiting: Partial<Record<EAppUpdateStatus, PolicyState>> = {
-    [EAppUpdateStatus.downloadPackage]: PolicyState.RetryDownload,
-    [EAppUpdateStatus.downloadASC]: PolicyState.RetryFetch,
-    [EAppUpdateStatus.verifyASC]: PolicyState.RetryVerify,
-    [EAppUpdateStatus.verifyPackage]: PolicyState.RetryPackage,
-  };
-  const state = waiting[status];
-  if (state === undefined) return null;
-  switch (actionFor(state, PolicyEvent.Available)) {
-    case 'ReadArtifact':
-      return 'downloadPackage' as const;
-    case 'FetchSignature':
-      return 'downloadASC' as const;
-    case 'VerifySignature':
-      return 'verifyASC' as const;
-    case 'CheckPackage':
-      return 'verifyPackage' as const;
-    default:
-      return null;
-  }
+  return (
+    Object.values(recoverySteps).find(
+      (step) => EAppUpdateStatus[step] === status,
+    ) ?? null
+  );
 }
 
 export function completionAction({
@@ -178,9 +168,13 @@ export function retryEvidence(
   if (
     !receipt ||
     !info.latestVersion ||
-    (receipt.latestVersion && receipt.latestVersion !== info.latestVersion) ||
+    receipt.latestVersion !== info.latestVersion ||
     (receipt.bundleVersion && receipt.bundleVersion !== info.jsBundleVersion) ||
-    (digest && receipt.sha256 && digest !== receipt.sha256) ||
+    (digest && digest !== receipt.sha256) ||
+    (info.sha512 && info.sha512 !== receipt.sha512) ||
+    (receipt.diffSha256 && info.jsBundle?.diffSha256 !== receipt.diffSha256) ||
+    (receipt.diffSignature &&
+      info.jsBundle?.diffSignature !== receipt.diffSignature) ||
     (error &&
       [
         EUpdateErrorCode.integrityFailed,
@@ -198,22 +192,6 @@ export function retryEvidence(
   return error && isRetryableUpdateError(error)
     ? PolicyEvent.RetryArchive
     : PolicyEvent.InvalidReceipt;
-}
-
-export function resumeDownloadStage(
-  status: EAppUpdateStatus,
-  isBundle: boolean,
-): 'downloadPackage' | 'downloadASC' | 'verifyASC' | null {
-  const stages: Partial<Record<EAppUpdateStatus, EAppUpdateStatus>> = {
-    [EAppUpdateStatus.downloadPackageFailed]: EAppUpdateStatus.downloadPackage,
-    [EAppUpdateStatus.downloadASCFailed]: EAppUpdateStatus.downloadASC,
-    [EAppUpdateStatus.verifyASCFailed]: isBundle
-      ? EAppUpdateStatus.verifyASC
-      : undefined,
-  };
-  const stage = stages[status];
-  const next = stage && transferStep(stage);
-  return next && next !== 'verifyPackage' ? next : null;
 }
 
 export function reconcileStartup(

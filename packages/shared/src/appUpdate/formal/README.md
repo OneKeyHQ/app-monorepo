@@ -55,11 +55,22 @@ mutex, budgets, cancellation and native admission checks around each effect.
 sends a single `Transfer` command to a new generated Machine inside the foreground
 download mutex. It runs through publication, pause, recovery or failure. The
 background status and receipt remain the checkpoint for the next launch.
-The generated command binding requires all 12 reachable transfer handlers
+The generated command binding requires all reachable transfer handlers
 and captures them before any I/O. Publishing Ready ends this transaction.
 DispatchReady belongs to a later handoff. UI entry points send a manual
 retry intent. ReadTransfer checks the live receipt and reports evidence for
 signature fetch, signature verification, package verification or a new download.
+
+Full-only handlers cannot report an incremental receipt or missing diff.
+A failed preparation must recheck the package before publication.
+
+The service calls `runFromSnapshot(Recovery, RetryDue)` on foreground resume
+and timer expiry. The machine reads the retry budget and uses the same receipt
+routes as a manual retry. Only the named stage crosses the runtime boundary.
+`Recovery + PackageLost` decides whether to start again or wait for user
+input. The service checks snapshot ownership before cleanup and publication.
+If renewal replaces or withdraws a diff, ClearOldDownload must succeed before
+the new request runs.
 
 The Transport command bounds each request to six attempts. An expired link
 can start one Renew command with up to four attempts. The host supplies the
@@ -91,7 +102,7 @@ return even if the host reports success.
 | Transfer → Artifact / SignatureFile / SignatureCheck / Package | A fresh command reads artifact eligibility. A resume must match the recorded stage or its failure under the background mutex. |
 | Artifact → Downloading | The foreground hook calls BundleUpdate.downloadBundle or AppUpdate.downloadPackage. The returned artifact may differ from the requested one. A download receipt is not a verification result. |
 | SignatureFile → SignatureCheck → Package | Bundle downloadBundleASC validates inline signature parameters. verifyBundleASC handles verification, reconstruction and host fallback. verifyBundle checks the package. Shell adapters use downloadASC, verifyASC and verifyPackage. The hook keeps its mutex across the chain and waits for native settlement after timeouts. |
-| FullOnly / RefreshUrl / Recovery | Only PACKAGE_MISSING at a bundle verification stage with diff evidence sets the JS session marker keyed by target and digests. Clear obsolete bytes and consult the retry budget. Remove withdrawn diff fields on URL refresh. Never retry a rejected signature as a missing package. |
+| FullOnly / Renew / Recovery | Only PACKAGE_MISSING at a bundle verification stage with diff evidence sets the JS session marker keyed by target and digests. Clear obsolete bytes and consult the retry budget. Remove withdrawn diff fields on URL refresh. Never retry a rejected signature as a missing package. |
 | Prepare → Ready / Queue / Cold | Desktop preparation can be unavailable or denied. Manual and forced direct installs require user action. A new seamless task yields. Rollbacks wait for startup. Store handoff opens an external destination. |
 | StartupCheck → Missing / Gate | servicePendingInstallTask reconciles prelaunch, build identity, expiry, backoff and missing older bundles. Before handoff it checks durable task identity, revision, running attempt and boot quarantine. UI callbacks independently re-read the live receipt and cannot downgrade. |
 | Confirm → Restart / Deferred / Completion | A switch can terminate the process. An installer return, a prepared quit handler and a five-second healthy signal do not prove activation. Inspect the next launch. A failed restart can require only a restart. A confirmed rollback quarantines the failed target. |
@@ -99,7 +110,7 @@ return even if the host reports success.
 
 ## Host-only work and limits
 
-- The [SDK fallback model](https://github.com/OneKeyHQ/app-modules/blob/def097c1e4e52802f13a208984b4519f9917bdf2/native-modules/react-native-bundle-update/formal/BundleFallback.tla)
+- The [SDK fallback model](https://github.com/OneKeyHQ/app-modules/blob/7e7b4caa97d9b35cd62a9c1980aab2d291c6ca1d/native-modules/react-native-bundle-update/formal/BundleFallback.tla)
   checks decisions inside an opaque SDK call. Transport failures can use a
   session marker. Reconstruction fallback requires a durable descriptor.
   JS cannot observe every intermediate step or issue a second fallback.

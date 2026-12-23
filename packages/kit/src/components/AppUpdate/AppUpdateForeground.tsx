@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import { useIntl } from 'react-intl';
 import { AppState } from 'react-native';
@@ -8,6 +8,7 @@ import { acquireDeferredGuideBlocker } from '@onekeyhq/components/src/hooks/useD
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import { useAppUpdatePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import {
+  APP_UPDATE_FAILED_STATUSES,
   EAppUpdateStatus,
   EUpdateFileType,
   EUpdateStrategy,
@@ -18,6 +19,7 @@ import {
   markWhatsNewShown,
 } from '@onekeyhq/shared/src/appUpdate';
 import {
+  type IRecoveryStep,
   canInstallBundleFromUi,
   completionAction,
   releaseAction,
@@ -115,48 +117,8 @@ async function shouldDeferPostUpdateUi(): Promise<boolean> {
   return false;
 }
 
-/**
- * Mount-once foreground container for app-update side effects.
- *
- * Two side effects live here, both naturally global and previously
- * scattered across multiple `useAppUpdateInfo` mounts in
- * `UpdateReminder/hooks.tsx`:
- *
- *   1. First-launch dispatch — on first render, decides what to do
- *      based on the persisted update status:
- *        - 'firstLaunchAfterUpdated' → mark whatsNew shown + report
- *          softwareUpdateResult({status:'success'})
- *        - status in {downloadPackage, downloadASC, verifyASC,
- *          verifyPackage} → resume the corresponding step
- *        - status === 'ready' → silent / seamless / manual dialog
- *        - default → fetchUpdateInfo and act on the response
- *      Previously this lived in `useAppUpdateInfo`'s autoCheck
- *      useEffect which N consumers all triggered, gated by a module
- *      `let isFirstLaunch = true`. Centralized here — no flag
- *      coordination, just one mount.
- *
- *   2. AppState 'active' resume — when the app returns to the
- *      foreground, ask the service whether a stalled download should
- *      resume (status===downloadPackageFailed/downloadASCFailed +
- *      30s cooldown gate; concurrent-safe via claim-before-await).
- *      If the service says yes, fire JS downloadPackage() to actually
- *      kick the byte transfer. Previously per-mount; now exactly one
- *      listener for the entire app.
- *
- * Renders nothing. Mount once at app boot via Bootstrap.tsx.
- */
-/**
- * Hook form of the AppUpdateForeground side effects. Used by:
- *   - <AppUpdateForeground /> component (always enabled)
- *   - useAppUpdateInfo(autoCheck=true) opt-in path (kept for the
- *     existing test suite which exercised side effects via the hook)
- *
- * `enabled=false` makes the hook a no-op while still calling all
- * underlying hooks at the top level (Rules of Hooks compliance).
- * Production callers of useAppUpdateInfo default autoCheck=false, so
- * exactly one site (the <AppUpdateForeground /> mount in Bootstrap)
- * runs the effects in production.
- */
+// Bootstrap owns the foreground listeners. The service arbitrates simultaneous
+// resume requests and the hook runs the selected stage under the native mutex.
 export function useAppUpdateForegroundEffects(enabled = true) {
   const intl = useIntl();
   const themeVariant = useThemeVariant();
@@ -266,29 +228,19 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     [downloadUpdatePackage, toUpdatePreviewPage],
   );
 
-  // OK-55397: silent updates no longer show a "ready" dialog. The downloaded
-  // package is queued as a pending install task in
-  // ServiceAppUpdate.readyToInstall → syncPendingInstallTaskWithReleaseInfo
-  // (silent is now allowed past the strategy gate) and applied on the next
-  // restart; the header / reminder update button lets the user restart-install
-  // immediately. Dialog plumbing kept commented out for an easy revert.
-  // const showSilentUpdateDialog = useCallback(() => {
-  //   setTimeout(async () => {
-  //     const currentUpdateInfo =
-  //       await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-  //     await whenAppUnlocked();
-  //     await showSilentUpdateDialogUI({
-  //       intl,
-  //       summary: currentUpdateInfo.summary || '',
-  //       themeVariant,
-  //       onConfirm: () => {
-  //         navigation.pushModal(EModalRoutes.AppUpdateModal, {
-  //           screen: EAppUpdateRoutes.DownloadVerify,
-  //         });
-  //       },
-  //     });
-  //   }, 0);
-  // }, [intl, navigation, themeVariant]);
+  const transfers = useMemo(
+    () => ({ downloadPackage, downloadASC, verifyASC, verifyPackage }),
+    [downloadPackage, downloadASC, verifyASC, verifyPackage],
+  );
+  const resumeTransfer = useCallback(
+    async (expected?: IRecoveryStep, cancelled?: () => boolean) => {
+      const step =
+        await backgroundApiProxy.serviceAppUpdate.shouldResumeStalledDownload();
+      if (step && (!expected || step === expected) && !cancelled?.())
+        void transfers[step]();
+    },
+    [transfers],
+  );
 
   const showUpdateDialog = useCallback(
     (
@@ -660,30 +612,14 @@ export function useAppUpdateForegroundEffects(enabled = true) {
       }
 
       const transfer = transferStep(info.status);
-      if (transfer) {
-        const handlers = {
-          downloadPackage,
-          downloadASC,
-          verifyASC,
-          verifyPackage,
-        };
-        void handlers[transfer]();
-      } else if (
-        info.status === EAppUpdateStatus.verifyASCFailed &&
-        getUpdateFileType(info) === EUpdateFileType.jsBundle &&
+      if (transfer) void transfers[transfer]();
+      else if (
+        APP_UPDATE_FAILED_STATUSES.has(info.status) &&
         info.updateError &&
         isRetryableUpdateError(info.updateError)
       ) {
-        const resumeStep =
-          await backgroundApiProxy.serviceAppUpdate.shouldResumeStalledDownload();
+        await resumeTransfer(undefined, () => cancelled);
         if (cancelled) return;
-        if (resumeStep === 'verifyASC') {
-          void verifyASC();
-        }
-        // Always arm initial background sync & periodic update checks
-        // immediately (independent of resumed verification completion, so a
-        // stalled bridge call never delays periodic checks or discovery of
-        // repaired diff metadata / newer mandatory releases).
         scheduleFetchUpdateInfo(true);
       } else if (info.status === EAppUpdateStatus.ready) {
         if (isShowForceUpdatePreviewPage) return;
@@ -800,57 +736,12 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Mid-session auto-download bridge.
-  //
-  // When fetchAppUpdateInfo discovers an update mid-session whose strategy is
-  // auto (silent/seamless) or which is a rollback, the background keeps the
-  // persist atom at `notify` and only emits StartAutoDownloadUpdate — it
-  // cannot pull bytes. The native transfer (BundleUpdate.downloadBundle, with
-  // headers + retry/backoff) lives only in the foreground useDownloadPackage
-  // hook, and it is that hook's serviceAppUpdate.downloadPackage() call which
-  // actually flips `notify` → `downloadPackage` (notify ∈
-  // DOWNLOAD_ENTRY_STATUSES, so it is accepted) and starts the transfer.
-  //
-  // This listener is the only thing that drives a *mid-session* transition:
-  // the first-launch dispatch above also calls downloadPackage(), but it runs
-  // exactly once per app lifecycle so it cannot catch an in-session discovery.
-  // On the event we kick the real download now instead of waiting for the next
-  // cold start. (If the app is killed before this fires, status is still
-  // `notify`, and the next cold start's checkForUpdates re-detects and
-  // re-triggers downloadPackage() — no update is lost.)
-  //
-  // withDownloadMutex inside downloadPackage() collapses this with any
-  // concurrent foreground-initiated download (user click / cold-start dispatch
-  // / AppState resume) into a single in-flight transfer, so a redundant event
-  // never starts a second download.
+  // The background emits intent. Only the foreground owns the native transfer.
   useEffect(() => {
     if (!enabled) return undefined;
-    const handler = (payload: {
-      decision: string;
-      step?: 'downloadPackage' | 'verifyASC';
-    }) => {
-      if (payload?.step === 'verifyASC') {
-        defaultLogger.app.appUpdate.log(
-          `StartAutoDownloadUpdate received → foreground verifyASC (${payload.decision})`,
-        );
-        void (async () => {
-          const info =
-            await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-          if (
-            info.status === EAppUpdateStatus.verifyASCFailed &&
-            getUpdateFileType(info) === EUpdateFileType.jsBundle &&
-            Boolean(info.downloadedEvent) &&
-            Boolean(
-              info.updateError && isRetryableUpdateError(info.updateError),
-            )
-          ) {
-            const resumeStep =
-              await backgroundApiProxy.serviceAppUpdate.shouldResumeStalledDownload();
-            if (resumeStep === 'verifyASC') {
-              await verifyASC();
-            }
-          }
-        })();
+    const handler = (payload: { decision: string; step?: IRecoveryStep }) => {
+      if (payload?.step && payload.step !== 'downloadPackage') {
+        void resumeTransfer(payload.step);
         return;
       }
       defaultLogger.app.appUpdate.log(
@@ -874,7 +765,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     return () => {
       appEventBus.off(EAppEventBusNames.StartAutoDownloadUpdate, handler);
     };
-  }, [downloadPackage, enabled, verifyASC]);
+  }, [downloadPackage, enabled, resumeTransfer]);
 
   useEffect(() => {
     if (!enabled) return undefined;
@@ -897,21 +788,13 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     };
   }, [enabled, intl, showUpdateInCompleteDialogWhenUnlocked]);
 
-  // Single AppState listener for the whole app — replaces the per-mount
-  // listeners that previously lived in `useAppUpdateInfo`. The service-
-  // side cooldown gate is still consulted (defense-in-depth) but with
-  // exactly one listener, the multi-mount race that motivated the
-  // 30s cooldown band-aid no longer exists in practice.
   useEffect(() => {
     if (!enabled) return undefined;
-    const sub = AppState.addEventListener('change', async (state) => {
-      if (state !== 'active') return;
-      const step =
-        await backgroundApiProxy.serviceAppUpdate.shouldResumeStalledDownload();
-      if (step) void { downloadPackage, downloadASC, verifyASC }[step]();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void resumeTransfer();
     });
     return () => sub.remove();
-  }, [downloadASC, downloadPackage, enabled, verifyASC]);
+  }, [enabled, resumeTransfer]);
 }
 
 /**
