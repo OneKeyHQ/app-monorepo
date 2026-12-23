@@ -528,18 +528,8 @@ export const BundleUpdate: IBundleUpdate = {
     ),
   installBundle: (params) => {
     const target = `${params?.latestVersion ?? ''}:${params?.bundleVersion ?? ''}`;
-    const request = Machine.rules.InstallRequest({
-      pending: !!bundleInstallPromise,
-      same: bundleInstallTarget === target,
-      failed: bundleRestartFailed,
-    });
-    if (request === 'Conflict')
-      return Promise.reject(
-        new OneKeyLocalError('BUNDLE_INSTALL_TARGET_CONFLICT'),
-      );
-    if (request === 'Replace') bundleInstallPromise = undefined;
-    bundleRestartFailed = false;
-    if (!bundleInstallPromise) {
+    const install = () => {
+      bundleRestartFailed = false;
       bundleInstallTarget = target;
       bundleInstallSettled = false;
       bundleInstallPromise = (async () => {
@@ -557,29 +547,56 @@ export const BundleUpdate: IBundleUpdate = {
         bundleInstallSettled = false;
         throw error;
       });
-    }
-    return bundleInstallPromise.then(() => {
-      if (!bundleRestartPromise) {
-        // Same-target retries must not rewrite fallback history.
-        bundleRestartPromise = (async () => {
-          defaultLogger.app.appUpdate.restartRNApp();
-          await restartBundle('ota.installBundle');
-          // If restart resolved without terminating the JS runtime, allow retries.
-          bundleRestartPromise = undefined;
-        })().catch(() => {
-          bundleRestartPromise = undefined;
-          bundleRestartFailed = true;
-          defaultLogger.app.appUpdate.log(
-            'BundleUpdate.installBundle: restart failed',
-          );
-          appEventBus.emitToSelf({
-            type: EAppEventBusNames.BundleUpdateRestartFailed,
-            payload: undefined,
+      return restart(bundleInstallPromise);
+    };
+    function restart(pending: Promise<void>) {
+      bundleRestartFailed = false;
+      return pending.then(() => {
+        if (!bundleRestartPromise) {
+          // Same-target retries must not rewrite fallback history.
+          bundleRestartPromise = (async () => {
+            defaultLogger.app.appUpdate.restartRNApp();
+            await restartBundle('ota.installBundle');
+            // If restart resolved without terminating the JS runtime, allow retries.
+            bundleRestartPromise = undefined;
+          })().catch(() => {
+            bundleRestartPromise = undefined;
+            bundleRestartFailed = true;
+            defaultLogger.app.appUpdate.log(
+              'BundleUpdate.installBundle: restart failed',
+            );
+            appEventBus.emitToSelf({
+              type: EAppEventBusNames.BundleUpdateRestartFailed,
+              payload: undefined,
+            });
           });
-        });
-      }
-      // Do not await restart: it can terminate this runtime without resolving.
-    });
+        }
+        // Do not await restart: it can terminate this runtime without resolving.
+      });
+    }
+    const pending = bundleInstallPromise;
+    const join = () =>
+      pending
+        ? restart(pending)
+        : Promise.reject(new OneKeyLocalError('BUNDLE_INSTALL_MISSING'));
+    return Machine.flow(
+      'InstallRequest',
+      {
+        pending: !!bundleInstallPromise,
+        same: bundleInstallTarget === target,
+        failed: bundleRestartFailed,
+      },
+      {
+        Conflict: () =>
+          Promise.reject(
+            new OneKeyLocalError('BUNDLE_INSTALL_TARGET_CONFLICT'),
+          ),
+        Replace: install,
+        Install: install,
+        RestartOnly: join,
+        Join: join,
+      },
+    );
   },
   clearBundle: async () => {
     await runUpdateOperation('cleanup', () =>

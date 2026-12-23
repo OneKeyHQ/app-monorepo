@@ -152,20 +152,22 @@ describe('runDownloadWithRetry — OCDS §5.11 service-instance budget', () => {
     expect(op).not.toHaveBeenCalled();
   });
 
-  test('a single-stream fallback failure becomes a terminal DownloadGaveUpError(fallbackFailed)', async () => {
+  test('preserves a terminal fallback result from the transport without a test classifier', async () => {
     const op = jest.fn(async () => {
-      throw transientError();
+      throw new DownloadGaveUpError({
+        reason: 'fallbackFailed',
+        cause: transientError(),
+      });
     });
     let caught: unknown;
     try {
-      await runDownloadWithRetry(op, 'ctx', {
-        isFallbackFailure: () => true, // the terminal error came from the fallback path
-      });
+      await runDownloadWithRetry(op, 'ctx');
     } catch (e) {
       caught = e;
     }
     expect(caught).toBeInstanceOf(DownloadGaveUpError);
     expect((caught as DownloadGaveUpError).reason).toBe('fallbackFailed');
+    expect(op).toHaveBeenCalledTimes(1);
   });
 
   test('without budget hooks the bounded loop returns the classified error after its in-memory attempts', async () => {

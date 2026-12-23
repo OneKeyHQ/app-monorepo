@@ -68,12 +68,17 @@ export const getUpdateReminderActionLabelId = ({
   fileType: EUpdateFileType;
   updateStatus: EAppUpdateStatus;
 }): ETranslations =>
-  Machine.rules.Reminder({
-    bundle: fileType === EUpdateFileType.jsBundle,
-    ready: updateStatus === EAppUpdateStatus.ready,
-  })
-    ? ETranslations.update_update_now
-    : ETranslations.global_view;
+  Machine.flow(
+    'Reminder',
+    {
+      bundle: fileType === EUpdateFileType.jsBundle,
+      ready: updateStatus === EAppUpdateStatus.ready,
+    },
+    {
+      true: () => ETranslations.update_update_now,
+      false: () => ETranslations.global_view,
+    },
+  );
 
 /**
  * Desktop surfaces a dedicated "Update" button in the header for hot updates,

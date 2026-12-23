@@ -798,6 +798,218 @@
         true
       ]
     },
+    "AcceptRelease": {
+      "axes": {
+        "compatible": [
+          false,
+          true
+        ],
+        "desktop": [
+          false,
+          true
+        ],
+        "kind": [
+          "appShellUpdate",
+          "invalidLocal",
+          "invalidRemote",
+          "jsBundleRollback",
+          "jsBundleRollbackToBuiltin",
+          "jsBundleUpgrade",
+          "none",
+          "staleRemote"
+        ],
+        "store": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "Activated": {
+      "axes": {
+        "app": [
+          false,
+          true
+        ],
+        "bundle": [
+          false,
+          true
+        ],
+        "done": [
+          false,
+          true
+        ],
+        "equal": [
+          false,
+          true
+        ],
+        "newer": [
+          false,
+          true
+        ],
+        "rollback": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        true,
+        true,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "Activation": {
+      "axes": {
+        "applied": [
+          false,
+          true
+        ],
+        "running": [
+          false,
+          true
+        ],
+        "same": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Wait",
+        "Refresh",
+        "Wait",
+        "Wait",
+        "Wait",
+        "Wait",
+        "Wait",
+        "Wait"
+      ]
+    },
     "AdmitCheck": {
       "axes": {
         "resume": [
@@ -913,6 +1125,32 @@
         true
       ]
     },
+    "AfterTask": {
+      "axes": {
+        "cancelled": [
+          false,
+          true
+        ],
+        "started": [
+          false,
+          true
+        ],
+        "terminal": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
     "ArchiveResult": {
       "axes": {
         "allowed": [
@@ -991,6 +1229,42 @@
         true
       ]
     },
+    "AutoConsent": {
+      "axes": {
+        "allowed": [
+          false,
+          true
+        ],
+        "enabled": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Start"
+      ]
+    },
+    "AutoPublish": {
+      "axes": {
+        "download": [
+          false,
+          true
+        ],
+        "notify": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        false,
+        false,
+        true
+      ]
+    },
     "AutoStart": {
       "axes": {
         "auto": [
@@ -1004,17 +1278,97 @@
         "notify": [
           false,
           true
+        ],
+        "rollback": [
+          false,
+          true
+        ],
+        "same": [
+          false,
+          true
+        ],
+        "store": [
+          false,
+          true
         ]
       },
       "results": [
         "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Start",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "CheckPreference",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
         "Start",
         "Ignore",
         "Ignore",
         "Ignore",
         "Start",
         "Ignore",
-        "CheckPreference"
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "CheckPreference",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "CheckPreference",
+        "Ignore"
+      ]
+    },
+    "BundleAdmission": {
+      "axes": {
+        "eligible": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Reject",
+        "Install"
       ]
     },
     "CanApplyBundle": {
@@ -1032,6 +1386,24 @@
         false,
         false,
         true,
+        false
+      ]
+    },
+    "CanHandOff": {
+      "axes": {
+        "expired": [
+          false,
+          true
+        ],
+        "quarantined": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        true,
+        false,
+        false,
         false
       ]
     },
@@ -1345,44 +1717,16 @@
         "SecurityError"
       ]
     },
-    "ChannelInput": {
+    "CapsuleRecovery": {
       "axes": {
-        "forced": [
-          false,
-          true
-        ],
-        "store": [
+        "location": [
           false,
           true
         ]
       },
       "results": [
-        "Direct",
-        "Store",
-        "Direct",
-        "ForcedStore"
-      ]
-    },
-    "CheckFallback": {
-      "axes": {
-        "exit": [
-          "ActionFailed",
-          "Cancelled",
-          "Rejected",
-          "Succeeded",
-          "Superseded",
-          "Transient",
-          "UrlExpired"
-        ]
-      },
-      "results": [
-        false,
-        false,
-        true,
-        false,
-        false,
-        true,
-        true
+        "Retry",
+        "Move"
       ]
     },
     "CheckSetting": {
@@ -1447,6 +1791,24 @@
         "Decline",
         "Decline",
         "Decline"
+      ]
+    },
+    "ClaimTarget": {
+      "axes": {
+        "eligible": [
+          false,
+          true
+        ],
+        "matching": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        false,
+        false,
+        true
       ]
     },
     "CleanRetry": {
@@ -2426,6 +2788,109 @@
         "remote_app_version_older"
       ]
     },
+    "CompletionAction": {
+      "axes": {
+        "alreadySeen": [
+          false,
+          true
+        ],
+        "desktopPackage": [
+          false,
+          true
+        ],
+        "mode": [
+          "Force",
+          "Manual",
+          "Seamless",
+          "Silent",
+          "Unknown"
+        ],
+        "rollback": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "ShowChangelog",
+        "None",
+        "ShowChangelog",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "NotifyDesktop",
+        "None",
+        "NotifyDesktop",
+        "None",
+        "NotifyDesktop",
+        "None",
+        "NotifyDesktop",
+        "None",
+        "NotifyDesktop",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "NotifyDesktop",
+        "None",
+        "NotifyDesktop",
+        "None",
+        "NotifyDesktop",
+        "None",
+        "NotifyDesktop",
+        "None",
+        "NotifyDesktop",
+        "None"
+      ]
+    },
+    "CompletionCommit": {
+      "axes": {
+        "defer": [
+          false,
+          true
+        ],
+        "installed": [
+          false,
+          true
+        ],
+        "locked": [
+          false,
+          true
+        ],
+        "same": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Superseded",
+        "Superseded",
+        "Superseded",
+        "Superseded",
+        "Superseded",
+        "Commit",
+        "Superseded",
+        "Wait",
+        "Superseded",
+        "Superseded",
+        "Superseded",
+        "Superseded",
+        "Superseded",
+        "Wait",
+        "Superseded",
+        "Wait"
+      ]
+    },
     "CompletionGate": {
       "axes": {
         "defer": [
@@ -2468,6 +2933,32 @@
         "CheckLive",
         "CheckLive",
         "CheckLive"
+      ]
+    },
+    "ConsentWithdrawn": {
+      "axes": {
+        "bundle": [
+          false,
+          true
+        ],
+        "manual": [
+          false,
+          true
+        ],
+        "wasManual": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        true,
+        true
       ]
     },
     "Control": {
@@ -2542,6 +3033,32 @@
         false
       ]
     },
+    "CorruptRetry": {
+      "axes": {
+        "auto": [
+          false,
+          true
+        ],
+        "ready": [
+          false,
+          true
+        ],
+        "same": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true
+      ]
+    },
     "Defer": {
       "axes": {
         "pending": [
@@ -2610,6 +3127,44 @@
         "Reject",
         "Reject",
         "Reject"
+      ]
+    },
+    "DesktopNotice": {
+      "axes": {
+        "desktop": [
+          false,
+          true
+        ],
+        "forced": [
+          false,
+          true
+        ],
+        "shell": [
+          false,
+          true
+        ],
+        "store": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false
       ]
     },
     "DesktopRefresh": {
@@ -3052,6 +3607,166 @@
         "Transfer"
       ]
     },
+    "Discovery": {
+      "axes": {
+        "custom": [
+          false,
+          true
+        ],
+        "empty": [
+          false,
+          true
+        ],
+        "kind": [
+          "appShellUpdate",
+          "invalidLocal",
+          "invalidRemote",
+          "jsBundleRollback",
+          "jsBundleRollbackToBuiltin",
+          "jsBundleUpgrade",
+          "none",
+          "staleRemote"
+        ],
+        "revalidate": [
+          false,
+          true
+        ],
+        "version": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Missing",
+        "Review",
+        "Schedule",
+        "Schedule",
+        "Missing",
+        "Review",
+        "Schedule",
+        "Schedule",
+        "Missing",
+        "Review",
+        "Schedule",
+        "Schedule",
+        "Missing",
+        "Review",
+        "Schedule",
+        "Schedule",
+        "Missing",
+        "Review",
+        "Schedule",
+        "Schedule",
+        "Schedule",
+        "Schedule",
+        "Schedule",
+        "Schedule",
+        "Missing",
+        "Review",
+        "Schedule",
+        "Schedule",
+        "Missing",
+        "Review",
+        "Schedule",
+        "Schedule",
+        "Missing",
+        "Review"
+      ]
+    },
     "DownloadEntry": {
       "axes": {
         "status": [
@@ -3192,6 +3907,197 @@
         "CheckSignature",
         "CheckArchive",
         "CheckArchive"
+      ]
+    },
+    "DownloadRelease": {
+      "axes": {
+        "decision": [
+          "appShellUpdate",
+          "invalidLocal",
+          "invalidRemote",
+          "jsBundleRollback",
+          "jsBundleRollbackToBuiltin",
+          "jsBundleUpgrade",
+          "none",
+          "staleRemote"
+        ],
+        "enabled": [
+          false,
+          true
+        ],
+        "mode": [
+          "Force",
+          "Manual",
+          "Seamless",
+          "Silent",
+          "Unknown"
+        ],
+        "store": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
       ]
     },
     "DropPending": {
@@ -3456,6 +4362,18 @@
         "Transient"
       ]
     },
+    "FailureTimer": {
+      "axes": {
+        "retryable": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Stop",
+        "Arm"
+      ]
+    },
     "FileType": {
       "axes": {
         "decision": [
@@ -3478,32 +4396,6 @@
         "jsBundle",
         "appShell",
         "appShell"
-      ]
-    },
-    "FinalInput": {
-      "axes": {
-        "alreadySeen": [
-          false,
-          true
-        ],
-        "desktopPackage": [
-          false,
-          true
-        ],
-        "rollback": [
-          false,
-          true
-        ]
-      },
-      "results": [
-        "Mode",
-        "Rollback",
-        "DesktopPackage",
-        "Rollback",
-        "AlreadySeen",
-        "Rollback",
-        "DesktopPackage",
-        "Rollback"
       ]
     },
     "Footer": {
@@ -3643,11 +4535,11 @@
         "Recover",
         "downloadPackage",
         "Recover",
-        "Recover",
+        "Fetch",
         "Fetch",
         "Fetch",
         "Ready",
-        "Recover",
+        "Idle",
         "verifyASC",
         "Recover",
         "verifyPackage",
@@ -3671,11 +4563,11 @@
         "Recover",
         "downloadPackage",
         "Recover",
-        "Recover",
+        "Fetch",
         "Fetch",
         "Fetch",
         "Ready",
-        "Recover",
+        "Fetch",
         "verifyASC",
         "Recover",
         "verifyPackage",
@@ -3706,22 +4598,60 @@
         "ActionFailed"
       ]
     },
-    "GateInput": {
+    "GuardRevision": {
       "axes": {
-        "expired": [
-          false,
-          true
-        ],
-        "quarantined": [
+        "same": [
           false,
           true
         ]
       },
       "results": [
-        "Allowed",
-        "BootFailed",
-        "Expired",
-        "Expired"
+        "Discard",
+        "Commit"
+      ]
+    },
+    "HandoffError": {
+      "axes": {
+        "builtin": [
+          false,
+          true
+        ],
+        "cancelled": [
+          false,
+          true
+        ],
+        "relaunched": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Fail",
+        "Restart",
+        "Cancel",
+        "Restart",
+        "Complete",
+        "Complete",
+        "Complete",
+        "Complete"
+      ]
+    },
+    "HandoffResult": {
+      "axes": {
+        "busy": [
+          false,
+          true
+        ],
+        "started": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Defer",
+        "Confirm",
+        "Busy",
+        "Busy"
       ]
     },
     "Heal": {
@@ -4046,6 +4976,92 @@
         false
       ]
     },
+    "IncompleteDialog": {
+      "axes": {
+        "locked": [
+          false,
+          true
+        ],
+        "same": [
+          false,
+          true
+        ],
+        "status": [
+          "done",
+          "downloadASC",
+          "downloadASCFailed",
+          "downloadPackage",
+          "downloadPackageFailed",
+          "failed",
+          "manualInstall",
+          "notify",
+          "ready",
+          "updateIncomplete",
+          "verifyASC",
+          "verifyASCFailed",
+          "verifyPackage",
+          "verifyPackageFailed"
+        ]
+      },
+      "results": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
     "InspectStage": {
       "axes": {
         "done": [
@@ -4216,7 +5232,33 @@
         "Install",
         "Install",
         "Replace",
-        "Restart"
+        "RestartOnly"
+      ]
+    },
+    "Intent": {
+      "axes": {
+        "current": [
+          false,
+          true
+        ],
+        "manual": [
+          false,
+          true
+        ],
+        "same": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Discard",
+        "Discard",
+        "Discard",
+        "Discard",
+        "Discard",
+        "AutoEnabled",
+        "Discard",
+        "Accept"
       ]
     },
     "Invalidate": {
@@ -4365,6 +5407,24 @@
         "Skip"
       ]
     },
+    "IsAuto": {
+      "axes": {
+        "mode": [
+          "Force",
+          "Manual",
+          "Seamless",
+          "Silent",
+          "Unknown"
+        ]
+      },
+      "results": [
+        false,
+        false,
+        true,
+        true,
+        false
+      ]
+    },
     "KeepReadyTime": {
       "axes": {
         "desktopShell": [
@@ -4391,6 +5451,112 @@
         true
       ]
     },
+    "LaunchRoute": {
+      "axes": {
+        "installed": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Foreground",
+        "Completion"
+      ]
+    },
+    "LegacyQueue": {
+      "axes": {
+        "desktop": [
+          false,
+          true
+        ],
+        "manual": [
+          false,
+          true
+        ],
+        "ready": [
+          false,
+          true
+        ],
+        "shell": [
+          false,
+          true
+        ],
+        "store": [
+          false,
+          true
+        ],
+        "validWindow": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false
+      ]
+    },
     "Limits": {
       "axes": {
         "kind": [
@@ -4409,6 +5575,32 @@
         30,
         3,
         2
+      ]
+    },
+    "LinkUpdate": {
+      "axes": {
+        "owner": [
+          false,
+          true
+        ],
+        "same": [
+          false,
+          true
+        ],
+        "url": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Superseded",
+        "Superseded",
+        "Superseded",
+        "Superseded",
+        "Expired",
+        "Renewed",
+        "Expired",
+        "Expired"
       ]
     },
     "LivePage": {
@@ -5159,6 +6351,24 @@
         "LimitReached"
       ]
     },
+    "MissingBundle": {
+      "axes": {
+        "alreadyBuiltin": [
+          false,
+          true
+        ],
+        "older": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "recover",
+        "restore",
+        "recover",
+        "clear"
+      ]
+    },
     "MissingSource": {
       "axes": {
         "bundle": [
@@ -5511,20 +6721,20 @@
     },
     "ProbeBuiltin": {
       "axes": {
-        "empty": [
+        "bundle": [
           false,
           true
         ],
-        "revalidate": [
+        "empty": [
           false,
           true
         ]
       },
       "results": [
         false,
-        false,
         true,
-        false
+        true,
+        true
       ]
     },
     "ProcessAdmission": {
@@ -5895,6 +7105,32 @@
         "Replace"
       ]
     },
+    "PublishClaim": {
+      "axes": {
+        "allowed": [
+          false,
+          true
+        ],
+        "same": [
+          false,
+          true
+        ],
+        "step": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true
+      ]
+    },
     "PublishLoss": {
       "axes": {
         "state": [
@@ -5960,60 +7196,68 @@
         false
       ]
     },
-    "QueueInput": {
+    "QueueResource": {
       "axes": {
-        "decision": [
-          "appShellUpdate",
-          "invalidLocal",
-          "invalidRemote",
-          "jsBundleRollback",
-          "jsBundleRollbackToBuiltin",
-          "jsBundleUpgrade",
-          "none",
-          "staleRemote"
-        ],
-        "manual": [
+        "matches": [
           false,
           true
         ],
-        "manualDesktop": [
+        "ready": [
+          false,
+          true
+        ],
+        "shell": [
           false,
           true
         ]
       },
       "results": [
-        "Mode",
-        "Mode",
-        "Mode",
-        "ManualDesktop",
-        "Ignore",
-        "Ignore",
-        "Ignore",
-        "Ignore",
-        "Ignore",
-        "Ignore",
-        "Ignore",
-        "Ignore",
-        "Rollback",
-        "Rollback",
-        "Rollback",
-        "Rollback",
-        "Ignore",
-        "Ignore",
-        "Ignore",
-        "Ignore",
-        "Mode",
-        "Mode",
-        "Mode",
-        "Mode",
-        "Ignore",
-        "Ignore",
-        "Ignore",
-        "Ignore",
-        "Ignore",
-        "Ignore",
-        "Ignore",
-        "Ignore"
+        "Wait",
+        "Wait",
+        "Missing",
+        "Missing",
+        "Wait",
+        "Wait",
+        "Bundle",
+        "Shell"
+      ]
+    },
+    "QueueWindow": {
+      "axes": {
+        "expired": [
+          false,
+          true
+        ],
+        "manual": [
+          false,
+          true
+        ],
+        "ready": [
+          false,
+          true
+        ],
+        "valid": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Queue",
+        "Queue",
+        "Queue",
+        "Queue",
+        "Queue",
+        "Queue",
+        "Expired",
+        "Queue",
+        "Queue",
+        "Queue",
+        "Queue",
+        "Queue",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired"
       ]
     },
     "QuitSource": {
@@ -6118,6 +7362,113 @@
         false,
         false,
         true
+      ]
+    },
+    "ReadyQueue": {
+      "axes": {
+        "decision": [
+          "appShellUpdate",
+          "invalidLocal",
+          "invalidRemote",
+          "jsBundleRollback",
+          "jsBundleRollbackToBuiltin",
+          "jsBundleUpgrade",
+          "none",
+          "staleRemote"
+        ],
+        "manualDesktop": [
+          false,
+          true
+        ],
+        "mode": [
+          "Force",
+          "Manual",
+          "Seamless",
+          "Silent",
+          "Unknown"
+        ]
+      },
+      "results": [
+        false,
+        false,
+        true,
+        true,
+        false,
+        false,
+        true,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        false,
+        false,
+        false,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
       ]
     },
     "Receipt": {
@@ -6937,6 +8288,24 @@
         "NotDue"
       ]
     },
+    "RecoveryStatus": {
+      "axes": {
+        "expected": [
+          false,
+          true
+        ],
+        "installed": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Recover",
+        "Complete",
+        "Discard",
+        "Complete"
+      ]
+    },
     "Reenter": {
       "axes": {
         "auto": [
@@ -7433,8 +8802,8 @@
         "Throw",
         "Expired",
         "Retry",
-        "Expired",
-        "Retry"
+        "Network",
+        "Network"
       ]
     },
     "RefreshOwner": {
@@ -7451,8 +8820,8 @@
       "results": [
         "Refresh",
         "Wait",
-        "Confirm",
-        "Confirm"
+        "InspectActivation",
+        "InspectActivation"
       ]
     },
     "RelaxForce": {
@@ -7547,7 +8916,7 @@
         false
       ]
     },
-    "ReleaseInput": {
+    "Release": {
       "axes": {
         "decision": [
           "appShellUpdate",
@@ -7558,17 +8927,210 @@
           "jsBundleUpgrade",
           "none",
           "staleRemote"
+        ],
+        "enabled": [
+          false,
+          true
+        ],
+        "mode": [
+          "Force",
+          "Manual",
+          "Seamless",
+          "Silent",
+          "Unknown"
+        ],
+        "store": [
+          false,
+          true
         ]
       },
       "results": [
-        "ShellNewer",
-        "Ignore",
-        "Ignore",
-        "BundleOlder",
-        "Ignore",
-        "BundleNewer",
-        "Ignore",
-        "Ignore"
+        "ShowForced",
+        "ShowForcedStore",
+        "ShowOffer",
+        "ShowStore",
+        "ShowOptIn",
+        "ShowStore",
+        "ShowOptIn",
+        "ShowStore",
+        "None",
+        "None",
+        "ShowForced",
+        "ShowForcedStore",
+        "ShowOffer",
+        "ShowStore",
+        "ReadArtifact",
+        "ShowStore",
+        "ReadArtifact",
+        "ShowStore",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "ReadArtifact",
+        "ReadArtifact",
+        "ReadArtifact",
+        "ReadArtifact",
+        "ReadArtifact",
+        "ReadArtifact",
+        "ReadArtifact",
+        "ReadArtifact",
+        "ReadArtifact",
+        "ReadArtifact",
+        "ReadArtifact",
+        "ReadArtifact",
+        "ReadArtifact",
+        "ReadArtifact",
+        "ReadArtifact",
+        "ReadArtifact",
+        "ReadArtifact",
+        "ReadArtifact",
+        "ReadArtifact",
+        "ReadArtifact",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "ShowForced",
+        "ShowForced",
+        "ShowOffer",
+        "ShowOffer",
+        "ShowOptIn",
+        "ShowOptIn",
+        "ShowOptIn",
+        "ShowOptIn",
+        "None",
+        "None",
+        "ShowForced",
+        "ShowForced",
+        "ShowOffer",
+        "ShowOffer",
+        "ReadArtifact",
+        "ReadArtifact",
+        "ReadArtifact",
+        "ReadArtifact",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None",
+        "None"
+      ]
+    },
+    "ReleaseAdmission": {
+      "axes": {
+        "blocked": [
+          false,
+          true
+        ],
+        "revalidate": [
+          false,
+          true
+        ],
+        "update": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Keep",
+        "Update",
+        "Withdraw",
+        "Update",
+        "Keep",
+        "Keep",
+        "Withdraw",
+        "Withdraw"
       ]
     },
     "ReleaseKind": {
@@ -7599,6 +9161,39 @@
         "jsBundleRollback",
         "staleRemote",
         "none"
+      ]
+    },
+    "ReleaseView": {
+      "axes": {
+        "effect": [
+          "None",
+          "ReadArtifact",
+          "ShowForced",
+          "ShowForcedStore",
+          "ShowOffer",
+          "ShowOptIn",
+          "ShowStore"
+        ],
+        "host": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Ignore",
+        "Ignore",
+        "Start",
+        "Start",
+        "Force",
+        "Force",
+        "Force",
+        "Force",
+        "Ignore",
+        "Prompt",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Prompt"
       ]
     },
     "Reminder": {
@@ -7639,6 +9234,44 @@
         "Superseded",
         "Superseded",
         "ActionFailed"
+      ]
+    },
+    "RenewResult": {
+      "axes": {
+        "changed": [
+          false,
+          true
+        ],
+        "error": [
+          false,
+          true
+        ],
+        "refreshed": [
+          false,
+          true
+        ],
+        "transient": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Expired",
+        "Retry",
+        "Renewed",
+        "Retry",
+        "Classify",
+        "Classify",
+        "Classify",
+        "Classify",
+        "TargetChanged",
+        "TargetChanged",
+        "TargetChanged",
+        "TargetChanged",
+        "TargetChanged",
+        "TargetChanged",
+        "TargetChanged",
+        "TargetChanged"
       ]
     },
     "RepeatProbe": {
@@ -7751,6 +9384,67 @@
         false,
         false,
         false
+      ]
+    },
+    "RestartCheckpoint": {
+      "axes": {
+        "builtin": [
+          false,
+          true
+        ],
+        "retry": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Apply",
+        "RestartOnly",
+        "Apply",
+        "Complete"
+      ]
+    },
+    "RestartGate": {
+      "axes": {
+        "desktop": [
+          false,
+          true
+        ],
+        "forced": [
+          false,
+          true
+        ],
+        "source": [
+          "Capsule",
+          "Install",
+          "Startup"
+        ]
+      },
+      "results": [
+        "Allow",
+        "Allow",
+        "Allow",
+        "Allow",
+        "Allow",
+        "Allow",
+        "Probe",
+        "Probe",
+        "Probe",
+        "Probe",
+        "Allow",
+        "Allow"
+      ]
+    },
+    "RestartProbe": {
+      "axes": {
+        "allowed": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Busy",
+        "Proceed"
       ]
     },
     "ResumeAction": {
@@ -7987,6 +9681,10 @@
     },
     "RetainTask": {
       "axes": {
+        "consent": [
+          false,
+          true
+        ],
         "empty": [
           false,
           true
@@ -8005,22 +9703,38 @@
         ]
       },
       "results": [
-        false,
-        true,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
+        "Review",
+        "Retain",
+        "Review",
+        "Review",
+        "Review",
+        "Review",
+        "Review",
+        "Review",
+        "Review",
+        "Review",
+        "Review",
+        "Review",
+        "Review",
+        "Review",
+        "Review",
+        "Review",
+        "Review",
+        "Retire",
+        "Review",
+        "Review",
+        "Review",
+        "Retire",
+        "Review",
+        "Review",
+        "Review",
+        "Review",
+        "Review",
+        "Review",
+        "Review",
+        "Review",
+        "Review",
+        "Review"
       ]
     },
     "RetryControl": {
@@ -8049,6 +9763,10 @@
           false,
           true
         ],
+        "fallback": [
+          false,
+          true
+        ],
         "retryable": [
           false,
           true
@@ -8058,11 +9776,27 @@
         "Rejected",
         "Transient",
         "Rejected",
-        "Transient",
+        "Rejected",
         "Rejected",
         "Transient",
+        "Rejected",
+        "Rejected",
+        "Rejected",
+        "Transient",
+        "Rejected",
+        "Rejected",
         "UrlExpired",
         "UrlExpired",
+        "Rejected",
+        "Rejected",
+        "Cancelled",
+        "Cancelled",
+        "Cancelled",
+        "Cancelled",
+        "Cancelled",
+        "Cancelled",
+        "Cancelled",
+        "Cancelled",
         "Cancelled",
         "Cancelled",
         "Cancelled",
@@ -8402,6 +10136,96 @@
         false
       ]
     },
+    "RevisionPlan": {
+      "axes": {
+        "hold": [
+          false,
+          true
+        ],
+        "preserve": [
+          false,
+          true
+        ],
+        "relax": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Publish",
+        "Publish",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Relax",
+        "Keep",
+        "Relax"
+      ]
+    },
+    "RevisionWrite": {
+      "axes": {
+        "busy": [
+          false,
+          true
+        ],
+        "owner": [
+          false,
+          true
+        ],
+        "same": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Stale",
+        "Commit",
+        "Stale",
+        "Commit",
+        "Stale",
+        "InProgress",
+        "Stale",
+        "Commit"
+      ]
+    },
+    "RevokeQuit": {
+      "axes": {
+        "clear": [
+          false,
+          true
+        ],
+        "desktop": [
+          false,
+          true
+        ],
+        "revoked": [
+          false,
+          true
+        ],
+        "url": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false
+      ]
+    },
     "Rollback": {
       "axes": {
         "decision": [
@@ -8442,24 +10266,6 @@
         false,
         false,
         true
-      ]
-    },
-    "RollbackInput": {
-      "axes": {
-        "alreadyBuiltin": [
-          false,
-          true
-        ],
-        "older": [
-          false,
-          true
-        ]
-      },
-      "results": [
-        "OtherTarget",
-        "OlderCustom",
-        "OtherTarget",
-        "AlreadyBuiltin"
       ]
     },
     "ShowError": {
@@ -8534,7 +10340,33 @@
         false
       ]
     },
-    "StartupInput": {
+    "StartRelease": {
+      "axes": {
+        "prompted": [
+          false,
+          true
+        ],
+        "ready": [
+          false,
+          true
+        ],
+        "update": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "CheckRollback",
+        "Evaluate",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore"
+      ]
+    },
+    "Startup": {
       "axes": {
         "aligned": [
           false,
@@ -8550,14 +10382,14 @@
         ]
       },
       "results": [
-        "BuildChanged",
-        "NotDue",
-        "BuildChanged",
-        "PendingValid",
-        "Aligned",
-        "Aligned",
-        "Aligned",
-        "Aligned"
+        "discard",
+        "wait",
+        "discard",
+        "check",
+        "complete",
+        "complete",
+        "complete",
+        "complete"
       ]
     },
     "StepError": {
@@ -8668,6 +10500,10 @@
           false,
           true
         ],
+        "prompted": [
+          false,
+          true
+        ],
         "status": [
           "done",
           "downloadASC",
@@ -8733,6 +10569,34 @@
         "Ignore",
         "Ignore",
         "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
         "Offer",
         "Ignore",
         "Ignore",
@@ -8748,6 +10612,34 @@
         "Ignore",
         "Ignore",
         "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
         "Force",
         "Force",
         "Force",
@@ -8774,8 +10666,36 @@
         "Force",
         "Force",
         "Force",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
         "Ignore",
         "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
         "Force",
         "Force",
         "Force",
@@ -8802,6 +10722,48 @@
         "Force",
         "Force",
         "Force",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
         "Ignore",
         "Ignore",
         "Ignore",
@@ -8860,6 +10822,48 @@
         "Ignore",
         "Ignore",
         "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
         "Force",
         "Force",
         "Force",
@@ -8886,8 +10890,36 @@
         "Force",
         "Force",
         "Force",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
         "Ignore",
         "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
         "Force",
         "Force",
         "Force",
@@ -8913,7 +10945,53 @@
         "Force",
         "Force",
         "Force",
-        "Force"
+        "Force",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore"
+      ]
+    },
+    "SyncRequest": {
+      "axes": {
+        "due": [
+          false,
+          true
+        ],
+        "revalidate": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Skip",
+        "Fetch",
+        "Fetch",
+        "Fetch"
       ]
     },
     "TaskBudget": {
@@ -9173,6 +11251,70 @@
         "Retry",
         "Retry",
         "Retry"
+      ]
+    },
+    "TaskFinished": {
+      "axes": {
+        "restarting": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        true,
+        false
+      ]
+    },
+    "TaskLoss": {
+      "axes": {
+        "bundle": [
+          false,
+          true
+        ],
+        "duplicate": [
+          false,
+          true
+        ],
+        "invalidated": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Skip",
+        "Charge",
+        "Skip",
+        "Skip",
+        "Charge",
+        "Charge",
+        "Skip",
+        "Skip"
+      ]
+    },
+    "TaskScope": {
+      "axes": {
+        "applied": [
+          false,
+          true
+        ],
+        "inspect": [
+          false,
+          true
+        ],
+        "same": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Startup",
+        "Startup",
+        "Discard",
+        "Discard",
+        "Startup",
+        "Startup",
+        "Discard",
+        "Inspect"
       ]
     },
     "TaskTiming": {
@@ -9633,10 +11775,10 @@
         "InvalidReceipt",
         "InvalidReceipt",
         "InvalidReceipt",
+        "InvalidReceipt",
         "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
         "InvalidReceipt",
         "RetrySignature",
         "InvalidReceipt",
@@ -9689,10 +11831,10 @@
         "InvalidReceipt",
         "InvalidReceipt",
         "InvalidReceipt",
+        "InvalidReceipt",
         "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
         "InvalidReceipt",
         "RetrySignature",
         "InvalidReceipt",
@@ -9705,678 +11847,678 @@
         "RetryArchive",
         "InvalidReceipt",
         "InvalidReceipt",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeFetch",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeFetch",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
         "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
         "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
         "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
         "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
         "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
         "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
         "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
         "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumeVerify",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
         "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
         "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
         "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
         "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
         "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
         "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
         "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
         "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
         "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
         "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
         "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
         "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
         "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumeVerify",
-        "ResumeVerify",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
         "ResumeVerify",
-        "ResumeVerify",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
-        "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
         "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
         "ResumePackage",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
         "ResumePackage",
-        "ResumePackage"
+        "InvalidReceipt",
+        "InvalidReceipt"
       ]
     },
     "TransportExit": {

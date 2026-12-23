@@ -762,6 +762,7 @@ export interface IAppEventBusPayload {
     version: string | null | undefined;
   };
   [EAppEventBusNames.StartAutoDownloadUpdate]: {
+    intent?: string;
     // The resolved update decision (jsBundleUpgrade / appShellUpdate /
     // jsBundleRollback) — carried for foreground logging / diagnostics only.
     decision: string;
@@ -772,7 +773,7 @@ export interface IAppEventBusPayload {
   };
   [EAppEventBusNames.OpenAppUpdateDetails]: undefined;
   [EAppEventBusNames.AppUpdateCompleted]: { version: string };
-  [EAppEventBusNames.ShowAppUpdateIncompleteDialog]: undefined;
+  [EAppEventBusNames.ShowAppUpdateIncompleteDialog]: { intent: string };
   [EAppEventBusNames.BundleUpdateRestartFailed]: undefined;
   [EAppEventBusNames.BundleUpdateInstallLockReset]: undefined;
   [EAppEventBusNames.PendingInstallTaskProcessFinished]: undefined;

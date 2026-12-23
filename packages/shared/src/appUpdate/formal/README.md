@@ -5,6 +5,16 @@ rules there and regenerate the JSON and TypeScript together. The separate
 [UpdateModule](UpdateModule.tla) model checks concurrent workers and durable
 state. It is not a second source of business decisions.
 
+## Dispatch boundary
+
+Use `Machine.flow(rule, facts, handlers)` to dispatch an effect. Bind every
+possible outcome, including failure and cancellation. Use `Machine.rules`
+for data projections, timing constants and inputs to another generated
+decision. Never branch on a returned rule label in a host callback.
+`machineDispatch.test.ts` checks direct and aliased conditions at the App
+entry points. Action implementations still validate payloads, call the SDK,
+acquire locks, write storage and present views.
+
 ## Reentry and handoff
 
 Use the generated command map to review waiting states. A command route
@@ -19,8 +29,19 @@ results still determine whether anything may be committed.
 - Manual installation rechecks admission. A matching installed bundle with
   a failed restart reuses its install promise and retries only the restart.
 - The startup worker owns activation while a handoff is awaiting verification.
-  Refresh leaves that task intact. After unlock, the foreground reads the live
+  Refresh inspects the matching shell handoff without launching other tasks.
+  After unlock, the foreground reads the live
   activation again before reporting success or consuming a changelog marker.
+
+- Deferred prompts and download events carry the release and attempt identity.
+  A newer target, changed consent or a different receipt invalidates the intent.
+- Pending writes compare the observed revision and phase synchronously in the
+  background runtime. This is a single-writer protocol within that runtime.
+  When a builtin reset succeeds, a durable checkpoint allows a restart retry
+  without another reset. The desktop capsule always checks for busy activity.
+- A transport can supply `reason: 'fallbackFailed'`. Without this explicit
+  evidence the adapter classifies the reported cause and applies ordinary
+  retry limits. It never infers an internal SDK fallback from network errors.
 
 ## Generate and review
 
@@ -153,7 +174,7 @@ Only the App TypeScript target uses these rules.
 
 ## Host-only work and limits
 
-- The [SDK fallback model](https://github.com/OneKeyHQ/app-modules/blob/52b00a9741b2e1d0a58617955d9e4db4108fed13/native-modules/react-native-bundle-update/formal/BundleFallback.tla)
+- The [SDK fallback model](https://github.com/OneKeyHQ/app-modules/blob/c75b86df6942f1f4c06ed6287f9a969c231b619b/native-modules/react-native-bundle-update/formal/BundleFallback.tla)
   checks decisions inside an opaque SDK call. Transport failures can use a
   session marker. Reconstruction fallback requires a durable descriptor.
   JS cannot observe every intermediate step or issue a second fallback.

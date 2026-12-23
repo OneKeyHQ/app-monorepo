@@ -150,34 +150,38 @@ export const showUpdateDialogUI = ({
   onConfirm: () => void;
 }) => {
   const now = Date.now();
-  if (
-    !Machine.rules.ShowPrompt({
+  Machine.flow(
+    'ShowPrompt',
+    {
       shown: !!lastUpdateDialogShownAt,
       recent: now - (lastUpdateDialogShownAt ?? 0) < UPDATE_DIALOG_INTERVAL,
-    })
-  ) {
-    return;
-  }
-  void backgroundApiProxy.serviceAppUpdate.updateLastDialogShownAt();
-
-  dialog.show({
-    dismissOnOverlayPress: false,
-    renderIcon: <LottieViewIcon themeVariant={themeVariant} />,
-    title: intl.formatMessage({
-      id: ETranslations.update_notification_dialog_title,
-    }),
-    description:
-      summary ||
-      intl.formatMessage({
-        id: ETranslations.update_notification_dialog_desc,
-      }),
-    onConfirmText: intl.formatMessage({
-      id: ETranslations.update_update_now,
-    }),
-    showCancelButton: false,
-    onHeaderCloseButtonPress: () => {
-      defaultLogger.app.component.closedInUpdateDialog();
     },
-    onConfirm,
-  });
+    {
+      false: () => undefined,
+      true: () => {
+        void backgroundApiProxy.serviceAppUpdate.updateLastDialogShownAt();
+
+        dialog.show({
+          dismissOnOverlayPress: false,
+          renderIcon: <LottieViewIcon themeVariant={themeVariant} />,
+          title: intl.formatMessage({
+            id: ETranslations.update_notification_dialog_title,
+          }),
+          description:
+            summary ||
+            intl.formatMessage({
+              id: ETranslations.update_notification_dialog_desc,
+            }),
+          onConfirmText: intl.formatMessage({
+            id: ETranslations.update_update_now,
+          }),
+          showCancelButton: false,
+          onHeaderCloseButtonPress: () => {
+            defaultLogger.app.component.closedInUpdateDialog();
+          },
+          onConfirm,
+        });
+      },
+    },
+  );
 };

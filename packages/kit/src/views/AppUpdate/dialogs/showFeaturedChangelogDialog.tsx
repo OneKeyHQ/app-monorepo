@@ -37,6 +37,7 @@ import {
   EUpdateFileType,
   getUpdateFileType,
   isAllowedFeaturedHref,
+  updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
 import type {
   IFeaturedChangelog,
@@ -166,7 +167,13 @@ function useFeaturedCta({
     store: !!storeUrl,
     source: !!(downloadUrl || jsBundle?.downloadUrl),
   });
-  const shouldOpenStore = isPreInstall && previewAction === 'Store';
+  const shouldOpenStore =
+    isPreInstall &&
+    Machine.act(previewAction, {
+      Store: () => true,
+      Ignore: () => false,
+      Transfer: () => false,
+    });
 
   let ctaText =
     activeFeature?.ctaText ??
@@ -221,7 +228,7 @@ function useFeaturedCta({
           await closeIfUnlocked();
         },
         Transfer: async () => {
-          void requestTransfer(status);
+          void requestTransfer(status, updateIntent(appUpdateInfo));
           const release = acquireDeferredGuideBlocker();
           try {
             await closeDialog();
@@ -253,6 +260,7 @@ function useFeaturedCta({
     previewAction,
     storeUrl,
     status,
+    appUpdateInfo,
     requestTransfer,
     navigation,
     closeDialog,

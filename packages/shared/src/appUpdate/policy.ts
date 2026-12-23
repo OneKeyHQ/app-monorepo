@@ -7,30 +7,25 @@ import {
   Machine,
   Event as PolicyEvent,
   State as PolicyState,
-  actionFor,
-  destination,
 } from './formal/generated/UpdatePolicyDecisions';
 import { EAppUpdateStatus, EUpdateStrategy } from './type';
 
-import type { Actions } from './formal/generated/UpdatePolicyDecisions';
 import type { IAppUpdateInfo, IUpdateDecision } from './type';
 
 // Keep the wire enums and persisted statuses independent of generated ordinals.
-type IResult<K extends keyof Actions> = Awaited<ReturnType<Actions[K]>>;
-
 const modes = {
-  [EUpdateStrategy.manual]: PolicyEvent.Manual,
-  [EUpdateStrategy.force]: PolicyEvent.Force,
-  [EUpdateStrategy.silent]: PolicyEvent.Silent,
-  [EUpdateStrategy.seamless]: PolicyEvent.Seamless,
-} as const satisfies Record<EUpdateStrategy, IResult<'onReadMode'>>;
+  [EUpdateStrategy.manual]: 'Manual',
+  [EUpdateStrategy.force]: 'Force',
+  [EUpdateStrategy.silent]: 'Silent',
+  [EUpdateStrategy.seamless]: 'Seamless',
+} as const satisfies Record<EUpdateStrategy, string>;
+
+export function wireMode(strategy?: EUpdateStrategy) {
+  return (strategy === undefined ? undefined : modes[strategy]) ?? 'Unknown';
+}
 
 export function isAutoUpdateStrategy(strategy: EUpdateStrategy) {
-  const mode = modes[strategy];
-  return (
-    mode !== undefined &&
-    destination(PolicyState.Mode, mode) === PolicyState.Preference
-  );
+  return Machine.rules.IsAuto({ mode: wireMode(strategy) });
 }
 
 type IReleaseInput = {
@@ -40,42 +35,34 @@ type IReleaseInput = {
   autoEnabled: boolean;
 };
 
-// A release is already classified by resolveUpdateDecision. Project its
-// observed inputs until the next UI or transfer action. No heap owns a second
-// mutable copy of the persisted update status.
-export function releaseAction({
+export function releaseFacts({
   decision,
   strategy,
   store,
   autoEnabled,
 }: IReleaseInput) {
-  const input = Machine.rules.ReleaseInput({ decision });
-  if (input === 'Ignore') return null;
-  const mode = modes[strategy];
-  if (mode === undefined && input !== 'BundleOlder') return null;
-  let action = actionFor(PolicyState.Compare, PolicyEvent[input]);
-  if (action === 'ReadChannel') {
-    const channel: IResult<'onReadChannel'> =
-      PolicyEvent[
-        Machine.rules.ChannelInput({
-          store: !!store,
-          forced: strategy === EUpdateStrategy.force,
-        })
-      ];
-    action = actionFor(PolicyState.Channel, channel);
-  }
-  if (action === 'ReadMode') action = actionFor(PolicyState.Mode, mode);
-  if (action === 'ReadPreference') {
-    return actionFor(
-      PolicyState.Preference,
-      autoEnabled ? PolicyEvent.Enabled : PolicyEvent.AutoOff,
-    );
-  }
-  return action;
+  return {
+    decision,
+    mode: wireMode(strategy),
+    store: !!store,
+    enabled: !!autoEnabled,
+  } as const;
+}
+
+export function releaseAction(input: IReleaseInput) {
+  return Machine.flow('Release', releaseFacts(input), {
+    None: () => null,
+    ShowStore: () => 'ShowStore' as const,
+    ShowForced: () => 'ShowForced' as const,
+    ShowForcedStore: () => 'ShowForcedStore' as const,
+    ReadArtifact: () => 'ReadArtifact' as const,
+    ShowOptIn: () => 'ShowOptIn' as const,
+    ShowOffer: () => 'ShowOffer' as const,
+  });
 }
 
 export function shouldDownloadRelease(input: IReleaseInput) {
-  return releaseAction(input) === 'ReadArtifact';
+  return Machine.rules.DownloadRelease(releaseFacts(input));
 }
 
 export const recoverySteps = {
@@ -104,16 +91,20 @@ export function completionAction({
   desktopPackage: boolean;
   alreadySeen: boolean;
 }) {
-  const input = Machine.rules.FinalInput({
-    rollback: !!rollback,
-    desktopPackage: !!desktopPackage,
-    alreadySeen: !!alreadySeen,
-  });
-  const result: IResult<'onFinalize'> =
-    input === 'Mode' ? modes[strategy] : PolicyEvent[input];
-  return result === undefined
-    ? null
-    : actionFor(PolicyState.Completion, result);
+  return Machine.flow(
+    'CompletionAction',
+    {
+      mode: wireMode(strategy),
+      rollback: !!rollback,
+      desktopPackage: !!desktopPackage,
+      alreadySeen: !!alreadySeen,
+    },
+    {
+      None: () => null,
+      ShowChangelog: () => 'ShowChangelog' as const,
+      NotifyDesktop: () => 'NotifyDesktop' as const,
+    },
+  );
 }
 
 export function shouldQueuePreparedUpdate({
@@ -125,17 +116,11 @@ export function shouldQueuePreparedUpdate({
   strategy: EUpdateStrategy;
   manualDesktop: boolean;
 }) {
-  const input = Machine.rules.QueueInput({
+  return Machine.rules.ReadyQueue({
     decision,
     manualDesktop: !!manualDesktop,
-    manual: strategy === EUpdateStrategy.manual,
+    mode: wireMode(strategy),
   });
-  if (input === 'Ignore') return false;
-  const mode: IResult<'onReadReadyMode'> =
-    input === 'Mode' ? modes[strategy] : PolicyEvent[input];
-  if (mode === undefined) return false;
-  const next = destination(PolicyState.Ready, mode);
-  return next === PolicyState.Queue || next === PolicyState.Cold;
 }
 
 export function isMatchingDownloadedRelease({
@@ -227,59 +212,25 @@ export function reconcileStartup(
   sameBuild: boolean,
   retryDue: boolean,
 ) {
-  const result: IResult<'onReadStartup'> =
-    PolicyEvent[
-      Machine.rules.StartupInput({
-        aligned: !!aligned,
-        sameBuild: !!sameBuild,
-        retryDue: !!retryDue,
-      })
-    ];
-  switch (destination(PolicyState.StartupCheck, result)) {
-    case PolicyState.Completion:
-      return 'complete';
-    case PolicyState.Stopped:
-      return 'discard';
-    case PolicyState.Gate:
-      return 'check';
-    default:
-      return 'wait';
-  }
+  return Machine.rules.Startup({
+    aligned: !!aligned,
+    sameBuild: !!sameBuild,
+    retryDue: !!retryDue,
+  });
 }
 
 export function missingBundleRecovery(older: boolean, alreadyBuiltin: boolean) {
-  const result: IResult<'onReadRollback'> =
-    PolicyEvent[
-      Machine.rules.RollbackInput({
-        older: !!older,
-        alreadyBuiltin: !!alreadyBuiltin,
-      })
-    ];
-  switch (destination(PolicyState.Missing, result)) {
-    case PolicyState.Confirm:
-      return 'restore';
-    case PolicyState.Stopped:
-      return 'clear';
-    default:
-      return 'recover';
-  }
+  return Machine.rules.MissingBundle({
+    older: !!older,
+    alreadyBuiltin: !!alreadyBuiltin,
+  });
 }
 
-export function canHandOffUpdate({
-  expired,
-  quarantined,
-}: {
+export function canHandOffUpdate(facts: {
   expired: boolean;
   quarantined: boolean;
 }) {
-  const result: IResult<'onCheckGate'> =
-    PolicyEvent[
-      Machine.rules.GateInput({
-        expired: !!expired,
-        quarantined: !!quarantined,
-      })
-    ];
-  return actionFor(PolicyState.Gate, result) === 'RevalidateAndApply';
+  return Machine.rules.CanHandOff(facts);
 }
 
 // Only the pending-task owner can downgrade. A UI callback may outlive
@@ -297,10 +248,6 @@ export function canInstallBundleFromUi(
     !jsBundleVersion ||
     !Number.isSafeInteger(Number(jsBundleVersion)) ||
     !Number.isSafeInteger(Number(currentBundle)) ||
-    !Machine.rules.CanApplyBundle({
-      rollback: !!(live.isRollbackTarget || captured.isRollbackTarget),
-      newer: Number(jsBundleVersion) > Number(currentBundle),
-    }) ||
     captured.latestVersion !== latestVersion ||
     captured.jsBundleVersion !== jsBundleVersion ||
     captured.currentUpdateAttemptId !== live.currentUpdateAttemptId ||
@@ -324,9 +271,20 @@ export function canInstallBundleFromUi(
   )
     return false;
   const ignored = live.ignoredTargets?.[`${latestVersion}:${jsBundleVersion}`];
-  return canHandOffUpdate({
-    expired: false,
-    quarantined:
-      ignored?.reason === 'BOOT_FAILED' && ignored.expiresAt > Date.now(),
-  });
+  return Machine.flow(
+    'CanApplyBundle',
+    {
+      rollback: !!(live.isRollbackTarget || captured.isRollbackTarget),
+      newer: Number(jsBundleVersion) > Number(currentBundle),
+    },
+    {
+      false: () => false,
+      true: () =>
+        canHandOffUpdate({
+          expired: false,
+          quarantined:
+            ignored?.reason === 'BOOT_FAILED' && ignored.expiresAt > Date.now(),
+        }),
+    },
+  );
 }

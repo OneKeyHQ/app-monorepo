@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { usePreventRemove } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
@@ -15,7 +15,10 @@ import {
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
-import { getAppUpdateProgressScope } from '@onekeyhq/shared/src/appUpdate';
+import {
+  getAppUpdateProgressScope,
+  updateIntent,
+} from '@onekeyhq/shared/src/appUpdate';
 import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { useDownloadProgress } from '@onekeyhq/shared/src/modules3rdParty/auto-update';
@@ -86,13 +89,38 @@ function DownloadVerify({
   const { downloadPackage, showUpdateInCompleteDialog, installPackage } =
     useDownloadPackage();
 
-  const showInCompleteDialog = useCallback(() => {
-    showUpdateInCompleteDialog({
-      onCancel: () => {
-        navigation.popStack();
+  const intent = updateIntent(data);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const showInCompleteDialog = useCallback(async () => {
+    // Losing the package clears readyAt. Compare the remaining release and
+    // attempt identity before binding the prompt to the new checkpoint.
+    const live = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+    const locked = await backgroundApiProxy.serviceApp.isAppLocked();
+    if (!mounted.current) return;
+    Machine.flow(
+      'IncompleteDialog',
+      {
+        same:
+          updateIntent(live) === updateIntent({ ...data, readyAt: undefined }),
+        status: live.status,
+        locked,
       },
-    });
-  }, [navigation, showUpdateInCompleteDialog]);
+      {
+        true: () =>
+          showUpdateInCompleteDialog({
+            intent: updateIntent(live),
+            onCancel: () => navigation.popStack(),
+          }),
+        false: () => undefined,
+      },
+    );
+  }, [navigation, showUpdateInCompleteDialog, data]);
 
   const [installing, setIsInstalling] = useState(false);
   const [isGPGSkipped, setIsGPGSkipped] = useState(false);
@@ -118,15 +146,15 @@ function DownloadVerify({
       await installPackage(
         () => {},
         () => {
-          showInCompleteDialog();
+          void showInCompleteDialog().catch(() => undefined);
         },
-        { userInitiated: true, installSource: 'legacy' },
+        { userInitiated: true, installSource: 'legacy', intent },
       );
     } finally {
       clearTimeout(resetTimer);
       setIsInstalling(false);
     }
-  }, [installPackage, showInCompleteDialog]);
+  }, [installPackage, showInCompleteDialog, intent]);
   const stepIndex =
     STEP_INDEX_MAP[Machine.rules.DownloadPage({ status: data.status })];
   const hasError = Machine.rules.StepError({ status: data.status });
@@ -141,11 +169,16 @@ function DownloadVerify({
   // 1% change — the bg method is cheap and a no-op outside the failed
   // status.
   useEffect(() => {
-    if (
-      Machine.rules.Heartbeat({ status: data.status, progress: percent > 0 })
-    ) {
-      void backgroundApiProxy.serviceAppUpdate.onDownloadProgressHeartbeat();
-    }
+    Machine.flow(
+      'Heartbeat',
+      { status: data.status, progress: percent > 0 },
+      {
+        true: () => {
+          void backgroundApiProxy.serviceAppUpdate.onDownloadProgressHeartbeat();
+        },
+        false: () => undefined,
+      },
+    );
   }, [percent, data.status]);
 
   const renderDownloadError = useCallback(
@@ -196,40 +229,82 @@ function DownloadVerify({
     };
   }, [intl, isForceUpdate, headerLeft]);
 
-  const showFooterContactUs = Machine.rules.FooterHelp({
-    status: data.status,
-    forced: !!isForceUpdate,
-  });
-  const footer = Machine.rules.Footer({ status: data.status });
-  const isConfirmActionable = footer !== 'Disabled';
-
+  const help = Machine.flow(
+    'FooterHelp',
+    { status: data.status, forced: !!isForceUpdate },
+    {
+      true: () => ({
+        stacked: true,
+        onCancelText: intl.formatMessage({
+          id: ETranslations.swap_review_tx_failed_2,
+        }),
+        onCancel: () => {
+          void handleContactSupport();
+        },
+        cancelButtonProps: { testID: AppUpdateTestIDs.contactUsBtn },
+      }),
+      false: () => ({ stacked: false }),
+    },
+  );
   const handleRetry = useCallback(() => {
-    void downloadPackage({ userInitiated: true });
-  }, [downloadPackage]);
-
-  const confirmButtonTextId = {
-    Manual: ETranslations.update_manual_update,
-    Retry: ETranslations.global_retry,
-    Install: ETranslations.global_install,
-    Disabled: ETranslations.global_install,
-  }[footer];
-  const handleFooterConfirm = () =>
-    Machine.act<typeof footer, void | Promise<void>>(footer, {
-      Manual: handleToManualInstall,
-      Retry: handleRetry,
-      Install: handleToUpdate,
-      Disabled: () => {},
-    });
-  const message = Machine.rules.DownloadMessage({
-    status: data.status,
-    location: data.updateError?.code === EUpdateErrorCode.installLocation,
-  });
-  const postDownloadErrorTextId = {
-    Location: ETranslations.app_update_move_to_applications__desc,
-    Missing: ETranslations.update_update_incomplete_package_missing_desc,
-    Failure: data.errorText ?? ETranslations.global_update_failed,
-    Hidden: ETranslations.global_update_failed,
-  }[message];
+    void downloadPackage({ userInitiated: true, intent });
+  }, [downloadPackage, intent]);
+  const footer = Machine.flow(
+    'Footer',
+    { status: data.status },
+    {
+      Manual: () => ({
+        label: ETranslations.update_manual_update,
+        confirm: handleToManualInstall,
+        disabled: false,
+        icon: undefined,
+      }),
+      Retry: () => ({
+        label: ETranslations.global_retry,
+        confirm: handleRetry,
+        disabled: false,
+        icon: undefined,
+      }),
+      Install: () => ({
+        label: ETranslations.global_install,
+        confirm: handleToUpdate,
+        disabled: false,
+        icon: 'BadgeVerifiedSolid' as const,
+      }),
+      Disabled: () => ({
+        label: ETranslations.global_install,
+        confirm: () => undefined,
+        disabled: true,
+        icon: undefined,
+      }),
+    },
+  );
+  const renderError = (id: ETranslations) => (
+    <XStack pt="$4" gap="$3" flexDirection="column" alignItems="flex-start">
+      <SizableText size="$bodyLg" color="$textCritical">
+        {intl.formatMessage({ id })}
+      </SizableText>
+      <RetryButton onPress={handleRetry} />
+    </XStack>
+  );
+  const message = Machine.flow(
+    'DownloadMessage',
+    {
+      status: data.status,
+      location: data.updateError?.code === EUpdateErrorCode.installLocation,
+    },
+    {
+      Location: () =>
+        renderError(ETranslations.app_update_move_to_applications__desc),
+      Missing: () =>
+        renderError(
+          ETranslations.update_update_incomplete_package_missing_desc,
+        ),
+      Failure: () =>
+        renderError(data.errorText ?? ETranslations.global_update_failed),
+      Hidden: () => null,
+    },
+  );
 
   return (
     <Page scrollEnabled>
@@ -455,52 +530,17 @@ function DownloadVerify({
             }}
           />
         </Stepper>
-        {message !== 'Hidden' ? (
-          <XStack
-            pt="$4"
-            gap="$3"
-            flexDirection="column"
-            alignItems="flex-start"
-          >
-            <SizableText size="$bodyLg" color="$textCritical">
-              {intl.formatMessage({
-                id: postDownloadErrorTextId,
-              })}
-            </SizableText>
-            <RetryButton onPress={handleRetry} />
-          </XStack>
-        ) : null}
+        {message}
       </Page.Body>
       <Page.Footer
-        stacked={showFooterContactUs}
-        onCancelText={
-          showFooterContactUs
-            ? intl.formatMessage({ id: ETranslations.swap_review_tx_failed_2 })
-            : undefined
-        }
-        onCancel={
-          showFooterContactUs
-            ? (_close) => {
-                void handleContactSupport();
-              }
-            : undefined
-        }
-        cancelButtonProps={
-          showFooterContactUs
-            ? {
-                testID: AppUpdateTestIDs.contactUsBtn,
-              }
-            : undefined
-        }
-        onConfirmText={intl.formatMessage({
-          id: confirmButtonTextId,
-        })}
+        {...help}
+        onConfirmText={intl.formatMessage({ id: footer.label })}
         confirmButtonProps={{
           loading: installing,
-          icon: footer === 'Install' ? 'BadgeVerifiedSolid' : undefined,
-          disabled: !isConfirmActionable || installing,
+          icon: footer.icon,
+          disabled: footer.disabled || installing,
         }}
-        onConfirm={handleFooterConfirm}
+        onConfirm={footer.confirm}
       />
     </Page>
   );

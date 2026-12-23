@@ -16,12 +16,13 @@ import {
   isNeedUpdate,
   isWhatsNewShown,
   markWhatsNewShown,
+  updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
 import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import {
   type IRecoveryStep,
-  completionAction,
-  releaseAction,
+  releaseFacts,
+  wireMode,
 } from '@onekeyhq/shared/src/appUpdate/policy';
 import {
   EAppEventBusNames,
@@ -167,17 +168,43 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     installPackage,
     showUpdateInCompleteDialog,
   } = useDownloadPackage();
-  const showUpdateInCompleteDialogWhenUnlocked = useCallback(() => {
-    const release = holdDeferredGuides();
-    void (async () => {
-      try {
-        await whenAppUnlocked();
-        showUpdateInCompleteDialog({});
-      } finally {
-        release();
-      }
-    })();
-  }, [holdDeferredGuides, showUpdateInCompleteDialog]);
+  const showUpdateInCompleteDialogWhenUnlocked = useCallback(
+    (payload: { intent: string }) => {
+      const intent = payload?.intent;
+      const release = holdDeferredGuides();
+      void (async () => {
+        try {
+          await whenAppUnlocked();
+          if (!mounted.current) return;
+          const live =
+            await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+          Machine.flow(
+            'IncompleteDialog',
+            {
+              same: updateIntent(live) === intent,
+              status: live.status,
+              locked: await backgroundApiProxy.serviceApp.isAppLocked(),
+            },
+            {
+              true: () => {
+                if (mounted.current) showUpdateInCompleteDialog({ intent });
+              },
+              false: () => undefined,
+            },
+          );
+        } catch (error) {
+          defaultLogger.app.appUpdate.log(
+            `Missing-package prompt deferred: ${
+              getUpdateError(error, 'download').code
+            }`,
+          );
+        } finally {
+          release();
+        }
+      })();
+    },
+    [holdDeferredGuides, showUpdateInCompleteDialog],
+  );
 
   const onViewReleaseInfo = useCallback(() => {
     if (platformEnv.isE2E) return;
@@ -224,7 +251,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     [toUpdatePreviewPage],
   );
   const downloadPackage = useCallback(
-    () => downloadUpdatePackage({ onForceUpdate }),
+    (intent?: string) => downloadUpdatePackage({ onForceUpdate, intent }),
     [downloadUpdatePackage, onForceUpdate],
   );
 
@@ -256,12 +283,13 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               jsBundleVersion:
                 params?.jsBundleVersion ?? currentUpdateInfo.jsBundleVersion,
             });
-            Machine.act(
-              Machine.rules.ConfirmDialog({
+            Machine.flow(
+              'ConfirmDialog',
+              {
                 extension: !!platformEnv.isExtension,
                 shell: fileType === EUpdateFileType.appShell,
                 store: !!params?.storeUrl,
-              }),
+              },
               {
                 Store: () => {
                   if (params?.storeUrl)
@@ -273,15 +301,16 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                   scheduleUpdateUi(async () => {
                     const updateInfo =
                       await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-                    Machine.act(
-                      Machine.rules.LivePage({ status: updateInfo.status }),
+                    Machine.flow(
+                      'LivePage',
+                      { status: updateInfo.status },
                       {
                         Verified: () => {
                           navigation.pushModal(EModalRoutes.AppUpdateModal, {
                             screen: EAppUpdateRoutes.DownloadVerify,
                             params: {
                               isForceUpdate: isForceUpdateStrategy(
-                                currentUpdateInfo.updateStrategy,
+                                updateInfo.updateStrategy,
                               ),
                             },
                           });
@@ -351,56 +380,82 @@ export function useAppUpdateForegroundEffects(enabled = true) {
             isRollback,
             response,
           }) => {
-            if (isShowForceUpdatePreviewPage) return;
-            // Late-hydration race: persist atom may hydrate to `ready` after
-            // we queued this check, in which case the silent-ready watcher
-            // (or seamless install path) is already handling the same target.
-            // Re-downloading here would clobber the ready bundle on disk and
-            // hand the user a half-written file when they confirm install.
-            if (response?.status === EAppUpdateStatus.ready) return;
-            const updateStrategy =
-              response?.updateStrategy ?? EUpdateStrategy.manual;
-            if (needUpdate) {
-              const shell = updateFileType === EUpdateFileType.appShell;
-              const autoEnabled =
-                !Machine.rules.ReadPreference({
-                  shell,
-                  desktop: !!platformEnv.isDesktop,
-                  auto: isAutoUpdateStrategy(updateStrategy),
-                }) ||
-                (await backgroundApiProxy.serviceSetting.getEnableAutoDownloadAppUpdate());
-              if (cancelled) return;
-              const action = releaseAction({
-                decision: shell ? 'appShellUpdate' : 'jsBundleUpgrade',
-                strategy: updateStrategy,
-                store: !!response?.storeUrl || !!platformEnv.isDesktopStore,
-                autoEnabled,
-              });
-              if (action === 'ReadArtifact') {
-                void downloadPackage();
-              } else if (
-                action === 'ShowForced' ||
-                action === 'ShowForcedStore'
-              ) {
-                toUpdatePreviewPage(true, response);
-              } else if (
-                (action === 'ShowOffer' || action === 'ShowStore') &&
-                (platformEnv.isNative || platformEnv.isDesktop)
-              ) {
-                scheduleUpdateUi(() => {
-                  showUpdateDialog(false, response);
-                }, 200);
-              }
-            } else if (
-              Machine.rules.RollbackDownload({
-                rollback: !!isRollback,
-                notify: response?.status === EAppUpdateStatus.notify,
-              })
-            ) {
-              // Rollback always auto-downloads regardless of server strategy —
-              // it is a corrective action, not a user-facing update.
-              void downloadPackage();
-            }
+            if (cancelled || !response) return;
+            const start = () => {
+              void downloadPackage(updateIntent(response));
+            };
+            return Machine.flow(
+              'StartRelease',
+              {
+                update: needUpdate,
+                ready: response.status === EAppUpdateStatus.ready,
+                prompted: isShowForceUpdatePreviewPage,
+              },
+              {
+                Ignore: () => undefined,
+                CheckRollback: () =>
+                  Machine.flow(
+                    'RollbackDownload',
+                    {
+                      rollback: !!isRollback,
+                      notify: response.status === EAppUpdateStatus.notify,
+                    },
+                    {
+                      true: start,
+                      false: () => undefined,
+                    },
+                  ),
+                Evaluate: async () => {
+                  const shell = updateFileType === EUpdateFileType.appShell;
+                  const strategy =
+                    response.updateStrategy ?? EUpdateStrategy.manual;
+                  const autoEnabled = await Machine.flow(
+                    'ReadPreference',
+                    {
+                      shell,
+                      desktop: !!platformEnv.isDesktop,
+                      auto: isAutoUpdateStrategy(strategy),
+                    },
+                    {
+                      true: () =>
+                        backgroundApiProxy.serviceSetting.getEnableAutoDownloadAppUpdate(),
+                      false: () => true,
+                    },
+                  );
+                  if (cancelled) return;
+                  const effect = Machine.rules.Release(
+                    releaseFacts({
+                      decision: shell ? 'appShellUpdate' : 'jsBundleUpgrade',
+                      strategy,
+                      store:
+                        !!response.storeUrl || !!platformEnv.isDesktopStore,
+                      autoEnabled,
+                    }),
+                  );
+                  Machine.flow(
+                    'ReleaseView',
+                    {
+                      host: !!(platformEnv.isNative || platformEnv.isDesktop),
+                      effect,
+                    },
+                    {
+                      Start: start,
+                      Force: () =>
+                        toUpdatePreviewPage(true, {
+                          ...response,
+                          isForceUpdate: true,
+                        }),
+                      Prompt: () =>
+                        scheduleUpdateUi(
+                          () => showUpdateDialog(false, response),
+                          200,
+                        ),
+                      Ignore: () => undefined,
+                    },
+                  );
+                },
+              },
+            );
           },
         )
         .finally(releaseStartup);
@@ -418,7 +473,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
           void backgroundApiProxy.serviceAppUpdate
             .fetchAppUpdateInfo(true)
             .then((response) => {
-              if (cancelled || isShowForceUpdatePreviewPage || !response) {
+              if (cancelled || !response) {
                 return;
               }
               const { shouldUpdate } = isNeedUpdate({
@@ -428,14 +483,16 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               });
               const updateStrategy =
                 response.updateStrategy ?? EUpdateStrategy.manual;
-              Machine.act(
-                Machine.rules.SyncPrompt({
+              Machine.flow(
+                'SyncPrompt',
+                {
+                  prompted: isShowForceUpdatePreviewPage,
                   status: response.status,
                   forced: isForceUpdateStrategy(response.updateStrategy),
                   auto: isAutoUpdateStrategy(updateStrategy),
                   update: !!shouldUpdate,
                   host: !!(platformEnv.isNative || platformEnv.isDesktop),
-                }),
+                },
                 {
                   Force: () => {
                     isShowForceUpdatePreviewPage = true;
@@ -484,264 +541,328 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     // guard prevents any retry — so the dialog ends up surfacing on the
     // following cold launch instead of the one right after the install.
     void (async () => {
-      let info =
-        await backgroundApiProxy.serviceAppUpdate.reconcileAppShellPackage();
+      const service = backgroundApiProxy.serviceAppUpdate;
+      const snapshot = await service.reconcileAppShellPackage();
       if (cancelled) return;
-      if (
-        Machine.rules.ResumeDesktop({
+      const info = await Machine.flow(
+        'ResumeDesktop',
+        {
           desktop: !!platformEnv.isDesktop,
           mac: !!platformEnv.isDesktopMac,
-          ready: info.status === EAppUpdateStatus.ready,
-          shell: getUpdateFileType(info) === EUpdateFileType.appShell,
-          forced: info.updateStrategy === EUpdateStrategy.force,
-          store: !!info.storeUrl,
-          installed: !!isFirstLaunchAfterUpdated(info),
-        })
-      ) {
-        try {
-          await backgroundApiProxy.serviceAppUpdate.readyToInstall();
-        } catch (readyError: unknown) {
-          const classified = getUpdateError(readyError, 'install');
-          defaultLogger.app.appUpdate.endInstallPackage(
-            false,
-            createUpdateError(classified),
-          );
-          const action = Machine.rules.ReadyError({ code: classified.code });
-          if (action === 'Reconcile') {
-            info =
-              await backgroundApiProxy.serviceAppUpdate.reconcileAppShellPackage(
-                { forceMissing: true, allowJsBundle: false },
+          ready: snapshot.status === EAppUpdateStatus.ready,
+          shell: getUpdateFileType(snapshot) === EUpdateFileType.appShell,
+          forced: snapshot.updateStrategy === EUpdateStrategy.force,
+          store: !!snapshot.storeUrl,
+          installed: !!isFirstLaunchAfterUpdated(snapshot),
+        },
+        {
+          false: () => snapshot,
+          true: async () => {
+            try {
+              await service.readyToInstall();
+              return snapshot;
+            } catch (readyError: unknown) {
+              const classified = getUpdateError(readyError, 'install');
+              defaultLogger.app.appUpdate.endInstallPackage(
+                false,
+                createUpdateError(classified),
               );
-          } else if (action === 'Invalidate') {
-            info =
-              (await backgroundApiProxy.serviceAppUpdate.invalidateCorruptedReadyPackage?.(
-                classified,
-                info,
-              )) ?? (await backgroundApiProxy.serviceAppUpdate.getUpdateInfo());
-          } else {
-            info = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-          }
-        }
-        if (cancelled) return;
-      }
+              return Machine.flow(
+                'ReadyError',
+                { code: classified.code },
+                {
+                  Reconcile: () =>
+                    service.reconcileAppShellPackage({
+                      forceMissing: true,
+                      allowJsBundle: false,
+                    }),
+                  Invalidate: async () =>
+                    (await service.invalidateCorruptedReadyPackage?.(
+                      classified,
+                      snapshot,
+                    )) ?? service.getUpdateInfo(),
+                  Ignore: () => service.getUpdateInfo(),
+                },
+              );
+            }
+          },
+        },
+      );
+      if (cancelled) return;
 
-      if (isFirstLaunchAfterUpdated(info)) {
-        // Defer, don't skip: everything below is one-shot (analytics event,
-        // whatsNew marker, refreshUpdateStatus reset), so returning before any
-        // of it leaves this version's changelog intact for the next surface the
-        // user opens themselves.
-        const readGate = async () => {
-          const defer = await shouldDeferPostUpdateUi();
-          return Machine.rules.CompletionGate({
-            defer,
-            locked:
-              !defer && (await backgroundApiProxy.serviceApp.isAppLocked()),
-          });
-        };
-        try {
-          const gate = await readGate();
-          if (cancelled || gate === 'Defer') return;
-          if (gate === 'Locked') {
-            await whenAppUnlocked(completion.signal);
-            if (cancelled || (await readGate()) !== 'Finalize') return;
-            const live = await Machine.act<'Finalize', Promise<typeof info>>(
-              Machine.route('Unlocked', 'AwaitUnlock'),
-              {
-                Finalize: () =>
-                  backgroundApiProxy.serviceAppUpdate.getUpdateInfo(),
-              },
-            );
-            if (
-              cancelled ||
-              !isFirstLaunchAfterUpdated(live) ||
-              live.latestVersion !== info.latestVersion ||
-              live.jsBundleVersion !== info.jsBundleVersion ||
-              live.currentUpdateAttemptId !== info.currentUpdateAttemptId
-            )
-              return;
-            info = live;
-          }
-        } catch {
-          // Leave one-shot markers intact if lock or activation state is unavailable.
-          return;
-        }
-        // After the update has completed, current == target, so
-        // getUpdateFileType always returns appShell. Derive the actual type
-        // from the persisted info so bundle (hot-update) successes aren't
-        // misclassified as app-shell in analytics.
+      const complete = async () => {
+        const intent = updateIntent(info);
         const fileType = info.jsBundleVersion
           ? EUpdateFileType.jsBundle
           : EUpdateFileType.appShell;
-        // Re-emit the persisted attemptId from the original
-        // softwareUpdateStarted so per-attempt funnels stay correlated
-        // across the install/relaunch boundary; falls back to a fresh UUID
-        // if the persist atom was wiped before this code ran.
-        defaultLogger.app.appUpdate.softwareUpdateResult({
-          ...buildSoftwareUpdateParams(
-            fileType,
-            info,
-            info.currentUpdateAttemptId,
-          ),
-          status: 'success',
-        });
-        const whatsNewAlreadyShown = isWhatsNewShown();
-        const isDesktopPackage =
-          platformEnv.isDesktop &&
-          fileType === EUpdateFileType.appShell &&
-          info.updateStrategy !== EUpdateStrategy.force &&
-          !info.storeUrl;
-        const presentation = completionAction({
-          strategy: info.updateStrategy,
-          rollback: !!info.isRollbackTarget,
-          desktopPackage: !!isDesktopPackage,
-          alreadySeen: whatsNewAlreadyShown,
-        });
-        if (presentation === 'NotifyDesktop' && info.latestVersion) {
-          await backgroundApiProxy.serviceAppUpdate.refreshCurrentFeaturedChangelog();
-          desktopUpdateBanner = { version: info.latestVersion };
-          appEventBus.emit(EAppEventBusNames.AppUpdateCompleted, {
-            version: info.latestVersion,
-          });
-        }
-        if (presentation === 'ShowChangelog') {
-          if (fileType === EUpdateFileType.appShell) {
-            await backgroundApiProxy.serviceAppUpdate.refreshCurrentFeaturedChangelog();
-          }
+        // A bridge call can outlive the activation that requested it. Consume
+        // markers only after rechecking the live release and foreground owner.
+        const withCurrentRelease = async (
+          proceed: (live: typeof info) => unknown,
+        ) => {
+          const defer = await shouldDeferPostUpdateUi();
+          const live = await service.getUpdateInfo();
+          const locked = await backgroundApiProxy.serviceApp.isAppLocked();
           if (cancelled) return;
-          await markWhatsNewShown(Boolean(info.jsBundleVersion));
-          onViewReleaseInfo();
-        } else {
-          await markWhatsNewShown(Boolean(info.jsBundleVersion));
-        }
-        awaitingUpdateCheck = true;
-        setTimeout(async () => {
-          try {
-            await backgroundApiProxy.serviceAppUpdate.refreshUpdateStatus();
-            scheduleFetchUpdateInfo();
-          } catch (error) {
-            releaseStartup();
-            throw error;
-          }
-        }, 250);
-        return;
-      }
-
-      const forceUpdate = isForceUpdateStrategy(info.updateStrategy);
-      const prompt = Machine.rules.ColdUI({
-        status: info.status,
-        forced: forceUpdate,
-        auto: isAutoUpdateStrategy(info.updateStrategy),
-        bundle: getUpdateFileType(info) === EUpdateFileType.jsBundle,
-        desktop: !!platformEnv.isDesktop,
-      });
-      if (prompt === 'Incomplete') {
-        showUpdateInCompleteDialogWhenUnlocked();
-        return;
-      }
-      if (prompt === 'Force') {
-        isShowForceUpdatePreviewPage = true;
-        // Pass the force semantics derived from the authoritative `info` so
-        // the preview route locks down (usePreventRemove / header) on its
-        // first render. Without this, toUpdatePreviewPage falls back to the
-        // hook's `appUpdateInfo.updateStrategy`, which can still be the
-        // pre-hydration placeholder during the very race this effect guards
-        // against — briefly opening a mandatory update as dismissible.
-        toUpdatePreviewPage(true, { ...info, isForceUpdate: forceUpdate });
-      }
-
-      const entry = Machine.rules.Foreground({
-        forced: forceUpdate,
-        status: info.status,
-        retryable:
-          !!info.updateError && isRetryableUpdateError(info.updateError),
-      });
-      Machine.act(entry, {
-        Idle: () => {},
-        Fetch: () => {
-          scheduleFetchUpdateInfo();
-        },
-        downloadPackage: () => {
-          void downloadPackage();
-        },
-        downloadASC: () => {
-          void downloadASC();
-        },
-        verifyASC: () => {
-          void verifyASC();
-        },
-        verifyPackage: () => {
-          void verifyPackage();
-        },
-        Recover: () => {
-          void resumeTransfer(onForceUpdate, undefined, () => cancelled);
-          scheduleFetchUpdateInfo(true);
-        },
-        Ready: () => {
-          const receipt = info.downloadedEvent;
-          Machine.act(
-            Machine.rules.ColdReady({
-              prompted: isShowForceUpdatePreviewPage,
-              silent: info.updateStrategy === EUpdateStrategy.silent,
-              seamless: info.updateStrategy === EUpdateStrategy.seamless,
-              bundle: getUpdateFileType(info) === EUpdateFileType.jsBundle,
-              receipt: !!(receipt?.signature && receipt.sha256),
-            }),
+          await Machine.flow(
+            'CompletionCommit',
             {
-              Ignore: () => {},
-              Prompt: () => {
-                showUpdateDialog();
-              },
-              InstallBundle: () => {
-                void runWithInstallPackageLock(async () => {
-                  try {
-                    return {
-                      lockUntilRestart: await installReadyBundle(info, receipt),
-                    };
-                  } catch (error: unknown) {
-                    const installError = getUpdateError(error, 'install');
-                    defaultLogger.app.appUpdate.endInstallPackage(
-                      false,
-                      createUpdateError(installError),
-                    );
-                    const action = Machine.rules.ReadyError({
-                      code: installError.code,
-                    });
-                    if (action === 'Reconcile') {
-                      await backgroundApiProxy.serviceAppUpdate
-                        .reconcileAppShellPackage(
-                          platformEnv.isNative
-                            ? { forceMissing: true, allowJsBundle: true }
-                            : undefined,
-                        )
-                        .catch(() => undefined);
-                    } else if (action === 'Invalidate') {
-                      await backgroundApiProxy.serviceAppUpdate
-                        .invalidateCorruptedReadyPackage?.(installError, info)
-                        .catch(() => undefined);
-                    }
-                    return { lockUntilRestart: false };
-                  }
+              same: updateIntent(live) === intent,
+              installed: !!isFirstLaunchAfterUpdated(live),
+              locked,
+              defer,
+            },
+            {
+              Wait: () => undefined,
+              Superseded: () => undefined,
+              Commit: () => proceed(live),
+            },
+          );
+        };
+        const commit = (present: () => void) =>
+          withCurrentRelease(async (live) => {
+            await markWhatsNewShown(Boolean(live.jsBundleVersion));
+            if (cancelled) return;
+            defaultLogger.app.appUpdate.softwareUpdateResult({
+              ...buildSoftwareUpdateParams(
+                fileType,
+                live,
+                live.currentUpdateAttemptId,
+              ),
+              status: 'success',
+            });
+            present();
+            awaitingUpdateCheck = true;
+            setTimeout(async () => {
+              if (cancelled) return;
+              try {
+                await service.refreshUpdateStatus(intent);
+                scheduleFetchUpdateInfo();
+              } catch (error) {
+                releaseStartup();
+                throw error;
+              }
+            }, 250);
+          });
+        const finalize = () =>
+          Machine.flow(
+            'CompletionAction',
+            {
+              mode: wireMode(info.updateStrategy),
+              rollback: !!info.isRollbackTarget,
+              desktopPackage: Machine.rules.DesktopNotice({
+                desktop: !!platformEnv.isDesktop,
+                shell: fileType === EUpdateFileType.appShell,
+                forced: info.updateStrategy === EUpdateStrategy.force,
+                store: !!info.storeUrl,
+              }),
+              alreadySeen: isWhatsNewShown(),
+            },
+            {
+              None: () => commit(() => undefined),
+              NotifyDesktop: async () => {
+                await service.refreshCurrentFeaturedChangelog();
+                await commit(() => {
+                  if (!info.latestVersion) return;
+                  desktopUpdateBanner = { version: info.latestVersion };
+                  appEventBus.emit(EAppEventBusNames.AppUpdateCompleted, {
+                    version: info.latestVersion,
+                  });
                 });
               },
-              Reset: () => {
-                defaultLogger.app.appUpdate.endInstallPackage(
-                  false,
-                  new Error('Missing signature or sha256 for seamless install'),
-                );
-                void backgroundApiProxy.serviceAppUpdate.reset();
+              ShowChangelog: async () => {
+                if (fileType === EUpdateFileType.appShell)
+                  await service.refreshCurrentFeaturedChangelog();
+                await commit(onViewReleaseInfo);
               },
-              InstallShell: () => {
-                void installPackage(
-                  () => undefined,
-                  () => {
-                    void backgroundApiProxy.serviceAppUpdate.resetToInComplete();
+            },
+          );
+        try {
+          const defer = await shouldDeferPostUpdateUi();
+          const locked =
+            !defer && (await backgroundApiProxy.serviceApp.isAppLocked());
+          if (cancelled) return;
+          await Machine.flow(
+            'CompletionGate',
+            { defer, locked },
+            {
+              Defer: () => undefined,
+              Finalize: finalize,
+              Locked: async () => {
+                await whenAppUnlocked(completion.signal);
+                if (cancelled) return;
+                await withCurrentRelease(() =>
+                  Machine.act(Machine.route('Unlocked', 'AwaitUnlock'), {
+                    Finalize: finalize,
+                  }),
+                );
+              },
+            },
+          );
+        } catch (error) {
+          defaultLogger.app.appUpdate.log(
+            `Post-update completion deferred: ${
+              getUpdateError(error, 'install').code
+            }`,
+          );
+        }
+      };
+
+      const foreground = () => {
+        const transfer = {
+          intent: updateIntent(info),
+          expectedStatus: info.status,
+        };
+        const forceUpdate = isForceUpdateStrategy(info.updateStrategy);
+        const dispatch = () =>
+          Machine.flow(
+            'Foreground',
+            {
+              forced: forceUpdate,
+              status: info.status,
+              retryable:
+                !!info.updateError && isRetryableUpdateError(info.updateError),
+            },
+            {
+              Idle: () => {},
+              Fetch: () => {
+                scheduleFetchUpdateInfo();
+              },
+              downloadPackage: () => {
+                void downloadUpdatePackage({ ...transfer, onForceUpdate });
+              },
+              downloadASC: () => {
+                void downloadASC(transfer);
+              },
+              verifyASC: () => {
+                void verifyASC(transfer);
+              },
+              verifyPackage: () => {
+                void verifyPackage(transfer);
+              },
+              Recover: () => {
+                void resumeTransfer(onForceUpdate, undefined, () => cancelled);
+                scheduleFetchUpdateInfo(true);
+              },
+              Ready: () => {
+                const receipt = info.downloadedEvent;
+                Machine.flow(
+                  'ColdReady',
+                  {
+                    prompted: isShowForceUpdatePreviewPage,
+                    silent: info.updateStrategy === EUpdateStrategy.silent,
+                    seamless: info.updateStrategy === EUpdateStrategy.seamless,
+                    bundle:
+                      getUpdateFileType(info) === EUpdateFileType.jsBundle,
+                    receipt: !!(receipt?.signature && receipt.sha256),
+                  },
+                  {
+                    Ignore: () => {},
+                    Prompt: () => {
+                      showUpdateDialog();
+                    },
+                    InstallBundle: () => {
+                      void runWithInstallPackageLock(async () => {
+                        try {
+                          return {
+                            lockUntilRestart: await installReadyBundle(
+                              info,
+                              receipt,
+                            ),
+                          };
+                        } catch (error: unknown) {
+                          const installError = getUpdateError(error, 'install');
+                          defaultLogger.app.appUpdate.endInstallPackage(
+                            false,
+                            createUpdateError(installError),
+                          );
+                          await Machine.flow(
+                            'ReadyError',
+                            { code: installError.code },
+                            {
+                              Reconcile: () =>
+                                service
+                                  .reconcileAppShellPackage(
+                                    platformEnv.isNative
+                                      ? {
+                                          forceMissing: true,
+                                          allowJsBundle: true,
+                                        }
+                                      : undefined,
+                                  )
+                                  .catch(() => undefined),
+                              Invalidate: () =>
+                                service
+                                  .invalidateCorruptedReadyPackage?.(
+                                    installError,
+                                    info,
+                                  )
+                                  .catch(() => undefined),
+                              Ignore: () => undefined,
+                            },
+                          );
+                          return { lockUntilRestart: false };
+                        }
+                      });
+                    },
+                    Reset: () => {
+                      defaultLogger.app.appUpdate.endInstallPackage(
+                        false,
+                        new Error(
+                          'Missing signature or sha256 for seamless install',
+                        ),
+                      );
+                      void backgroundApiProxy.serviceAppUpdate.reset();
+                    },
+                    InstallShell: () => {
+                      void installPackage(
+                        () => undefined,
+                        () => {
+                          void service.resetToInComplete(updateIntent(info));
+                        },
+                        { intent: updateIntent(info) },
+                      );
+                    },
                   },
                 );
               },
             },
           );
+        Machine.flow(
+          'ColdUI',
+          {
+            status: info.status,
+            forced: forceUpdate,
+            auto: isAutoUpdateStrategy(info.updateStrategy),
+            bundle: getUpdateFileType(info) === EUpdateFileType.jsBundle,
+            desktop: !!platformEnv.isDesktop,
+          },
+          {
+            Incomplete: () =>
+              showUpdateInCompleteDialogWhenUnlocked({
+                intent: updateIntent(info),
+              }),
+            Force: () => {
+              // Use hydrated force semantics for the first render of the modal.
+              isShowForceUpdatePreviewPage = true;
+              toUpdatePreviewPage(true, {
+                ...info,
+                isForceUpdate: forceUpdate,
+              });
+              dispatch();
+            },
+            Continue: dispatch,
+          },
+        );
+      };
+      await Machine.flow(
+        'LaunchRoute',
+        { installed: !!isFirstLaunchAfterUpdated(info) },
+        {
+          Completion: complete,
+          Foreground: foreground,
         },
-      });
+      );
     })().finally(() => {
       if (!awaitingUpdateCheck) releaseStartup();
     });
@@ -782,6 +903,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     let disposed = false;
     const handler = (payload: {
       decision: string;
+      intent?: string;
       step?: IRecoveryStep;
       recoveryId?: string;
     }) => {
@@ -800,26 +922,37 @@ export function useAppUpdateForegroundEffects(enabled = true) {
         }
         const info = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
         const start = () => {
-          if (!disposed) return downloadPackage();
+          if (!disposed) return downloadPackage(payload.intent);
           return undefined;
         };
-        await Machine.act(
-          Machine.rules.AutoStart({
+        await Machine.flow(
+          'AutoStart',
+          {
+            same: payload.intent === updateIntent(info),
+            store:
+              !!info.storeUrl &&
+              getUpdateFileType(info) === EUpdateFileType.appShell,
+            rollback: !!info.isRollbackTarget,
             notify: info.status === EAppUpdateStatus.notify,
             desktopShell:
               !!platformEnv.isDesktop &&
               getUpdateFileType(info) === EUpdateFileType.appShell,
             auto: isAutoUpdateStrategy(info.updateStrategy),
-          }),
+          },
           {
             Start: start,
             Ignore: () => undefined,
             CheckPreference: async () => {
-              if (
-                (await backgroundApiProxy.serviceSetting.getEnableAutoDownloadAppUpdate()) &&
-                (await backgroundApiProxy.serviceAppUpdate.canDownloadCurrentTarget())
-              )
-                await start();
+              const enabledByUser =
+                await backgroundApiProxy.serviceSetting.getEnableAutoDownloadAppUpdate();
+              const allowed =
+                enabledByUser &&
+                (await backgroundApiProxy.serviceAppUpdate.canDownloadCurrentTarget());
+              await Machine.flow(
+                'AutoConsent',
+                { enabled: enabledByUser, allowed },
+                { Start: start, Ignore: () => undefined },
+              );
             },
           },
         );

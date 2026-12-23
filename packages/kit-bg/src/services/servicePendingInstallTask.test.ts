@@ -2,6 +2,7 @@
 import {
   EAppUpdateStatus,
   EUpdateStrategy,
+  updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
 import {
@@ -39,12 +40,12 @@ jest.mock('../states/jotai/atoms', () => ({
 
 const appStorageMock = {
   syncStorage: {
-    getObject: jest.fn(async () => pendingTaskValue),
-    setObject: jest.fn(async (_key: string, task: any) => {
+    getObject: jest.fn(() => pendingTaskValue),
+    setObject: jest.fn((_key: string, task: any) => {
       pendingTaskValue = task;
       return pendingTaskValue;
     }),
-    delete: jest.fn(async () => {
+    delete: jest.fn(() => {
       pendingTaskValue = undefined;
     }),
   },
@@ -239,6 +240,137 @@ describe('servicePendingInstallTask', () => {
       Object.defineProperty(globalThis, 'desktopApi', originalDesktopApi);
     else Reflect.deleteProperty(globalThis, 'desktopApi');
   });
+
+  test('replacement checks phase and revision in the synchronous write', () => {
+    const { replacePendingTask } = require('./servicePendingInstallTask');
+    const pending = makeSwitchTask();
+    pendingTaskValue = pending;
+    const running = {
+      ...pending,
+      status: 'running',
+      runningStartedAt: Date.now(),
+    };
+    expect(replacePendingTask(pending, running)).toBe(true);
+    expect(replacePendingTask(pending)).toBe(false);
+    expect(replacePendingTask(running)).toBe(false);
+    expect(pendingTaskValue).toEqual(running);
+    const replacement = { ...running, revision: 2 };
+    pendingTaskValue = replacement;
+    expect(replacePendingTask(running, undefined, true)).toBe(false);
+    expect(pendingTaskValue).toEqual(replacement);
+    expect(replacePendingTask(replacement, undefined, true)).toBe(true);
+    expect(pendingTaskValue).toBeUndefined();
+  });
+
+  test('activation inspection rechecks the grace period without starting an installer or refreshing recursively', async () => {
+    const refresh = jest.fn(async () => undefined);
+    const {
+      AppUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const service = createService(refresh);
+    const now = Date.now();
+    const task = makeAppShellInstallTask({
+      status: 'applied_waiting_verify',
+      runningStartedAt: now - 5000,
+    });
+    pendingTaskValue = task;
+    await service.inspectActivation(task);
+    expect(pendingTaskValue).toEqual(task);
+    const older = { ...task, runningStartedAt: now - 11 * 60_000 };
+    pendingTaskValue = older;
+    await service.inspectActivation(task);
+    expect(pendingTaskValue).toEqual(older);
+    await service.inspectActivation(older);
+    expect(pendingTaskValue).toMatchObject({
+      status: 'pending',
+      retryCount: 1,
+    });
+    await service.inspectActivation(pendingTaskValue);
+    expect(AppUpdate.installPackage).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+  test('activation inspection clears only the applied shell already active', async () => {
+    const service = createService();
+    const task = makeAppShellInstallTask({
+      status: 'applied_waiting_verify',
+      runningStartedAt: Date.now(),
+      targetAppVersion: '1.0.0',
+    });
+    pendingTaskValue = task;
+    await service.inspectActivation({ ...task, revision: 2 });
+    expect(pendingTaskValue).toEqual(task);
+    await service.inspectActivation(task);
+    expect(pendingTaskValue).toBeUndefined();
+  });
+
+  test('already running builtin retains the task if clearing the rollback pointer fails', async () => {
+    const {
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    pendingTaskValue = makeSwitchTask({
+      targetBundleVersion: '0',
+      payload: {
+        appVersion: '1.0.0',
+        bundleVersion: '0',
+        signature: 'signature',
+      },
+    });
+    BundleUpdate.isBundleExists.mockResolvedValueOnce(false);
+    BundleUpdate.getBuiltinBundleVersion.mockResolvedValueOnce('1');
+    BundleUpdate.resetToBuiltInBundle.mockRejectedValueOnce(
+      createUpdateError({
+        code: EUpdateErrorCode.installFailed,
+        step: 'install',
+      }),
+    );
+    await createService().processPendingInstallTask();
+    expect(pendingTaskValue).toMatchObject({
+      status: 'pending',
+      retryCount: 1,
+    });
+    expect(pendingTaskValue.restartOnly).toBeUndefined();
+    expect(BundleUpdate.restart).not.toHaveBeenCalled();
+  });
+
+  test.each([true, false])(
+    'builtin recovery after reset retries only the restart (already active=%s)',
+    async (active) => {
+      const {
+        BundleUpdate,
+      } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      pendingTaskValue = makeSwitchTask({
+        targetBundleVersion: '0',
+        payload: {
+          appVersion: '1.0.0',
+          bundleVersion: '0',
+          signature: 'signature',
+        },
+      });
+      BundleUpdate.isBundleExists.mockResolvedValueOnce(false);
+      BundleUpdate.restart.mockRejectedValueOnce(
+        createUpdateError({
+          code: EUpdateErrorCode.installFailed,
+          step: 'install',
+        }),
+      );
+      await createService().processPendingInstallTask();
+      expect(pendingTaskValue).toMatchObject({
+        restartOnly: true,
+        status: 'pending',
+        retryCount: 1,
+      });
+      pendingTaskValue = { ...pendingTaskValue, nextRetryAt: Date.now() - 1 };
+      BundleUpdate.getBuiltinBundleVersion.mockResolvedValueOnce(
+        active ? '1' : '0',
+      );
+      await createService().processPendingInstallTask();
+      expect(BundleUpdate.resetToBuiltInBundle).toHaveBeenCalledTimes(1);
+      expect(BundleUpdate.isBundleExists).toHaveBeenCalledTimes(1);
+      expect(BundleUpdate.restart).toHaveBeenCalledTimes(active ? 1 : 2);
+      expect(BundleUpdate.switchBundle).not.toHaveBeenCalled();
+      expect(pendingTaskValue).toBeUndefined();
+    },
+  );
 
   test.each(['revoked', 'replaced', 'quarantined', 'expired'])(
     'never switches a bundle %s during verification',
@@ -762,7 +894,10 @@ describe('servicePendingInstallTask', () => {
         const processing = service.processPendingInstallTask();
         await jest.advanceTimersByTimeAsync(0);
         if (isBuiltinFallback) {
-          expect(pendingTaskValue).toBeUndefined();
+          expect(pendingTaskValue).toMatchObject({
+            status: 'running',
+            restartOnly: true,
+          });
         } else {
           expect(pendingTaskValue.status).toBe('applied_waiting_verify');
         }
@@ -1283,7 +1418,10 @@ describe('servicePendingInstallTask', () => {
     expect(appUpdateState.downloadedEvent).toBeUndefined();
     expect(appEventBus.emit).toHaveBeenCalledWith(
       EAppEventBusNames.StartAutoDownloadUpdate,
-      { decision: 'appShellPackageRecovery' },
+      {
+        decision: 'appShellPackageRecovery',
+        intent: updateIntent(appUpdateState),
+      },
     );
   });
 
@@ -1451,7 +1589,10 @@ describe('servicePendingInstallTask', () => {
     expect(appUpdateState.freezeUntil).toBeUndefined();
     expect(appEventBus.emit).toHaveBeenCalledWith(
       EAppEventBusNames.StartAutoDownloadUpdate,
-      { decision: 'appShellPackageRecovery' },
+      {
+        decision: 'appShellPackageRecovery',
+        intent: updateIntent(appUpdateState),
+      },
     );
   });
 
@@ -1968,7 +2109,10 @@ describe('servicePendingInstallTask', () => {
     expect(appUpdateState.readyAt).toBeUndefined();
     expect(appEventBus.emit).toHaveBeenCalledWith(
       EAppEventBusNames.StartAutoDownloadUpdate,
-      { decision: 'jsBundlePackageRecovery' },
+      {
+        decision: 'jsBundlePackageRecovery',
+        intent: updateIntent(appUpdateState),
+      },
     );
   });
 
@@ -2071,7 +2215,10 @@ describe('servicePendingInstallTask', () => {
     expect(appUpdateState.updateError).toBeUndefined();
     expect(appEventBus.emit).toHaveBeenCalledWith(
       EAppEventBusNames.StartAutoDownloadUpdate,
-      { decision: 'jsBundlePackageRecovery' },
+      {
+        decision: 'jsBundlePackageRecovery',
+        intent: updateIntent(appUpdateState),
+      },
     );
 
     // Exhaust MAX_FULL_FLOW_RETRY (2): third failure stops looping and freezes target

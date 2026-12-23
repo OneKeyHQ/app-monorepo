@@ -123,6 +123,8 @@ export interface IPendingInstallTaskBase {
   retryCount: number;
   status: EPendingInstallTaskStatus;
   runningStartedAt?: number;
+  /** Builtin reset committed. Retry only the restart, never the original switch. */
+  restartOnly?: boolean;
   /** Native process that already consumed this task's manual startup attempt. */
   startupProcessStartAt?: number;
   nextRetryAt?: number;

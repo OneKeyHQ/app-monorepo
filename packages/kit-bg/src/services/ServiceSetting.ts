@@ -8,7 +8,7 @@ import {
 } from '@onekeyhq/core/src/chains/btc/sdkBtc';
 // oxlint-disable-next-line no-restricted-imports -- legacy upward import; do not add new @onekeyhq/kit imports
 import type { IAccountSelectorAvailableNetworksMap } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
-import { readReentry } from '@onekeyhq/shared/src/appUpdate';
+import { reentryFacts, updateIntent } from '@onekeyhq/shared/src/appUpdate';
 import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import {
   backgroundClass,
@@ -1220,23 +1220,44 @@ class ServiceSetting extends ServiceBase {
       ...prev,
       enableAutoDownloadAppUpdate: value,
     }));
-    if (
-      !Machine.rules.CheckSetting({
+    await Machine.flow(
+      'CheckSetting',
+      {
         desktop: !!platformEnv.isDesktop,
         enabled: value,
         previous: wasEnabled,
-      })
-    )
-      return;
-    const update = await appUpdatePersistAtom.get();
-    if (
-      readReentry(update, 'AutoEnabled') === 'Eligible' &&
-      (await this.backgroundApi.serviceAppUpdate.canDownloadCurrentTarget())
-    ) {
-      appEventBus.emit(EAppEventBusNames.StartAutoDownloadUpdate, {
-        decision: 'autoDownloadEnabled',
-      });
-    }
+      },
+      {
+        false: () => undefined,
+        true: async () => {
+          const update = await appUpdatePersistAtom.get();
+          await Machine.flow('Reenter', reentryFacts(update, 'AutoEnabled'), {
+            Ineligible: () => undefined,
+            Eligible: async () => {
+              Machine.flow(
+                'AutoConsent',
+                {
+                  enabled: value,
+                  allowed:
+                    await this.backgroundApi.serviceAppUpdate.canDownloadCurrentTarget(),
+                },
+                {
+                  Ignore: () => undefined,
+                  Start: () =>
+                    appEventBus.emit(
+                      EAppEventBusNames.StartAutoDownloadUpdate,
+                      {
+                        decision: 'autoDownloadEnabled',
+                        intent: updateIntent(update),
+                      },
+                    ),
+                },
+              );
+            },
+          });
+        },
+      },
+    );
   }
 
   @backgroundMethod()

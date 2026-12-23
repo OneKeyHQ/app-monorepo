@@ -54,13 +54,19 @@ function canShowPackageDetails(info: IAppUpdateInfo) {
 function UpdateMenuDetails({ close }: { close: () => Promise<void> }) {
   const { data, onViewReleaseInfo } = useAppUpdateInfo();
   useEffect(() => {
-    if (
-      Machine.rules.CloseMenu({
+    Machine.flow(
+      'CloseMenu',
+      {
         done: data.status === EAppUpdateStatus.done,
         forced: data.updateStrategy === EUpdateStrategy.force,
-      })
-    )
-      void close();
+      },
+      {
+        false: () => undefined,
+        true: () => {
+          void close();
+        },
+      },
+    );
   }, [close, data.status, data.updateStrategy]);
   return (
     <Suspense fallback={<Spinner />}>
@@ -215,14 +221,21 @@ export function useDesktopUpdateMenu() {
       const details = canShowPackageDetails(response);
       const enabled =
         !shell ||
-        (Machine.rules.MenuPreference({
-          update: isNeedUpdate,
-          shell,
-          auto,
-          manual: response.updateStrategy === EUpdateStrategy.manual,
-          details,
-        }) &&
-          (await backgroundApiProxy.serviceSetting.getEnableAutoDownloadAppUpdate()));
+        (await Machine.flow(
+          'MenuPreference',
+          {
+            update: isNeedUpdate,
+            shell,
+            auto,
+            manual: response.updateStrategy === EUpdateStrategy.manual,
+            details,
+          },
+          {
+            true: () =>
+              backgroundApiProxy.serviceSetting.getEnableAutoDownloadAppUpdate(),
+            false: () => false,
+          },
+        ));
       if ((await appIsLocked.get()) || !canPresent()) return;
       Machine.act(
         Machine.rules.Menu({
@@ -278,22 +291,27 @@ export function useDesktopUpdateMenu() {
     const local = await backgroundApiProxy.serviceAppUpdate
       .getUpdateInfo()
       .catch(() => undefined);
-    if (
-      local &&
-      Machine.rules.MenuError({
+    if (!local) return showCheckRetry();
+    return Machine.flow(
+      'MenuError',
+      {
         offered: local.status === EAppUpdateStatus.notify,
         done: local.status === EAppUpdateStatus.done,
         details: canShowPackageDetails(local),
-      })
-    ) {
-      if ((await appIsLocked.get()) || !canPresent()) return;
-      openDetails(local);
-      Toast.error({
-        title: intl.formatMessage({ id: ETranslations.global_network_error }),
-      });
-      return;
-    }
-    showCheckRetry();
+      },
+      {
+        false: showCheckRetry,
+        true: async () => {
+          if ((await appIsLocked.get()) || !canPresent()) return;
+          openDetails(local);
+          Toast.error({
+            title: intl.formatMessage({
+              id: ETranslations.global_network_error,
+            }),
+          });
+        },
+      },
+    );
   }, [canPresent, intl, openDetails, showCheckRetry]);
 
   const onCheckUpdate = useCallback(async () => {

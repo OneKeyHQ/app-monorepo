@@ -6,9 +6,11 @@ import {
   EUpdateStrategy,
   getUpdateFileType,
   isNeedUpdate,
+  updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
 import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
+import { wireMode } from '@onekeyhq/shared/src/appUpdate/policy';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EAppUpdateRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
@@ -20,7 +22,7 @@ import { usePromiseResult } from '../../hooks/usePromiseResult';
 import { tryShowFeaturedDialog } from '../../views/AppUpdate/dialogs/tryShowFeaturedDialog';
 
 import { useAppUpdateForegroundEffects } from './AppUpdateForeground';
-import { isAutoUpdateStrategy, isForceUpdateStrategy } from './updateStrategy';
+import { isForceUpdateStrategy } from './updateStrategy';
 import { useDownloadPackage } from './useDownloadPackage';
 
 export const useAppChangeLog = () => {
@@ -151,27 +153,31 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
     (snapshot?: IAppUpdateInfo) => {
       const current = snapshot ?? appUpdateInfo;
       const force = isForceUpdateStrategy(current.updateStrategy);
-      Machine.act(Machine.rules.OpenUpdate({ status: current.status }), {
-        Preview: () => {
-          toUpdatePreviewPage(
-            isFullModal || (snapshot !== undefined && force),
-            snapshot
-              ? { latestVersion: current.latestVersion, isForceUpdate: force }
-              : undefined,
-          );
+      Machine.flow(
+        'OpenUpdate',
+        { status: current.status },
+        {
+          Preview: () => {
+            toUpdatePreviewPage(
+              isFullModal || (snapshot !== undefined && force),
+              snapshot
+                ? { latestVersion: current.latestVersion, isForceUpdate: force }
+                : undefined,
+            );
+          },
+          Incomplete: () => {
+            showUpdateInCompleteDialog({ intent: updateIntent(current) });
+          },
+          Manual: () => {
+            navigation.pushModal(EModalRoutes.AppUpdateModal, {
+              screen: EAppUpdateRoutes.ManualInstall,
+            });
+          },
+          Details: () => {
+            toDownloadAndVerifyPage(force);
+          },
         },
-        Incomplete: () => {
-          showUpdateInCompleteDialog({});
-        },
-        Manual: () => {
-          navigation.pushModal(EModalRoutes.AppUpdateModal, {
-            screen: EAppUpdateRoutes.ManualInstall,
-          });
-        },
-        Details: () => {
-          toDownloadAndVerifyPage(force);
-        },
-      });
+      );
     },
     [
       appUpdateInfo,
@@ -199,18 +205,19 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
       jsBundleVersion: appUpdateInfo.jsBundleVersion,
     });
     const storeUrl = appUpdateInfo.storeUrl;
-    Machine.act(
-      Machine.rules.DirectUpdate({
+    Machine.flow(
+      'DirectUpdate',
+      {
         status: appUpdateInfo.status,
         bundle: fileType === EUpdateFileType.jsBundle,
         store: !!storeUrl?.startsWith('https://'),
         source: !!(
           appUpdateInfo.downloadUrl || appUpdateInfo.jsBundle?.downloadUrl
         ),
-      }),
+      },
       {
         Incomplete: () => {
-          showUpdateInCompleteDialog({});
+          showUpdateInCompleteDialog({ intent: updateIntent(appUpdateInfo) });
         },
         Manual: () => {
           navigation.pushModal(EModalRoutes.AppUpdateModal, {
@@ -218,18 +225,36 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
           });
         },
         Transfer: () => {
-          void requestTransfer(appUpdateInfo.status);
+          void requestTransfer(
+            appUpdateInfo.status,
+            updateIntent(appUpdateInfo),
+          );
           toDownloadAndVerifyPage();
         },
         Restart: () => {
           void installPackage(
             () => {},
             () => {
-              if (!isAutoUpdateStrategy(appUpdateInfo.updateStrategy)) {
-                showUpdateInCompleteDialog({});
-              }
+              Machine.flow(
+                'IsAuto',
+                { mode: wireMode(appUpdateInfo.updateStrategy) },
+                {
+                  true: () => undefined,
+                  false: () =>
+                    showUpdateInCompleteDialog({
+                      intent: updateIntent({
+                        ...appUpdateInfo,
+                        readyAt: undefined,
+                      }),
+                    }),
+                },
+              );
             },
-            { userInitiated: true, installSource: 'legacy' },
+            {
+              userInitiated: true,
+              installSource: 'legacy',
+              intent: updateIntent(appUpdateInfo),
+            },
           );
         },
         Store: () => {
@@ -240,13 +265,7 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
       },
     );
   }, [
-    appUpdateInfo.status,
-    appUpdateInfo.updateStrategy,
-    appUpdateInfo.latestVersion,
-    appUpdateInfo.jsBundleVersion,
-    appUpdateInfo.storeUrl,
-    appUpdateInfo.downloadUrl,
-    appUpdateInfo.jsBundle?.downloadUrl,
+    appUpdateInfo,
     requestTransfer,
     installPackage,
     navigation,

@@ -823,7 +823,7 @@ describe('ServiceAppUpdate state transitions', () => {
       await jest.runAllTimersAsync();
       expect(emitSpy).toHaveBeenCalledWith(
         EAppEventBusNames.StartAutoDownloadUpdate,
-        { decision: 'appShellPackageRecovery' },
+        { decision: 'appShellPackageRecovery', intent: expect.any(String) },
       );
     });
 
@@ -906,12 +906,12 @@ describe('ServiceAppUpdate state transitions', () => {
       expect(emitSpy).toHaveBeenNthCalledWith(
         1,
         EAppEventBusNames.StartAutoDownloadUpdate,
-        { decision: 'appShellPackageRecovery' },
+        { decision: 'appShellPackageRecovery', intent: expect.any(String) },
       );
       expect(emitSpy).toHaveBeenNthCalledWith(
         2,
         EAppEventBusNames.StartAutoDownloadUpdate,
-        { decision: 'appShellPackageRecovery' },
+        { decision: 'appShellPackageRecovery', intent: expect.any(String) },
       );
     });
 
@@ -968,7 +968,7 @@ describe('ServiceAppUpdate state transitions', () => {
       await jest.runAllTimersAsync();
       expect(emitSpy).toHaveBeenCalledWith(
         EAppEventBusNames.StartAutoDownloadUpdate,
-        { decision: 'appShellPackageRecovery' },
+        { decision: 'appShellPackageRecovery', intent: expect.any(String) },
       );
     });
 
@@ -1001,7 +1001,7 @@ describe('ServiceAppUpdate state transitions', () => {
         await jest.runAllTimersAsync();
         expect(emitSpy).not.toHaveBeenCalledWith(
           EAppEventBusNames.StartAutoDownloadUpdate,
-          { decision: 'appShellPackageRecovery' },
+          { decision: 'appShellPackageRecovery', intent: expect.any(String) },
         );
       },
     );
@@ -1125,7 +1125,7 @@ describe('ServiceAppUpdate state transitions', () => {
         await jest.runAllTimersAsync();
         expect(emitSpy).toHaveBeenCalledWith(
           EAppEventBusNames.StartAutoDownloadUpdate,
-          { decision: 'jsBundlePackageRecovery' },
+          { decision: 'jsBundlePackageRecovery', intent: expect.any(String) },
         );
       },
     );
@@ -3644,7 +3644,7 @@ describe('ServiceAppUpdate state transitions', () => {
 
       expect(emitSpy).toHaveBeenCalledWith(
         EAppEventBusNames.StartAutoDownloadUpdate,
-        { decision: 'jsBundleUpgrade' },
+        { decision: 'jsBundleUpgrade', intent: expect.any(String) },
       );
       expect(atomValue.status).toBe(EAppUpdateStatus.notify);
     });
@@ -3697,7 +3697,7 @@ describe('ServiceAppUpdate state transitions', () => {
 
       expect(emitSpy).toHaveBeenCalledWith(
         EAppEventBusNames.StartAutoDownloadUpdate,
-        { decision: 'appShellUpdate' },
+        { decision: 'appShellUpdate', intent: expect.any(String) },
       );
       expect(atomValue.status).toBe(EAppUpdateStatus.notify);
     });
@@ -3778,7 +3778,7 @@ describe('ServiceAppUpdate state transitions', () => {
 
       expect(emitSpy).toHaveBeenCalledWith(
         EAppEventBusNames.StartAutoDownloadUpdate,
-        { decision: 'jsBundleRollback' },
+        { decision: 'jsBundleRollback', intent: expect.any(String) },
       );
       expect(atomValue.status).toBe(EAppUpdateStatus.notify);
     });
@@ -3891,6 +3891,144 @@ describe('ServiceAppUpdate state transitions', () => {
       expect(atomValue.status).toBe(EAppUpdateStatus.done);
     });
 
+    test('switching a queued silent bundle to manual retires the unattended install', async () => {
+      resetAtom({
+        status: EAppUpdateStatus.ready,
+        latestVersion: '1.0.0',
+        jsBundleVersion: '101',
+        updateStrategy: EUpdateStrategy.silent,
+        readyAt: Date.now(),
+      });
+      resetPendingTask({
+        taskId: 'task-v101',
+        revision: 1,
+        action: EPendingInstallTaskAction.switchBundle,
+        type: EPendingInstallTaskType.jsBundleSwitch,
+        targetAppVersion: '1.0.0',
+        targetBundleVersion: '101',
+        scheduledEnvAppVersion: '1.0.0',
+        scheduledEnvBundleVersion: '1',
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 86_400_000,
+        retryCount: 0,
+        status: EPendingInstallTaskStatus.pending,
+        payload: {
+          appVersion: '1.0.0',
+          bundleVersion: '101',
+          signature: 'sig',
+        },
+      });
+
+      mockLatestInfo({
+        version: '1.0.0',
+        jsBundleVersion: '101',
+        updateStrategy: EUpdateStrategy.manual,
+      });
+      await service.fetchAppUpdateInfo(true);
+      expect(pendingInstallTaskValue).toBeUndefined();
+      expect(atomValue).toMatchObject({
+        status: EAppUpdateStatus.notify,
+        updateStrategy: EUpdateStrategy.manual,
+        readyAt: undefined,
+      });
+    });
+
+    test('a release response cannot withdraw the task which replaced its snapshot', async () => {
+      resetAtom({ status: EAppUpdateStatus.done, updateAt: 0 });
+      resetPendingTask({
+        taskId: 'task-v101',
+        revision: 1,
+        action: EPendingInstallTaskAction.switchBundle,
+        type: EPendingInstallTaskType.jsBundleSwitch,
+        targetAppVersion: '1.0.0',
+        targetBundleVersion: '101',
+        scheduledEnvAppVersion: '1.0.0',
+        scheduledEnvBundleVersion: '1',
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 86_400_000,
+        retryCount: 0,
+        status: EPendingInstallTaskStatus.pending,
+        payload: {
+          appVersion: '1.0.0',
+          bundleVersion: '101',
+          signature: 'sig',
+        },
+      });
+
+      const successor = {
+        ...pendingInstallTaskValue,
+        revision: 2,
+        targetBundleVersion: '102',
+        taskId: 'task-v102',
+      };
+      jest
+        .spyOn(service, 'getAppLatestInfo')
+        .mockImplementationOnce(async () => {
+          resetPendingTask(successor);
+          resetAtom({
+            status: EAppUpdateStatus.ready,
+            latestVersion: '1.0.0',
+            jsBundleVersion: '102',
+            updateStrategy: EUpdateStrategy.manual,
+          });
+          return {
+            version: '2.0.0',
+            downloadUrl: 'https://cdn.onekey.so/app-2.0.0.dmg',
+            updateStrategy: EUpdateStrategy.force,
+          };
+        });
+      await service.fetchAppUpdateInfo(true);
+      expect(pendingInstallTaskValue).toEqual(successor);
+      expect(atomValue).toMatchObject({
+        status: EAppUpdateStatus.ready,
+        latestVersion: '1.0.0',
+        jsBundleVersion: '102',
+        updateStrategy: EUpdateStrategy.manual,
+      });
+    });
+
+    test('refresh inspects an applied handoff and continues only after confirmation', async () => {
+      resetAtom({ status: EAppUpdateStatus.done, updateAt: 0 });
+      resetPendingTask({
+        taskId: 'task-v101',
+        revision: 1,
+        action: EPendingInstallTaskAction.switchBundle,
+        type: EPendingInstallTaskType.jsBundleSwitch,
+        targetAppVersion: '1.0.0',
+        targetBundleVersion: '101',
+        scheduledEnvAppVersion: '1.0.0',
+        scheduledEnvBundleVersion: '1',
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 86_400_000,
+        retryCount: 0,
+        status: EPendingInstallTaskStatus.pending,
+        payload: {
+          appVersion: '1.0.0',
+          bundleVersion: '101',
+          signature: 'sig',
+        },
+      });
+
+      pendingInstallTaskValue.status =
+        EPendingInstallTaskStatus.appliedWaitingVerify;
+      const inspect = jest
+        .spyOn(
+          service.backgroundApi.servicePendingInstallTask,
+          'inspectActivation',
+        )
+        .mockImplementationOnce(async () => undefined)
+        .mockImplementationOnce(async () => {
+          resetPendingTask();
+        });
+      const read = jest
+        .spyOn(service, 'getAppLatestInfo')
+        .mockResolvedValue(undefined);
+      await service.fetchAppUpdateInfo(true);
+      expect(read).not.toHaveBeenCalled();
+      await service.fetchAppUpdateInfo(true);
+      expect(inspect).toHaveBeenCalledTimes(2);
+      expect(read).toHaveBeenCalledTimes(1);
+    });
     test('preempts pending install task when server returns a newer target or force update', async () => {
       resetAtom({ status: EAppUpdateStatus.done, updateAt: 0 });
       resetPendingTask({
@@ -5795,7 +5933,7 @@ describe('computeUpdateTargetKey consistency', () => {
           await jest.advanceTimersByTimeAsync(0);
           expect(emitSpy).toHaveBeenCalledWith(
             EAppEventBusNames.StartAutoDownloadUpdate,
-            { decision },
+            { decision, intent: expect.any(String) },
           );
           await service.downloadPackage();
           expect(
@@ -6475,7 +6613,7 @@ describe('update self-healing and startup self-check', () => {
     await jest.runAllTimersAsync();
     expect(emitSpy).toHaveBeenCalledWith(
       EAppEventBusNames.StartAutoDownloadUpdate,
-      { decision: 'jsBundlePackageRecovery' },
+      { decision: 'jsBundlePackageRecovery', intent: expect.any(String) },
     );
   });
 
@@ -6954,6 +7092,7 @@ describe('update self-healing and startup self-check', () => {
     const refreshed = await service.refreshDownloadUrlForRetry();
     expect(refreshed).toEqual({
       refreshed: true,
+      snapshot: atomValue,
       downloadUrl: 'https://cdn.onekey.so/fresh.exe',
       sha256: freshSha256,
       sha512: undefined,

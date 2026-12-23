@@ -13,6 +13,7 @@ import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
 import {
   EUpdateFileType,
   getUpdateFileType,
+  updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
 import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -51,12 +52,16 @@ export const UpdatePreviewActionButton: IUpdatePreviewActionButton = ({
       appUpdateInfo.data?.jsBundle?.downloadUrl
     ),
   });
-  const shouldOpenStore = previewAction === 'Store';
+  const shouldOpenStore = Machine.act(previewAction, {
+    Store: () => true,
+    Ignore: () => false,
+    Transfer: () => false,
+  });
   const handleToUpdate: IPageFooterProps['onConfirm'] = useCallback(() => {
     const data = appUpdateInfo.data;
     if (!data) return;
     defaultLogger.app.appUpdate.changelogUpdateClicked({
-      action: previewAction === 'Store' ? 'store' : 'download',
+      action: shouldOpenStore ? 'store' : 'download',
     });
     Machine.act(previewAction, {
       Store: () => {
@@ -64,7 +69,7 @@ export const UpdatePreviewActionButton: IUpdatePreviewActionButton = ({
           openUrlExternal(data.storeUrl, { useSystemBrowser: true });
       },
       Transfer: () => {
-        void requestTransfer(data.status);
+        void requestTransfer(data.status, updateIntent(data));
         navigation.push(EAppUpdateRoutes.DownloadVerify, { isForceUpdate });
       },
       Ignore: () => {},
@@ -75,6 +80,7 @@ export const UpdatePreviewActionButton: IUpdatePreviewActionButton = ({
     isForceUpdate,
     navigation,
     previewAction,
+    shouldOpenStore,
   ]);
   const handleContactSupport = useCallback(() => {
     if (onContactSupport) {

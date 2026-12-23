@@ -7,6 +7,7 @@ import { Toast } from '@onekeyhq/components';
 import {
   EAppUpdateStatus,
   EUpdateStrategy,
+  updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EUpdateErrorCode } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
@@ -305,7 +306,10 @@ test.each([
     ETranslations.settings_whats_new,
   );
   expect(mockDownloadPackage).toHaveBeenCalledTimes(1);
-  expect(mockDownloadPackage).toHaveBeenCalledWith({ userInitiated: true });
+  expect(mockDownloadPackage).toHaveBeenCalledWith({
+    userInitiated: true,
+    intent: expect.any(String),
+  });
   expect(mockDownloadASC).not.toHaveBeenCalled();
   expect(mockVerifyASC).not.toHaveBeenCalled();
 });
@@ -635,7 +639,10 @@ test('jsBundle integrity failure renders retry button instead of locking out to 
   await act(async () => {
     fireEvent.click(view.getByTestId('header-update-retry'));
   });
-  expect(mockDownloadPackage).toHaveBeenCalledWith({ userInitiated: true });
+  expect(mockDownloadPackage).toHaveBeenCalledWith({
+    userInitiated: true,
+    intent: expect.any(String),
+  });
 });
 
 test.each([
@@ -668,7 +675,10 @@ test.each([
       fireEvent.click(view.getByTestId('header-update-retry'));
     });
     expect(mockPrepareUserUpdateRetry).not.toHaveBeenCalled();
-    expect(mockDownloadPackage).toHaveBeenCalledWith({ userInitiated: true });
+    expect(mockDownloadPackage).toHaveBeenCalledWith({
+      userInitiated: true,
+      intent: expect.any(String),
+    });
     expect(mockVerifyASC).not.toHaveBeenCalled();
   },
 );
@@ -987,6 +997,56 @@ test('dialog details preserve signature quarantine without showing a capsule or 
   expect(view.getByTestId('header-update-github')).toBeTruthy();
 });
 
+test('the capsule checks for busy operations even for a forced update', async () => {
+  mockCanRestart.mockResolvedValue(false);
+  const data = {
+    latestVersion: '2.0.0',
+    updateAt: 0,
+    updateStrategy: EUpdateStrategy.force,
+    status: EAppUpdateStatus.ready,
+  };
+  const view = render(
+    <UpdateCapsule data={data} showUpdate onWhatsNew={() => {}} />,
+  );
+  await act(async () => {
+    fireEvent.click(view.getByTestId('header-update-restart'));
+  });
+  expect(mockCanRestart).toHaveBeenCalledTimes(1);
+  expect(mockInstallPackage).not.toHaveBeenCalled();
+});
+
+test('a retry carries the displayed attempt even if the target is replaced', async () => {
+  mockDownloadPackage.mockClear();
+  const data = {
+    latestVersion: '2.0.0',
+    updateAt: 0,
+    currentUpdateAttemptId: 'shown',
+    updateStrategy: EUpdateStrategy.manual,
+    status: EAppUpdateStatus.downloadPackageFailed,
+  };
+  const view = render(
+    <UpdateCapsule data={data} showUpdate onWhatsNew={() => {}} />,
+  );
+  await act(async () => {
+    fireEvent.click(view.getByTestId('header-update-retry'));
+  });
+  const newer = { ...data, currentUpdateAttemptId: 'newer' };
+  view.rerender(
+    <UpdateCapsule data={newer} showUpdate onWhatsNew={() => {}} />,
+  );
+  await act(async () => {
+    fireEvent.click(view.getByTestId('header-update-retry'));
+  });
+  expect(mockDownloadPackage).toHaveBeenNthCalledWith(1, {
+    userInitiated: true,
+    intent: updateIntent(data),
+  });
+  expect(mockDownloadPackage).toHaveBeenNthCalledWith(2, {
+    userInitiated: true,
+    intent: updateIntent(newer),
+  });
+});
+
 test('fallback details gain a working restart action when the update becomes ready', async () => {
   let finishInstall = () => {};
   mockInstallPackage.mockImplementationOnce(
@@ -1022,7 +1082,11 @@ test('fallback details gain a working restart action when the update becomes rea
   expect(mockInstallPackage).toHaveBeenCalledWith(
     expect.any(Function),
     expect.any(Function),
-    { userInitiated: true, installSource: 'capsule' },
+    {
+      userInitiated: true,
+      installSource: 'capsule',
+      intent: updateIntent(data),
+    },
   );
   expect(button.hasAttribute('disabled')).toBe(true);
   fireEvent.click(button);

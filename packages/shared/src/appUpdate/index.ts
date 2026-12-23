@@ -56,10 +56,16 @@ export function transitionAppUpdateStatus(
   from: EAppUpdateStatus,
   to: EAppUpdateStatus,
 ): { allowed: boolean; status: EAppUpdateStatus } {
-  if (isLegalAppUpdateTransition(from, to)) {
-    return { allowed: true, status: to };
-  }
-  return { allowed: false, status: from };
+  if (!statuses.includes(from) || !statuses.includes(to))
+    return { allowed: false, status: from };
+  return Machine.flow(
+    'MayCommit',
+    { previous: from, next: to },
+    {
+      true: () => ({ allowed: true, status: to }),
+      false: () => ({ allowed: false, status: from }),
+    },
+  );
 }
 
 export { isAutoUpdateStrategy };
@@ -184,12 +190,28 @@ export const getUpdateFileType: (
   ];
 };
 
-export function readReentry(
+// A notification binds to the release and consent seen by its producer.
+export function updateIntent(info: IAppUpdateInfo) {
+  return JSON.stringify([
+    info.latestVersion,
+    info.jsBundleVersion,
+    info.currentUpdateAttemptId,
+    info.updateStrategy,
+    !!info.storeUrl,
+    !!info.isRollbackTarget,
+    info.jsBundle?.sha256,
+    info.sha256,
+    info.sha512,
+    info.jsBundle?.diffSha256,
+    info.readyAt,
+  ]);
+}
+export function reentryFacts(
   info: IAppUpdateInfo,
   command: 'Accept' | 'AutoEnabled',
 ) {
   const manual = command === 'Accept';
-  return Machine.rules.Reenter({
+  return {
     manual,
     target: !!info.latestVersion && info.latestVersion !== '0.0.0',
     notified: info.status === EAppUpdateStatus.notify,
@@ -198,7 +220,7 @@ export function readReentry(
     shell: getUpdateFileType(info) === EUpdateFileType.appShell,
     store: !!info.storeUrl,
     enabled: !manual,
-  });
+  };
 }
 
 /**
@@ -357,26 +379,16 @@ export const clearWhatsNewShown = async (): Promise<void> => {
 };
 
 export const isFirstLaunchAfterUpdated = (appUpdateInfo: IAppUpdateInfo) => {
-  // App shell version is equal to the latest version, check js bundle version
-  if (
-    appUpdateInfo.jsBundleVersion &&
-    appUpdateInfo.latestVersion &&
-    semver.gte(APP_VERSION, appUpdateInfo.latestVersion)
-  ) {
-    const currentBundle = Number(APP_BUNDLE_VERSION);
-    const targetBundle = Number(appUpdateInfo.jsBundleVersion);
-    // For rollback targets, use exact match — being higher than the target
-    // means the rollback hasn't been applied yet.
-    // For upgrades, use >= — the user may have overshot the target version
-    // (e.g., via a store update that includes a newer bundle).
-    const bundleMatches = appUpdateInfo.isRollbackTarget
-      ? currentBundle === targetBundle
-      : currentBundle >= targetBundle;
-    return appUpdateInfo.status !== EAppUpdateStatus.done && bundleMatches;
-  }
-  return (
-    appUpdateInfo.status !== EAppUpdateStatus.done &&
-    appUpdateInfo.latestVersion &&
-    semver.gte(APP_VERSION, appUpdateInfo.latestVersion)
-  );
+  const current = Number(APP_BUNDLE_VERSION);
+  const target = Number(appUpdateInfo.jsBundleVersion);
+  return Machine.rules.Activated({
+    done: appUpdateInfo.status === EAppUpdateStatus.done,
+    app:
+      !!appUpdateInfo.latestVersion &&
+      semver.gte(APP_VERSION, appUpdateInfo.latestVersion),
+    bundle: !!appUpdateInfo.jsBundleVersion,
+    rollback: !!appUpdateInfo.isRollbackTarget,
+    equal: current === target,
+    newer: current > target,
+  });
 };

@@ -96,24 +96,28 @@ async function waitBeforeRetry(
   signal?: AbortSignal,
 ): Promise<void> {
   const delay = computeDownloadRetryDelayMs(attempt);
-  if (
-    Machine.rules.Wait({
-      offline: globalNetInfo.currentState().isInternetReachable === false,
-    }) === 'Backoff'
-  ) {
-    await waitWithSignal(delay, signal);
-    return;
-  }
-  const start = Date.now();
-  const reason = await waitWithSignal(
-    DOWNLOAD_RETRY_OFFLINE_WAIT_MS,
-    signal,
-    true,
+  return Machine.flow(
+    'Wait',
+    { offline: globalNetInfo.currentState().isInternetReachable === false },
+    {
+      Backoff: () => waitWithSignal(delay, signal).then(() => undefined),
+      Network: async () => {
+        const start = Date.now();
+        const reason = await waitWithSignal(
+          DOWNLOAD_RETRY_OFFLINE_WAIT_MS,
+          signal,
+          true,
+        );
+        defaultLogger.app.appUpdate.log(
+          `${context}: offline-wait end reason=${reason} elapsed=${Date.now() - start}ms`,
+        );
+        await waitWithSignal(
+          Math.min(delay, DOWNLOAD_RETRY_ONLINE_GRACE_MS),
+          signal,
+        );
+      },
+    },
   );
-  defaultLogger.app.appUpdate.log(
-    `${context}: offline-wait end reason=${reason} elapsed=${Date.now() - start}ms`,
-  );
-  await waitWithSignal(Math.min(delay, DOWNLOAD_RETRY_ONLINE_GRACE_MS), signal);
 }
 
 /**
@@ -181,14 +185,6 @@ export interface IDownloadRetryOptions {
   signal?: AbortSignal;
   // Fallback update step stamped on untyped errors thrown by `operation`.
   step?: TUpdateErrorStep;
-  // OCDS §5.11 — classify whether a terminal transport error came from the
-  // single-stream fallback path (the native downloader having already given up
-  // on concurrency and fallen back). When this returns true for the error that
-  // ends the run, "fallback failure is the terminal failure of the whole
-  // download": the loop surfaces DownloadGaveUpError('fallbackFailed') instead
-  // of the raw transport error, so the fallback is never a silent black hole.
-  // Without an explicit signal, the failure is not identified as fallback.
-  isFallbackFailure?: (error: unknown) => boolean;
 }
 
 // An obsolete operation must never cancel its replacement.
@@ -203,19 +199,25 @@ export async function runDownloadWithRetry<T>(
 ): Promise<T> {
   const { signal, step = 'download' } = options;
   const budget = await options.getBudget?.();
-  if (
-    Machine.rules.RequestBudget({
-      started: false,
-      exhausted: !!budget?.givenUp,
-    }) === 'Stop'
-  )
+  Machine.flow(
+    'RequestBudget',
+    { started: false, exhausted: !!budget?.givenUp },
+    {
+      Request: () => undefined,
+      Fail: failBudget,
+      Stop: failBudget,
+    },
+  );
+  function failBudget(): never {
     throw new DownloadGaveUpError({
       reason: budget?.reason ?? 'maxAttempts',
       step,
     });
+  }
   let value: { data: T } | undefined;
   let last: Error | undefined;
   let cause: unknown;
+  let fallback = false;
   let attempt = -1;
   let refreshAttempt = -1;
 
@@ -246,39 +248,52 @@ export async function runDownloadWithRetry<T>(
         attempt += 1;
         throwIfAborted(signal, step);
         const current = await options.recordAttempt?.();
-        if (
-          Machine.rules.RequestBudget({
-            started: true,
-            exhausted: !!current?.givenUp,
-          }) === 'Fail'
-        ) {
+        function exhausted() {
           last = new DownloadGaveUpError({
             reason: current?.reason ?? 'maxAttempts',
             cause: last,
             step,
           });
-          return Result.ActionFailed;
+          return Result.ActionFailed as const;
         }
-        throwIfAborted(signal, step);
-        try {
-          value = { data: await operation() };
-          await options.resetBudget?.().catch(() => undefined);
-          return Result.Succeeded;
-        } catch (e) {
-          const error = getUpdateError(e, step);
-          cause = e;
-          last = createUpdateError(error);
-          const cancelled = error.code === EUpdateErrorCode.cancelled;
-          if (!cancelled) throwIfAborted(signal, step);
-          return Result[
-            Machine.rules.RetryLink({
-              cancelled,
-              enabled: !!options.refreshUrl,
-              expired: shouldRefreshUpdateUrl(error),
-              retryable: isRetryableUpdateError(error),
-            })
-          ];
-        }
+        return Machine.flow(
+          'RequestBudget',
+          { started: true, exhausted: !!current?.givenUp },
+          {
+            Fail: exhausted,
+            Stop: exhausted,
+            Request: async () => {
+              throwIfAborted(signal, step);
+              try {
+                value = { data: await operation() };
+                await options.resetBudget?.().catch(() => undefined);
+                return Result.Succeeded as const;
+              } catch (e) {
+                const error = getUpdateError(e, step);
+                cause = e;
+                // Only an explicit terminal signal proves the platform already
+                // attempted single-stream fallback.
+                fallback =
+                  typeof e === 'object' &&
+                  e !== null &&
+                  'reason' in e &&
+                  e.reason === 'fallbackFailed';
+                last = createUpdateError(error);
+                const cancelled = error.code === EUpdateErrorCode.cancelled;
+                if (!cancelled) throwIfAborted(signal, step);
+                return Result[
+                  Machine.rules.RetryLink({
+                    fallback,
+                    cancelled,
+                    enabled: !!options.refreshUrl,
+                    expired: shouldRefreshUpdateUrl(error),
+                    retryable: isRetryableUpdateError(error),
+                  })
+                ];
+              }
+            },
+          },
+        );
       },
       onWaitNetwork: () => wait(attempt),
       onRenewLink: subcommand(
@@ -299,14 +314,23 @@ export async function runDownloadWithRetry<T>(
               response = await options.refreshUrl?.();
             } catch (e) {
               const error = getUpdateError(e, step);
-              const action = Machine.rules.RefreshFailure({
-                code: error.code,
-                retryable: isRetryableUpdateError(error),
-              });
-              if (action === 'Throw') throw e;
-              response = action === 'Retry' && {
-                retryableError: error,
-              };
+              response = Machine.flow(
+                'RefreshFailure',
+                { code: error.code, retryable: isRetryableUpdateError(error) },
+                {
+                  Throw: (): never => {
+                    throw e;
+                  },
+                  Expired: () => false as const,
+                  Retry: () => ({ retryableError: error }),
+                  Network: () => ({
+                    retryableError: {
+                      ...error,
+                      code: EUpdateErrorCode.networkError,
+                    },
+                  }),
+                },
+              );
             }
             throwIfAborted(signal, step);
             if (typeof response === 'number') return response;
@@ -341,20 +365,25 @@ export async function runDownloadWithRetry<T>(
     onError,
   );
   const exit = eventName(event);
-  const fallback =
-    Machine.rules.CheckFallback({ exit }) &&
-    !!options.isFallbackFailure?.(cause);
   const fail = (): never => {
     throw last ?? createUpdateError({ code: EUpdateErrorCode.unknown, step });
   };
-  return Machine.act(Machine.rules.TransportExit({ exit, fallback }), {
-    Discard: (): never => {
-      throw TRANSFER_SUPERSEDED;
+  return Machine.flow(
+    'TransportExit',
+    { exit, fallback },
+    {
+      Discard: (): never => {
+        throw TRANSFER_SUPERSEDED;
+      },
+      Return: () => (value ? value.data : fail()),
+      GaveUp: (): never => {
+        throw new DownloadGaveUpError({
+          reason: 'fallbackFailed',
+          cause,
+          step,
+        });
+      },
+      Fail: fail,
     },
-    Return: () => (value ? value.data : fail()),
-    GaveUp: (): never => {
-      throw new DownloadGaveUpError({ reason: 'fallbackFailed', cause, step });
-    },
-    Fail: fail,
-  });
+  );
 }
