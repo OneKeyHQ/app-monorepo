@@ -593,6 +593,7 @@ export function StockSimpleChartContent({
   const endsOnLatestTrade = shouldEndStockSimpleChartOnLatestTrade({
     isSessionSeriesCurrent,
     marketSession,
+    nowSeconds,
     points: displayedChartState.data,
     range: displayedRange,
     session: displayedSession,

@@ -1016,6 +1016,7 @@ function isStockSimpleChartSessionSettled({
 export function shouldEndStockSimpleChartOnLatestTrade({
   isSessionSeriesCurrent = true,
   marketSession,
+  nowSeconds,
   points,
   range,
   session,
@@ -1024,6 +1025,7 @@ export function shouldEndStockSimpleChartOnLatestTrade({
 }: {
   isSessionSeriesCurrent?: boolean;
   marketSession?: string;
+  nowSeconds: number;
   points: IMarketTokenChart;
   range: IStockSimpleChartRange;
   session?: IStockSimpleChartSession;
@@ -1045,10 +1047,14 @@ export function shouldEndStockSimpleChartOnLatestTrade({
   ) {
     return false;
   }
-  return (
-    // Today's daily bucket is stamped with a close that is still ahead.
-    STOCK_SHARE_CHART_DAILY_RANGES.has(range) || tradedAt > lastTimestamp
-  );
+  // Today's daily bucket is stamped with a close that is still ahead, so a
+  // daily range compares the trade with the newest bucket that has closed. The
+  // title loads on its own clock: a trade older than that close would take the
+  // bucket off the line.
+  const lastClosedTimestamp = STOCK_SHARE_CHART_DAILY_RANGES.has(range)
+    ? points.findLast(([timestamp]) => timestamp <= nowSeconds)?.[0]
+    : lastTimestamp;
+  return lastClosedTimestamp === undefined || tradedAt > lastClosedTimestamp;
 }
 
 /**
