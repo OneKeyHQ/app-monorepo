@@ -1,5 +1,6 @@
 import type { IEarnAvailableAsset } from '@onekeyhq/shared/types/earn';
 import type {
+  IBorrowHealthFactor,
   IBorrowMarketItem,
   IBorrowReserveItem,
   IEarnPortfolioInvestment,
@@ -49,6 +50,7 @@ import {
   sortEarnHomeListRows,
   sortEarnRowsByDefault,
   sortLoanPairs,
+  sortLoansByRisk,
   sumBorrowedFiat,
   sumEarnHomeDeposits,
   sumPortfolioDeposits,
@@ -857,6 +859,27 @@ describe("a loan position's Net APY", () => {
       formatLoanPositionNetApy(position([], [['400', '5']], '-')),
     ).toBeUndefined();
     expect(formatLoanPositionNetApy(undefined)).toBeUndefined();
+  });
+});
+
+describe('sortLoansByRisk', () => {
+  const loan = (name: string, factor?: string) => ({
+    name,
+    healthFactor: factor
+      ? ({ healthFactor: { text: { text: factor } } } as IBorrowHealthFactor)
+      : undefined,
+  });
+
+  it('puts a loan without a figure after those at risk, before the healthy ones', () => {
+    expect(
+      sortLoansByRisk([
+        loan('healthy', '1.62'),
+        loan('unread'),
+        loan('healthiest', '3.4'),
+        loan('moderate', '1.32'),
+        loan('high risk', '1.08'),
+      ]).map(({ name }) => name),
+    ).toEqual(['high risk', 'moderate', 'unread', 'healthy', 'healthiest']);
   });
 });
 

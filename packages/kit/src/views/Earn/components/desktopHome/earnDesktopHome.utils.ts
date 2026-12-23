@@ -529,12 +529,19 @@ export function readLoanHealth(healthFactor?: IBorrowHealthFactor) {
   };
 }
 
-/** The riskiest first: the lowest health factor; one without a figure last */
+// A loan is healthy from this health factor up, and at risk under it
+export const HEALTHY_LOAN_FROM = 1.5;
+
+/**
+ * The riskiest first: the lowest health factor. A loan without a figure stands
+ * after those at risk and before the healthy ones: Your loans shows the first
+ * three only, and a health nobody could read shouldn't be out of sight
+ */
 export function sortLoansByRisk<
   T extends { healthFactor?: IBorrowHealthFactor },
 >(loans: T[]): T[] {
   const rank = (loan: T) =>
-    readLoanHealth(loan.healthFactor).value ?? Number.MAX_VALUE;
+    readLoanHealth(loan.healthFactor).value ?? HEALTHY_LOAN_FROM;
   return loans.toSorted((a, b) => rank(a) - rank(b));
 }
 
