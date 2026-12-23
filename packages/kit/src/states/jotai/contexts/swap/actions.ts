@@ -2024,6 +2024,12 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       ) {
         return;
       }
+      if (canHandlePostDoneError) {
+        set(swapQuoteEventTotalCountAtom(), (current) =>
+          current.interrupted ? current : { ...current, interrupted: true },
+        );
+        return;
+      }
       if (
         event.type === 'error' ||
         event.type === 'close' ||

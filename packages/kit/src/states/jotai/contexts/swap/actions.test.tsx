@@ -889,6 +889,7 @@ describe('useSwapActions', () => {
           );
         });
         const active = store.get(swapQuoteActionLockAtom());
+        mockFetchSwapTokenDetails.mockClear();
         const baseEvent = {
           quoteRequestId: active.quoteRequestId ?? '',
           accountId: resumeParams.accountId,
@@ -976,11 +977,15 @@ describe('useSwapActions', () => {
             });
           }
         });
+        await act(async () => {
+          await Promise.resolve();
+        });
         expect(store.get(swapQuoteEventCompletedAtom())).toBe(true);
         expect(store.get(swapQuoteEventTotalCountAtom()).interrupted).toBe(
           true,
         );
         expect(store.get(swapQuoteAutoRefreshTimerAtom())).toBeDefined();
+        expect(mockFetchSwapTokenDetails).toHaveBeenCalledTimes(2);
       },
     );
 
