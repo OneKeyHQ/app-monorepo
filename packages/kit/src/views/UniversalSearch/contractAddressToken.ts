@@ -1,9 +1,6 @@
 import { orderBy } from 'lodash';
 
-import {
-  hasMarketContractAddress,
-  normalizeMarketTokenAddress,
-} from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketTokenIdentity';
+import { normalizeMarketTokenAddress } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketTokenIdentity';
 import type { IUniversalSearchResultItem } from '@onekeyhq/shared/types/search';
 import { EUniversalSearchType } from '@onekeyhq/shared/types/search';
 
@@ -18,7 +15,8 @@ export function findContractAddressToken(
   input: string,
 ) {
   const query = input.trim();
-  if (!hasMarketContractAddress(query)) {
+  // Would match native coins, which have no address.
+  if (!query) {
     return undefined;
   }
   const matches = items.flatMap((item) => {

@@ -44,6 +44,11 @@ it('keeps Move tokens whose names differ in case apart', () => {
   expect(findContractAddressToken([upper, mixed], `${coin}Usd`)).toBe(mixed);
 });
 
+it('matches the short address of a native Move coin', () => {
+  const sui = tokenItem({ network: 'sui--mainnet', address: '0x2::sui::SUI' });
+  expect(findContractAddressToken([sui], '0x2::sui::SUI')).toBe(sui);
+});
+
 it('takes the most liquid chain when several share the address', () => {
   const ethereum = tokenItem({ liquidity: '100' });
   const base = tokenItem({ network: 'evm--8453', liquidity: '2000' });
