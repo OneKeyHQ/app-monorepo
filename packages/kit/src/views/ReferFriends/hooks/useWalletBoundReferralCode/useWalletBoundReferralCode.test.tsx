@@ -508,6 +508,33 @@ describe('useWalletBoundReferralCode.confirmBindReferralCode', () => {
     return { error };
   }
 
+  it('asks the user to confirm a message that is not signed automatically', async () => {
+    bg().autoSignBoundReferralCodeMessageByHDWallet.mockResolvedValue(null);
+    bg().boundReferralCodeWithSignedMessage.mockResolvedValue(false);
+    const navigationToMessageConfirmAsync = jest.fn(async () => '0xconfirmed');
+    const { result } = renderHook(() => useWalletBoundReferralCode());
+
+    await act(async () => {
+      await result.current.confirmBindReferralCode({
+        referralCode: 'R7EKUT',
+        walletInfo: createWalletInfo(),
+        navigationToMessageConfirmAsync,
+      });
+    });
+
+    expect(
+      bg().autoSignBoundReferralCodeMessageByHDWallet,
+    ).toHaveBeenCalledWith(expect.objectContaining({ referralCode: 'R7EKUT' }));
+    expect(navigationToMessageConfirmAsync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        unsignedMessage: expect.objectContaining({ message: 'bind message' }),
+      }),
+    );
+    expect(bg().boundReferralCodeWithSignedMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ signature: '0xconfirmed' }),
+    );
+  });
+
   it('runs onBound before the local bookkeeping, even when a local write fails', async () => {
     const calls: string[] = [];
     const localWriteError = new OneKeyLocalError('local write failed');

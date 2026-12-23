@@ -2,8 +2,10 @@
 
 import axios from 'axios';
 
+import type { IUnsignedMessage } from '@onekeyhq/core/src/types';
 import { appApiClient } from '@onekeyhq/shared/src/appApiClient/appApiClient';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { buildLegacyWalletCreatedAtFallback } from '@onekeyhq/shared/src/referralCode/creationRecordUtils';
 import type { IPerpsRecallProgress } from '@onekeyhq/shared/src/referralCode/recall';
 import {
@@ -12,6 +14,7 @@ import {
   EExportTimeRange,
 } from '@onekeyhq/shared/src/referralCode/type';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
+import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 import type { IPrimeUserInfo } from '@onekeyhq/shared/types/prime/primeTypes';
 
 import { SimpleDbEntityReferralCode } from '../dbs/simple/entity/SimpleDbEntityReferralCode';
@@ -77,6 +80,11 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
     prime: {
       subscription: {},
+    },
+    referral: {
+      page: {
+        referralBindMessageMismatch: jest.fn(),
+      },
     },
     app: {
       error: {
@@ -1436,6 +1444,98 @@ describe('ServiceReferralCode.getBoundEvmReferralCodeWalletInfo', () => {
       }),
     ).resolves.toBeUndefined();
     expect(checkWalletBindStatusSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('ServiceReferralCode.autoSignBoundReferralCodeMessageByHDWallet', () => {
+  const accountId = "hd-1--m/44'/60'/0'/0/0";
+  const text = `
+Onekey wants you to sign in with your account:
+0x7e5f4552091a69125d5dfcb7b8c2659029395bdf
+
+Bind current wallet to invite code: R7EKUT
+
+Nonce: 49d2e008900e33585c255346de1ee9e4
+Issued At: 2026-12-23T02:28:52.731Z
+`;
+  const logMismatch = jest.mocked(
+    defaultLogger.referral.page.referralBindMessageMismatch,
+  );
+
+  beforeEach(() => {
+    logMismatch.mockClear();
+  });
+
+  async function autoSign({
+    message = text,
+    type = EMessageTypesEth.PERSONAL_SIGN,
+    networkId = 'evm--1',
+    cachedPassword = 'cached',
+  } = {}) {
+    const { service, backgroundApi } = createService();
+    const getAccount = jest.fn(async () => ({
+      address: '0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf',
+    }));
+    const signMessage = jest.fn(async () => '0xsigned');
+    backgroundApi.serviceAccount.getAccount = getAccount;
+    backgroundApi.servicePassword = {
+      getCachedPassword: async () => cachedPassword,
+    };
+    backgroundApi.serviceSend = { signMessage };
+    const unsignedMessage = {
+      type,
+      message: `0x${Buffer.from(message).toString('hex')}`,
+    } as IUnsignedMessage;
+    const result = await service.autoSignBoundReferralCodeMessageByHDWallet({
+      unsignedMessage,
+      networkId,
+      accountId,
+      referralCode: 'R7EKUT',
+    });
+    return { result, unsignedMessage, getAccount, signMessage };
+  }
+
+  it('signs the text that binds the account to the code', async () => {
+    const { result, unsignedMessage, getAccount, signMessage } =
+      await autoSign();
+
+    expect(result).toBe('0xsigned');
+    expect(getAccount).toHaveBeenCalledWith({ accountId, networkId: 'evm--1' });
+    expect(signMessage).toHaveBeenCalledWith({
+      unsignedMessage,
+      networkId: 'evm--1',
+      accountId,
+    });
+    expect(logMismatch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['an extra line', { message: `${text}Hello` }, 'format'],
+    [
+      'another address',
+      { message: text.replace('0x7e5f', '0x7e5e') },
+      'address',
+    ],
+    ['another code', { message: text.replace('R7EKUT', 'VIP999') }, 'code'],
+    ['another type', { type: EMessageTypesEth.ETH_SIGN }, 'format'],
+    ['another network', { networkId: 'evm--137' }, 'format'],
+  ])(
+    'leaves %s to the confirmation page and logs only the reason',
+    async (_name, params, reason) => {
+      const { result, signMessage } = await autoSign(params);
+
+      expect(result).toBeNull();
+      expect(signMessage).not.toHaveBeenCalled();
+      expect(logMismatch.mock.calls).toEqual([[{ reason }]]);
+    },
+  );
+
+  it('leaves every message to the confirmation page without a cached password', async () => {
+    const { result, signMessage } = await autoSign({ cachedPassword: '' });
+
+    expect(result).toBeNull();
+    expect(signMessage).not.toHaveBeenCalled();
+    expect(logMismatch).not.toHaveBeenCalled();
   });
 });
 

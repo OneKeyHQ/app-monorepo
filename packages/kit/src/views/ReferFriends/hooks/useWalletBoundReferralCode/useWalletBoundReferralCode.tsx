@@ -245,6 +245,7 @@ export function useWalletBoundReferralCode({
               unsignedMessage: finalUnsignedMessage,
               networkId: walletInfo.networkId,
               accountId: walletInfo.accountId,
+              referralCode,
             },
           );
 

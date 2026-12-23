@@ -20,7 +20,9 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { getVendorProfile } from '@onekeyhq/shared/src/hardware/config/vendorProfile';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { getReferralBindMessageMismatch } from '@onekeyhq/shared/src/referralCode/bindMessageUtils';
 import { resolveWalletCreatedAtForCreationRecord } from '@onekeyhq/shared/src/referralCode/creationRecordUtils';
 import type { EInviteCodeAttributionSource } from '@onekeyhq/shared/src/referralCode/installReferrerUtils';
 import {
@@ -109,6 +111,7 @@ import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenU
 import { ensureHttpsPrefix } from '@onekeyhq/shared/src/utils/uriUtils';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import type { IHyperLiquidSignatureRSV } from '@onekeyhq/shared/types/hyperliquid/webview';
+import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 
 import { perpsRecallProgressAtom } from '../states/jotai/atoms/perps';
 import { primePersistAtom } from '../states/jotai/atoms/prime';
@@ -1698,10 +1701,12 @@ class ServiceReferralCode extends ServiceBase {
     unsignedMessage,
     networkId,
     accountId,
+    referralCode,
   }: {
     unsignedMessage: IUnsignedMessage;
     networkId: string;
     accountId: string;
+    referralCode: string;
   }) {
     if (!accountUtils.isHdAccount({ accountId })) {
       return null;
@@ -1709,6 +1714,28 @@ class ServiceReferralCode extends ServiceBase {
     const cachedPassword =
       await this.backgroundApi.servicePassword.getCachedPassword();
     if (!cachedPassword) {
+      return null;
+    }
+
+    // Only the text that binds this account to this code is signed without
+    // asking. For any other message, null opens the confirmation page.
+    const { address } = await this.backgroundApi.serviceAccount.getAccount({
+      accountId,
+      networkId,
+    });
+    const mismatch =
+      networkId === getNetworkIdsMap().eth &&
+      unsignedMessage.type === EMessageTypesEth.PERSONAL_SIGN
+        ? getReferralBindMessageMismatch({
+            message: unsignedMessage.message,
+            address,
+            referralCode,
+          })
+        : 'format';
+    if (mismatch) {
+      defaultLogger.referral.page.referralBindMessageMismatch({
+        reason: mismatch,
+      });
       return null;
     }
 

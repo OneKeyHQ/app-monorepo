@@ -29557,6 +29557,7 @@
     "packages/shared/src/prime/primePaymentCapabilities.ts": 1868,
     "packages/shared/src/prime/primeUserBanned.ts": 15287,
     "packages/shared/src/prime/primeWebCheckoutReturn.ts": 9550,
+    "packages/shared/src/referralCode/bindMessageUtils.ts": 4652,
     "packages/shared/src/referralCode/creationRecordUtils.ts": 7940,
     "packages/shared/src/referralCode/installReferrerUtils.ts": 11596,
     "packages/shared/src/referralCode/prizeClaim.ts": 21123,
