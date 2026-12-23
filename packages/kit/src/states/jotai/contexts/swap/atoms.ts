@@ -1469,6 +1469,13 @@ export const {
   undefined,
 );
 
+// The detail loader is debounced, so "not fetching" also covers the time
+// before either token has had its first chance to supply a price.
+export const {
+  atom: swapTwapSettledTokenKeysAtom,
+  use: useSwapTwapSettledTokenKeysAtom,
+} = contextAtom<{ visit: number; from?: string; to?: string }>({ visit: 0 });
+
 export const {
   atom: swapTwapRateInvertedAtom,
   use: useSwapTwapRateInvertedAtom,
